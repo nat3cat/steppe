@@ -80,6 +80,18 @@ struct ParamModel {
     // when routeMin > routeMax.
     double routeMin = 1.0, routeMax = 0.0;
     int offset = 0;  // of the Param member in the plugin struct
+
+    ParamModel repeated(const std::string& label, const std::string& patchKey,
+                        const std::string& section, double initial) const {
+        ParamModel p = *this;
+        p.name = label;
+        p.key = patchKey;
+        p.group = section;
+        p.def = initial;
+        p.id = 0;
+        p.activeWhen.clear();
+        return p;
+    }
 };
 
 // A Source member as the script declares it: a modulation source the

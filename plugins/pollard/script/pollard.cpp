@@ -500,6 +500,8 @@ struct Pollard : Instrument {
     // cannot sit in an array, so each pad has its own, read into pad[] by
     // readPads(), and the editor reaches them through padRead(), padWrite() and padText().
 
+    // Pad 1 sets the shared ranges, choices and help. Each repeat declares its
+    // own automation key, activity conditions and any different default.
     // Pad 1: GM's kick (key 36 from C2).
     AudioFile pad1 = audioFile("Pad 1")
                          .withKey("pad1")
@@ -605,800 +607,208 @@ struct Pollard : Instrument {
                          .withKey("pad2")
                          .withDefault("factory:analog-rim.flac")
                          .help("Pad 2's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p2Level = decibels("Pad 2 Level", -60, 12, -6)
-                        .withKey("pad2.level")
-                        .in("Pad 2")
-                        .help("The pad's level.");
-    Param p2Pan = percent("Pad 2 Pan", 0, -100, 100)
-                      .withKey("pad2.pan")
-                      .in("Pad 2")
-                      .help("Where it sits, left to right.");
-    Param p2Tune =
-        semitones("Pad 2 Tune", -24, 24, 0)
-            .withKey("pad2.tune")
-            .in("Pad 2")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p2Start = percent("Pad 2 Start", 0)
-                        .withKey("pad2.start")
-                        .in("Pad 2")
-                        .help("Where in the file it starts; played backwards, where it ends.");
-    Param p2End = percent("Pad 2 End", 100)
-                      .withKey("pad2.end")
-                      .in("Pad 2")
-                      .help("Where it ends: the region between the two is what plays.");
-    Param p2Reverse = toggle("Pad 2 Reverse", false)
-                          .withKey("pad2.reverse")
-                          .in("Pad 2")
-                          .help("Play the region backwards, from its end to its start.");
-    Param p2Play = choice("Pad 2 Play", {"One-Shot", "Gated"}, 0)
-                       .keys({"one_shot", "gated"})
-                       .withKey("pad2.play")
-                       .in("Pad 2")
-                       .help(
-                           "One-Shot plays the region whatever the key does; Gated fades it "
-                           "through Release once the key is up.");
-    Param p2Attack = milliseconds("Pad 2 Attack", 0, 500, 0)
-                         .withKey("pad2.attack")
-                         .in("Pad 2")
-                         .help("How long it takes to rise at the start.");
-    Param p2Decay = milliseconds("Pad 2 Decay", 5, kFull, kFull)
-                        .withKey("pad2.decay")
-                        .in("Pad 2")
-                        .help(
-                            "How long it takes to fade to silence; at its top, Full, it does not "
-                            "fade and the region plays to its end.");
-    Param p2Release = milliseconds("Pad 2 Release", 1, 5000, 100)
-                          .withKey("pad2.release")
-                          .in("Pad 2")
-                          .activeWhen(p2Play, {"gated"})
-                          .help("How long a gated pad fades once its key is up.");
-    Param p2Filter = choice("Pad 2 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                         .keys({"off", "lowpass", "bandpass", "highpass"})
-                         .withKey("pad2.filter")
-                         .in("Pad 2")
-                         .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p2Cutoff = frequency("Pad 2 Cutoff", 20, 20000, 20000)
-                         .withKey("pad2.cutoff")
-                         .in("Pad 2")
-                         .activeUnless(p2Filter, {"off"})
-                         .help(
-                             "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                             "open, so set it with a band or high pass (choosing one in the editor "
-                             "moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p2Resonance = percent("Pad 2 Resonance", 0)
-                            .withKey("pad2.resonance")
-                            .in("Pad 2")
-                            .activeUnless(p2Filter, {"off"})
-                            .help("The filter's peak at its cutoff.");
-    Param p2Velocity = percent("Pad 2 Velocity", 70)
-                           .withKey("pad2.velocity")
-                           .in("Pad 2")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p2Vary = percent("Pad 2 Vary", 0)
-                       .withKey("pad2.vary")
-                       .in("Pad 2")
-                       .help(
-                           "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 dB "
-                           "of level and 1 ms further into the sound.");
-    Param p2Choke = choice("Pad 2 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad2.choke")
-                        .in("Pad 2")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p2Output =
-        choice("Pad 2 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad2.output")
-            .in("Pad 2")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p2Level = p1Level.repeat("Pad 2 Level", "pad2.level", "Pad 2", -6);
+    Param p2Pan = p1Pan.repeat("Pad 2 Pan", "pad2.pan", "Pad 2");
+    Param p2Tune = p1Tune.repeat("Pad 2 Tune", "pad2.tune", "Pad 2");
+    Param p2Start = p1Start.repeat("Pad 2 Start", "pad2.start", "Pad 2");
+    Param p2End = p1End.repeat("Pad 2 End", "pad2.end", "Pad 2");
+    Param p2Reverse = p1Reverse.repeat("Pad 2 Reverse", "pad2.reverse", "Pad 2");
+    Param p2Play = p1Play.repeat("Pad 2 Play", "pad2.play", "Pad 2");
+    Param p2Attack = p1Attack.repeat("Pad 2 Attack", "pad2.attack", "Pad 2");
+    Param p2Decay = p1Decay.repeat("Pad 2 Decay", "pad2.decay", "Pad 2");
+    Param p2Release =
+        p1Release.repeat("Pad 2 Release", "pad2.release", "Pad 2").activeWhen(p2Play, {"gated"});
+    Param p2Filter = p1Filter.repeat("Pad 2 Filter", "pad2.filter", "Pad 2");
+    Param p2Cutoff =
+        p1Cutoff.repeat("Pad 2 Cutoff", "pad2.cutoff", "Pad 2").activeUnless(p2Filter, {"off"});
+    Param p2Resonance = p1Resonance.repeat("Pad 2 Resonance", "pad2.resonance", "Pad 2")
+                            .activeUnless(p2Filter, {"off"});
+    Param p2Velocity = p1Velocity.repeat("Pad 2 Velocity", "pad2.velocity", "Pad 2");
+    Param p2Vary = p1Vary.repeat("Pad 2 Vary", "pad2.vary", "Pad 2");
+    Param p2Choke = p1Choke.repeat("Pad 2 Choke", "pad2.choke", "Pad 2");
+    Param p2Output = p1Output.repeat("Pad 2 Output", "pad2.output", "Pad 2");
 
     // Pad 3: GM's snare (key 38 from C2).
     AudioFile pad3 = audioFile("Pad 3")
                          .withKey("pad3")
                          .withDefault("factory:analog-snare.flac")
                          .help("Pad 3's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p3Level = decibels("Pad 3 Level", -60, 12, -2)
-                        .withKey("pad3.level")
-                        .in("Pad 3")
-                        .help("The pad's level.");
-    Param p3Pan = percent("Pad 3 Pan", 0, -100, 100)
-                      .withKey("pad3.pan")
-                      .in("Pad 3")
-                      .help("Where it sits, left to right.");
-    Param p3Tune =
-        semitones("Pad 3 Tune", -24, 24, 0)
-            .withKey("pad3.tune")
-            .in("Pad 3")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p3Start = percent("Pad 3 Start", 0)
-                        .withKey("pad3.start")
-                        .in("Pad 3")
-                        .help("Where in the file it starts; played backwards, where it ends.");
-    Param p3End = percent("Pad 3 End", 100)
-                      .withKey("pad3.end")
-                      .in("Pad 3")
-                      .help("Where it ends: the region between the two is what plays.");
-    Param p3Reverse = toggle("Pad 3 Reverse", false)
-                          .withKey("pad3.reverse")
-                          .in("Pad 3")
-                          .help("Play the region backwards, from its end to its start.");
-    Param p3Play = choice("Pad 3 Play", {"One-Shot", "Gated"}, 0)
-                       .keys({"one_shot", "gated"})
-                       .withKey("pad3.play")
-                       .in("Pad 3")
-                       .help(
-                           "One-Shot plays the region whatever the key does; Gated fades it "
-                           "through Release once the key is up.");
-    Param p3Attack = milliseconds("Pad 3 Attack", 0, 500, 0)
-                         .withKey("pad3.attack")
-                         .in("Pad 3")
-                         .help("How long it takes to rise at the start.");
-    Param p3Decay = milliseconds("Pad 3 Decay", 5, kFull, kFull)
-                        .withKey("pad3.decay")
-                        .in("Pad 3")
-                        .help(
-                            "How long it takes to fade to silence; at its top, Full, it does not "
-                            "fade and the region plays to its end.");
-    Param p3Release = milliseconds("Pad 3 Release", 1, 5000, 100)
-                          .withKey("pad3.release")
-                          .in("Pad 3")
-                          .activeWhen(p3Play, {"gated"})
-                          .help("How long a gated pad fades once its key is up.");
-    Param p3Filter = choice("Pad 3 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                         .keys({"off", "lowpass", "bandpass", "highpass"})
-                         .withKey("pad3.filter")
-                         .in("Pad 3")
-                         .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p3Cutoff = frequency("Pad 3 Cutoff", 20, 20000, 20000)
-                         .withKey("pad3.cutoff")
-                         .in("Pad 3")
-                         .activeUnless(p3Filter, {"off"})
-                         .help(
-                             "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                             "open, so set it with a band or high pass (choosing one in the editor "
-                             "moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p3Resonance = percent("Pad 3 Resonance", 0)
-                            .withKey("pad3.resonance")
-                            .in("Pad 3")
-                            .activeUnless(p3Filter, {"off"})
-                            .help("The filter's peak at its cutoff.");
-    Param p3Velocity = percent("Pad 3 Velocity", 70)
-                           .withKey("pad3.velocity")
-                           .in("Pad 3")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p3Vary = percent("Pad 3 Vary", 0)
-                       .withKey("pad3.vary")
-                       .in("Pad 3")
-                       .help(
-                           "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 dB "
-                           "of level and 1 ms further into the sound.");
-    Param p3Choke = choice("Pad 3 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad3.choke")
-                        .in("Pad 3")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p3Output =
-        choice("Pad 3 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad3.output")
-            .in("Pad 3")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p3Level = p1Level.repeat("Pad 3 Level", "pad3.level", "Pad 3", -2);
+    Param p3Pan = p1Pan.repeat("Pad 3 Pan", "pad3.pan", "Pad 3");
+    Param p3Tune = p1Tune.repeat("Pad 3 Tune", "pad3.tune", "Pad 3");
+    Param p3Start = p1Start.repeat("Pad 3 Start", "pad3.start", "Pad 3");
+    Param p3End = p1End.repeat("Pad 3 End", "pad3.end", "Pad 3");
+    Param p3Reverse = p1Reverse.repeat("Pad 3 Reverse", "pad3.reverse", "Pad 3");
+    Param p3Play = p1Play.repeat("Pad 3 Play", "pad3.play", "Pad 3");
+    Param p3Attack = p1Attack.repeat("Pad 3 Attack", "pad3.attack", "Pad 3");
+    Param p3Decay = p1Decay.repeat("Pad 3 Decay", "pad3.decay", "Pad 3");
+    Param p3Release =
+        p1Release.repeat("Pad 3 Release", "pad3.release", "Pad 3").activeWhen(p3Play, {"gated"});
+    Param p3Filter = p1Filter.repeat("Pad 3 Filter", "pad3.filter", "Pad 3");
+    Param p3Cutoff =
+        p1Cutoff.repeat("Pad 3 Cutoff", "pad3.cutoff", "Pad 3").activeUnless(p3Filter, {"off"});
+    Param p3Resonance = p1Resonance.repeat("Pad 3 Resonance", "pad3.resonance", "Pad 3")
+                            .activeUnless(p3Filter, {"off"});
+    Param p3Velocity = p1Velocity.repeat("Pad 3 Velocity", "pad3.velocity", "Pad 3");
+    Param p3Vary = p1Vary.repeat("Pad 3 Vary", "pad3.vary", "Pad 3");
+    Param p3Choke = p1Choke.repeat("Pad 3 Choke", "pad3.choke", "Pad 3");
+    Param p3Output = p1Output.repeat("Pad 3 Output", "pad3.output", "Pad 3");
 
     // Pad 4: GM's clap (key 39 from C2).
     AudioFile pad4 = audioFile("Pad 4")
                          .withKey("pad4")
                          .withDefault("factory:analog-clap.flac")
                          .help("Pad 4's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p4Level = decibels("Pad 4 Level", -60, 12, -3)
-                        .withKey("pad4.level")
-                        .in("Pad 4")
-                        .help("The pad's level.");
-    Param p4Pan = percent("Pad 4 Pan", 0, -100, 100)
-                      .withKey("pad4.pan")
-                      .in("Pad 4")
-                      .help("Where it sits, left to right.");
-    Param p4Tune =
-        semitones("Pad 4 Tune", -24, 24, 0)
-            .withKey("pad4.tune")
-            .in("Pad 4")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p4Start = percent("Pad 4 Start", 0)
-                        .withKey("pad4.start")
-                        .in("Pad 4")
-                        .help("Where in the file it starts; played backwards, where it ends.");
-    Param p4End = percent("Pad 4 End", 100)
-                      .withKey("pad4.end")
-                      .in("Pad 4")
-                      .help("Where it ends: the region between the two is what plays.");
-    Param p4Reverse = toggle("Pad 4 Reverse", false)
-                          .withKey("pad4.reverse")
-                          .in("Pad 4")
-                          .help("Play the region backwards, from its end to its start.");
-    Param p4Play = choice("Pad 4 Play", {"One-Shot", "Gated"}, 0)
-                       .keys({"one_shot", "gated"})
-                       .withKey("pad4.play")
-                       .in("Pad 4")
-                       .help(
-                           "One-Shot plays the region whatever the key does; Gated fades it "
-                           "through Release once the key is up.");
-    Param p4Attack = milliseconds("Pad 4 Attack", 0, 500, 0)
-                         .withKey("pad4.attack")
-                         .in("Pad 4")
-                         .help("How long it takes to rise at the start.");
-    Param p4Decay = milliseconds("Pad 4 Decay", 5, kFull, kFull)
-                        .withKey("pad4.decay")
-                        .in("Pad 4")
-                        .help(
-                            "How long it takes to fade to silence; at its top, Full, it does not "
-                            "fade and the region plays to its end.");
-    Param p4Release = milliseconds("Pad 4 Release", 1, 5000, 100)
-                          .withKey("pad4.release")
-                          .in("Pad 4")
-                          .activeWhen(p4Play, {"gated"})
-                          .help("How long a gated pad fades once its key is up.");
-    Param p4Filter = choice("Pad 4 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                         .keys({"off", "lowpass", "bandpass", "highpass"})
-                         .withKey("pad4.filter")
-                         .in("Pad 4")
-                         .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p4Cutoff = frequency("Pad 4 Cutoff", 20, 20000, 20000)
-                         .withKey("pad4.cutoff")
-                         .in("Pad 4")
-                         .activeUnless(p4Filter, {"off"})
-                         .help(
-                             "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                             "open, so set it with a band or high pass (choosing one in the editor "
-                             "moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p4Resonance = percent("Pad 4 Resonance", 0)
-                            .withKey("pad4.resonance")
-                            .in("Pad 4")
-                            .activeUnless(p4Filter, {"off"})
-                            .help("The filter's peak at its cutoff.");
-    Param p4Velocity = percent("Pad 4 Velocity", 70)
-                           .withKey("pad4.velocity")
-                           .in("Pad 4")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p4Vary = percent("Pad 4 Vary", 0)
-                       .withKey("pad4.vary")
-                       .in("Pad 4")
-                       .help(
-                           "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 dB "
-                           "of level and 1 ms further into the sound.");
-    Param p4Choke = choice("Pad 4 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad4.choke")
-                        .in("Pad 4")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p4Output =
-        choice("Pad 4 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad4.output")
-            .in("Pad 4")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p4Level = p1Level.repeat("Pad 4 Level", "pad4.level", "Pad 4", -3);
+    Param p4Pan = p1Pan.repeat("Pad 4 Pan", "pad4.pan", "Pad 4");
+    Param p4Tune = p1Tune.repeat("Pad 4 Tune", "pad4.tune", "Pad 4");
+    Param p4Start = p1Start.repeat("Pad 4 Start", "pad4.start", "Pad 4");
+    Param p4End = p1End.repeat("Pad 4 End", "pad4.end", "Pad 4");
+    Param p4Reverse = p1Reverse.repeat("Pad 4 Reverse", "pad4.reverse", "Pad 4");
+    Param p4Play = p1Play.repeat("Pad 4 Play", "pad4.play", "Pad 4");
+    Param p4Attack = p1Attack.repeat("Pad 4 Attack", "pad4.attack", "Pad 4");
+    Param p4Decay = p1Decay.repeat("Pad 4 Decay", "pad4.decay", "Pad 4");
+    Param p4Release =
+        p1Release.repeat("Pad 4 Release", "pad4.release", "Pad 4").activeWhen(p4Play, {"gated"});
+    Param p4Filter = p1Filter.repeat("Pad 4 Filter", "pad4.filter", "Pad 4");
+    Param p4Cutoff =
+        p1Cutoff.repeat("Pad 4 Cutoff", "pad4.cutoff", "Pad 4").activeUnless(p4Filter, {"off"});
+    Param p4Resonance = p1Resonance.repeat("Pad 4 Resonance", "pad4.resonance", "Pad 4")
+                            .activeUnless(p4Filter, {"off"});
+    Param p4Velocity = p1Velocity.repeat("Pad 4 Velocity", "pad4.velocity", "Pad 4");
+    Param p4Vary = p1Vary.repeat("Pad 4 Vary", "pad4.vary", "Pad 4");
+    Param p4Choke = p1Choke.repeat("Pad 4 Choke", "pad4.choke", "Pad 4");
+    Param p4Output = p1Output.repeat("Pad 4 Output", "pad4.output", "Pad 4");
 
     // Pad 5: GM's snare 2 (key 40 from C2).
     AudioFile pad5 = audioFile("Pad 5")
                          .withKey("pad5")
                          .withDefault("factory:analog-snare.flac")
                          .help("Pad 5's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p5Level = decibels("Pad 5 Level", -60, 12, -4)
-                        .withKey("pad5.level")
-                        .in("Pad 5")
-                        .help("The pad's level.");
-    Param p5Pan = percent("Pad 5 Pan", 0, -100, 100)
-                      .withKey("pad5.pan")
-                      .in("Pad 5")
-                      .help("Where it sits, left to right.");
-    Param p5Tune =
-        semitones("Pad 5 Tune", -24, 24, 3)
-            .withKey("pad5.tune")
-            .in("Pad 5")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p5Start = percent("Pad 5 Start", 0)
-                        .withKey("pad5.start")
-                        .in("Pad 5")
-                        .help("Where in the file it starts; played backwards, where it ends.");
-    Param p5End = percent("Pad 5 End", 100)
-                      .withKey("pad5.end")
-                      .in("Pad 5")
-                      .help("Where it ends: the region between the two is what plays.");
-    Param p5Reverse = toggle("Pad 5 Reverse", false)
-                          .withKey("pad5.reverse")
-                          .in("Pad 5")
-                          .help("Play the region backwards, from its end to its start.");
-    Param p5Play = choice("Pad 5 Play", {"One-Shot", "Gated"}, 0)
-                       .keys({"one_shot", "gated"})
-                       .withKey("pad5.play")
-                       .in("Pad 5")
-                       .help(
-                           "One-Shot plays the region whatever the key does; Gated fades it "
-                           "through Release once the key is up.");
-    Param p5Attack = milliseconds("Pad 5 Attack", 0, 500, 0)
-                         .withKey("pad5.attack")
-                         .in("Pad 5")
-                         .help("How long it takes to rise at the start.");
-    Param p5Decay = milliseconds("Pad 5 Decay", 5, kFull, kFull)
-                        .withKey("pad5.decay")
-                        .in("Pad 5")
-                        .help(
-                            "How long it takes to fade to silence; at its top, Full, it does not "
-                            "fade and the region plays to its end.");
-    Param p5Release = milliseconds("Pad 5 Release", 1, 5000, 100)
-                          .withKey("pad5.release")
-                          .in("Pad 5")
-                          .activeWhen(p5Play, {"gated"})
-                          .help("How long a gated pad fades once its key is up.");
-    Param p5Filter = choice("Pad 5 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                         .keys({"off", "lowpass", "bandpass", "highpass"})
-                         .withKey("pad5.filter")
-                         .in("Pad 5")
-                         .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p5Cutoff = frequency("Pad 5 Cutoff", 20, 20000, 20000)
-                         .withKey("pad5.cutoff")
-                         .in("Pad 5")
-                         .activeUnless(p5Filter, {"off"})
-                         .help(
-                             "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                             "open, so set it with a band or high pass (choosing one in the editor "
-                             "moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p5Resonance = percent("Pad 5 Resonance", 0)
-                            .withKey("pad5.resonance")
-                            .in("Pad 5")
-                            .activeUnless(p5Filter, {"off"})
-                            .help("The filter's peak at its cutoff.");
-    Param p5Velocity = percent("Pad 5 Velocity", 70)
-                           .withKey("pad5.velocity")
-                           .in("Pad 5")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p5Vary = percent("Pad 5 Vary", 0)
-                       .withKey("pad5.vary")
-                       .in("Pad 5")
-                       .help(
-                           "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 dB "
-                           "of level and 1 ms further into the sound.");
-    Param p5Choke = choice("Pad 5 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad5.choke")
-                        .in("Pad 5")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p5Output =
-        choice("Pad 5 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad5.output")
-            .in("Pad 5")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p5Level = p1Level.repeat("Pad 5 Level", "pad5.level", "Pad 5", -4);
+    Param p5Pan = p1Pan.repeat("Pad 5 Pan", "pad5.pan", "Pad 5");
+    Param p5Tune = p1Tune.repeat("Pad 5 Tune", "pad5.tune", "Pad 5", 3);
+    Param p5Start = p1Start.repeat("Pad 5 Start", "pad5.start", "Pad 5");
+    Param p5End = p1End.repeat("Pad 5 End", "pad5.end", "Pad 5");
+    Param p5Reverse = p1Reverse.repeat("Pad 5 Reverse", "pad5.reverse", "Pad 5");
+    Param p5Play = p1Play.repeat("Pad 5 Play", "pad5.play", "Pad 5");
+    Param p5Attack = p1Attack.repeat("Pad 5 Attack", "pad5.attack", "Pad 5");
+    Param p5Decay = p1Decay.repeat("Pad 5 Decay", "pad5.decay", "Pad 5");
+    Param p5Release =
+        p1Release.repeat("Pad 5 Release", "pad5.release", "Pad 5").activeWhen(p5Play, {"gated"});
+    Param p5Filter = p1Filter.repeat("Pad 5 Filter", "pad5.filter", "Pad 5");
+    Param p5Cutoff =
+        p1Cutoff.repeat("Pad 5 Cutoff", "pad5.cutoff", "Pad 5").activeUnless(p5Filter, {"off"});
+    Param p5Resonance = p1Resonance.repeat("Pad 5 Resonance", "pad5.resonance", "Pad 5")
+                            .activeUnless(p5Filter, {"off"});
+    Param p5Velocity = p1Velocity.repeat("Pad 5 Velocity", "pad5.velocity", "Pad 5");
+    Param p5Vary = p1Vary.repeat("Pad 5 Vary", "pad5.vary", "Pad 5");
+    Param p5Choke = p1Choke.repeat("Pad 5 Choke", "pad5.choke", "Pad 5");
+    Param p5Output = p1Output.repeat("Pad 5 Output", "pad5.output", "Pad 5");
 
     // Pad 6: GM's low floor tom (key 41 from C2).
     AudioFile pad6 = audioFile("Pad 6")
                          .withKey("pad6")
                          .withDefault("factory:analog-tom.flac")
                          .help("Pad 6's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p6Level = decibels("Pad 6 Level", -60, 12, -3)
-                        .withKey("pad6.level")
-                        .in("Pad 6")
-                        .help("The pad's level.");
-    Param p6Pan = percent("Pad 6 Pan", 0, -100, 100)
-                      .withKey("pad6.pan")
-                      .in("Pad 6")
-                      .help("Where it sits, left to right.");
-    Param p6Tune =
-        semitones("Pad 6 Tune", -24, 24, -5)
-            .withKey("pad6.tune")
-            .in("Pad 6")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p6Start = percent("Pad 6 Start", 0)
-                        .withKey("pad6.start")
-                        .in("Pad 6")
-                        .help("Where in the file it starts; played backwards, where it ends.");
-    Param p6End = percent("Pad 6 End", 100)
-                      .withKey("pad6.end")
-                      .in("Pad 6")
-                      .help("Where it ends: the region between the two is what plays.");
-    Param p6Reverse = toggle("Pad 6 Reverse", false)
-                          .withKey("pad6.reverse")
-                          .in("Pad 6")
-                          .help("Play the region backwards, from its end to its start.");
-    Param p6Play = choice("Pad 6 Play", {"One-Shot", "Gated"}, 0)
-                       .keys({"one_shot", "gated"})
-                       .withKey("pad6.play")
-                       .in("Pad 6")
-                       .help(
-                           "One-Shot plays the region whatever the key does; Gated fades it "
-                           "through Release once the key is up.");
-    Param p6Attack = milliseconds("Pad 6 Attack", 0, 500, 0)
-                         .withKey("pad6.attack")
-                         .in("Pad 6")
-                         .help("How long it takes to rise at the start.");
-    Param p6Decay = milliseconds("Pad 6 Decay", 5, kFull, kFull)
-                        .withKey("pad6.decay")
-                        .in("Pad 6")
-                        .help(
-                            "How long it takes to fade to silence; at its top, Full, it does not "
-                            "fade and the region plays to its end.");
-    Param p6Release = milliseconds("Pad 6 Release", 1, 5000, 100)
-                          .withKey("pad6.release")
-                          .in("Pad 6")
-                          .activeWhen(p6Play, {"gated"})
-                          .help("How long a gated pad fades once its key is up.");
-    Param p6Filter = choice("Pad 6 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                         .keys({"off", "lowpass", "bandpass", "highpass"})
-                         .withKey("pad6.filter")
-                         .in("Pad 6")
-                         .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p6Cutoff = frequency("Pad 6 Cutoff", 20, 20000, 20000)
-                         .withKey("pad6.cutoff")
-                         .in("Pad 6")
-                         .activeUnless(p6Filter, {"off"})
-                         .help(
-                             "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                             "open, so set it with a band or high pass (choosing one in the editor "
-                             "moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p6Resonance = percent("Pad 6 Resonance", 0)
-                            .withKey("pad6.resonance")
-                            .in("Pad 6")
-                            .activeUnless(p6Filter, {"off"})
-                            .help("The filter's peak at its cutoff.");
-    Param p6Velocity = percent("Pad 6 Velocity", 70)
-                           .withKey("pad6.velocity")
-                           .in("Pad 6")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p6Vary = percent("Pad 6 Vary", 0)
-                       .withKey("pad6.vary")
-                       .in("Pad 6")
-                       .help(
-                           "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 dB "
-                           "of level and 1 ms further into the sound.");
-    Param p6Choke = choice("Pad 6 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad6.choke")
-                        .in("Pad 6")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p6Output =
-        choice("Pad 6 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad6.output")
-            .in("Pad 6")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p6Level = p1Level.repeat("Pad 6 Level", "pad6.level", "Pad 6", -3);
+    Param p6Pan = p1Pan.repeat("Pad 6 Pan", "pad6.pan", "Pad 6");
+    Param p6Tune = p1Tune.repeat("Pad 6 Tune", "pad6.tune", "Pad 6", -5);
+    Param p6Start = p1Start.repeat("Pad 6 Start", "pad6.start", "Pad 6");
+    Param p6End = p1End.repeat("Pad 6 End", "pad6.end", "Pad 6");
+    Param p6Reverse = p1Reverse.repeat("Pad 6 Reverse", "pad6.reverse", "Pad 6");
+    Param p6Play = p1Play.repeat("Pad 6 Play", "pad6.play", "Pad 6");
+    Param p6Attack = p1Attack.repeat("Pad 6 Attack", "pad6.attack", "Pad 6");
+    Param p6Decay = p1Decay.repeat("Pad 6 Decay", "pad6.decay", "Pad 6");
+    Param p6Release =
+        p1Release.repeat("Pad 6 Release", "pad6.release", "Pad 6").activeWhen(p6Play, {"gated"});
+    Param p6Filter = p1Filter.repeat("Pad 6 Filter", "pad6.filter", "Pad 6");
+    Param p6Cutoff =
+        p1Cutoff.repeat("Pad 6 Cutoff", "pad6.cutoff", "Pad 6").activeUnless(p6Filter, {"off"});
+    Param p6Resonance = p1Resonance.repeat("Pad 6 Resonance", "pad6.resonance", "Pad 6")
+                            .activeUnless(p6Filter, {"off"});
+    Param p6Velocity = p1Velocity.repeat("Pad 6 Velocity", "pad6.velocity", "Pad 6");
+    Param p6Vary = p1Vary.repeat("Pad 6 Vary", "pad6.vary", "Pad 6");
+    Param p6Choke = p1Choke.repeat("Pad 6 Choke", "pad6.choke", "Pad 6");
+    Param p6Output = p1Output.repeat("Pad 6 Output", "pad6.output", "Pad 6");
 
     // Pad 7: GM's closed hat (key 42 from C2).
     AudioFile pad7 = audioFile("Pad 7")
                          .withKey("pad7")
                          .withDefault("factory:analog-hat.flac")
                          .help("Pad 7's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p7Level = decibels("Pad 7 Level", -60, 12, -6)
-                        .withKey("pad7.level")
-                        .in("Pad 7")
-                        .help("The pad's level.");
-    Param p7Pan = percent("Pad 7 Pan", 0, -100, 100)
-                      .withKey("pad7.pan")
-                      .in("Pad 7")
-                      .help("Where it sits, left to right.");
-    Param p7Tune =
-        semitones("Pad 7 Tune", -24, 24, 0)
-            .withKey("pad7.tune")
-            .in("Pad 7")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p7Start = percent("Pad 7 Start", 0)
-                        .withKey("pad7.start")
-                        .in("Pad 7")
-                        .help("Where in the file it starts; played backwards, where it ends.");
-    Param p7End = percent("Pad 7 End", 100)
-                      .withKey("pad7.end")
-                      .in("Pad 7")
-                      .help("Where it ends: the region between the two is what plays.");
-    Param p7Reverse = toggle("Pad 7 Reverse", false)
-                          .withKey("pad7.reverse")
-                          .in("Pad 7")
-                          .help("Play the region backwards, from its end to its start.");
-    Param p7Play = choice("Pad 7 Play", {"One-Shot", "Gated"}, 0)
-                       .keys({"one_shot", "gated"})
-                       .withKey("pad7.play")
-                       .in("Pad 7")
-                       .help(
-                           "One-Shot plays the region whatever the key does; Gated fades it "
-                           "through Release once the key is up.");
-    Param p7Attack = milliseconds("Pad 7 Attack", 0, 500, 0)
-                         .withKey("pad7.attack")
-                         .in("Pad 7")
-                         .help("How long it takes to rise at the start.");
-    Param p7Decay = milliseconds("Pad 7 Decay", 5, kFull, kFull)
-                        .withKey("pad7.decay")
-                        .in("Pad 7")
-                        .help(
-                            "How long it takes to fade to silence; at its top, Full, it does not "
-                            "fade and the region plays to its end.");
-    Param p7Release = milliseconds("Pad 7 Release", 1, 5000, 100)
-                          .withKey("pad7.release")
-                          .in("Pad 7")
-                          .activeWhen(p7Play, {"gated"})
-                          .help("How long a gated pad fades once its key is up.");
-    Param p7Filter = choice("Pad 7 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                         .keys({"off", "lowpass", "bandpass", "highpass"})
-                         .withKey("pad7.filter")
-                         .in("Pad 7")
-                         .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p7Cutoff = frequency("Pad 7 Cutoff", 20, 20000, 20000)
-                         .withKey("pad7.cutoff")
-                         .in("Pad 7")
-                         .activeUnless(p7Filter, {"off"})
-                         .help(
-                             "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                             "open, so set it with a band or high pass (choosing one in the editor "
-                             "moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p7Resonance = percent("Pad 7 Resonance", 0)
-                            .withKey("pad7.resonance")
-                            .in("Pad 7")
-                            .activeUnless(p7Filter, {"off"})
-                            .help("The filter's peak at its cutoff.");
-    Param p7Velocity = percent("Pad 7 Velocity", 70)
-                           .withKey("pad7.velocity")
-                           .in("Pad 7")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p7Vary = percent("Pad 7 Vary", 0)
-                       .withKey("pad7.vary")
-                       .in("Pad 7")
-                       .help(
-                           "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 dB "
-                           "of level and 1 ms further into the sound.");
-    Param p7Choke = choice("Pad 7 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 1)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad7.choke")
-                        .in("Pad 7")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p7Output =
-        choice("Pad 7 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad7.output")
-            .in("Pad 7")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p7Level = p1Level.repeat("Pad 7 Level", "pad7.level", "Pad 7", -6);
+    Param p7Pan = p1Pan.repeat("Pad 7 Pan", "pad7.pan", "Pad 7");
+    Param p7Tune = p1Tune.repeat("Pad 7 Tune", "pad7.tune", "Pad 7");
+    Param p7Start = p1Start.repeat("Pad 7 Start", "pad7.start", "Pad 7");
+    Param p7End = p1End.repeat("Pad 7 End", "pad7.end", "Pad 7");
+    Param p7Reverse = p1Reverse.repeat("Pad 7 Reverse", "pad7.reverse", "Pad 7");
+    Param p7Play = p1Play.repeat("Pad 7 Play", "pad7.play", "Pad 7");
+    Param p7Attack = p1Attack.repeat("Pad 7 Attack", "pad7.attack", "Pad 7");
+    Param p7Decay = p1Decay.repeat("Pad 7 Decay", "pad7.decay", "Pad 7");
+    Param p7Release =
+        p1Release.repeat("Pad 7 Release", "pad7.release", "Pad 7").activeWhen(p7Play, {"gated"});
+    Param p7Filter = p1Filter.repeat("Pad 7 Filter", "pad7.filter", "Pad 7");
+    Param p7Cutoff =
+        p1Cutoff.repeat("Pad 7 Cutoff", "pad7.cutoff", "Pad 7").activeUnless(p7Filter, {"off"});
+    Param p7Resonance = p1Resonance.repeat("Pad 7 Resonance", "pad7.resonance", "Pad 7")
+                            .activeUnless(p7Filter, {"off"});
+    Param p7Velocity = p1Velocity.repeat("Pad 7 Velocity", "pad7.velocity", "Pad 7");
+    Param p7Vary = p1Vary.repeat("Pad 7 Vary", "pad7.vary", "Pad 7");
+    Param p7Choke = p1Choke.repeat("Pad 7 Choke", "pad7.choke", "Pad 7", 1);
+    Param p7Output = p1Output.repeat("Pad 7 Output", "pad7.output", "Pad 7");
 
     // Pad 8: GM's high floor tom (key 43 from C2).
     AudioFile pad8 = audioFile("Pad 8")
                          .withKey("pad8")
                          .withDefault("factory:analog-tom.flac")
                          .help("Pad 8's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p8Level = decibels("Pad 8 Level", -60, 12, -3)
-                        .withKey("pad8.level")
-                        .in("Pad 8")
-                        .help("The pad's level.");
-    Param p8Pan = percent("Pad 8 Pan", 0, -100, 100)
-                      .withKey("pad8.pan")
-                      .in("Pad 8")
-                      .help("Where it sits, left to right.");
-    Param p8Tune =
-        semitones("Pad 8 Tune", -24, 24, -3)
-            .withKey("pad8.tune")
-            .in("Pad 8")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p8Start = percent("Pad 8 Start", 0)
-                        .withKey("pad8.start")
-                        .in("Pad 8")
-                        .help("Where in the file it starts; played backwards, where it ends.");
-    Param p8End = percent("Pad 8 End", 100)
-                      .withKey("pad8.end")
-                      .in("Pad 8")
-                      .help("Where it ends: the region between the two is what plays.");
-    Param p8Reverse = toggle("Pad 8 Reverse", false)
-                          .withKey("pad8.reverse")
-                          .in("Pad 8")
-                          .help("Play the region backwards, from its end to its start.");
-    Param p8Play = choice("Pad 8 Play", {"One-Shot", "Gated"}, 0)
-                       .keys({"one_shot", "gated"})
-                       .withKey("pad8.play")
-                       .in("Pad 8")
-                       .help(
-                           "One-Shot plays the region whatever the key does; Gated fades it "
-                           "through Release once the key is up.");
-    Param p8Attack = milliseconds("Pad 8 Attack", 0, 500, 0)
-                         .withKey("pad8.attack")
-                         .in("Pad 8")
-                         .help("How long it takes to rise at the start.");
-    Param p8Decay = milliseconds("Pad 8 Decay", 5, kFull, kFull)
-                        .withKey("pad8.decay")
-                        .in("Pad 8")
-                        .help(
-                            "How long it takes to fade to silence; at its top, Full, it does not "
-                            "fade and the region plays to its end.");
-    Param p8Release = milliseconds("Pad 8 Release", 1, 5000, 100)
-                          .withKey("pad8.release")
-                          .in("Pad 8")
-                          .activeWhen(p8Play, {"gated"})
-                          .help("How long a gated pad fades once its key is up.");
-    Param p8Filter = choice("Pad 8 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                         .keys({"off", "lowpass", "bandpass", "highpass"})
-                         .withKey("pad8.filter")
-                         .in("Pad 8")
-                         .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p8Cutoff = frequency("Pad 8 Cutoff", 20, 20000, 20000)
-                         .withKey("pad8.cutoff")
-                         .in("Pad 8")
-                         .activeUnless(p8Filter, {"off"})
-                         .help(
-                             "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                             "open, so set it with a band or high pass (choosing one in the editor "
-                             "moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p8Resonance = percent("Pad 8 Resonance", 0)
-                            .withKey("pad8.resonance")
-                            .in("Pad 8")
-                            .activeUnless(p8Filter, {"off"})
-                            .help("The filter's peak at its cutoff.");
-    Param p8Velocity = percent("Pad 8 Velocity", 70)
-                           .withKey("pad8.velocity")
-                           .in("Pad 8")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p8Vary = percent("Pad 8 Vary", 0)
-                       .withKey("pad8.vary")
-                       .in("Pad 8")
-                       .help(
-                           "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 dB "
-                           "of level and 1 ms further into the sound.");
-    Param p8Choke = choice("Pad 8 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad8.choke")
-                        .in("Pad 8")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p8Output =
-        choice("Pad 8 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad8.output")
-            .in("Pad 8")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p8Level = p1Level.repeat("Pad 8 Level", "pad8.level", "Pad 8", -3);
+    Param p8Pan = p1Pan.repeat("Pad 8 Pan", "pad8.pan", "Pad 8");
+    Param p8Tune = p1Tune.repeat("Pad 8 Tune", "pad8.tune", "Pad 8", -3);
+    Param p8Start = p1Start.repeat("Pad 8 Start", "pad8.start", "Pad 8");
+    Param p8End = p1End.repeat("Pad 8 End", "pad8.end", "Pad 8");
+    Param p8Reverse = p1Reverse.repeat("Pad 8 Reverse", "pad8.reverse", "Pad 8");
+    Param p8Play = p1Play.repeat("Pad 8 Play", "pad8.play", "Pad 8");
+    Param p8Attack = p1Attack.repeat("Pad 8 Attack", "pad8.attack", "Pad 8");
+    Param p8Decay = p1Decay.repeat("Pad 8 Decay", "pad8.decay", "Pad 8");
+    Param p8Release =
+        p1Release.repeat("Pad 8 Release", "pad8.release", "Pad 8").activeWhen(p8Play, {"gated"});
+    Param p8Filter = p1Filter.repeat("Pad 8 Filter", "pad8.filter", "Pad 8");
+    Param p8Cutoff =
+        p1Cutoff.repeat("Pad 8 Cutoff", "pad8.cutoff", "Pad 8").activeUnless(p8Filter, {"off"});
+    Param p8Resonance = p1Resonance.repeat("Pad 8 Resonance", "pad8.resonance", "Pad 8")
+                            .activeUnless(p8Filter, {"off"});
+    Param p8Velocity = p1Velocity.repeat("Pad 8 Velocity", "pad8.velocity", "Pad 8");
+    Param p8Vary = p1Vary.repeat("Pad 8 Vary", "pad8.vary", "Pad 8");
+    Param p8Choke = p1Choke.repeat("Pad 8 Choke", "pad8.choke", "Pad 8");
+    Param p8Output = p1Output.repeat("Pad 8 Output", "pad8.output", "Pad 8");
 
     // Pad 9: GM's pedal hat (key 44 from C2).
     AudioFile pad9 = audioFile("Pad 9")
                          .withKey("pad9")
                          .withDefault("factory:analog-hat.flac")
                          .help("Pad 9's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p9Level = decibels("Pad 9 Level", -60, 12, -8)
-                        .withKey("pad9.level")
-                        .in("Pad 9")
-                        .help("The pad's level.");
-    Param p9Pan = percent("Pad 9 Pan", 0, -100, 100)
-                      .withKey("pad9.pan")
-                      .in("Pad 9")
-                      .help("Where it sits, left to right.");
-    Param p9Tune =
-        semitones("Pad 9 Tune", -24, 24, -2)
-            .withKey("pad9.tune")
-            .in("Pad 9")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p9Start = percent("Pad 9 Start", 0)
-                        .withKey("pad9.start")
-                        .in("Pad 9")
-                        .help("Where in the file it starts; played backwards, where it ends.");
-    Param p9End = percent("Pad 9 End", 100)
-                      .withKey("pad9.end")
-                      .in("Pad 9")
-                      .help("Where it ends: the region between the two is what plays.");
-    Param p9Reverse = toggle("Pad 9 Reverse", false)
-                          .withKey("pad9.reverse")
-                          .in("Pad 9")
-                          .help("Play the region backwards, from its end to its start.");
-    Param p9Play = choice("Pad 9 Play", {"One-Shot", "Gated"}, 0)
-                       .keys({"one_shot", "gated"})
-                       .withKey("pad9.play")
-                       .in("Pad 9")
-                       .help(
-                           "One-Shot plays the region whatever the key does; Gated fades it "
-                           "through Release once the key is up.");
-    Param p9Attack = milliseconds("Pad 9 Attack", 0, 500, 0)
-                         .withKey("pad9.attack")
-                         .in("Pad 9")
-                         .help("How long it takes to rise at the start.");
-    Param p9Decay = milliseconds("Pad 9 Decay", 5, kFull, 40)
-                        .withKey("pad9.decay")
-                        .in("Pad 9")
-                        .help(
-                            "How long it takes to fade to silence; at its top, Full, it does not "
-                            "fade and the region plays to its end.");
-    Param p9Release = milliseconds("Pad 9 Release", 1, 5000, 100)
-                          .withKey("pad9.release")
-                          .in("Pad 9")
-                          .activeWhen(p9Play, {"gated"})
-                          .help("How long a gated pad fades once its key is up.");
-    Param p9Filter = choice("Pad 9 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                         .keys({"off", "lowpass", "bandpass", "highpass"})
-                         .withKey("pad9.filter")
-                         .in("Pad 9")
-                         .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p9Cutoff = frequency("Pad 9 Cutoff", 20, 20000, 20000)
-                         .withKey("pad9.cutoff")
-                         .in("Pad 9")
-                         .activeUnless(p9Filter, {"off"})
-                         .help(
-                             "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                             "open, so set it with a band or high pass (choosing one in the editor "
-                             "moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p9Resonance = percent("Pad 9 Resonance", 0)
-                            .withKey("pad9.resonance")
-                            .in("Pad 9")
-                            .activeUnless(p9Filter, {"off"})
-                            .help("The filter's peak at its cutoff.");
-    Param p9Velocity = percent("Pad 9 Velocity", 70)
-                           .withKey("pad9.velocity")
-                           .in("Pad 9")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p9Vary = percent("Pad 9 Vary", 0)
-                       .withKey("pad9.vary")
-                       .in("Pad 9")
-                       .help(
-                           "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 dB "
-                           "of level and 1 ms further into the sound.");
-    Param p9Choke = choice("Pad 9 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 1)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad9.choke")
-                        .in("Pad 9")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p9Output =
-        choice("Pad 9 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad9.output")
-            .in("Pad 9")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p9Level = p1Level.repeat("Pad 9 Level", "pad9.level", "Pad 9", -8);
+    Param p9Pan = p1Pan.repeat("Pad 9 Pan", "pad9.pan", "Pad 9");
+    Param p9Tune = p1Tune.repeat("Pad 9 Tune", "pad9.tune", "Pad 9", -2);
+    Param p9Start = p1Start.repeat("Pad 9 Start", "pad9.start", "Pad 9");
+    Param p9End = p1End.repeat("Pad 9 End", "pad9.end", "Pad 9");
+    Param p9Reverse = p1Reverse.repeat("Pad 9 Reverse", "pad9.reverse", "Pad 9");
+    Param p9Play = p1Play.repeat("Pad 9 Play", "pad9.play", "Pad 9");
+    Param p9Attack = p1Attack.repeat("Pad 9 Attack", "pad9.attack", "Pad 9");
+    Param p9Decay = p1Decay.repeat("Pad 9 Decay", "pad9.decay", "Pad 9", 40);
+    Param p9Release =
+        p1Release.repeat("Pad 9 Release", "pad9.release", "Pad 9").activeWhen(p9Play, {"gated"});
+    Param p9Filter = p1Filter.repeat("Pad 9 Filter", "pad9.filter", "Pad 9");
+    Param p9Cutoff =
+        p1Cutoff.repeat("Pad 9 Cutoff", "pad9.cutoff", "Pad 9").activeUnless(p9Filter, {"off"});
+    Param p9Resonance = p1Resonance.repeat("Pad 9 Resonance", "pad9.resonance", "Pad 9")
+                            .activeUnless(p9Filter, {"off"});
+    Param p9Velocity = p1Velocity.repeat("Pad 9 Velocity", "pad9.velocity", "Pad 9");
+    Param p9Vary = p1Vary.repeat("Pad 9 Vary", "pad9.vary", "Pad 9");
+    Param p9Choke = p1Choke.repeat("Pad 9 Choke", "pad9.choke", "Pad 9", 1);
+    Param p9Output = p1Output.repeat("Pad 9 Output", "pad9.output", "Pad 9");
 
     // Pad 10: GM's low tom (key 45 from C2).
     AudioFile pad10 =
@@ -1406,100 +816,26 @@ struct Pollard : Instrument {
             .withKey("pad10")
             .withDefault("factory:analog-tom.flac")
             .help("Pad 10's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p10Level = decibels("Pad 10 Level", -60, 12, -3)
-                         .withKey("pad10.level")
-                         .in("Pad 10")
-                         .help("The pad's level.");
-    Param p10Pan = percent("Pad 10 Pan", 0, -100, 100)
-                       .withKey("pad10.pan")
-                       .in("Pad 10")
-                       .help("Where it sits, left to right.");
-    Param p10Tune =
-        semitones("Pad 10 Tune", -24, 24, -1)
-            .withKey("pad10.tune")
-            .in("Pad 10")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p10Start = percent("Pad 10 Start", 0)
-                         .withKey("pad10.start")
-                         .in("Pad 10")
-                         .help("Where in the file it starts; played backwards, where it ends.");
-    Param p10End = percent("Pad 10 End", 100)
-                       .withKey("pad10.end")
-                       .in("Pad 10")
-                       .help("Where it ends: the region between the two is what plays.");
-    Param p10Reverse = toggle("Pad 10 Reverse", false)
-                           .withKey("pad10.reverse")
-                           .in("Pad 10")
-                           .help("Play the region backwards, from its end to its start.");
-    Param p10Play = choice("Pad 10 Play", {"One-Shot", "Gated"}, 0)
-                        .keys({"one_shot", "gated"})
-                        .withKey("pad10.play")
-                        .in("Pad 10")
-                        .help(
-                            "One-Shot plays the region whatever the key does; Gated fades it "
-                            "through Release once the key is up.");
-    Param p10Attack = milliseconds("Pad 10 Attack", 0, 500, 0)
-                          .withKey("pad10.attack")
-                          .in("Pad 10")
-                          .help("How long it takes to rise at the start.");
-    Param p10Decay = milliseconds("Pad 10 Decay", 5, kFull, kFull)
-                         .withKey("pad10.decay")
-                         .in("Pad 10")
-                         .help(
-                             "How long it takes to fade to silence; at its top, Full, it does not "
-                             "fade and the region plays to its end.");
-    Param p10Release = milliseconds("Pad 10 Release", 1, 5000, 100)
-                           .withKey("pad10.release")
-                           .in("Pad 10")
-                           .activeWhen(p10Play, {"gated"})
-                           .help("How long a gated pad fades once its key is up.");
-    Param p10Filter = choice("Pad 10 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                          .keys({"off", "lowpass", "bandpass", "highpass"})
-                          .withKey("pad10.filter")
-                          .in("Pad 10")
-                          .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p10Cutoff = frequency("Pad 10 Cutoff", 20, 20000, 20000)
-                          .withKey("pad10.cutoff")
-                          .in("Pad 10")
-                          .activeUnless(p10Filter, {"off"})
-                          .help(
-                              "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                              "open, so set it with a band or high pass (choosing one in the "
-                              "editor moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p10Resonance = percent("Pad 10 Resonance", 0)
-                             .withKey("pad10.resonance")
-                             .in("Pad 10")
-                             .activeUnless(p10Filter, {"off"})
-                             .help("The filter's peak at its cutoff.");
-    Param p10Velocity = percent("Pad 10 Velocity", 70)
-                            .withKey("pad10.velocity")
-                            .in("Pad 10")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p10Vary = percent("Pad 10 Vary", 0)
-                        .withKey("pad10.vary")
-                        .in("Pad 10")
-                        .help(
-                            "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 "
-                            "dB of level and 1 ms further into the sound.");
-    Param p10Choke = choice("Pad 10 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad10.choke")
-                         .in("Pad 10")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p10Output =
-        choice("Pad 10 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad10.output")
-            .in("Pad 10")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p10Level = p1Level.repeat("Pad 10 Level", "pad10.level", "Pad 10", -3);
+    Param p10Pan = p1Pan.repeat("Pad 10 Pan", "pad10.pan", "Pad 10");
+    Param p10Tune = p1Tune.repeat("Pad 10 Tune", "pad10.tune", "Pad 10", -1);
+    Param p10Start = p1Start.repeat("Pad 10 Start", "pad10.start", "Pad 10");
+    Param p10End = p1End.repeat("Pad 10 End", "pad10.end", "Pad 10");
+    Param p10Reverse = p1Reverse.repeat("Pad 10 Reverse", "pad10.reverse", "Pad 10");
+    Param p10Play = p1Play.repeat("Pad 10 Play", "pad10.play", "Pad 10");
+    Param p10Attack = p1Attack.repeat("Pad 10 Attack", "pad10.attack", "Pad 10");
+    Param p10Decay = p1Decay.repeat("Pad 10 Decay", "pad10.decay", "Pad 10");
+    Param p10Release = p1Release.repeat("Pad 10 Release", "pad10.release", "Pad 10")
+                           .activeWhen(p10Play, {"gated"});
+    Param p10Filter = p1Filter.repeat("Pad 10 Filter", "pad10.filter", "Pad 10");
+    Param p10Cutoff =
+        p1Cutoff.repeat("Pad 10 Cutoff", "pad10.cutoff", "Pad 10").activeUnless(p10Filter, {"off"});
+    Param p10Resonance = p1Resonance.repeat("Pad 10 Resonance", "pad10.resonance", "Pad 10")
+                             .activeUnless(p10Filter, {"off"});
+    Param p10Velocity = p1Velocity.repeat("Pad 10 Velocity", "pad10.velocity", "Pad 10");
+    Param p10Vary = p1Vary.repeat("Pad 10 Vary", "pad10.vary", "Pad 10");
+    Param p10Choke = p1Choke.repeat("Pad 10 Choke", "pad10.choke", "Pad 10");
+    Param p10Output = p1Output.repeat("Pad 10 Output", "pad10.output", "Pad 10");
 
     // Pad 11: GM's open hat (key 46 from C2).
     AudioFile pad11 =
@@ -1507,100 +843,26 @@ struct Pollard : Instrument {
             .withKey("pad11")
             .withDefault("factory:analog-open-hat.flac")
             .help("Pad 11's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p11Level = decibels("Pad 11 Level", -60, 12, -6)
-                         .withKey("pad11.level")
-                         .in("Pad 11")
-                         .help("The pad's level.");
-    Param p11Pan = percent("Pad 11 Pan", 0, -100, 100)
-                       .withKey("pad11.pan")
-                       .in("Pad 11")
-                       .help("Where it sits, left to right.");
-    Param p11Tune =
-        semitones("Pad 11 Tune", -24, 24, 0)
-            .withKey("pad11.tune")
-            .in("Pad 11")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p11Start = percent("Pad 11 Start", 0)
-                         .withKey("pad11.start")
-                         .in("Pad 11")
-                         .help("Where in the file it starts; played backwards, where it ends.");
-    Param p11End = percent("Pad 11 End", 100)
-                       .withKey("pad11.end")
-                       .in("Pad 11")
-                       .help("Where it ends: the region between the two is what plays.");
-    Param p11Reverse = toggle("Pad 11 Reverse", false)
-                           .withKey("pad11.reverse")
-                           .in("Pad 11")
-                           .help("Play the region backwards, from its end to its start.");
-    Param p11Play = choice("Pad 11 Play", {"One-Shot", "Gated"}, 0)
-                        .keys({"one_shot", "gated"})
-                        .withKey("pad11.play")
-                        .in("Pad 11")
-                        .help(
-                            "One-Shot plays the region whatever the key does; Gated fades it "
-                            "through Release once the key is up.");
-    Param p11Attack = milliseconds("Pad 11 Attack", 0, 500, 0)
-                          .withKey("pad11.attack")
-                          .in("Pad 11")
-                          .help("How long it takes to rise at the start.");
-    Param p11Decay = milliseconds("Pad 11 Decay", 5, kFull, kFull)
-                         .withKey("pad11.decay")
-                         .in("Pad 11")
-                         .help(
-                             "How long it takes to fade to silence; at its top, Full, it does not "
-                             "fade and the region plays to its end.");
-    Param p11Release = milliseconds("Pad 11 Release", 1, 5000, 100)
-                           .withKey("pad11.release")
-                           .in("Pad 11")
-                           .activeWhen(p11Play, {"gated"})
-                           .help("How long a gated pad fades once its key is up.");
-    Param p11Filter = choice("Pad 11 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                          .keys({"off", "lowpass", "bandpass", "highpass"})
-                          .withKey("pad11.filter")
-                          .in("Pad 11")
-                          .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p11Cutoff = frequency("Pad 11 Cutoff", 20, 20000, 20000)
-                          .withKey("pad11.cutoff")
-                          .in("Pad 11")
-                          .activeUnless(p11Filter, {"off"})
-                          .help(
-                              "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                              "open, so set it with a band or high pass (choosing one in the "
-                              "editor moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p11Resonance = percent("Pad 11 Resonance", 0)
-                             .withKey("pad11.resonance")
-                             .in("Pad 11")
-                             .activeUnless(p11Filter, {"off"})
-                             .help("The filter's peak at its cutoff.");
-    Param p11Velocity = percent("Pad 11 Velocity", 70)
-                            .withKey("pad11.velocity")
-                            .in("Pad 11")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p11Vary = percent("Pad 11 Vary", 0)
-                        .withKey("pad11.vary")
-                        .in("Pad 11")
-                        .help(
-                            "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 "
-                            "dB of level and 1 ms further into the sound.");
-    Param p11Choke = choice("Pad 11 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 1)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad11.choke")
-                         .in("Pad 11")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p11Output =
-        choice("Pad 11 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad11.output")
-            .in("Pad 11")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p11Level = p1Level.repeat("Pad 11 Level", "pad11.level", "Pad 11", -6);
+    Param p11Pan = p1Pan.repeat("Pad 11 Pan", "pad11.pan", "Pad 11");
+    Param p11Tune = p1Tune.repeat("Pad 11 Tune", "pad11.tune", "Pad 11");
+    Param p11Start = p1Start.repeat("Pad 11 Start", "pad11.start", "Pad 11");
+    Param p11End = p1End.repeat("Pad 11 End", "pad11.end", "Pad 11");
+    Param p11Reverse = p1Reverse.repeat("Pad 11 Reverse", "pad11.reverse", "Pad 11");
+    Param p11Play = p1Play.repeat("Pad 11 Play", "pad11.play", "Pad 11");
+    Param p11Attack = p1Attack.repeat("Pad 11 Attack", "pad11.attack", "Pad 11");
+    Param p11Decay = p1Decay.repeat("Pad 11 Decay", "pad11.decay", "Pad 11");
+    Param p11Release = p1Release.repeat("Pad 11 Release", "pad11.release", "Pad 11")
+                           .activeWhen(p11Play, {"gated"});
+    Param p11Filter = p1Filter.repeat("Pad 11 Filter", "pad11.filter", "Pad 11");
+    Param p11Cutoff =
+        p1Cutoff.repeat("Pad 11 Cutoff", "pad11.cutoff", "Pad 11").activeUnless(p11Filter, {"off"});
+    Param p11Resonance = p1Resonance.repeat("Pad 11 Resonance", "pad11.resonance", "Pad 11")
+                             .activeUnless(p11Filter, {"off"});
+    Param p11Velocity = p1Velocity.repeat("Pad 11 Velocity", "pad11.velocity", "Pad 11");
+    Param p11Vary = p1Vary.repeat("Pad 11 Vary", "pad11.vary", "Pad 11");
+    Param p11Choke = p1Choke.repeat("Pad 11 Choke", "pad11.choke", "Pad 11", 1);
+    Param p11Output = p1Output.repeat("Pad 11 Output", "pad11.output", "Pad 11");
 
     // Pad 12: GM's low-mid tom (key 47 from C2).
     AudioFile pad12 =
@@ -1608,100 +870,26 @@ struct Pollard : Instrument {
             .withKey("pad12")
             .withDefault("factory:analog-tom.flac")
             .help("Pad 12's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p12Level = decibels("Pad 12 Level", -60, 12, -3)
-                         .withKey("pad12.level")
-                         .in("Pad 12")
-                         .help("The pad's level.");
-    Param p12Pan = percent("Pad 12 Pan", 0, -100, 100)
-                       .withKey("pad12.pan")
-                       .in("Pad 12")
-                       .help("Where it sits, left to right.");
-    Param p12Tune =
-        semitones("Pad 12 Tune", -24, 24, 1)
-            .withKey("pad12.tune")
-            .in("Pad 12")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p12Start = percent("Pad 12 Start", 0)
-                         .withKey("pad12.start")
-                         .in("Pad 12")
-                         .help("Where in the file it starts; played backwards, where it ends.");
-    Param p12End = percent("Pad 12 End", 100)
-                       .withKey("pad12.end")
-                       .in("Pad 12")
-                       .help("Where it ends: the region between the two is what plays.");
-    Param p12Reverse = toggle("Pad 12 Reverse", false)
-                           .withKey("pad12.reverse")
-                           .in("Pad 12")
-                           .help("Play the region backwards, from its end to its start.");
-    Param p12Play = choice("Pad 12 Play", {"One-Shot", "Gated"}, 0)
-                        .keys({"one_shot", "gated"})
-                        .withKey("pad12.play")
-                        .in("Pad 12")
-                        .help(
-                            "One-Shot plays the region whatever the key does; Gated fades it "
-                            "through Release once the key is up.");
-    Param p12Attack = milliseconds("Pad 12 Attack", 0, 500, 0)
-                          .withKey("pad12.attack")
-                          .in("Pad 12")
-                          .help("How long it takes to rise at the start.");
-    Param p12Decay = milliseconds("Pad 12 Decay", 5, kFull, kFull)
-                         .withKey("pad12.decay")
-                         .in("Pad 12")
-                         .help(
-                             "How long it takes to fade to silence; at its top, Full, it does not "
-                             "fade and the region plays to its end.");
-    Param p12Release = milliseconds("Pad 12 Release", 1, 5000, 100)
-                           .withKey("pad12.release")
-                           .in("Pad 12")
-                           .activeWhen(p12Play, {"gated"})
-                           .help("How long a gated pad fades once its key is up.");
-    Param p12Filter = choice("Pad 12 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                          .keys({"off", "lowpass", "bandpass", "highpass"})
-                          .withKey("pad12.filter")
-                          .in("Pad 12")
-                          .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p12Cutoff = frequency("Pad 12 Cutoff", 20, 20000, 20000)
-                          .withKey("pad12.cutoff")
-                          .in("Pad 12")
-                          .activeUnless(p12Filter, {"off"})
-                          .help(
-                              "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                              "open, so set it with a band or high pass (choosing one in the "
-                              "editor moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p12Resonance = percent("Pad 12 Resonance", 0)
-                             .withKey("pad12.resonance")
-                             .in("Pad 12")
-                             .activeUnless(p12Filter, {"off"})
-                             .help("The filter's peak at its cutoff.");
-    Param p12Velocity = percent("Pad 12 Velocity", 70)
-                            .withKey("pad12.velocity")
-                            .in("Pad 12")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p12Vary = percent("Pad 12 Vary", 0)
-                        .withKey("pad12.vary")
-                        .in("Pad 12")
-                        .help(
-                            "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 "
-                            "dB of level and 1 ms further into the sound.");
-    Param p12Choke = choice("Pad 12 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad12.choke")
-                         .in("Pad 12")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p12Output =
-        choice("Pad 12 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad12.output")
-            .in("Pad 12")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p12Level = p1Level.repeat("Pad 12 Level", "pad12.level", "Pad 12", -3);
+    Param p12Pan = p1Pan.repeat("Pad 12 Pan", "pad12.pan", "Pad 12");
+    Param p12Tune = p1Tune.repeat("Pad 12 Tune", "pad12.tune", "Pad 12", 1);
+    Param p12Start = p1Start.repeat("Pad 12 Start", "pad12.start", "Pad 12");
+    Param p12End = p1End.repeat("Pad 12 End", "pad12.end", "Pad 12");
+    Param p12Reverse = p1Reverse.repeat("Pad 12 Reverse", "pad12.reverse", "Pad 12");
+    Param p12Play = p1Play.repeat("Pad 12 Play", "pad12.play", "Pad 12");
+    Param p12Attack = p1Attack.repeat("Pad 12 Attack", "pad12.attack", "Pad 12");
+    Param p12Decay = p1Decay.repeat("Pad 12 Decay", "pad12.decay", "Pad 12");
+    Param p12Release = p1Release.repeat("Pad 12 Release", "pad12.release", "Pad 12")
+                           .activeWhen(p12Play, {"gated"});
+    Param p12Filter = p1Filter.repeat("Pad 12 Filter", "pad12.filter", "Pad 12");
+    Param p12Cutoff =
+        p1Cutoff.repeat("Pad 12 Cutoff", "pad12.cutoff", "Pad 12").activeUnless(p12Filter, {"off"});
+    Param p12Resonance = p1Resonance.repeat("Pad 12 Resonance", "pad12.resonance", "Pad 12")
+                             .activeUnless(p12Filter, {"off"});
+    Param p12Velocity = p1Velocity.repeat("Pad 12 Velocity", "pad12.velocity", "Pad 12");
+    Param p12Vary = p1Vary.repeat("Pad 12 Vary", "pad12.vary", "Pad 12");
+    Param p12Choke = p1Choke.repeat("Pad 12 Choke", "pad12.choke", "Pad 12");
+    Param p12Output = p1Output.repeat("Pad 12 Output", "pad12.output", "Pad 12");
 
     // Pad 13: GM's high-mid tom (key 48 from C2).
     AudioFile pad13 =
@@ -1709,100 +897,26 @@ struct Pollard : Instrument {
             .withKey("pad13")
             .withDefault("factory:analog-tom.flac")
             .help("Pad 13's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p13Level = decibels("Pad 13 Level", -60, 12, -3)
-                         .withKey("pad13.level")
-                         .in("Pad 13")
-                         .help("The pad's level.");
-    Param p13Pan = percent("Pad 13 Pan", 0, -100, 100)
-                       .withKey("pad13.pan")
-                       .in("Pad 13")
-                       .help("Where it sits, left to right.");
-    Param p13Tune =
-        semitones("Pad 13 Tune", -24, 24, 3)
-            .withKey("pad13.tune")
-            .in("Pad 13")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p13Start = percent("Pad 13 Start", 0)
-                         .withKey("pad13.start")
-                         .in("Pad 13")
-                         .help("Where in the file it starts; played backwards, where it ends.");
-    Param p13End = percent("Pad 13 End", 100)
-                       .withKey("pad13.end")
-                       .in("Pad 13")
-                       .help("Where it ends: the region between the two is what plays.");
-    Param p13Reverse = toggle("Pad 13 Reverse", false)
-                           .withKey("pad13.reverse")
-                           .in("Pad 13")
-                           .help("Play the region backwards, from its end to its start.");
-    Param p13Play = choice("Pad 13 Play", {"One-Shot", "Gated"}, 0)
-                        .keys({"one_shot", "gated"})
-                        .withKey("pad13.play")
-                        .in("Pad 13")
-                        .help(
-                            "One-Shot plays the region whatever the key does; Gated fades it "
-                            "through Release once the key is up.");
-    Param p13Attack = milliseconds("Pad 13 Attack", 0, 500, 0)
-                          .withKey("pad13.attack")
-                          .in("Pad 13")
-                          .help("How long it takes to rise at the start.");
-    Param p13Decay = milliseconds("Pad 13 Decay", 5, kFull, kFull)
-                         .withKey("pad13.decay")
-                         .in("Pad 13")
-                         .help(
-                             "How long it takes to fade to silence; at its top, Full, it does not "
-                             "fade and the region plays to its end.");
-    Param p13Release = milliseconds("Pad 13 Release", 1, 5000, 100)
-                           .withKey("pad13.release")
-                           .in("Pad 13")
-                           .activeWhen(p13Play, {"gated"})
-                           .help("How long a gated pad fades once its key is up.");
-    Param p13Filter = choice("Pad 13 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                          .keys({"off", "lowpass", "bandpass", "highpass"})
-                          .withKey("pad13.filter")
-                          .in("Pad 13")
-                          .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p13Cutoff = frequency("Pad 13 Cutoff", 20, 20000, 20000)
-                          .withKey("pad13.cutoff")
-                          .in("Pad 13")
-                          .activeUnless(p13Filter, {"off"})
-                          .help(
-                              "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                              "open, so set it with a band or high pass (choosing one in the "
-                              "editor moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p13Resonance = percent("Pad 13 Resonance", 0)
-                             .withKey("pad13.resonance")
-                             .in("Pad 13")
-                             .activeUnless(p13Filter, {"off"})
-                             .help("The filter's peak at its cutoff.");
-    Param p13Velocity = percent("Pad 13 Velocity", 70)
-                            .withKey("pad13.velocity")
-                            .in("Pad 13")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p13Vary = percent("Pad 13 Vary", 0)
-                        .withKey("pad13.vary")
-                        .in("Pad 13")
-                        .help(
-                            "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 "
-                            "dB of level and 1 ms further into the sound.");
-    Param p13Choke = choice("Pad 13 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad13.choke")
-                         .in("Pad 13")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p13Output =
-        choice("Pad 13 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad13.output")
-            .in("Pad 13")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p13Level = p1Level.repeat("Pad 13 Level", "pad13.level", "Pad 13", -3);
+    Param p13Pan = p1Pan.repeat("Pad 13 Pan", "pad13.pan", "Pad 13");
+    Param p13Tune = p1Tune.repeat("Pad 13 Tune", "pad13.tune", "Pad 13", 3);
+    Param p13Start = p1Start.repeat("Pad 13 Start", "pad13.start", "Pad 13");
+    Param p13End = p1End.repeat("Pad 13 End", "pad13.end", "Pad 13");
+    Param p13Reverse = p1Reverse.repeat("Pad 13 Reverse", "pad13.reverse", "Pad 13");
+    Param p13Play = p1Play.repeat("Pad 13 Play", "pad13.play", "Pad 13");
+    Param p13Attack = p1Attack.repeat("Pad 13 Attack", "pad13.attack", "Pad 13");
+    Param p13Decay = p1Decay.repeat("Pad 13 Decay", "pad13.decay", "Pad 13");
+    Param p13Release = p1Release.repeat("Pad 13 Release", "pad13.release", "Pad 13")
+                           .activeWhen(p13Play, {"gated"});
+    Param p13Filter = p1Filter.repeat("Pad 13 Filter", "pad13.filter", "Pad 13");
+    Param p13Cutoff =
+        p1Cutoff.repeat("Pad 13 Cutoff", "pad13.cutoff", "Pad 13").activeUnless(p13Filter, {"off"});
+    Param p13Resonance = p1Resonance.repeat("Pad 13 Resonance", "pad13.resonance", "Pad 13")
+                             .activeUnless(p13Filter, {"off"});
+    Param p13Velocity = p1Velocity.repeat("Pad 13 Velocity", "pad13.velocity", "Pad 13");
+    Param p13Vary = p1Vary.repeat("Pad 13 Vary", "pad13.vary", "Pad 13");
+    Param p13Choke = p1Choke.repeat("Pad 13 Choke", "pad13.choke", "Pad 13");
+    Param p13Output = p1Output.repeat("Pad 13 Output", "pad13.output", "Pad 13");
 
     // Pad 14: GM's crash (key 49 from C2).
     AudioFile pad14 =
@@ -1810,100 +924,26 @@ struct Pollard : Instrument {
             .withKey("pad14")
             .withDefault("factory:analog-cymbal.flac")
             .help("Pad 14's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p14Level = decibels("Pad 14 Level", -60, 12, -8)
-                         .withKey("pad14.level")
-                         .in("Pad 14")
-                         .help("The pad's level.");
-    Param p14Pan = percent("Pad 14 Pan", 0, -100, 100)
-                       .withKey("pad14.pan")
-                       .in("Pad 14")
-                       .help("Where it sits, left to right.");
-    Param p14Tune =
-        semitones("Pad 14 Tune", -24, 24, 0)
-            .withKey("pad14.tune")
-            .in("Pad 14")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p14Start = percent("Pad 14 Start", 0)
-                         .withKey("pad14.start")
-                         .in("Pad 14")
-                         .help("Where in the file it starts; played backwards, where it ends.");
-    Param p14End = percent("Pad 14 End", 100)
-                       .withKey("pad14.end")
-                       .in("Pad 14")
-                       .help("Where it ends: the region between the two is what plays.");
-    Param p14Reverse = toggle("Pad 14 Reverse", false)
-                           .withKey("pad14.reverse")
-                           .in("Pad 14")
-                           .help("Play the region backwards, from its end to its start.");
-    Param p14Play = choice("Pad 14 Play", {"One-Shot", "Gated"}, 0)
-                        .keys({"one_shot", "gated"})
-                        .withKey("pad14.play")
-                        .in("Pad 14")
-                        .help(
-                            "One-Shot plays the region whatever the key does; Gated fades it "
-                            "through Release once the key is up.");
-    Param p14Attack = milliseconds("Pad 14 Attack", 0, 500, 0)
-                          .withKey("pad14.attack")
-                          .in("Pad 14")
-                          .help("How long it takes to rise at the start.");
-    Param p14Decay = milliseconds("Pad 14 Decay", 5, kFull, kFull)
-                         .withKey("pad14.decay")
-                         .in("Pad 14")
-                         .help(
-                             "How long it takes to fade to silence; at its top, Full, it does not "
-                             "fade and the region plays to its end.");
-    Param p14Release = milliseconds("Pad 14 Release", 1, 5000, 100)
-                           .withKey("pad14.release")
-                           .in("Pad 14")
-                           .activeWhen(p14Play, {"gated"})
-                           .help("How long a gated pad fades once its key is up.");
-    Param p14Filter = choice("Pad 14 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                          .keys({"off", "lowpass", "bandpass", "highpass"})
-                          .withKey("pad14.filter")
-                          .in("Pad 14")
-                          .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p14Cutoff = frequency("Pad 14 Cutoff", 20, 20000, 20000)
-                          .withKey("pad14.cutoff")
-                          .in("Pad 14")
-                          .activeUnless(p14Filter, {"off"})
-                          .help(
-                              "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                              "open, so set it with a band or high pass (choosing one in the "
-                              "editor moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p14Resonance = percent("Pad 14 Resonance", 0)
-                             .withKey("pad14.resonance")
-                             .in("Pad 14")
-                             .activeUnless(p14Filter, {"off"})
-                             .help("The filter's peak at its cutoff.");
-    Param p14Velocity = percent("Pad 14 Velocity", 70)
-                            .withKey("pad14.velocity")
-                            .in("Pad 14")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p14Vary = percent("Pad 14 Vary", 0)
-                        .withKey("pad14.vary")
-                        .in("Pad 14")
-                        .help(
-                            "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 "
-                            "dB of level and 1 ms further into the sound.");
-    Param p14Choke = choice("Pad 14 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad14.choke")
-                         .in("Pad 14")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p14Output =
-        choice("Pad 14 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad14.output")
-            .in("Pad 14")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p14Level = p1Level.repeat("Pad 14 Level", "pad14.level", "Pad 14", -8);
+    Param p14Pan = p1Pan.repeat("Pad 14 Pan", "pad14.pan", "Pad 14");
+    Param p14Tune = p1Tune.repeat("Pad 14 Tune", "pad14.tune", "Pad 14");
+    Param p14Start = p1Start.repeat("Pad 14 Start", "pad14.start", "Pad 14");
+    Param p14End = p1End.repeat("Pad 14 End", "pad14.end", "Pad 14");
+    Param p14Reverse = p1Reverse.repeat("Pad 14 Reverse", "pad14.reverse", "Pad 14");
+    Param p14Play = p1Play.repeat("Pad 14 Play", "pad14.play", "Pad 14");
+    Param p14Attack = p1Attack.repeat("Pad 14 Attack", "pad14.attack", "Pad 14");
+    Param p14Decay = p1Decay.repeat("Pad 14 Decay", "pad14.decay", "Pad 14");
+    Param p14Release = p1Release.repeat("Pad 14 Release", "pad14.release", "Pad 14")
+                           .activeWhen(p14Play, {"gated"});
+    Param p14Filter = p1Filter.repeat("Pad 14 Filter", "pad14.filter", "Pad 14");
+    Param p14Cutoff =
+        p1Cutoff.repeat("Pad 14 Cutoff", "pad14.cutoff", "Pad 14").activeUnless(p14Filter, {"off"});
+    Param p14Resonance = p1Resonance.repeat("Pad 14 Resonance", "pad14.resonance", "Pad 14")
+                             .activeUnless(p14Filter, {"off"});
+    Param p14Velocity = p1Velocity.repeat("Pad 14 Velocity", "pad14.velocity", "Pad 14");
+    Param p14Vary = p1Vary.repeat("Pad 14 Vary", "pad14.vary", "Pad 14");
+    Param p14Choke = p1Choke.repeat("Pad 14 Choke", "pad14.choke", "Pad 14");
+    Param p14Output = p1Output.repeat("Pad 14 Output", "pad14.output", "Pad 14");
 
     // Pad 15: GM's high tom (key 50 from C2).
     AudioFile pad15 =
@@ -1911,100 +951,26 @@ struct Pollard : Instrument {
             .withKey("pad15")
             .withDefault("factory:analog-tom.flac")
             .help("Pad 15's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p15Level = decibels("Pad 15 Level", -60, 12, -3)
-                         .withKey("pad15.level")
-                         .in("Pad 15")
-                         .help("The pad's level.");
-    Param p15Pan = percent("Pad 15 Pan", 0, -100, 100)
-                       .withKey("pad15.pan")
-                       .in("Pad 15")
-                       .help("Where it sits, left to right.");
-    Param p15Tune =
-        semitones("Pad 15 Tune", -24, 24, 5)
-            .withKey("pad15.tune")
-            .in("Pad 15")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p15Start = percent("Pad 15 Start", 0)
-                         .withKey("pad15.start")
-                         .in("Pad 15")
-                         .help("Where in the file it starts; played backwards, where it ends.");
-    Param p15End = percent("Pad 15 End", 100)
-                       .withKey("pad15.end")
-                       .in("Pad 15")
-                       .help("Where it ends: the region between the two is what plays.");
-    Param p15Reverse = toggle("Pad 15 Reverse", false)
-                           .withKey("pad15.reverse")
-                           .in("Pad 15")
-                           .help("Play the region backwards, from its end to its start.");
-    Param p15Play = choice("Pad 15 Play", {"One-Shot", "Gated"}, 0)
-                        .keys({"one_shot", "gated"})
-                        .withKey("pad15.play")
-                        .in("Pad 15")
-                        .help(
-                            "One-Shot plays the region whatever the key does; Gated fades it "
-                            "through Release once the key is up.");
-    Param p15Attack = milliseconds("Pad 15 Attack", 0, 500, 0)
-                          .withKey("pad15.attack")
-                          .in("Pad 15")
-                          .help("How long it takes to rise at the start.");
-    Param p15Decay = milliseconds("Pad 15 Decay", 5, kFull, kFull)
-                         .withKey("pad15.decay")
-                         .in("Pad 15")
-                         .help(
-                             "How long it takes to fade to silence; at its top, Full, it does not "
-                             "fade and the region plays to its end.");
-    Param p15Release = milliseconds("Pad 15 Release", 1, 5000, 100)
-                           .withKey("pad15.release")
-                           .in("Pad 15")
-                           .activeWhen(p15Play, {"gated"})
-                           .help("How long a gated pad fades once its key is up.");
-    Param p15Filter = choice("Pad 15 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                          .keys({"off", "lowpass", "bandpass", "highpass"})
-                          .withKey("pad15.filter")
-                          .in("Pad 15")
-                          .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p15Cutoff = frequency("Pad 15 Cutoff", 20, 20000, 20000)
-                          .withKey("pad15.cutoff")
-                          .in("Pad 15")
-                          .activeUnless(p15Filter, {"off"})
-                          .help(
-                              "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                              "open, so set it with a band or high pass (choosing one in the "
-                              "editor moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p15Resonance = percent("Pad 15 Resonance", 0)
-                             .withKey("pad15.resonance")
-                             .in("Pad 15")
-                             .activeUnless(p15Filter, {"off"})
-                             .help("The filter's peak at its cutoff.");
-    Param p15Velocity = percent("Pad 15 Velocity", 70)
-                            .withKey("pad15.velocity")
-                            .in("Pad 15")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p15Vary = percent("Pad 15 Vary", 0)
-                        .withKey("pad15.vary")
-                        .in("Pad 15")
-                        .help(
-                            "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 "
-                            "dB of level and 1 ms further into the sound.");
-    Param p15Choke = choice("Pad 15 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad15.choke")
-                         .in("Pad 15")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p15Output =
-        choice("Pad 15 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad15.output")
-            .in("Pad 15")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p15Level = p1Level.repeat("Pad 15 Level", "pad15.level", "Pad 15", -3);
+    Param p15Pan = p1Pan.repeat("Pad 15 Pan", "pad15.pan", "Pad 15");
+    Param p15Tune = p1Tune.repeat("Pad 15 Tune", "pad15.tune", "Pad 15", 5);
+    Param p15Start = p1Start.repeat("Pad 15 Start", "pad15.start", "Pad 15");
+    Param p15End = p1End.repeat("Pad 15 End", "pad15.end", "Pad 15");
+    Param p15Reverse = p1Reverse.repeat("Pad 15 Reverse", "pad15.reverse", "Pad 15");
+    Param p15Play = p1Play.repeat("Pad 15 Play", "pad15.play", "Pad 15");
+    Param p15Attack = p1Attack.repeat("Pad 15 Attack", "pad15.attack", "Pad 15");
+    Param p15Decay = p1Decay.repeat("Pad 15 Decay", "pad15.decay", "Pad 15");
+    Param p15Release = p1Release.repeat("Pad 15 Release", "pad15.release", "Pad 15")
+                           .activeWhen(p15Play, {"gated"});
+    Param p15Filter = p1Filter.repeat("Pad 15 Filter", "pad15.filter", "Pad 15");
+    Param p15Cutoff =
+        p1Cutoff.repeat("Pad 15 Cutoff", "pad15.cutoff", "Pad 15").activeUnless(p15Filter, {"off"});
+    Param p15Resonance = p1Resonance.repeat("Pad 15 Resonance", "pad15.resonance", "Pad 15")
+                             .activeUnless(p15Filter, {"off"});
+    Param p15Velocity = p1Velocity.repeat("Pad 15 Velocity", "pad15.velocity", "Pad 15");
+    Param p15Vary = p1Vary.repeat("Pad 15 Vary", "pad15.vary", "Pad 15");
+    Param p15Choke = p1Choke.repeat("Pad 15 Choke", "pad15.choke", "Pad 15");
+    Param p15Output = p1Output.repeat("Pad 15 Output", "pad15.output", "Pad 15");
 
     // Pad 16: GM's ride (key 51 from C2).
     AudioFile pad16 =
@@ -2012,100 +978,26 @@ struct Pollard : Instrument {
             .withKey("pad16")
             .withDefault("factory:fm-ride.flac")
             .help("Pad 16's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p16Level = decibels("Pad 16 Level", -60, 12, -9)
-                         .withKey("pad16.level")
-                         .in("Pad 16")
-                         .help("The pad's level.");
-    Param p16Pan = percent("Pad 16 Pan", 0, -100, 100)
-                       .withKey("pad16.pan")
-                       .in("Pad 16")
-                       .help("Where it sits, left to right.");
-    Param p16Tune =
-        semitones("Pad 16 Tune", -24, 24, 0)
-            .withKey("pad16.tune")
-            .in("Pad 16")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p16Start = percent("Pad 16 Start", 0)
-                         .withKey("pad16.start")
-                         .in("Pad 16")
-                         .help("Where in the file it starts; played backwards, where it ends.");
-    Param p16End = percent("Pad 16 End", 100)
-                       .withKey("pad16.end")
-                       .in("Pad 16")
-                       .help("Where it ends: the region between the two is what plays.");
-    Param p16Reverse = toggle("Pad 16 Reverse", false)
-                           .withKey("pad16.reverse")
-                           .in("Pad 16")
-                           .help("Play the region backwards, from its end to its start.");
-    Param p16Play = choice("Pad 16 Play", {"One-Shot", "Gated"}, 0)
-                        .keys({"one_shot", "gated"})
-                        .withKey("pad16.play")
-                        .in("Pad 16")
-                        .help(
-                            "One-Shot plays the region whatever the key does; Gated fades it "
-                            "through Release once the key is up.");
-    Param p16Attack = milliseconds("Pad 16 Attack", 0, 500, 0)
-                          .withKey("pad16.attack")
-                          .in("Pad 16")
-                          .help("How long it takes to rise at the start.");
-    Param p16Decay = milliseconds("Pad 16 Decay", 5, kFull, kFull)
-                         .withKey("pad16.decay")
-                         .in("Pad 16")
-                         .help(
-                             "How long it takes to fade to silence; at its top, Full, it does not "
-                             "fade and the region plays to its end.");
-    Param p16Release = milliseconds("Pad 16 Release", 1, 5000, 100)
-                           .withKey("pad16.release")
-                           .in("Pad 16")
-                           .activeWhen(p16Play, {"gated"})
-                           .help("How long a gated pad fades once its key is up.");
-    Param p16Filter = choice("Pad 16 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                          .keys({"off", "lowpass", "bandpass", "highpass"})
-                          .withKey("pad16.filter")
-                          .in("Pad 16")
-                          .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p16Cutoff = frequency("Pad 16 Cutoff", 20, 20000, 20000)
-                          .withKey("pad16.cutoff")
-                          .in("Pad 16")
-                          .activeUnless(p16Filter, {"off"})
-                          .help(
-                              "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                              "open, so set it with a band or high pass (choosing one in the "
-                              "editor moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p16Resonance = percent("Pad 16 Resonance", 0)
-                             .withKey("pad16.resonance")
-                             .in("Pad 16")
-                             .activeUnless(p16Filter, {"off"})
-                             .help("The filter's peak at its cutoff.");
-    Param p16Velocity = percent("Pad 16 Velocity", 70)
-                            .withKey("pad16.velocity")
-                            .in("Pad 16")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p16Vary = percent("Pad 16 Vary", 0)
-                        .withKey("pad16.vary")
-                        .in("Pad 16")
-                        .help(
-                            "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 "
-                            "dB of level and 1 ms further into the sound.");
-    Param p16Choke = choice("Pad 16 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad16.choke")
-                         .in("Pad 16")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p16Output =
-        choice("Pad 16 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad16.output")
-            .in("Pad 16")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param p16Level = p1Level.repeat("Pad 16 Level", "pad16.level", "Pad 16", -9);
+    Param p16Pan = p1Pan.repeat("Pad 16 Pan", "pad16.pan", "Pad 16");
+    Param p16Tune = p1Tune.repeat("Pad 16 Tune", "pad16.tune", "Pad 16");
+    Param p16Start = p1Start.repeat("Pad 16 Start", "pad16.start", "Pad 16");
+    Param p16End = p1End.repeat("Pad 16 End", "pad16.end", "Pad 16");
+    Param p16Reverse = p1Reverse.repeat("Pad 16 Reverse", "pad16.reverse", "Pad 16");
+    Param p16Play = p1Play.repeat("Pad 16 Play", "pad16.play", "Pad 16");
+    Param p16Attack = p1Attack.repeat("Pad 16 Attack", "pad16.attack", "Pad 16");
+    Param p16Decay = p1Decay.repeat("Pad 16 Decay", "pad16.decay", "Pad 16");
+    Param p16Release = p1Release.repeat("Pad 16 Release", "pad16.release", "Pad 16")
+                           .activeWhen(p16Play, {"gated"});
+    Param p16Filter = p1Filter.repeat("Pad 16 Filter", "pad16.filter", "Pad 16");
+    Param p16Cutoff =
+        p1Cutoff.repeat("Pad 16 Cutoff", "pad16.cutoff", "Pad 16").activeUnless(p16Filter, {"off"});
+    Param p16Resonance = p1Resonance.repeat("Pad 16 Resonance", "pad16.resonance", "Pad 16")
+                             .activeUnless(p16Filter, {"off"});
+    Param p16Velocity = p1Velocity.repeat("Pad 16 Velocity", "pad16.velocity", "Pad 16");
+    Param p16Vary = p1Vary.repeat("Pad 16 Vary", "pad16.vary", "Pad 16");
+    Param p16Choke = p1Choke.repeat("Pad 16 Choke", "pad16.choke", "Pad 16");
+    Param p16Output = p1Output.repeat("Pad 16 Output", "pad16.output", "Pad 16");
 
     // --- Every pad's ------------------------------------------------------------------------
 

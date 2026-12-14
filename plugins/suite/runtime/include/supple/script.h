@@ -251,6 +251,7 @@ struct ParamSpec {
     // How far routes may move it (.routeRange()), physical; its own range
     // when routeMin > routeMax.
     double routeMin = 1.0, routeMax = 0.0;
+    const Param* prototype = nullptr;
 
     // In a group, which the automatic editor and hosts show as a section.
     ParamSpec in(const char* g) const {
@@ -473,6 +474,23 @@ class Param {
     Param(const ParamSpec& spec);  // registers it with the plugin under construction
     Param(const Param& other);
     Param& operator=(const Param& other);
+
+    // Another control of the same kind, range, choices, behaviour and help.
+    // Its identity and any activity conditions belong to the new control.
+    ParamSpec repeat(const char* name, const char* key, const char* group, double initial) const {
+        ParamSpec s;
+        s.prototype = this;
+        s.name = name;
+        s.key = key;
+        s.group = group;
+        s.def = initial;
+        s.min = min_;
+        s.offAtMinimum = offAtMinimum_;
+        return s;
+    }
+    ParamSpec repeat(const char* name, const char* key, const char* group) const {
+        return repeat(name, key, group, value_);
+    }
 
     operator double() const { return value_; }
     double value() const { return value_; }

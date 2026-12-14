@@ -380,6 +380,13 @@ TEST_CASE("a parameter applies on conditions that name a toggle or a choice abov
     auto refused = [&](const std::string& modifiers) {
         return firstError(source("    Param q = continuous(\"Q\", 0.1, 10, 1)" + modifiers + ";"));
     };
+    CHECK(firstError(
+              source(R"(Param x = y.repeat("X", "x", "Side"); Param y = toggle("Y", false);)")) ==
+          "script.param.repeat");
+    CHECK(firstError(source(R"(Param x = level.repeat("X", "x", "Side", 4);)")) ==
+          "script.param.range");
+    CHECK(firstError(source(R"(Param x = level.repeat("X", "x", "Side").meter();)")) ==
+          "script.param.repeat");
     CHECK(refused(".activeWhen(nothing)") == "script.param.active");
     CHECK(refused(".activeWhen(g)") == "script.param.active");
     CHECK(refused(".activeWhen(gain)") == "script.param.active");  // neither kind
@@ -446,7 +453,7 @@ TEST_CASE("a read-only selector returns a parameter belonging to this instance")
 struct T : Effect {
     static constexpr Info info = {.name = "T", .id = "com.example.t"};
     Param a = decibels("A", -24, 24, 0);
-    Param b = decibels("B", -24, 24, 0);
+    Param b = a.repeat("B", "b", "Outputs", 4);
     double read(const Param& p) const { return p.value(); }
     )" + selector +
                R"(
@@ -467,7 +474,6 @@ struct T : Effect {
         JitRunner run(code.program);
         run.prepare();
         run.set(0, -3);
-        run.set(1, 4);
         run.update();
         Audio audio(2, 4);
         run.process(audio, 4);

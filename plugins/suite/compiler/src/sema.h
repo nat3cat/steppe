@@ -29,6 +29,7 @@ struct Constant {
     std::vector<Constant> list;  // a braced list: elements, or designated fields
     std::vector<std::string> designators;
     ParamModel spec;  // a ParamSpec under construction
+    bool repeated = false;
     // Its .activeWhen()/.activeUnless()/.activeAbove()/.activeBelow()
     // conditions, by member name: resolved once every parameter is known
     // (Sema::resolveActivity).

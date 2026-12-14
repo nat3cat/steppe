@@ -817,49 +817,14 @@ struct Coppice : Instrument {
                         .in("LFO 1")
                         .help("How long it takes to fade in after a note starts: a late vibrato.");
 
-    Param l2Shape =
-        choice("LFO 2 Shape",
-               {"Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Random", "Drift"}, 0)
-            .keys({"sine", "triangle", "saw_up", "saw_down", "square", "random", "drift"})
-            .withKey("lfo2.shape")
-            .in("LFO 2")
-            .help("Its wave: random holds a new value each cycle, drift glides between them.");
-    Param l2Sync = toggle("LFO 2 Sync", false)
-                       .withKey("lfo2.sync")
-                       .in("LFO 2")
-                       .help("Follow the song's tempo: a cycle per note value.");
-    Param l2Rate =
-        frequency("LFO 2 Rate", 0.01, 50, 0.5)
-            .withKey("lfo2.rate")
-            .polyModulated()
-            .in("LFO 2")
-            .activeUnless(l2Sync)
-            .help("Cycles a second. Routes move it for each note's LFO, not a free one's.");
-    Param l2Division = choice("LFO 2 Division",
-                              {"1/32", "1/16", "1/8T", "1/8", "1/8.", "1/4T", "1/4", "1/4.", "1/2",
-                               "1 Bar", "2 Bars", "4 Bars"},
-                              6)
-                           .keys({"n1_32", "n1_16", "n1_8t", "n1_8", "n1_8d", "n1_4t", "n1_4",
-                                  "n1_4d", "n1_2", "bar1", "bar2", "bar4"})
-                           .withKey("lfo2.division")
-                           .in("LFO 2")
-                           .activeWhen(l2Sync)
-                           .help("How long a cycle lasts, in notes of the song's tempo.");
-    Param l2Mode = choice("LFO 2 Mode", {"Note", "Free"}, 0)
-                       .withKey("lfo2.mode")
-                       .in("LFO 2")
-                       .help(
-                           "Note: each note's own, from its start. Free: one for every voice, "
-                           "running on (synced, it follows the song's position).");
-    Param l2Phase =
-        degrees("LFO 2 Phase", 0, 360, 0)
-            .withKey("lfo2.phase")
-            .in("LFO 2")
-            .help("Where in its cycle it starts (Note), or how far it is moved (Free).");
-    Param l2Delay = milliseconds("LFO 2 Delay", 0, 10000, 0)
-                        .withKey("lfo2.delay")
-                        .in("LFO 2")
-                        .help("How long it takes to fade in after a note starts: a late vibrato.");
+    Param l2Shape = l1Shape.repeat("LFO 2 Shape", "lfo2.shape", "LFO 2");
+    Param l2Sync = l1Sync.repeat("LFO 2 Sync", "lfo2.sync", "LFO 2");
+    Param l2Rate = l1Rate.repeat("LFO 2 Rate", "lfo2.rate", "LFO 2", 0.5).activeUnless(l2Sync);
+    Param l2Division =
+        l1Division.repeat("LFO 2 Division", "lfo2.division", "LFO 2").activeWhen(l2Sync);
+    Param l2Mode = l1Mode.repeat("LFO 2 Mode", "lfo2.mode", "LFO 2");
+    Param l2Phase = l1Phase.repeat("LFO 2 Phase", "lfo2.phase", "LFO 2");
+    Param l2Delay = l1Delay.repeat("LFO 2 Delay", "lfo2.delay", "LFO 2");
 
     Param m1 = percent("Macro 1", 0)
                    .withKey("macro1")

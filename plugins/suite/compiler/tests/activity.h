@@ -21,5 +21,8 @@ struct Activity : Effect {
     Param depth = percent("Depth", 0);
     Param speed = frequency("Speed", 0.1, 10, 1).activeAbove(depth, 0).activeBelow(depth, 90);
 
+    Param shape2 = shape.repeat("Shape 2", "second.shape", "Second", 1);
+    Param gain2 = gain.repeat("Gain 2", "second.gain", "Second").activeWhen(shape2, {"shelf"});
+
     void process(Block& io) {}
 };

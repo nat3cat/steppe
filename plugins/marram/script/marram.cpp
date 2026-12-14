@@ -746,52 +746,18 @@ struct Marram : Instrument {
                                 "Start each note at the same point of the cycle, for an attack "
                                 "that is the same every time. Off, it runs free.");
 
-    Param o2Type = choice("Osc 2 Type", {"Off", "Analog", "Wavetable", "FM", "Noise", "Sub"}, 0)
-                       .withKey("osc2.type")
-                       .in("Osc 2")
-                       .help(
-                           "What the oscillator is: a classic wave, a sweepable table, a sine "
-                           "operator for FM, noise, or a sub an octave or two down.");
-    Param o2Level = decibels("Osc 2 Level", -60, 6, -6)
-                        .offAtMin()
-                        .withKey("osc2.level")
-                        .polyModulated()
-                        .in("Osc 2")
-                        .activeUnless(o2Type, {"off"})
-                        .help(
-                            "Its level into the filters. At the minimum it is silent but can still "
-                            "modulate another oscillator.");
-    Param o2Pan = percent("Osc 2 Pan", 0, -100, 100)
-                      .withKey("osc2.pan")
-                      .polyModulated()
-                      .in("Osc 2")
-                      .activeUnless(o2Type, {"off"})
-                      .help("Where it sits, left (-100 %) to right (+100 %).");
-    Param o2Coarse = integer("Osc 2 Coarse", -48, 48, 0)
-                         .withKey("osc2.coarse")
-                         .in("Osc 2")
-                         .activeUnless(o2Type, {"off", "noise", "sub"})
-                         .help("Its pitch from the note, in whole semitones.");
-    Param o2Fine =
-        cents("Osc 2 Fine", -100, 100, 0)
-            .withKey("osc2.fine")
-            .polyModulated()
-            .routeRange(-4800, 4800)
-            .in("Osc 2")
-            .activeUnless(o2Type, {"off", "noise", "sub"})
-            .help("Its pitch from the note, in cents: a few apart thicken two oscillators.");
-    Param o2Wave = choice("Osc 2 Wave", {"Saw", "Square", "Pulse", "Triangle", "Sine"}, 0)
-                       .withKey("osc2.wave")
-                       .in("Osc 2")
-                       .activeWhen(o2Type, {"analog", "sub"})
-                       .help("The waveform, anti-aliased.");
+    Param o2Type = o1Type.repeat("Osc 2 Type", "osc2.type", "Osc 2", 0);
+    Param o2Level =
+        o1Level.repeat("Osc 2 Level", "osc2.level", "Osc 2").activeUnless(o2Type, {"off"});
+    Param o2Pan = o1Pan.repeat("Osc 2 Pan", "osc2.pan", "Osc 2").activeUnless(o2Type, {"off"});
+    Param o2Coarse = o1Coarse.repeat("Osc 2 Coarse", "osc2.coarse", "Osc 2")
+                         .activeUnless(o2Type, {"off", "noise", "sub"});
+    Param o2Fine = o1Fine.repeat("Osc 2 Fine", "osc2.fine", "Osc 2")
+                       .activeUnless(o2Type, {"off", "noise", "sub"});
+    Param o2Wave =
+        o1Wave.repeat("Osc 2 Wave", "osc2.wave", "Osc 2").activeWhen(o2Type, {"analog", "sub"});
     Param o2Width =
-        percent("Osc 2 Width", 25, 1, 99)
-            .withKey("osc2.width")
-            .polyModulated()
-            .in("Osc 2")
-            .activeWhen(o2Wave, {"pulse"})
-            .help("The pulse's width: 50 % is a square, narrower is thinner and nasal.");
+        o1Width.repeat("Osc 2 Width", "osc2.width", "Osc 2").activeWhen(o2Wave, {"pulse"});
     Param o2Sync = toggle("Osc 2 Sync", false)
                        .withKey("osc2.sync")
                        .in("Osc 2")
@@ -800,56 +766,18 @@ struct Marram : Instrument {
                            "Hard sync: restart its cycle with Osc 1's, so tuning it up sweeps a "
                            "tearing formant.");
     Param o2Table =
-        choice("Osc 2 Table",
-               {"Harmonic Ramp", "PWM", "Formant", "Bell", "Organ", "Digital", "Spectral Comb"}, 0)
-            .withKey("osc2.table")
-            .in("Osc 2")
-            .activeWhen(o2Type, {"wavetable"})
-            .help(
-                "The table: a saw rolling off to a sine, a narrowing pulse, sung vowels, a bell, "
-                "organ drawbars, a saw falling into crushed and 1-bit waves, or a comb through the "
-                "harmonics.");
-    Param o2Position = percent("Osc 2 Position", 0)
-                           .withKey("osc2.position")
-                           .polyModulated()
-                           .in("Osc 2")
-                           .activeWhen(o2Type, {"wavetable"})
-                           .help("Where in the table it plays, start to end.");
-    Param o2Ratio = continuous("Osc 2 Ratio", 0.25, 16, 1)
-                        .curved(Curve::Log)
-                        .withKey("osc2.ratio")
-                        .polyModulated()
-                        .in("Osc 2")
-                        .activeWhen(o2Type, {"fm"})
-                        .help(
-                            "Its frequency as a multiple of the note's: whole numbers sound "
-                            "harmonic, others metallic.");
+        o1Table.repeat("Osc 2 Table", "osc2.table", "Osc 2").activeWhen(o2Type, {"wavetable"});
+    Param o2Position = o1Position.repeat("Osc 2 Position", "osc2.position", "Osc 2")
+                           .activeWhen(o2Type, {"wavetable"});
+    Param o2Ratio = o1Ratio.repeat("Osc 2 Ratio", "osc2.ratio", "Osc 2").activeWhen(o2Type, {"fm"});
     Param o2Feedback =
-        percent("Osc 2 Feedback", 0)
-            .withKey("osc2.feedback")
-            .polyModulated()
-            .in("Osc 2")
-            .activeWhen(o2Type, {"fm"})
-            .help("The operator modulating itself: a sine turns toward a saw, then noise.");
+        o1Feedback.repeat("Osc 2 Feedback", "osc2.feedback", "Osc 2").activeWhen(o2Type, {"fm"});
     Param o2Color =
-        choice("Osc 2 Color", {"White", "Pink", "Brown", "Blue"}, 0)
-            .withKey("osc2.color")
-            .in("Osc 2")
-            .activeWhen(o2Type, {"noise"})
-            .help("The noise's spectrum: white is flat, pink and brown darker, blue brighter.");
-    Param o2Octave = integer("Osc 2 Octave", -2, -1, -1)
-                         .withKey("osc2.octave")
-                         .in("Osc 2")
-                         .activeWhen(o2Type, {"sub"})
-                         .help("How many octaves under the note the sub plays.");
-    Param o2Fm = continuous("Osc 2 FM", 0, 10, 0)
-                     .withKey("osc2.fm")
-                     .polyModulated()
-                     .in("Osc 2")
-                     .activeWhen(o2Type, {"analog", "wavetable", "fm"})
-                     .help(
-                         "Frequency modulation by another oscillator: the peak phase swing in "
-                         "radians (the index). 1 to 3 is bright, higher harsh.");
+        o1Color.repeat("Osc 2 Color", "osc2.color", "Osc 2").activeWhen(o2Type, {"noise"});
+    Param o2Octave =
+        o1Octave.repeat("Osc 2 Octave", "osc2.octave", "Osc 2").activeWhen(o2Type, {"sub"});
+    Param o2Fm = o1Fm.repeat("Osc 2 FM", "osc2.fm", "Osc 2")
+                     .activeWhen(o2Type, {"analog", "wavetable", "fm"});
     Param o2FmFrom = choice("Osc 2 FM From", {"Osc 1", "Osc 3", "Osc 4"}, 0)
                          .keys({"osc1", "osc3", "osc4"})
                          .withKey("osc2.fm_from")
@@ -858,126 +786,36 @@ struct Marram : Instrument {
                          .help(
                              "Which oscillator modulates it. Turn that one's level down to hear "
                              "only the result.");
-    Param o2To = choice("Osc 2 To", {"Filter 1", "Filter 2", "Both", "Direct"}, 0)
-                     .keys({"filter1", "filter2", "both", "direct"})
-                     .withKey("osc2.to")
-                     .in("Osc 2")
-                     .activeUnless(o2Type, {"off"})
-                     .help(
-                         "Where it goes: a filter, both (in parallel routing; filter 1 in serial), "
-                         "or past the filters.");
-    Param o2Retrigger = toggle("Osc 2 Retrigger", false)
-                            .withKey("osc2.retrigger")
-                            .in("Osc 2")
-                            .activeUnless(o2Type, {"off", "noise"})
-                            .help(
-                                "Start each note at the same point of the cycle, for an attack "
-                                "that is the same every time. Off, it runs free.");
+    Param o2To = o1To.repeat("Osc 2 To", "osc2.to", "Osc 2").activeUnless(o2Type, {"off"});
+    Param o2Retrigger = o1Retrigger.repeat("Osc 2 Retrigger", "osc2.retrigger", "Osc 2")
+                            .activeUnless(o2Type, {"off", "noise"});
 
-    Param o3Type = choice("Osc 3 Type", {"Off", "Analog", "Wavetable", "FM", "Noise", "Sub"}, 0)
-                       .withKey("osc3.type")
-                       .in("Osc 3")
-                       .help(
-                           "What the oscillator is: a classic wave, a sweepable table, a sine "
-                           "operator for FM, noise, or a sub an octave or two down.");
-    Param o3Level = decibels("Osc 3 Level", -60, 6, -6)
-                        .offAtMin()
-                        .withKey("osc3.level")
-                        .polyModulated()
-                        .in("Osc 3")
-                        .activeUnless(o3Type, {"off"})
-                        .help(
-                            "Its level into the filters. At the minimum it is silent but can still "
-                            "modulate another oscillator.");
-    Param o3Pan = percent("Osc 3 Pan", 0, -100, 100)
-                      .withKey("osc3.pan")
-                      .polyModulated()
-                      .in("Osc 3")
-                      .activeUnless(o3Type, {"off"})
-                      .help("Where it sits, left (-100 %) to right (+100 %).");
-    Param o3Coarse = integer("Osc 3 Coarse", -48, 48, 0)
-                         .withKey("osc3.coarse")
-                         .in("Osc 3")
-                         .activeUnless(o3Type, {"off", "noise", "sub"})
-                         .help("Its pitch from the note, in whole semitones.");
-    Param o3Fine =
-        cents("Osc 3 Fine", -100, 100, 0)
-            .withKey("osc3.fine")
-            .polyModulated()
-            .routeRange(-4800, 4800)
-            .in("Osc 3")
-            .activeUnless(o3Type, {"off", "noise", "sub"})
-            .help("Its pitch from the note, in cents: a few apart thicken two oscillators.");
-    Param o3Wave = choice("Osc 3 Wave", {"Saw", "Square", "Pulse", "Triangle", "Sine"}, 0)
-                       .withKey("osc3.wave")
-                       .in("Osc 3")
-                       .activeWhen(o3Type, {"analog", "sub"})
-                       .help("The waveform, anti-aliased.");
+    Param o3Type = o1Type.repeat("Osc 3 Type", "osc3.type", "Osc 3", 0);
+    Param o3Level =
+        o1Level.repeat("Osc 3 Level", "osc3.level", "Osc 3").activeUnless(o3Type, {"off"});
+    Param o3Pan = o1Pan.repeat("Osc 3 Pan", "osc3.pan", "Osc 3").activeUnless(o3Type, {"off"});
+    Param o3Coarse = o1Coarse.repeat("Osc 3 Coarse", "osc3.coarse", "Osc 3")
+                         .activeUnless(o3Type, {"off", "noise", "sub"});
+    Param o3Fine = o1Fine.repeat("Osc 3 Fine", "osc3.fine", "Osc 3")
+                       .activeUnless(o3Type, {"off", "noise", "sub"});
+    Param o3Wave =
+        o1Wave.repeat("Osc 3 Wave", "osc3.wave", "Osc 3").activeWhen(o3Type, {"analog", "sub"});
     Param o3Width =
-        percent("Osc 3 Width", 25, 1, 99)
-            .withKey("osc3.width")
-            .polyModulated()
-            .in("Osc 3")
-            .activeWhen(o3Wave, {"pulse"})
-            .help("The pulse's width: 50 % is a square, narrower is thinner and nasal.");
-    Param o3Sync = toggle("Osc 3 Sync", false)
-                       .withKey("osc3.sync")
-                       .in("Osc 3")
-                       .activeWhen(o3Type, {"analog"})
-                       .help(
-                           "Hard sync: restart its cycle with Osc 1's, so tuning it up sweeps a "
-                           "tearing formant.");
+        o1Width.repeat("Osc 3 Width", "osc3.width", "Osc 3").activeWhen(o3Wave, {"pulse"});
+    Param o3Sync = o2Sync.repeat("Osc 3 Sync", "osc3.sync", "Osc 3").activeWhen(o3Type, {"analog"});
     Param o3Table =
-        choice("Osc 3 Table",
-               {"Harmonic Ramp", "PWM", "Formant", "Bell", "Organ", "Digital", "Spectral Comb"}, 0)
-            .withKey("osc3.table")
-            .in("Osc 3")
-            .activeWhen(o3Type, {"wavetable"})
-            .help(
-                "The table: a saw rolling off to a sine, a narrowing pulse, sung vowels, a bell, "
-                "organ drawbars, a saw falling into crushed and 1-bit waves, or a comb through the "
-                "harmonics.");
-    Param o3Position = percent("Osc 3 Position", 0)
-                           .withKey("osc3.position")
-                           .polyModulated()
-                           .in("Osc 3")
-                           .activeWhen(o3Type, {"wavetable"})
-                           .help("Where in the table it plays, start to end.");
-    Param o3Ratio = continuous("Osc 3 Ratio", 0.25, 16, 1)
-                        .curved(Curve::Log)
-                        .withKey("osc3.ratio")
-                        .polyModulated()
-                        .in("Osc 3")
-                        .activeWhen(o3Type, {"fm"})
-                        .help(
-                            "Its frequency as a multiple of the note's: whole numbers sound "
-                            "harmonic, others metallic.");
+        o1Table.repeat("Osc 3 Table", "osc3.table", "Osc 3").activeWhen(o3Type, {"wavetable"});
+    Param o3Position = o1Position.repeat("Osc 3 Position", "osc3.position", "Osc 3")
+                           .activeWhen(o3Type, {"wavetable"});
+    Param o3Ratio = o1Ratio.repeat("Osc 3 Ratio", "osc3.ratio", "Osc 3").activeWhen(o3Type, {"fm"});
     Param o3Feedback =
-        percent("Osc 3 Feedback", 0)
-            .withKey("osc3.feedback")
-            .polyModulated()
-            .in("Osc 3")
-            .activeWhen(o3Type, {"fm"})
-            .help("The operator modulating itself: a sine turns toward a saw, then noise.");
+        o1Feedback.repeat("Osc 3 Feedback", "osc3.feedback", "Osc 3").activeWhen(o3Type, {"fm"});
     Param o3Color =
-        choice("Osc 3 Color", {"White", "Pink", "Brown", "Blue"}, 0)
-            .withKey("osc3.color")
-            .in("Osc 3")
-            .activeWhen(o3Type, {"noise"})
-            .help("The noise's spectrum: white is flat, pink and brown darker, blue brighter.");
-    Param o3Octave = integer("Osc 3 Octave", -2, -1, -1)
-                         .withKey("osc3.octave")
-                         .in("Osc 3")
-                         .activeWhen(o3Type, {"sub"})
-                         .help("How many octaves under the note the sub plays.");
-    Param o3Fm = continuous("Osc 3 FM", 0, 10, 0)
-                     .withKey("osc3.fm")
-                     .polyModulated()
-                     .in("Osc 3")
-                     .activeWhen(o3Type, {"analog", "wavetable", "fm"})
-                     .help(
-                         "Frequency modulation by another oscillator: the peak phase swing in "
-                         "radians (the index). 1 to 3 is bright, higher harsh.");
+        o1Color.repeat("Osc 3 Color", "osc3.color", "Osc 3").activeWhen(o3Type, {"noise"});
+    Param o3Octave =
+        o1Octave.repeat("Osc 3 Octave", "osc3.octave", "Osc 3").activeWhen(o3Type, {"sub"});
+    Param o3Fm = o1Fm.repeat("Osc 3 FM", "osc3.fm", "Osc 3")
+                     .activeWhen(o3Type, {"analog", "wavetable", "fm"});
     Param o3FmFrom = choice("Osc 3 FM From", {"Osc 1", "Osc 2", "Osc 4"}, 0)
                          .keys({"osc1", "osc2", "osc4"})
                          .withKey("osc3.fm_from")
@@ -986,126 +824,36 @@ struct Marram : Instrument {
                          .help(
                              "Which oscillator modulates it. Turn that one's level down to hear "
                              "only the result.");
-    Param o3To = choice("Osc 3 To", {"Filter 1", "Filter 2", "Both", "Direct"}, 0)
-                     .keys({"filter1", "filter2", "both", "direct"})
-                     .withKey("osc3.to")
-                     .in("Osc 3")
-                     .activeUnless(o3Type, {"off"})
-                     .help(
-                         "Where it goes: a filter, both (in parallel routing; filter 1 in serial), "
-                         "or past the filters.");
-    Param o3Retrigger = toggle("Osc 3 Retrigger", false)
-                            .withKey("osc3.retrigger")
-                            .in("Osc 3")
-                            .activeUnless(o3Type, {"off", "noise"})
-                            .help(
-                                "Start each note at the same point of the cycle, for an attack "
-                                "that is the same every time. Off, it runs free.");
+    Param o3To = o1To.repeat("Osc 3 To", "osc3.to", "Osc 3").activeUnless(o3Type, {"off"});
+    Param o3Retrigger = o1Retrigger.repeat("Osc 3 Retrigger", "osc3.retrigger", "Osc 3")
+                            .activeUnless(o3Type, {"off", "noise"});
 
-    Param o4Type = choice("Osc 4 Type", {"Off", "Analog", "Wavetable", "FM", "Noise", "Sub"}, 0)
-                       .withKey("osc4.type")
-                       .in("Osc 4")
-                       .help(
-                           "What the oscillator is: a classic wave, a sweepable table, a sine "
-                           "operator for FM, noise, or a sub an octave or two down.");
-    Param o4Level = decibels("Osc 4 Level", -60, 6, -6)
-                        .offAtMin()
-                        .withKey("osc4.level")
-                        .polyModulated()
-                        .in("Osc 4")
-                        .activeUnless(o4Type, {"off"})
-                        .help(
-                            "Its level into the filters. At the minimum it is silent but can still "
-                            "modulate another oscillator.");
-    Param o4Pan = percent("Osc 4 Pan", 0, -100, 100)
-                      .withKey("osc4.pan")
-                      .polyModulated()
-                      .in("Osc 4")
-                      .activeUnless(o4Type, {"off"})
-                      .help("Where it sits, left (-100 %) to right (+100 %).");
-    Param o4Coarse = integer("Osc 4 Coarse", -48, 48, 0)
-                         .withKey("osc4.coarse")
-                         .in("Osc 4")
-                         .activeUnless(o4Type, {"off", "noise", "sub"})
-                         .help("Its pitch from the note, in whole semitones.");
-    Param o4Fine =
-        cents("Osc 4 Fine", -100, 100, 0)
-            .withKey("osc4.fine")
-            .polyModulated()
-            .routeRange(-4800, 4800)
-            .in("Osc 4")
-            .activeUnless(o4Type, {"off", "noise", "sub"})
-            .help("Its pitch from the note, in cents: a few apart thicken two oscillators.");
-    Param o4Wave = choice("Osc 4 Wave", {"Saw", "Square", "Pulse", "Triangle", "Sine"}, 0)
-                       .withKey("osc4.wave")
-                       .in("Osc 4")
-                       .activeWhen(o4Type, {"analog", "sub"})
-                       .help("The waveform, anti-aliased.");
+    Param o4Type = o1Type.repeat("Osc 4 Type", "osc4.type", "Osc 4", 0);
+    Param o4Level =
+        o1Level.repeat("Osc 4 Level", "osc4.level", "Osc 4").activeUnless(o4Type, {"off"});
+    Param o4Pan = o1Pan.repeat("Osc 4 Pan", "osc4.pan", "Osc 4").activeUnless(o4Type, {"off"});
+    Param o4Coarse = o1Coarse.repeat("Osc 4 Coarse", "osc4.coarse", "Osc 4")
+                         .activeUnless(o4Type, {"off", "noise", "sub"});
+    Param o4Fine = o1Fine.repeat("Osc 4 Fine", "osc4.fine", "Osc 4")
+                       .activeUnless(o4Type, {"off", "noise", "sub"});
+    Param o4Wave =
+        o1Wave.repeat("Osc 4 Wave", "osc4.wave", "Osc 4").activeWhen(o4Type, {"analog", "sub"});
     Param o4Width =
-        percent("Osc 4 Width", 25, 1, 99)
-            .withKey("osc4.width")
-            .polyModulated()
-            .in("Osc 4")
-            .activeWhen(o4Wave, {"pulse"})
-            .help("The pulse's width: 50 % is a square, narrower is thinner and nasal.");
-    Param o4Sync = toggle("Osc 4 Sync", false)
-                       .withKey("osc4.sync")
-                       .in("Osc 4")
-                       .activeWhen(o4Type, {"analog"})
-                       .help(
-                           "Hard sync: restart its cycle with Osc 1's, so tuning it up sweeps a "
-                           "tearing formant.");
+        o1Width.repeat("Osc 4 Width", "osc4.width", "Osc 4").activeWhen(o4Wave, {"pulse"});
+    Param o4Sync = o2Sync.repeat("Osc 4 Sync", "osc4.sync", "Osc 4").activeWhen(o4Type, {"analog"});
     Param o4Table =
-        choice("Osc 4 Table",
-               {"Harmonic Ramp", "PWM", "Formant", "Bell", "Organ", "Digital", "Spectral Comb"}, 0)
-            .withKey("osc4.table")
-            .in("Osc 4")
-            .activeWhen(o4Type, {"wavetable"})
-            .help(
-                "The table: a saw rolling off to a sine, a narrowing pulse, sung vowels, a bell, "
-                "organ drawbars, a saw falling into crushed and 1-bit waves, or a comb through the "
-                "harmonics.");
-    Param o4Position = percent("Osc 4 Position", 0)
-                           .withKey("osc4.position")
-                           .polyModulated()
-                           .in("Osc 4")
-                           .activeWhen(o4Type, {"wavetable"})
-                           .help("Where in the table it plays, start to end.");
-    Param o4Ratio = continuous("Osc 4 Ratio", 0.25, 16, 1)
-                        .curved(Curve::Log)
-                        .withKey("osc4.ratio")
-                        .polyModulated()
-                        .in("Osc 4")
-                        .activeWhen(o4Type, {"fm"})
-                        .help(
-                            "Its frequency as a multiple of the note's: whole numbers sound "
-                            "harmonic, others metallic.");
+        o1Table.repeat("Osc 4 Table", "osc4.table", "Osc 4").activeWhen(o4Type, {"wavetable"});
+    Param o4Position = o1Position.repeat("Osc 4 Position", "osc4.position", "Osc 4")
+                           .activeWhen(o4Type, {"wavetable"});
+    Param o4Ratio = o1Ratio.repeat("Osc 4 Ratio", "osc4.ratio", "Osc 4").activeWhen(o4Type, {"fm"});
     Param o4Feedback =
-        percent("Osc 4 Feedback", 0)
-            .withKey("osc4.feedback")
-            .polyModulated()
-            .in("Osc 4")
-            .activeWhen(o4Type, {"fm"})
-            .help("The operator modulating itself: a sine turns toward a saw, then noise.");
+        o1Feedback.repeat("Osc 4 Feedback", "osc4.feedback", "Osc 4").activeWhen(o4Type, {"fm"});
     Param o4Color =
-        choice("Osc 4 Color", {"White", "Pink", "Brown", "Blue"}, 0)
-            .withKey("osc4.color")
-            .in("Osc 4")
-            .activeWhen(o4Type, {"noise"})
-            .help("The noise's spectrum: white is flat, pink and brown darker, blue brighter.");
-    Param o4Octave = integer("Osc 4 Octave", -2, -1, -1)
-                         .withKey("osc4.octave")
-                         .in("Osc 4")
-                         .activeWhen(o4Type, {"sub"})
-                         .help("How many octaves under the note the sub plays.");
-    Param o4Fm = continuous("Osc 4 FM", 0, 10, 0)
-                     .withKey("osc4.fm")
-                     .polyModulated()
-                     .in("Osc 4")
-                     .activeWhen(o4Type, {"analog", "wavetable", "fm"})
-                     .help(
-                         "Frequency modulation by another oscillator: the peak phase swing in "
-                         "radians (the index). 1 to 3 is bright, higher harsh.");
+        o1Color.repeat("Osc 4 Color", "osc4.color", "Osc 4").activeWhen(o4Type, {"noise"});
+    Param o4Octave =
+        o1Octave.repeat("Osc 4 Octave", "osc4.octave", "Osc 4").activeWhen(o4Type, {"sub"});
+    Param o4Fm = o1Fm.repeat("Osc 4 FM", "osc4.fm", "Osc 4")
+                     .activeWhen(o4Type, {"analog", "wavetable", "fm"});
     Param o4FmFrom = choice("Osc 4 FM From", {"Osc 1", "Osc 2", "Osc 3"}, 0)
                          .keys({"osc1", "osc2", "osc3"})
                          .withKey("osc4.fm_from")
@@ -1114,21 +862,9 @@ struct Marram : Instrument {
                          .help(
                              "Which oscillator modulates it. Turn that one's level down to hear "
                              "only the result.");
-    Param o4To = choice("Osc 4 To", {"Filter 1", "Filter 2", "Both", "Direct"}, 0)
-                     .keys({"filter1", "filter2", "both", "direct"})
-                     .withKey("osc4.to")
-                     .in("Osc 4")
-                     .activeUnless(o4Type, {"off"})
-                     .help(
-                         "Where it goes: a filter, both (in parallel routing; filter 1 in serial), "
-                         "or past the filters.");
-    Param o4Retrigger = toggle("Osc 4 Retrigger", false)
-                            .withKey("osc4.retrigger")
-                            .in("Osc 4")
-                            .activeUnless(o4Type, {"off", "noise"})
-                            .help(
-                                "Start each note at the same point of the cycle, for an attack "
-                                "that is the same every time. Off, it runs free.");
+    Param o4To = o1To.repeat("Osc 4 To", "osc4.to", "Osc 4").activeUnless(o4Type, {"off"});
+    Param o4Retrigger = o1Retrigger.repeat("Osc 4 Retrigger", "osc4.retrigger", "Osc 4")
+                            .activeUnless(o4Type, {"off", "noise"});
 
     // --- Filters -------------------------------------------------------------------------
 
@@ -1221,94 +957,31 @@ struct Marram : Instrument {
                             "Gain into the filter: the ladder saturates and thickens, the others "
                             "simply get louder.");
 
-    Param f2Type = choice("Filter 2 Type", {"Off", "Ladder", "SVF", "Comb", "Formant"}, 0)
-                       .withKey("filter2.type")
-                       .in("Filter 2")
-                       .help(
-                           "A warm transistor ladder, a clean state-variable filter, a tuned comb, "
-                           "or a bank of vowel formants.");
-    Param f2Cutoff = frequency("Filter 2 Cutoff", 20, 20000, 1000)
-                         .withKey("filter2.cutoff")
-                         .polyModulated()
-                         .in("Filter 2")
-                         .activeWhen(f2Type, {"ladder", "svf", "comb"})
-                         .help(
-                             "The corner frequency (a comb's pitch). Key tracking, the envelope "
-                             "and velocity move it from here.");
-    Param f2Resonance = percent("Filter 2 Resonance", 10)
-                            .withKey("filter2.resonance")
-                            .polyModulated()
-                            .in("Filter 2")
-                            .activeWhen(f2Type, {"ladder", "svf"})
-                            .help(
-                                "The peak at the cutoff: 40 % a bump, 70 % clearly resonant, near "
-                                "100 % it rings and the ladder sings.");
-    Param f2Slope = choice("Filter 2 Slope", {"12 dB/oct", "24 dB/oct"}, 1)
-                        .keys({"db12", "db24"})
-                        .withKey("filter2.slope")
-                        .in("Filter 2")
-                        .activeWhen(f2Type, {"ladder"})
-                        .help("How steeply the ladder cuts above the cutoff.");
-    Param f2Mode = choice("Filter 2 Mode", {"Low Pass", "Band Pass", "High Pass", "Notch"}, 0)
-                       .keys({"lowpass", "bandpass", "highpass", "notch"})
-                       .withKey("filter2.mode")
-                       .in("Filter 2")
-                       .activeWhen(f2Type, {"svf"})
-                       .help("What the state-variable filter keeps.");
-    Param f2Feedback = percent("Filter 2 Feedback", 50, -99, 99)
-                           .withKey("filter2.feedback")
-                           .polyModulated()
-                           .in("Filter 2")
-                           .activeWhen(f2Type, {"comb"})
-                           .help(
-                               "How long the comb rings; negative feedback keeps the odd "
-                               "harmonics, an octave down and hollow.");
-    Param f2Damping = percent("Filter 2 Damping", 20)
-                          .withKey("filter2.damping")
-                          .polyModulated()
-                          .in("Filter 2")
-                          .activeWhen(f2Type, {"comb"})
-                          .help("How much the comb darkens as it rings, like a plucked string.");
-    Param f2Vowel =
-        continuous("Filter 2 Vowel", 0, 4, 0)
-            .withKey("filter2.vowel")
-            .polyModulated()
-            .in("Filter 2")
-            .activeWhen(f2Type, {"formant"})
-            .help("The vowel, from a (0) through e, i and o to u (4), blending between.");
-    Param f2Shift = semitones("Filter 2 Shift", -12, 12, 0)
-                        .withKey("filter2.shift")
-                        .polyModulated()
-                        .in("Filter 2")
-                        .activeWhen(f2Type, {"formant"})
-                        .help("Moves the formants up or down: a smaller or larger throat.");
-    Param f2Keytrack = percent("Filter 2 Keytrack", 0, 0, 200)
-                           .withKey("filter2.keytrack")
-                           .in("Filter 2")
-                           .activeUnless(f2Type, {"off"})
-                           .help(
-                               "How far the cutoff follows the note from middle C: 100 % moves it "
-                               "an octave per octave.");
+    Param f2Type = f1Type.repeat("Filter 2 Type", "filter2.type", "Filter 2", 0);
+    Param f2Cutoff = f1Cutoff.repeat("Filter 2 Cutoff", "filter2.cutoff", "Filter 2", 1000)
+                         .activeWhen(f2Type, {"ladder", "svf", "comb"});
+    Param f2Resonance = f1Resonance.repeat("Filter 2 Resonance", "filter2.resonance", "Filter 2")
+                            .activeWhen(f2Type, {"ladder", "svf"});
+    Param f2Slope = f1Slope.repeat("Filter 2 Slope", "filter2.slope", "Filter 2")
+                        .activeWhen(f2Type, {"ladder"});
+    Param f2Mode =
+        f1Mode.repeat("Filter 2 Mode", "filter2.mode", "Filter 2").activeWhen(f2Type, {"svf"});
+    Param f2Feedback = f1Feedback.repeat("Filter 2 Feedback", "filter2.feedback", "Filter 2")
+                           .activeWhen(f2Type, {"comb"});
+    Param f2Damping = f1Damping.repeat("Filter 2 Damping", "filter2.damping", "Filter 2")
+                          .activeWhen(f2Type, {"comb"});
+    Param f2Vowel = f1Vowel.repeat("Filter 2 Vowel", "filter2.vowel", "Filter 2")
+                        .activeWhen(f2Type, {"formant"});
+    Param f2Shift = f1Shift.repeat("Filter 2 Shift", "filter2.shift", "Filter 2")
+                        .activeWhen(f2Type, {"formant"});
+    Param f2Keytrack = f1Keytrack.repeat("Filter 2 Keytrack", "filter2.keytrack", "Filter 2")
+                           .activeUnless(f2Type, {"off"});
     Param f2Env =
-        octaves("Filter 2 Env", -8, 8, 0)
-            .withKey("filter2.env")
-            .in("Filter 2")
-            .activeUnless(f2Type, {"off"})
-            .help("How far the mod envelope (Env 2) moves the cutoff at its peak, in octaves.");
-    Param f2Velocity =
-        octaves("Filter 2 Velocity", 0, 4, 0)
-            .withKey("filter2.velocity")
-            .in("Filter 2")
-            .activeUnless(f2Type, {"off"})
-            .help("How far the hardest notes open the cutoff, in octaves; softer ones less.");
-    Param f2Drive = decibels("Filter 2 Drive", 0, 24, 0)
-                        .withKey("filter2.drive")
-                        .polyModulated()
-                        .in("Filter 2")
-                        .activeUnless(f2Type, {"off"})
-                        .help(
-                            "Gain into the filter: the ladder saturates and thickens, the others "
-                            "simply get louder.");
+        f1Env.repeat("Filter 2 Env", "filter2.env", "Filter 2", 0).activeUnless(f2Type, {"off"});
+    Param f2Velocity = f1Velocity.repeat("Filter 2 Velocity", "filter2.velocity", "Filter 2")
+                           .activeUnless(f2Type, {"off"});
+    Param f2Drive =
+        f1Drive.repeat("Filter 2 Drive", "filter2.drive", "Filter 2").activeUnless(f2Type, {"off"});
 
     Param routing = choice("Filter Routing", {"Serial", "Parallel"}, 0)
                         .withKey("filters.routing")
@@ -1396,20 +1069,9 @@ struct Marram : Instrument {
                            .polyModulated()
                            .in("Env 3")
                            .help("A third envelope, for routes only: its rise.");
-    Param env3Decay = milliseconds("Env 3 Decay", 1, 30000, 800)
-                          .withKey("env3.decay")
-                          .polyModulated()
-                          .in("Env 3")
-                          .help("Its fall to the sustain level.");
-    Param env3Sustain = percent("Env 3 Sustain", 0)
-                            .withKey("env3.sustain")
-                            .in("Env 3")
-                            .help("Its level while the key is down.");
-    Param env3Release = milliseconds("Env 3 Release", 1, 30000, 300)
-                            .withKey("env3.release")
-                            .polyModulated()
-                            .in("Env 3")
-                            .help("Its fall once the key is up.");
+    Param env3Decay = envDecay.repeat("Env 3 Decay", "env3.decay", "Env 3", 800);
+    Param env3Sustain = envSustain.repeat("Env 3 Sustain", "env3.sustain", "Env 3", 0);
+    Param env3Release = envRelease.repeat("Env 3 Release", "env3.release", "Env 3");
 
     Param l1Shape =
         choice("LFO 1 Shape",
@@ -1455,93 +1117,23 @@ struct Marram : Instrument {
                         .in("LFO 1")
                         .help("How long it takes to fade in after a note starts: a late vibrato.");
 
-    Param l2Shape =
-        choice("LFO 2 Shape",
-               {"Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Random", "Drift"}, 0)
-            .keys({"sine", "triangle", "saw_up", "saw_down", "square", "random", "drift"})
-            .withKey("lfo2.shape")
-            .in("LFO 2")
-            .help("Its wave: random holds a new value each cycle, drift glides between them.");
-    Param l2Sync = toggle("LFO 2 Sync", false)
-                       .withKey("lfo2.sync")
-                       .in("LFO 2")
-                       .help("Follow the song's tempo: a cycle per note value.");
-    Param l2Rate =
-        frequency("LFO 2 Rate", 0.01, 50, 2)
-            .withKey("lfo2.rate")
-            .polyModulated()
-            .in("LFO 2")
-            .activeUnless(l2Sync)
-            .help("Cycles a second. Routes move it for each note's LFO, not a free one's.");
-    Param l2Division = choice("LFO 2 Division",
-                              {"1/32", "1/16", "1/8T", "1/8", "1/8.", "1/4T", "1/4", "1/4.", "1/2",
-                               "1 Bar", "2 Bars", "4 Bars"},
-                              6)
-                           .keys({"n1_32", "n1_16", "n1_8t", "n1_8", "n1_8d", "n1_4t", "n1_4",
-                                  "n1_4d", "n1_2", "bar1", "bar2", "bar4"})
-                           .withKey("lfo2.division")
-                           .in("LFO 2")
-                           .activeWhen(l2Sync)
-                           .help("How long a cycle lasts, in notes of the song's tempo.");
-    Param l2Mode = choice("LFO 2 Mode", {"Note", "Free"}, 0)
-                       .withKey("lfo2.mode")
-                       .in("LFO 2")
-                       .help(
-                           "Note: each note's own, from its start. Free: one for every voice, "
-                           "running on (synced, it follows the song's position).");
-    Param l2Phase =
-        degrees("LFO 2 Phase", 0, 360, 0)
-            .withKey("lfo2.phase")
-            .in("LFO 2")
-            .help("Where in its cycle it starts (Note), or how far it is moved (Free).");
-    Param l2Delay = milliseconds("LFO 2 Delay", 0, 10000, 0)
-                        .withKey("lfo2.delay")
-                        .in("LFO 2")
-                        .help("How long it takes to fade in after a note starts: a late vibrato.");
+    Param l2Shape = l1Shape.repeat("LFO 2 Shape", "lfo2.shape", "LFO 2");
+    Param l2Sync = l1Sync.repeat("LFO 2 Sync", "lfo2.sync", "LFO 2");
+    Param l2Rate = l1Rate.repeat("LFO 2 Rate", "lfo2.rate", "LFO 2").activeUnless(l2Sync);
+    Param l2Division =
+        l1Division.repeat("LFO 2 Division", "lfo2.division", "LFO 2").activeWhen(l2Sync);
+    Param l2Mode = l1Mode.repeat("LFO 2 Mode", "lfo2.mode", "LFO 2");
+    Param l2Phase = l1Phase.repeat("LFO 2 Phase", "lfo2.phase", "LFO 2");
+    Param l2Delay = l1Delay.repeat("LFO 2 Delay", "lfo2.delay", "LFO 2");
 
-    Param l3Shape =
-        choice("LFO 3 Shape",
-               {"Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Random", "Drift"}, 0)
-            .keys({"sine", "triangle", "saw_up", "saw_down", "square", "random", "drift"})
-            .withKey("lfo3.shape")
-            .in("LFO 3")
-            .help("Its wave: random holds a new value each cycle, drift glides between them.");
-    Param l3Sync = toggle("LFO 3 Sync", false)
-                       .withKey("lfo3.sync")
-                       .in("LFO 3")
-                       .help("Follow the song's tempo: a cycle per note value.");
-    Param l3Rate =
-        frequency("LFO 3 Rate", 0.01, 50, 2)
-            .withKey("lfo3.rate")
-            .polyModulated()
-            .in("LFO 3")
-            .activeUnless(l3Sync)
-            .help("Cycles a second. Routes move it for each note's LFO, not a free one's.");
-    Param l3Division = choice("LFO 3 Division",
-                              {"1/32", "1/16", "1/8T", "1/8", "1/8.", "1/4T", "1/4", "1/4.", "1/2",
-                               "1 Bar", "2 Bars", "4 Bars"},
-                              6)
-                           .keys({"n1_32", "n1_16", "n1_8t", "n1_8", "n1_8d", "n1_4t", "n1_4",
-                                  "n1_4d", "n1_2", "bar1", "bar2", "bar4"})
-                           .withKey("lfo3.division")
-                           .in("LFO 3")
-                           .activeWhen(l3Sync)
-                           .help("How long a cycle lasts, in notes of the song's tempo.");
-    Param l3Mode = choice("LFO 3 Mode", {"Note", "Free"}, 0)
-                       .withKey("lfo3.mode")
-                       .in("LFO 3")
-                       .help(
-                           "Note: each note's own, from its start. Free: one for every voice, "
-                           "running on (synced, it follows the song's position).");
-    Param l3Phase =
-        degrees("LFO 3 Phase", 0, 360, 0)
-            .withKey("lfo3.phase")
-            .in("LFO 3")
-            .help("Where in its cycle it starts (Note), or how far it is moved (Free).");
-    Param l3Delay = milliseconds("LFO 3 Delay", 0, 10000, 0)
-                        .withKey("lfo3.delay")
-                        .in("LFO 3")
-                        .help("How long it takes to fade in after a note starts: a late vibrato.");
+    Param l3Shape = l1Shape.repeat("LFO 3 Shape", "lfo3.shape", "LFO 3");
+    Param l3Sync = l1Sync.repeat("LFO 3 Sync", "lfo3.sync", "LFO 3");
+    Param l3Rate = l1Rate.repeat("LFO 3 Rate", "lfo3.rate", "LFO 3").activeUnless(l3Sync);
+    Param l3Division =
+        l1Division.repeat("LFO 3 Division", "lfo3.division", "LFO 3").activeWhen(l3Sync);
+    Param l3Mode = l1Mode.repeat("LFO 3 Mode", "lfo3.mode", "LFO 3");
+    Param l3Phase = l1Phase.repeat("LFO 3 Phase", "lfo3.phase", "LFO 3");
+    Param l3Delay = l1Delay.repeat("LFO 3 Delay", "lfo3.delay", "LFO 3");
 
     Param m1 = percent("Macro 1", 0)
                    .withKey("macro1")

@@ -21,6 +21,7 @@
 // are as they are constructed, as Params do. Scripts never see this header.
 #pragma once
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <deque>
@@ -164,8 +165,16 @@ struct Collector final : ParamRegistrar {
         copy.group = own(spec.group);
         portSpecs.push_back(copy);
     }
+    int indexOf(const Param* param) const {
+        const auto found = std::find(params.begin(), params.end(), param);
+        return found == params.end() ? -1 : static_cast<int>(found - params.begin());
+    }
     void declare(Param& param, const ParamSpec& spec) override {
-        ParamModel m = model(spec);
+        const int source = spec.prototype ? indexOf(spec.prototype) : -1;
+        auto m = source < 0 ? model(spec)
+                            : models[static_cast<size_t>(source)].repeated(spec.name, spec.key,
+                                                                           spec.group, spec.def);
+        m.id = spec.id;
         for (int c = 0; c < spec.conditionCount && c < ParamSpec::kConditions; ++c)
             m.activeWhen.push_back(condition(spec.conditions[c]));
         params.push_back(&param);
@@ -178,8 +187,7 @@ struct Collector final : ParamRegistrar {
     ParamModel::Condition condition(const ParamSpec::Condition& c) const {
         using Kind = ParamSpec::Condition::Kind;
         ParamModel::Condition out;
-        for (size_t i = 0; i < params.size(); ++i)
-            if (params[i] == c.param) out.param = static_cast<int>(i);
+        out.param = indexOf(c.param);
         if (out.param < 0) return out;
         const ParamModel& on = models[static_cast<size_t>(out.param)];
         if (c.kind == Kind::Above || c.kind == Kind::Below) {
@@ -245,21 +253,49 @@ inline std::string snakeCase(const std::string& name) {
     return out;
 }
 
+// Each description has the same member offset and key rules. Explicit
+// keys need no lookup. Modules also accept indexed keys for arrays.
+template <class T, class Key, class Member, class Model>
+void bindMembers(const T& object, const std::vector<Key>& keys, const std::vector<Member>& members,
+                 std::vector<Model>& models) {
+    const auto* base = reinterpret_cast<const unsigned char*>(&object);
+    for (size_t i = 0; i < members.size(); ++i) {
+        const auto* member = members[i];
+        auto& m = models[i];
+        m.offset = static_cast<int>(reinterpret_cast<const unsigned char*>(member) - base);
+        for (const auto& key : keys) {
+            if (!m.key.empty()) break;
+            m.key = key.keyFor(object, member);
+        }
+        if (m.key.empty()) m.key = snakeCase(m.name);
+        if constexpr (requires { m.id; }) {
+            if (m.id == 0) m.id = keyId(m.key);
+        }
+    }
+}
+inline std::vector<SharedModel> sharedMembers(const void* object, const Collector& collector) {
+    const auto* base = static_cast<const unsigned char*>(object);
+    std::vector<SharedModel> result;
+    result.reserve(collector.shared.size());
+    for (const auto& [member, bytes] : collector.shared)
+        result.push_back(SharedModel{
+            {}, static_cast<int>(static_cast<const unsigned char*>(member) - base), bytes});
+    return result;
+}
+
 }  // namespace native
 
 template <class T>
 class NativeCode final : public Code {
   public:
-    using Key = std::pair<Param T::*, const char*>;
-    // A file or source member's key: {&Sampler::sample, "sample"} (an
-    // AudioFile, a Convolver or a Source).
-    struct FileKey {
-        template <class M>
-        FileKey(M T::* m, const char* k)
-            : of([m](const T& t) -> const void* { return &(t.*m); }), key(k) {}
-        std::function<const void*(const T&)> of;
+    struct Key {
+        Param T::* member;
         const char* key;
+        const char* keyFor(const T& object, const Param* p) const {
+            return &(object.*member) == p && key ? key : "";
+        }
     };
+    using FileKey = native::MemberKey<T>;
 
     explicit NativeCode(std::vector<Key> keys = {}, std::vector<FileKey> fileKeys = {}) {
         static_assert(std::is_base_of_v<Plugin, T>, "a plugin struct derives from Effect");
@@ -269,42 +305,14 @@ class NativeCode final : public Code {
                                                    : PluginKind::Effect;
         // One instance, made to watch its parameters declare themselves.
         native::Collector collector;
-        setRegistrar(&collector);
-        auto probe = std::make_unique<T>();
-        setRegistrar(nullptr);
-        const auto* base = reinterpret_cast<const unsigned char*>(probe.get());
-        for (size_t i = 0; i < collector.params.size(); ++i) {
-            ParamModel& m = collector.models[i];
-            const Param* param = collector.params[i];
-            m.offset = static_cast<int>(reinterpret_cast<const unsigned char*>(param) - base);
-            for (const Key& k : keys)
-                if (&((*probe).*(k.first)) == param && m.key.empty()) m.key = k.second;
-            if (m.key.empty()) m.key = native::snakeCase(m.name);
-            if (m.id == 0) m.id = keyId(m.key);
-            params_.push_back(std::move(m));
-        }
-        for (size_t i = 0; i < collector.files.size(); ++i) {
-            FileModel& m = collector.fileModels[i];
-            const void* member = collector.files[i];
-            m.offset = static_cast<int>(static_cast<const unsigned char*>(member) - base);
-            for (const FileKey& k : fileKeys)
-                if (k.of(*probe) == member && m.key.empty()) m.key = k.key;
-            if (m.key.empty()) m.key = native::snakeCase(m.name);
-            m.id = keyId(m.key);
-            files_.push_back(std::move(m));
-        }
-        for (size_t i = 0; i < collector.sources.size(); ++i) {
-            SourceModel& m = collector.sourceModels[i];
-            const void* member = collector.sources[i];
-            m.offset = static_cast<int>(static_cast<const unsigned char*>(member) - base);
-            for (const FileKey& k : fileKeys)
-                if (k.of(*probe) == member && m.key.empty()) m.key = k.key;
-            if (m.key.empty()) m.key = native::snakeCase(m.name);
-            sources_.push_back(std::move(m));
-        }
-        for (const auto& [member, bytes] : collector.shared)
-            shared_.push_back(SharedModel{
-                {}, static_cast<int>(static_cast<const unsigned char*>(member) - base), bytes});
+        auto probe = collectMembers<T>(collector);
+        params_ = std::move(collector.models);
+        files_ = std::move(collector.fileModels);
+        sources_ = std::move(collector.sourceModels);
+        native::bindMembers(*probe, keys, collector.params, params_);
+        native::bindMembers(*probe, fileKeys, collector.files, files_);
+        native::bindMembers(*probe, fileKeys, collector.sources, sources_);
+        shared_ = native::sharedMembers(probe.get(), collector);
         if constexpr (requires(T& t, Patches& p) { t.factoryPatches(p); }) {
             native::FactoryCollector builder(params_, collector.params, factoryPatches_);
             builder.fileMembers = collector.files;

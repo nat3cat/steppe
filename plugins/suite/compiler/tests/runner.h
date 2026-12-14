@@ -162,10 +162,8 @@ class NativeRunner : public RunnerBase {
         instance.maxBlockSize = maxBlock;
         instance.channels = channels;
         Collector collector;
-        D::setRegistrar(&collector);
-        plugin_ = std::make_unique<T>();
-        D::setRegistrar(nullptr);
-        params_ = collector.params;
+        plugin_ = D::collectMembers<T>(collector);
+        params_ = std::move(collector.params);
         // Each Param's place in the table, as the glue binds it.
         for (size_t i = 0; i < params_.size(); ++i)
             D::ParamBinding::setSlot(*params_[i], static_cast<int>(i));

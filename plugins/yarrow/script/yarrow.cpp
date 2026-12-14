@@ -525,422 +525,123 @@ struct Yarrow : Effect {
                      .in("Band 2")
                      .withKey("band2.enabled")
                      .help("Whether band 2 shapes the sound; off, it passes everything unchanged.");
-    Param b2Type =
-        choice("Band 2 Type",
-               {"Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Tilt"}, 1)
-            .in("Band 2")
-            .activeWhen(b2On)
-            .withKey("band2.type")
-            .help("Its shape: a bell, a shelf, a cut, a notch, or a tilt about its frequency.");
-    Param b2Freq = frequency("Band 2 Frequency", 20, 20000, 100)
-                       .modulated()
-                       .in("Band 2")
-                       .activeWhen(b2On)
-                       .withKey("band2.freq")
-                       .help("Its centre, corner or pivot.");
-    Param b2Gain =
-        decibels("Band 2 Gain", -30, 30, 0)
-            .modulated()
-            .in("Band 2")
-            .activeUnless(b2Type, {"Low Cut", "High Cut", "Notch"})
-            .withKey("band2.gain")
-            .help("Boost or cut, for bells, shelves and tilts (cuts and notches ignore it).");
-    Param b2Q = continuous("Band 2 Q", 0.1, 30, 0.71, Unit::None)
-                    .modulated()
-                    .curved(Curve::Log)
-                    .in("Band 2")
-                    .activeWhen(b2On)
-                    .withKey("band2.q")
-                    .help("Width: higher is narrower; resonance for shelves (up to 2) and cuts.");
-    Param b2Slope =
-        choice("Band 2 Slope",
-               {"6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct"}, 3)
-            .keys({"db6", "db12", "db18", "db24", "db36", "db48"})
-            .in("Band 2")
-            .activeWhen(b2Type, {"Low Cut", "High Cut"})
-            .withKey("band2.slope")
-            .help("How steeply a cut falls away.");
-    Param b2Channel = choice("Band 2 Channel", {"Stereo", "Mid", "Side", "Left", "Right"}, 0)
-                          .in("Band 2")
-                          .activeWhen(b2On)
-                          .withKey("band2.channel")
-                          .help(
-                              "What it works on: both channels, the mid (centre), the side "
-                              "(width), or one channel.");
-    Param b2Dynamic = toggle("Band 2 Dynamic", false)
-                          .in("Band 2")
-                          .activeWhen(b2Type, {"Bell", "Low Shelf", "High Shelf"})
-                          .withKey("band2.dynamic")
-                          .help(
-                              "A bell or shelf that moves toward its gain only while its region is "
-                              "louder than the threshold.");
+    Param b2Type = b1Type.repeat("Band 2 Type", "band2.type", "Band 2", 1).activeWhen(b2On);
+    Param b2Freq = b1Freq.repeat("Band 2 Frequency", "band2.freq", "Band 2", 100).activeWhen(b2On);
+    Param b2Gain = b1Gain.repeat("Band 2 Gain", "band2.gain", "Band 2")
+                       .activeUnless(b2Type, {"Low Cut", "High Cut", "Notch"});
+    Param b2Q = b1Q.repeat("Band 2 Q", "band2.q", "Band 2").activeWhen(b2On);
+    Param b2Slope = b1Slope.repeat("Band 2 Slope", "band2.slope", "Band 2")
+                        .activeWhen(b2Type, {"Low Cut", "High Cut"});
+    Param b2Channel =
+        b1Channel.repeat("Band 2 Channel", "band2.channel", "Band 2").activeWhen(b2On);
+    Param b2Dynamic = b1Dynamic.repeat("Band 2 Dynamic", "band2.dynamic", "Band 2")
+                          .activeWhen(b2Type, {"Bell", "Low Shelf", "High Shelf"});
     Param b2Threshold =
-        decibels("Band 2 Threshold", -60, 0, -30)
-            .modulated()
-            .in("Band 2")
-            .activeWhen(b2Dynamic)
-            .withKey("band2.threshold")
-            .help("For a dynamic band: the level of its region above which it starts to act.");
+        b1Threshold.repeat("Band 2 Threshold", "band2.threshold", "Band 2").activeWhen(b2Dynamic);
     Param b3On = toggle("Band 3 On", false)
                      .in("Band 3")
                      .withKey("band3.enabled")
                      .help("Whether band 3 shapes the sound; off, it passes everything unchanged.");
-    Param b3Type =
-        choice("Band 3 Type",
-               {"Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Tilt"}, 0)
-            .in("Band 3")
-            .activeWhen(b3On)
-            .withKey("band3.type")
-            .help("Its shape: a bell, a shelf, a cut, a notch, or a tilt about its frequency.");
-    Param b3Freq = frequency("Band 3 Frequency", 20, 20000, 250)
-                       .modulated()
-                       .in("Band 3")
-                       .activeWhen(b3On)
-                       .withKey("band3.freq")
-                       .help("Its centre, corner or pivot.");
-    Param b3Gain =
-        decibels("Band 3 Gain", -30, 30, 0)
-            .modulated()
-            .in("Band 3")
-            .activeUnless(b3Type, {"Low Cut", "High Cut", "Notch"})
-            .withKey("band3.gain")
-            .help("Boost or cut, for bells, shelves and tilts (cuts and notches ignore it).");
-    Param b3Q = continuous("Band 3 Q", 0.1, 30, 1.0, Unit::None)
-                    .modulated()
-                    .curved(Curve::Log)
-                    .in("Band 3")
-                    .activeWhen(b3On)
-                    .withKey("band3.q")
-                    .help("Width: higher is narrower; resonance for shelves (up to 2) and cuts.");
-    Param b3Slope =
-        choice("Band 3 Slope",
-               {"6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct"}, 3)
-            .keys({"db6", "db12", "db18", "db24", "db36", "db48"})
-            .in("Band 3")
-            .activeWhen(b3Type, {"Low Cut", "High Cut"})
-            .withKey("band3.slope")
-            .help("How steeply a cut falls away.");
-    Param b3Channel = choice("Band 3 Channel", {"Stereo", "Mid", "Side", "Left", "Right"}, 0)
-                          .in("Band 3")
-                          .activeWhen(b3On)
-                          .withKey("band3.channel")
-                          .help(
-                              "What it works on: both channels, the mid (centre), the side "
-                              "(width), or one channel.");
-    Param b3Dynamic = toggle("Band 3 Dynamic", false)
-                          .in("Band 3")
-                          .activeWhen(b3Type, {"Bell", "Low Shelf", "High Shelf"})
-                          .withKey("band3.dynamic")
-                          .help(
-                              "A bell or shelf that moves toward its gain only while its region is "
-                              "louder than the threshold.");
+    Param b3Type = b1Type.repeat("Band 3 Type", "band3.type", "Band 3", 0).activeWhen(b3On);
+    Param b3Freq = b1Freq.repeat("Band 3 Frequency", "band3.freq", "Band 3", 250).activeWhen(b3On);
+    Param b3Gain = b1Gain.repeat("Band 3 Gain", "band3.gain", "Band 3")
+                       .activeUnless(b3Type, {"Low Cut", "High Cut", "Notch"});
+    Param b3Q = b1Q.repeat("Band 3 Q", "band3.q", "Band 3", 1).activeWhen(b3On);
+    Param b3Slope = b1Slope.repeat("Band 3 Slope", "band3.slope", "Band 3")
+                        .activeWhen(b3Type, {"Low Cut", "High Cut"});
+    Param b3Channel =
+        b1Channel.repeat("Band 3 Channel", "band3.channel", "Band 3").activeWhen(b3On);
+    Param b3Dynamic = b1Dynamic.repeat("Band 3 Dynamic", "band3.dynamic", "Band 3")
+                          .activeWhen(b3Type, {"Bell", "Low Shelf", "High Shelf"});
     Param b3Threshold =
-        decibels("Band 3 Threshold", -60, 0, -30)
-            .modulated()
-            .in("Band 3")
-            .activeWhen(b3Dynamic)
-            .withKey("band3.threshold")
-            .help("For a dynamic band: the level of its region above which it starts to act.");
+        b1Threshold.repeat("Band 3 Threshold", "band3.threshold", "Band 3").activeWhen(b3Dynamic);
     Param b4On = toggle("Band 4 On", false)
                      .in("Band 4")
                      .withKey("band4.enabled")
                      .help("Whether band 4 shapes the sound; off, it passes everything unchanged.");
-    Param b4Type =
-        choice("Band 4 Type",
-               {"Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Tilt"}, 0)
-            .in("Band 4")
-            .activeWhen(b4On)
-            .withKey("band4.type")
-            .help("Its shape: a bell, a shelf, a cut, a notch, or a tilt about its frequency.");
-    Param b4Freq = frequency("Band 4 Frequency", 20, 20000, 800)
-                       .modulated()
-                       .in("Band 4")
-                       .activeWhen(b4On)
-                       .withKey("band4.freq")
-                       .help("Its centre, corner or pivot.");
-    Param b4Gain =
-        decibels("Band 4 Gain", -30, 30, 0)
-            .modulated()
-            .in("Band 4")
-            .activeUnless(b4Type, {"Low Cut", "High Cut", "Notch"})
-            .withKey("band4.gain")
-            .help("Boost or cut, for bells, shelves and tilts (cuts and notches ignore it).");
-    Param b4Q = continuous("Band 4 Q", 0.1, 30, 1.0, Unit::None)
-                    .modulated()
-                    .curved(Curve::Log)
-                    .in("Band 4")
-                    .activeWhen(b4On)
-                    .withKey("band4.q")
-                    .help("Width: higher is narrower; resonance for shelves (up to 2) and cuts.");
-    Param b4Slope =
-        choice("Band 4 Slope",
-               {"6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct"}, 3)
-            .keys({"db6", "db12", "db18", "db24", "db36", "db48"})
-            .in("Band 4")
-            .activeWhen(b4Type, {"Low Cut", "High Cut"})
-            .withKey("band4.slope")
-            .help("How steeply a cut falls away.");
-    Param b4Channel = choice("Band 4 Channel", {"Stereo", "Mid", "Side", "Left", "Right"}, 0)
-                          .in("Band 4")
-                          .activeWhen(b4On)
-                          .withKey("band4.channel")
-                          .help(
-                              "What it works on: both channels, the mid (centre), the side "
-                              "(width), or one channel.");
-    Param b4Dynamic = toggle("Band 4 Dynamic", false)
-                          .in("Band 4")
-                          .activeWhen(b4Type, {"Bell", "Low Shelf", "High Shelf"})
-                          .withKey("band4.dynamic")
-                          .help(
-                              "A bell or shelf that moves toward its gain only while its region is "
-                              "louder than the threshold.");
+    Param b4Type = b1Type.repeat("Band 4 Type", "band4.type", "Band 4", 0).activeWhen(b4On);
+    Param b4Freq = b1Freq.repeat("Band 4 Frequency", "band4.freq", "Band 4", 800).activeWhen(b4On);
+    Param b4Gain = b1Gain.repeat("Band 4 Gain", "band4.gain", "Band 4")
+                       .activeUnless(b4Type, {"Low Cut", "High Cut", "Notch"});
+    Param b4Q = b1Q.repeat("Band 4 Q", "band4.q", "Band 4", 1).activeWhen(b4On);
+    Param b4Slope = b1Slope.repeat("Band 4 Slope", "band4.slope", "Band 4")
+                        .activeWhen(b4Type, {"Low Cut", "High Cut"});
+    Param b4Channel =
+        b1Channel.repeat("Band 4 Channel", "band4.channel", "Band 4").activeWhen(b4On);
+    Param b4Dynamic = b1Dynamic.repeat("Band 4 Dynamic", "band4.dynamic", "Band 4")
+                          .activeWhen(b4Type, {"Bell", "Low Shelf", "High Shelf"});
     Param b4Threshold =
-        decibels("Band 4 Threshold", -60, 0, -30)
-            .modulated()
-            .in("Band 4")
-            .activeWhen(b4Dynamic)
-            .withKey("band4.threshold")
-            .help("For a dynamic band: the level of its region above which it starts to act.");
+        b1Threshold.repeat("Band 4 Threshold", "band4.threshold", "Band 4").activeWhen(b4Dynamic);
     Param b5On = toggle("Band 5 On", false)
                      .in("Band 5")
                      .withKey("band5.enabled")
                      .help("Whether band 5 shapes the sound; off, it passes everything unchanged.");
-    Param b5Type =
-        choice("Band 5 Type",
-               {"Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Tilt"}, 0)
-            .in("Band 5")
-            .activeWhen(b5On)
-            .withKey("band5.type")
-            .help("Its shape: a bell, a shelf, a cut, a notch, or a tilt about its frequency.");
-    Param b5Freq = frequency("Band 5 Frequency", 20, 20000, 2500)
-                       .modulated()
-                       .in("Band 5")
-                       .activeWhen(b5On)
-                       .withKey("band5.freq")
-                       .help("Its centre, corner or pivot.");
-    Param b5Gain =
-        decibels("Band 5 Gain", -30, 30, 0)
-            .modulated()
-            .in("Band 5")
-            .activeUnless(b5Type, {"Low Cut", "High Cut", "Notch"})
-            .withKey("band5.gain")
-            .help("Boost or cut, for bells, shelves and tilts (cuts and notches ignore it).");
-    Param b5Q = continuous("Band 5 Q", 0.1, 30, 1.0, Unit::None)
-                    .modulated()
-                    .curved(Curve::Log)
-                    .in("Band 5")
-                    .activeWhen(b5On)
-                    .withKey("band5.q")
-                    .help("Width: higher is narrower; resonance for shelves (up to 2) and cuts.");
-    Param b5Slope =
-        choice("Band 5 Slope",
-               {"6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct"}, 3)
-            .keys({"db6", "db12", "db18", "db24", "db36", "db48"})
-            .in("Band 5")
-            .activeWhen(b5Type, {"Low Cut", "High Cut"})
-            .withKey("band5.slope")
-            .help("How steeply a cut falls away.");
-    Param b5Channel = choice("Band 5 Channel", {"Stereo", "Mid", "Side", "Left", "Right"}, 0)
-                          .in("Band 5")
-                          .activeWhen(b5On)
-                          .withKey("band5.channel")
-                          .help(
-                              "What it works on: both channels, the mid (centre), the side "
-                              "(width), or one channel.");
-    Param b5Dynamic = toggle("Band 5 Dynamic", false)
-                          .in("Band 5")
-                          .activeWhen(b5Type, {"Bell", "Low Shelf", "High Shelf"})
-                          .withKey("band5.dynamic")
-                          .help(
-                              "A bell or shelf that moves toward its gain only while its region is "
-                              "louder than the threshold.");
+    Param b5Type = b1Type.repeat("Band 5 Type", "band5.type", "Band 5", 0).activeWhen(b5On);
+    Param b5Freq = b1Freq.repeat("Band 5 Frequency", "band5.freq", "Band 5", 2500).activeWhen(b5On);
+    Param b5Gain = b1Gain.repeat("Band 5 Gain", "band5.gain", "Band 5")
+                       .activeUnless(b5Type, {"Low Cut", "High Cut", "Notch"});
+    Param b5Q = b1Q.repeat("Band 5 Q", "band5.q", "Band 5", 1).activeWhen(b5On);
+    Param b5Slope = b1Slope.repeat("Band 5 Slope", "band5.slope", "Band 5")
+                        .activeWhen(b5Type, {"Low Cut", "High Cut"});
+    Param b5Channel =
+        b1Channel.repeat("Band 5 Channel", "band5.channel", "Band 5").activeWhen(b5On);
+    Param b5Dynamic = b1Dynamic.repeat("Band 5 Dynamic", "band5.dynamic", "Band 5")
+                          .activeWhen(b5Type, {"Bell", "Low Shelf", "High Shelf"});
     Param b5Threshold =
-        decibels("Band 5 Threshold", -60, 0, -30)
-            .modulated()
-            .in("Band 5")
-            .activeWhen(b5Dynamic)
-            .withKey("band5.threshold")
-            .help("For a dynamic band: the level of its region above which it starts to act.");
+        b1Threshold.repeat("Band 5 Threshold", "band5.threshold", "Band 5").activeWhen(b5Dynamic);
     Param b6On = toggle("Band 6 On", false)
                      .in("Band 6")
                      .withKey("band6.enabled")
                      .help("Whether band 6 shapes the sound; off, it passes everything unchanged.");
-    Param b6Type =
-        choice("Band 6 Type",
-               {"Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Tilt"}, 0)
-            .in("Band 6")
-            .activeWhen(b6On)
-            .withKey("band6.type")
-            .help("Its shape: a bell, a shelf, a cut, a notch, or a tilt about its frequency.");
-    Param b6Freq = frequency("Band 6 Frequency", 20, 20000, 6000)
-                       .modulated()
-                       .in("Band 6")
-                       .activeWhen(b6On)
-                       .withKey("band6.freq")
-                       .help("Its centre, corner or pivot.");
-    Param b6Gain =
-        decibels("Band 6 Gain", -30, 30, 0)
-            .modulated()
-            .in("Band 6")
-            .activeUnless(b6Type, {"Low Cut", "High Cut", "Notch"})
-            .withKey("band6.gain")
-            .help("Boost or cut, for bells, shelves and tilts (cuts and notches ignore it).");
-    Param b6Q = continuous("Band 6 Q", 0.1, 30, 1.0, Unit::None)
-                    .modulated()
-                    .curved(Curve::Log)
-                    .in("Band 6")
-                    .activeWhen(b6On)
-                    .withKey("band6.q")
-                    .help("Width: higher is narrower; resonance for shelves (up to 2) and cuts.");
-    Param b6Slope =
-        choice("Band 6 Slope",
-               {"6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct"}, 3)
-            .keys({"db6", "db12", "db18", "db24", "db36", "db48"})
-            .in("Band 6")
-            .activeWhen(b6Type, {"Low Cut", "High Cut"})
-            .withKey("band6.slope")
-            .help("How steeply a cut falls away.");
-    Param b6Channel = choice("Band 6 Channel", {"Stereo", "Mid", "Side", "Left", "Right"}, 0)
-                          .in("Band 6")
-                          .activeWhen(b6On)
-                          .withKey("band6.channel")
-                          .help(
-                              "What it works on: both channels, the mid (centre), the side "
-                              "(width), or one channel.");
-    Param b6Dynamic = toggle("Band 6 Dynamic", false)
-                          .in("Band 6")
-                          .activeWhen(b6Type, {"Bell", "Low Shelf", "High Shelf"})
-                          .withKey("band6.dynamic")
-                          .help(
-                              "A bell or shelf that moves toward its gain only while its region is "
-                              "louder than the threshold.");
+    Param b6Type = b1Type.repeat("Band 6 Type", "band6.type", "Band 6", 0).activeWhen(b6On);
+    Param b6Freq = b1Freq.repeat("Band 6 Frequency", "band6.freq", "Band 6", 6000).activeWhen(b6On);
+    Param b6Gain = b1Gain.repeat("Band 6 Gain", "band6.gain", "Band 6")
+                       .activeUnless(b6Type, {"Low Cut", "High Cut", "Notch"});
+    Param b6Q = b1Q.repeat("Band 6 Q", "band6.q", "Band 6", 1).activeWhen(b6On);
+    Param b6Slope = b1Slope.repeat("Band 6 Slope", "band6.slope", "Band 6")
+                        .activeWhen(b6Type, {"Low Cut", "High Cut"});
+    Param b6Channel =
+        b1Channel.repeat("Band 6 Channel", "band6.channel", "Band 6").activeWhen(b6On);
+    Param b6Dynamic = b1Dynamic.repeat("Band 6 Dynamic", "band6.dynamic", "Band 6")
+                          .activeWhen(b6Type, {"Bell", "Low Shelf", "High Shelf"});
     Param b6Threshold =
-        decibels("Band 6 Threshold", -60, 0, -30)
-            .modulated()
-            .in("Band 6")
-            .activeWhen(b6Dynamic)
-            .withKey("band6.threshold")
-            .help("For a dynamic band: the level of its region above which it starts to act.");
+        b1Threshold.repeat("Band 6 Threshold", "band6.threshold", "Band 6").activeWhen(b6Dynamic);
     Param b7On = toggle("Band 7 On", false)
                      .in("Band 7")
                      .withKey("band7.enabled")
                      .help("Whether band 7 shapes the sound; off, it passes everything unchanged.");
-    Param b7Type =
-        choice("Band 7 Type",
-               {"Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Tilt"}, 2)
-            .in("Band 7")
-            .activeWhen(b7On)
-            .withKey("band7.type")
-            .help("Its shape: a bell, a shelf, a cut, a notch, or a tilt about its frequency.");
-    Param b7Freq = frequency("Band 7 Frequency", 20, 20000, 10000)
-                       .modulated()
-                       .in("Band 7")
-                       .activeWhen(b7On)
-                       .withKey("band7.freq")
-                       .help("Its centre, corner or pivot.");
-    Param b7Gain =
-        decibels("Band 7 Gain", -30, 30, 0)
-            .modulated()
-            .in("Band 7")
-            .activeUnless(b7Type, {"Low Cut", "High Cut", "Notch"})
-            .withKey("band7.gain")
-            .help("Boost or cut, for bells, shelves and tilts (cuts and notches ignore it).");
-    Param b7Q = continuous("Band 7 Q", 0.1, 30, 0.71, Unit::None)
-                    .modulated()
-                    .curved(Curve::Log)
-                    .in("Band 7")
-                    .activeWhen(b7On)
-                    .withKey("band7.q")
-                    .help("Width: higher is narrower; resonance for shelves (up to 2) and cuts.");
-    Param b7Slope =
-        choice("Band 7 Slope",
-               {"6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct"}, 3)
-            .keys({"db6", "db12", "db18", "db24", "db36", "db48"})
-            .in("Band 7")
-            .activeWhen(b7Type, {"Low Cut", "High Cut"})
-            .withKey("band7.slope")
-            .help("How steeply a cut falls away.");
-    Param b7Channel = choice("Band 7 Channel", {"Stereo", "Mid", "Side", "Left", "Right"}, 0)
-                          .in("Band 7")
-                          .activeWhen(b7On)
-                          .withKey("band7.channel")
-                          .help(
-                              "What it works on: both channels, the mid (centre), the side "
-                              "(width), or one channel.");
-    Param b7Dynamic = toggle("Band 7 Dynamic", false)
-                          .in("Band 7")
-                          .activeWhen(b7Type, {"Bell", "Low Shelf", "High Shelf"})
-                          .withKey("band7.dynamic")
-                          .help(
-                              "A bell or shelf that moves toward its gain only while its region is "
-                              "louder than the threshold.");
+    Param b7Type = b1Type.repeat("Band 7 Type", "band7.type", "Band 7", 2).activeWhen(b7On);
+    Param b7Freq =
+        b1Freq.repeat("Band 7 Frequency", "band7.freq", "Band 7", 10000).activeWhen(b7On);
+    Param b7Gain = b1Gain.repeat("Band 7 Gain", "band7.gain", "Band 7")
+                       .activeUnless(b7Type, {"Low Cut", "High Cut", "Notch"});
+    Param b7Q = b1Q.repeat("Band 7 Q", "band7.q", "Band 7").activeWhen(b7On);
+    Param b7Slope = b1Slope.repeat("Band 7 Slope", "band7.slope", "Band 7")
+                        .activeWhen(b7Type, {"Low Cut", "High Cut"});
+    Param b7Channel =
+        b1Channel.repeat("Band 7 Channel", "band7.channel", "Band 7").activeWhen(b7On);
+    Param b7Dynamic = b1Dynamic.repeat("Band 7 Dynamic", "band7.dynamic", "Band 7")
+                          .activeWhen(b7Type, {"Bell", "Low Shelf", "High Shelf"});
     Param b7Threshold =
-        decibels("Band 7 Threshold", -60, 0, -30)
-            .modulated()
-            .in("Band 7")
-            .activeWhen(b7Dynamic)
-            .withKey("band7.threshold")
-            .help("For a dynamic band: the level of its region above which it starts to act.");
+        b1Threshold.repeat("Band 7 Threshold", "band7.threshold", "Band 7").activeWhen(b7Dynamic);
     Param b8On = toggle("Band 8 On", false)
                      .in("Band 8")
                      .withKey("band8.enabled")
                      .help("Whether band 8 shapes the sound; off, it passes everything unchanged.");
-    Param b8Type =
-        choice("Band 8 Type",
-               {"Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Tilt"}, 4)
-            .in("Band 8")
-            .activeWhen(b8On)
-            .withKey("band8.type")
-            .help("Its shape: a bell, a shelf, a cut, a notch, or a tilt about its frequency.");
-    Param b8Freq = frequency("Band 8 Frequency", 20, 20000, 18000)
-                       .modulated()
-                       .in("Band 8")
-                       .activeWhen(b8On)
-                       .withKey("band8.freq")
-                       .help("Its centre, corner or pivot.");
-    Param b8Gain =
-        decibels("Band 8 Gain", -30, 30, 0)
-            .modulated()
-            .in("Band 8")
-            .activeUnless(b8Type, {"Low Cut", "High Cut", "Notch"})
-            .withKey("band8.gain")
-            .help("Boost or cut, for bells, shelves and tilts (cuts and notches ignore it).");
-    Param b8Q = continuous("Band 8 Q", 0.1, 30, 0.71, Unit::None)
-                    .modulated()
-                    .curved(Curve::Log)
-                    .in("Band 8")
-                    .activeWhen(b8On)
-                    .withKey("band8.q")
-                    .help("Width: higher is narrower; resonance for shelves (up to 2) and cuts.");
-    Param b8Slope =
-        choice("Band 8 Slope",
-               {"6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct"}, 3)
-            .keys({"db6", "db12", "db18", "db24", "db36", "db48"})
-            .in("Band 8")
-            .activeWhen(b8Type, {"Low Cut", "High Cut"})
-            .withKey("band8.slope")
-            .help("How steeply a cut falls away.");
-    Param b8Channel = choice("Band 8 Channel", {"Stereo", "Mid", "Side", "Left", "Right"}, 0)
-                          .in("Band 8")
-                          .activeWhen(b8On)
-                          .withKey("band8.channel")
-                          .help(
-                              "What it works on: both channels, the mid (centre), the side "
-                              "(width), or one channel.");
-    Param b8Dynamic = toggle("Band 8 Dynamic", false)
-                          .in("Band 8")
-                          .activeWhen(b8Type, {"Bell", "Low Shelf", "High Shelf"})
-                          .withKey("band8.dynamic")
-                          .help(
-                              "A bell or shelf that moves toward its gain only while its region is "
-                              "louder than the threshold.");
+    Param b8Type = b1Type.repeat("Band 8 Type", "band8.type", "Band 8", 4).activeWhen(b8On);
+    Param b8Freq =
+        b1Freq.repeat("Band 8 Frequency", "band8.freq", "Band 8", 18000).activeWhen(b8On);
+    Param b8Gain = b1Gain.repeat("Band 8 Gain", "band8.gain", "Band 8")
+                       .activeUnless(b8Type, {"Low Cut", "High Cut", "Notch"});
+    Param b8Q = b1Q.repeat("Band 8 Q", "band8.q", "Band 8").activeWhen(b8On);
+    Param b8Slope = b1Slope.repeat("Band 8 Slope", "band8.slope", "Band 8")
+                        .activeWhen(b8Type, {"Low Cut", "High Cut"});
+    Param b8Channel =
+        b1Channel.repeat("Band 8 Channel", "band8.channel", "Band 8").activeWhen(b8On);
+    Param b8Dynamic = b1Dynamic.repeat("Band 8 Dynamic", "band8.dynamic", "Band 8")
+                          .activeWhen(b8Type, {"Bell", "Low Shelf", "High Shelf"});
     Param b8Threshold =
-        decibels("Band 8 Threshold", -60, 0, -30)
-            .modulated()
-            .in("Band 8")
-            .activeWhen(b8Dynamic)
-            .withKey("band8.threshold")
-            .help("For a dynamic band: the level of its region above which it starts to act.");
+        b1Threshold.repeat("Band 8 Threshold", "band8.threshold", "Band 8").activeWhen(b8Dynamic);
 
     Param scale =
         percent("Gain Scale", 100, 0, 200)

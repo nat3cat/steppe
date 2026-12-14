@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "supple/script.h"
@@ -459,5 +460,17 @@ class ParamRegistrar {
 };
 ParamRegistrar* registrar();
 void setRegistrar(ParamRegistrar* registrar);
+
+// Construction reports members to this collector only. Restore the outer
+// collector even if a nested instance or one of its allocations fails.
+template <class T>
+std::unique_ptr<T> collectMembers(ParamRegistrar& collector) {
+    struct Restore {
+        ParamRegistrar* previous = registrar();
+        ~Restore() { setRegistrar(previous); }
+    } restore;
+    setRegistrar(&collector);
+    return std::make_unique<T>();
+}
 
 }  // namespace supple::script::detail

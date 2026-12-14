@@ -886,13 +886,23 @@ TEST_CASE("a script compiled as C++ says when its parameters apply as the compil
         {range(6, 1, inf)},                      // detune: above one voice
         {},                                      // depth
         {range(8, 0, inf), range(8, -inf, 90)},  // speed: between 0 and 90 %
+        {},                                      // a repeat has its own activity conditions
+        {of(10, {1})},
     };
     const script::detail::NativeCode<script::ex_activity::Activity> native;
-    REQUIRE(result.program->params().size() == expected.size());
-    REQUIRE(native.params().size() == expected.size());
-    for (size_t i = 0; i < expected.size(); ++i) {
-        CAPTURE(i);
-        CHECK(result.program->params()[i].activeWhen == expected[i]);
-        CHECK(native.params()[i].activeWhen == expected[i]);
+    for (const auto* models : {&result.program->params(), &native.params()}) {
+        REQUIRE(models->size() == expected.size());
+        for (size_t i = 0; i < expected.size(); ++i) {
+            CAPTURE(i);
+            CHECK((*models)[i].activeWhen == expected[i]);
+        }
+        const auto& shape = (*models)[10];
+        CHECK(shape.choiceKeys == (*models)[1].choiceKeys);
+        CHECK(shape.key == "second.shape");
+        CHECK(shape.id == script::detail::keyId(shape.key));
+        CHECK(shape.name == "Shape 2");
+        CHECK(shape.group == "Second");
+        CHECK(shape.def == 1);
+        CHECK((*models)[11].min == -12);
     }
 }

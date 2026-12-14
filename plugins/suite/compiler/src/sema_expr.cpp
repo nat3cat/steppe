@@ -2259,6 +2259,41 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
         // A modifier on a spec: spec.smoothed(20).
         if (call->callee->kind == ExprKind::Member) {
             auto* m = static_cast<MemberExpr*>(call->callee);
+            if (m->member == "repeat") {
+                const auto source = paramMember(m->object);
+                const auto& params = out_.plugin.params;
+                const auto it =
+                    std::find_if(params.begin(), params.end(),
+                                 [&](const ParamModel& p) { return p.member == source; });
+                const char* example = R"(left.repeat("Right Gain", "right.gain", "Right", -6))";
+                if (it == params.end()) {
+                    error(call->loc, "script.param.repeat",
+                          ".repeat() needs an earlier parameter of this plugin", example);
+                    return std::nullopt;
+                }
+                std::vector<Constant> args;
+                for (Expr* a : call->args) {
+                    auto v = evaluate(a, scope);
+                    if (!v) return std::nullopt;
+                    args.push_back(std::move(*v));
+                }
+                if ((args.size() != 3 && args.size() != 4) ||
+                    args[0].kind != Constant::Kind::String ||
+                    args[1].kind != Constant::Kind::String || args[1].stringValue.empty() ||
+                    args[2].kind != Constant::Kind::String ||
+                    (args.size() == 4 && !args[3].numeric())) {
+                    error(call->loc, "script.param.repeat",
+                          ".repeat() takes a name, patch key, group and optional numeric default",
+                          example);
+                    return std::nullopt;
+                }
+                Constant c;
+                c.kind = Constant::Kind::Spec;
+                c.repeated = true;
+                c.spec = it->repeated(args[0].stringValue, args[1].stringValue, args[2].stringValue,
+                                      args.size() == 4 ? args[3].asDouble() : it->def);
+                return c;
+            }
             auto base = evaluate(m->object, scope);
             if (!base) return std::nullopt;
             if (base->kind == Constant::Kind::Port) {
@@ -2416,6 +2451,12 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
                 }
                 c.conditions.push_back(std::move(condition));
                 return c;
+            }
+            if (c.repeated && m->member != "withId") {
+                error(call->loc, "script.param.repeat",
+                      "only activity conditions and .withId() can follow .repeat()",
+                      "set the shared options on the original parameter");
+                return std::nullopt;
             }
             std::vector<Constant> args;
             for (Expr* a : call->args) {

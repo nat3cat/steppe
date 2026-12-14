@@ -108,26 +108,13 @@ class NativeModuleCode final : public ModuleCode {
         static_assert(std::is_base_of_v<Module, T>, "a module struct derives from Module");
         describe(T::info);
         native::Collector collector;
-        setRegistrar(&collector);
-        auto probe = std::make_unique<T>();
-        setRegistrar(nullptr);
+        auto probe = collectMembers<T>(collector);
         if (collector.params.size() > 256)
             error_ = "script.module.param_limit: a module has at most 256 parameters";
-        const auto* base = reinterpret_cast<const unsigned char*>(probe.get());
-        for (size_t i = 0; i < collector.params.size(); ++i) {
-            ParamModel& m = collector.models[i];
-            const Param* param = collector.params[i];
-            m.offset = static_cast<int>(reinterpret_cast<const unsigned char*>(param) - base);
-            for (const Key& k : keys)
-                if (m.key.empty()) m.key = k.keyFor(*probe, param);
-            if (m.key.empty()) m.key = native::snakeCase(m.name);
-            if (m.id == 0) m.id = keyId(m.key);
-            params_.push_back(std::move(m));
-        }
+        params_ = std::move(collector.models);
+        native::bindMembers(*probe, keys, collector.params, params_);
         int inputs = 0, outputs = 0;
-        for (size_t i = 0; i < collector.ports.size(); ++i) {
-            const PortSpec& spec = collector.portSpecs[i];
-            const void* member = collector.ports[i];
+        for (const PortSpec& spec : collector.portSpecs) {
             PortModel m;
             m.key = spec.key ? spec.key : "";
             m.name = spec.name ? spec.name : "";
@@ -137,17 +124,12 @@ class NativeModuleCode final : public ModuleCode {
             m.output = spec.output;
             m.normal = spec.normalValue;
             m.index = spec.output ? outputs++ : inputs++;
-            m.offset = static_cast<int>(static_cast<const unsigned char*>(member) - base);
-            for (const PortKey& k : portKeys)
-                if (m.key.empty()) m.key = k.keyFor(*probe, member);
-            if (m.key.empty()) m.key = native::snakeCase(m.name);
             ports_.push_back(std::move(m));
         }
+        native::bindMembers(*probe, portKeys, collector.ports, ports_);
         if ((inputs > 32 || outputs > 32) && error_.empty())
             error_ = "script.module.port_limit: a module has at most 32 inputs and 32 outputs";
-        for (const auto& [member, bytes] : collector.shared)
-            shared_.push_back(SharedModel{
-                {}, static_cast<int>(static_cast<const unsigned char*>(member) - base), bytes});
+        shared_ = native::sharedMembers(probe.get(), collector);
         if constexpr (requires(T& t, Patches& p) { t.factoryPatches(p); }) {
             native::FactoryCollector builder(params_, collector.params, factoryPatches_);
             Patches patches(builder);
