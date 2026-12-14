@@ -14,12 +14,12 @@ import difflib
 import json
 import os
 import re
-from pipe_ready import wait_pipe
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
+from mcp_stdio import Connection, mirrored, spawn, wait_for_socket
 from processes import stop
 
 
@@ -87,91 +87,53 @@ def displayed(value, workdir, synth, render_ids):
     return value
 
 
-class Client:
-    def __init__(self, process, transcript):
-        self.process = process
-        self.transcript = transcript
-        self.pending = bytearray()
-        self.next_id = 1
-
-    def send(self, method, params):
-        identifier = self.next_id
-        self.next_id += 1
-        request = {"jsonrpc": "2.0", "id": identifier, "method": method, "params": params}
-        self.transcript.append(("request", request))
-        os.write(self.process.stdin.fileno(),
-                 (json.dumps(request, separators=(",", ":")) + "\n").encode())
-        while b"\n" not in self.pending:
-            readable = wait_pipe(self.process.stdout, 120)
-            assert readable, f"MCP timed out on {method}"
-            data = os.read(self.process.stdout.fileno(), 8192)
-            assert data, f"MCP closed on {method}: {self.process.stderr.read().decode()}"
-            self.pending.extend(data)
-            assert len(self.pending) <= 16 * 1024 * 1024
-        end = self.pending.index(b"\n")
-        response = json.loads(self.pending[:end])
-        del self.pending[:end + 1]
-        assert response["id"] == identifier, response
-        self.transcript.append(("response", response))
-        return response
-
-    def tool(self, name, arguments):
-        response = self.send("tools/call", {"name": name, "arguments": arguments})
-        assert "error" not in response, response
-        result = response["result"]
-        assert not result.get("isError"), (name, result)
-        structured = result["structuredContent"]
-        assert isinstance(structured, dict), response
-        assert json.loads(result["content"][0]["text"]) == structured, response
-        return structured
+def tool(client, name, arguments):
+    """A successful tool call's structuredContent, checked against its text content."""
+    return mirrored(client.tool(name, arguments))
 
 
 def session(client, synth):
-    init = client.send("initialize", {
-        "protocolVersion": "2025-06-18", "capabilities": {},
-        "clientInfo": {"name": "synth-demo", "version": "1.0"},
-    })
-    assert init["result"]["protocolVersion"] == "2025-06-18", init
-    assert "tools" in init["result"]["capabilities"], init
-    version = init["result"]["serverInfo"]["version"]
+    # The documented exchange has no notifications/initialized.
+    init = client.initialize("synth-demo", initialized=False)
+    version = init["serverInfo"]["version"]
     assert isinstance(version, str) and version, init
-    listed = client.send("tools/list", {})["result"]["tools"]
-    names = {tool["name"] for tool in listed}
+    listed = client.request("tools/list", {})["result"]["tools"]
+    names = {entry["name"] for entry in listed}
     required = {"describe", "exec", "plugin_load", "plugin_describe", "patch_set", "patch_merge",
                 "render", "analyze", "compare", "optimize_start"}
     assert required <= names, required - names
 
-    described = client.tool("describe", {"command": "patch.merge"})
+    described = tool(client, "describe", {"command": "patch.merge"})
     assert "patch.merge" in json.dumps(described), described
-    loaded = client.tool("plugin_load", {"plugin": str(synth)})
+    loaded = tool(client, "plugin_load", {"plugin": str(synth)})
     instance = loaded["instance"]
     assert instance.startswith("in_") and loaded["semantic"], loaded
-    details = client.tool("plugin_describe", {"instance": instance, "detail": "summary"})
+    details = tool(client, "plugin_describe", {"instance": instance, "detail": "summary"})
     assert details["patch_type"] == PATCH_TYPE, details
     assert "filter1.cutoff" in json.dumps(details), details
 
-    set_result = client.tool("patch_set", {"instance": instance, "patch": PAD})
+    set_result = tool(client, "patch_set", {"instance": instance, "patch": PAD})
     assert isinstance(set_result["description"], str) and set_result["description"]
     render_args = {"notation": PHRASE, "seconds": 2.0, "tail_s": 0.3,
                    "analyze": "summary"}
-    first = client.tool("render", {**render_args, "name": "base pad"})
+    first = tool(client, "render", {**render_args, "name": "base pad"})
     assert first["render"].startswith("rd_") and Path(first["path"]).is_file(), first
     assert first["peak_dbfs"] > -100 and isinstance(first["analysis"], dict), first
-    first_report = client.tool("analyze", {"source": first["render"], "detail": "standard"})
+    first_report = tool(client, "analyze", {"source": first["render"], "detail": "standard"})
     assert "spectral" in first_report["report"], first_report
 
-    changed = client.tool("patch_merge", {"instance": instance, "patch": {
+    changed = tool(client, "patch_merge", {"instance": instance, "patch": {
         "params": {"filter1.cutoff": "1.4 kHz", "filter1.env": "+2 oct"},
         "routes": {"velocity>filter1.cutoff": {"amount": "+1 oct"}},
     }})
     assert changed["changed"], changed
-    second = client.tool("render", {**render_args, "name": "opened pad"})
+    second = tool(client, "render", {**render_args, "name": "opened pad"})
     assert second["render"] != first["render"] and Path(second["path"]).is_file(), second
-    compared = client.tool("compare", {"reference": first["render"], "test": second["render"]})
+    compared = tool(client, "compare", {"reference": first["render"], "test": second["render"]})
     assert isinstance(compared["ltas_rms_db"], (int, float)), compared
     assert compared["ltas_rms_db"] > 0, compared
 
-    started = client.tool("optimize_start", {
+    started = tool(client, "optimize_start", {
         "instance": instance, "params": ["filter1.cutoff"],
         "target": {"profile": PROFILE}, "phrase": PHRASE,
         "seconds": 2.0, "tail_s": 0.3, "evaluations": 20,
@@ -179,7 +141,7 @@ def session(client, synth):
     })
     assert started["status"] == "running" and started["job"].startswith("jb_"), started
     for _ in range(4):
-        waited = client.tool("exec", {"command": "job.wait", "args": {
+        waited = tool(client, "exec", {"command": "job.wait", "args": {
             "job": started["job"], "timeout_s": 30,
         }})
         if waited["status"] != "running":
@@ -189,11 +151,11 @@ def session(client, synth):
     assert result["loss"]["best"] <= result["loss"]["initial"], result
     assert "filter1.cutoff" in result["patch"]["params"], result
     assert result["applied"] is False, result
-    merged = client.tool("patch_merge", {"instance": instance, "patch": result["patch"]})
+    merged = tool(client, "patch_merge", {"instance": instance, "patch": result["patch"]})
     assert isinstance(merged["description"], str), merged
-    final = client.tool("render", {**render_args, "name": "optimized pad"})
+    final = tool(client, "render", {**render_args, "name": "optimized pad"})
     assert Path(final["path"]).is_file(), final
-    analyzed = client.tool("analyze", {"source": final["render"], "detail": "standard"})
+    analyzed = tool(client, "analyze", {"source": final["render"], "detail": "standard"})
     centroid = analyzed["report"]["spectral"]["centroid_hz"]["median"]
     assert isinstance(centroid, (int, float)) and abs(centroid - 1500) <= 100, analyzed
     assert len({first["render"], second["render"], final["render"]}) == 3
@@ -216,18 +178,12 @@ def run_mode(mode, sandbox, proxy_binary, synth, root):
                  "--plugin-path", str(synth.parent)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             )
-            for _ in range(400):
-                if socket.exists():
-                    break
-                assert server.poll() is None, server.stderr.read().decode()
-                time.sleep(0.025)
-            assert socket.exists(), "socket server did not start"
+            wait_for_socket(server, socket, 400, "socket server")
             command = [str(proxy_binary), "--socket", str(socket)]
-        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, bufsize=0)
-        version = session(Client(process, transcript), synth)
-        process.stdin.close()
-        assert process.wait(timeout=10) == 0, process.stderr.read().decode()
+        process = spawn(command)
+        client = Connection(process, 120, log=transcript)
+        version = session(client, synth)
+        client.close()
     finally:
         # The proxy or stdio sandbox first (it holds a connection), then the
         # socket server, which removes its socket on a graceful exit.

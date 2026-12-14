@@ -16,11 +16,11 @@ test: plugin text formatting may change without the behaviour changing).
 import argparse
 import hashlib
 import json
-import os
-from pipe_ready import wait_pipe
-import subprocess
 import tempfile
 from pathlib import Path
+
+from mcp_stdio import Connection, spawn
+from processes import stop
 
 BASS = {"schema": "supple.marram-patch/1.0", "name": "Round bass",
         "params": {"voice.mode": "mono", "voice.glide": "30 ms",
@@ -70,41 +70,23 @@ def limit_for(tool, arguments):
 
 
 class Client:
-    def __init__(self, argv):
-        self.process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE, bufsize=0)
-        self.pending = bytearray()
-        self.transcript = []
-        self.next_id = 1
+    """The engine's stdio MCP server, with a silence limit per call (limit_for) and a
+    transcript of (note, tool, arguments, structuredContent) for each noted call."""
 
-    def receive(self, limit=SILENCE_LIMIT):
-        while b"\n" not in self.pending:
-            readable = wait_pipe(self.process.stdout, limit)
-            if not readable:
-                raise AssertionError("MCP server silent for %d s" % limit)
-            chunk = os.read(self.process.stdout.fileno(), 1 << 16)
-            if not chunk:
-                raise AssertionError("MCP server closed stdout: " +
-                                     self.process.stderr.read().decode(errors="replace"))
-            self.pending.extend(chunk)
-        end = self.pending.index(b"\n")
-        frame = bytes(self.pending[:end])
-        del self.pending[: end + 1]
-        return json.loads(frame)
+    def __init__(self, argv):
+        self.process = spawn(argv)
+        self.rpc = Connection(self.process, SILENCE_LIMIT)
+        self.transcript = []
 
     def send(self, method, params=None, notify=False, limit=None):
-        message = {"jsonrpc": "2.0", "method": method}
-        if params is not None:
-            message["params"] = params
-        if not notify:
-            message["id"] = self.next_id
-            self.next_id += 1
-        os.write(self.process.stdin.fileno(),
-                 (json.dumps(message, separators=(",", ":")) + "\n").encode())
+        """A notification (no response), or a request and its whole successful response."""
+        if notify:
+            self.rpc.notify(method, params)
+            return None
         if limit is None:  # a tool call is judged by what it asks for, anything else by default
             limit = (limit_for(params.get("name", ""), params.get("arguments") or {})
                      if method == "tools/call" and params else SILENCE_LIMIT)
-        return None if notify else self.receive(limit)
+        return self.rpc.request(method, params, limit)
 
     def call(self, tool, arguments, note, limit=None):
         response = self.send("tools/call", {"name": tool, "arguments": arguments}, limit=limit)
@@ -115,9 +97,7 @@ class Client:
         return structured
 
     def close(self):
-        self.process.stdin.close()
-        code = self.process.wait(timeout=HEAVY_LIMIT)  # the exit may follow a long render
-        assert code == 0, self.process.stderr.read().decode(errors="replace")
+        self.rpc.close(timeout=HEAVY_LIMIT)  # the exit may follow a long render
 
 
 def build(client):
@@ -165,11 +145,7 @@ def main():
         client = Client([args.engine, "--mcp", "--workdir", workdir,
                          "--plugin-path", args.synth])
         try:
-            init = client.send("initialize", {"protocolVersion": "2025-06-18",
-                                              "capabilities": {},
-                                              "clientInfo": {"name": "arrangement", "version": "1"}})
-            assert "tools" in init["result"]["capabilities"], init
-            client.send("notifications/initialized", notify=True)
+            client.rpc.initialize("arrangement", version="1")
             tools = {t["name"] for t in client.send("tools/list", {})["result"]["tools"]}
             for needed in ("batch", "render_mix", "session_describe", "project_save"):
                 assert needed in tools, sorted(tools)
@@ -188,9 +164,7 @@ def main():
             assert digest[0] == digest[1], "a reopened project must render bit-identically"
             client.close()
         finally:
-            if client.process.poll() is None:
-                client.process.kill()
-                client.process.wait(timeout=5)
+            stop(client.process, timeout=5, graceful=False)
         if args.transcript:
             lines = ["# An arrangement over MCP", "",
                      "A scripted MCP client builds four bars with three synth tracks, "
