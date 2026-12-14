@@ -10,7 +10,17 @@
 #if defined(__SSE2__) || defined(_M_X64)
 #include <xmmintrin.h>
 #endif
+
+// GCC 16 can't prove that the prime factor passed to pocketfft's passg is
+// nonzero, so it diagnoses the zero-size array path when inlining the FFT.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnull-dereference"
+#endif
 #include <pocketfft_hdronly.h>
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 namespace supple::dsp {
 namespace {
