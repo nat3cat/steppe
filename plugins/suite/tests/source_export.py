@@ -24,11 +24,27 @@ def run(*cmd, env=None):
     return result.stdout.decode("utf-8", errors="replace")
 
 
-def build_project(args, root, case):
-    project, build = root / "project", root / "build"
-    output = run(args.cmake, f"-DFROM={args.kit.as_posix()}", "-P", project / "suite/tools/update_suite.cmake")
+def build_project(args, root, case, name):
+    export = root / "project"
+    output = run(args.cmake, f"-DFROM={args.kit.as_posix()}", "-P", export / "suite/tools/update_suite.cmake")
     if "suite " not in output or " -> " not in output:
         raise ValueError(f"suite not updated: {output}")
+
+    # Reconfigure the same temporary build for each complete export. Preserve
+    # timestamps only for identical files so Ninja can reuse framework objects.
+    # Force a fresh module even when two examples export the same name.
+    project, build = args.work / "project", args.work / "build"
+    if project.exists():
+        for new in export.rglob("*"):
+            if new.is_file():
+                old = project / new.relative_to(export)
+                if old.is_file() and old.read_bytes() == new.read_bytes():
+                    old.replace(new)
+                else:
+                    new.touch()
+        shutil.rmtree(project)
+        shutil.rmtree(build / "plugins")
+    export.rename(project)
 
     options = dict(CMAKE_BUILD_TYPE=args.config, CMAKE_C_COMPILER=args.cc, CMAKE_CXX_COMPILER=args.cxx,
                    CMAKE_TOOLCHAIN_FILE=args.toolchain, CMAKE_OSX_DEPLOYMENT_TARGET=args.deployment,
@@ -56,6 +72,7 @@ def build_project(args, root, case):
         skip.append(args.on_screen)
     run(args.ctest, "--test-dir", build, "--output-on-failure", "-j", args.jobs,
         *(["-E", "|".join(skip)] if skip else []))
+    return build / "plugins" / (name + ".clap")
 
 
 def install(script, work):
@@ -137,11 +154,10 @@ def check(args, case, script):
     if sys.platform == "darwin":
         run("/usr/bin/codesign", "--verify", "--strict", binary)
     exports = {"binary": binary}
-    # Exercise distinct native interfaces by default. The full set builds a fresh
+    # Exercise distinct native interfaces by default. The full set builds a
     # standalone project for every example, including the second tilt script.
     if case in ("library-tilt", "sampler", "reverb", "compressor") or os.environ.get("SUPPLE_TESTS_FULL") == "1":
-        build_project(args, root, case)
-        exports["native"] = root / "build" / "plugins" / (source["name"] + ".clap")
+        exports["native"] = build_project(args, root, case, source["name"])
 
     expected = patches(execute, plugin, args.player)
     if name == "tilt":
