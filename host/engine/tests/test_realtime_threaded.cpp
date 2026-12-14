@@ -435,7 +435,7 @@ TEST_CASE("threaded device: a renderer that really falls behind plays silence, n
         MediaCache media;
         GatedDevice device(8192);
         DummyBackend backend(device.options());
-        Engine engine(pool, media, {.workers = workers});
+        Engine engine(pool, media, {.workers = workers, .smoothTransport = false});
         device.attach(engine);
         REQUIRE(engine.start(backend, {.sampleRate = kRate, .blockSize = kBlock, .inputs = 2}));
         REQUIRE(engine.load(session));
