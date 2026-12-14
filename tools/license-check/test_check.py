@@ -115,6 +115,8 @@ class BuildFiles(unittest.TestCase):
                 with self.subTest(library=library, path=name):
                     result, errors = self.check_fixture(name, include)
                     self.assertEqual(result, 0, errors)
+            result, errors = self.check_fixture("plugins/CMakeLists.txt", f"set(names my_{library} {library}2)\n")
+            self.assertEqual(result, 0, errors)
 
         result, errors = self.check_fixture("libs/core-base/src/thread.cpp", "supple::diagctx::registerThread(x);\n")
         self.assertEqual(result, 1, errors)

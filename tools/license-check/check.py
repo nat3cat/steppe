@@ -19,6 +19,7 @@ Run: tools/license-check/check.py --root <repo>
 """
 import argparse
 import json
+import os
 import pathlib
 import re
 import sys
@@ -40,9 +41,9 @@ MIT_LIBRARIES = {"core-base", "core-json", "core-schema", "core-params",
 # checks the link graph of the targets it can see; this checks the files, which also covers
 # a plug-in built in isolation. Keep the target names there equal to these.
 GPL_ONLY_LIBRARIES = {
-    "diagnostics-context": re.compile(r"supple/diagctx/|diagctx::|\bdiagnostics-context\b"),
-    "diagnostics-capture": re.compile(r"supple/diagcap/|\bdiagnostics-capture\b"),
-    "image-identity": re.compile(r"supple/imageid/|\bimage-identity\b"),
+    "diagnostics-context": ("supple/diagctx/", "diagctx::"),
+    "diagnostics-capture": ("supple/diagcap/",),
+    "image-identity": ("supple/imageid/",),
 }
 SPDX_RE = re.compile("SPDX-License-" + r"Identifier:[ \t]*([^\n]+)")
 
@@ -147,13 +148,12 @@ def first_party_files(root: pathlib.Path):
     if (root / "CMakeLists.txt").is_file():
         yield root / "CMakeLists.txt"
     for d in FIRST_PARTY_DIRS:
-        base = root / d
-        if not base.exists():
-            continue
-        for p in base.rglob("*"):
-            if not p.is_file() or SKIP_PARTS.intersection(p.relative_to(root).parts):
-                continue
-            yield p
+        for base, dirs, files in os.walk(root / d):
+            dirs[:] = [name for name in dirs if name not in SKIP_PARTS]
+            for name in files:
+                p = pathlib.Path(base, name)
+                if p.is_file():
+                    yield p
 
 
 def main(argv=None) -> int:
@@ -206,21 +206,25 @@ def main(argv=None) -> int:
                 text = p.read_text(errors="replace")
             except OSError:
                 continue
-            if pathlib.PurePosixPath(rel.as_posix()) not in SPDX_NAMES_ONLY:
+            mit = mit_component(rel)
+            if pathlib.PurePosixPath(rel) not in SPDX_NAMES_ONLY:
                 for match in SPDX_RE.finditer(text):
                     identifier = match.group(1).split("*/", 1)[0].strip()
                     if identifier == "@LICENSE@" and rel.parts[:3] == ("plugins", "suite", "export"):
                         continue
-                    permitted = (set(allowed) - GPL_LICENSES if mit_component(rel)
-                                 else {"GPL-3.0-or-later"})
-                    if (mit_component(rel) and re.search(r"\b(?:A?GPL|LGPL)-", identifier)
+                    permitted = set(allowed) - GPL_LICENSES if mit else {"GPL-3.0-or-later"}
+                    if (mit and re.search(r"\b(?:A?GPL|LGPL)-", identifier)
                             or not license_ok(identifier, permitted)):
                         errors.append(f"{rel}: incompatible SPDX identifier '{identifier}'")
-            if mit_component(rel):
-                for library, pattern in GPL_ONLY_LIBRARIES.items():
-                    match = pattern.search(text)
+            if mit:
+                for library, symbols in GPL_ONLY_LIBRARIES.items():
+                    # Most files mention none of these. Only pay for a word
+                    # boundary check when a target name actually appears.
+                    match = next((s for s in symbols if s in text), None)
+                    if not match and library in text and re.search(rf"\b{re.escape(library)}\b", text):
+                        match = library
                     if match:
-                        errors.append(f"{rel}: uses the GPL-only library {library} ('{match.group(0)}'); "
+                        errors.append(f"{rel}: uses the GPL-only library {library} ('{match}'); "
                                       f"plug-ins, modules and the MIT libraries stay MIT")
             if p.name == "CMakeLists.txt" or p.suffix == ".cmake":
                 for m in FETCH_RE.finditer(text):
