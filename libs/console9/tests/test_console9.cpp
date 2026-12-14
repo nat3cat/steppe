@@ -11,6 +11,7 @@
 #include <type_traits>
 #include <vector>
 #include "../../console_dither.h"
+#include "../src/curves.h"
 #include "reference.h"
 #include "supple/base/rng.h"
 #include "supple/console9/console9.h"
@@ -735,4 +736,86 @@ TEST_CASE("Unity staging float dither uses double arithmetic and stays split-exa
         CHECK(std::equal(whole.l.begin(), whole.l.end(), split.l.begin(), identical<float>));
         CHECK(std::equal(whole.r.begin(), whole.r.end(), split.r.begin(), identical<float>));
     }
+}
+
+namespace {
+template <bool E>
+double unityCurve(double x) {
+    double lane[1]{x};
+    detail::unityCurves<E>(lane);
+    return lane[0];
+}
+template <bool E>
+void checkUnityCurve() {
+    using detail::curve, detail::kPolyEdge;
+    // Odd and within 2e-14 of the exact curve from 1e-300 to the edge.
+    double worst = 0;
+    bool odd = true;
+    for (int i = 1; i <= 20000; ++i)
+        for (const double t : {kPolyEdge * i / 20000, std::pow(10.0, -0.015 * i)}) {
+            if (t > kPolyEdge) continue;
+            worst = std::max(worst, std::abs(unityCurve<E>(t) / curve<E>(t) - 1));
+            odd = odd && identical(unityCurve<E>(-t), -unityCurve<E>(t));
+        }
+    CHECK(worst < 2e-14);
+    CHECK(odd);
+    // Monotone to the last bit up to the edge; past it each lane takes the
+    // exact curve, a few ulp away whatever the platform's libm rounding.
+    double x = kPolyEdge;
+    for (int i = 0; i < 4000; ++i) x = std::nextafter(x, 0.0);
+    bool rising = true;
+    for (double previous = unityCurve<E>(x); x < kPolyEdge;) {
+        x = std::nextafter(x, 1.0);
+        rising = rising && previous <= unityCurve<E>(x);
+        previous = unityCurve<E>(x);
+    }
+    CHECK(rising);
+    const double edge = unityCurve<E>(kPolyEdge), above = std::nextafter(kPolyEdge, 1.0);
+    CHECK(identical(unityCurve<E>(above), curve<E>(above)));
+    CHECK(std::abs(curve<E>(above) - edge) <= 4 * (std::nextafter(edge, 1.0) - edge));
+    CHECK(identical(unityCurve<E>(0.0), 0.0));
+    CHECK(identical(unityCurve<E>(-0.0), -0.0));
+    double lanes[2]{0.1, -0.3};
+    detail::unityCurves<E>(lanes);
+    CHECK(identical(lanes[0], unityCurve<E>(0.1)));
+    CHECK(identical(lanes[1], curve<E>(-0.3)));
+}
+}  // namespace
+TEST_CASE("Console9 Unity float stages run the polynomial curves per sample") {
+    checkUnityCurve<true>();
+    checkUnityCurve<false>();
+    // Float Unity stages are curve, gain and double dither, sample by sample,
+    // for lanes on either side of the edge (0.25 decode, 0.25/0.618 encode).
+    const auto check = [&]<class Port, bool E>() {
+        constexpr bool stereo =
+            !std::is_same_v<Port, MonoChannel> && !std::is_same_v<Port, MonoBuss>;
+        const auto seeds = seedsFor(5, 9);
+        Port stage;
+        stage.setStaging(Staging::Unity);
+        stage.set(1.0);
+        stage.reset(seeds);
+        std::array<float, 8> l{.1f, -.39f, .41f, -.7f, .25f, .26f, -1e-3f, 3.f}, r{}, ol{}, orr{};
+        for (size_t i = 0; i < l.size(); ++i) r[i] = -l[(i + 3) % l.size()];
+        if constexpr (stereo) {
+            const float* in[]{l.data(), r.data()};
+            float* out[]{ol.data(), orr.data()};
+            stage.process(in, out, uint32_t(l.size()));
+        } else {
+            stage.process(l.data(), ol.data(), uint32_t(l.size()));
+        }
+        auto expected = seeds;
+        const auto model = [](float x, uint32_t& state) {
+            const double y = E ? unityCurve<true>(double(x) * 0.618033988749895)
+                               : unityCurve<false>(double(x)) * 1.618033988749895;
+            return static_cast<float>(supple::console::dither<float, double>(y, state));
+        };
+        for (size_t i = 0; i < l.size(); ++i) {
+            CHECK(identical(ol[i], model(l[i], expected.left)));
+            if (stereo) CHECK(identical(orr[i], model(r[i], expected.right)));
+        }
+    };
+    check.template operator()<Channel, true>();
+    check.template operator()<Buss, false>();
+    check.template operator()<MonoChannel, true>();
+    check.template operator()<MonoBuss, false>();
 }
