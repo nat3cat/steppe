@@ -63,9 +63,9 @@
 #include "core/ParamValues.h"
 #include "core/Tuning.h"
 #include "dsp/AudioFile.h"
-#include "ProductInfo.h"
 #if !SUPPLE_PRODUCT_RUNTIME
 // A product with tables reads them as constants too (params::find, ...).
+#include "ProductInfo.h"
 #include "core/ParamTable.h"
 #endif
 

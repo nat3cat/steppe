@@ -50,8 +50,8 @@
 #include "plugin/Layer.h"
 #include "plugin/PresetDiscovery.h"
 #include "plugin/TestHooks.h"
-#include "ProductInfo.h"
 #if !SUPPLE_PRODUCT_RUNTIME
+#include "ProductInfo.h"
 #include "core/ParamTable.h"
 #endif
 

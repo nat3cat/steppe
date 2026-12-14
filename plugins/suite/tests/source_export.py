@@ -34,7 +34,8 @@ def build_project(args, root, case, name):
     # timestamps only for identical files so Ninja can reuse framework objects.
     # Force a fresh module even when two examples export the same name.
     project, build = args.work / "project", args.work / "build"
-    if project.exists():
+    reuse = project.exists()
+    if reuse:
         for new in export.rglob("*"):
             if new.is_file():
                 old = project / new.relative_to(export)
@@ -68,6 +69,11 @@ def build_project(args, root, case, name):
 
     # An empty sampler is silent. The render below gives it a real sample.
     skip = ["^host-smoke-"] if case == "sampler" else []
+    if reuse:
+        # These exercise the same framework in every export. Still package,
+        # load and check each product, including its dependency patches.
+        skip.append("^(bin2c|sanitizer-config|new-product|patched-source|framework-update|"
+                    "dsp-tests|probe-audio-tests)$")
     if os.environ.get("SUPPLE_EDITOR_PROBE_TEST") != "1":
         skip.append(args.on_screen)
     run(args.ctest, "--test-dir", build, "--output-on-failure", "-j", args.jobs,

@@ -4,6 +4,16 @@ The framework is versioned on its own (`framework/VERSION.txt`) so a product can
 tell which one it carries. Each entry says what a product must do, if
 anything, after `framework/tools/update_framework.cmake` brings it in.
 
+## 1.33.8
+
+Products with runtime catalogs now build the shared processor and editor
+without the generated product metadata. Changing a product name or version
+no longer recompiles those files. If your own code uses `product::info`,
+include `ProductInfo.h` directly.
+
+Reconfiguring a product also keeps unchanged patched dependency sources
+and uses a valid Objective-C class prefix for product ids with punctuation.
+
 ## 1.33.7
 
 What a product must do: nothing (if vendoring dependencies, refresh the

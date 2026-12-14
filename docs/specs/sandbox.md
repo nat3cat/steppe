@@ -755,12 +755,17 @@ executables), and runs its CTest suite (within two jobs on macOS and three
 elsewhere, reserving those CTest processor slots and
 `RESOURCE_LOCK plugin-editor-screen`; omitting `host-smoke` for
 `sampler` and on-screen editor probes unless `SUPPLE_EDITOR_PROBE_TEST=1`).
+The first standalone project runs the shared framework tool and DSP checks.
+Every project still checks packaging, dependency patches and module exports.
 Between standalone builds, `source_export.py` reconfigures one temporary
 `project`/`build` directory, keeping prior files (and their timestamps) only
 when newly exported bytes are identical, touching changed or new files, and
 clearing `build/plugins` before rebuilding so Ninja reuses compiled framework
 and suite objects while always producing a fresh `.clap` module (including when
-two scripts export the same name). Inside the template build,
+two scripts export the same name). Runtime catalogs supply the processor and
+editor with their metadata. Only files that need build-time constants include
+the generated `ProductInfo.h`, so changing the product id leaves shared UI
+objects reusable. Inside the template build,
 `plugins/template/framework/cmake/PatchedSource.cmake` hashes the copied source
 files (excluding `.git`) into `.supple-copy`, or reads `.supple-pin` for
 immutable pins, so unchanged patched dependencies are reused across CMake

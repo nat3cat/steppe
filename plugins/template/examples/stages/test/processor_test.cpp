@@ -14,6 +14,7 @@
 #include "Catalog.h"
 #include "Check.h"
 #include "Processor.h"
+#include "ProductInfo.h"
 #include "core/Catalog.h"
 #include "core/Engine.h"
 
