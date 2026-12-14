@@ -197,6 +197,13 @@ struct EngineTestAccess {
     static std::uint64_t rendererEpoch(const Engine& e) {
         return e.shared_.rendered.epochDone_.load();
     }
+    // The epoch the callback finds placed: `epoch` over the one the renderer
+    // published, so a newer one stays unplaced for the cycles a manual test
+    // runs (it stores the published one back after them). The renderer
+    // writes it only as it relocates, which a transport left alone never asks.
+    static void placedEpoch(Engine& e, std::uint64_t epoch) {
+        e.shared_.rendered.epochDone_.store(epoch, std::memory_order_release);
+    }
     static LoopRange rendererLoop(const Engine& e) {
         return exec(e, Executor::Renderer).loop_;
     }  // after rendererEpoch

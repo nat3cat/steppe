@@ -2882,11 +2882,17 @@ void Engine::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Plan* pre
             // on. Otherwise (the first plan, stopped, a seek) the live nodes
             // start afresh.
             x.entered_ = args.continuous;
-            if (!args.continuous)
+            if (!args.continuous) {
                 for (detail::Node& n : next.nodes)  // (not continuous: carry no dry signal)
                     if (n.live)
                         detail::forEachStage(
                             n, [](detail::Stage& st) { st.preserveDryOnLocate = false; });
+                // Let liveRender monitor at the old position while placement
+                // is pending. Reset only when the new position is known.
+                if (shared_.rendered.epochDone_.load(std::memory_order_acquire) <
+                    callback().rtEpoch_)
+                    detail::locateClass(next, x.pos_, true, false);
+            }
         }
     }
     // (e) Its acknowledgements: the live region's class moves, judged on its
@@ -3153,13 +3159,20 @@ std::uint32_t Engine::liveRender(const float* const* in, float* const* out, std:
     }
     callback().rtReprime_ = 0;  // pullAhead's alone: the split clock never holds for it
     const void* self = &lx.processing_;
-    if (!lx.ready_) {
-        if (shared_.rendered.epochDone_.load(std::memory_order_acquire) <
-            callback().rtEpoch_) {  // not placed yet
+    // While the renderer places a seek or pause, process monitored input
+    // as on a stopped transport. Hold position and leave playback, capture
+    // and clicks idle. An exact handoff must preserve the renderer's state.
+    bool placing = false;
+    if (!lx.ready_ &&
+        shared_.rendered.epochDone_.load(std::memory_order_acquire) < callback().rtEpoch_) {
+        if (lx.entered_) {
             silence(out, 0, k);
             smoothDevice(&p, out, 0, k, 0);
             return k;
         }
+        placing = true;
+        lx.stream_ = playedStream(callback().rtEpoch_);  // none of it played yet
+    } else if (!lx.ready_) {
         lx.pos_ = playedPosition(callback().rtEpoch_, shared_.rendered.epochStart_.load());
         lx.stream_ = playedStream(callback().rtEpoch_);
         // The heard clock's count from the epoch's start (publishRateClock,
@@ -3178,7 +3191,7 @@ std::uint32_t Engine::liveRender(const float* const* in, float* const* out, std:
     startFree(lx.processing_, &p.liveInstances, self);  // let go by the renderer
     // The frontier: what the renderer made for this position. Before its
     // first chunk (pre-roll) time holds still; the monitored input is heard.
-    bool playing = wantNow();
+    bool playing = wantNow() && !placing;
     if (start_.options_.benchProbe && playing && callback().rtPrimed_ && p.feedsCallback() &&
         shared_.rendered.epochDone_.load(std::memory_order_acquire) == callback().rtEpoch_)
         start_.options_.benchProbe->observeAhead(

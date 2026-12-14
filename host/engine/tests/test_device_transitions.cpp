@@ -27,6 +27,7 @@
 
 #include "device_smoothing.h"
 #include "engine_fixture.h"
+#include "engine_test_access.h"
 #include "realtime_common.h"
 
 namespace {
@@ -401,6 +402,84 @@ TEST_CASE("live monitoring is heard unchanged beside playback that stops and see
                 CHECK(x[mark - 1] > 0.1);
                 CHECK(x.back() == 0);
                 CHECK(largestStep(x, mark) <= kSmoothStep * double(x[mark - 1]));
+            }
+        }
+    }
+}
+
+TEST_CASE("live monitoring is heard while a seek or pause waits for the renderer to place it" *
+          doctest::description("rt")) {
+    // The anticipative split: the renderer places each new epoch on its own
+    // thread, so how many callbacks find a seek or pause not yet placed is a
+    // race (a few, or none). Here each stays unplaced, as the callback sees
+    // it, for kUnplaced cycles. Meanwhile the live nodes play on as stopped:
+    // the input is heard alone and unchanged on its pair, no playback of
+    // either epoch is (on its own pair it fades out), and the position holds.
+    constexpr std::int64_t kUnplaced = 16;  // cycles: 1024 frames, past a ramp
+    engine_fixture::ProcessTempDir dir("supple-transitions-", true);
+    const fs::path file = dcFile(dir.path, kFile);
+    for (const bool separate : {true, false}) {
+        INFO("separate " << separate);
+        Rig rig(smoothing(EngineOptions{.workers = 0}, true),
+                dcSession(file, {.monitor = true, .separate = separate}));
+        REQUIRE(rig.engine.awaitPlan());
+        rig.run(4800);  // stopped: the input is heard
+        const std::int64_t settled = rig.frame() - kBlock;
+        std::vector<std::int64_t> spans;  // each unplaced span's first frame
+        // `change`, placed by the renderer, then shown to the callback as
+        // not placed yet for kUnplaced cycles.
+        const auto unplaced = [&](auto change) {
+            const std::uint64_t before = EngineTestAccess::rendererEpoch(rig.engine);
+            const std::uint64_t heardEpoch = EngineTestAccess::playedEpoch(rig.engine);
+            const std::int64_t heard = EngineTestAccess::playedFrames(rig.engine);
+            change();
+            REQUIRE(rig.engine.awaitTransport());
+            const std::uint64_t placed = EngineTestAccess::rendererEpoch(rig.engine);
+            REQUIRE(placed > before);
+            spans.push_back(rig.frame());
+            EngineTestAccess::placedEpoch(rig.engine, before);
+            rig.backend.run(kUnplaced);
+            CHECK(EngineTestAccess::rtEpoch(rig.engine) == placed);          // entered, not placed
+            CHECK(EngineTestAccess::playedEpoch(rig.engine) == heardEpoch);  // nothing played
+            CHECK(EngineTestAccess::playedFrames(rig.engine) == heard);
+            EngineTestAccess::placedEpoch(rig.engine, placed);
+        };
+        rig.play();
+        rig.run(9600);
+        unplaced([&] { rig.engine.seek(2.0); });
+        rig.run(9600);
+        const std::int64_t mark = rig.frame();
+        unplaced([&] { rig.pause(); });
+        rig.run(4800);
+        REQUIRE(spans.size() == 2);
+        for (std::size_t c = 0; c < 2; ++c) {
+            INFO("output " << c + 1);
+            const auto x = rig.out(c);
+            const float input = x[settled], mixed = x[mark - 1];
+            CHECK(input != 0);
+            CHECK(x.back() == input);
+            for (const std::int64_t from : spans)
+                CHECK(std::all_of(x.begin() + from, x.begin() + from + kUnplaced * kBlock,
+                                  [&](float s) { return s == input; }));
+            if (separate) {
+                CHECK(
+                    std::all_of(x.begin() + settled, x.end(), [&](float s) { return s == input; }));
+                continue;
+            }
+            CHECK(mixed != input);
+            CHECK(std::all_of(x.begin() + settled, x.end(),
+                              [&](float s) { return s == input || s == mixed; }));
+        }
+        if (separate) {
+            const auto x = rig.out(2);
+            const double level = double(x[mark - 1]);
+            CHECK(level > 0.1);  // playing again after the seek
+            CHECK(x.back() == 0);
+            for (const std::int64_t from : spans) {
+                const std::int64_t end = from + kUnplaced * kBlock;
+                CHECK(x[end - 1] == 0);  // faded out, nothing replayed
+                CHECK(largestStep(std::vector<float>(x.begin(), x.begin() + end), from) <=
+                      kSmoothStep * level);
             }
         }
     }
