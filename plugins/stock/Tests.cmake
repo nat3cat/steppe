@@ -1,5 +1,20 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Supple Audio
+# Keep the framework's DSP and host-probe checks in sanitizer builds, where
+# the exported source projects aren't built. Both are product-independent.
+foreach(test dsp probe_audio)
+  set(target stock-${test}-tests)
+  add_executable(${target} ${fw}/test/${test}_test.cpp)
+  target_link_libraries(${target} PRIVATE stock-player)
+  target_include_directories(${target} PRIVATE ${fw}/test)
+  supple_defaults(${target})
+  if(SUPPLE_SANITIZE MATCHES "address|undefined")
+    supple_compile_options(${target} PRIVATE ${_supple_sanitize_flags})
+    target_link_options(${target} PRIVATE ${_supple_sanitize_flags})
+  endif()
+  add_test(NAME plugin.framework.${test} COMMAND ${target})
+endforeach()
+
 # The standalone source builds exercise framework packaging, patches and
 # tooling. These two checks require the template repository's own CI files.
 if(UNIX)

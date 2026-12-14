@@ -134,6 +134,9 @@ if(SUPPLE_BUILD_TESTS)
   target_include_directories(engine.tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/fuzz)
   supple_precompile(engine.tests doctest/doctest.h supple/engine/app.h)
   add_dependencies(engine.tests clap-host-fixtures clap-host-vst3-fixtures ${PRODUCT_SLUG}-scanner ${PRODUCT_SLUG}-bridge)
+  if(SUPPLE_BUILD_PLUGINS)
+    add_dependencies(engine.tests plugin-player plugin-marram plugin-drumlin script-export-kit)
+  endif()
   target_compile_definitions(engine.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>"
                              FIXTURE_VST3_PATH="${CMAKE_BINARY_DIR}/host/clap-host/test-vst3.vst3"
                              BRIDGE_PATH="$<TARGET_FILE:${PRODUCT_SLUG}-bridge>"

@@ -40,6 +40,10 @@ if(SUPPLE_BUILD_TESTS)
   endif()
   # Marram comes from the stock plugins' build (plugins/clap).
   add_dependencies(sandbox-optimize.tests clap-host-fixtures)
+  if(SUPPLE_BUILD_PLUGINS)
+    add_dependencies(sandbox.tests plugin-player plugin-marram plugin-drumlin script-export-kit)
+    add_dependencies(sandbox-optimize.tests plugin-marram)
+  endif()
   target_compile_definitions(sandbox-optimize.tests PRIVATE
     STOCK_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"
     FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>")
