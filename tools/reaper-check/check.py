@@ -37,6 +37,7 @@ class Case:
     # An instrument's notes, four of them, each played twice: a drum
     # machine's have to be keys its pads are on.
     notes: tuple = (48, 55, 60, 64)
+    host_name: str | None = None
 
 
 def normalized(db, low, high):
@@ -81,6 +82,9 @@ CASES = {
                                 normalized(0, -48, 12), normalized(-12, -48, 12), "gain"),
     "com.suppleaudio.spruce": Case("Spruce", True, "Volume",
                                  normalized(0, -48, 12), normalized(-12, -48, 12), "gain"),
+    "com.suppleaudio.script-player": Case("Script Player", False, "Gain",
+                                        normalized(0, -24, 12), normalized(-12, -24, 12),
+                                        "gain", True, host_name="Smoke"),
 }
 
 
@@ -146,6 +150,8 @@ class Runner:
         env["XDG_CONFIG_HOME"] = str(self.ini.parent / "xdg")
         env["LV2_PATH"] = str(self.ini.parent / "unused")
         env["VST_PATH"] = str(self.ini.parent / "unused")
+        # Script Player publishes one plug-in per script, including during the initial scan.
+        env["SUPPLE_SCRIPT_LIBRARY"] = str(ROOT / "plugins/suite/player/test/smoke")
         env["JACK_NO_START_SERVER"] = "1"
         if self.audio:
             # Ordinary client latency only; never force the shared graph.
@@ -274,7 +280,7 @@ def setup_script(case, plugin_id, folder, cfg, media):
     """REAPER writes the plugin chunk, opaque state and envelope addressing."""
     prefix = f"""local folder = {lua_string(folder)} .. '/'
 local expected_resource = {lua_string(cfg)}
-local fx_name = {lua_string(case.artifact)}
+local fx_name = {lua_string(case.host_name or case.artifact)}
 local parameter_name = {lua_string(case.parameter)}
 local first, second = {case.first:.17g}, {case.second:.17g}
 local log = assert(io.open(folder .. 'metadata.tsv', 'w'))

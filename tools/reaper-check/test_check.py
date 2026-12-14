@@ -197,6 +197,20 @@ class ProcessIsolation(unittest.TestCase):
         executable.chmod(0o700)
         return check.Runner(str(executable), ini, user, logs, .3), user, logs
 
+    def test_script_player_uses_the_smoke_fixture_instead_of_the_user_library(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner, _, logs = self.fixture(root, "import os\nprint(os.environ['SUPPLE_SCRIPT_LIBRARY'])\n")
+            with patch.dict(os.environ, {"SUPPLE_SCRIPT_LIBRARY": str(root / "user")}):
+                runner.run([], "player")
+            library = Path((logs / "player.log").read_text().strip())
+            self.assertEqual(library, check.ROOT / "plugins/suite/player/test/smoke")
+            plugin = "com.suppleaudio.script-player"
+            case = check.CASES[plugin]
+            self.assertEqual(case.artifact, "Script Player")
+            script = check.setup_script(case, plugin, root, root, root / "signal.wav")
+            self.assertIn("local fx_name = " + check.lua_string("Smoke"), script)
+
     def test_audio_child_uses_only_requested_client_latency(self):
         with tempfile.TemporaryDirectory() as tmp:
             body = "import os,json\nprint(json.dumps(dict(os.environ)))\n"

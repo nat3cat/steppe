@@ -26,6 +26,11 @@ fail. Without that filter, future table entries whose binaries are absent
 are not counted as tested. Each report records the discovered paths and
 SHA-256 hashes, so a retained artifact from an earlier branch is identifiable.
 
+Script Player registers a plug-in for each script it finds. The child processes
+use only the bundled `plugins/suite/player/test/smoke` library, including during
+the initial scan. REAPER therefore sees **Smoke** from `Script Player.clap`.
+Use `--plugin com.suppleaudio.script-player` to select it.
+
 Outputs go to a fresh `build/reaper-check/<timestamp>-<random>/` directory:
 `report.json` (schema, REAPER version, exact command arrays, table, measurements
 and errors, plus editor status/reason when requested), console table, logs,
@@ -111,7 +116,7 @@ and finite decoded samples. The reader handles PCM 8/16/24/32 and IEEE float
 than asserting the plugin's internal floating-point safety.
 
 Default output must be non-silent. Instrument bypass must be silent. Hickory,
-Lichen, Sedge, Gain, neutral Gorse, Yarrow (every band off), Treeline (no gain, the
+Lichen, Sedge, Gain, Smoke, neutral Gorse, Yarrow (every band off), Treeline (no gain, the
 signal under its ceiling) and Sorrel (the fixture above its threshold) must
 match bypass sample-for-sample; other defaults must differ. Dynamics differences may
 include startup ramps.
@@ -142,6 +147,7 @@ include startup ramps.
 | `rowan` | Rowan | Volume | 0 / −12 dB | −12 ±1 dB |
 | `larch` | Larch | Volume | 0 / −12 dB | −12 ±1 dB |
 | `spruce` | Spruce | Volume | 0 / −12 dB | −12 ±1 dB |
+| `script-player` | Script Player / Smoke | Gain | 0 / −12 dB | −12 ±1 dB |
 
 Continuous values use ADR-0010's normalized CLAP domain. The table keeps those
 values explicit. Add a plugin in a few lines in `CASES`
