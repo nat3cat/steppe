@@ -54,6 +54,13 @@ TEST_CASE("product identity comes from the generated header") {
 
 TEST_CASE("base units and closest match") {
     using namespace supple;
+    for (int i = 0; i <= static_cast<int>(units::Unit::none); ++i) {
+        const auto unit = static_cast<units::Unit>(i);
+        CHECK(units::unitFromName(units::unitName(unit)) == unit);
+    }
+    CHECK_FALSE(units::unitFromName(""));
+    CHECK_FALSE(units::unitFromName("hz"));
+    CHECK_FALSE(units::unitFromName("kHz"));
     auto hz = units::parseQuantity("1.2 kHz", units::Unit::Hz);
     REQUIRE(hz);
     CHECK(*hz == 1200);

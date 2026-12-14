@@ -199,14 +199,12 @@ struct Collector final : ParamRegistrar {
         std::vector<bool> named(toggle ? 2 : on.choices.size(), false);
         if (toggle && c.options.size() == 0) named[1] = true;
         for (const char* option : c.options) {
-            size_t k = 0;
-            while (k < on.choices.size() && on.choices[k] != option && choiceKey(on, k) != option)
-                ++k;
-            if (toggle || k == on.choices.size()) {
+            const auto k = findChoice(on, option);
+            if (toggle || !k) {
                 out.values.push_back(-1);
                 return out;
             }
-            named[k] = true;
+            named[*k] = true;
         }
         for (size_t k = 0; k < named.size(); ++k)
             if (named[k] != unless) out.values.push_back(static_cast<int>(k));

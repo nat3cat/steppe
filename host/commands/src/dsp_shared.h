@@ -89,38 +89,6 @@ struct ListResult {
     std::vector<ListEntry> scripts;
 };
 
-inline const char* unitName(scriptc::ParamModel::Unit u) {
-    using U = scriptc::ParamModel::Unit;
-    switch (u) {
-        case U::Decibels:
-            return "dB";
-        case U::Hertz:
-            return "Hz";
-        case U::Milliseconds:
-            return "ms";
-        case U::Percent:
-            return "%";
-        case U::Ratio:
-            return "ratio";
-        case U::Semitones:
-            return "st";
-        case U::Cents:
-            return "ct";
-        case U::Octaves:
-            return "oct";
-        case U::Degrees:
-            return "deg";
-        case U::Bpm:
-            return "bpm";
-        case U::Samples:
-            return "samples";
-        case U::Meters:
-            return "m";
-        default:
-            return nullptr;
-    }
-}
-
 inline const char* kindName(scriptc::ParamModel::Kind k) {
     using K = scriptc::ParamModel::Kind;
     switch (k) {
@@ -152,7 +120,7 @@ inline Compiled compile(const std::string& source) {
         for (const scriptc::ParamModel& m : r.program->params()) {
             ParamEntry e{m.key, m.name, kindName(m.kind), {},      m.min,
                          m.max, m.def,  m.choices,        m.output};
-            if (const char* u = unitName(m.unit)) e.unit = u;
+            if (const auto unit = m.unitName(); !unit.empty()) e.unit = unit;
             p.params.push_back(std::move(e));
         }
         for (const scriptc::FileModel& m : r.program->files()) {

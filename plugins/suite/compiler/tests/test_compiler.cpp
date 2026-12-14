@@ -419,6 +419,9 @@ TEST_CASE("a choice's options may have keys of their own") {
     const auto& model = compiled.program->params().back();
     CHECK(model.choiceKeys == std::vector<std::string>{"db12", "db24"});
     CHECK(script::detail::choiceKey(model, 1) == "db24");
+    CHECK(script::detail::findChoice(model, "12 dB/oct") == 0u);
+    CHECK(script::detail::findChoice(model, "db24") == 1u);
+    CHECK_FALSE(script::detail::findChoice(model, "unknown"));
     CHECK(compiled.program->factoryPatches().at(0).values.at(0).second == 1.0);
     // Without .keys(), a key is its label in snake_case.
     CHECK(firstError(source(slope, "p.add(\"Steep\").set(slope, \"p24_db_oct\");")) == "");
@@ -526,6 +529,7 @@ TEST_CASE("a gain script compiles and applies its gain") {
         CHECK(p.key == "gain");
         CHECK(p.name == "Gain");
         CHECK(p.unit == scriptc::ParamModel::Unit::Decibels);
+        CHECK(p.unitName() == "dB");
         CHECK(p.min == -24.0);
         CHECK(p.max == 24.0);
 
@@ -1005,8 +1009,11 @@ struct T : Effect {
     auto r = compileOk(source);
     REQUIRE(r.program->params().size() == 3);
     CHECK(r.program->params()[0].unit == scriptc::ParamModel::Unit::Bpm);
+    CHECK(r.program->params()[0].unitName() == "bpm");
     CHECK(r.program->params()[1].unit == scriptc::ParamModel::Unit::None);
+    CHECK(r.program->params()[1].unitName() == "");
     CHECK(r.program->params()[2].unit == scriptc::ParamModel::Unit::Meters);
+    CHECK(r.program->params()[2].unitName() == "m");
 }
 
 TEST_CASE("an instrument takes its notes through voice hooks") {

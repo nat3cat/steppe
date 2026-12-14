@@ -511,12 +511,14 @@ Time uses **ms** as the canonical unit everywhere (`s` is only a string
 alias). `%` fields store 0..100. A field's unit
 must be the canonical unit of its dimension; builders assert this.
 
-API: `Result<double> parseQuantity(std::string_view text, Unit fieldUnit)`
-(accepts leading `+`/`-`, decimals, exponent, optional space, alias;
-bare numbers in strings are accepted as the canonical unit);
-`std::string formatQuantity(double v, Unit u, int significantDigits = 3)` for
-display ("1.20 kHz", "250 ms", "-3.0 dB", "4.0:1", "+7 st"); `unitName(Unit)`
-and `dimensionName(Unit)`.
+`parseQuantity(text, fieldUnit)` accepts a sign, decimal or exponent, and an
+optional unit suffix with or without a space. A bare number uses the field's
+canonical unit. `formatQuantity(value, unit, significantDigits = 3)` produces
+display text such as `1.20 kHz` or `4.0:1`.
+
+`unitName` and `dimensionName` return the canonical name and dimension.
+For declarations, `std::optional<Unit> unitFromName(std::string_view)` inverts
+`unitName` exactly. Aliases and unknown names return `std::nullopt`.
 
 ### B.4 JSON Schema export
 

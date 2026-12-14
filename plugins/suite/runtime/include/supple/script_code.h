@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -80,6 +81,39 @@ struct ParamModel {
     // when routeMin > routeMax.
     double routeMin = 1.0, routeMax = 0.0;
     int offset = 0;  // of the Param member in the plugin struct
+
+    // The spelling used in patches, commands and automation scales.
+    constexpr std::string_view unitName() const {
+        switch (unit) {
+            case Unit::Decibels:
+                return "dB";
+            case Unit::Hertz:
+                return "Hz";
+            case Unit::Milliseconds:
+                return "ms";
+            case Unit::Percent:
+                return "%";
+            case Unit::Ratio:
+                return "ratio";
+            case Unit::Semitones:
+                return "st";
+            case Unit::Cents:
+                return "ct";
+            case Unit::Octaves:
+                return "oct";
+            case Unit::Degrees:
+                return "deg";
+            case Unit::Bpm:
+                return "bpm";
+            case Unit::Samples:
+                return "samples";
+            case Unit::Meters:
+                return "m";
+            case Unit::None:
+                break;
+        }
+        return {};
+    }
 
     ParamModel repeated(const std::string& label, const std::string& patchKey,
                         const std::string& section, double initial) const {
@@ -184,6 +218,8 @@ std::string factoryPatchProblems(const std::vector<ParamModel>& params,
 std::string factoryChoiceKey(std::string_view label);
 // Option k's patch key: the one .keys() gave, or its label in snake_case.
 std::string choiceKey(const ParamModel& param, size_t k);
+// Conditions and rack edits accept both patch keys and display labels.
+std::optional<size_t> findChoice(const ParamModel& param, std::string_view text);
 
 // A parameter's CLAP id from its key (FNV-1a), stable however the members
 // are ordered; never CLAP's invalid id, never 0.

@@ -81,11 +81,8 @@ double moduleParamValue(const sd::ParamModel& param, const json::Value* value) {
     if (!value) return param.def;
     if (param.kind == K::Choice) {
         if (value->isString()) {
-            for (std::size_t k = 0; k < param.choices.size(); ++k)
-                if (sd::choiceKey(param, k) == value->asString() ||
-                    param.choices[k] == value->asString())
-                    return static_cast<double>(k);
-            return param.def;
+            const auto k = sd::findChoice(param, value->asString());
+            return k ? static_cast<double>(*k) : param.def;
         }
         if (value->isNumber())
             return std::clamp(std::round(value->asDouble()), param.min, param.max);

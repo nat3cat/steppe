@@ -663,13 +663,9 @@ Result<std::unique_ptr<DescribedParam>> fromDescription(std::string_view key,
              : type == "enum" ? Type::Enum
                               : Type::Float;
     if (const std::string unit = str("unit"); !unit.empty()) {
-        bool known = false;
-        for (int u = 0; u <= static_cast<int>(Unit::none); ++u)
-            if (units::unitName(static_cast<Unit>(u)) == unit) {
-                p.unit = static_cast<Unit>(u);
-                known = true;
-            }
-        if (!known) return Error("params.description", "unknown unit " + unit, "/" + out->key);
+        const auto parsed = units::unitFromName(unit);
+        if (!parsed) return Error("params.description", "unknown unit " + unit, "/" + out->key);
+        p.unit = *parsed;
     }
     if (const json::Value* c = e.find("choices"); c && c->isArray()) {
         for (std::size_t i = 0; i < c->size(); ++i) {

@@ -3,7 +3,6 @@
 // Modular racks' commands (ADR-0062, rack.md §7): racks, modules and cables.
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -21,8 +20,8 @@
 #include "module_library.h"
 #include "rack_commands.h"
 #include "rack_runtime.h"
-#include "supple/base/chars.h"
 #include "supple/base/files.h"
+#include "supple/base/units.h"
 #include "supple/engine/app.h"
 #include "supple/engine/racks.h"
 #include "supple/model/schemas.h"
@@ -192,39 +191,6 @@ std::string_view signalName(sd::PortModel::Signal s) {
     return "audio";
 }
 
-std::string_view unitName(sd::ParamModel::Unit u) {
-    using U = sd::ParamModel::Unit;
-    switch (u) {
-        case U::Decibels:
-            return "dB";
-        case U::Hertz:
-            return "Hz";
-        case U::Milliseconds:
-            return "ms";
-        case U::Percent:
-            return "%";
-        case U::Ratio:
-            return "ratio";
-        case U::Semitones:
-            return "st";
-        case U::Cents:
-            return "ct";
-        case U::Octaves:
-            return "oct";
-        case U::Degrees:
-            return "deg";
-        case U::Bpm:
-            return "bpm";
-        case U::Samples:
-            return "samples";
-        case U::Meters:
-            return "m";
-        case U::None:
-            break;
-    }
-    return "";
-}
-
 std::string_view kindName(sd::ParamModel::Kind k) {
     using K = sd::ParamModel::Kind;
     return k == K::Choice    ? "choice"
@@ -233,54 +199,22 @@ std::string_view kindName(sd::ParamModel::Kind k) {
                              : "number";
 }
 
-// A knob given as text, "80 %" or "1.2 kHz": a number and the knob's own unit
-// (kHz for Hz and s for ms as well), in that unit. A bare number in a knob's
-// value is the same number in its unit already. Nothing else is accepted (a
-// knob with no unit takes no text).
-std::optional<double> knobFromText(const sd::ParamModel& p, const std::string& text) {
-    const std::string unit(unitName(p.unit));
-    if (unit.empty()) return std::nullopt;
-    std::size_t i = 0;
-    while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) ++i;
-    if (i < text.size() && text[i] == '+') ++i;  // from_chars takes no plus sign
-    // Locale-independent (supple::fromChars): the process locale may use a decimal comma.
-    const char* first = text.c_str() + i;
-    const char* const last = text.c_str() + text.size();
-    double v = 0;
-    const auto parsed = fromChars(first, last, v);
-    if (parsed.ec != std::errc() || !std::isfinite(v)) return std::nullopt;
-    std::string suffix(parsed.ptr, last);
-    const auto b = suffix.find_first_not_of(" \t"), e = suffix.find_last_not_of(" \t");
-    suffix = b == std::string::npos ? std::string() : suffix.substr(b, e - b + 1);
-    const auto same = [&](std::string_view left, std::string_view right) {
-        return left.size() == right.size() &&
-               std::equal(left.begin(), left.end(), right.begin(), [](char x, char y) {
-                   return std::tolower(static_cast<unsigned char>(x)) ==
-                          std::tolower(static_cast<unsigned char>(y));
-               });
-    };
-    if (suffix.empty() || same(suffix, unit)) return v;
-    if (p.unit == sd::ParamModel::Unit::Hertz && same(suffix, "kHz")) return v * 1000.0;
-    if (p.unit == sd::ParamModel::Unit::Milliseconds && same(suffix, "s")) return v * 1000.0;
-    return std::nullopt;
+// Bare numbers are physical values. Only a knob with a unit also accepts text.
+std::optional<double> readKnobNumber(const sd::ParamModel& p, const json::Value& value) {
+    if (value.isNumber() && std::isfinite(value.asDouble())) return value.asDouble();
+    if (!value.isString()) return std::nullopt;
+    const auto unit = units::unitFromName(p.unitName());
+    if (!unit) return std::nullopt;
+    auto parsed = units::parseQuantity(value.asString(), *unit);
+    if (!parsed) return std::nullopt;
+    return *parsed;
 }
 
 // A knob's number in a message: three significant digits.
-std::string knobNumber(double v) {
+std::string formatKnobNumber(double v) {
     char text[32];
     std::snprintf(text, sizeof text, "%.3g", v);
     return text;
-}
-
-// A knob's value as a number: given as one, or as text in its unit.
-bool numberKnob(const sd::ParamModel& p, const json::Value& v) {
-    if (v.isNumber()) return std::isfinite(v.asDouble());
-    return v.isString() && knobFromText(p, v.asString()).has_value();
-}
-json::Value numberFromText(const sd::ParamModel& p, const json::Value& v) {
-    if (v.isString())
-        if (const auto n = knobFromText(p, v.asString())) return json::Value(*n);
-    return v;
 }
 
 // The params a command gives, checked against the type, merged over `base`
@@ -290,63 +224,69 @@ Result<json::Value> mergeParams(const rack::ModuleType& t, const json::Value& ba
     if (!given.isObject())
         return Error("rack.param", "params is an object of knob values", path,
                      "e.g. {\"cutoff\": 800, \"shape\": \"saw\"}");
-    json::Value out = json::Value::object();
-    std::map<std::string, double> values;
-    for (const auto& p : t.params())
-        values[p.key] = detail::moduleParamValue(p, base.isObject() ? base.find(p.key) : nullptr);
+    using K = sd::ParamModel::Kind;
+    const auto& params = t.params();
+    std::vector<double> values;
+    values.reserve(params.size());
+    for (const auto& p : params)
+        values.push_back(detail::moduleParamValue(p, base.isObject() ? base.find(p.key) : nullptr));
     for (const auto& m : given.asObject()) {
-        const int index = t.param(m.key);
+        const auto index = static_cast<std::size_t>(t.param(m.key));
         const std::string at = json::pointerJoin(path, m.key);
-        if (index < 0 || t.params()[static_cast<std::size_t>(index)].output ||
-            t.params()[static_cast<std::size_t>(index)].hidden)
+        if (index >= params.size() || params[index].output || params[index].hidden)
             return Error("rack.param", t.info().name + " has no knob " + m.key, at,
                          t.info().name + " has " + keysOf(t, false, false, true));
-        const sd::ParamModel& p = t.params()[static_cast<std::size_t>(index)];
-        if (p.kind == sd::ParamModel::Kind::Choice && m.value.isString()) {
-            bool known = false;
+        const auto& p = params[index];
+        if (p.kind == K::Choice && !m.value.isNumber()) {
+            if (m.value.isString()) {
+                if (const auto k = sd::findChoice(p, m.value.asString())) {
+                    values[index] = static_cast<double>(*k);
+                    continue;
+                }
+            }
             std::string keys;
-            for (std::size_t k = 0; k < p.choices.size(); ++k) {
-                known |=
-                    sd::choiceKey(p, k) == m.value.asString() || p.choices[k] == m.value.asString();
+            for (std::size_t k = 0; k < p.choices.size(); ++k)
                 keys += (keys.empty() ? "" : ", ") + sd::choiceKey(p, k);
-            }
-            if (!known)
-                return Error("rack.param", m.value.asString() + " is not a choice of " + m.key, at,
-                             m.key + " is one of " + keys);
-        } else if (p.kind == sd::ParamModel::Kind::Toggle && !m.value.isBool() &&
-                   !m.value.isNumber()) {
-            return Error("rack.param", m.key + " is a switch", at, "give true or false");
-        } else if (p.kind != sd::ParamModel::Kind::Choice &&
-                   p.kind != sd::ParamModel::Kind::Toggle && !numberKnob(p, m.value)) {
-            const std::string unit(unitName(p.unit));
-            return Error("rack.param", m.key + " is a number", at,
-                         m.key + " runs " + knobNumber(p.min) + " to " + knobNumber(p.max) +
-                             (unit.empty() ? "" : " " + unit) + ": give the number in that unit" +
-                             (unit.empty() ? std::string()
-                                           : ", or text like \"" + knobNumber((p.min + p.max) / 2) +
-                                                 " " + unit + "\""));
+            return Error("rack.param",
+                         m.value.isString() ? m.value.asString() + " is not a choice of " + m.key
+                                            : m.key + " needs a choice key or index",
+                         at, m.key + " is one of " + keys);
         }
-        const json::Value knobValue = numberFromText(p, m.value);
-        // A number outside the knob's range is refused, as plug-in parameters and
-        // track levels refuse theirs (params.out_of_range): a value that is
-        // clamped without a word makes the caller believe the one it gave.
-        if (knobValue.isNumber() && p.kind != sd::ParamModel::Kind::Toggle) {
-            const double v = knobValue.asDouble();
-            const double slack = 1e-9 * std::max(1.0, std::abs(p.max - p.min));
-            if (v < p.min - slack || v > p.max + slack) {
-                const std::string unit(unitName(p.unit));
-                const std::string u = unit.empty() ? "" : " " + unit;
-                return Error(
-                    "params.out_of_range",
-                    "'" + m.key + "' is " + knobNumber(v) + u + ", outside its range", at,
-                    "use a value from " + knobNumber(p.min) + u + " to " + knobNumber(p.max) + u);
-            }
+        if (p.kind == K::Toggle) {
+            if (!m.value.isBool() && !m.value.isNumber())
+                return Error("rack.param", m.key + " is a switch", at, "give true or false");
+            values[index] = detail::moduleParamValue(p, &m.value);
+            continue;
         }
-        values[m.key] = detail::moduleParamValue(p, &knobValue);
+        const auto number = readKnobNumber(p, m.value);
+        if (!number) {
+            const std::string unit(p.unitName());
+            return Error(
+                "rack.param", m.key + " is a number", at,
+                m.key + " runs " + formatKnobNumber(p.min) + " to " + formatKnobNumber(p.max) +
+                    (unit.empty() ? "" : " " + unit) + ": give the number in that unit" +
+                    (unit.empty() ? std::string()
+                                  : ", or text like \"" + formatKnobNumber((p.min + p.max) / 2) +
+                                        " " + unit + "\""));
+        }
+        // Reject out-of-range commands before the file reader can clamp them.
+        const double slack = 1e-9 * std::max(1.0, std::abs(p.max - p.min));
+        if (*number < p.min - slack || *number > p.max + slack) {
+            const auto u = p.unitName().empty() ? "" : " " + std::string(p.unitName());
+            return Error(
+                "params.out_of_range",
+                "'" + m.key + "' is " + formatKnobNumber(*number) + u + ", outside its range", at,
+                "use a value from " + formatKnobNumber(p.min) + u + " to " +
+                    formatKnobNumber(p.max) + u);
+        }
+        const json::Value physical(*number);
+        values[index] = detail::moduleParamValue(p, &physical);
     }
-    for (const auto& p : t.params())
-        if (!p.output && values[p.key] != p.def)
-            out[p.key] = detail::moduleParamJson(p, values[p.key]);
+    json::Value out = json::Value::object();
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        const auto& p = params[i];
+        if (!p.output && values[i] != p.def) out[p.key] = detail::moduleParamJson(p, values[i]);
+    }
     return out;
 }
 
@@ -444,7 +384,7 @@ json::Value describeModuleType(const rack::ModuleType& t) {
         if (p.output || p.hidden) continue;
         auto k = json::Value::object(
             {{"key", p.key}, {"name", p.name}, {"kind", std::string(kindName(p.kind))}});
-        if (!unitName(p.unit).empty()) k["unit"] = std::string(unitName(p.unit));
+        if (const auto unit = p.unitName(); !unit.empty()) k["unit"] = std::string(unit);
         if (p.kind != sd::ParamModel::Kind::Choice && p.kind != sd::ParamModel::Kind::Toggle) {
             k["min"] = p.min;
             k["max"] = p.max;

@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include "plugin_scales.h"
 
-#include "supple/base/units.h"
 #include "supple/rack/module_type.h"
 
 namespace supple::gui {
@@ -11,40 +10,6 @@ namespace {
 
 namespace sd = script::detail;
 
-std::string_view unitOf(sd::ParamModel::Unit u) {
-    using U = sd::ParamModel::Unit;
-    using V = units::Unit;
-    switch (u) {
-        case U::Decibels:
-            return units::unitName(V::dB);
-        case U::Hertz:
-            return units::unitName(V::Hz);
-        case U::Milliseconds:
-            return units::unitName(V::ms);
-        case U::Percent:
-            return units::unitName(V::percent);
-        case U::Ratio:
-            return units::unitName(V::ratio);
-        case U::Semitones:
-            return units::unitName(V::st);
-        case U::Cents:
-            return units::unitName(V::ct);
-        case U::Octaves:
-            return units::unitName(V::oct);
-        case U::Degrees:
-            return units::unitName(V::deg);
-        case U::Bpm:
-            return units::unitName(V::bpm);
-        case U::Samples:
-            return units::unitName(V::samples);
-        case U::Meters:
-            return units::unitName(V::m);
-        default:
-            return {};
-    }
-}
-
-// A module knob as a described parameter: its range, curve, unit, choices.
 std::shared_ptr<const params::DescribedParam> describe(const sd::ParamModel& p) {
     using K = sd::ParamModel::Kind;
     auto d = json::Value::object(
@@ -53,7 +18,7 @@ std::shared_ptr<const params::DescribedParam> describe(const sd::ParamModel& p) 
                 : p.kind == K::Toggle ? "bool"
                 : p.kind == K::Choice ? "enum"
                                       : "float";
-    if (const auto unit = unitOf(p.unit); !unit.empty() && p.kind == K::Continuous)
+    if (const auto unit = p.unitName(); !unit.empty() && p.kind == K::Continuous)
         d["unit"] = std::string(unit);
     if (p.kind == K::Choice) {
         json::Value keys = json::Value::array();

@@ -2609,18 +2609,15 @@ void Sema::resolveActivity() {
                 std::vector<bool> named(on.choices.size(), false);
                 bool known = true;
                 for (const std::string& o : c.options) {
-                    size_t k = 0;
-                    while (k < on.choices.size() && on.choices[k] != o &&
-                           script::detail::choiceKey(on, k) != o)
-                        ++k;
-                    if (k == on.choices.size()) {
+                    const auto k = script::detail::findChoice(on, o);
+                    if (!k) {
                         error(c.loc, "script.param.active",
                               "'" + c.member + "' has no option '" + o + "'",
                               "use its labels (or keys): " + all);
                         known = false;
                         break;
                     }
-                    named[k] = true;
+                    named[*k] = true;
                 }
                 if (!known) continue;
                 for (size_t k = 0; k < named.size(); ++k)

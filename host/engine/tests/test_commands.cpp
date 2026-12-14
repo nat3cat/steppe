@@ -3048,6 +3048,10 @@ TEST_CASE_FIXTURE(ModuleKnobs,
     CHECK(knob(lfo, "rate") == 2.5);
     REQUIRE(set(lfo, R"({"rate": "0.05 kHz"})"));
     CHECK(knob(lfo, "rate") == 50.0);
+    REQUIRE(set(lfo, R"({"rate": "0.03 k"})"));  // the shared kHz alias
+    CHECK(knob(lfo, "rate") == 30.0);
+    CHECK(requireError(set(lfo, R"({"rate": "1e308 kHz"})")).code == "rack.param");
+    CHECK(knob(lfo, "rate") == 30.0);
     // The text is read the same under a comma-decimal locale (a process setting the app
     // does not own): "0.05 kHz" is 50, not 0. Skipped where the machine has none.
     {
@@ -3084,6 +3088,25 @@ TEST_CASE_FIXTURE(ModuleKnobs,
     // A knob with no unit takes no text.
     const auto choice = requireError(set(lfo, R"({"voices": "4"})"));
     CHECK(choice.code == "rack.param");
+}
+
+TEST_CASE_FIXTURE(ModuleKnobs,
+                  "module.set stores choice keys and rejects malformed choices atomically") {
+    const auto params = [&]() -> const json::Value& {
+        return app->head().modules.find(*model::Id::parse(lfo))->params;
+    };
+    REQUIRE(set(lfo, R"({"shape":"Stepped Random","division":"1/16"})"));
+    CHECK(params() == j(R"({"shape":"stepped_random","division":"d1_16"})"));
+    REQUIRE(set(lfo, R"({"shape":1,"division":"d1_8"})"));
+    CHECK(params() == j(R"({"shape":"triangle","division":"d1_8"})"));
+    const auto before = params();
+    for (const auto* bad : {"true", "null", "[]", "{}", "\"half\""}) {
+        const auto request = std::string(R"({"rate": 1.5, "division":)") + bad + "}";
+        const auto refused = requireError(set(lfo, request.c_str()));
+        CHECK(refused.code == "rack.param");
+        CHECK(refused.path == "/args/params/division");
+        CHECK(params() == before);
+    }
 }
 
 TEST_CASE_FIXTURE(ModuleKnobs,

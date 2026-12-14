@@ -808,23 +808,23 @@ examples run as tests. Ends are strings: `"mo_3.out"`.
 Errors carry `code`, `message`, `path` and a `hint` naming what exists
 (`"mo_2 has inputs pitch, fm, sync"`).
 
-A knob's value in `params` (`module.add`, `module.set`, `rack.patch`) is a
-number in the knob's unit (a percent knob such as a Macro's runs 0 to 100:
-`macro_1: 80` is 80 %, `0.8` is 0.8 %), or text in that unit as other
-parameters take it, `"80 %"` or `"1.2 kHz"` (kHz for a Hz knob, s for a ms
-one; the unit's case is free). Text in another unit, or any text for a knob
-with no unit, is `rack.param`, and its hint names the knob's range, its unit
-and an example. A number outside the knob's range (after the unit is converted) is
-`params.out_of_range`, as for plug-in parameters and track levels, with the range in
-its hint: it is never clamped silently, and nothing changes. A choice is by its key,
-a switch is true or false. (Values already in a file, and the knobs `module.randomize`
-picks, are clamped as they were; only what a command is given is refused.)
+`module.add`, `module.set` and `rack.patch` take physical knob values in
+`params`. On a percent knob, `80` means 80 % and `0.8` means 0.8 %. A number
+knob with a declared unit also accepts quantity text such as `"80 %"`,
+`"0.05 kHz"` or `"0.3 sec"` through [the shared parser](core-json.md#b3-units).
+Choices accept a patch key, display label or numeric index and save the
+canonical key. Switches take a boolean or a number.
 
-A module's knob is automated with `env.add {module, param, points}`
-(values in the knob's unit, a choice by its key); a plugin module's knobs
-are its plug-in's (`env.add {fx}`). `preset` on `module.add` and
-`module.set` is one of the type's factory presets (`module.describe`
-lists them): every knob goes to it, then `params` apply on top. The app
+A bad choice, invalid quantity or text for a unitless numeric knob returns
+`rack.param`. A number outside the range after conversion returns
+`params.out_of_range` with the range in the hint. Either error leaves the
+whole edit unapplied. Loading saved values and `module.randomize` retain
+their defaults and clamping rules.
+
+Use `env.add {module, param, points}` to automate a knob in physical units
+(choices by key, label or index), or `env.add {fx}` for a plug-in's own knobs.
+The `preset` on `module.add` or `module.set` sets all knobs to a factory
+preset from `module.describe` before applying `params`. The app
 reaches racks through `EngineApp::modules()` (the catalog),
 `EngineApp::moduleInstance()` (a running module's telemetry),
 `EngineApp::moduleOutputLevel()` (an always-published per-output peak) and

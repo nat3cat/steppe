@@ -70,9 +70,7 @@ inline Result<SchemaParam> schemaParam(const json::Value& entry) {
     if (const json::Value* v = entry.find("max"); v && v->isNumber()) p.spec.max = v->asDouble();
     if (p.spec.type == params::Type::Bool) p.spec.max = 1.0;
     p.unitName = std::string(str("unit"));
-    for (int u = 0; u <= static_cast<int>(units::Unit::none); ++u)
-        if (!p.unitName.empty() && units::unitName(static_cast<units::Unit>(u)) == p.unitName)
-            p.spec.unit = static_cast<units::Unit>(u);
+    if (const auto unit = units::unitFromName(p.unitName)) p.spec.unit = *unit;
     if (!str("curve").empty()) {
         auto curve = curveFromName(str("curve"));
         if (!curve) return std::move(curve).error();

@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 #include <iomanip>
+#include <iterator>
 #include <sstream>
 #include "supple/base/chars.h"
 namespace supple::units {
@@ -34,12 +35,16 @@ std::string lower(std::string_view s) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     return o;
 }
+constexpr std::string_view kUnitNames[] = {"Hz",  "ms",    "dB",      "LUFS",  "LU",  "st",
+                                           "ct",  "oct",   "%",       "ratio", "x",   "deg",
+                                           "bpm", "beats", "samples", "m",     "none"};
+static_assert(std::size(kUnitNames) == static_cast<std::size_t>(Unit::none) + 1);
 }  // namespace
-std::string_view unitName(Unit u) {
-    constexpr std::string_view names[] = {"Hz",  "ms",    "dB",      "LUFS",  "LU",  "st",
-                                          "ct",  "oct",   "%",       "ratio", "x",   "deg",
-                                          "bpm", "beats", "samples", "m",     "none"};
-    return names[static_cast<std::size_t>(u)];
+std::string_view unitName(Unit u) { return kUnitNames[static_cast<std::size_t>(u)]; }
+std::optional<Unit> unitFromName(std::string_view name) {
+    for (std::size_t i = 0; i < std::size(kUnitNames); ++i)
+        if (name == kUnitNames[i]) return static_cast<Unit>(i);
+    return std::nullopt;
 }
 std::string_view dimensionName(Unit u) {
     constexpr std::string_view names[] = {

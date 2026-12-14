@@ -187,9 +187,8 @@ Result<double> envValue(const EnvDomain& d, const json::Value& v, const std::str
         using K = script::detail::ParamModel::Kind;
         const script::detail::ParamModel& p = *d.knob;
         if (p.kind == K::Choice && v.isString()) {
-            for (std::size_t k = 0; k < p.choices.size(); ++k)
-                if (script::detail::choiceKey(p, k) == v.asString() || p.choices[k] == v.asString())
-                    return static_cast<double>(k);
+            if (const auto k = script::detail::findChoice(p, v.asString()))
+                return static_cast<double>(*k);
         } else if (p.kind == K::Toggle && v.isBool()) {
             return v.asBool() ? 1.0 : 0.0;
         } else if (v.isNumber() && std::isfinite(v.asDouble())) {

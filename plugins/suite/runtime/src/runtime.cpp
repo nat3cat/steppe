@@ -107,6 +107,12 @@ std::string choiceKey(const ParamModel& param, size_t k) {
     return k < param.choices.size() ? factoryChoiceKey(param.choices[k]) : std::string();
 }
 
+std::optional<size_t> findChoice(const ParamModel& param, std::string_view text) {
+    for (size_t k = 0; k < param.choices.size(); ++k)
+        if (param.choices[k] == text || choiceKey(param, k) == text) return k;
+    return std::nullopt;
+}
+
 std::string factoryPatchProblems(const std::vector<ParamModel>& params,
                                  const std::vector<FactoryPatchModel>& patches) {
     std::set<std::string> names;
