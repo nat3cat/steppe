@@ -219,7 +219,7 @@ std::int64_t settled(const Feed& feed, std::uint32_t latency) {
 
 TEST_CASE("narrowing to float zeroes only what float cannot represent") {
     using engine::detail::narrowFinite;
-    const double max = double{kMax};
+    const double max = static_cast<double>(kMax);
     std::uint32_t bad = 0;
     // Under half a step past the largest float rounds to it, kept: no clamping.
     CHECK(narrowFinite(max + std::ldexp(1.0, 102), bad) == kMax);
