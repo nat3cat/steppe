@@ -424,8 +424,16 @@ class Instance {
     std::uint32_t latency() const;
     std::uint32_t tail() const;  // UINT32_MAX = infinite; 0 when not reported
     bool reportsTail() const;
-    // Isolated instances: the bridge crashed, hung or exited. The instance
-    // then outputs silence and every call fails; re-create it to recover.
+    // Sticky realtime processing fault (quarantined by the host after a
+    // process() error or non-finite output). Re-create the instance to recover;
+    // once set, audio-path process/reset/flush/start never call the plug-in.
+    enum class ProcessFault : std::uint8_t { None, Error, NonFinite };
+    ProcessFault processFault() const noexcept SUPPLE_RT;
+    // First non-None reason wins and returns true once; notifies MainThreadWake
+    // if installed, for any backing (CLAP, VST3 or bridge).
+    bool quarantine(ProcessFault reason) noexcept SUPPLE_RT;
+    // Isolated bridge failures (crashed, hung or exited) and quarantined
+    // process faults. Re-create the instance to recover.
     bool failed() const;
     std::string failure() const;
     bool isolated() const { return remote_ != nullptr; }
@@ -768,6 +776,9 @@ class Instance {
     std::atomic<std::uint32_t> resets_{0};
     std::atomic<std::uint32_t> modulationEpoch_{0};
     std::atomic<bool> paramProcessRequested_{false};
+    std::atomic<MainThreadWake*> mainWake_{nullptr};
+    std::atomic<ProcessFault> processFault_{ProcessFault::None};
+    void notifyMain() noexcept SUPPLE_RT;
     void notifyAudio() SUPPLE_RT;
     std::atomic<std::atomic<std::uint32_t>*> audioWake_{nullptr};
     std::atomic<std::uint32_t> audioWakeReaders_{0};

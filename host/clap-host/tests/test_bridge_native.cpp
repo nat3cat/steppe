@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <functional>
@@ -1068,6 +1069,109 @@ TEST_CASE("CLAP note names travel through both in-process and bridged instances"
         auto plain = requireValue(Instance::create(gain, {}, true));
         auto empty = requireValue(plain->noteNames());
         CHECK(empty.empty());
+    }
+}
+
+TEST_CASE("process fault quarantine is sticky, wakes main, stops cleanly and spares shared peers") {
+    using Fault = Instance::ProcessFault;
+    setBridgeExecutable(BRIDGE_PATH);
+
+    SUBCASE("in-process lifecycle and sticky fault state") {
+        MainThreadWake wake;
+        auto inst = requireValue(
+            Instance::create(nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.crash"), {}));
+        inst->setMainThreadWake(wake);
+        awaitWake(wake);
+        activateAndStart(*inst);
+
+        Audio audio(0.25f);
+        REQUIRE(inst->setParam(1, 10));  // CLAP_PROCESS_ERROR; no auto-quarantine
+        CHECK_FALSE(inst->process(audio.block()));
+        CHECK(inst->processFault() == Fault::None);
+        CHECK_FALSE(inst->failed());
+
+        REQUIRE(inst->setParam(1, 11));  // NaN / +inf; no auto-quarantine
+        REQUIRE(inst->process(audio.block()));
+        CHECK(std::isnan(audio.outLeft[0]));
+        CHECK(std::isinf(audio.outRight[0]));
+        CHECK(inst->processFault() == Fault::None);
+        CHECK_FALSE(inst->failed());
+
+        CHECK_FALSE(inst->quarantine(Fault::None));
+        CHECK(inst->quarantine(Fault::Error));
+        CHECK_FALSE(inst->quarantine(Fault::NonFinite));  // sticky: first fault wins
+        CHECK(inst->processFault() == Fault::Error);
+        CHECK(inst->failed());
+        CHECK_FALSE(inst->failure().empty());
+        awaitWake(wake);
+
+        audio.outLeft.fill(1.0f);
+        audio.outRight.fill(1.0f);
+        CHECK_FALSE(inst->process(audio.block()));
+        CHECK(audio.silent());
+        CHECK(std::all_of(audio.outRight.begin(), audio.outRight.end(),
+                          [](float v) { return v == 0.0f; }));
+        CHECK_FALSE(inst->startProcessing());
+        inst->reset();
+        inst->flushParams();
+        CHECK_FALSE(inst->setParam(1, 0).ok());
+
+        // Still processing: serviceMainThread must not deactivate yet.
+        CHECK_FALSE(inst->serviceMainThread());
+        CHECK(inst->active());
+
+        // Balanced stop wakes main, then serviceMainThread deactivates cleanly.
+        inst->stopProcessing();
+        CHECK_FALSE(inst->processing());
+        awaitWake(wake);
+        CHECK(inst->serviceMainThread());
+        CHECK_FALSE(inst->active());
+        CHECK_FALSE(inst->activate(48000, 1, 64).ok());
+    }
+
+    SUBCASE("shared bridge fault injection and peer isolation") {
+        MainThreadWake wake;
+        auto process = requireValue(createBridgeProcess());
+        auto faulty = bridged("com.suppleaudio.test.crash", process);
+        auto peer = bridged("com.suppleaudio.test.gain", process);
+        faulty->setMainThreadWake(wake);
+        awaitWake(wake);
+        faulty->serviceMainThread();
+        activateAndStart(*faulty);
+        activateAndStart(*peer);
+
+        Audio bad(0.5f), good(0.5f);
+        REQUIRE(faulty->setParam(1, 10));
+        CHECK_FALSE(faulty->process(bad.block()));
+        CHECK(faulty->processFault() == Fault::None);
+        CHECK_FALSE(bridgeProcessFailed(process));
+
+        REQUIRE(faulty->setParam(1, 11));
+        REQUIRE(faulty->process(bad.block()));
+        CHECK(std::isnan(bad.outLeft[0]));
+        CHECK(std::isinf(bad.outRight[0]));
+        CHECK(faulty->processFault() == Fault::None);
+        CHECK_FALSE(bridgeProcessFailed(process));
+
+        CHECK(faulty->quarantine(Fault::NonFinite));
+        CHECK_FALSE(faulty->quarantine(Fault::Error));
+        awaitWake(wake);
+        CHECK(faulty->failed());
+        CHECK_FALSE(peer->failed());
+        CHECK_FALSE(bridgeProcessFailed(process));
+
+        CHECK_FALSE(faulty->process(bad.block()));
+        CHECK(bad.silent());
+        faulty->stopProcessing();
+        awaitWake(wake);
+        CHECK(faulty->serviceMainThread());
+        CHECK_FALSE(faulty->active());
+
+        // Healthy peer on the same shared bridge keeps processing unaffected.
+        REQUIRE(peer->process(good.block()));
+        CHECK(good.outLeft[0] == doctest::Approx(0.5));
+        CHECK(good.outRight[0] == doctest::Approx(0.5));
+        stopAndDeactivate(*peer);
     }
 }
 

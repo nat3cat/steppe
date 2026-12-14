@@ -55,6 +55,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <string>
 #include <thread>
 #include <utility>
@@ -1561,7 +1562,8 @@ clap_process_status CLAP_ABI multiOutProcess(const clap_plugin_t* pl, const clap
 // 20 ms over each block (a plug-in that misses a live deadline, ADR-0081), 4 writes through a bad
 // pointer: a signal on POSIX and an access violation on Windows, the crash a host classifies as
 // one on every platform. 5 faults when the instance is destroyed, 6 calls abort(), 7 runs the stack
-// out, 8 faults on a thread the plug-in made itself, 9 calls std::terminate().
+// out, 8 faults on a thread the plug-in made itself, 9 calls std::terminate(), 10 returns
+// CLAP_PROCESS_ERROR, 11 writes non-finite audio (NaN on left, +inf on right).
 
 const clap_plugin_descriptor_t* crashDescriptor() {
     static const char* features[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
@@ -1628,7 +1630,7 @@ bool CLAP_ABI crashParamInfo(const clap_plugin_t*, uint32_t index, clap_param_in
     info->id = 1;
     info->flags = CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_AUTOMATABLE;
     std::snprintf(info->name, sizeof(info->name), "Mode");
-    info->max_value = 9;
+    info->max_value = 11;
     return true;
 }
 bool CLAP_ABI crashParamValue(const clap_plugin_t* pl, clap_id id, double* out) {
@@ -1637,9 +1639,10 @@ bool CLAP_ABI crashParamValue(const clap_plugin_t* pl, clap_id id, double* out) 
     return true;
 }
 bool CLAP_ABI crashValueToText(const clap_plugin_t*, clap_id, double v, char* out, uint32_t size) {
-    static const char* kNames[] = {"pass",     "crash", "hang",     "slow",   "fault",
-                                   "teardown", "abort", "overflow", "thread", "terminate"};
-    std::snprintf(out, size, "%s", kNames[std::clamp(static_cast<int>(v), 0, 9)]);
+    static const char* kNames[] = {"pass",   "crash",     "hang",  "slow",
+                                   "fault",  "teardown",  "abort", "overflow",
+                                   "thread", "terminate", "error", "nonfinite"};
+    std::snprintf(out, size, "%s", kNames[std::clamp(static_cast<int>(v), 0, 11)]);
     return true;
 }
 bool CLAP_ABI crashTextToValue(const clap_plugin_t*, clap_id, const char*, double*) {
@@ -1685,6 +1688,14 @@ clap_process_status CLAP_ABI crashProcess(const clap_plugin_t* pl, const clap_pr
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(20);
         while (std::chrono::steady_clock::now() < until) {
         }
+    }
+    if (C(pl)->mode.load() == 10) return CLAP_PROCESS_ERROR;
+    if (C(pl)->mode.load() == 11) {
+        const float bad[2] = {std::numeric_limits<float>::quiet_NaN(),
+                              std::numeric_limits<float>::infinity()};
+        for (uint32_t c = 0; c < 2; ++c)
+            std::fill_n(p->audio_outputs[0].data32[c], p->frames_count, bad[c]);
+        return CLAP_PROCESS_CONTINUE;
     }
     for (uint32_t c = 0; c < 2; ++c)
         for (uint32_t i = 0; i < p->frames_count; ++i)

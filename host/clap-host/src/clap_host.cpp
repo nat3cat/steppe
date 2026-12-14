@@ -1050,8 +1050,30 @@ std::string Instance::bridgeIncident() const {
     return remote_ ? remote_->incident() : std::string();
 }
 
+namespace {
+std::string processFaultMessage(Instance::ProcessFault fault) {
+    switch (fault) {
+        case Instance::ProcessFault::Error:
+            return "the plugin reported a processing error";
+        case Instance::ProcessFault::NonFinite:
+            return "the plugin produced non-finite audio output";
+        case Instance::ProcessFault::None:
+            return {};
+    }
+    return {};
+}
+Error processFaultError(Instance::ProcessFault fault) {
+    return Error(fault == Instance::ProcessFault::NonFinite ? "host.plugin_nonfinite"
+                                                            : "host.plugin_process",
+                 processFaultMessage(fault), {}, "re-create this instance to recover");
+}
+}  // namespace
+
+static_assert(std::atomic<Instance::ProcessFault>::is_always_lock_free);
+
 Instance::~Instance() {
     MainEntry destroying(cell_.id(), remote_ != nullptr, diagctx::Entry::Destroy);
+    mainWake_.store(nullptr, std::memory_order_release);
     setAudioWake(nullptr);
     if (vst3_) {
         if (processing_) stopProcessing();
@@ -1088,6 +1110,8 @@ Status Instance::setSidechainActive(bool on) {
 }
 
 Status Instance::activate(double sampleRate, std::uint32_t minFrames, std::uint32_t maxFrames) {
+    if (const ProcessFault fault = processFault(); fault != ProcessFault::None)
+        return processFaultError(fault);
     MainEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Activate);
     modulationEpoch_.fetch_add(1, std::memory_order_relaxed);
     if (!std::isfinite(sampleRate) || sampleRate <= 0 || minFrames == 0 || minFrames > maxFrames)
@@ -1230,7 +1254,27 @@ bool Instance::reportsTail() const {
     return remote_ ? remote_->reportsTail() : extTail_ != nullptr;
 }
 
-bool Instance::failed() const { return remote_ && remote_->failed(); }
+void Instance::notifyMain() noexcept SUPPLE_RT {
+    if (auto* wake = mainWake_.load(std::memory_order_acquire)) wake->notify();
+}
+
+Instance::ProcessFault Instance::processFault() const noexcept SUPPLE_RT {
+    return processFault_.load(std::memory_order_acquire);
+}
+
+bool Instance::quarantine(ProcessFault reason) noexcept SUPPLE_RT {
+    if (reason == ProcessFault::None) return false;
+    ProcessFault expected = ProcessFault::None;
+    if (!processFault_.compare_exchange_strong(expected, reason, std::memory_order_acq_rel,
+                                               std::memory_order_acquire))
+        return false;
+    notifyMain();
+    return true;
+}
+
+bool Instance::failed() const {
+    return processFault() != ProcessFault::None || (remote_ && remote_->failed());
+}
 
 int Instance::bridgePid() const { return remote_ ? remote_->bridgePid() : -1; }
 void Instance::setCallDeadlineMs(int ms) {
@@ -1242,7 +1286,11 @@ void Instance::abandonBridge() {
 }
 bool Instance::bridgeThreadRefused() const { return remote_ && remote_->classRefused(); }
 
-std::string Instance::failure() const { return remote_ ? remote_->failure() : std::string(); }
+std::string Instance::failure() const {
+    if (const ProcessFault fault = processFault(); fault != ProcessFault::None)
+        return processFaultMessage(fault);
+    return remote_ ? remote_->failure() : std::string();
+}
 
 std::vector<ParamInfo> Instance::params() const {
     MainEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Params);
@@ -1340,6 +1388,8 @@ void flushInactiveEdits(Instance::HostState& h, const clap_plugin_t* plugin,
 }  // namespace
 
 Status Instance::setParam(std::uint32_t id, double clapValue) {
+    if (const ProcessFault fault = processFault(); fault != ProcessFault::None)
+        return processFaultError(fault);
     MainEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Params);
     if (vst3_ || remote_) {
         auto result = vst3_ ? vst3_->setParam(id, clapValue) : remote_->setParam(id, clapValue);
@@ -1406,6 +1456,7 @@ void drainParamQueue(Instance::HostState& h, std::size_t reserve) SUPPLE_RT {
 }  // namespace
 
 void Instance::flushParams() SUPPLE_RT {
+    if (processFault() != ProcessFault::None) return;
     AudioEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Flush);
     if (vst3_) {
         vst3_->flushParams();
@@ -1427,6 +1478,7 @@ void Instance::flushParams() SUPPLE_RT {
 }
 
 bool Instance::startProcessing() SUPPLE_RT {
+    if (processFault() != ProcessFault::None) return false;
     AudioEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::StartProcessing);
     if (vst3_) {
         if (processing_) return true;
@@ -1446,30 +1498,38 @@ bool Instance::startProcessing() SUPPLE_RT {
     return processing_;
 }
 
-bool Instance::startUnanswered() const SUPPLE_RT { return remote_ && remote_->startUnanswered(); }
+bool Instance::startUnanswered() const SUPPLE_RT {
+    return processFault() == ProcessFault::None && remote_ && remote_->startUnanswered();
+}
 
 void Instance::stopProcessing() SUPPLE_RT {
     AudioEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::StopProcessing);
+    const bool faulted = processFault() != ProcessFault::None;
     if (vst3_) {
-        if (processing_) vst3_->stopProcessing();
+        const bool was = processing_.load();
+        if (was) vst3_->stopProcessing();
         processing_ = false;
         vst3_->notifyMain();
+        if (was && faulted) notifyMain();
         return;
     }
     if (remote_) {
         // A start the bridge has not answered may yet have succeeded there.
-        if (processing_ || remote_->startUnanswered()) remote_->stopProcessing();
+        const bool was = processing_.load() || remote_->startUnanswered();
+        if (was) remote_->stopProcessing();
         processing_ = false;
+        if (was && faulted) notifyMain();
         return;
     }
     if (!processing_) return;
     AudioThreadScope scope;
     plugin_->stop_processing(plugin_);
     processing_ = false;
-    if (hostState_->restartRequested.load()) hostState_->notifyMain();
+    if (hostState_->restartRequested.load() || faulted) notifyMain();
 }
 
 void Instance::reset() SUPPLE_RT {
+    if (processFault() != ProcessFault::None) return;
     AudioEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Reset);
     resets_.fetch_add(1, std::memory_order_relaxed);
     modulationEpoch_.fetch_add(1, std::memory_order_relaxed);
@@ -1486,6 +1546,15 @@ void Instance::reset() SUPPLE_RT {
 }
 
 bool Instance::process(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT {
+    if (processFault() != ProcessFault::None) {
+        if (block.outputs)
+            for (std::uint32_t c = 0; c < block.outputChannels; ++c)
+                if (block.outputs[c]) std::fill_n(block.outputs[c], block.frames, 0.0f);
+        if (block.auxOutputs)
+            for (std::uint32_t c = 0; c < block.auxOutputChannels; ++c)
+                if (block.auxOutputs[c]) std::fill_n(block.auxOutputs[c], block.frames, 0.0f);
+        return false;
+    }
     AudioEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Process);
     if (block.frames == 0 || block.frames > maxFrames_) return false;
     // A mono main port meets the engine's stereo pair here, for every backing
@@ -2052,19 +2121,26 @@ Status Instance::loadState(std::span<const std::uint8_t> bytes) {
 }
 
 bool Instance::needsAudioFlush() const {
+    if (processFault() != ProcessFault::None) return false;
     if (vst3_) return false;
     if (remote_) return active_ && remote_->needsAudioFlush();
     return active_ && hostState_->flushRequested.load();
 }
 
 bool Instance::restartPending() const {
+    if (processFault() != ProcessFault::None) return false;
     if (vst3_) return active_ && vst3_->restartWanted();
     if (remote_) return active_ && remote_->restartPending();
     return active_ && hostState_->restartRequested.load();
 }
 
 void Instance::setMainThreadWake(MainThreadWake& wake) {
-    if (remote_) return remote_->setMainThreadWake(wake);
+    mainWake_.store(&wake, std::memory_order_release);
+    if (remote_) {
+        remote_->setMainThreadWake(wake);
+        if (processFault() != ProcessFault::None) wake.notify();
+        return;
+    }
     if (vst3_) vst3_->setMainThreadWake(wake);
     if (hostState_) hostState_->mainWake.store(&wake, std::memory_order_release);
     wake.notify();  // also service requests made during initialization
@@ -2072,6 +2148,19 @@ void Instance::setMainThreadWake(MainThreadWake& wake) {
 
 bool Instance::serviceMainThread() {
     MainEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::MainThread);
+    if (processFault() != ProcessFault::None) {
+        if (vst3_) vst3_->clearRestart();
+        if (hostState_) {
+            hostState_->restartRequested = false;
+            hostState_->flushRequested = false;
+            hostState_->callbackRequested = false;
+        }
+        if (active_ && !processing_ && !owner()) {
+            deactivate();
+            return true;
+        }
+        return false;
+    }
     if (vst3_) {
         bool did = vst3_->serviceMainThread();
         // kLatencyChanged: reactivate once processing has stopped.
@@ -2135,6 +2224,7 @@ bool Instance::serviceMainThread() {
 }
 
 bool Instance::hasEditor() const {
+    if (processFault() != ProcessFault::None) return false;
     MainEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Gui);
     if (vst3_) return vst3_->hasEditor();
     if (remote_) return remoteEditor_ && !remote_->failed();
@@ -2304,6 +2394,7 @@ std::vector<std::pair<int, std::uint32_t>> Instance::watchedFds() const {
 }
 
 void Instance::onFd(int fd, std::uint32_t flags) {
+    if (processFault() != ProcessFault::None) return;
     MainEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::MainThread);
     if (vst3_) return vst3_->onFd(fd);
     if (!extFd_ || !plugin_) return;
@@ -2315,6 +2406,7 @@ void Instance::onFd(int fd, std::uint32_t flags) {
 }
 
 int Instance::nextTimerMs() const {
+    if (processFault() != ProcessFault::None) return -1;
     MainEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::MainThread);
     if (vst3_) return vst3_->nextTimerMs();
     if (remote_) return -1;  // child deadlines and requests wake the parent relay
@@ -2326,6 +2418,7 @@ int Instance::nextTimerMs() const {
 }
 
 bool Instance::processRequested() const SUPPLE_RT {
+    if (processFault() != ProcessFault::None) return false;
     if (paramProcessRequested_.load(std::memory_order_acquire)) return true;
     if (vst3_ && vst3_->processRequested()) return true;
     if (remote_) return remote_->processRequested();
@@ -2352,7 +2445,10 @@ void Instance::notifyAudio() SUPPLE_RT {
 
 void Instance::setOwner(const void* owner) SUPPLE_RT {
     owner_.store(owner, std::memory_order_release);
-    if (!owner) notifyAudio();
+    if (!owner) {
+        notifyAudio();
+        if (processFault() != ProcessFault::None) notifyMain();
+    }
 }
 
 bool Instance::claimOwner(const void* owner) SUPPLE_RT {
@@ -2362,6 +2458,7 @@ bool Instance::claimOwner(const void* owner) SUPPLE_RT {
 }
 
 bool Instance::takeProcessRequest() SUPPLE_RT {
+    if (processFault() != ProcessFault::None) return false;
     const bool params = paramProcessRequested_.exchange(false, std::memory_order_acq_rel);
     const bool editor = vst3_ && vst3_->takeProcessRequest();
     const bool requested = remote_ ? remote_->takeProcessRequest()

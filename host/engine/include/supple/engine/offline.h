@@ -125,12 +125,13 @@ class InstancePool {
     model::Isolation effectiveIsolation(model::Id id, const model::FxInstance& fx) const;
     // Instances on inherit made in process because no bridge was set.
     std::vector<model::Id> isolationFallbacks() const;
-    // Isolated instances whose bridge crashed or hung, with the reason.
+    // Instances that failed (bridge crash/hang, reactivation failure, or
+    // quarantined process fault), with the reason.
     std::vector<std::pair<model::Id, std::string>> failed() const;
     host::Instance* find(model::Id id) const;
-    // Main thread: service and retain restart failures until fx.restart/replacement.
-    // A latency that moved since the last service (a plug-in restarted, e.g. a
-    // low-latency mode) is reported as latencyChanged.
+    // Main thread: service and retain restart or process-fault failures until
+    // fx.restart/replacement. A latency that moved since the last service (a
+    // plug-in restarted, e.g. a low-latency mode) is reported as latencyChanged.
     host::Instance::Notifications service(model::Id id);
     // The plug-in asked for a restart that waits for its processing to stop:
     // plans leave it off their executors (its stage passes through,

@@ -427,13 +427,18 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
     // A new state blob is loaded into a fresh instance when the current one
     // may be processing: CLAP's state.load runs on the main thread and a
     // plugin need not guard its DSP against a concurrent process() (semantic
-    // patches are designed for live changes and stay in place).
-    const bool freshForState = e.instance && !fx.patch && fx.state && desired != e.appliedState &&
-                               e.instance->processing();
+    // patches are designed for live changes and stay in place). A quarantined
+    // instance is never recreated implicitly on edits: fx.restart or replacing
+    // the plug-in/isolation recreates it.
+    const bool quarantined =
+        e.instance && e.instance->processFault() != host::Instance::ProcessFault::None;
+    const bool freshForState = !quarantined && e.instance && !fx.patch && fx.state &&
+                               desired != e.appliedState && e.instance->processing();
     // Undo can return to the just-added FX, before it had any saved settings.
     // No state document exists to load in that case; recreate its defaults,
     // keeping any processing instance alive until its old plan is retired.
-    const bool freshForDefaults = e.instance && desired.empty() && !e.appliedState.empty();
+    const bool freshForDefaults =
+        !quarantined && e.instance && desired.empty() && !e.appliedState.empty();
     if (!e.instance || e.pluginId != fx.plugin.id || e.isolation != fx.isolation || freshForState ||
         freshForDefaults) {
         // The plan playing now may still use the old instance: keep it alive
@@ -482,7 +487,8 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
         e.latencyHit = false;
         e.modulationOff.reset();
     }
-    if (desired != e.appliedState && !desired.empty()) {
+    if (desired != e.appliedState && !desired.empty() &&
+        e.instance->processFault() == host::Instance::ProcessFault::None) {
         if (fx.patch) {
             SUPPLE_TRY(e.instance->setPatch(std::string_view(desired).substr(6),  // "patch:"
                                             CLAP_SUPPLE_SET_REPLACE));
@@ -497,7 +503,7 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
         }
         e.appliedState = desired;
     }
-    e.appliedFx = own;
+    if (e.instance->processFault() == host::Instance::ProcessFault::None) e.appliedFx = own;
     service(id);
     return e.instance.get();
 }
@@ -572,6 +578,20 @@ host::Instance* InstancePool::find(Id id) const {
     return it == instances_.end() ? nullptr : it->second.instance.get();
 }
 
+namespace {
+Error instanceFailureError(Id id, const host::Instance& instance) {
+    const auto fault = instance.processFault();
+    if (fault == host::Instance::ProcessFault::Error)
+        return Error("engine.plugin_process", instance.failure(), "/fx/" + id.str(),
+                     "Use fx.restart to recreate this instance from its saved state");
+    if (fault == host::Instance::ProcessFault::NonFinite)
+        return Error("engine.plugin_nonfinite", instance.failure(), "/fx/" + id.str(),
+                     "Use fx.restart to recreate this instance from its saved state");
+    return Error("engine.bridge_failed", instance.failure(), "/fx/" + id.str(),
+                 "Use fx.restart to recreate this instance");
+}
+}  // namespace
+
 host::Instance::Notifications InstancePool::service(Id id) {
     auto it = instances_.find(id);
     if (it == instances_.end() || !it->second.instance) return {};
@@ -583,7 +603,9 @@ host::Instance::Notifications InstancePool::service(Id id) {
     entry.instance->serviceMainThread();
     auto notes = entry.instance->takeNotifications();
     entry.restarting = entry.instance->restartPending();
-    if (entry.instance->active()) {
+    if (entry.instance->processFault() != host::Instance::ProcessFault::None && !entry.failure)
+        entry.failure = instanceFailureError(id, *entry.instance);
+    if (entry.instance->active() && !entry.failure) {
         if (!entry.activated) entry.activatedAt = std::filesystem::file_time_type::clock::now();
         entry.activated = true;
         const std::uint32_t latency = entry.instance->latency();
@@ -599,7 +621,7 @@ host::Instance::Notifications InstancePool::service(Id id) {
             entry.instance->activate(entry.instance->sampleRate(), 1, entry.instance->maxFrames());
         if (!activated) notes.restartError = activated.error();
     }
-    if (notes.restartError) {
+    if (notes.restartError && !entry.failure) {
         entry.failure = notes.restartError;
         entry.failure->path = "/fx/" + id.str();
         entry.failure->hint = "Use fx.restart to recreate this instance from its saved state";
@@ -655,16 +677,16 @@ std::vector<std::pair<Id, Error>> InstancePool::failedErrors() const {
         if (entry.failure)
             out.emplace_back(id, *entry.failure);
         else if (entry.instance && entry.instance->failed())
-            out.emplace_back(
-                id, Error("engine.bridge_failed", entry.instance->failure(), "/fx/" + id.str(),
-                          "Use fx.restart to recreate this instance"));
+            out.emplace_back(id, instanceFailureError(id, *entry.instance));
     }
     return out;
 }
 
 std::string InstancePool::failureIncident(Id id) const {
     const auto it = instances_.find(id);
-    if (it == instances_.end() || !it->second.instance || !it->second.instance->failed()) return {};
+    if (it == instances_.end() || !it->second.instance || !it->second.instance->failed() ||
+        it->second.instance->processFault() != host::Instance::ProcessFault::None)
+        return {};
     return it->second.instance->bridgeIncident();
 }
 
