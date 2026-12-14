@@ -719,6 +719,19 @@ TEST_CASE("the first scripts' mistakes are refused with a hint") {
     CHECK(rangeUse("double&", "x += 1.0;") == "script.ub.order");
     CHECK(rangeUse("double&", "bump(x);") == "script.ub.order");
     CHECK(rangeUse("const auto&", "bump(a[0]);") == "script.ub.order");
+    auto audioUse = [&](const char* expr) {
+        return firstError(plugin(std::string("double put(Block& b) { b[0][0] = 1.0; return 0.0; }"
+                                             "double forward(Block& b) { return put(b); }"
+                                             "double get(Block& b) { return b[0][0]; }"
+                                             "void process(Block& io) { double y = ") +
+                                 expr + "; }"));
+    };
+    CHECK(audioUse("put(io) + io[0][0]") == "script.ub.order");
+    CHECK(audioUse("get(io) + forward(io)") == "script.ub.order");
+    CHECK(audioUse("forward(io) + put(io)") == "script.ub.order");
+    CHECK(audioUse("get(io) + io[0][0]").empty());
+    CHECK(audioUse("put(io) + io.frames").empty());
+    CHECK(audioUse("put(io) + io.sidechain(0)[0]").empty());
     for (const char* assignment : {"a[++i] = i;", "a[++i] += i;", "a[i] = i++;"})
         CHECK(firstError(
                   plugin(std::string("void process(Block& io) { Array<int, 4> a; int i = 0; ") +

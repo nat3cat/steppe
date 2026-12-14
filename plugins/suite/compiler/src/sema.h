@@ -73,7 +73,8 @@ struct ExprContext {
 // A storage location for the evaluation-order rule. Effects records the
 // reads and writes separately.
 struct Access {
-    int root = 0;  // local id, -1 for this, -2 for unknown, -3 for block audio
+    enum { Self = -1, Unknown = -2, Audio = -3 };
+    int root = Unknown;                  // non-negative roots are local ids
     std::vector<const FieldDecl*> path;  // nullptr matches any element
 };
 
@@ -199,7 +200,6 @@ class Sema {
     // Effects (sema.cpp).
     struct Effects {
         std::vector<Access> reads, writes;
-        bool any() const { return !writes.empty(); }
     };
     Effects effectsOf(Expr* e);
     bool storage(Expr* e, Access& out);
@@ -210,6 +210,7 @@ class Sema {
         std::set<const FieldDecl*> writesFields;  // members of this the function may change
         bool writesAllOfThis = false;
         std::set<int> writesParams;
+        bool readsAudio = false, writesAudio = false;
     };
     std::map<const FunctionDecl*, Summary> summaries_;
     std::map<const VarDecl*, Access> aliases_;

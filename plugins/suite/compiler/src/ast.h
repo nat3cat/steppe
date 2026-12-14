@@ -509,12 +509,6 @@ struct FunctionDecl : Decl {
     std::uint8_t contexts = 0;  // where it is called from
     std::vector<FunctionDecl*> calls;
     std::vector<VarDecl*> locals;  // every local, parameters first
-    bool analysed = false;
-    // Effects, for the evaluation-order rule: which of `this`'s members and
-    // which reference parameters it may write.
-    bool writesThis = false;
-    std::vector<int> writesParams;
-    bool readsThis = true;
     explicit FunctionDecl(Loc l) : Decl(DeclKind::Function, l) {}
 };
 

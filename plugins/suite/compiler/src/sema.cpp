@@ -2762,7 +2762,7 @@ void Sema::contexts() {
 // --- effects and evaluation order ---------------------------------------------------------
 
 bool Sema::overlaps(const Access& a, const Access& b) {
-    if (a.root == -2 || b.root == -2) return true;
+    if (a.root == Access::Unknown || b.root == Access::Unknown) return true;
     if (a.root != b.root) return false;
     const size_t n = std::min(a.path.size(), b.path.size());
     for (size_t i = 0; i < n; ++i)
@@ -2798,7 +2798,7 @@ bool Sema::storage(Expr* e, Access& out) {
                         out = it->second;
                         return true;
                     }
-                    out.root = -2;
+                    out.root = Access::Unknown;
                     return true;
                 }
                 // A reference parameter stays the parameter: the function's
@@ -2807,7 +2807,7 @@ bool Sema::storage(Expr* e, Access& out) {
                 return true;
             }
             if (n->ref == RefKind::Field) {
-                out.root = -1;
+                out.root = Access::Self;
                 out.path = {n->field};
                 return true;
             }
@@ -2826,8 +2826,10 @@ bool Sema::storage(Expr* e, Access& out) {
             auto* x = static_cast<IndexExpr*>(e);
             const Type* ot = x->object->type();
             if (ot && ot->kind == TypeKind::Object) {
-                // io[c][i]: the audio, which only a Block reaches.
-                out.root = -3;
+                // Channels are views. Only indexing a writable channel
+                // accesses mutable samples, even through a const Block&.
+                if (ot->builtin != b_.channel()) return false;
+                out.root = Access::Audio;
                 return true;
             }
             if (!storage(x->object, out)) return false;
@@ -2854,7 +2856,7 @@ Sema::Effects Sema::effectsOf(Expr* e) {
     };
     auto write = [&](Expr* x) {
         Access a;
-        if (!storage(x, a)) a.root = -2;
+        if (!storage(x, a)) a.root = Access::Unknown;
         fx.writes.push_back(std::move(a));
     };
     switch (e->kind) {
@@ -2908,19 +2910,21 @@ Sema::Effects Sema::effectsOf(Expr* e) {
             for (Expr* a : c->args) merge(effectsOf(a));
             if (c->function) {
                 const Summary& s = summaries_[c->function];
+                if (s.readsAudio) fx.reads.push_back({Access::Audio, {}});
+                if (s.writesAudio) fx.writes.push_back({Access::Audio, {}});
                 Access base;
                 bool known = false;
                 if (c->object)
                     known = storage(c->object, base);
                 else if (c->implicitThis) {
-                    base.root = -1;
+                    base.root = Access::Self;
                     known = true;
                 }
                 // What the callee reads of its object: all of it.
                 if (known) fx.reads.push_back(base);
                 if (s.writesAllOfThis || (!s.writesFields.empty() && !known)) {
                     if (c->object || c->implicitThis)
-                        fx.writes.push_back(known ? std::move(base) : Access{-2, {}});
+                        fx.writes.push_back(known ? std::move(base) : Access{Access::Unknown, {}});
                 } else if (known) {
                     for (const FieldDecl* f : s.writesFields) {
                         Access w = base;
@@ -2936,7 +2940,7 @@ Sema::Effects Sema::effectsOf(Expr* e) {
                     if (c->object)
                         write(c->object);
                     else if (c->implicitThis)
-                        fx.writes.push_back(Access{-1, {}});
+                        fx.writes.push_back(Access{Access::Self, {}});
                 } else if (c->object) {
                     read(c->object);
                 }
@@ -3100,13 +3104,17 @@ void Sema::effects() {
         Summary s;
         auto walk = [&](Expr* e) {
             const Effects fx = effectsOf(e);
+            for (const Access& r : fx.reads)
+                if (r.root == Access::Audio) s.readsAudio = true;
             for (const Access& w : fx.writes) {
-                if (w.root == -1) {
+                if (w.root == Access::Audio) {
+                    s.writesAudio = true;
+                } else if (w.root == Access::Self) {
                     if (w.path.empty() || !w.path[0])
                         s.writesAllOfThis = true;
                     else
                         s.writesFields.insert(w.path[0]);
-                } else if (w.root == -2) {
+                } else if (w.root == Access::Unknown) {
                     s.writesAllOfThis = true;  // unknown: assume the worst
                     for (size_t i = 0; i < f->params.size(); ++i)
                         if (f->params[i]->qt.isRef && !f->params[i]->qt.isConst)
