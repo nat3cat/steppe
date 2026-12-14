@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Supple Audio
 supple_add_library(console9 SOURCES src/console9.cpp DEPS supple::core-base)
-supple_hot_sources(src/console9.cpp)
+# Match optimization across the port, upstream and the null-test diagnostic.
+# Some compilers fold pow(x, 2) into x*x only when optimizing, changing rounding.
+supple_hot_sources(src/console9.cpp tests/test_console9.cpp)
 
 if(SUPPLE_BUILD_TESTS)
   set(reference "${PROJECT_SOURCE_DIR}/third_party/airwindows-everyconsole")
@@ -11,7 +13,8 @@ if(SUPPLE_BUILD_TESTS)
     "${reference}/Console9Buss/Console9Buss.cpp"
     "${reference}/Console9Buss/Console9BussProc.cpp")
   target_include_directories(console9-reference PRIVATE tests/reference)
-  supple_compile_options(console9-reference PRIVATE -w -ffp-contract=off ${_supple_sanitize_flags})
+  supple_compile_options(console9-reference PRIVATE -w -ffp-contract=off
+    ${_supple_sanitize_flags} ${_supple_kernel_flags})
   # Factories otherwise have the same symbol; leave upstream files untouched.
   set_source_files_properties("${reference}/Console9Channel/Console9Channel.cpp"
     PROPERTIES COMPILE_DEFINITIONS "createEffectInstance=createConsole9ChannelReference")
