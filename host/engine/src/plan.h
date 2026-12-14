@@ -1438,8 +1438,9 @@ struct Plan {
     std::int64_t rateSourceAhead = 0, rateSourceBehind = 0;
     std::int64_t rateSwitchDevice = INT64_MIN, rateSafeDevice = INT64_MIN;
     bool rateControlsChanged = false;
-    std::unique_ptr<std::atomic<std::uint64_t>> scalarPublication =
-        std::make_unique<std::atomic<std::uint64_t>>(0);
+    // Commits and places live scalar edits for both timelines (bound at
+    // publication; control producer, executor readers).
+    std::unique_ptr<ScalarPublication> scalarPublication = std::make_unique<ScalarPublication>();
     // Control-thread history retains edits ahead of the consumed snapshot so
     // structural preparation can reconstruct the same future trajectory.
     std::vector<ScalarRateEdit> scalarHistory;

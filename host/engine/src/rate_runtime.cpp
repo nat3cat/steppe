@@ -109,10 +109,13 @@ bool Engine::applyScalarRate(detail::Plan& plan, double saved) {
             shared_.rate.rateDeferredWake_.store(true);
             return true;
         }
-        const auto sequence = plan.scalarPublication->load(std::memory_order_relaxed) + 1;
+        auto& publication = *plan.scalarPublication;
+        const auto sequence = publication.committed() + 1;
 
-        // History storage is reserved before plan publication. Only fixed
-        // queue writes and the commit follow this frontier read.
+        // History storage is reserved before plan publication. Main can stall
+        // anywhere from this frontier read to the commit below while the
+        // executors play on: the publication then places the edit after what
+        // they played meanwhile (detail::ScalarPublication), not late.
         auto frontier = std::max(
             {plan.timelines[0]->frontier(), plan.timelines[1]->frontier(), plan.rateSafeDevice});
         // A renderer behind its render-ahead target may catch up past a
@@ -155,16 +158,25 @@ bool Engine::applyScalarRate(detail::Plan& plan, double saved) {
         control().scalarHeard_ = heard;
         control().scalarHeardEpoch_ = epoch;
         const auto smoothing = detail::scalarSmoothingFrames(plan.rate);
-        const detail::ScalarRateEdit edit{device, value, sequence, static_cast<std::uint32_t>(ramp),
-                                          smoothing};
-        plan.scalarHistory.push_back(edit);
+        // Queued edits keep their order: none is proposed before the last.
+        const auto proposal = std::max(device, publication.latest);
+        const detail::ScalarRateEdit edit{proposal, value, sequence,
+                                          static_cast<std::uint32_t>(ramp), smoothing};
+        // Both queues had room above, so this slot's previous edit left both.
+        publication.open(sequence);
         plan.timelines[0]->scalarEdits.push(edit);
         plan.timelines[1]->scalarEdits.push(edit);
-        plan.scalarPublication->store(sequence, std::memory_order_release);
+        publication.commit(sequence);
+        // The proposal moved past anything an executor played meanwhile, or
+        // an executor's own placement if one met the edit first. History,
+        // launch voiding and later predictions all use this winner.
+        const auto placed = publication.resolve(sequence, proposal);
+        publication.latest = placed;
+        plan.scalarHistory.push_back({placed, value, 0, edit.rampFrames, smoothing});
         plan.requestedScalar = value;
         // Launches placed on the old trajectory past the edit move with it
         // (S3): service places them again.
-        voidRateLaunches(device);
+        voidRateLaunches(placed);
         control().launchRateControls_.scalar = value;
         // Stopped (the transport asked to stop: review round 81 E4), nothing
         // is heard, so there is nothing to glide from. A seek transport.stop

@@ -911,8 +911,8 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
         // The input can alias the session snapshot replaced above.
         plan->requestedScalar = plan->masterPlayrate.rate;
         plan->scalarHistory.reserve(1024);
-        for (auto& timeline : plan->timelines)
-            timeline->bindScalarPublication(plan->scalarPublication.get());
+        for (std::size_t c = 0; c < plan->timelines.size(); ++c)
+            plan->timelines[c]->bindScalarPublication(plan->scalarPublication.get(), c);
         if (start_.options_.anticipative)
             shared_.handoff.ratePlanRequests_.push(plan.get());
         else

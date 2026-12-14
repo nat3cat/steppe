@@ -301,10 +301,14 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
         p.previousTimelines[c] = std::make_unique<PlayrateTimeline>(
             old.capacity(), prior.snapshot(device).clock.target, prior.points());
         p.previousTimelines[c]->adopt(prior, device, 0, 0, false);
+        // Historical edits, already placed: sequence 0 plays them as queued.
+        // The plan's own edits are proposed after them (applyScalarRate).
         for (auto edit : p.scalarHistory) {
             edit.sequence = 0;
             p.previousTimelines[c]->scalarEdits.push(edit);
-            if (!changed) p.timelines[c]->scalarEdits.push(edit);
+            if (changed) continue;
+            p.timelines[c]->scalarEdits.push(edit);
+            p.scalarPublication->latest = std::max(p.scalarPublication->latest, edit.device);
         }
     }
     for (auto& node : p.nodes)

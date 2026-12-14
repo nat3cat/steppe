@@ -49,6 +49,33 @@ const float* impulse(const void*, std::size_t, std::int64_t first,
 
 void clockRun(PlayrateClock& clock, std::span<double> output) SUPPLE_RT { clock.advance(output); }
 
+// An executor that advances its timeline `step` frames per ensure().
+void stepTo(PlayrateTimeline& timeline, std::int64_t last, std::int64_t step) {
+    while (timeline.nextFrame() <= last)
+        timeline.ensure(std::min(last, timeline.nextFrame() + step - 1));
+}
+
+// Frames in [first, end) whose phase or rate differ from the reference's.
+int differing(const PlayrateTimeline& timeline, const PlayrateTimeline& reference,
+              std::int64_t first, std::int64_t end) {
+    int count = 0;
+    for (auto at = first; at < end; ++at)
+        if (timeline.absolutePhase(at) != reference.absolutePhase(at) ||
+            timeline.rate(at) != reference.rate(at))
+            ++count;
+    return count;
+}
+
+// Engine::applyScalarRate's queueing, which a test can stall after.
+void queueScalar(ScalarPublication& publication, const ScalarRateEdit& edit,
+                 PlayrateTimeline& renderer, PlayrateTimeline& live) {
+    REQUIRE(renderer.scalarEdits.free() > 0);
+    REQUIRE(live.scalarEdits.free() > 0);
+    publication.open(edit.sequence);
+    REQUIRE(renderer.scalarEdits.push(edit));
+    REQUIRE(live.scalarEdits.push(edit));
+}
+
 void stretchRun(StretchReader& reader, RateSource source, double rate, std::span<float> left,
                 std::span<float> right) SUPPLE_RT {
     supple::dsp::DenormalGuard denormals;
@@ -449,19 +476,21 @@ TEST_CASE(
 
 TEST_CASE("playrate timeline: scheduled scalar ramps survive checkpoints and partitioning") {
     PlayrateTimeline whole(8192, .8, {}), split(8192, .8, {});
-    std::atomic<std::uint64_t> publication{0};
-    whole.bindScalarPublication(&publication);
-    split.bindScalarPublication(&publication);
+    ScalarPublication publication;
+    whole.bindScalarPublication(&publication, 0);
+    split.bindScalarPublication(&publication, 1);
     for (const ScalarRateEdit edit :
          {ScalarRateEdit{128, 1.3, 1, 80}, ScalarRateEdit{192, .9, 2, 80},
-          ScalarRateEdit{320, 1.7, 3, 80}}) {
-        REQUIRE(whole.scalarEdits.push(edit));
-        REQUIRE(split.scalarEdits.push(edit));
-    }
+          ScalarRateEdit{320, 1.7, 3, 80}})
+        queueScalar(publication, edit, whole, split);
     whole.ensure(64);
     split.ensure(64);
     CHECK(whole.rate(64) == .8);
-    publication.store(3, std::memory_order_release);
+    publication.commit(3);
+    // Neither timeline has played that far: placed where proposed.
+    CHECK(publication.resolve(1, 128) == 128);
+    CHECK(publication.resolve(2, 192) == 192);
+    CHECK(publication.resolve(3, 320) == 320);
     whole.ensure(1024);
     for (int end = 65; end <= 1024; ++end) split.ensure(end);
     for (int at = 0; at < 1024; ++at) {
@@ -475,6 +504,195 @@ TEST_CASE("playrate timeline: scheduled scalar ramps survive checkpoints and par
     CHECK(whole.rate(400) == 1.7);
     CHECK_FALSE(whole.scalarLate.load());
     CHECK_FALSE(split.scalarLate.load());
+}
+
+TEST_CASE("scalar publication: one placement per edit, on the 64-frame grid") {
+    CHECK(ceil64(0) == 0);
+    CHECK(ceil64(1) == 64);
+    CHECK(ceil64(64) == 64);
+    CHECK(ceil64(-1) == 0);
+    CHECK(ceil64(-64) == -64);
+    CHECK(ceil64(-65) == -128);
+    ScalarPublication publication;
+    publication.reserve(0, 700);
+    publication.reserve(1, 300);
+    publication.open(1);
+    publication.commit(1);
+    CHECK(publication.committed() == 1);
+    // Reader 1 has played nothing past its proposal; the renderer has.
+    CHECK(publication.resolve(1, 400, 1) == 704);
+    CHECK(publication.resolve(1, 5000) == 704);  // resolved once: everyone takes the winner
+    // The slot again, for the edit a whole queue later: reopened, unresolved.
+    constexpr auto again = 1 + ScalarPublication::kSlots;
+    publication.open(again);
+    publication.commit(again);
+    CHECK(publication.resolve(again, 64, 0) == 320);
+    CHECK(publication.resolve(again, 64) == 320);
+}
+
+TEST_CASE("playrate timeline: a scalar edit committed after a stall lands past both executors") {
+    // Main read the frontier, proposed and queued an edit, then stalled
+    // before the commit while both executors played past the proposal.
+    PlayrateTimeline renderer(8192, .8, {}), live(8192, .8, {}), reference(8192, .8, {});
+    ScalarPublication publication;
+    renderer.bindScalarPublication(&publication, 0);
+    live.bindScalarPublication(&publication, 1);
+    renderer.ensure(127);
+    stepTo(live, 127, 32);
+    const auto proposal = ceil64(std::max(renderer.frontier(), live.frontier()) + 128);
+    REQUIRE(proposal == 256);
+    const ScalarRateEdit edit{proposal, 1.6, 1, 200, 400};
+    queueScalar(publication, edit, renderer, live);
+    renderer.ensure(1000);
+    stepTo(live, 600, 37);
+    CHECK(renderer.rate(1000) == .8);  // queued, not committed: not played
+    CHECK(live.rate(600) == .8);
+    publication.commit(1);
+    const auto placed = publication.resolve(1, proposal);
+    CHECK(placed == 1024);  // past the renderer's window, through 1000
+    renderer.ensure(4000);
+    stepTo(live, 4000, 50);
+    REQUIRE(reference.scalarEdits.push({placed, 1.6, 0, 200, 400}));
+    reference.ensure(4000);
+    CHECK(differing(renderer, reference, 0, 4001) == 0);
+    CHECK(differing(live, reference, 0, 4001) == 0);
+    CHECK(live.rate(1023) == .8);
+    CHECK(live.rate(1100) > .8);
+    CHECK_FALSE(renderer.scalarLate.load());
+    CHECK_FALSE(live.scalarLate.load());
+}
+
+TEST_CASE("playrate timeline: an executor resolves an edit whose producer stalled after commit") {
+    PlayrateTimeline renderer(8192, .8, {}), live(8192, .8, {}), reference(8192, .8, {});
+    ScalarPublication publication;
+    renderer.bindScalarPublication(&publication, 0);
+    live.bindScalarPublication(&publication, 1);
+    renderer.ensure(511);
+    stepTo(live, 191, 64);
+    // Proposed at 256 and committed; main stalls before resolving it.
+    const ScalarRateEdit first{256, 1.5, 1, 120};
+    queueScalar(publication, first, renderer, live);
+    publication.commit(1);
+    // The live executor meets it first and places it after the renderer's
+    // window; the renderer and the resumed producer take that placement.
+    stepTo(live, 2047, 23);
+    renderer.ensure(2047);
+    CHECK(publication.resolve(1, 256) == 512);
+    // Met in time, an executor places an edit where it was proposed.
+    const ScalarRateEdit second{2304, .7, 2, 120, 240};
+    queueScalar(publication, second, renderer, live);
+    publication.commit(2);
+    renderer.ensure(2400);
+    CHECK(publication.resolve(2, 2304) == 2304);
+    stepTo(live, 4000, 41);
+    renderer.ensure(4000);
+    REQUIRE(reference.scalarEdits.push({512, 1.5, 0, 120}));
+    REQUIRE(reference.scalarEdits.push({2304, .7, 0, 120, 240}));
+    reference.ensure(4000);
+    CHECK(differing(renderer, reference, 0, 4001) == 0);
+    CHECK(differing(live, reference, 0, 4001) == 0);
+    CHECK(renderer.rate(511) == .8);
+    CHECK(renderer.rate(600) > .8);
+    CHECK_FALSE(renderer.scalarLate.load());
+    CHECK_FALSE(live.scalarLate.load());
+}
+
+TEST_CASE("playrate timeline: scalar publication slots recycle across many edits") {
+    // Over two whole queues of edits, stalled before the commit, before the
+    // resolution (an executor resolves) or not at all, with the executors
+    // partitioned differently: both always play the placed trajectory.
+    PlayrateTimeline renderer(8192, 1, {}), live(8192, 1, {}), reference(8192, 1, {});
+    ScalarPublication publication;
+    renderer.bindScalarPublication(&publication, 0);
+    live.bindScalarPublication(&publication, 1);
+    constexpr std::array rates{.7, 1.3, 2.1, .9};
+    std::int64_t played = -1, compared = 0;
+    int mismatches = 0, early = 0;
+    const auto play = [&](std::int64_t frames, bool liveFirst) {
+        played += frames;
+        if (liveFirst) stepTo(live, played, 29);
+        renderer.ensure(played);
+        if (!liveFirst) stepTo(live, played, 29);
+    };
+    for (std::uint64_t sequence = 1; sequence <= 2600; ++sequence) {
+        const auto frontier = std::max(renderer.frontier(), live.frontier());
+        const auto proposal = std::max(
+            ceil64(frontier + static_cast<std::int64_t>(64 * (sequence % 3))), publication.latest);
+        const ScalarRateEdit edit{proposal, rates[sequence % rates.size()], sequence, 48,
+                                  sequence % 2 ? 96u : 0u};
+        queueScalar(publication, edit, renderer, live);
+        if (sequence % 4 == 1) play(150, sequence % 8 == 1);  // stalled before the commit
+        publication.commit(sequence);
+        if (sequence % 4 == 2) play(150, sequence % 8 == 2);  // stalled before resolving
+        const auto placed = publication.resolve(sequence, proposal);
+        if (placed < proposal) ++early;
+        publication.latest = placed;
+        REQUIRE(
+            reference.scalarEdits.push({placed, edit.rate, 0, edit.rampFrames, edit.smoothing}));
+        play(96, sequence % 2 == 0);
+        reference.ensure(played);
+        mismatches += differing(renderer, reference, compared, played + 1);
+        mismatches += differing(live, reference, compared, played + 1);
+        compared = played + 1;
+    }
+    CHECK(publication.committed() == 2600);
+    CHECK(early == 0);
+    CHECK(mismatches == 0);
+    CHECK_FALSE(renderer.scalarLate.load());
+    CHECK_FALSE(live.scalarLate.load());
+    CHECK_FALSE(reference.scalarLate.load());
+}
+
+TEST_CASE("playrate timeline: reset, seed and adopt rebase scalar reservations") {
+    ScalarPublication publication;
+    PlayrateTimeline renderer(8192, 1, {}), live(8192, 1, {});
+    renderer.bindScalarPublication(&publication, 0);
+    live.bindScalarPublication(&publication, 1);
+    CHECK(publication.reserved(0) == 0);
+    renderer.ensure(5000);
+    CHECK(publication.reserved(0) == 5001);
+    renderer.reset(0, 0);  // a seek back: nothing after frame 0 is played now
+    CHECK(publication.reserved(0) == 0);
+    renderer.ensure(3000);
+    renderer.seed(renderer.snapshot(1000));
+    CHECK(publication.reserved(0) == 1000);
+    renderer.ensure(1300);
+    live.ensure(3000);
+    CHECK(publication.reserved(1) == 3001);
+    live.adopt(renderer, 1200, 0, 0, false);
+    CHECK(publication.reserved(1) == 1200);
+    // No stale reservation (5001, 3001) delays the next edit.
+    const ScalarRateEdit edit{1280, 1.4, 1, 64};
+    queueScalar(publication, edit, renderer, live);
+    publication.commit(1);
+    CHECK(publication.resolve(1, edit.device) == 1344);  // the renderer's 1301
+}
+
+TEST_CASE("playrate timeline: bound timelines play placed history as queued") {
+    // Historical (sequence 0) edits need no commit and keep their device, as
+    // on unbound timelines; one queued behind the next frame is a genuine
+    // divergence, played from the next 64-frame boundary and reported.
+    ScalarPublication publication;
+    PlayrateTimeline bound(4096, .8, {}), unbound(4096, .8, {}), reference(4096, .8, {});
+    bound.bindScalarPublication(&publication, 0);
+    const ScalarRateEdit historical{256, 1.2, 0, 64};
+    REQUIRE(bound.scalarEdits.push(historical));
+    REQUIRE(unbound.scalarEdits.push(historical));
+    REQUIRE(reference.scalarEdits.push(historical));
+    bound.ensure(1000);
+    unbound.ensure(1000);
+    CHECK(publication.committed() == 0);
+    CHECK(differing(bound, unbound, 0, 1001) == 0);
+    CHECK(bound.rate(255) == .8);
+    CHECK(bound.rate(400) > .8);
+    CHECK_FALSE(bound.scalarLate.load());
+    const ScalarRateEdit behind{960, .6, 0, 64};
+    REQUIRE(bound.scalarEdits.push(behind));
+    REQUIRE(reference.scalarEdits.push({1024, .6, 0, 64}));
+    bound.ensure(2000);
+    reference.ensure(2000);
+    CHECK(bound.scalarLate.load());
+    CHECK(differing(bound, reference, 0, 2001) == 0);
 }
 
 TEST_CASE("playrate timeline: scheduled scalar edits leave authored envelopes authoritative") {

@@ -56,6 +56,7 @@ void PlayrateTimeline::reset(std::int64_t device, double timeline) SUPPLE_RT {
     first_.store(device - static_cast<std::int64_t>(positions_.size() / 2),
                  std::memory_order_release);
     next_ = device;
+    rebaseReservation();
     for (auto at = first_.load(std::memory_order_relaxed); at <= device; ++at)
         positions_[static_cast<std::size_t>(at) & mask_].set(
             at, (timeline + origin_) + double(at - device) * initial, initial);
@@ -79,6 +80,7 @@ void PlayrateTimeline::adopt(const PlayrateTimeline& previous, std::int64_t devi
     first_.store(std::max(previous.first_.load(std::memory_order_acquire), device - past),
                  std::memory_order_release);
     next_ = device;
+    rebaseReservation();
     for (auto at = first_.load(std::memory_order_relaxed); at <= device; ++at)
         positions_[static_cast<std::size_t>(at) & mask_].set(at, previous.absolutePhase(at),
                                                              previous.rate(at));
@@ -162,25 +164,44 @@ void PlayrateTimeline::loop(double start, double end, bool on) SUPPLE_RT {
 }
 
 void PlayrateTimeline::ensure(std::int64_t last) SUPPLE_RT {
+    // The window applies the edits committed when it starts. Reserving first
+    // (both seq_cst) places any edit this snapshot misses after `last`.
+    auto published = std::numeric_limits<std::uint64_t>::max();
+    if (scalarPublication_ && next_ <= last) {
+        scalarPublication_->reserve(scalarIndex_, last + 1);
+        published = scalarPublication_->committed();
+    }
+    // Spans between due edits: the queue and the slot are read once per
+    // span, and a slot only before its edit is consumed.
     while (next_ <= last) {
+        auto end = last + 1;
         ScalarRateEdit edit;
-        while (scalarEdits.peek(edit) && edit.device <= next_ &&
-               (!scalarPublication_ ||
-                edit.sequence <= scalarPublication_->load(std::memory_order_acquire))) {
-            if (edit.device < next_) {
-                scalarLate.store(true, std::memory_order_release);
-                if ((next_ & 63) != 0) break;
+        if (scalarEdits.peek(edit) && edit.sequence <= published) {
+            const auto at = scalarPublication_ && edit.sequence != 0
+                                ? scalarPublication_->resolve(
+                                      edit.sequence, std::max(edit.device, next_), scalarIndex_)
+                                : edit.device;
+            if (at == next_ || (at < next_ && (next_ & 63) == 0)) {
+                if (at < next_) scalarLate.store(true, std::memory_order_release);
+                scalar_ = edit.rate;
+                clock_.setRate(edit.rate, edit.rampFrames, edit.smoothing);
+                scalarEdits.consume();
+                continue;
             }
-            scalar_ = edit.rate;
-            clock_.setRate(edit.rate, edit.rampFrames, edit.smoothing);
-            scalarEdits.consume();
+            if (at < next_) {
+                scalarLate.store(true, std::memory_order_release);
+                end = std::min(end, ceil64(next_));
+            } else {
+                end = std::min(end, at);
+            }
         }
-        const auto index = static_cast<std::size_t>(next_) & mask_;
-        if ((index & 63) == 0) checkpoints_[index / 64] = clock_;
-        positions_[index].set(next_, clock_.timeline(), clock_.rate());
-        std::array<double, 2> step;
-        clock_.advance(step);
-        ++next_;
+        for (; next_ < end; ++next_) {
+            const auto index = static_cast<std::size_t>(next_) & mask_;
+            if ((index & 63) == 0) checkpoints_[index / 64] = clock_;
+            positions_[index].set(next_, clock_.timeline(), clock_.rate());
+            std::array<double, 2> step;
+            clock_.advance(step);
+        }
     }
     frontier_.store(next_, std::memory_order_release);
     first_.store(std::max(first_.load(std::memory_order_relaxed),

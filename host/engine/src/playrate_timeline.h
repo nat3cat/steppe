@@ -2,8 +2,11 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include "playrate_dsp.h"
 #include "supple/base/spsc.h"
@@ -27,6 +30,82 @@ struct ScalarRateEdit {
     std::uint32_t rampFrames = 0, smoothing = 0;  // PlayrateClock::setRate's
 };
 
+// The first 64-frame boundary at or after `frame`, negative frames included.
+inline std::int64_t ceil64(std::int64_t frame) SUPPLE_RT {
+    return static_cast<std::int64_t>((static_cast<std::uint64_t>(frame) + 63) & ~std::uint64_t{63});
+}
+
+// A plan's scalar edits from the control thread to its two timelines (index
+// 0 the renderer class's, 1 the live class's). Main can stall anywhere between
+// reading the frontier for an edit and committing it, while executors play
+// on; the edit then resolves, once, past every frame played without it,
+// instead of arriving late (which costs a recovery seek).
+//   - An advancing PlayrateTimeline::ensure() reserves its window's end, then
+//     snapshots committed(); the window applies only edits that snapshot
+//     covers.
+//   - The producer opens the edit's slot once both queues have room (so the
+//     slot's previous edit, `sequence - kSlots`, has left both), pushes its
+//     proposal to both queues, then commits.
+//   - The producer just after committing, or the first reader to meet the
+//     edit, resolves it: unresolved -> ceil64(max(proposal, reservations)) by
+//     one strong compare-exchange. Everyone plays the winner.
+// All seq_cst: a window's reservation either precedes the commit in the
+// single total order, so every resolver (which reads reservations after the
+// commit) sees it, or that window's snapshot covers the commit.
+class ScalarPublication {
+  public:
+    static constexpr std::size_t kSlots = 1024;  // the timelines' queue capacity
+    static constexpr std::int64_t kUnresolved = std::numeric_limits<std::int64_t>::min();
+    static constexpr std::size_t kTimelines = 2;
+    static constexpr std::size_t kProducer = kTimelines;  // resolve(): skip no reservation
+    static_assert(std::atomic<std::int64_t>::is_always_lock_free &&
+                  std::atomic<std::uint64_t>::is_always_lock_free);
+    ScalarPublication() {
+        for (auto& frame : frames_) frame.store(kUnresolved, std::memory_order_relaxed);
+    }
+    std::uint64_t committed() const SUPPLE_RT { return committed_.load(std::memory_order_seq_cst); }
+    // Control thread, sequences 1, 2, ... in order.
+    void open(std::uint64_t sequence) SUPPLE_RT {
+        frames_[sequence & (kSlots - 1)].store(kUnresolved, std::memory_order_seq_cst);
+    }
+    void commit(std::uint64_t sequence) SUPPLE_RT {
+        committed_.store(sequence, std::memory_order_seq_cst);
+    }
+    // `timeline` may already have advanced through end - 1.
+    void reserve(std::size_t timeline, std::int64_t end) SUPPLE_RT {
+        reserved_[timeline].value.store(end, std::memory_order_seq_cst);
+    }
+    std::int64_t reserved(std::size_t timeline) const SUPPLE_RT {
+        return reserved_[timeline].value.load(std::memory_order_seq_cst);
+    }
+    // A committed edit's placement, resolving it on first use. A reader
+    // passes its own index and a proposal already at or after its next
+    // frame: it has played nothing past that, and its current window, whose
+    // snapshot covers the edit, need not wait.
+    std::int64_t resolve(std::uint64_t sequence, std::int64_t proposal,
+                         std::size_t reader = kProducer) SUPPLE_RT {
+        auto& slot = frames_[sequence & (kSlots - 1)];
+        auto winner = slot.load(std::memory_order_seq_cst);
+        if (winner != kUnresolved) return winner;
+        for (std::size_t timeline = 0; timeline < kTimelines; ++timeline)
+            if (timeline != reader) proposal = std::max(proposal, reserved(timeline));
+        const auto at = ceil64(proposal);
+        return slot.compare_exchange_strong(winner, at, std::memory_order_seq_cst) ? at : winner;
+    }
+    // Control thread only: the latest placement of an edit queued for the
+    // plan's timelines. A later proposal starts there, so queued edits keep
+    // their order on the device line.
+    std::int64_t latest = kUnresolved;
+
+  private:
+    struct alignas(64) Reservation {
+        std::atomic<std::int64_t> value{kUnresolved};
+    };
+    alignas(64) std::atomic<std::uint64_t> committed_{0};
+    std::array<Reservation, kTimelines> reserved_;
+    alignas(64) std::array<std::atomic<std::int64_t>, kSlots> frames_;
+};
+
 struct RatePoint {
     double sample, value;
     model::PointShape shape;
@@ -46,11 +125,20 @@ class PlayrateTimeline {
         bool looping = false;
     };
     // Control producer; advancement is the sole consumer. Publication gates
-    // both executor queues so neither observes half a control transaction.
-    SpscRing<ScalarRateEdit, 1024> scalarEdits;
+    // both executor queues so neither observes half a control transaction,
+    // and places each edit where neither has played yet (ScalarPublication).
+    SpscRing<ScalarRateEdit, ScalarPublication::kSlots> scalarEdits;
+    // An edit due before the next frame: a genuinely diverged trajectory,
+    // played from the next 64-frame boundary until service seeks again.
     std::atomic<bool> scalarLate{false};
-    void bindScalarPublication(const std::atomic<std::uint64_t>* publication) {
+    // A live plan binds its timelines (`index` as in Plan::timelines).
+    // Unbound timelines (structural and launch predictions, offline renders)
+    // apply each queued edit at its device, as bound ones do sequence-0
+    // (historical, already placed) edits.
+    void bindScalarPublication(ScalarPublication* publication, std::size_t index) {
         scalarPublication_ = publication;
+        scalarIndex_ = index;
+        rebaseReservation();
     }
     std::int64_t frontier() const { return frontier_.load(std::memory_order_acquire); }
     Snapshot snapshot(std::int64_t device) const SUPPLE_RT;
@@ -93,6 +181,10 @@ class PlayrateTimeline {
 
   private:
     static double valueAt(const void* context, double sample) noexcept;
+    // Reset, seed and adopt move next_ freely: no reservation outlives them.
+    void rebaseReservation() SUPPLE_RT {
+        if (scalarPublication_) scalarPublication_->reserve(scalarIndex_, next_);
+    }
     PlayrateClock clockAt(std::int64_t device) const SUPPLE_RT;
     struct Boundary {
         std::atomic<std::int64_t> tag{INT64_MIN};
@@ -122,7 +214,8 @@ class PlayrateTimeline {
     std::atomic<std::int64_t> first_{0};  // retained floor, read by control-side copying
     std::int64_t next_ = 0, anchor_ = 0;
     PlayrateClock clock_, anchorClock_;
-    const std::atomic<std::uint64_t>* scalarPublication_ = nullptr;
+    ScalarPublication* scalarPublication_ = nullptr;
+    std::size_t scalarIndex_ = 0;
     std::atomic<std::int64_t> frontier_{0};
 };
 
