@@ -973,6 +973,7 @@ TEST_CASE("edges sum through their delay; static key sends match per-frame contr
                 fed.push_back(x);
                 x += .037f;
             }
+            p.nodes[0].post = tap;  // Plain and key sends read distinct post-fader buffers.
             a.clear(8);
             b.clear(8);
             c.clear(8);
