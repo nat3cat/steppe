@@ -101,8 +101,9 @@ generation; branch jumps compare
 shared object identities. Track geometry changes rebuild the rows; other
 edits update affected controls, item indexes and old/new item footprints.
 Unrelated FX parameter edits preserve TCP control/capture identity and do
-not rebuild or repaint the arrange view. Envelope glyphs stay within their
-lane or take's item.
+not rebuild or repaint the arrange view. The mixer retains its last displayed
+shared `Session` snapshot and updates unchanged strips by identity (§4.4).
+Envelope glyphs stay within their lane or take's item.
 
 ### 1.2 UI state is not session state
 
@@ -1671,6 +1672,21 @@ start at their tops.
 
 A strip reorder ignores destination strips removed from the model before the
 next mixer sync; stale displayed rows cannot become drop targets.
+
+`Mixer` retains its last displayed `std::shared_ptr<const model::Session>`
+(`displayed_`, reset when hidden or rebuilding), `projectGeneration_`, typed
+`model::Id` on each strip/VCA strip, and `sendRows_` (`Id` → send button).
+`Mixer::follow()` skips work when generation, `FxAttention::poll()` and
+`app_.versions().head()` match `displayed_`. Otherwise `sameStripLayout` checks
+`project->masters`, `racks.sameStorage` and the layout fields of `tracks`,
+`fx`, `modules`, `modulations`, `routes` and `groups` via `model::entriesMatch`
+(comparing shared collections and untouched entries by pointer identity,
+including on undo), rebuilding only when layout, generation or attention
+changed. `Mixer::update()` updates console dropdowns, VCA strips, port labels
+and non-dragging faders in place, refreshes send-row labels via `sendRows_`
+only when `routes` storage and the route pointer changed, and skips remaining
+strip controls when `modulations`, `modules`, `cables` and the track pointer
+are unchanged.
 
 ### 4.5 FX chain and plugins
 

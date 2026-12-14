@@ -265,7 +265,9 @@ Schema<double>        number();
 Schema<std::string>   string();
 const Schema<json::Value>& any();                // free-form JSON singleton (modifiers copy)
 
-// Enums: C++ enum <-> string choices. Order is the documented order.
+// Enums: C++ enum <-> string choices (span for shared constexpr tables, or initializer_list).
+// Order is the documented order.
+template <class E> Schema<E> enumeration(std::span<const std::pair<E, std::string_view>> choices);
 template <class E> Schema<E> enumeration(std::initializer_list<std::pair<E, std::string_view>> choices);
 
 // Containers
@@ -522,9 +524,9 @@ files log them).
 Decoding a 1 MB document must take well under 50 ms in Release. Each
 `Schema<T>` holds its immutable descriptor (`Definition`, inheriting
 `detail::SchemaInfo`) behind `std::shared_ptr<const Definition>`. Built object
-schemas share `detail::ObjectLayout` behind `std::shared_ptr<const detail::ObjectLayout>`,
-and built variant schemas share their alternative list behind
-`std::shared_ptr<const std::vector<Alternative>>` (ADR-0110). Copying a
+schemas share `detail::ObjectLayout`, variant schemas share their alternative
+list, and enum schemas share their choice list behind `std::shared_ptr`
+(ADR-0110). Copying a
 `Schema<T>` shares the descriptor without cloning child schemas, and fluent
 modifiers copy only the outer `Definition`, keeping child schemas and pattern
 handles shared. Regex patterns for `.pattern()` and `.keyPattern()` live behind

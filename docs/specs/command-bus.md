@@ -36,8 +36,14 @@ struct Example {
     std::string fixture;       // named fixture the example runs against
 };
 
-template <class Args, class Res>
-struct Command {
+struct NoArgs {};
+struct Empty {};
+
+struct CommandMetadata {
+    CommandMetadata() = default;
+    CommandMetadata(std::string commandName, Kind commandKind,
+                    Exposure visibility = Exposure::McpExec);
+
     std::string name;
     int version = 1;
     Kind kind = Kind::Query;
@@ -45,17 +51,26 @@ struct Command {
     std::string summary;       // imperative, ≤ 80 chars: "Merge a partial patch into a plugin instance."
     std::string description;   // when/why to use; limits; related commands
     std::vector<std::string> tags;
-    schema::Schema<Args> args;
-    schema::Schema<Res> result;
     std::vector<ErrorSpec> errors;
     std::vector<Example> examples;          // ≥ 1 required for every non-Internal command
+};
+
+// Canonical defaults for NoArgs ("no_args"), Empty ("empty") and raw
+// json::Value (schema::any()); commands may override either field.
+template <class T> schema::Schema<T> commandSchema();
+
+template <class Args, class Res>
+struct Command : CommandMetadata {
+    using CommandMetadata::CommandMetadata;
+    schema::Schema<Args> args = commandSchema<Args>();
+    schema::Schema<Res> result = commandSchema<Res>();
     std::function<Status(Args&, Context&)> resolve;  // optional selector resolution to IDs
     std::function<Result<Res>(const Args&, Context&)> run;
 };
-
-struct NoArgs {};   // with schema::object<NoArgs>("no_args").build()
 }
 ```
+
+`Command` and `CommandInfo` inherit their descriptive fields from `CommandMetadata`. Custom argument or result types must supply explicit schemas (asserted by `Registry::addInfo`); raw JSON handlers may override the `schema::any()` default with a narrower schema. Published JSON command schemas and wire contracts are unchanged.
 
 `Context` is supplied by the host application (sandbox, engine) through `Host::makeContext` and carries typed services registered with `Context::provide`. The dispatcher adds `const Registry`, `JobManager` and `Dispatcher` before running a handler.
 
@@ -101,12 +116,10 @@ class Registry {
     json::Value exportJson() const;                                  // registry document (§1.6)
 };
 
-struct CommandInfo {
+struct CommandInfo : CommandMetadata {
+    using CommandMetadata::CommandMetadata;
     std::uint32_t id = 0;                       // registration index for crash breadcrumbs
-    std::string name; int version; Kind kind; Exposure exposure;
-    std::string summary, description; std::vector<std::string> tags;
     json::Value argsSchema, resultSchema;       // JSON Schema 2020-12
-    std::vector<ErrorSpec> errors; std::vector<Example> examples;
     Status validate(const json::Value& args) const;
     Result<json::Value> invoke(const json::Value& args, Context&) const;
     std::function<Status(const json::Value&)> validateResult;

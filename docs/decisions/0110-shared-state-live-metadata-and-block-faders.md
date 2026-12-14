@@ -112,7 +112,9 @@ and real-time mixing carried duplicated work and parallel code paths.
 - `Host::log(LogRecord)` changes its virtual parameter from `const LogRecord&`
   to `LogRecord` by value, `EditTxn::commit` adds an optional `Source` argument
   defaulting to `Source::Model`, `EditTxn::validateEdit` takes
-  `(double playbackRate, const json::Value& fields = {})`, and
+  `(double playbackRate, const json::Value& fields = {})` (later narrowed to
+  a lazy `EditTxn::EditFields` callback so arguments materialize to JSON only
+  when a guard needs them; `docs/specs/session-model.md` §3.2), and
   `validateFrozenTransition` checks locks separately from
   `validateFrozenState`.
 - Future `Session` collections and fields automatically default to full plan

@@ -693,6 +693,20 @@ still save/reopen canonically in schema 2.13. Per-port machine settings are
 separate app preferences. `route.list` includes `from_midi` and `to_midi`;
 `route.matrix {mode: "hardware_midi"}` includes physical endpoints.
 Cycles are rejected at edit time (`route.cycle`, naming the cycle).
+`model::SignalPaths` (`supple/model/signal_paths.h`) builds reachability for a
+session snapshot from the same ordered edge list as invariant validation:
+`Scope::Direct` (enabled parent sends and explicit routes; `track.set
+record_rack`), default `Scope::Routing` (adds `NotesFollow` edges from MIDI
+sources to racks whose Notes modules follow the target track; `route.add`,
+`route.set`, `route.matrix`, `track.move`), and `Scope::All` (adds modulation
+routes; `modulate`, `checkInvariants`). Optional `ignoredRoute` excludes the
+route being edited (`route.set`). `reaches(from, to)` caches the DFS tree per
+start node, and `cycle(from, to)` returns the closed loop in signal order.
+`route.matrix` builds one `SignalPaths` (`Scope::Routing`) and searches once
+per destination column, keeping `route.add`'s DFS path choices: direct paths
+precede `midiFollowers` paths (checked in order in MIDI mode, skipping
+self-edges when `!midiMode || follower`), masters skip non-key destinations,
+and blocked pairs emit in displayed row order.
 ADR-0019 §4 rules, rejected at edit time with `route.strip_type` (and a hint
 naming the allowed alternative): audio into a channel only from `hw_input`;
 audio into a buss/master only from strips, or from a rack's Out module as a
@@ -885,7 +899,10 @@ accounting counts each shared blob and `extraSections` pointer once.
   shared. MIDI events (`midi::Sequence::notes`) and envelope points
   (`Envelope::points`) are stored as plain `std::vector`s inside their objects,
   and `sameStorage` lets diffs and classifiers skip untouched collections in
-  constant time.
+  constant time. `model::entriesMatch(a, b, same)` (`supple/model/idmap.h`)
+  compares two `IdMap<T>` collections entry by entry—short-circuiting on
+  `sameStorage`, requiring matching IDs in order, and calling
+  `same(id, old, new)` only when entry value pointers differ.
 - `Session` holds immutable root pointers (`project`, `extraSections`,
   `timeMap`, `contextView`), `BlobStore`, ID counters and `IdMap<T>`
   collections. Readers on any thread hold a `std::shared_ptr<const Session>`
@@ -932,57 +949,50 @@ Non-query engine commands register through `addChecked`
 declares wrapper-owned `modulation.limit` and `modulation.cycle` errors and
 wraps each handler after selector resolution.
 
-1. **Pre-step guards.** Each step captures one `before` snapshot and its own
-   step-local `stepFields` object (the encoded command arguments on the primary
-   step, and per-peer `peerFields` with `"item"` updated and per-item
-   presentation fields stripped by `prepareLinked` on each linked peer).
-   `checkFrozen` checks those step-local fields and refuses edits touching
-   frozen tracks or their locked contents, permitting mix, visibility, routing,
-   envelope, clip, scene, and launcher commands. For linked item commands
+1. **Lazy argument fields (`EditTxn::EditFields`).** Guards receive
+   `EditFields = std::function<const json::Value&()>` rather than an eagerly
+   encoded JSON object. `addChecked` encodes the decoded `Args` into a cached
+   `json::Value` only on the first call, avoiding JSON materialization when no
+   guard needs it.
+2. **Pre-step guards.** Each step captures `before` and its step-local
+   `EditFields`. `checkFrozen` returns immediately when `before.tracks` has no
+   frozen track; otherwise it inspects `fields()` and refuses edits touching
+   frozen tracks or their locked contents (permitting mix, visibility, routing,
+   envelope, clip, scene and launcher commands). For linked item commands
    (`item.set`, `item.move`, `item.split`, `item.remove`, `item.duplicate`)
-   without `bypass_groups`, `checkLinked` resolves all linked peers upfront,
-   refuses cross-track moves and locked peers atomically, runs the primary item
-   first, and applies each peer in order.
-2. **Post-step checks (`finishEdit`).** After the handler runs, `finishEdit`
-   receives the step-local `stepFields` and, on the final step only, a pointer
-   to the top-level command arguments (`finalArgs`). It settles copied
-   modulation routes (`modulation.not_copied` warnings), enforces
-   `kMaxModulations` (`modulation.limit`), and uses those step-local fields to
-   govern modulation-cycle checks (`modulation.cycle` pinned to the offending
-   argument path and hint) and `launch.commit` root-path selection. It then
-   cascade-removes modulations whose source or target disappeared or became
-   unfit (`modulation.removed` warnings), checks
-   `validateFrozenTransition(before, after)` followed by
-   `validateFrozenState(after)`, and on the final step calls
-   `EditTxn::validateEdit(playbackRate, *finalArgs)`.
-3. **Scoped commit (`EditTxn::validateEdit` and `EditTxn::commit`).**
+   without `bypass_groups`, `checkLinked` runs only when `before.groups` is
+   non-empty, resolves linked peers upfront, refuses cross-track moves and
+   locked peers atomically, runs the primary item first, and applies each peer
+   from a copied `peerFields` object prepared by `prepareLinked`.
+3. **Post-step checks (`finishEdit`).** After each step, `finishEdit` settles
+   copied modulation routes (`modulation.not_copied` warnings), enforces
+   `kMaxModulations` (`modulation.limit`, inspecting `fields()` only for
+   `launch.commit` when over the limit), checks modulation cycles only when
+   `before.modulations` is non-empty (`modulation.cycle` pinned to the
+   offending argument path and hint), cascade-removes orphaned or unfit
+   modulations (`modulation.removed` warnings), and runs
+   `validateFrozenTransition(before, after)` before `validateFrozenState(after)`
+   so interactive edits surface lock violations first. On the final step it
+   calls `EditTxn::validateEdit(playbackRate, *finalArgs)`.
+4. **Scoped commit (`EditTxn::validateEdit` and `EditTxn::commit`).**
    `validateEdit(playbackRate, fields)` refreshes views (falling back to
    `base_.timeMap` for incomplete intermediate tempo steps) and runs
-   `validateNumeric` followed by `validateGroups(draft_)`. When `playbackRate`
-   exceeds `project.sampleRate`, `validateNumeric` runs on a temporary copy at
-   `playbackRate` and `editValidated_` stays false. When `playbackRate` does
-   not exceed `project.sampleRate` and both checks succeed, `editValidated_`
-   records that numeric and group checks are clean for the current draft (any
-   subsequent mutation clears `editValidated_`). Path remapping applies only to
-   `validateNumeric` errors, replacing `error.path` with `/<field>` when the
-   trailing path segment matches a key in `fields`. Errors from
-   `validateGroups(draft_)` retain their full group and VCA model paths (such
-   as `/groups/<id>/members` or `/tracks/<id>`) unmodified.
-   `EditTxn::commit(Source)` accepts `Source::Command` (used by
-   `EngineApp::commitTransaction` and `EngineApp::replay`) or `Source::Model`
-   (default). `Source::Command` runs `validateStripRules` before structural
-   checks so strip errors keep their actionable `track.strip_type` and
-   `route.strip_type` codes. `Source::Model` runs strip rules inside
-   `checkStructure` as `model.invariant`. Commit always refreshes views, checks
-   `validateAudioWarp` and all structural invariants, skips repeating
-   `validateNumbers` and `validateGroups` when `editValidated_` is set, and
-   runs `validateFrozenState(draft_)` before
-   `validateFrozenTransition(base_, draft_)`. Separating `validateFrozenState`
-   from `validateFrozenTransition` lets model commits (such as malformed saved
-   projects) report freeze-state errors ahead of lock violations, and lets the
-   command wrapper (`finishEdit`) run `validateFrozenTransition(before, after)`
-   before `validateFrozenState(after)` so interactive edits surface lock
-   violations first.
+   `validateNumeric` followed by `validateGroups(draft_)`. It invokes `fields()`
+   only when `validateNumeric` fails, remapping `error.path` to `/<field>` when
+   the trailing segment matches a supplied key; `validateGroups` errors keep
+   their full model paths (`/groups/<id>/members`, `/tracks/<id>`). When
+   `playbackRate` exceeds `project.sampleRate`, `validateNumeric` runs on a
+   temporary copy at `playbackRate` and `editValidated_` stays false; otherwise
+   a passing check sets `editValidated_` (cleared by any later draft mutation).
+   `EditTxn::commit(Source)` defaults to `Source::Model` (running strip rules
+   inside `checkStructure` as `model.invariant`), while `Source::Command`
+   (`EngineApp::commitTransaction`, `EngineApp::replay`) runs
+   `validateStripRules` first so strip errors keep `track.strip_type` and
+   `route.strip_type`. Commit refreshes views, checks `validateAudioWarp` and
+   structural invariants, skips repeating numeric and group checks when
+   `editValidated_` is set, and runs `validateFrozenState(draft_)` before
+   `validateFrozenTransition(base_, draft_)` so malformed saved projects report
+   invalid freeze state ahead of lock violations.
 
 ## 4. Diff and describe
 
@@ -1051,8 +1061,12 @@ then preserved unknown top-level
 sections and `extensions`, and last `branches` (§5.4) when the project has
 more than main to keep. The document is always main's head. `groups` / `gr_*` are typed track groups since 2.2 (ADR-0052);
 older opaque groups are preserved in extensions with a warning. `ui` belongs to the sidecar. *(Amended 2026-09-26: `fx` — plugin instances are
-ID-keyed objects like the rest; chains reference them by id.)* Members equal
-to their defaults are omitted (the schema fills them in on load). Objects keyed by ID in ID order
+ID-keyed objects like the rest; chains reference them by id.)* Members equal to their defaults are omitted (the schema fills them in on load).
+Shared model enum choices (`Monitor`, `FadeShape`, `ChannelMode`, `Isolation`,
+`MidiOutputMode`, `Tap`, `PointShape`, `EnvMode`, `ClipMode`, `ClipFollow` via
+`model::schemaOf<E>()`, plus the named helpers in `supple/model/schemas.h` and
+`model::kRouteWarningReasons`) are defined once in the model and reused by both
+project-file and command argument schemas. Objects keyed by ID in ID order
 (numeric by kind). Compact array forms for bulk data:
 
 - MIDI notes: `[[start, length, channel, pitch, velocity, off_velocity], …]`
@@ -2541,12 +2555,13 @@ at the same song time. It holds exactly for `item.split`, `track.duplicate`,
   in the table of edits that can close a modulation cycle
   `modulation.cycle`, both declared by the edit wrapper that raises them;
   `item.heal` `item.heal_fx`; and the background bakes and their commits
-  `item.consolidate_stale` and `item.mix_stale`. A test keeps the
-  declarations and the raised codes together: in every command file each
-  modulation code against the command that raises it, and each declared
-  route code against what that command can raise; the codes reached
-  through the model are tied by the wrapper's list of the edits that make
-  each kind of edge. Warnings have no
+  `item.consolidate_stale` and `item.mix_stale`. Modulation tests
+  (`test_app_modulation.cpp`) check exact declared error sets for
+  `modulation.add`, `modulation.set` and `modulate`, verify every route-copying
+  command (`detail::copiedPath`) declares `modulation.limit` and every cycle
+  row (`detail::kCycleRows`) declares `modulation.cycle` (plus `item.heal` and
+  background-bake codes), and assert on every real `modulation.*` refusal that
+  the outer command declares the returned code. Warnings have no
   registry: `modulation.not_copied`, `modulation.stacked` and
   `modulation.removed` are listed here only. The warning
   `modulation.not_copied` (M5) carries no hint, so its message holds the
