@@ -28,7 +28,7 @@ if(SUPPLE_BUILD_GUI AND UNIX)
   supple_defaults(stock-probe)
 endif()
 
-function(stock_tests name artifact id knob)
+function(stock_tests name id knob)
   cmake_parse_arguments(test "INSTRUMENT;TRANSPARENT" "LATENCY" "" ${ARGN})
   set(t "plugin.${name}")
   file(GLOB cases CONFIGURE_DEPENDS "${folder}/test/*.cpp" "${folder}/tests/*.cpp")
@@ -58,26 +58,25 @@ function(stock_tests name artifact id knob)
 
   if(SUPPLE_BUILD_GUI)
     set(probe stock-probe)
+    set(extra OFF)
+    if(name STREQUAL "gain" OR EXISTS "${folder}/Layer.cpp" OR
+       (APPLE AND name MATCHES "^(yarrow|larch)$"))
+      # Full host matrix for the basic editor and each custom layer. Include
+      # a scripted effect and instrument in the Cocoa lifecycle checks.
+      set(extra ON)
+    endif()
+    if(WIN32)
+      set(probe ${target}-probe)
+      add_executable(${probe} ${fw}/tools/win32_probe.cpp)
+      target_link_libraries(${probe} PRIVATE clap user32 gdi32 Threads::Threads)
+      target_compile_definitions(${probe} PRIVATE PROBE_PLAIN_PARAM="${knob}")
+      supple_defaults(${probe})
+    endif()
+    editor_test(${name} stock $<TARGET_FILE:${probe}> $<TARGET_FILE:${target}_clap> ${name} ${extra})
     if(APPLE)
       file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${name}-probe")
-      add_test(NAME ${t}.embedding
-        COMMAND bash "${SUPPLE_ROOT}/.github/scripts/clap-probe-mac.sh" "${artifact}"
-                $<TARGET_FILE:${target}_clap> $<TARGET_FILE:stock-probe>
+      set_tests_properties(${t}.embedding PROPERTIES TIMEOUT 1200
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${name}-probe")
-      set_tests_properties(${t}.embedding PROPERTIES RESOURCE_LOCK plugin-editor-screen TIMEOUT 1200 COST 45)
-    else()
-      set(extra OFF)
-      if(name STREQUAL "gain" OR EXISTS "${folder}/Layer.cpp")
-        set(extra ON) # one standard editor and each custom layer
-      endif()
-      if(WIN32)
-        set(probe ${target}-probe)
-        add_executable(${probe} ${fw}/tools/win32_probe.cpp)
-        target_link_libraries(${probe} PRIVATE clap user32 gdi32 Threads::Threads)
-        target_compile_definitions(${probe} PRIVATE PROBE_PLAIN_PARAM="${knob}")
-        supple_defaults(${probe})
-      endif()
-      editor_test(${name} stock $<TARGET_FILE:${probe}> "${clap}" ${name} ${extra})
     endif()
     add_dependencies(plugin-${name} ${probe})
   endif()

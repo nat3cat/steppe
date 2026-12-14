@@ -241,7 +241,7 @@ function(stock_plugin artifact knob)
   endforeach()
   add_custom_target(plugin-${name} ALL DEPENDS ${target}_all ${legal})
   if(SUPPLE_BUILD_TESTS)
-    stock_tests(${name} "${artifact}" "${id}" "${knob}" ${ARGN})
+    stock_tests(${name} "${id}" "${knob}" ${ARGN})
   endif()
 endfunction()
 
