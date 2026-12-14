@@ -20,6 +20,7 @@
 #include <thread>
 
 #include "../../../tests/file_platform.h"
+#include "../../clap-host/tests/gain_control.h"
 #include "engine_fixture.h"
 #include "live_workers.h"
 #include "plan.h"
@@ -2022,15 +2023,7 @@ TEST_CASE("rack cables: loading probes each FX once and skips probes without war
     const auto info = requireValue(f.app->findPlugin("com.suppleaudio.test.gain"));
     // Keep the library loaded while opening replaces the app's instance pool.
     auto keeper = requireValue(host::Instance::create(info, f.app->options().identity));
-    struct Control {
-        void (*edit)(const clap_plugin_t*, double, std::uint32_t);
-        std::uint32_t (*deliveries)(const clap_plugin_t*);
-        void (*latency)(const clap_plugin_t*, bool);
-        std::uint32_t (*creates)();
-    };
-    const auto* raw = keeper->raw();
-    const auto* control =
-        static_cast<const Control*>(raw->get_extension(raw, "supple.test.gain-control"));
+    const auto* control = supple::test::gainControlOf(keeper->raw());
     REQUIRE(control);
     const auto path = f.dir / "many-cables.json";
     REQUIRE(f.app->save(path));
@@ -2082,15 +2075,7 @@ TEST_CASE("rack.get: brief uses prepared timing and full alone probes a cold plu
     REQUIRE(f.app->commitTransaction(tx));
     const auto* fx = f.app->head().fx.find({model::Kind::Fx, 1});
     auto instance = requireValue(f.app->instances().get({model::Kind::Fx, 1}, *fx, f.app->head()));
-    struct Control {
-        void (*edit)(const clap_plugin_t*, double, std::uint32_t);
-        std::uint32_t (*deliveries)(const clap_plugin_t*);
-        void (*latency)(const clap_plugin_t*, bool);
-        std::uint32_t (*creates)();
-    };
-    const auto* raw = instance->raw();
-    const auto* control =
-        static_cast<const Control*>(raw->get_extension(raw, "supple.test.gain-control"));
+    const auto* control = supple::test::gainControlOf(instance->raw());
     REQUIRE(control);
     const auto before = control->creates();
     for (int i = 0; i < 3; ++i)

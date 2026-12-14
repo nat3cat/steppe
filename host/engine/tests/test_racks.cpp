@@ -18,6 +18,7 @@
 
 #include <clap/ext/params.h>
 #include "../../../tests/file_platform.h"
+#include "../../clap-host/tests/gain_control.h"
 #include "bridge_patience.h"
 #include "carry_matches.h"
 #include "plan.h"
@@ -1637,12 +1638,6 @@ TEST_CASE(
     "outputs" *
     doctest::description("rt")) {
     host::setBridgeExecutable(BRIDGE_PATH);
-    struct Control {
-        void (*edit)(const clap_plugin_t*, double, std::uint32_t);
-        std::uint32_t (*deliveries)(const clap_plugin_t*);
-        void (*latency)(const clap_plugin_t*, bool);
-        std::uint32_t (*creates)();
-    };
     model::Project project;
     project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
@@ -1692,8 +1687,7 @@ TEST_CASE(
         auto* instance = pool.find(fx);
         REQUIRE(instance);
         const auto* plugin = instance->raw();
-        const auto* control =
-            static_cast<const Control*>(plugin->get_extension(plugin, "supple.test.gain-control"));
+        const auto* control = supple::test::gainControlOf(plugin);
         REQUIRE(control);
         control->latency(plugin, true);
         for (int i = 0; i < 160 && (instance->latency() != 64 || !instance->processing()); ++i)

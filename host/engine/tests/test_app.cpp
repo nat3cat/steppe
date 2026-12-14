@@ -41,6 +41,7 @@
 #if defined(SUPPLE_TEST_JACK)
 #include "fake_jack.h"
 #endif
+#include "../../clap-host/tests/gain_control.h"
 #include "app_rig.h"
 #include "app_test_support.h"
 #include "audition_loader.h"
@@ -59,20 +60,9 @@ namespace fs = std::filesystem;
 using namespace app_test;
 
 namespace {
-// The test gain's control extension (as fixture_plugins.cpp lays it out): a
-// hand on its editor, the values the host delivered, and its other hooks.
-struct GainControl {
-    void (*edit)(const clap_plugin_t*, double, std::uint32_t);
-    std::uint32_t (*deliveries)(const clap_plugin_t*);
-    void (*latency)(const clap_plugin_t*, bool);
-    std::uint32_t (*creates)();
-    void (*patchRescan)(const clap_plugin_t*, std::uint32_t);
-    void (*patchEffect)(const clap_plugin_t*, std::uint32_t);
-    void (*hand)(const clap_plugin_t*, double, std::uint32_t);
-};
-const GainControl* gainControl(const clap_plugin_t* plugin) {
-    const auto* control =
-        static_cast<const GainControl*>(plugin->get_extension(plugin, "supple.test.gain-control"));
+// The test gain's control extension (gain_control.h).
+const supple::test::GainControl* gainControl(const clap_plugin_t* plugin) {
+    const auto* control = supple::test::gainControlOf(plugin);
     REQUIRE(control);
     return control;
 }

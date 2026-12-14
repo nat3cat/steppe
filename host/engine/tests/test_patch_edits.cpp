@@ -3,6 +3,7 @@
 // Patch-only FX edits reach the running instances without a plan (route E
 // stage 3, ADR-0092): dummy devices and the fixture plug-ins only.
 #include <doctest/doctest.h>
+#include "../../clap-host/tests/gain_control.h"
 #include "engine_fixture.h"
 
 #include <filesystem>
@@ -197,13 +198,6 @@ TEST_CASE("a plug-in that rescans its values after a patch keeps the edit off th
     // stock plug-ins call rescan(CLAP_PARAM_RESCAN_VALUES) after every one).
     // A plan holds a plug-in's parameter list, not its values, so only a
     // rescan of that list (INFO or ALL) needs the compile.
-    struct Control {
-        void (*edit)(const clap_plugin_t*, double, std::uint32_t);
-        std::uint32_t (*deliveries)(const clap_plugin_t*);
-        void (*latency)(const clap_plugin_t*, bool);
-        std::uint32_t (*creates)();
-        void (*patchRescan)(const clap_plugin_t*, std::uint32_t);
-    };
     const std::pair<std::uint32_t, bool> cases[] = {
         {CLAP_PARAM_RESCAN_VALUES, true},
         {CLAP_PARAM_RESCAN_VALUES | CLAP_PARAM_RESCAN_TEXT, true},
@@ -222,8 +216,7 @@ TEST_CASE("a plug-in that rescans its values after a patch keeps the edit off th
         for (const Id id : {p.trackGain, p.masterGain}) {
             const clap_plugin_t* plugin = pool.find(id)->raw();
             REQUIRE(plugin);
-            const auto* control = static_cast<const Control*>(
-                plugin->get_extension(plugin, "supple.test.gain-control"));
+            const auto* control = supple::test::gainControlOf(plugin);
             REQUIRE(control);
             control->patchRescan(plugin, flags);
         }
@@ -396,14 +389,6 @@ TEST_CASE("whatever a patch changes that a plan holds makes the edit a compile (
     // no case: a frozen owner (a commit never changes what a frozen track
     // depends on, validateFrozenTransition) and changed ports (an instance's
     // ports change only with a restart or an activation, guarded here).
-    struct Control {
-        void (*edit)(const clap_plugin_t*, double, std::uint32_t);
-        std::uint32_t (*deliveries)(const clap_plugin_t*);
-        void (*latency)(const clap_plugin_t*, bool);
-        std::uint32_t (*creates)();
-        void (*patchRescan)(const clap_plugin_t*, std::uint32_t);
-        void (*patchEffect)(const clap_plugin_t*, std::uint32_t);
-    };
     enum class Trip { Latency = 1, Clear, Activation, RestartError, ProjectFolder };
     const Patched p = patchedSession(false);
     const model::Session next = [&] {
@@ -428,8 +413,7 @@ TEST_CASE("whatever a patch changes that a plan holds makes the edit a compile (
         host::Instance* gain = pool.find(p.trackGain);
         REQUIRE(gain);
         const clap_plugin_t* plugin = gain->raw();
-        const auto* control =
-            static_cast<const Control*>(plugin->get_extension(plugin, "supple.test.gain-control"));
+        const auto* control = supple::test::gainControlOf(plugin);
         REQUIRE(control);
         if (trip <= Trip::RestartError) control->patchEffect(plugin, std::uint32_t(trip));
         if (trip == Trip::Activation || trip == Trip::RestartError) {

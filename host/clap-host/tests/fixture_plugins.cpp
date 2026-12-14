@@ -61,6 +61,7 @@
 #include <utility>
 #include <vector>
 
+#include "gain_control.h"
 #include "lifecycle_gate.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/json/json.h"
@@ -589,23 +590,6 @@ const clap_plugin_supple_semantic_params_t kGainSemantic = {
     semDescribe,
     nullptr};
 
-struct GainControl {
-    void (*edit)(const clap_plugin_t*, double, std::uint32_t);
-    std::uint32_t (*deliveries)(const clap_plugin_t*);
-    void (*latency)(const clap_plugin_t*, bool);
-    std::uint32_t (*creates)();
-    // The rescan flags a later applied patch reports (0: none).
-    void (*patchRescan)(const clap_plugin_t*, std::uint32_t);
-    // What the next applied patch does besides its values, once: 1 reports
-    // another latency without a restart, 2 asks the host to clear the gain's
-    // automation, 3 asks to process, 4 asks to process and fails the
-    // activation that follows.
-    void (*patchEffect)(const clap_plugin_t*, std::uint32_t);
-    // A hand on the editor's gain knob: sets it to `db` at once and reports
-    // it at the next block, opening the gesture first (`what` & 1) and
-    // closing it after (`what` & 2); a gesture can span many calls.
-    void (*hand)(const clap_plugin_t*, double db, std::uint32_t what);
-};
 void gainEditorEdit(const clap_plugin_t* pl, double value, std::uint32_t flags) {
     G(pl)->gainDb = value;
     G(pl)->editorFlags = flags;
@@ -629,11 +613,15 @@ void gainHand(const clap_plugin_t* pl, double db, std::uint32_t what) {
         G(pl)->host->get_extension(G(pl)->host, CLAP_EXT_PARAMS));
     hp->request_flush(G(pl)->host);
 }
-const GainControl kGainControl{gainEditorEdit, gainHostDeliveries, gainRequestLatency,
-                               gainCreates,    gainPatchRescan,    gainPatchEffect,
-                               gainHand};
+const test::GainControl kGainControl{.edit = gainEditorEdit,
+                                     .deliveries = gainHostDeliveries,
+                                     .latency = gainRequestLatency,
+                                     .creates = gainCreates,
+                                     .patchRescan = gainPatchRescan,
+                                     .patchEffect = gainPatchEffect,
+                                     .hand = gainHand};
 const void* CLAP_ABI gainExt(const clap_plugin_t* pl, const char* id) {
-    if (!std::strcmp(id, "supple.test.gain-control")) return &kGainControl;
+    if (!std::strcmp(id, test::kGainControlId)) return &kGainControl;
     if (!std::strcmp(id, CLAP_EXT_PARAMS)) return &kGainParams;
     if (!std::strcmp(id, CLAP_EXT_LATENCY)) return &kGainLatency;
     if (!std::strcmp(id, CLAP_EXT_STATE)) return &kGainState;

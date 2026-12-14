@@ -15,6 +15,7 @@
 #include <supple/engine/realtime.h>
 
 #include "../../../tests/file_platform.h"
+#include "../../clap-host/tests/gain_control.h"
 #include "bridge_patience.h"
 #include "plan.h"
 #include "plan_dump.h"
@@ -1773,22 +1774,12 @@ HeldLane movingLane(bool modulated, model::EnvMode mode = model::EnvMode::Touch)
     return {commit(t), emit.gain, emit.b};
 }
 
-// The fixture's test controls (GainControl in fixture_plugins.cpp).
-struct GainHand {
-    void (*edit)(const clap_plugin_t*, double, std::uint32_t);
-    std::uint32_t (*deliveries)(const clap_plugin_t*);
-    void (*latency)(const clap_plugin_t*, bool);
-    std::uint32_t (*creates)();
-    void (*patchRescan)(const clap_plugin_t*, std::uint32_t);
-    void (*patchEffect)(const clap_plugin_t*, std::uint32_t);
-    void (*hand)(const clap_plugin_t*, double, std::uint32_t);
-};
+// The fixture's test controls (gain_control.h).
+using GainHand = supple::test::GainControl;
 const GainHand& handOf(InstancePool& pool, Id fx) {
     host::Instance* instance = pool.find(fx);
     REQUIRE(instance);
-    const auto* plugin = instance->raw();
-    const auto* control =
-        static_cast<const GainHand*>(plugin->get_extension(plugin, "supple.test.gain-control"));
+    const auto* control = supple::test::gainControlOf(instance->raw());
     REQUIRE(control);
     return *control;
 }
