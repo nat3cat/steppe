@@ -597,6 +597,7 @@ void Engine::stop() {
     shared_.rate.rateReseekGeneration_.store(0);
     control().rateReseekServiced_ = 0;
     control().rateDeferred_ = false;
+    control().reloadOwed_ = false;
     // A deferred edit dropped here never played either; the engine is
     // stopped, so the app's next start loads its head anyway.
     if (control().rateDeferredFrom_)
@@ -954,6 +955,7 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
     control().latest_ = std::make_shared<const model::Session>(session);
     control().compiled_ = control().latest_;
     control().rateDeferredFrom_.reset();  // the deferred edit compiled with this one
+    control().reloadOwed_ = false;        // and any reload owed meanwhile
     control().prunePending_ = true;
     if (start_.options_.anticipative)
         for (auto* instance : plan->instances)
@@ -1664,6 +1666,13 @@ void Engine::service(const BackendStatus* device) {
     // Not while an edit is deferred: its compile takes the device as it is
     // then, and a latency latched now is lost when that compile fails.
     const bool deviceReload = !control().rateDeferred_ && deviceLatencyMoved();
+    // The notifications behind `reload` are consumed: while an edit is
+    // deferred they are owed (coalesced) to its compile, which carries them
+    // (loadNow). One that failed leaves them to one reload here.
+    if (control().rateDeferred_)
+        control().reloadOwed_ |= reload;
+    else if (std::exchange(control().reloadOwed_, false))
+        reload = true;
     if ((reload || deviceReload) && !control().rateDeferred_ && control().backend_ &&
         control().latest_) {
         const auto session = *control().latest_;
@@ -1672,6 +1681,8 @@ void Engine::service(const BackendStatus* device) {
         control().notificationReload_ = true;
         const auto loaded = load(session, dir);
         control().notificationReload_ = false;
+        // loadNow deferred this reload itself (a playrate span ahead).
+        if (control().rateDeferred_) control().reloadOwed_ = true;
         if (!loaded)
             control().warnings_.push_back(
                 (reload ? "plugin notification reload: " : "device latency reload: ") +

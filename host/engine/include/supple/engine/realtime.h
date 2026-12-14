@@ -1860,6 +1860,10 @@ class Engine {
         std::uint64_t modDeferredWarned_ = 0;  // main thread: what service() has reported
         std::uint64_t idleOutputDrops_ = 0;
         bool notificationReload_ = false;
+        // A reload service() wanted while an edit was deferred: the next
+        // published compile carries it; a failed deferred one leaves it to
+        // one reload of the session that plays.
+        bool reloadOwed_ = false;
         MidiPortPreferences midiInputsPreferences_, midiOutputsPreferences_;
         bool midiSettingsDirty_ = false;
         Backend* backend_ = nullptr;

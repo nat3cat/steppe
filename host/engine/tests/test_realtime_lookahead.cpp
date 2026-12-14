@@ -3,6 +3,7 @@
 // Real time equals offline for a compensated take's look-ahead, at locates and loops.
 #include <doctest/doctest.h>
 #include "../../../tests/file_platform.h"
+#include "../../clap-host/tests/gain_control.h"
 
 #include <atomic>
 #include <bit>
@@ -845,47 +846,73 @@ TEST_CASE("a playrate drag as the device period shrinks lands past the longer pe
     engine.stop();
 }
 
-TEST_CASE("a device latency that moves while a playrate edit waits compiles once, at that latency" *
+TEST_CASE("a latency change survives a pending playrate edit even if the edit fails" *
           doctest::description("rt")) {
-    // A structural edit inside a prepared playrate span is deferred; the
-    // device's output latency moves meanwhile. The deferred compile takes
-    // the new latency and nothing compiles again for it. When that compile
-    // fails, the playing session is compiled again for the latency instead
-    // (it was latched while deferred, and lost, before).
+    // Hold a structural change behind a prepared trajectory. A successful
+    // compile includes the latency change. On failure the playing session
+    // needs a fresh compile, even for an already consumed notification.
     for (const bool anticipative : {false, true})
-        for (const bool fails : {false, true}) {
-            CAPTURE(anticipative);
-            CAPTURE(fails);
-            auto pool = makePool();
-            MediaCache media;
-            TimedDummy backend;
-            Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
-            const auto first = reshaped(synthSession(), 0.8);
-            REQUIRE(engine.load(first));
-            engine.play();
-            const auto cycle = [&] {
-                if (anticipative) REQUIRE(engine.awaitRendered((backend.cycles() + 1) * 128));
-                backend.run(1);
+        for (const bool fails : {false, true})
+            for (const bool restart : {false, true}) {
+                CAPTURE(anticipative);
+                CAPTURE(fails);
+                CAPTURE(restart);
+                auto pool = makePool();
+                MediaCache media;
+                TimedDummy backend;
+                Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
+                REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+                const auto first = reshaped(
+                    restart ? synthSession(0., "com.suppleaudio.test.gain") : synthSession(), 0.8);
+                REQUIRE(engine.load(first));
+                engine.play();
+                const auto cycle = [&] {
+                    if (anticipative) REQUIRE(engine.awaitRendered((backend.cycles() + 1) * 128));
+                    backend.run(1);
+                    engine.service();
+                };
+                for (int i = 0; i < 16; ++i) cycle();
+                const auto playing = reshaped(first, 0.9, 1);
+                REQUIRE(engine.load(playing));
+                const auto compiled = engine.planGeneration();
+                REQUIRE(engine.load(reshaped(playing, 0.9, 1, fails ? 257 : 0)));
+                REQUIRE(engine.planGeneration() == compiled);  // deferred
+
+                Id gain;
+                if (restart) {
+                    for (const auto& e : first.fx)
+                        if (e.value->plugin.id == "com.suppleaudio.test.gain") gain = e.id;
+                    const auto* instance = pool.find(gain);
+                    REQUIRE(instance);
+                    CHECK(engine.outputLatency() == 64);
+                    const auto* plugin = instance->raw();
+                    const auto* control = supple::test::gainControlOf(plugin);
+                    REQUIRE(control);
+                    control->latency(plugin, false);
+                } else {
+                    backend.latency = 1024;
+                }
                 engine.service();
-            };
-            for (int i = 0; i < 16; ++i) cycle();
-            // A new trajectory and a structure: compiled, with its span ahead.
-            const auto playing = reshaped(first, 0.9, 1);
-            REQUIRE(engine.load(playing));
-            const auto compiled = engine.planGeneration();
-            REQUIRE(engine.load(reshaped(playing, 0.9, 1, fails ? 257 : 0)));
-            REQUIRE(engine.planGeneration() == compiled);  // deferred
-            backend.latency = 1024;
-            engine.service();
-            CHECK(engine.planGeneration() == compiled);  // nothing compiles inside the span
-            for (int i = 0; i < 400 && engine.planGeneration() == compiled; ++i) cycle();
-            CHECK(engine.planGeneration() == compiled + 1);
-            const detail::Plan& plan = EngineTestAccess::latestPlan(engine);
-            CHECK(plan.rateBackendLatency - plan.hardwareLead == 1024);
-            for (int i = 0; i < 64; ++i) cycle();
-            CHECK(engine.planGeneration() == compiled + 1);  // once
-            CHECK(engine.processErrors() == 0);
-            engine.stop();
-        }
+                CHECK(engine.planGeneration() == compiled);
+                // A restart needs one more plan to restore the processor.
+                const auto expected = compiled + (restart ? 2 : 1);
+                for (int i = 0; i < 800 && engine.planGeneration() < expected; ++i) cycle();
+                // Let the last plan reach the device (200 ms at 48 kHz),
+                // and catch any spurious extra reload.
+                for (int i = 0; i < 128; ++i) cycle();
+                CHECK(engine.planGeneration() == expected);
+                if (restart) {
+                    CHECK_FALSE(pool.restarting(gain));
+                    const auto* instance = pool.find(gain);
+                    REQUIRE(instance);
+                    CHECK(instance->processing());
+                    CHECK(instance->latency() == 0);
+                    CHECK(engine.outputLatency() == 0);
+                } else {
+                    const auto& plan = EngineTestAccess::latestPlan(engine);
+                    CHECK(plan.rateBackendLatency - plan.hardwareLead == 1024);
+                }
+                CHECK(engine.processErrors() == 0);
+                engine.stop();
+            }
 }
