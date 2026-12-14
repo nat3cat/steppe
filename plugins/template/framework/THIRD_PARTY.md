@@ -9,7 +9,7 @@ whenever a pinned dependency moves.
 | Component | License | Notes |
 | --- | --- | --- |
 | CLAP SDK | MIT | 1.2.10 |
-| clap-wrapper | MIT | v0.18.0, nine local patches in `cmake/patches` |
+| clap-wrapper | MIT | v0.18.0, local patches listed in `cmake/Pins.cmake` |
 | VST3 SDK | MIT | v3.8.0 as pinned by clap-wrapper (earlier releases were GPLv3/proprietary; vstgui is not used) |
 | Apple AudioUnit SDK | Apache-2.0 | macOS only, via clap-wrapper |
 | gulrak/filesystem | MIT | via clap-wrapper |

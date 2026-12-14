@@ -65,11 +65,11 @@ Fonts are assets, not code: SIL OFL-1.1 fonts (Inter, IBM Plex, Fraunces — the
 ADR-0003. The DAW GUI bundles Inter (Regular, SemiBold) and IBM Plex Mono (Regular,
 Medium) under `assets/fonts/` with their OFL-1.1 license texts.
 
-The vendored `clap-wrapper` tree is unmodified upstream v0.18.0 (`c3a2531`);
-the plugin template applies its nine local patches
-(`plugins/template/framework/cmake/patches/clap-wrapper-*.patch`, recorded in
-`third_party/manifest.json`) to a build-directory copy at configure time
-without mutating the shared vendored tree.
+The vendored `clap-wrapper` tree is unmodified upstream v0.18.0 (`c3a2531`).
+At configure time the plugin template applies the patches listed in
+`third_party/manifest.json` (`plugins/template/framework/cmake/patches/clap-wrapper-*.patch`)
+to a build-directory copy. These include idle thread cleanup for Linux VST3
+hosts that keep modules loaded until process exit.
 
 Template-derived stock plugins build offline against the vendored clap,
 clap-wrapper, Pugl and NanoVG trees above (ADR-0011). The VST3 SDK hosting subset

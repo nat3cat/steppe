@@ -266,6 +266,8 @@ if (SUPPLE_BUILD_PLUGIN)
             target_compile_options(vst3-host-tests PRIVATE -Wno-non-virtual-dtor)
             add_test(NAME vst3-host COMMAND vst3-host-tests $<TARGET_FILE:product-plugin_vst3>
                 $<TARGET_FILE:product-plugin_clap>)
+            add_test(NAME vst3-host-kept COMMAND vst3-host-tests $<TARGET_FILE:product-plugin_vst3> --keep-loaded)
+            set_tests_properties(vst3-host-kept PROPERTIES TIMEOUT 30)
         endif()
     endif()
 

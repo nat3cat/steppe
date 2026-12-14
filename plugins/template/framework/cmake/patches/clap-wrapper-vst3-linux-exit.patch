@@ -1,0 +1,14 @@
+diff --git a/src/detail/os/linux.cpp b/src/detail/os/linux.cpp
+--- a/src/detail/os/linux.cpp
++++ b/src/detail/os/linux.cpp
+@@ -42,6 +42,10 @@
+ class LinuxHelper
+ {
+  public:
++  // A host may keep the module loaded until process exit without calling
++  // ModuleExit. Join the idle thread before its std::thread is destroyed.
++  ~LinuxHelper() { terminate(); }
++
+   void init();
+   void terminate();
+   void attach(IPlugObject *plugobject);

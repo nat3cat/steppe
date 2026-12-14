@@ -187,7 +187,8 @@ last when it exists.
 | `framework-update` | `update_framework.cmake` makes a product's `framework/` the template's and changes no other file; a refused update changes nothing |
 | `ci-probe-checker` (template only) | The macOS CI step's checks reject a probe whose editor did not open or resize to the size asked for |
 | `exports-clap`, `exports-vst3` (Linux) | The modules export their entry points and nothing else |
-| `vst3-unload` (Linux) | The VST3 unloads cleanly and survives process exit while loaded |
+| `vst3-unload` (Linux) | A scanner can unload the VST3 after querying its factory and leave the final scan loaded at exit |
+| `vst3-host-kept` (Linux) | A host can render, release the plug-in and exit with the module still loaded. Its idle thread shuts down even without `ModuleExit`. |
 | `x11-embedding` (Linux) | A real X11 parent: mapped child, non-blank pixels, resize, `set_scale(2)` doubling the editor, hide/show, three create/destroy cycles while audio runs. Skipped without a display |
 | `x11-embedding-overlapped` (Linux) | Six `x11-probe`s at once on one display, their windows on top of each other: each still reads its own editor's pixels. Skipped without a display |
 | `mac-embedding` (macOS) | A real Cocoa host window in each `clap-probe` scenario (`.github/scripts/clap-probe-mac.sh`): the editor opens, resizes and reopens, CLAP-reported and native sizes agree after parenting and resizing, and the audio stays live. Reports and pictures in `mac-probe/probe` |

@@ -564,12 +564,19 @@ Result renderClap(const clap_plugin_factory_t* factory, const info::LayoutInfo& 
 
 int main(int argc, char** argv) {
     if (argc != 3) {
-        std::fprintf(stderr, "usage: vst3-host-tests <Product.so in the .vst3> <Product.clap>\n");
+        std::fprintf(stderr, "usage: vst3-host-tests <module.so> <product.clap|--keep-loaded>\n");
         return 2;
     }
     std::printf("vst3-host-tests: %s\n", info::kName);
     Vst3Module vst3(argv[1]);
     check(vst3.factory != nullptr, "the VST3 module loads and has an audio effect class");
+    if (std::strcmp(argv[2], "--keep-loaded") == 0) {
+        // Only activation starts the Linux idle thread. Release the instance and factory as
+        // usual, but leave the module mapped until process exit without calling ModuleExit.
+        vst3.exitModule = nullptr;
+        vst3.handle = nullptr;
+        return vst3.factory && renderVst3(vst3, info::kLayouts[0]).ok ? 0 : 1;
+    }
     void* clapModule = dlopen(argv[2], RTLD_LAZY | RTLD_LOCAL);
     auto* entry = clapModule ? static_cast<const clap_plugin_entry_t*>(dlsym(clapModule, "clap_entry")) : nullptr;
     check(entry && entry->init(argv[2]), "the CLAP module loads");

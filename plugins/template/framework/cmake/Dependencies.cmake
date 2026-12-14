@@ -191,6 +191,8 @@ if (SUPPLE_BUILD_PLUGIN)
     #   vector reserved for 32 that grew on the audio thread; it now holds
     #   1024, made at activation, and recycles a slot when full. Polyphonic
     #   pressure for a note it does not know is dropped, not sent half-made.
+    # - vst3-linux-exit: join the idle thread even when the host leaves an
+    #   activated module loaded until process exit and skips ModuleExit.
     # - auv2-state-errors: a state the plugin refused to save or load was
     #   reported to the host as saved or restored.
     # - auv2-bypass-sync: upstream 0.18.0 now syncs the native BypassEffect

@@ -50,6 +50,7 @@ set(SUPPLE_PIN_nanovg_metal_WHEN metal)
 set(SUPPLE_PATCHES_clap-wrapper
     clap-wrapper-vst3-all-points.patch clap-wrapper-vst3-timer-floor.patch clap-wrapper-vst3-self-handle.patch
     clap-wrapper-vst3-tail-on-main.patch clap-wrapper-vst3-note-capacity.patch
+    clap-wrapper-vst3-linux-exit.patch
     clap-wrapper-auv2-state-errors.patch clap-wrapper-auv2-bypass-sync.patch
     clap-wrapper-auv2-rescan-race.patch clap-wrapper-auv2-notify-on-main.patch)
 set(SUPPLE_PATCHES_pugl pugl-win-module-class.patch pugl-mac-drop-location.patch pugl-reject-offer.patch)
