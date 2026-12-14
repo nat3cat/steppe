@@ -129,3 +129,6 @@ current state.
 | [0108](0108-drumlin-acoustic-kit-replacement.md) | Drumlin becomes an acoustic drum kit, replaced in place | Accepted |
 | [0109](0109-shared-stock-plugin-build.md) | Shared static build for stock plugins | Accepted |
 | [0110](0110-shared-state-live-metadata-and-block-faders.md) | Shared command registries, copy-on-write drafts, unified live-edit classification and block faders | Accepted |
+| [0111](0111-bounded-mix-midi-and-recording-publication.md) | Coherent mix controls, bounded MIDI ordering and streaming loop history | Accepted |
+| [0112](0112-per-stage-process-fault-containment.md) | Contain processing failures at the plug-in stage | Accepted |
+| [0113](0113-shared-player-and-script-reset.md) | Share the Script Player build and generate audio reset routines | Accepted |

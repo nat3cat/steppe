@@ -71,8 +71,14 @@ class Instance {   // owns one plugin instance; main-thread object
     Status loadState(std::span<const std::uint8_t>);
 
     // Processing (audio thread; RT-safe; SUPPLE_RT)
-    void startProcessing(); void stopProcessing();
-    bool process(const ProcessBlock&);   // see below
+    bool startProcessing();
+    void stopProcessing();
+    enum class ProcessResult : std::uint8_t { Ok, Skipped, Late, Fault };
+    ProcessResult processBlock(const ProcessBlock&, OutputEvents* out = nullptr);
+    bool process(const ProcessBlock&, OutputEvents* out = nullptr);
+    enum class ProcessFault : std::uint8_t { None, Error, NonFinite };
+    ProcessFault processFault() const noexcept;
+    bool quarantine(ProcessFault) noexcept;
 };
 }
 ```
@@ -85,6 +91,15 @@ an output event sink (param gestures/values, note ends, and the note and
 MIDI output the plugin emits, ADR-0068), transport
 (tempo, beat position, bar start, time signature, playing flag), and a
 steady-time sample counter.
+
+`processBlock` distinguishes a processed block (`Ok`), a refused call
+(`Skipped`), missing bridge output (`Late`) and a processor error (`Fault`).
+The boolean `process` wrapper returns true for `Ok` and `Late`. Lost bridge
+output is silent at the host boundary and marks the output event sink
+`lost`. The host reports the outcome to the caller. The live engine can
+quarantine a single instance and substitute compensated dry audio, as
+specified in [ADR-0112](../decisions/0112-per-stage-process-fault-containment.md).
+A failed processor leaves other instances in its bridge running.
 
 `ParamInfo::flags` uses CLAP parameter bits for both formats. In particular,
 VST3 `kCanAutomate` maps to `CLAP_PARAM_IS_AUTOMATABLE`.

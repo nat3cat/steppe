@@ -7,6 +7,12 @@ Contracts: `specs/engine.md` §1.4, §1.6. Builds on ADR-0060.
 **Amendment, 2026-11-20:** plug-in parameters are held too, from the
 plug-in's own gesture; see the amendment at the end.
 
+**Amendment, 2026-12-14:** [ADR-0111](0111-bounded-mix-midi-and-recording-publication.md)
+adds `MixSlots::LaneValue::releaseGen` and main-thread `seedMix` pre-seeding
+before plan handoff so coalesced `hold -> release -> hold` transitions clear
+`ParamLane::latched` across blocks and recompiles without `carryMix` reading
+`to.mix`.
+
 ## Context
 
 Automation writing (P5.14) records a strip's volume, pan and mute, a send's

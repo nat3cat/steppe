@@ -142,6 +142,13 @@ modules included, and the choice is refused rather than falling back to in
 process when no bridge executable exists. `docs/specs/engine.md` §5, "Load
 overrides".
 
+*Amended 2026-12-14:* [ADR-0112](0112-per-stage-process-fault-containment.md)
+distinguishes `ProcessResult::Late` from `ProcessResult::Fault` at the host
+boundary: a late or failed bridged stage now keeps compensated dry audio in
+place (`runStage`) and ramps smoothly back to wet on recovery (feeding late
+silence through oversampling resamplers), while a plug-in error or non-finite
+output quarantines only that instance without killing shared-bridge peers.
+
 ## Alternatives considered
 
 - **Pipelined live bridging:** never waits, but adds a block of latency per

@@ -17,6 +17,11 @@ unifies metadata, context, scalar playrate, patch-only FX and mix-value
 shortcuts under one conservative classifier in `mix_runtime.cpp` and keeps the
 running plan for metadata-only edits.
 
+**Amendment, 2026-12-14:** [ADR-0111](0111-bounded-mix-midi-and-recording-publication.md)
+replaces the mix seqlock with a lock-free 4-bank immutable snapshot protocol
+(`MixSlots`), single-shot audio reader pinning with no retry loops, and
+pre-publication seeding of bank 0 (`seedMix`).
+
 ## Context
 
 A fader or pan drag sends one `track.set` per pointer motion event, and every

@@ -148,3 +148,10 @@ record, using the existing writer rather than any audio-thread file operation.
 
 *Amended 2026-11-15:* [ADR-0083](0083-local-crash-reports.md) adds external local crash diagnostics.
 Existing bridge deadlines, notification framing and recovery ownership remain authoritative.
+
+*Amended 2026-12-14:* [ADR-0111](0111-bounded-mix-midi-and-recording-publication.md)
+streams loop/seek segment transitions through a 4096-entry SPSC ring into the
+writer and journals (removing the fixed 4096-pass total limit under normal
+draining), surfaces ring overflow immediately as `recording.loop_runs_full` via
+`Recorder::takeErrors()` / `record.error` while stopping further capture, and
+raises `readSidecar` to 256 MiB (`readJournal` stays 1 GiB).

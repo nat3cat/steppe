@@ -3,8 +3,11 @@
 **Status:** Implemented; amended with each change (dated sections and ADRs).
 **Decision records:** ADR-0004 (backends), ADR-0008 (model/plan
 separation), ADR-0110 (unified live-edit classification, block faders and
-shared tape table), ARCHITECTURE §3 (threads, channels, RT rules, main-thread
-budget), §6 (bridging, latency changes).
+shared tape table), ADR-0111 (four-bank mix publication, bounded MIDI ordering
+and accounting, streaming recording segments), ADR-0112 (per-stage process fault
+containment, compensated dry recovery and non-finite separation), ARCHITECTURE
+§3 (threads, channels, RT rules, main-thread budget), §6 (bridging, latency
+changes).
 **Code:** `host/engine` (`supple::engine`), with plugin hosting and the
 bridge process in `host/clap-host`.
 
@@ -331,9 +334,14 @@ at compile time). Per block, each automated target evaluates its segments:
     (`locate` with a console restart) or a stopped block. A plan swap
     carries an open gesture, and a latch whose main-thread hold has not
     fallen;
-  - **`EngineApp`'s hold** (`ParamLane::held`, a `MixSlots::lanes` flag per
-    lane by envelope), from the touched envelopes as for a level. When it
-    falls, the executor's latch goes too.
+  - **`EngineApp`'s hold** (`ParamLane::held`, a `MixSlots::LaneValue` per
+    lane by envelope, ADR-0111), from the touched envelopes as for a level.
+    `setWriteHolds` remembers released targets until the next publication,
+    including a release and re-hold during a deferred edit. `publishMix` or
+    `seedMix` advances the released lane's `releaseGen` and carries it by
+    envelope ID across recompiles. Both `syncMix` and `carryMix` clear the
+    latch on a falling hold or a changed generation. A continued hold on
+    the same envelope keeps its latch.
 
   Released, the lane sends its value at once (`lastSent` is cleared while
   held), then on its grid. The first block of a gesture is not held. Points
@@ -2018,13 +2026,24 @@ deferred rate edit is active.
   follow state stays unchanged, route mute changes only on a track send that
   stays encoded via tap, non-zero level, own pan, mono or polarity), and the
   points of writing-mode held mix envelopes (tracked in `staleCurves_`, keeping
-  route envelope emptiness unchanged). `applyMixValues` writes values into the
-  newest plan's atomic mix slots between odd and even seqlock sequence numbers
-  and updates rack module parameters (`plugins_.racks().applyParams`). Solo
-  silencing uses `model::soloSilencedTracks` (shared with compile) and rack
-  sends mirror their home channel. Each executor reads its owned slots at block
-  start via `syncMix` (`SUPPLE_RT`), repeating on the next block if a copy
-  raced a publication, and existing fader and wet ramps smooth the change
+  route envelope emptiness unchanged). `MixSlots` holds four banks for
+  one writer and two readers (ADR-0111). The whole-graph callback and
+  renderer are mutually exclusive and use slot 0. The split callback uses
+  slot 1. Before any handoff, `seedMix` applies write holds to the initial
+  bank and executor controls, preserving release history by envelope ID.
+  The control thread updates a free bank copied from the current one and
+  publishes a single 64-bit token containing its version and index.
+  `applyMixValues` also updates rack parameters. Solo silencing shares
+  `model::soloSilencedTracks` with compile, and rack sends follow their home
+  channel.
+
+  At block start, `syncMix` reads the token once with acquire ordering.
+  On change, it pins the bank and rechecks the full token before copying
+  anything. A mismatch leaves all previous values intact until the next
+  block. The pin and check are sequentially consistent with publication
+  and the writer's pin scan. A successfully pinned bank stays immutable
+  until the copy finishes. The executor records the token and releases the
+  pin. Helpers never read the banks. Existing fader and wet ramps smooth changes
   identically to a compiled reload. An edit falls back to compiling if a
   changed FX modulation targets an FX with disabled modulation (ADR-0096 M-d),
   or in the anticipative executor (`detail::changedExecutors`, ADR-0093) if it
@@ -2616,9 +2635,19 @@ and play starts, one reset per pause for every executor among them.
   naming the plug-in, its fx id and the reason (and any others that
   failed with it), path `/fx/<id>`, a hint to render again or bypass or
   replace the FX. No caller then has audio to write. An instance already
-  failed when the render begins keeps its behaviour: a restart failure is
+  failed when the render begins keeps its behaviour: a restart failure or quarantined processor is
   a warned, compensated pass-through; a failed bridged instance refuses to
   start (`engine.start_failed`).
+- **Process faults and non-finite audio offline (ADR-0112).** Offline renders
+  run with `self == nullptr` and never quarantine a plug-in or substitute
+  compensated dry audio on a plug-in fault: `ProcessResult::Fault`, `Skipped`,
+  or non-finite main/aux plug-in output from `ProcessResult::Ok` returns
+  `StageRun::Failed`, halts the block loop, writes no output and fails
+  `renderOffline` with `engine.process_error` (bridge death during the render
+  still fails with `engine.fx_failed`, and cancellation still returns
+  `job.cancelled`). Pre-stage input scrubbing, oversampling `narrowFinite`
+  conversion and wet/dry mix scrubbing still zero invalid samples offline
+  without blaming the plug-in or failing the render.
 - **Stop and cancel.** The block loop checks `OfflineSettings::cancelFlag`
   and `stopToken` between blocks. From the same point as the deadline, a
   watch thread also checks them every 10 ms while the render has bridged
@@ -2961,7 +2990,7 @@ refused. `tail_s`, `trim`,
 | `dropout` | an anticipation miss, a device xrun or a cycle overrun during it |
 | `launch_unsettled` | it lists a launch whose verdict was not in when read (its epoch ended before the callback left it), or a verdict came late or was taken as unheard while it ran (a renderer that went on before the callback left the epoch, a capture begun over the frames it rendered before it settled, a shift change inside a launch's lead window, an end no service read before it was reused): commit it again once the transport has settled, or capture again (§1.4.2) |
 | `launch_unlogged` | a launch ack was lost to a full ring while it ran, or at any time before it in the engine's life: the log misses a launch that was heard (§1.4.2); a lost ack for a launch taken back unheard does not count |
-| `plugin_failed` | a plug-in failed during it, or a failed or refused instance of the version's plug-ins was there as it began or while it ran (a failed bridged instance plays silence) |
+| `plugin_failed` | a plug-in failed during it, or a failed or refused instance of the version's plug-ins was there as it began or while it ran (an unavailable effect passes compensated dry audio) |
 | `ended_by_engine` | an engine stop, a device restart or a device failure ended it (`CaptureView::endedBy`) |
 | `other_version` | the version rendered is not the capture's own |
 | `given` | the source is a given object |
@@ -3145,17 +3174,27 @@ hidden state.
   into MIDI takes, each journaled for crash recovery (below). Audio ring overflow becomes equal-length silence at its file
   position and is still reported; loop run positions remain in file-time units.
   Disk and periodic header errors stop only the failing target and retain that
-  target's first error. The loop run table holds the initial run plus 4096 wraps;
-  when full, capture stops adding input and returns retained passes with a
-  structured `recording.loop_runs_full` warning for the commit. Sidecars require
+  target's first error. Loop and seek segment transitions stream from the audio
+  thread to the writer through a preallocated 4096-entry SPSC ring
+  (`kSegmentRing = 4096`, ADR-0111), drained into `segments_` and appended to
+  audio/MIDI journals on each writer pass (removing the fixed 4096-pass total
+  cap while the writer keeps up). If the ring overflows, the audio thread sets
+  `runsFull_` and `segmentOverflowPending_`, wakes the main thread and stops
+  adding new audio/MIDI input while retaining prior passes; `Recorder::takeErrors()`
+  immediately surfaces `recording.loop_runs_full` during capture, and `finish()`
+  / `placeMidi()` also attach it as `failure`/`error` (unless an earlier track
+  failure exists) and in `warnings` for the commit. `placeMidi()` locates
+  segments in `O(log S)` via `std::upper_bound`. Sidecars require
   `supple.recording/1.0`, `1.1` or `1.2`, a track id, a positive finite sample rate, and complete,
   ordered loop runs beginning at file frame zero, with the loop range they were
   recorded in, or `[0, 0]` when seeks split the runs while no loop was active
   (an inactive loop range is never recorded); invalid sidecars return a
-  structured error and must be skipped during recovery. Placement sidecars
-  survive pending hash jobs (including finalized loop runs at stop); the
-  background finalization adds an optional `hash` without changing their
-  recovery contract.
+  structured error and must be skipped during recovery. `readSidecar()` caps
+  recovery reads at 256 MiB (`readJournal()` keeps 1 GiB). The writer persists
+  finalized placement sidecars (all drained segments and final `frames`) before
+  `finish()` returns, off the main thread; placement sidecars survive pending
+  hash jobs, and background finalization adds an optional `hash` without
+  changing their recovery contract.
 - **Streaming RF64** (ADR-0082): new audio takes reserve a 28-byte JUNK payload
   in their 80-byte RIFF header. A take crossing the 32-bit size limit promotes
   that space to ds64 and becomes RF64 in place, without moving samples or
@@ -3220,9 +3259,9 @@ clips recovery without truncating the physical WAV.
   `shift`, `loop`, `punch`), then events `[at, status, data1, data2]` (plus `route`,
   `voice` for Note Out voices; `at` in captured frames), `{"run": [captured
   frame, timeline]}` per loop wrap or seek, and `{"captured": n}`. The audio
-  thread only pushes to the MIDI rings and stores how far capture got (one
-  atomic store); the writer thread appends what it drains every 20 ms,
-  flushes to the OS each pass and fsyncs every 5 s. Loss window: about 20 ms
+  thread pushes to the MIDI rings and segment transition ring and stores how
+  far capture got (one atomic store); the writer thread drains them and appends
+  to the journals every 20 ms, flushes to the OS each pass and fsyncs every 5 s. Loss window: about 20 ms
   on a program crash (more only if the writer fell behind, up to the
   4096-event ring), 5 s on a system crash. Readers drop a torn last line and
   everything from the first line that does not read, or that holds what the
@@ -3367,8 +3406,8 @@ project saved without it, byte for byte.
   only). Rack plug-in modules go through the same pool and are bridged too;
   tests compare the render with the live run in both executors. Offline
   output is bit-identical to in process; live, a bridged plug-in runs under
-  the ADR-0081 deadline, so on a loaded machine a late block is silent live
-  and present offline. A per-call probe (`fx.param.set`, latency) of a
+  the ADR-0081 deadline. A late effect passes compensated dry audio live
+  while offline processing waits for its output (ADR-0112). A per-call probe (`fx.param.set`, latency) of a
   plug-in whose fx has a saved patch or state borrows the cached bridged
   probe (one process per plug-in id, not one per call); with neither, a
   fresh bridged probe is made.
@@ -3556,20 +3595,27 @@ instance).
   it is best effort: a refusal leaves the thread as it was, and the answer's
   `classRefused` says so; `Instance::bridgeThreadRefused()` and
   `engine.status.bridge_threads_refused` report it.
-- **Live deadline (ADR-0081).** `host::LiveBridgeDeadline` sets, for the
+- **Live deadline (ADR-0081, amended by ADR-0112).** `host::LiveBridgeDeadline` sets, for the
   calling thread, the steady-clock time (`host::steadyNanoseconds()`) by which
   bridged audio-thread calls must be answered. Under it a call spins briefly,
   then makes timed waits on the done word up to the deadline and nothing
-  else: no `alive()` check, kill or reap. Unanswered, `process()` outputs
-  silence (no output events) and returns true, and the request stays
+  else: no `alive()` check, kill or reap. Unanswered, `RemoteInstance::process`
+  returns `ProcessResult::Late`, outputs silence with `OutputEvents::lost` set
+  (`Instance::process()` returns true for `Ok` or `Late`), and leaves the request
   outstanding (a flag says so, not its number, which wraps through 0); every
   later call first waits for that answer (under its own deadline) before it
   touches the shared memory, and discards the late output. A block skipped
-  meanwhile is silent and its audio is lost, but its events reach the
+  meanwhile also returns `Late` with its audio input lost, but its events reach the
   plug-in at offset 0 of the next block it processes, in order and before
-  that block's own: no note off, pedal or parameter change is lost. The
-  block's own output is lost (`OutputEvents::lost`, also for a failed
-  bridge), so the chain's MIDI bus ends what it held and resets the
+  that block's own: no note off, pedal or parameter change is lost. At the
+  engine stage boundary (`runStage`, ADR-0112), unavailable processors,
+  live `Skipped` calls and `Late` calls keep latency-compensated dry audio
+  on every pin. Instruments contribute no sound and aux outputs stay empty.
+  `Late` advances the oversampling filters with silence. After `Late` or
+  `Skipped` the wet gain ramps from zero to its target over `p.smoothFrames`
+  on recovery (crossfading dry to wet for effects, adding sound over
+  incoming audio for instruments). Because `OutputEvents::lost` is set (also
+  for a failed bridge), the chain's MIDI bus ends what the stage held and resets the
   controllers it moved (ADR-0088, below). At most
   `RemoteInstance::kMaxCarried` (512) are carried; beyond that, or when they
   and the next block's would not fit the arena's 2048, the notes and MIDI are
@@ -3634,9 +3680,67 @@ instance).
   after the deadline had passed. The longest such cycle is kept.
   `engine.status.bridge_timing` reports both; the call counters are
   process-wide, the cycle counters per engine.
+- **Per-stage process fault containment and non-finite separation (ADR-0112).**
+  `host::Instance::processBlock` returns a four-way `ProcessResult` (`Ok`,
+  `Skipped`, `Late`, `Fault`) and never quarantines by itself: VST3
+  `kResultFalse` counts as `Ok` (with out-of-place VST3 output channels zeroed
+  before `process()`), `Skipped` covers invalid frame counts, inactive/non-processing
+  or already-quarantined instances (silencing main and aux outputs when
+  quarantined), `Late` covers missed live bridge deadlines, blocks skipped
+  behind an outstanding request, and failed or protocol-violating bridges, and
+  `Fault` covers `CLAP_PROCESS_ERROR`, VST3 errors other than `kResultFalse`,
+  and bridged `hdr_->result == 0`.
+  - **Pre-stage scrubbing and conversion/mixing overflow separation (`sample_safety.h`,
+    `plan_process.cpp`).** Before each stage runs, IEEE-754 bit-level
+    `scrubNonFinite` zeroes NaN/Inf samples on the main pair, sidechain key and
+    pinned/auxiliary channels (leaving finite values untouched, no clipping) so
+    plug-ins, resamplers and delay lines only receive finite audio. Oversampling
+    `upsample`/`downsample` narrows double-precision halfband results via
+    `narrowFinite` (zeroing float overflows without clamping), and wet/dry and
+    instrument sums scrub post-mix float overflows (`scrubbed`). None of these
+    blames or quarantines the plug-in: it keeps its state and voices, and a
+    continuous run of scrubbed blocks increments `processErrors_` once per
+    incident (`Stage::badInput`).
+  - **Per-instance quarantine and shared-bridge peer survival.** Plug-in main
+    and auxiliary outputs are checked with `allFinite` directly as they leave
+    the plug-in, before downsampling. In live playback (`self != nullptr`),
+    `ProcessResult::Fault` or non-finite plug-in output quarantines only that
+    `host::Instance` via sticky atomic CAS `quarantine(ProcessFault::Error |
+    ProcessFault::NonFinite)` (waking the main thread and incrementing
+    `processErrors_` once), keeping shared bridge processes and peer instances
+    running. `clearStageFault` sets `outEvents.lost = true` once so
+    `stageMidiBus` ends held output voices at frame 0 and sends Reset All
+    Controllers on moved channels (ADR-0088), clears open gestures, lane
+    `gesture`/`latched` holds and tracked voices (rack plugin modules call
+    `forget()`), and the stage passes compensated dry audio (`st.dry.process`,
+    or `delayChannels(0)` on pinned stages, `appliedWet = -1.0f`, `wetRampLeft
+    = 0`) without writing aux outputs.
+  - **Immediate executor-owned teardown without plan reload.** At the end of
+    each executor pass (after worker tasks return; inside the callback's bridge
+    deadline), `Engine::releaseQuarantined(x)` checks if `processErrors_` moved
+    since `x.errorsSeen_`, calls `stopProcessing()` and `setOwner(nullptr)` on
+    each quarantined owned instance, shrinks `x.processing_` in place and wakes
+    the main thread; `startFree` never claims a quarantined instance again. On
+    the next `Engine::service()` / `InstancePool::service()`, once `!processing_
+    && !owner()`, `Instance::serviceMainThread()` clears pending restart/flush/callback
+    flags and calls `deactivate()`. `InstancePool` records
+    `engine.plugin_process` or `engine.plugin_nonfinite` (path `/fx/<id>`, hint
+    pointing to `fx.restart`). `EngineApp` emits `fx.failed` without a crash
+    incident ID. Teardown needs no plan recompile. Live queries in `app_plugins.cpp`
+    avoid calling into failed/quarantined instances (returning the failure error,
+    empty lists, or `rememberedLatency`).
+  - **Explicit recovery only.** Quarantined instances refuse `activate` and
+    `setParam` (`host.plugin_process` / `host.plugin_nonfinite`), return false
+    from `startProcessing`/`startUnanswered`, ignore `reset`/`flushParams`, and
+    are never implicitly recreated by edits, state changes, undo to defaults or
+    plan reloads (`prepareStages` keeps `rememberedLatency` for compensated
+    dry). Only explicit `fx.restart` (or replacing the plug-in / changing
+    isolation) recreates them. Offline renders do not quarantine; see §3.
 - Crash handling: a control thread watches the process (pidfd); on crash the
-  instance becomes a **failed node** (silence; `fx.failed` event with the
-  signal and last known state kept in the model; when the bridge died of a signal or an exception
+  instance becomes a **failed node** (compensated dry pass-through on effects,
+  silence on instruments, with `OutputEvents::lost` ending held MIDI output;
+  `fx.failed` event with `engine.bridge_failed`, the signal and last known
+  state kept in the model; when the bridge died of a signal or an exception
   and a local crash-report supervisor was there, `incident` names the report that death may have
   caused (ADR-0083), also in `engine.status.failed_errors[]` once the bridge's end was observed;
   the report may not exist, and `crash.read` says so), the rest of the session
@@ -3645,7 +3749,8 @@ instance).
   (§3, ADR-0090).
 - Acceptance: a deliberately crashing test plugin (a CLAP that segfaults on
   a given parameter value) in `dedicated` mode does not stop the engine; a
-  real-time capture around the crash shows only that node going silent.
+  real-time capture around the crash shows its upstream dry signal passing
+  through identically to an explicit bypass (and sibling tracks playing on).
 
 ## 6. Control surface
 
@@ -4026,11 +4131,15 @@ harness. See the tooling README for schemas, limits and invocation details.
   processes its own edges, items and chain), so results are bit-identical
   for any thread count — the offline renderer uses the pool too (B4 test:
   1, 2, 8 threads byte-identical) and defaults to all cores.
-- **Plugin isolation** (ADR-0013): `dedicated` fx run in `<slug>-bridge`
-  processes (control socketpair + memfd data plane + futex, synchronous with
-  a 2 s deadline (lifecycle commands 7 s)); a crash or hang fails only that instance (silent node,
-  `fx.failed`, `engine.status.failed_fx`); `fx.restart` re-creates it from
-  the model. Acceptance test in `engine.tests`.
+- **Plugin isolation** (ADR-0013, ADR-0112): `dedicated` and `shared_bridge`
+  fx run in `<slug>-bridge` processes (control socketpair + memfd data plane +
+  futex, synchronous with a 2 s background deadline (lifecycle commands 7 s)
+  and live cycle deadline); a bridge crash or hang fails that bridge's
+  instances (compensated dry pass-through, `fx.failed`,
+  `engine.status.failed_fx`/`failed_errors`), while a plug-in process error or
+  non-finite output quarantines only that failing instance without taking down
+  shared-bridge peers; `fx.restart` re-creates it from the model. Acceptance
+  test in `engine.tests`.
 - **Plugin-parameter automation:** an envelope on `fx_* <param>` resolves the
   parameter from the plugin's semantic schema (`params::fromDescription`
   rebuilds its ParamSpec, so the host converts exactly as the plugin does)
@@ -4042,8 +4151,8 @@ harness. See the tooling README for schemas, limits and invocation details.
   multiples of 32 in the lane's latency-shifted coordinates, and at each exact
   point (in time order; unchanged values are not resent). A block-start value
   is sent only to initialize a lane after prepare, locate, seek or loop wrap,
-  merged into its sorted event list by an allocation-free insertion sort,
-  within capacity reserved at prepare. Lanes shift by the node's solved
+  merged into its sorted event list by the shared allocation-free stable time
+  sort (`stableTimeSortWithScratch`, ADR-0111), within capacity reserved at prepare. Lanes shift by the node's solved
   timeline shift plus the stages before them (minus take latency for take
   FX); seeks reset them and resend. Real-time output equals the
   offline render. Commands: `env.add`, `env.points.set`, `env.set`,
@@ -4162,9 +4271,13 @@ project-save level of file durability; it does **not** establish POSIX-style
 parent/ancestor namespace durability after a power cut. No elevation is used.
 
 Audio writer failures (ADR-0082) latch the first error per target and wake the
-model thread. `Engine::takeRecordingErrors()` consumes these off-RT notices
-(`track`, `file`, structured `error`); EngineApp emits `record.error` immediately,
-with `track`, `file`, `error` text and `code`, `message`, `path`, `hint`.
+model thread. Segment-ring overflow (`kSegmentRing = 4096`, ADR-0111) likewise
+sets `segmentOverflowPending_`, wakes the model thread and stops adding input
+while preserving earlier passes. `Engine::takeRecordingErrors()` consumes these
+off-RT notices (`track`, `file`, structured `error`, including
+`recording.loop_runs_full` for every audio and MIDI target on ring overflow);
+EngineApp emits `record.error` immediately, with `track`, `file`, `error` text
+and `code`, `message`, `path`, `hint`.
 Stop reports a not-yet-delivered failure, without duplicating an earlier event.
 `RecordedTake::failure` retains the structured first error for that stop/close
 fallback, beside the existing `error` text.
@@ -4215,13 +4328,17 @@ source length; playback includes the preceding cycle's crossing notes, chases
 notes held at item start, and clips releases to the item end. Drawing retains
 its bounded visible-pass enumeration; that drawing limit does not cap playback.
 
-`InstancePool::service(fx)` services owned instances on main and drains
-`restartError`. A refused reactivation is retained in `failedErrors()` as
-`{fx, Error{code,message,path,hint}}`, also appearing in the existing string
-`failed()` API for compatibility. Its stage passes through with the last active
-latency; preparation does not retry it. `fx.restart` replaces it and clears the
-failure. The app still needs to publish the structured error in `fx.failed`
-and engine status (its current consumer publishes only the reason string).
+`InstancePool::service(fx)` services owned instances on main, deactivates
+released quarantined instances (ADR-0112), records `engine.plugin_process` /
+`engine.plugin_nonfinite` failures and drains `restartError`. Refused
+reactivations, quarantined process faults and bridge failures are exposed in
+`failedErrors()` as `{fx, Error{code,message,path,hint}}` (and in the legacy
+string `failed()` API). Their stages pass compensated dry audio with the
+remembered latency; preparation does not retry them and edits do not recreate
+quarantined instances. `fx.restart` replaces the instance and clears the
+failure. `EngineApp::checkFailures()` publishes the structured `error` beside
+`reason` (and optional crash `incident` for bridge deaths, omitted for process
+faults) in `fx.failed` and `engine.status.failed_errors`.
 
 Local CLAP `request_process` is an atomic wake request. The audio owner consumes
 it at the next processed block. With `auto_bypass_on_silence`, a stage may idle
@@ -4728,17 +4845,24 @@ device-free tests; audio-only injected drivers return empty MIDI lists.
 
 OS receive threads produce timestamped short channel messages through one
 preallocated SPSC ring (2048 entries) per port, with a single producer per
-source. Audio snapshots and drains each ring, accepting at most
-kMaxMidiInputEvents (1024) per device period in port-index/arrival order before
-merging. Monotonic per-port runs merge in O(n * k), k <= 16; a nonmonotonic run
-uses a bounded stable insertion-sort fallback on that port only. Equal frames
-retain port-index order, then arrival order within a port. Preallocated chunk
-storage doubles as merge scratch; no new allocation. Events rebase into each
+source. Audio snapshots and drains each ring into `MidiPeriodBuffer` (shared by
+native `MidiInputBuffer`, JACK and `DummyBackend`, ADR-0111), accepting at most
+`kMaxMidiInputEvents` (1024) channel messages and `kMaxSyncMidiEvents` sync
+messages per device period in port-index/arrival order. `MidiPeriodBuffer::finalize`
+sorts with the shared allocation-free `supple::host::stableTimeSort`
+(`host/clap-host/include/supple/host/time_sort.h`): linear pass when already
+sorted, binary insertion sort for runs `<= kTimeSortSmallRun` (16), and
+bottom-up `O(n log n)` merge reusing preallocated `block_` as distinct scratch
+(falling back to `O(n log^2 n)` in-place `mergeInPlace` with recursion depth
+`< log2(n)` when scratch is absent, short or aliased). Equal frames retain
+port-index order, then arrival order within a port. Events rebase into each
 engine chunk, including the final short chunk. No allocation, lock, wait or
 logging on receive/audio paths. `Backend::midiDropped()` defaults to zero;
-PortAudio and JACK expose rejected messages and ring/period overflow
-(JACK: a message that is neither a channel nor a sync message, or past a
-period's `kMaxMidiInputEvents` / `kMaxSyncMidiEvents`) through it and
+PortAudio, JACK and `DummyBackend` validate channel voice messages
+(`validChannelMidi`: status `0x80..0xEF`, exact length, 7-bit data bytes) and
+sync messages (`validSyncMidi` / `syncMidiSize`), counting rejected,
+unsupported, out-of-range-port, non-finite-timestamp, zero-frame and
+ring/period-overflow messages in `midiDropped()` and
 `engine.status.midi_dropped`. Sync messages (Clock, Start, Continue, Stop,
 Song Position, MTC quarter frames and the MTC full-frame SysEx) go to
 `Backend::syncMidi()` instead (§ External sync); other system messages and
@@ -4902,11 +5026,18 @@ SPP, quarter-frame MTC and full-frame MTC SysEx. Running status and SysEx longer
 than ten bytes are rejected. The default Backend has no destinations.
 
 One fixed 1024-event budget spans the entire device period, even when audio
-splits it into chunks. Events are stably sorted by period frame (ties retain
-write order). `writeMidi` returns false on immediate rejection; accepted output
-can still be lost downstream. `midiOutDropped()` / `engine.status.midi_out_dropped`
-counts validation/budget, queue and device-write rejection, backwards per-port
-timestamps and queued events discarded at stop. Counters reset on start.
+splits it into chunks. `MidiOutputCycle::write` validates each message via
+`validMidiOutput` (`shortMidiLength` or bounded 10-byte `0xF0..0xF7` SysEx with
+7-bit payload), rejects invalid messages, out-of-range ports/frames and budget
+overflow, and `sorted()` orders accepted events with the shared `stableTimeSort`
+using preallocated scratch (ties retain write order, ADR-0111). `writeMidi`
+returns false on immediate rejection; accepted output can still be lost
+downstream. `MidiOutputSender` tracks per-port drops (`portDrops_`, exposed via
+`Backend::midiOutAsyncDropped(port)`) alongside aggregate `dropped_` so both
+`midiOutDropped()` / `engine.status.midi_out_dropped` and per-port
+`midi.outputs.get` count validation/budget, queue and device-write rejection,
+non-finite or backwards per-port timestamps and non-closing queued events
+discarded at stop. Counters reset on start.
 OS-accepted output cancelled at stop is not counted. DummyBackend can declare
 ports/latencies and captures bounded output with absolute frames since start.
 Read its capture only after manual run/stop, as for audio capture.
@@ -5894,7 +6025,17 @@ routed MIDI, clock and MTC (`Backend::midiOutputUsed()` counts every writer):
 stop-time releases, clock, MTC and every routed message but a release
 (note-off, CC64 or CC123 at zero) stop at 1,024 − `kMidiReleaseReserve`
 (512), and what that refuses counts as dropped, so the last 512 are left
-for routed note-offs, a clock Stop and a stop's CC64/CC123 resets. Equal-frame
+for routed note-offs, a clock Stop and a stop's CC64/CC123 resets.
+`HardwareMidiRuntime` (`hardware_midi.h`, ADR-0111) tracks active route slots in
+one partitioned permutation array `slots_[256]` (`[0..activeCount_)` active,
+`[activeCount_..256)` free) plus `activeRoutes_` for the current plan, visiting
+only active slots/routes per cycle; `finish()` still processes port-disable
+releases and deferred release retries even when a failed audio block skips
+`collect()`. Conversion distinguishes channel-filtered or non-MIDI events
+(`Ignored`, not counted) from malformed messages (`Malformed`: out-of-range
+channel/key, non-finite NoteOn velocity or invalid short MIDI), counting
+malformed messages alongside scheduling/queue/backend rejections per port in
+`outputDrops_[port]` / `inputDrops_[port]`. Equal-frame
 messages preserve route/event insertion order. Overflow is counted. Timeline origin
 is captured with each stream event before a slot can be freed or reused, carried
 through the FX bus and hardware queue, and retained for mute-retriggered notes.
@@ -5988,8 +6129,8 @@ object, preserving its other fields, then validates strictly before replacing it
 Command edits still use strict validation.
 
 Hardware routes preserve scalar-rate and mix-only edit paths. Route, source
-and VCA mute values are part of the atomic mix publication (in every session
-since ADR-0093); the callback updates its hardware gate consumers without a
+and VCA mute values are part of the coherent four-bank mix publication (ADR-0093,
+ADR-0111); the callback updates its hardware gate consumers without a
 plan compile.
 Fader edits retain the running plan and prepared audio history.
 
@@ -5997,8 +6138,9 @@ Fader edits retain the running plan and prepared audio history.
 
 A track's chain carries a MIDI bus (`midi_bus.cpp`). Per block, before the
 note target's releases, `beginMidiBus` decides which note-output stages are
-on the bus: running in this executor, processing and not bypassed (a stage
-that then fails outputs nothing but stays on the bus). Part −1 is the
+on the bus: running in this executor, processing, not quarantined and not
+bypassed (a stage that faults mid-block emits its `lost` releases once before
+dropping off the bus). Part −1 is the
 pre-FX stream; part *q* is the *q*th note-output stage. A part reaches
 stage *k* when it comes before *k*, is on the bus, and no replacing stage on
 the bus lies between it and *k*; the pre-FX part reaches *k* when no
@@ -6012,7 +6154,14 @@ marking a take's own notes and controllers (`midiChain`) so no plug-in of
 the track hears them; sends still do. Before each stage, `feedMidiBus`
 gives a note-accepting stage the bus, notes under `kBusNoteBase` + their
 bus id (the note target skips the pre-FX part, which it already heard under
-its own ids), merged by time with its automation and releases. A track whose
+its own ids), validating note/MIDI addresses (`validNoteOnAddress`,
+`validNoteEndAddress`, finite/clamped velocity, valid short MIDI bytes) and
+merging by time via the shared `stableTimeSortWithScratch` (inline threshold
+`kEventSortInlineLimit = 16`, per-node scratch ceiling `kMaxEventSortScratch =
+65536` with allocation-free in-place fallback; `host::midiout::sortByTime` and
+`MidiOrder::sort` fallback share the same `stableTimeSort`, ADR-0111;
+`rack_midi.cpp` likewise validates addresses before voice tracking and releases
+the actual held key without redundant channel sweeps). A track whose
 `chain_midi` is `instrument` (`Node::midiBusOn` false) has no note-output
 stages on the bus and feeds no stage: only the note target hears the
 track's MIDI, and post-FX equals pre-FX, as before 2.10. A plug-in with
@@ -6024,8 +6173,9 @@ held address and CLAP wildcard ends; all-notes-off ends that channel; other
 MIDI passes. It also records, per output port below 8, the channels the
 stage's MIDI moved a controller (not a channel mode message), pitch bend or
 pressure on; Reset All Controllers clears one. A block whose output is lost
-(`OutputEvents::lost`: a late or skipped bridged block, or a failed bridge,
-ADR-0088) ends every held voice at frame 0 and sends Reset All Controllers
+(`OutputEvents::lost`: a late or skipped bridged block, a failed bridge, or a
+stage quarantined in this block via `clearStageFault`, ADR-0088, ADR-0112) ends
+every held voice at frame 0 and sends Reset All Controllers
 on each recorded channel, as the stage's output; `carryBus` keeps the
 record with the held notes. Replace makes that the bus; merge interleaves it after the
 bus's own events at each frame. `finishMidiBus` writes `midiPostFx`: first

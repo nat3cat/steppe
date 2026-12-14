@@ -6,6 +6,12 @@ output, and [ADR-0068](0068-plugin-midi-output.md) (the chain's MIDI bus).
 Contracts: `docs/specs/engine.md` (the FX chain's MIDI bus, live deadline),
 `host::OutputEvents::lost`.
 
+**Amendment, 2026-12-14:** [ADR-0112](0112-per-stage-process-fault-containment.md)
+also sets `OutputEvents::lost` once at the engine stage boundary
+(`clearStageFault`) when any in-process or bridged stage is quarantined for a
+process error or non-finite output, so `stageMidiBus` ends its held voices and
+resets moved controllers the same way.
+
 ## Context
 
 Under ADR-0081 a bridged block that misses its live deadline is silent, and

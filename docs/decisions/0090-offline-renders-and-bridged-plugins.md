@@ -4,6 +4,10 @@
 [ADR-0013](0013-plugin-isolation.md) §5 and §6. Spec: `docs/specs/engine.md`
 §3 and §5, `docs/specs/sandbox.md`.
 
+**Amendment, 2026-12-14.** [ADR-0112](0112-per-stage-process-fault-containment.md)
+distinguishes processing faults during a render from a stage that was
+already quarantined when the render started.
+
 ## Context
 
 ADR-0013 §5 gives a bridged call made off the device callback a failure
