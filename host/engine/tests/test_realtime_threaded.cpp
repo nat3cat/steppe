@@ -77,8 +77,9 @@ struct CycleState {
 // before. Granted cycles run while the main thread works (loads, seeks,
 // pauses race them); `grant` waits for them by their count, never a clock.
 class GatedDevice {
-  public:
-    explicit GatedDevice(std::size_t capacity) : log_(capacity) {}
+    MediaCache media_;
+    std::vector<CycleState> log_;  // written on the device thread, read after stop
+    std::atomic<std::int64_t> limit_{0}, logged_{0};
 
     DummyBackend::Options options() {
         return {.mode = DummyBackend::Mode::Thread,
@@ -86,95 +87,114 @@ class GatedDevice {
                 .input = [this](float* const*, std::uint32_t, std::uint32_t frames,
                                 std::int64_t frame) { gate(frame / frames); }};
     }
-    // Also makes the renderer's relocate() waits patient (ADR-0107 F3): each
-    // relocation here is woken by a cycle the test grants, so a missed wake
-    // hangs the case (ctest's timeout reports it) instead of passing after
-    // the wait's timeout.
-    void attach(Engine& engine) {
-        engine_ = &engine;
-        EngineTestAccess::patientRelocate(engine, true);
-    }
-
-    // Lets `n` more cycles start; with `wait`, returns once they are done.
-    void grant(DummyBackend& backend, std::int64_t n, bool wait = true) {
-        limit_.fetch_add(n);
-        if (wait) finish(backend);
-    }
-    void finish(DummyBackend& backend) const {
-        while (backend.cycles() < limit_.load()) std::this_thread::yield();
-    }
-    // Before Engine::stop: the backend's thread must not wait at the gate.
-    void open() { limit_.store(INT64_MAX / 2); }
-    // Before a restart on the same backend (its thread has joined).
-    void reset() {
-        limit_.store(0);
-        logged_.store(0);
-    }
-    // Cycles whose result is logged (each by the next cycle's hook).
-    std::size_t logged() const { return static_cast<std::size_t>(logged_.load()); }
-    const CycleState& state(std::size_t cycle) const { return log_[cycle]; }
-
-  private:
     void gate(std::int64_t index) {
         if (index > 0 && static_cast<std::size_t>(index) <= log_.size()) {
             CycleState& s = log_[static_cast<std::size_t>(index - 1)];
-            s.epoch = EngineTestAccess::rtEpoch(*engine_);
-            s.playedEpoch = EngineTestAccess::playedEpoch(*engine_);
-            s.played = EngineTestAccess::playedFrames(*engine_);
+            s.epoch = EngineTestAccess::rtEpoch(engine);
+            s.playedEpoch = EngineTestAccess::playedEpoch(engine);
+            s.played = EngineTestAccess::playedFrames(engine);
             logged_.store(index);
         }
         while (index >= limit_.load()) std::this_thread::yield();
     }
 
-    Engine* engine_ = nullptr;
-    std::vector<CycleState> log_;  // written on the device thread, read after stop
-    std::atomic<std::int64_t> limit_{0}, logged_{0};
-};
+  public:
+    InstancePool pool = makePool();
+    DummyBackend backend{options()};
+    Engine engine;
 
-// Advances the device `cycles` cycles, never past what the renderer has
-// ready while it plays: before each batch the renderer is ahead by it (or,
-// with nothing of the epoch rendered, one cycle: a pre-roll). A miss here
-// would be the engine's.
-void step(Engine& engine, DummyBackend& backend, GatedDevice& device, std::int64_t cycles) {
-    while (cycles > 0) {
-        std::int64_t n = cycles;
+    GatedDevice(std::size_t capacity, EngineOptions opts)
+        : log_(capacity), engine(pool, media_, opts) {
+        // Every relocation has a cycle to wake it. A missed wake must not
+        // be rescued by the renderer's usual timeout (ADR-0107 F3).
+        EngineTestAccess::patientRelocate(engine, true);
+    }
+    // An early REQUIRE failure must also let the audio thread out of gate()
+    // before the engine destructor joins it.
+    ~GatedDevice() { open(); }
+
+    void start(const model::Session& session) {
+        limit_.store(0);
+        logged_.store(0);
+        REQUIRE(engine.start(backend, {.sampleRate = kRate, .blockSize = kBlock, .inputs = 2}));
+        REQUIRE(engine.load(session));
+    }
+
+    // Lets `n` more cycles start; with `wait`, returns once they are done.
+    void grant(std::int64_t n, bool wait = true) {
+        limit_.fetch_add(n);
+        if (wait) waitGranted();
+    }
+    void waitGranted() const {
+        while (backend.cycles() < limit_.load()) std::this_thread::yield();
+    }
+    // Before Engine::stop: the backend's thread must not wait at the gate.
+    void open() { limit_.store(INT64_MAX / 2); }
+    // Cycles whose result is logged (each by the next cycle's hook).
+    std::size_t logged() const { return static_cast<std::size_t>(logged_.load()); }
+    const CycleState& state(std::size_t cycle) const { return log_[cycle]; }
+
+    // Advances the device `cycles` cycles, never past what the renderer has
+    // ready while it plays: before each batch the renderer is ahead by it (or,
+    // with nothing of the epoch rendered, one cycle: a pre-roll). A miss here
+    // would be the engine's.
+    void step(std::int64_t cycles) {
+        while (cycles > 0) {
+            std::int64_t n = cycles;
+            if (engine.options().anticipative) {
+                while (!engine.awaitRendered(4096)) {
+                }
+                if (engine.transport().playing)
+                    n = std::min<std::int64_t>(
+                        cycles,
+                        std::max<std::int64_t>(
+                            1, std::min<std::int64_t>(engine.renderedAhead(), 4096) / kBlock));
+            }
+            grant(n);
+            cycles -= n;
+        }
+    }
+
+    // Runs `action` on the main thread while the device runs a batch of cycles
+    // (as many as the renderer has ready, at least one), then grants a cycle only
+    // if the callback still needs to enter the new epoch. A seek can land
+    // before the first cycle, in which case all eight cycles can consume the
+    // new epoch's 1024-frame pre-roll. An unconditional ninth would race the
+    // renderer for audio the test hasn't waited for.
+    template <class F>
+    void race(F&& action, bool relocates) {
+        std::int64_t n = 4;
         if (engine.options().anticipative) {
             while (!engine.awaitRendered(4096)) {
             }
             if (engine.transport().playing)
-                n = std::min<std::int64_t>(
-                    cycles, std::max<std::int64_t>(
-                                1, std::min<std::int64_t>(engine.renderedAhead(), 4096) / kBlock));
+                n = std::clamp<std::int64_t>(
+                    std::min<std::int64_t>(engine.renderedAhead(), 4096) / kBlock, 1, 8);
         }
-        device.grant(backend, n);
-        cycles -= n;
+        grant(n, false);
+        action();
+        waitGranted();
+        // waitGranted() acquired the last completed callback's cycle count and
+        // the next callback is gated. Its transport state is stable here.
+        if (relocates && EngineTestAccess::rtEpoch(engine) != EngineTestAccess::epoch(engine))
+            grant(1);
     }
-}
 
-// Runs `action` on the main thread while the device runs a batch of cycles
-// (as many as the renderer has ready, at least one), then grants a cycle only
-// if the callback still needs to enter the new epoch. A seek can land
-// before the first cycle, in which case all eight cycles can consume the
-// new epoch's 1024-frame pre-roll. An unconditional ninth would race the
-// renderer for audio the test hasn't waited for.
-template <class F>
-void race(Engine& engine, DummyBackend& backend, GatedDevice& device, F&& action, bool relocates) {
-    std::int64_t n = 4;
-    if (engine.options().anticipative) {
-        while (!engine.awaitRendered(4096)) {
-        }
-        if (engine.transport().playing)
-            n = std::clamp<std::int64_t>(
-                std::min<std::int64_t>(engine.renderedAhead(), 4096) / kBlock, 1, 8);
+    // Ends a run: the transport paused (a free-running device would outrun the
+    // renderer: misses that are not the engine's), the device let go, the
+    // engine stopped. Returns the misses counted while the test paced the device.
+    std::uint64_t finish() {
+        const std::uint64_t misses = engine.anticipationMisses();
+        engine.pause();
+        grant(1);  // the renderer's relocation waits for this entry
+        if (engine.options().anticipative)
+            while (!engine.awaitRendered(kBlock)) {
+            }
+        open();
+        engine.stop();
+        return misses;
     }
-    device.grant(backend, n, false);
-    action();
-    device.finish(backend);
-    // finish() acquired the last completed callback's cycle count and
-    // the next callback is gated. Its transport state is stable here.
-    if (relocates && EngineTestAccess::rtEpoch(engine) != EngineTestAccess::epoch(engine))
-        device.grant(backend, 1);
-}
+};
 
 // What the cycles played, against offline renders: each epoch begins at a
 // seek's sample or where the epoch before it stopped being heard (a pause),
@@ -187,9 +207,8 @@ struct Verdict {
     std::string first;  // the first mismatch, described
 };
 
-Verdict verify(const model::Session& session, const DummyBackend& backend,
-               const GatedDevice& device, const std::map<std::uint64_t, std::int64_t>& seeks,
-               bool partialAllowed) {
+Verdict verify(const model::Session& session, const GatedDevice& device,
+               const std::map<std::uint64_t, std::int64_t>& seeks, bool partialAllowed) {
     struct Cycle {
         std::size_t index;
         std::int64_t start, from, advance;
@@ -200,7 +219,7 @@ Verdict verify(const model::Session& session, const DummyBackend& backend,
     starts.emplace(0, 0);
     CycleState before;  // before the first cycle: epoch 0, nothing played
     const std::size_t captured =
-        static_cast<std::size_t>(backend.capture().channels[0].size() / kBlock);
+        static_cast<std::size_t>(device.backend.capture().channels[0].size() / kBlock);
     Verdict v;
     for (std::size_t i = 0; i < device.logged() && i < captured; ++i) {
         const CycleState& after = device.state(i);
@@ -239,7 +258,7 @@ Verdict verify(const model::Session& session, const DummyBackend& backend,
         const auto n = static_cast<std::size_t>(c.advance);
         bool same = true;
         for (unsigned ch = 0; ch < 2; ++ch) {
-            const auto& got = backend.capture().channels[ch];
+            const auto& got = device.backend.capture().channels[ch];
             const auto& ref = want.channels[ch];
             if (ref.size() < static_cast<std::size_t>(c.from) + n ||
                 maxDiff(got, at, std::vector<float>(ref.begin() + c.from, ref.end()), n) != 0.0)
@@ -261,21 +280,6 @@ void checkVerdict(const Verdict& v) {
     CHECK(v.compared > 0);
 }
 
-// Ends a run: the transport paused (a free-running device would outrun the
-// renderer: misses that are not the engine's), the device let go, the
-// engine stopped. Returns the misses counted while the test paced the device.
-std::uint64_t finish(Engine& engine, DummyBackend& backend, GatedDevice& device) {
-    const std::uint64_t misses = engine.anticipationMisses();
-    engine.pause();
-    device.grant(backend, 1);  // the renderer's relocation waits for this entry
-    if (engine.options().anticipative)
-        while (!engine.awaitRendered(kBlock)) {
-        }
-    device.open();
-    engine.stop();
-    return misses;
-}
-
 // The executors and their helpers: in the callback serially and with two
 // live helpers; anticipative with a serial renderer and with two background
 // helpers (and two live helpers for a split plan's live region).
@@ -292,19 +296,14 @@ TEST_CASE("threaded device: a plan adopted while playing continues exactly, and 
         for (const EngineOptions& options : kBothExecutors) {
             INFO(describe(options) << ", live tracks " << live);
             const auto session = threadedSession(live);
-            auto pool = makePool();
-            MediaCache media;
-            GatedDevice device(1024);
-            DummyBackend backend(device.options());
-            Engine engine(pool, media, options);
-            device.attach(engine);
-            REQUIRE(engine.start(backend, {.sampleRate = kRate, .blockSize = kBlock, .inputs = 2}));
-            REQUIRE(engine.load(session));
+            GatedDevice device(1024, options);
+            auto& engine = device.engine;
+            device.start(session);
             REQUIRE(engine.outputLatency() == 0);
-            const std::size_t instances = pool.size();
+            const std::size_t instances = device.pool.size();
             std::map<std::uint64_t, std::int64_t> seeks{{EngineTestAccess::epoch(engine), 0}};
             engine.play();
-            step(engine, backend, device, 16);
+            device.step(16);
             // Each load compiles the session again (changed MIDI settings
             // force it): a new plan with the same instances, adopted by the
             // renderer at its next block and by the callback at the handoff,
@@ -318,23 +317,23 @@ TEST_CASE("threaded device: a plan adopted while playing continues exactly, and 
                 if (i % 2 == 0)
                     reload();
                 else
-                    race(engine, backend, device, reload, false);
-                step(engine, backend, device, 12);
+                    device.race(reload, false);
+                device.step(12);
                 engine.service();
             }
             // Every executor reaches the newest plan; the older ones are freed
             // (the anticipative callback only once it plays to the handoff).
             for (int k = 0; k < 400 && EngineTestAccess::plans(engine) > 1; ++k) {
-                step(engine, backend, device, 1);
+                device.step(1);
                 engine.service();
             }
             CHECK(EngineTestAccess::plans(engine) == 1);
-            CHECK(pool.size() == instances);  // each compile kept every instance
-            step(engine, backend, device, 2);
-            CHECK(finish(engine, backend, device) == 0);
+            CHECK(device.pool.size() == instances);  // each compile kept every instance
+            device.step(2);
+            CHECK(device.finish() == 0);
             CHECK(engine.processErrors() == 0);
             CHECK(engine.lastStopOnAudioThread());
-            checkVerdict(verify(session, backend, device, seeks, false));
+            checkVerdict(verify(session, device, seeks, false));
         }
 }
 
@@ -344,14 +343,9 @@ TEST_CASE("threaded device: seeks and pauses relocate every executor where the l
         for (const EngineOptions& options : kBothExecutors) {
             INFO(describe(options) << ", live tracks " << live);
             const auto session = threadedSession(live);
-            auto pool = makePool();
-            MediaCache media;
-            GatedDevice device(1024);
-            DummyBackend backend(device.options());
-            Engine engine(pool, media, withoutDeviceFades(options));
-            device.attach(engine);
-            REQUIRE(engine.start(backend, {.sampleRate = kRate, .blockSize = kBlock, .inputs = 2}));
-            REQUIRE(engine.load(session));
+            GatedDevice device(1024, withoutDeviceFades(options));
+            auto& engine = device.engine;
+            device.start(session);
             REQUIRE(engine.outputLatency() == 0);
             std::map<std::uint64_t, std::int64_t> seeks{{EngineTestAccess::epoch(engine), 0}};
             const auto seek = [&](double seconds) {
@@ -359,37 +353,37 @@ TEST_CASE("threaded device: seeks and pauses relocate every executor where the l
                 seeks[EngineTestAccess::epoch(engine)] = time::samplesAt(seconds, kRate);
             };
             engine.play();
-            step(engine, backend, device, 12);
+            device.step(12);
             // A seek between cycles, and one while the device runs.
             seek(0.25);
-            step(engine, backend, device, 12);
-            race(engine, backend, device, [&] { seek(0.5); }, true);
-            step(engine, backend, device, 12);
+            device.step(12);
+            device.race([&] { seek(0.5); }, true);
+            device.step(12);
             // A pause: the anticipative renderer, on a threaded device, waits
             // (patient here) in relocate() for the callback to enter the new epoch
             // before it takes the position heard; the next cycle does, and
             // wakes it. Then a play start, a pause while the device runs, and
             // a play start right after it.
             engine.pause();
-            device.grant(backend, 1);
-            step(engine, backend, device, 6);
+            device.grant(1);
+            device.step(6);
             CHECK_FALSE(engine.transport().playing);
             engine.play();
-            step(engine, backend, device, 12);
-            race(engine, backend, device, [&] { engine.pause(); }, true);
-            step(engine, backend, device, 3);
+            device.step(12);
+            device.race([&] { engine.pause(); }, true);
+            device.step(3);
             engine.play();
-            step(engine, backend, device, 12);
+            device.step(12);
             // A seek racing the device right after a play start, then a
             // pause and seek between the same two cycles (one epoch leave
             // each, taken by the callback in one cycle).
-            race(engine, backend, device, [&] { seek(0.1); }, true);
-            step(engine, backend, device, 8);
+            device.race([&] { seek(0.1); }, true);
+            device.step(8);
             engine.pause();
             seek(0.75);
-            device.grant(backend, 1);
+            device.grant(1);
             engine.play();
-            step(engine, backend, device, 12);
+            device.step(12);
             // Every leave is settled: the renderer relocated for the newest
             // epoch, its leave not waiting for the callback's end.
             if (options.anticipative) {
@@ -399,24 +393,22 @@ TEST_CASE("threaded device: seeks and pauses relocate every executor where the l
                 CHECK_FALSE(EngineTestAccess::leavePending(engine));
             }
             CHECK(EngineTestAccess::rtEpoch(engine) == EngineTestAccess::epoch(engine));
-            CHECK(finish(engine, backend, device) == 0);
+            CHECK(device.finish() == 0);
             CHECK(engine.processErrors() == 0);
             CHECK(engine.lastStopOnAudioThread());
-            checkVerdict(verify(session, backend, device, seeks, false));
+            checkVerdict(verify(session, device, seeks, false));
 
             // Stopped and started again on the same pool and backend: every
             // plug-in is claimed afresh and plays from the start exactly.
-            device.reset();
-            REQUIRE(engine.start(backend, {.sampleRate = kRate, .blockSize = kBlock, .inputs = 2}));
-            REQUIRE(engine.load(session));
+            device.start(session);
             seeks = {{EngineTestAccess::epoch(engine), 0}};
             seek(0.0);
             engine.play();
-            step(engine, backend, device, 24);
-            CHECK(finish(engine, backend, device) == 0);
+            device.step(24);
+            CHECK(device.finish() == 0);
             CHECK(engine.processErrors() == 0);
             CHECK(engine.lastStopOnAudioThread());
-            checkVerdict(verify(session, backend, device, seeks, false));
+            checkVerdict(verify(session, device, seeks, false));
         }
 }
 
@@ -431,32 +423,27 @@ TEST_CASE("threaded device: a renderer that really falls behind plays silence, n
     for (const int workers : {0, 2}) {
         INFO("workers " << workers);
         const auto session = threadedSession(0);
-        auto pool = makePool();
-        MediaCache media;
-        GatedDevice device(8192);
-        DummyBackend backend(device.options());
-        Engine engine(pool, media, {.workers = workers, .smoothTransport = false});
-        device.attach(engine);
-        REQUIRE(engine.start(backend, {.sampleRate = kRate, .blockSize = kBlock, .inputs = 2}));
-        REQUIRE(engine.load(session));
+        GatedDevice device(8192, {.workers = workers, .smoothTransport = false});
+        auto& engine = device.engine;
+        device.start(session);
         std::map<std::uint64_t, std::int64_t> seeks{{EngineTestAccess::epoch(engine), 0}};
         engine.play();
-        step(engine, backend, device, 16);
+        device.step(16);
         // The device outruns a renderer of eight tracks within a batch or two.
         for (int batch = 0; batch < 48 && engine.anticipationMisses() == 0; ++batch)
-            device.grant(backend, 128);
+            device.grant(128);
         const std::uint64_t late = engine.anticipationMisses();
         if (late == 0) MESSAGE("the renderer kept up with the free-running device");
         // Caught up, then a seek, as before.
-        step(engine, backend, device, 32);
+        device.step(32);
         const std::uint64_t caughtUp = engine.anticipationMisses();
         engine.seek(0.3);
         seeks[EngineTestAccess::epoch(engine)] = time::samplesAt(0.3, kRate);
-        step(engine, backend, device, 16);
-        CHECK(finish(engine, backend, device) == caughtUp);  // none once it was ahead again
+        device.step(16);
+        CHECK(device.finish() == caughtUp);  // none once it was ahead again
         CHECK(engine.processErrors() == 0);
         CHECK(engine.lastStopOnAudioThread());
-        const Verdict v = verify(session, backend, device, seeks, true);
+        const Verdict v = verify(session, device, seeks, true);
         checkVerdict(v);
         if (late > 0) CHECK(v.partial + v.silent > 0);
     }
@@ -494,26 +481,24 @@ TEST_CASE("threaded device: a play start resets each non-live plug-in once, a li
         }
         REQUIRE(live.size() == 2);
         REQUIRE(timeline.size() == 2);
-        auto pool = makePool();
-        MediaCache media;
-        GatedDevice device(2048);
-        DummyBackend backend(device.options());
-        Engine engine(pool, media, options);
-        device.attach(engine);
-        REQUIRE(engine.start(backend, {.sampleRate = kRate, .blockSize = kBlock, .inputs = 2}));
-        REQUIRE(engine.load(session));
-        // Stopped, every plug-in runs (each executor starts its own).
-        const auto processing = [&] {
-            for (const auto* ids : {&live, &timeline})
-                for (const Id& id : *ids)
-                    if (!pool.find(id) || !pool.find(id)->processing()) return false;
-            return true;
-        };
-        for (int k = 0; k < 400 && !processing(); ++k) step(engine, backend, device, 1);
-        REQUIRE(processing());
+        GatedDevice device(2048, options);
+        auto& engine = device.engine;
+        device.start(session);
+        // A stopped renderer can be descheduled while the dummy runs any
+        // number of cycles. Wait for its plan, then grant the callback the
+        // cycle that adopts it and starts the live instances.
+        while (!engine.awaitPlan()) {
+        }
+        device.grant(1);
+        for (const auto* ids : {&live, &timeline})
+            for (const Id& id : *ids) {
+                const auto* instance = device.pool.find(id);
+                REQUIRE(instance);
+                REQUIRE(instance->processing());
+            }
         const auto resets = [&](const std::vector<Id>& ids) {
             std::vector<std::uint32_t> out;
-            for (const Id& id : ids) out.push_back(pool.find(id)->resets());
+            for (const Id& id : ids) out.push_back(device.pool.find(id)->resets());
             return out;
         };
         const auto since = [](const std::vector<std::uint32_t>& now,
@@ -524,19 +509,17 @@ TEST_CASE("threaded device: a play start resets each non-live plug-in once, a li
         };
         const auto liveBefore = resets(live), timelineBefore = resets(timeline);
         engine.play();
-        for (int k = 0; k < 400 && !engine.transport().playing; ++k)
-            step(engine, backend, device, 1);
+        for (int k = 0; k < 400 && !engine.transport().playing; ++k) device.step(1);
         REQUIRE(engine.transport().playing);
-        step(engine, backend, device, 8);
+        device.step(8);
         CHECK(since(resets(timeline), timelineBefore) == std::vector<std::uint32_t>{1, 1});
         CHECK(since(resets(live), liveBefore) == std::vector<std::uint32_t>{0, 0});
         const auto livePlaying = resets(live), timelinePlaying = resets(timeline);
         engine.pause();
-        device.grant(backend, 1);
-        for (int k = 0; k < 400 && engine.transport().playing; ++k)
-            step(engine, backend, device, 1);
+        device.grant(1);
+        for (int k = 0; k < 400 && engine.transport().playing; ++k) device.step(1);
         REQUIRE_FALSE(engine.transport().playing);
-        step(engine, backend, device, 8);
+        device.step(8);
         CHECK(since(resets(timeline), timelinePlaying) == std::vector<std::uint32_t>{1, 1});
         CHECK(since(resets(live), livePlaying) == std::vector<std::uint32_t>{1, 1});
         device.open();
