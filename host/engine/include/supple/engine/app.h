@@ -221,6 +221,7 @@ struct EngineStatus {
     std::int64_t xruns = 0, cycles = 0, processErrors = 0;
     std::int64_t bridgeLate = 0;  // callback cycles a bridged plug-in made late (ADR-0081)
     EngineBridgeTiming bridgeTiming;
+    DeadlineReport deadline;  // the callback against its deadline; zero while stopped
     std::int64_t midiDropped = 0, midiOutDropped = 0, midiLeadFrames = 0;
     json::Value midiInputs = json::Value::array(), midiOutputs = json::Value::array();
     std::vector<MidiInputWarning> midiOutputWarnings;

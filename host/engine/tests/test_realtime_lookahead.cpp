@@ -4,6 +4,9 @@
 #include <doctest/doctest.h>
 #include "../../../tests/file_platform.h"
 
+#include <bit>
+
+#include "deadline_stats.h"
 #include "realtime_support.h"
 
 // A take chain compensated for the 64-frame latency after its instrument
@@ -550,4 +553,181 @@ TEST_CASE("a loop edit inside a compensated take's look-ahead is a locate in the
                           0.0);
                 }
             }
+}
+
+// The callback's deadline telemetry and last-line scrub (engine.status
+// `deadline`): counts and synthetic times only, so nothing here depends on
+// how fast the machine runs.
+TEST_CASE("deadline stats: the budget is the threshold, p99 is a nearest rank, reset clears") {
+    detail::DeadlineStats stats;
+    CHECK(stats.snapshot().quanta == 0);
+    CHECK(stats.snapshot().p99Load == 0.0);
+    stats.record(1000, 1000);  // exactly the budget: within it
+    stats.record(1001, 1000);  // a nanosecond over
+    stats.record(5, 0);        // no budget: no quantum
+    DeadlineReport r = stats.snapshot();
+    CHECK(r.quanta == 2);
+    CHECK(r.overBudget == 1);
+    CHECK(r.p99Load == 1.01);  // rounded up to 1 %
+    CHECK(r.maxUs == 1.001);
+    stats.reset();
+    // Loads 0.1 % to 100 %: the 990th of 1000 is 99 %.
+    for (std::int64_t i = 1; i <= 1000; ++i) stats.record(i, 1000);
+    r = stats.snapshot();
+    CHECK(r.quanta == 1000);
+    CHECK(r.overBudget == 0);
+    CHECK(r.p99Load == 0.99);
+    CHECK(r.maxUs == 1.0);
+    // Ten at three times the budget: the 1000th of 1010 is still within it.
+    for (int i = 0; i < 10; ++i) stats.record(3000, 1000);
+    r = stats.snapshot();
+    CHECK(r.quanta == 1010);
+    CHECK(r.overBudget == 10);
+    CHECK(r.p99Load == 1.0);
+    CHECK(r.maxUs == 3.0);
+    // Eleven more: the 1011th of 1021 is one, and 2 stands for twice or more.
+    for (int i = 0; i < 11; ++i) stats.record(3000, 1000);
+    r = stats.snapshot();
+    CHECK(r.overBudget == 21);
+    CHECK(r.p99Load == 2.0);
+    stats.oversize();
+    stats.scrubbed(7);
+    stats.scrubbed(2);
+    r = stats.snapshot();
+    CHECK(r.oversize == 1);
+    CHECK(r.nonfinite == 9);
+    stats.reset();
+    r = stats.snapshot();
+    CHECK(r.quanta == 0);
+    CHECK(r.overBudget == 0);
+    CHECK(r.p99Load == 0.0);
+    CHECK(r.maxUs == 0.0);
+    CHECK(r.oversize == 0);
+    CHECK(r.nonfinite == 0);
+    stats.record(-5, 1000);  // a clock that went back took no time
+    CHECK(stats.snapshot().quanta == 1);
+    CHECK(stats.snapshot().p99Load == 0.0);
+}
+
+TEST_CASE("deadline scrub: only NaN and infinities become 0, within the outputs given") {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const float tiny = std::numeric_limits<float>::denorm_min();
+    std::vector<float> a{0.5f, nan, -inf, 2.0f}, b{inf, 1e38f, tiny, -2.5f}, c{nan, nan, nan, nan};
+    std::array<float*, 4> out{a.data(), nullptr, b.data(), c.data()};
+    CHECK(detail::scrubNonFinite(out.data(), 3, 4) == 3);
+    CHECK(a == std::vector<float>{0.5f, 0.0f, 0.0f, 2.0f});  // no clipping
+    CHECK(std::bit_cast<std::uint32_t>(a[2]) == 0u);         // +0, not -0
+    CHECK(b[0] == 0.0f);
+    CHECK(b[1] == 1e38f);
+    CHECK(std::bit_cast<std::uint32_t>(b[2]) == std::bit_cast<std::uint32_t>(tiny));
+    CHECK(b[3] == -2.5f);
+    CHECK(std::isnan(c[0]));                               // past the outputs given
+    CHECK(detail::scrubNonFinite(out.data(), 4, 0) == 0);  // no frames
+    CHECK(detail::scrubNonFinite(nullptr, 4, 4) == 0);
+    CHECK(detail::scrubNonFinite(out.data(), 4, 3) == 3);  // the first three frames only
+    CHECK(std::isnan(c[3]));
+    CHECK(detail::scrubNonFinite(out.data(), 4, 4) == 1);
+    CHECK(detail::scrubNonFinite(out.data(), 4, 4) == 0);
+}
+
+TEST_CASE("deadline: each callback with frames is a quantum; a NaN or infinity plays as 0" *
+          doctest::description("rt")) {
+    constexpr std::uint32_t kBlock = 256;
+    constexpr std::int64_t kCycles = 4;
+    // An audition is added in the callback after the project's output.
+    auto voice = std::make_shared<AuditionVoice>();
+    voice->left.assign(600, 0.25f);
+    voice->right.assign(600, -0.25f);
+    voice->left[0] = std::numeric_limits<float>::quiet_NaN();
+    voice->left[300] = std::numeric_limits<float>::infinity();  // the second cycle
+    voice->right[5] = -std::numeric_limits<float>::infinity();
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        CAPTURE(options.anticipative);
+        auto pool = makePool();
+        MediaCache media;
+        DummyBackend backend(
+            {.mode = DummyBackend::Mode::Manual, .captureFrames = kCycles * kBlock});
+        Engine engine(pool, media, options);
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock, .outputs = 4}));
+        REQUIRE(engine.load(model::Session::create(model::Project::linear())));
+        CHECK(engine.audition(voice) != 0);
+        backend.run(kCycles);
+        engine.stop();  // its final callback has no frames: no quantum
+        const DeadlineReport d = engine.deadlines();
+        CHECK(d.quanta == kCycles);
+        CHECK(d.overBudget <= d.quanta);
+        CHECK(d.oversize == 0);
+        CHECK(d.nonfinite == 3);
+        CHECK(engine.processErrors() == 0);
+        const auto& out = backend.capture().channels;
+        CHECK(out[0][0] == 0.0f);
+        CHECK(out[0][1] == 0.25f);
+        CHECK(out[0][300] == 0.0f);
+        CHECK(out[0][301] == 0.25f);
+        CHECK(out[1][5] == 0.0f);
+        CHECK(out[1][4] == -0.25f);
+        CHECK(out[0][600] == 0.0f);  // the voice ended
+        for (const std::size_t c : {2u, 3u})
+            CHECK(std::all_of(out[c].begin(), out[c].end(), [](float v) { return v == 0.0f; }));
+    }
+}
+
+namespace {
+// A device driven by its caller that calls back with any frame count, as a
+// backend that broke its block contract would. Its outputs start at 1.
+class AnyFramesBackend final : public Backend {
+  public:
+    Status start(const BackendConfig& config, Callback callback) override {
+        config_ = config;
+        callback_ = std::move(callback);
+        return okStatus();
+    }
+    void stop() override {
+        if (callback_) (void)call(0);  // the final callback (Backend::stop contract)
+        callback_ = nullptr;
+    }
+    BackendConfig config() const override { return config_; }
+    std::string name() const override { return "any-frames"; }
+    bool ownsThread() const override { return false; }
+    std::vector<std::vector<float>> call(std::uint32_t frames) {
+        std::vector<std::vector<float>> out(config_.outputs, std::vector<float>(frames, 1.0f));
+        std::vector<float*> channels;
+        for (auto& c : out) channels.push_back(c.data());
+        callback_(nullptr, channels.data(), frames);
+        return out;
+    }
+
+  private:
+    BackendConfig config_;
+    Callback callback_;
+};
+}  // namespace
+
+TEST_CASE("deadline: a callback longer than the plan's block plays silent, counted apart" *
+          doctest::description("rt")) {
+    // A monitored track: the anticipative engine runs it live (liveRender).
+    const model::Session session = keyboardSession();
+    for (const EngineOptions& options :
+         {kInCallback, EngineOptions{.renderBlock = 256, .workers = 0}}) {
+        CAPTURE(options.anticipative);
+        auto pool = makePool();
+        MediaCache media;
+        AnyFramesBackend backend;
+        Engine engine(pool, media, options);
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+        REQUIRE(engine.load(session));
+        REQUIRE(engine.awaitPlan());
+        (void)backend.call(256);
+        const auto out = backend.call(512);  // twice the plan's block
+        (void)backend.call(128);
+        const DeadlineReport d = engine.deadlines();
+        CHECK(d.quanta == 3);
+        CHECK(d.oversize == 1);
+        CHECK(d.nonfinite == 0);
+        CHECK(engine.processErrors() == 0);
+        for (const auto& channel : out)
+            CHECK(std::all_of(channel.begin(), channel.end(), [](float v) { return v == 0.0f; }));
+        engine.stop();
+    }
 }

@@ -52,6 +52,7 @@ class Workers;
 class LiveWorkers;
 class Recorder;
 class HardwareMidiRuntime;
+class DeadlineStats;
 }  // namespace detail
 
 // ADR-0107: Engine checks, in Debug builds without RealtimeSanitizer, that
@@ -419,6 +420,21 @@ struct BackendStatus {
     bool restartNeeded = false;       // the device's rate changed or it went away
     std::string_view restartReason;   // why, for engine.restarting (may be empty)
     bool midiDevicesChanged = false;  // advisory only; audio keeps running
+};
+
+// The device callback against its deadline since the engine started
+// (engine.status `deadline`). A quantum is a callback with frames (a backend
+// may split its period into several); its budget is its frames over the
+// device rate. Apart from xruns, which the device reports.
+struct DeadlineReport {
+    std::uint64_t quanta = 0;
+    std::uint64_t overBudget = 0;  // quanta that took longer than their budget
+    // Elapsed over budget at the 99th percentile (nearest rank), rounded up
+    // to 1 %; 2 stands for twice the budget or more. 0 before any quantum.
+    double p99Load = 0;
+    double maxUs = 0;             // the longest quantum
+    std::uint64_t oversize = 0;   // callbacks longer than the plan's block: played silent
+    std::uint64_t nonfinite = 0;  // NaN or infinite output samples played as 0
 };
 
 // Whether the live helpers joined the device's audio workgroup (macOS
@@ -905,6 +921,8 @@ class Engine {
                 shared_.counters.overrunNotWaiting_.load(),
                 shared_.counters.longestBridgedCycle_.load()};
     }
+    // Main thread: the callback against its deadline since start().
+    DeadlineReport deadlines() const;
     // Recording (main thread): capture starts with the first played cycle,
     // placed where the performer heard it (device and plan latency).
     // Main thread: masters recording their output (ADR-0057), for the plans
@@ -2136,6 +2154,7 @@ class Engine {
             std::atomic<std::uint64_t> overrunLateWait_{0}, overrunSlowBridge_{0},
                 overrunNotWaiting_{0};
             std::atomic<std::int64_t> longestBridgedCycle_{0};
+            std::unique_ptr<detail::DeadlineStats> deadlines_;  // set by the constructor
         };
         Counters counters;
 

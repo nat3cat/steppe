@@ -851,6 +851,7 @@ EngineStatus EngineApp::engineStatus() {
     st.bridgeLate = static_cast<std::int64_t>(engine_->bridgeLateCycles());
     st.xruns = static_cast<std::int64_t>(b.xruns) + st.bridgeLate;
     st.bridgeTiming = bridgeTimingStatus(host::bridgeTiming().live, engine_->bridgeOverruns());
+    st.deadline = engine_->deadlines();
     st.midiDropped = static_cast<std::int64_t>(backend_->midiDropped());
     st.midiWarnings = backend_->midiWarnings();
     st.midiOutDropped = static_cast<std::int64_t>(backend_->midiOutDropped());

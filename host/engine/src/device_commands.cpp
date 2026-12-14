@@ -135,6 +135,26 @@ schema::Schema<EngineBridgeTiming> engineBridgeTimingSchema() {
         .build();
 }
 
+schema::Schema<DeadlineReport> deadlineSchema() {
+    using T = DeadlineReport;
+    const auto count = [](std::string text) {
+        return schema::integerOf<std::uint64_t>().doc(std::move(text));
+    };
+    return schema::object<T>("engine_deadline")
+        .field("quanta", &T::quanta, count("callbacks with frames since start (backend chunks)"))
+        .field("over_budget", &T::overBudget,
+               count("quanta that took longer than their frames at the device rate"))
+        .field("p99_load", &T::p99Load,
+               schema::number().doc("elapsed over budget at the 99th percentile, rounded up to "
+                                    "0.01; 2 means twice the budget or more"))
+        .field("max_us", &T::maxUs, schema::number().doc("the longest quantum"))
+        .field("oversize", &T::oversize,
+               count("callbacks longer than the plan's block, played silent"))
+        .field("nonfinite_samples", &T::nonfinite,
+               count("NaN or infinite output samples played as 0"))
+        .build();
+}
+
 schema::Schema<EngineWorkgroup> engineWorkgroupSchema() {
     return schema::object<EngineWorkgroup>("engine_workgroup")
         .field("state", &EngineWorkgroup::state)
@@ -171,6 +191,7 @@ schema::Schema<EngineStatus> engineStatusSchema() {
         .field("xruns", &EngineStatus::xruns)
         .field("bridge_late", &EngineStatus::bridgeLate)
         .field("bridge_timing", &EngineStatus::bridgeTiming, engineBridgeTimingSchema())
+        .field("deadline", &EngineStatus::deadline, deadlineSchema())
         .field("midi_dropped", &EngineStatus::midiDropped)
         .field("midi_inputs", &EngineStatus::midiInputs)
         .field("midi_outputs", &EngineStatus::midiOutputs)
@@ -341,7 +362,7 @@ void registerDeviceCommands(cmd::Registry& registry) {
         c.examples = {
             {"Without a device", j(R"({"backend": "dummy", "block": 128})"),
              j(R"({"running": true, "backend": "dummy", "sample_rate": 48000.0, "block": 128,
-                     "period": 128, "plan_latency": 0, "device_latency": 0, "xruns": 0, "bridge_late": 0, "bridge_timing": {"calls": 0, "late": 0, "settles": 0, "past_deadline": 0, "spun": 0, "wait_max_us": 0, "wait_mean_us": 0, "wake_max_us": 0, "wake_mean_us": 0, "work_max_us": 0, "return_max_us": 0, "wakes_over_200us": 0, "wakes_over_1ms": 0, "bridge_cpus": [], "migrations": 0, "class_mismatches": 0, "longest_cycle_us": 0, "overruns_late_wait": 0, "overruns_slow_bridge": 0, "overruns_not_waiting": 0}, "midi_dropped": 0, "midi_warnings": [], "midi_out_dropped": 0, "midi_output_warnings": [], "midi_output_latency": [], "midi_inputs": [], "midi_outputs": [], "midi_lead_frames": 0,
+                     "period": 128, "plan_latency": 0, "device_latency": 0, "xruns": 0, "bridge_late": 0, "bridge_timing": {"calls": 0, "late": 0, "settles": 0, "past_deadline": 0, "spun": 0, "wait_max_us": 0, "wait_mean_us": 0, "wake_max_us": 0, "wake_mean_us": 0, "work_max_us": 0, "return_max_us": 0, "wakes_over_200us": 0, "wakes_over_1ms": 0, "bridge_cpus": [], "migrations": 0, "class_mismatches": 0, "longest_cycle_us": 0, "overruns_late_wait": 0, "overruns_slow_bridge": 0, "overruns_not_waiting": 0}, "deadline": "<any>", "midi_dropped": 0, "midi_warnings": [], "midi_out_dropped": 0, "midi_output_warnings": [], "midi_output_latency": [], "midi_inputs": [], "midi_outputs": [], "midi_lead_frames": 0,
                      "midi_devices_changed": false, "midi_devices_message": "",
                      "preparing_audio": false, "preparation_error": "",
                      "prepared_version": "<any>", "preparation_version": 0,
@@ -481,6 +502,10 @@ void registerDeviceCommands(cmd::Registry& registry) {
             "midi_out_dropped counts hardware output rejections, queue/device loss and pending "
             "events discarded at shutdown. midi_output_warnings lists outputs skipped at start; "
             "midi_output_latency is signed audio-minus-MIDI latency per output, in frames. "
+            "deadline: since start, each callback with frames (a quantum) timed against its "
+            "frames at the device rate: quanta, over_budget, p99_load, max_us (apart from "
+            "xruns); oversize callbacks played silent; nonfinite_samples replaced by 0 before "
+            "the device. "
             "sync: external sync (sync.get has the same status with the settings). "
             "midi_dropped: MIDI input messages/packets rejected or lost to bounded queues "
             "(JACK and native; zero for the dummy backend). midi_warnings lists inputs skipped at "
@@ -526,7 +551,7 @@ void registerDeviceCommands(cmd::Registry& registry) {
         c.result = engineStatusSchema();
         c.examples = {{"Not running", j("{}"),
                        j(R"({"running": false, "backend": "", "sample_rate": 0.0, "block": 0,
-                     "period": 0, "plan_latency": 0, "device_latency": 0, "xruns": 0, "bridge_late": 0, "bridge_timing": {"calls": 0, "late": 0, "settles": 0, "past_deadline": 0, "spun": 0, "wait_max_us": 0, "wait_mean_us": 0, "wake_max_us": 0, "wake_mean_us": 0, "work_max_us": 0, "return_max_us": 0, "wakes_over_200us": 0, "wakes_over_1ms": 0, "bridge_cpus": [], "migrations": 0, "class_mismatches": 0, "longest_cycle_us": 0, "overruns_late_wait": 0, "overruns_slow_bridge": 0, "overruns_not_waiting": 0}, "midi_dropped": 0, "midi_warnings": [], "midi_out_dropped": 0, "midi_output_warnings": [], "midi_output_latency": [], "midi_inputs": [], "midi_outputs": [], "midi_lead_frames": 0,
+                     "period": 0, "plan_latency": 0, "device_latency": 0, "xruns": 0, "bridge_late": 0, "bridge_timing": {"calls": 0, "late": 0, "settles": 0, "past_deadline": 0, "spun": 0, "wait_max_us": 0, "wait_mean_us": 0, "wake_max_us": 0, "wake_mean_us": 0, "work_max_us": 0, "return_max_us": 0, "wakes_over_200us": 0, "wakes_over_1ms": 0, "bridge_cpus": [], "migrations": 0, "class_mismatches": 0, "longest_cycle_us": 0, "overruns_late_wait": 0, "overruns_slow_bridge": 0, "overruns_not_waiting": 0}, "deadline": {"quanta": 0, "over_budget": 0, "p99_load": 0, "max_us": 0, "oversize": 0, "nonfinite_samples": 0}, "midi_dropped": 0, "midi_warnings": [], "midi_out_dropped": 0, "midi_output_warnings": [], "midi_output_latency": [], "midi_inputs": [], "midi_outputs": [], "midi_lead_frames": 0,
                      "midi_devices_changed": false, "midi_devices_message": "",
                      "preparing_audio": false, "preparation_error": "",
                      "prepared_version": 0, "preparation_version": 0,

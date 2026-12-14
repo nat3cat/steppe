@@ -27,6 +27,7 @@
 #include "supple/host/clap_host.h"
 
 #include <cstring>
+#include "deadline_stats.h"
 #include "hardware_midi.h"
 #include "live_workers.h"
 #include "meters.h"
@@ -109,6 +110,7 @@ Engine::Engine(InstancePool& plugins, MediaCache& media, EngineOptions options)
                           .callbackOutputs_ = std::make_unique<OutputQueue>()}},
       start_{.options_ = options} {
     control().idleOutputs_.reserve(4096);
+    shared_.counters.deadlines_ = std::make_unique<detail::DeadlineStats>();
     start_.options_.renderBlock = std::clamp<std::uint32_t>(start_.options_.renderBlock, 64, 8192);
     start_.options_.renderAheadMs = std::clamp(start_.options_.renderAheadMs, 10.0, 2000.0);
     for (ExecutorState& x : exec_) x.processing_.reserve(kMaxInstances);
@@ -119,6 +121,8 @@ Engine::Engine(InstancePool& plugins, MediaCache& media, EngineOptions options)
 }
 
 Engine::~Engine() { stop(); }
+
+DeadlineReport Engine::deadlines() const { return shared_.counters.deadlines_->snapshot(); }
 
 #if SUPPLE_ENGINE_OWNER_CHECKS
 void Engine::checkOwner(Owner owner) const noexcept {
@@ -197,7 +201,8 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
         return Error("engine.config", "the engine needs a block size and two outputs", {},
                      "provide a positive block_size and at least two output channels");
     start_.hardwareMidi_ = std::make_unique<detail::HardwareMidiRuntime>();
-    resetAuditions();  // the callback starts with nothing to play (ADR-0094)
+    resetAuditions();                      // the callback starts with nothing to play (ADR-0094)
+    shared_.counters.deadlines_->reset();  // this run's
     shared_.shutdown.shutDown_ = false;
     shared_.shutdown.shutdownRequested_ = false;
     // Before the backend starts: its callbacks push meter entries at once.
@@ -1900,7 +1905,7 @@ void Engine::cycle(const float* const* in, float* const* out, std::uint32_t fram
                 playing != e.shared_.played.reportedPlaying_.load())
                 e.notifyMain();
         }
-    } inCycle(*this, out, frames);
+    };
 #if defined(__linux__)
     // The thread the device calls on, so its page faults can be counted
     // (deadlineThreads()). pthread_self() only reads thread-local storage.
@@ -1941,8 +1946,12 @@ void Engine::cycle(const float* const* in, float* const* out, std::uint32_t fram
             // Why a cycle with bridged calls ran past its period (ADR-0081
             // diagnostics). The waits are summed over this cycle's threads.
             const host::BridgeWaits now = host::bridgeLiveWaits();
-            if (now.calls == waits.calls) return;
+            const bool bridged = now.calls != waits.calls;
+            if (!bridged && period == 0) return;  // the final callback is no quantum
             const std::int64_t took = host::steadyNanoseconds() - start;
+            // Every quantum against its budget, its frames over the rate.
+            if (period > 0) engine.shared_.counters.deadlines_->record(took, period);
+            if (!bridged) return;
             std::int64_t longest =
                 engine.shared_.counters.longestBridgedCycle_.load(std::memory_order_relaxed);
             while (took > longest &&
@@ -1961,6 +1970,9 @@ void Engine::cycle(const float* const* in, float* const* out, std::uint32_t fram
                 engine.shared_.counters.overrunSlowBridge_.fetch_add(1, std::memory_order_relaxed);
         }
     } bridgeCycle(*this, frames);
+    // After bridgeCycle, so that the quantum's time includes the hardware
+    // MIDI lead's delay and the wakes (~InCycle).
+    InCycle inCycle(*this, out, frames);
     start_.hardwareMidi_->begin(*start_.midiSource_, frames);
     if (frames == 0) {  // the backend's final callback: stop every plugin here
         ExecutorState& lx = exec(Executor::Live);
@@ -2024,6 +2036,11 @@ void Engine::cycle(const float* const* in, float* const* out, std::uint32_t fram
     mixAudition(out, frames);
     runSync(in, out, frames, timelineBefore, epochBefore, callback().syncPlayed_);
     callback().syncDevice_ += frames;
+    // The last line, after the audition and LTC and before the hardware MIDI
+    // lead's delay (~InCycle): a NaN or infinity reaches neither the device
+    // nor that delay's history.
+    if (const auto n = detail::scrubNonFinite(out, start_.deviceOutputs_, frames))
+        shared_.counters.deadlines_->scrubbed(n);
 }
 
 void Engine::cycleTransport(const float* const* in, float* const* out,
@@ -2329,7 +2346,11 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
         plan->deviceMidi = callback().deviceMidi_;
         plan->deviceMidiOffset = midiBase;
     }
-    if (plan && !cx.playing_ && !shared_.shutdown.shutDown_.load() && frames <= plan->block) {
+    // A callback longer than the plan's block does not fit its buffers: it
+    // plays silent, counted apart from process errors.
+    const bool fits = !plan || frames <= plan->block;
+    if (!fits) shared_.counters.deadlines_->oversize();
+    if (plan && !cx.playing_ && !shared_.shutdown.shutDown_.load() && fits) {
         // Stopped: plugins keep running (monitored input is heard, editors
         // answer, a sampler loads what its editor picked: it does so only in
         // process()), nothing plays.
@@ -2357,8 +2378,7 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
         shared_.played.cycles_.fetch_add(1, std::memory_order_release);
         return;
     }
-    const bool run =
-        plan && cx.playing_ && !shared_.shutdown.shutDown_.load() && frames <= plan->block;
+    const bool run = plan && cx.playing_ && !shared_.shutdown.shutDown_.load() && fits;
     bool ok = run;
     std::array<const float*, 64> inAt{};
     // The callback's meter stream (P5.3c): the frames it has played in
@@ -2932,6 +2952,11 @@ std::uint32_t Engine::liveRender(const float* const* in, float* const* out, std:
                                  std::uint32_t offset) SUPPLE_RT {
     ExecutorState& lx = exec(Executor::Live);
     detail::Plan& p = *lx.plan_;
+    if (k > p.block) {  // as in the in-callback executor (cycleBody): silent, time holds
+        shared_.counters.deadlines_->oversize();
+        silence(out, 0, k);
+        return k;
+    }
     const void* self = &lx.processing_;
     if (!lx.ready_) {
         if (shared_.rendered.epochDone_.load(std::memory_order_acquire) <
