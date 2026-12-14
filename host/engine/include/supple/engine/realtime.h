@@ -53,6 +53,7 @@ class LiveWorkers;
 class Recorder;
 class HardwareMidiRuntime;
 class DeadlineStats;
+class DeviceSmoother;
 }  // namespace detail
 
 // ADR-0107: Engine checks, in Debug builds without RealtimeSanitizer, that
@@ -692,6 +693,13 @@ struct EngineOptions {
     // Tests: the pool fills every buffer it takes back with loud garbage, so
     // a reuse that fails to clear one is heard.
     bool poisonRecycledBuffers = false;
+    // The callback's transport de-click (engine.md §2.3): where a stop, a
+    // pause, a seek or a gap cuts what the device's playback channels play,
+    // the last sample delivered decays to silence over about 3 ms and the
+    // first program audio after it rises from silence; channels a monitored
+    // path reaches are left alone. Off: the device gets the program as is
+    // (tests comparing raw captures across such cuts).
+    bool smoothTransport = true;
 };
 
 // Output values remain in the host event domain (VST3 normalized). Main-thread
@@ -1255,6 +1263,16 @@ class Engine {
     void silence(float* const* out, std::uint32_t offset, std::uint32_t k) const SUPPLE_RT;
     void writeDevice(const detail::Plan& p, float* const* out, std::uint32_t offset,
                      std::uint32_t k) const SUPPLE_RT;
+    // The transport de-click (EngineOptions::smoothTransport,
+    // device_smoothing.h), on the device outputs an executor has just
+    // written, before the clicks, LTC, the count-in and audition: `k` frames
+    // from `offset`, of which the first `valid` are program audio the
+    // transport plays; `p`'s monitored channels are left alone. A new epoch
+    // cuts (smoothCut); a device silenced outright drops (smoothDrop).
+    void smoothDevice(const detail::Plan* p, float* const* out, std::uint32_t offset,
+                      std::uint32_t k, std::uint32_t valid) SUPPLE_RT;
+    void smoothCut() SUPPLE_RT;
+    void smoothDrop() SUPPLE_RT;
     // `out` advanced by `by` frames, every device channel.
     std::array<float*, 64> advanced(float* const* out, std::uint32_t by) const SUPPLE_RT;
     bool wantNow() const SUPPLE_RT { return callback().want_ && !callback().countHold_; }
@@ -2330,6 +2348,14 @@ class Engine {
         std::uint64_t rtEpoch_ = 0;   // audio thread
         std::uint32_t rtOffset_ = 0;  // audio thread: into the front chunk
         bool rtPrimed_ = false;       // audio thread: played a chunk of rtEpoch_
+        // Audio thread, non-split (pullAhead): after a miss, the device frames
+        // it may still hold silent while the renderer renders a pre-roll's
+        // worth again (bounded: the renderer may wait for what it has to be
+        // played); 0: not re-priming. A new epoch and start() clear it.
+        std::int64_t rtReprime_ = 0;
+        // The transport de-click's state (device_smoothing.h): made with the
+        // engine, reset by start() before the backend runs.
+        std::unique_ptr<detail::DeviceSmoother> smoother_;
         std::uint64_t clickSeekSeen_ = 0;
         double rateEpochStart_ = 0;  // callback-only, unity trajectory before activation
         LoopRange loopC_;            // audio thread: the loop it plays

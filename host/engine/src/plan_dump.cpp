@@ -767,25 +767,25 @@ void dumpHardwareSlot(Dump& d, std::string_view a, const MixSlots::HardwareValue
 
 std::string dumpPlan(const Plan& p) {
     [[maybe_unused]] const auto& [pool, buffers, sessionVersion, generation, nodes, mainMaster,
-                                  outputs, edges, modEdges, modOffsets, modOffsetOf, nodeIndex,
-                                  consoleEncode, consoleDecode, masterPlayrate, rateEnvelope,
-                                  rateEnabled, rateStretch, syncPlan, syncRate, timelines,
-                                  previousTimelines, rateControl, preparedRateBoundary,
-                                  rateHandDevice, rateSeekSequence, rateEpochSeekSequence,
-                                  rateFromGeneration, rateFromUnity, ratePrepared, rateOrigin,
-                                  rateDeviceMargin, rateBackendLatency, rateSourceAhead,
-                                  rateSourceBehind, rateSwitchDevice, rateSafeDevice, rateHorizon,
-                                  rateCrossHorizon, rateControlsChanged, scalarPublication,
-                                  scalarHistory, requestedScalar, rate, smoothFrames, mix,
-                                  startSeconds, outputLatency, block, timeMap, warnings,
-                                  clipPlayers, follow, gestureHolds, projectDir, preparedSources,
-                                  media, instances, graph, anyLive, heldLive, rendererNodes,
-                                  liveNodes, rendererGraph, liveGraph, rendererInstances,
-                                  liveInstances, modules, rendererModules, liveModules,
-                                  rendererMeterNodes, liveMeterNodes, meterNodes, frontier,
-                                  rateOutput, frontierRings, recordTaps, recordRings, handAt,
-                                  handEpoch, handContinuable, liveCarried, split, deviceIn,
-                                  deviceInChannels, deviceRecording, hardwareMidi,
+                                  outputs, monitoredOutputs, edges, modEdges, modOffsets,
+                                  modOffsetOf, nodeIndex, consoleEncode, consoleDecode,
+                                  masterPlayrate, rateEnvelope, rateEnabled, rateStretch, syncPlan,
+                                  syncRate, timelines, previousTimelines, rateControl,
+                                  preparedRateBoundary, rateHandDevice, rateSeekSequence,
+                                  rateEpochSeekSequence, rateFromGeneration, rateFromUnity,
+                                  ratePrepared, rateOrigin, rateDeviceMargin, rateBackendLatency,
+                                  rateSourceAhead, rateSourceBehind, rateSwitchDevice,
+                                  rateSafeDevice, rateHorizon, rateCrossHorizon,
+                                  rateControlsChanged, scalarPublication, scalarHistory,
+                                  requestedScalar, rate, smoothFrames, mix, startSeconds,
+                                  outputLatency, block, timeMap, warnings, clipPlayers, follow,
+                                  gestureHolds, projectDir, preparedSources, media, instances,
+                                  graph, anyLive, heldLive, rendererNodes, liveNodes, rendererGraph,
+                                  liveGraph, rendererInstances, liveInstances, modules,
+                                  rendererModules, liveModules, rendererMeterNodes, liveMeterNodes,
+                                  meterNodes, frontier, rateOutput, frontierRings, recordTaps,
+                                  recordRings, handAt, handEpoch, handContinuable, liveCarried,
+                                  split, deviceIn, deviceInChannels, deviceRecording, hardwareMidi,
                                   midiInputsSettings, midiOutputsSettings, hardwareLead,
                                   hardwareLeadBase, deviceMidi, deviceMidiOffset, processedInputs,
                                   processErrors] = p;
@@ -833,6 +833,7 @@ std::string dumpPlan(const Plan& p) {
         d.put(at(a, "output", i), "tap",
               std::array<std::int64_t, 3>{static_cast<std::int64_t>(p.outputs[i].node),
                                           p.outputs[i].left, p.outputs[i].right});
+    d.put(a, "monitoredOutputs", p.monitoredOutputs);
     d.put(a, "nodes", static_cast<std::uint64_t>(p.nodes.size()));
     for (std::size_t i = 0; i < p.nodes.size(); ++i)
         dumpNode(d, "n" + std::to_string(i), p.nodes[i]);

@@ -1403,6 +1403,12 @@ struct Plan {
     // The masters that play to the device, in project.masters order. Each one
     // is live whenever anything is, and all of them share outputLatency.
     std::vector<OutputTap> outputs;
+    // The device channels (bit c: 0-based channel c, below 64) of the taps
+    // whose master a monitored path reaches (compileLiveRegion: what makes
+    // nodes live, without sync, the masters' promotion or keepLive). The
+    // callback's transport de-click never shapes them (realtime.cpp,
+    // device_smoothing.h).
+    std::uint64_t monitoredOutputs = 0;
     std::vector<Edge> edges;
     std::vector<ModEdge> modEdges;  // modulation routes (ADR-0096), in route id order
     // Telemetry (ADR-0096, M2): each bound target's last offset, written by

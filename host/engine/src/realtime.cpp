@@ -28,6 +28,7 @@
 
 #include <cstring>
 #include "deadline_stats.h"
+#include "device_smoothing.h"
 #include "hardware_midi.h"
 #include "live_workers.h"
 #include "meters.h"
@@ -111,6 +112,7 @@ Engine::Engine(InstancePool& plugins, MediaCache& media, EngineOptions options)
       start_{.options_ = options} {
     control().idleOutputs_.reserve(4096);
     shared_.counters.deadlines_ = std::make_unique<detail::DeadlineStats>();
+    callback().smoother_ = std::make_unique<detail::DeviceSmoother>();  // its curve, off RT
     start_.options_.renderBlock = std::clamp<std::uint32_t>(start_.options_.renderBlock, 64, 8192);
     start_.options_.renderAheadMs = std::clamp(start_.options_.renderAheadMs, 10.0, 2000.0);
     for (ExecutorState& x : exec_) x.processing_.reserve(kMaxInstances);
@@ -245,6 +247,10 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
     shared_.outputs.outputWakeAt_.store(INT64_MAX);
     shared_.outputs.outputWakeSerial_.fetch_add(1);
     callback().outputWakeSeen_ = 0;
+    // Before any callback: nothing of an earlier run sounds or waits to be
+    // smoothed (its first play is never shaped), and no miss is re-priming.
+    callback().smoother_->reset(start_.options_.smoothTransport);
+    callback().rtReprime_ = 0;
     start_.midiSource_ = &backend;  // before any callback (backend_ is set after start returns)
     start_.deviceRate_.store(config.sampleRate, std::memory_order_relaxed);
     callback().syncDevice_ = 0;
@@ -2349,6 +2355,7 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
         // playing, and across a pause and play with no block between,
         // classes C, G and H of the launch sequence test).
         if (xport.seekSeq != cx.seekSeen_) callback().clickAge_ = -1;
+        smoothCut();  // what it plays next does not continue what it played
         // (a) Where the epoch it leaves stopped being heard (ADR-0097, dated
         // 2026-11-26): everything it processed there was handed to the
         // device. It runs every node, so it leaves for both classes.
@@ -2392,6 +2399,7 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
             publishPluginOutputs(*plan, false, callback().rtEpoch_, cx.pos_,
                                  shared_.played.rtStream_.load(), patchSequence);
             writeDevice(*plan, out, 0, frames);
+            smoothDevice(plan, out, 0, frames, 0);  // stopped: no program plays
             // Metering (P5.3c): monitored input is heard as it is produced —
             // there is no play position ahead of it to wait for.
             if (shared_.outputs.meters_)
@@ -2400,6 +2408,7 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
         } else {
             shared_.counters.processErrors_.fetch_add(1);
             silence(out, 0, frames);
+            smoothDrop();
         }
         releaseQuarantined(cx);
         shared_.played.reportedPos_.store(cx.pos_);
@@ -2435,6 +2444,7 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
         publishPluginOutputs(*plan, false, callback().rtEpoch_, cx.pos_, meterStream,
                              patchSequence);
         writeDevice(*plan, out, done, k);
+        smoothDevice(plan, out, done, k, k);  // before the clicks
         addClicks(*plan, out, done, cx.pos_, k);
         if (detail::Recorder* r = shared_.recording.recorder_.load()) {
             const auto timeline =
@@ -2459,6 +2469,7 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
     if (!ok) {
         if (run) shared_.counters.processErrors_.fetch_add(1);
         silence(out, 0, frames);
+        smoothDrop();  // the parts it shaped before the failure are silent too
     }
     if (run) releaseQuarantined(cx);
     if (ok && run) {
@@ -2492,6 +2503,20 @@ void Engine::writeDevice(const detail::Plan& p, float* const* out, std::uint32_t
     detail::writeOutputs(p, out, start_.deviceOutputs_, offset, k);
 }
 
+void Engine::smoothDevice(const detail::Plan* p, float* const* out, std::uint32_t offset,
+                          std::uint32_t k, std::uint32_t valid) SUPPLE_RT {
+    callback().smoother_->apply(out, start_.deviceOutputs_, offset, k, valid,
+                                p ? p->monitoredOutputs : 0,
+                                start_.deviceRate_.load(std::memory_order_relaxed));
+}
+
+void Engine::smoothCut() SUPPLE_RT { callback().smoother_->cut(); }
+
+void Engine::smoothDrop() SUPPLE_RT {
+    callback().smoother_->drop(start_.deviceOutputs_,
+                               start_.deviceRate_.load(std::memory_order_relaxed));
+}
+
 std::array<float*, 64> Engine::advanced(float* const* out, std::uint32_t by) const SUPPLE_RT {
     std::array<float*, 64> at{};
     for (std::uint32_t c = 0; c < start_.deviceOutputs_; ++c) at[c] = out[c] + by;
@@ -2515,10 +2540,23 @@ Engine::Pulled Engine::pullAhead(float* const* out, std::uint32_t frames) SUPPLE
     }
     if (lx.plan_)  // a recorded master's ring flushes with it (ADR-0057)
         for (const auto& record : lx.plan_->recordRings) record->dropBefore(e);
-    if (!callback().rtPrimed_ && !primeReady(e, frames)) {  // pre-roll: time holds still
+    // Pre-roll: time holds still. After a miss it holds again until the
+    // renderer is a pre-roll ahead (rtReprime_), so that playback does not
+    // resume a few frames at a time, and each cycle it holds is a miss too.
+    // That hold is bounded (a pre-roll's worth of device frames, then it
+    // plays what there is): the renderer may be waiting for what it has
+    // rendered to be played.
+    const bool reprime = callback().rtPrimed_ && callback().rtReprime_ > 0;
+    if ((!callback().rtPrimed_ || reprime) && !primeReady(e, frames)) {
         silence(out, 0, frames);
+        if (reprime) {
+            callback().rtReprime_ = std::max<std::int64_t>(0, callback().rtReprime_ - frames);
+            if (shared_.xport.wantPlaying_.load(std::memory_order_relaxed))
+                shared_.counters.misses_.fetch_add(1, std::memory_order_relaxed);
+        }
         return {kNothingPlayed, 0, 0, false};
     }
+    callback().rtReprime_ = 0;
     std::uint32_t done = 0;
     while (done < frames) {
         const detail::Chunk* c = ring.front();
@@ -2578,8 +2616,10 @@ Engine::Pulled Engine::pullAhead(float* const* out, std::uint32_t frames) SUPPLE
     if (done > 0) callback().rtPrimed_ = true;
     if (done < frames) {
         silence(out, done, frames - done);
-        if (callback().rtPrimed_ && shared_.xport.wantPlaying_.load(std::memory_order_relaxed))
+        if (callback().rtPrimed_ && shared_.xport.wantPlaying_.load(std::memory_order_relaxed)) {
             shared_.counters.misses_.fetch_add(1, std::memory_order_relaxed);
+            callback().rtReprime_ = prerollFrames(frames);  // re-prime before playing on
+        }
     }
     return {first, done, firstStream, false};
 }
@@ -2929,6 +2969,7 @@ bool Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         callback().rtEpoch_ = t.epoch;
         callback().rtOffset_ = 0;
         callback().rtPrimed_ = false;
+        callback().rtReprime_ = 0;   // its pre-roll is no miss
         callback().loopC_ = t.loop;  // the renderer takes the loop with the epoch too
         shared_.played.rtEpochSeen_.store(callback().rtEpoch_, std::memory_order_release);
         wakeRenderer();
@@ -2962,6 +3003,7 @@ void Engine::anticipativeCycle(const float* const* in, float* const* out, std::u
             callback().clickAge_ = -1;
             callback().clickSeekSeen_ = xport.seekSeq;
         }
+        smoothCut();  // what it plays next does not continue what it played
         // (a) Where the epoch it leaves stopped being heard: what it
         // consumed of it (ADR-0097, dated 2026-11-26), before it plays
         // anything newer. The live region has no start/stop of its own: it
@@ -3025,6 +3067,7 @@ void Engine::anticipativeCycle(const float* const* in, float* const* out, std::u
             k = liveRender(ins, outAt.data(), k, midiBase + done);
         } else if (callback().countHold_) {  // counting in: the rendered audio waits
             silence(outAt.data(), 0, k);
+            smoothDevice(lx.plan_, outAt.data(), 0, k, 0);
         } else {
             // Nothing runs here, but the launch queue still hears from the
             // callback: its horizon, and that it has nothing of an applied
@@ -3033,6 +3076,8 @@ void Engine::anticipativeCycle(const float* const* in, float* const* out, std::u
                 (void)launchesAt(*lx.plan_, NodeClass::Live, e, playedStream(e), k, Side::Callback);
             const Pulled played = pullAhead(outAt.data(), k);
             if (played.wrapped) k = played.frames;  // the rest continues at the loop start
+            // What it played is program audio, the rest pre-roll or a gap.
+            smoothDevice(lx.plan_, outAt.data(), 0, k, played.frames);
             if (played.first != kNothingPlayed && lx.plan_)
                 addClicks(*lx.plan_, outAt.data(), 0, played.first, played.frames);
             if (lx.plan_ && played.first != kNothingPlayed)
@@ -3067,13 +3112,16 @@ std::uint32_t Engine::liveRender(const float* const* in, float* const* out, std:
     if (k > p.block) {  // as in the in-callback executor (cycleBody): silent, time holds
         shared_.counters.deadlines_->oversize();
         silence(out, 0, k);
+        smoothDrop();
         return k;
     }
+    callback().rtReprime_ = 0;  // pullAhead's alone: the split clock never holds for it
     const void* self = &lx.processing_;
     if (!lx.ready_) {
         if (shared_.rendered.epochDone_.load(std::memory_order_acquire) <
             callback().rtEpoch_) {  // not placed yet
             silence(out, 0, k);
+            smoothDevice(&p, out, 0, k, 0);
             return k;
         }
         lx.pos_ = playedPosition(callback().rtEpoch_, shared_.rendered.epochStart_.load());
@@ -3114,6 +3162,7 @@ std::uint32_t Engine::liveRender(const float* const* in, float* const* out, std:
         if (!primeReady(callback().rtEpoch_, k)) playing = false;
     }
     std::uint32_t found = k;
+    std::uint32_t heard = k;  // the frontier's alone: a record ring's gap is never heard
     for (std::size_t j = 0; j < p.frontier.size(); ++j) {
         detail::Edge& e = p.edges[p.frontier[j]];
         const std::uint32_t got =
@@ -3122,6 +3171,7 @@ std::uint32_t Engine::liveRender(const float* const* in, float* const* out, std:
                     : 0;
         if (!playing) e.frontierBuf.clear(k);
         found = std::min(found, got);
+        heard = std::min(heard, got);
     }
     for (detail::RecordTap& tap : p.recordTaps) {  // recorded masters (ADR-0057)
         if (tap.ring < 0) continue;
@@ -3164,10 +3214,15 @@ std::uint32_t Engine::liveRender(const float* const* in, float* const* out, std:
     if (ok && shared_.outputs.meters_ && (playing || !wantNow()))
         pushMeters(*shared_.outputs.meters_, p, p.liveMeterNodes, callback().rtEpoch_, lx.stream_,
                    k, false);
-    if (ok)
+    if (ok) {
         writeDevice(p, out, 0, k);
-    else
+        // Program audio where the transport plays and the frontier delivered;
+        // the live nodes themselves are never cut (monitoredOutputs).
+        smoothDevice(&p, out, 0, k, playing ? heard : 0);
+    } else {
         silence(out, 0, k);
+        smoothDrop();
+    }
     if (playing) addClicks(p, out, 0, lx.pos_, k);
     if (playing) {
         if (detail::Recorder* r = shared_.recording.recorder_.load()) {
