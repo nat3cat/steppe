@@ -806,20 +806,21 @@ TEST_CASE("a playrate drag as the device period shrinks lands past the longer pe
     engine.service();
     REQUIRE(EngineTestAccess::aheadFrames(engine) == 4096 + 256);
     REQUIRE(engine.awaitRendered(EngineTestAccess::played(engine) + 4096 + 256));
-    const auto far = std::max(plan.timelines[0]->frontier(), plan.timelines[1]->frontier());
+    const auto previousFrontier =
+        std::max(plan.timelines[0]->frontier(), plan.timelines[1]->frontier());
     backend.period = 128;
     engine.service();
     REQUIRE(EngineTestAccess::aheadFrames(engine) == 512);
     // The short horizon alone would place a move before what is prepared.
     const auto rendered = EngineTestAccess::played(engine) + 512;
-    REQUIRE(far >
+    REQUIRE(previousFrontier >
             rendered + static_cast<std::int64_t>(plan.block) + detail::rateReserve(plan, rendered));
     session = reshaped(session, 0.9);  // the drag's first move, at the shrink
     REQUIRE(engine.load(session));
     REQUIRE(engine.planGeneration() == generation);  // a knob move: no compile
     REQUIRE_FALSE(plan.scalarHistory.empty());
     const auto placed = plan.scalarHistory.back().device;
-    CHECK(placed >= far);
+    CHECK(placed >= previousFrontier);
     // The old frontier can stand still until the queued audio plays.
     // Moves on the same frame must retain their order.
     auto previous = placed;
