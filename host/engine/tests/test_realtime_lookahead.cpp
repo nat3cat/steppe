@@ -4,9 +4,11 @@
 #include <doctest/doctest.h>
 #include "../../../tests/file_platform.h"
 
+#include <atomic>
 #include <bit>
 
 #include "deadline_stats.h"
+#include "engine_test_access.h"
 #include "realtime_support.h"
 
 // A take chain compensated for the 64-frame latency after its instrument
@@ -730,4 +732,160 @@ TEST_CASE("deadline: a callback longer than the plan's block plays silent, count
             CHECK(std::all_of(channel.begin(), channel.end(), [](float v) { return v == 0.0f; }));
         engine.stop();
     }
+}
+
+namespace {
+// A manual device whose period and output latency the test moves, reported
+// as a backend reports them (status(): read by start, service and a compile).
+class TimedDummy final : public DummyBackend {
+  public:
+    TimedDummy() : DummyBackend({.mode = DummyBackend::Mode::Manual}) {}
+    BackendStatus status() const override {
+        auto s = DummyBackend::status();
+        if (const auto p = period.load()) s.period = p;
+        s.outputLatency = latency.load();
+        return s;
+    }
+    std::atomic<std::uint32_t> period{0}, latency{0};  // period 0: the block
+};
+
+// `s` at playrate `rate`; `tracks` empty tracks more make it a structural
+// edit, and `sends` hardware MIDI sends from the first of them (over 256
+// cannot compile: engine.midi_budget).
+model::Session reshaped(const model::Session& s, double rate, int tracks = 0, int sends = 0) {
+    model::EditTxn t(s, s.version + 1);
+    auto project = t.project();
+    project.playrate.rate = rate;
+    t.setProject(project);
+    for (int i = 0; i < tracks; ++i) {
+        model::Track tr;
+        tr.name = "Empty";
+        tr.parent = kMaster;
+        const Id track = t.create(tr);
+        t.modify<model::Track>(kMaster, [&](model::Track& m) { m.children.push_back(track); });
+        for (; i == 0 && sends > 0; --sends) {
+            model::Route send;
+            send.from.track = track;
+            send.to.midiDevice = "nowhere";
+            send.midi = model::MidiRouting{};
+            t.create(send);
+        }
+    }
+    return t.commit().value();
+}
+}  // namespace
+
+TEST_CASE("a playrate drag as the device period shrinks lands past the longer period's frontier" *
+          doctest::description("rt")) {
+    // The render-ahead follows the device period. A long period
+    // let the renderer prepare its timelines far ahead; a short one then
+    // shrinks the horizon the move's placement estimates from. The drag's
+    // moves still land past every frame prepared (the reservations), with
+    // no recovery seek, no compile, and the rate where they put it.
+    auto pool = makePool();
+    MediaCache media;
+    TimedDummy backend;
+    Engine engine(pool, media, {.renderBlock = 256, .renderAheadMs = 5, .workers = 0});
+    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto session = reshaped(synthSession(), 0.8);
+    REQUIRE(engine.load(session));
+    engine.play();
+    const auto cycle = [&] {
+        REQUIRE(engine.awaitRendered((backend.cycles() + 1) * 128));
+        backend.run(1);
+        engine.service();
+    };
+    for (int i = 0; i < 16; ++i) cycle();
+    const detail::Plan& plan = EngineTestAccess::latestPlan(engine);
+    REQUIRE(plan.rateEnabled);
+    REQUIRE_FALSE(plan.rendererNodes.empty());
+    const auto generation = engine.planGeneration();
+    const auto epoch = EngineTestAccess::epoch(engine);
+    backend.period = 4096;
+    engine.service();
+    REQUIRE(EngineTestAccess::aheadFrames(engine) == 4096 + 256);
+    REQUIRE(engine.awaitRendered(EngineTestAccess::played(engine) + 4096 + 256));
+    const auto far = std::max(plan.timelines[0]->frontier(), plan.timelines[1]->frontier());
+    backend.period = 128;
+    engine.service();
+    REQUIRE(EngineTestAccess::aheadFrames(engine) == 512);
+    // The short horizon alone would place a move before what is prepared.
+    const auto rendered = EngineTestAccess::played(engine) + 512;
+    REQUIRE(far >
+            rendered + static_cast<std::int64_t>(plan.block) + detail::rateReserve(plan, rendered));
+    session = reshaped(session, 0.9);  // the drag's first move, at the shrink
+    REQUIRE(engine.load(session));
+    REQUIRE(engine.planGeneration() == generation);  // a knob move: no compile
+    REQUIRE_FALSE(plan.scalarHistory.empty());
+    const auto placed = plan.scalarHistory.back().device;
+    CHECK(placed >= far);
+    // The old frontier can stand still until the queued audio plays.
+    // Moves on the same frame must retain their order.
+    auto previous = placed;
+    for (const double rate : {0.95, 1.1}) {  // the drag goes on between cycles
+        cycle();
+        cycle();
+        session = reshaped(session, rate);
+        REQUIRE(engine.load(session));
+        REQUIRE(engine.planGeneration() == generation);
+        REQUIRE_FALSE(plan.scalarHistory.empty());
+        const auto& move = plan.scalarHistory.back();
+        CHECK(move.device >= previous);
+        CHECK(move.rate == rate);
+        previous = move.device;
+    }
+    for (int i = 0; i < 400 && plan.timelines[0]->frontier() <= placed + 640; ++i) cycle();
+    CHECK(plan.timelines[0]->rate(placed - 1) == doctest::Approx(0.8));
+    CHECK(plan.timelines[0]->rate(placed + 640) > 0.8);
+    for (int i = 0; i < 1000; ++i) cycle();           // the ramps and smoothing settle
+    CHECK(EngineTestAccess::epoch(engine) == epoch);  // nothing played late: no recovery seek
+    CHECK(engine.planGeneration() == generation);
+    CHECK(engine.effectivePlayrate() == doctest::Approx(1.1));
+    CHECK(engine.processErrors() == 0);
+    engine.stop();
+}
+
+TEST_CASE("a device latency that moves while a playrate edit waits compiles once, at that latency" *
+          doctest::description("rt")) {
+    // A structural edit inside a prepared playrate span is deferred; the
+    // device's output latency moves meanwhile. The deferred compile takes
+    // the new latency and nothing compiles again for it. When that compile
+    // fails, the playing session is compiled again for the latency instead
+    // (it was latched while deferred, and lost, before).
+    for (const bool anticipative : {false, true})
+        for (const bool fails : {false, true}) {
+            CAPTURE(anticipative);
+            CAPTURE(fails);
+            auto pool = makePool();
+            MediaCache media;
+            TimedDummy backend;
+            Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
+            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+            const auto first = reshaped(synthSession(), 0.8);
+            REQUIRE(engine.load(first));
+            engine.play();
+            const auto cycle = [&] {
+                if (anticipative) REQUIRE(engine.awaitRendered((backend.cycles() + 1) * 128));
+                backend.run(1);
+                engine.service();
+            };
+            for (int i = 0; i < 16; ++i) cycle();
+            // A new trajectory and a structure: compiled, with its span ahead.
+            const auto playing = reshaped(first, 0.9, 1);
+            REQUIRE(engine.load(playing));
+            const auto compiled = engine.planGeneration();
+            REQUIRE(engine.load(reshaped(playing, 0.9, 1, fails ? 257 : 0)));
+            REQUIRE(engine.planGeneration() == compiled);  // deferred
+            backend.latency = 1024;
+            engine.service();
+            CHECK(engine.planGeneration() == compiled);  // nothing compiles inside the span
+            for (int i = 0; i < 400 && engine.planGeneration() == compiled; ++i) cycle();
+            CHECK(engine.planGeneration() == compiled + 1);
+            const detail::Plan& plan = EngineTestAccess::latestPlan(engine);
+            CHECK(plan.rateBackendLatency - plan.hardwareLead == 1024);
+            for (int i = 0; i < 64; ++i) cycle();
+            CHECK(engine.planGeneration() == compiled + 1);  // once
+            CHECK(engine.processErrors() == 0);
+            engine.stop();
+        }
 }

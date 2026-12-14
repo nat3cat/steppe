@@ -1661,7 +1661,9 @@ void Engine::service(const BackendStatus* device) {
         !shared_.xport.wantPlaying_.load(std::memory_order_acquire) &&
         !shared_.played.reportedPlaying_.load(std::memory_order_acquire))
         reload = true;
-    const bool deviceReload = deviceLatencyMoved();
+    // Not while an edit is deferred: its compile takes the device as it is
+    // then, and a latency latched now is lost when that compile fails.
+    const bool deviceReload = !control().rateDeferred_ && deviceLatencyMoved();
     if ((reload || deviceReload) && !control().rateDeferred_ && control().backend_ &&
         control().latest_) {
         const auto session = *control().latest_;
