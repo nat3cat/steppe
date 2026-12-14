@@ -613,29 +613,25 @@ keeps its state word as its value text ("follow page",
 "follow off", "follow smooth"); position in bars|beats and
 time, tempo/meter and playrate; the bar's buttons, fields and readouts share
 one centre line);
-the top bar (`chrome`): the menus, then the toolbar (actions, §6: only what
-the transport bar and the track panel's header (§4.3) do not already have —
-undo, redo and the actions list by default; set off from the menus by an
-upright rule, its buttons quiet at rest, §7), and at its right end, just
-left of the sidebar button (§4.14), the engine readout in words
-(`engineReadout`, `Chrome::setEngineReadout`): what the device runs at, quiet
-(`chrome.engine`), as "48 kHz · 256 samples" (the buffer is the device's
-period, e.g. the JACK quantum, or the engine's block for a backend without
-one); before it, 8 units apart (`chrome.engine.gap`, hidden unless both say
-something), in bold `meter-hot` and only while there is something to say
-(`chrome.engine.problems`), "Audio stopped" for an engine that is not
-running, or what has gone wrong since it started, each count with its noun
-and none shown at zero: dropouts (device xruns and late bridged cycles), render gaps
-(anticipation misses) and plug-in errors (`processErrors`); 10 units then
-separate the readout from the sidebar button, and all share the bar's centre
-line. The transport bar reads it (`TransportBar::sync`, on its counters'
-rule: on each event pass while stopped, at 4 Hz while playing, recording or
-following an external clock) and hands it on (`TransportBar::onEngineReadout`,
-`Shell::onEngineReadout`); the top bar keeps the text across its rebuilds (a
-toolbar or menu edit, `setMenuSource`) and changes nothing for text it already
-shows. `engine.status` has the full telemetry. The arrange area (track control panel + timeline);
-bottom docks for the mixer and MIDI editor, and the side panel at the right
-edge (§4.14: the inspector and the history); separate
+the top bar (`chrome`) holds the menus and toolbar (actions from §6, undo, redo
+and the actions list by default, separated from the menus by an upright rule,
+with buttons quiet at rest, §7). At its right end, 10 units left of the
+sidebar button (§4.14) and on the same centre line, sits the engine readout
+(`engineReadout`, `Chrome::setEngineReadout`). Quiet format text
+(`chrome.engine`) shows rate and buffer size, such as "48 kHz · 256 samples"
+(using the device period when available, or the engine block size). Eight
+units before it (`chrome.engine.gap`, hidden unless both parts appear), bold
+`meter-hot` text (`chrome.engine.problems`) shows "Audio stopped" while
+stopped or nonzero fault counts since start for dropouts (device xruns plus
+late bridged cycles), render gaps (anticipation misses) and processing errors
+(`processErrors`, covering start, processing or signal faults).
+`TransportBar::sync` reads `EngineApp::deviceReadout()` on each event pass
+while stopped and at 4 Hz while playing, recording or synced, forwarding it
+through `TransportBar::onEngineReadout` and `Shell::onEngineReadout`. The top
+bar keeps the text across rebuilds (`setMenuSource`) and skips unchanged text.
+Full telemetry lives in `engine.status`. The arrange area holds the track
+control panel and timeline, with bottom docks for the mixer and MIDI editor, a
+side panel at the right edge (§4.14) for the inspector and history, and
 floating windows for the FX chain, routing matrix and plugin GUIs. Render and
 other dialogs remain popups. Window layout is UI state (§1.2).
 
@@ -1777,14 +1773,15 @@ Each row's second line starts with a badge saying where the plug-in runs:
 `inherit`, where the plug-in isolation preference placed it when its
 instance was made, with `(default)` (`fx.describe isolation_effective`,
 ADR-0081). `· offline` and `· failed` follow when they apply.
-A failed effect (`engine.status failed_fx`) shows its mode in `ink-quiet` followed by "failed" in the
-`meter-clip` colour (no more red than that) on the second line, and on the first line Restart and, when the
-death of its bridge left a crash report (`failed_errors[].incident`, the `incident` of the
-`fx.failed` event; topic 7d), a quiet "Show report" button beside it, so the two answers to a failure
-sit together; it raises the main window and opens the
-crash viewer (Help > Crash reports…) on that incident. A failure with no report has no such button. If the
-report was deleted since, or is past what is kept, the viewer says "That report is no longer on this
-computer. These are the ones left." in its status line and selects nothing in particular.
+A failed effect (`EngineApp::reportedFailures()`, updated on `EngineApp::tick()`
+with each failure's reason and optional crash report ID) shows its mode in
+`ink-quiet` followed by "failed" in `meter-clip` on the second line, with
+**Restart** on the first line. When a bridge death left a crash report
+(`incident`, matching `fx.failed` and `engine.status.failed_errors`), a quiet
+**Show report** button sits beside **Restart** and raises the main window to
+open the crash viewer (Help > Crash reports…) on that incident. If that report
+is missing or pruned, the viewer notes "That report is no longer on this
+computer. These are the ones left." in its status line with no selection.
 Below come the knobs of its Macro modules
 (`com.suppleaudio.rack.macro`), grouped under each Macro's label (else
 "Macro"). Only a knob whose output (`macro_N` out of `out_N`) is cabled
@@ -4445,10 +4442,17 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   input also None (playback only); ASIO uses the output device both ways),
   **Sample rate** (the device's or graph's own rate, or 44.1–192 kHz),
   **Buffer size** (32–2048 frames, with milliseconds) and, for JACK,
-  **PipeWire graph** (Request, shared with other apps, or Force). A short note says what the choices mean on that system, and
-  status lines show the running backend, rate, block, device period and
-  output latency, a needed restart, or why the engine is not running.
-  Restart audio and Stop audio buttons follow. For the native device the
+  **PipeWire graph** (Request, shared with other apps, or Force). A short note
+  explains what the choices mean on that system. Status lines read
+  `EngineApp::deviceReadout()` to show the running backend, rate, block, device
+  period and output latency, a needed restart ("The device changed or went away.
+  Restart audio."), or why audio is stopped. While running cleanly, the status
+  appends `Callback load (99th percentile)` since engine start, either
+  "pending." before any quantum runs or the rounded percentage of buffer time
+  (saturating at "200% or more") and the count of callbacks over budget. Both
+  figures compare callback duration against the frame budget and track overruns
+  independently from audible dropouts. Restart audio and Stop audio buttons
+  follow. For the native device the
   heading has **Refresh** (`AudioDeviceDialog::rescan`), which lists the
   devices again: PortAudio sees a device plugged in since only when nothing
   holds it, so a running engine is stopped (`engine.stop`), the devices
@@ -4980,49 +4984,60 @@ evidence the plug-in was fine, so a new report for that build makes the question
 and the entry is removed once it is answered (a cancelled question changes nothing on disk). Remembering is rewritten by `Preferences::save`; the GUI
 is its only writer.
 
-**Disabled and failed plug-ins are marked (topic 7d; delivered).** One word for
-the state everywhere: the question says "Disable it this time", the marks say "disabled",
-Preferences says "Disabled", and **Enable** is its opposite. A plug-in this run has disabled
-(`plugin.override` mode `disable`: the question, an agent, or a remembered choice;
-`engine.status.disabled_fx`) is marked wherever its fx shows, in the one colour the feature has
-(`meter-hot`, the banner's bar). A plug-in that failed (`engine.status.failed_fx`, covering bridge failures,
-refused reactivations and quarantined processing or non-finite faults under
-ADR-0112) is marked the same way in `meter-clip`.
+**Disabled and failed plug-ins are marked (topic 7d, delivered).** Disabled
+plug-ins (`plugin.override` mode `disable`, listed in
+`engine.status.disabled_fx`) share one label ("disabled"), one accent colour
+(`meter-hot`) and **Enable** as their recovery action. Failed plug-ins (bridge
+failures, refused reactivations, quarantined processing errors or non-finite
+faults under ADR-0112) share `meter-clip`. A disabled override takes precedence
+over a failed state everywhere, including while an earlier failure report
+remains, and both take precedence over offline and bypassed in the mixer.
 
-*The mixer's slot has four states of the one 18-unit slot,* each in the slot's place and size.
-Bypassed: the name dimmed and struck through, a solid outline. Offline: the name dimmed inside a
-dashed outline, no strike. **Disabled: the solid outline, no strike, the name in `ink-quiet` and a
-2-unit bar in `meter-hot` down the slot's left edge, inside the outline** (it does not shift the
-slot). **Failed: the same slot with the bar in `meter-clip`.** The words follow the others'
-(`valueText` ends " (bypassed)", " (offline)", " (disabled)" or " (failed)"), and disabled and
-failed win over offline and bypassed since they are the ones that need the person; disabled wins over
-failed (a disabled plug-in is not loaded). A click on a disabled slot puts "<name> is disabled for
-this run and not loaded. Right-click it to enable it." in the status line. Its context
-menu starts with **Enable**. Clicking a failed slot, double-clicking its FX row or pressing
-**UI** shows the name, the reason from `failed_errors` when available, and "Restart it in
-the FX window." No editor opens. One rule gives "fx" its warning
-colour, in the mixer's strip and in the track list's row alike: **the track's chain (or input chain)
-holds a plug-in that is disabled or failed** (`FxAttention::chainNeeds`, `ui::Button::setTextColor`,
-beside `setEmphasis`; the track list takes it through `TcpCallbacks::fxNeedsAttention`). In the
-mixer "fx" sits at the left of the plug-in list's own line (`mixer.fxrow.<track>`, the button `mixer.fxadd.<track>`),
-so it is the one sign the strip keeps when the slot is scrolled out of the list. The marks follow
-the engine, not the project: `FxAttention` reads `engine.status` at most twice a second and the
-overrides' version, and a change rebuilds the strips and refreshes the rows.
-The FX window's row has its name in `ink-quiet`, a 2-unit bar at
-its left edge, and **Enable** as its one boxed button in that state: bypass, offline, UI, params and
-presets are off (faint) since they act on a plug-in that is not loaded, and Remove goes quiet. Its
-second line reads "disabled after an unexpected close · audio passes through" in `ink-quiet` (a
-sentence, not a value) in place of the isolation badge. Nothing opens an editor for it: a double-click
-on the row (or a click on the mixer slot) puts "<name> is disabled for this run and not loaded" and
-how to enable it in the window's status line (the toolkit has no hover tooltips; the reason is on
-screen in the row's second line and the status line). A rack's plug-in module has a 2-unit bar down its left
-edge, its title in `ink-faint`, "disabled" in `ink-quiet` where the vendor line is, and its jacks'
-rings in `ink-faint` (they carry nothing); its menu starts with **Enable**. A disabled plug-in in a
-rack is otherwise silent and says nothing more (a project that opens with one is not asked about
-again). Enable is the action `ui.fx.enable` (an `fx` id): `plugin.override` mode `normal` for the
-plug-in, and the reports its suspicion rests on are settled as in "Load it normally". An override is
-not in the project, so the windows follow `EngineApp::loadOverridesVersion()` as well as the
-project's version.
+`EngineApp::tick()` maintains `EngineApp::reportedFailures()` with each failed
+instance's reason and optional crash report ID (matching `fx.failed` and
+`engine.status.failed_errors`). The mixer, track list, FX window and rack
+window each hold an `FxAttention` that compares `EngineApp::reportedFailures()`
+and `EngineApp::loadOverridesVersion()` on its regular tick or sync pass and
+refreshes whenever either changes.
+
+*Mixer and track list.* Each 18-unit mixer slot keeps its size across four
+states with matching `valueText` suffixes (" (bypassed)", " (offline)",
+" (disabled)", " (failed)"). Bypassed dims and strikes through the name in a
+solid outline, offline dims it in a dashed outline, disabled dims it in
+`ink-quiet` with a solid outline and a 2-unit `meter-hot` inner left bar, and
+failed uses the same layout with a `meter-clip` bar. Clicking a disabled slot
+prints "<name> is disabled for this run and not loaded. Right-click it to
+enable it." in the status line, and its context menu starts with **Enable**.
+Clicking a failed slot prints the name, the failure reason when present and
+"Restart it in the FX window." and keeps the editor closed. One rule
+(`FxAttention::chainNeeds`, via `TcpCallbacks::fxNeedsAttention`) turns the
+track's "fx" button (`mixer.fxadd.<track>` on `mixer.fxrow.<track>` and the
+track list's "fx") amber whenever the main or input chain holds a disabled or
+failed plug-in.
+
+*FX window.* A disabled row shows its name in `ink-quiet`, a 2-unit `meter-hot`
+left bar, "disabled after an unexpected close · audio passes through" where the
+isolation badge sits, boxed **Enable**, quiet Remove and disabled bypass,
+offline, UI, params and presets controls. Double-clicking the row prints the
+disabled notice and enable instruction in the status line. A failed row shows
+`· failed` in `meter-clip` beside its isolation mode, offers **Restart** and
+**Show report** (when a crash report ID is present), and double-clicking it or
+pressing **UI** prints the failure reason and restart instruction while keeping
+the editor closed.
+
+*Racks.* A disabled plug-in module shows a 2-unit `meter-hot` left bar, its
+title and jack rings in `ink-faint` (carrying silence), "disabled" in
+`ink-quiet` on the vendor line, and **Enable** first in its right-click menu. A
+failed plug-in module shows a 2-unit left bar and "failed" on the vendor
+line, both in `meter-clip`. Its jacks keep
+their signal colour because a failed effect passes latency-compensated dry
+audio. Clicking a failed module prints its name, failure reason when present
+and "Right-click the module and choose Restart." in the rack status bar and
+keeps the editor closed. Right-clicking a failed module offers **Restart**
+(`fx.restart`) and omits **Open editor**.
+
+**Enable** runs `ui.fx.enable` (`plugin.override` mode `normal` for that
+plug-in and settles the crash reports behind its suspicion).
 
 Recovery (ADR-0078) stays its own offer. No upload or global OS-reporting changes. See
 diagnostics.md and STATUS for delivery scope.

@@ -3,6 +3,7 @@
 #include "supple/engine/app.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <limits>
 
@@ -465,20 +466,40 @@ void EngineApp::consumePluginOutputs() {
     }
 }
 
-void EngineApp::checkFailures() {
+void EngineApp::checkFailures(EngineStatus* status) {
     const auto failed = pool_->failedErrors();
-    std::erase_if(reportedFailures_, [&](model::Id id) {
-        return std::none_of(failed.begin(), failed.end(),
-                            [id](const auto& entry) { return entry.first == id; });
-    });
-    for (const auto& [id, error] : failed) {
-        if (!reportedFailures_.insert(id).second) continue;
-        auto payload = json::Value::object(
-            {{"fx", id.str()}, {"reason", error.message}, {"error", cmd::encodeError(error)}});
-        if (auto incident = pool_->failureIncident(id); !incident.empty())
-            payload["incident"] = std::move(incident);
-        emit("fx.failed", std::move(payload));
+    // Merge with reportedFailures_ in instance order. A recovered ID can then fail afresh.
+    assert(std::is_sorted(failed.begin(), failed.end(),
+                          [](const auto& a, const auto& b) { return a.first < b.first; }));
+    if (failed.empty()) {
+        reportedFailures_.clear();
+        return;
     }
+    const auto before = reportedFailures_.key_comp();
+    auto kept = reportedFailures_.begin();
+    for (const auto& [id, error] : failed) {
+        while (kept != reportedFailures_.end() && before(kept->first, id))
+            kept = reportedFailures_.erase(kept);  // recovered
+        FxFailure now{error.message, pool_->failureIncident(id)};
+        const bool fresh = kept == reportedFailures_.end() || kept->first != id;
+        if (fresh)
+            kept = reportedFailures_.emplace_hint(kept, id, std::move(now));
+        else if (kept->second != now)
+            kept->second = std::move(now);  // an incident observed later; no second fx.failed
+        if (fresh || status) {
+            // fx.failed and failed_errors carry one shape.
+            auto payload = json::Value::object(
+                {{"fx", id.str()}, {"reason", error.message}, {"error", cmd::encodeError(error)}});
+            if (!kept->second.incident.empty()) payload["incident"] = kept->second.incident;
+            if (status) {
+                status->failedFx.push_back(id.str());
+                status->failedErrors.asArray().push_back(payload);
+            }
+            if (fresh) emit("fx.failed", std::move(payload));
+        }
+        ++kept;
+    }
+    reportedFailures_.erase(kept, reportedFailures_.end());
 }
 
 }  // namespace supple::engine

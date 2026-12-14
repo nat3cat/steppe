@@ -449,9 +449,9 @@ void registerFxCommands(cmd::Registry& registry) {
     }();
     [&] {
         Command<FxRef, Empty> c("fx.restart", Kind::Action);
-        c.summary = "Re-create a plugin instance from its saved patch/state (after a crash).";
+        c.summary = "Recreate a plugin instance from its saved patch or state.";
         c.description =
-            "engine.status lists failed_fx: isolated plugins whose process crashed or hung. "
+            "engine.status lists failed instances in failed_fx and reasons in failed_errors. "
             "The new instance starts from the model's patch or state.";
         c.tags = {"fx"};
         c.args = schema::object<FxRef>("fx_ref")

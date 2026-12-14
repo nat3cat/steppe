@@ -368,11 +368,11 @@ Rules:
 - `ObjectBuilder<T>::unknownMembers(Policy)` sets the per-object policy
   (default: inherit from DecodeOptions).
 - Nested objects, arrays of objects, maps of variants all compose.
-- `ObjectBuilder<T>::field(name, member, schema)` works with member pointers of
-  any supported type (`bool`, integral types, `double`, `float`, `std::string`,
-  enums with enumeration schemas, `std::vector`, `std::map<std::string,_>`,
-  `std::optional`, `std::variant` with variant schemas, `json::Value`, and any
-  struct with an object schema).
+- `ObjectBuilder<T>::field(name, member, schema)` accepts member pointers of `T`
+  or an unambiguous public non-virtual base of `T` for any supported type
+  (`bool`, integral types, `double`, `float`, `std::string`, enums with enumeration schemas,
+  `std::vector`, `std::map<std::string,_>`, `std::optional`, `std::variant` with
+  variant schemas, `json::Value`, and any struct with an object schema).
 - **Type inference:** omitting the third `schema` argument on `.field(name,
   member)` infers an unconstrained schema (`detail::fieldSchema<M>()`, cached
   per type) for `bool`, integral types (`std::int64_t` → `integer()`, others →

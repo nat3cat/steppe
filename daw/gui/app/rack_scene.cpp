@@ -151,8 +151,8 @@ std::string moduleTitle(const model::Session& s, const rack::Catalog& catalog, m
 }
 
 RackScene RackScene::build(const model::Session& s, model::Id rackId, const rack::Catalog& catalog,
-                           const std::function<bool(const model::PluginRef&)>& instrument,
-                           const std::function<bool(const model::PluginRef&)>& disabled) {
+                           const FxAttention& attention,
+                           const std::function<bool(const model::PluginRef&)>& instrument) {
     RackScene scene;
     scene.rack = rackId;
     if (!s.racks.find(rackId)) return scene;
@@ -172,11 +172,14 @@ RackScene RackScene::build(const model::Session& s, model::Id rackId, const rack
         if (v.plugin) {
             const model::FxInstance* fx = m.fx ? s.fx.find(*m.fx) : nullptr;
             v.type = racks::pluginType();
-            v.instrument = fx && instrument && instrument(fx->plugin);
             v.title = moduleTitle(s, catalog, e.id);
-            if (fx) v.subtitle = fx->plugin.vendor;
-            v.silent = fx && disabled && disabled(fx->plugin);
-            if (v.silent) v.subtitle = "disabled";  // where the vendor line is
+            if (fx) {
+                v.instrument = instrument(fx->plugin);
+                v.mark = attention.markOf(*m.fx, *fx);
+                v.subtitle = v.mark == FxAttention::Mark::Disabled ? "disabled"
+                             : v.mark == FxAttention::Mark::Failed ? "failed"
+                                                                   : fx->plugin.vendor;
+            }
         } else if (const rack::Catalog::Entry* t = catalog.find(m.type)) {
             v.type = t->type;
             v.title = moduleTitle(s, catalog, e.id);

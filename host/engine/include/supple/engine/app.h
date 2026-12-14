@@ -208,20 +208,29 @@ struct SyncReport {
     std::vector<std::string> warnings;
 };
 
-// The real-time engine as engine.status reports it.
-struct EngineStatus {
-    bool preparingAudio = false;
-    std::uint64_t preparedVersion = 0, preparationVersion = 0;
-    std::string preparationError;
+// Live counters for frequent GUI updates. Defaults while stopped.
+struct DeviceReadout {
     bool running = false;
     std::string backend;
     double sampleRate = 0;
     std::int64_t block = 0, period = 0;
-    std::int64_t planLatency = 0, deviceLatency = 0;  // frames
-    std::int64_t xruns = 0, cycles = 0, processErrors = 0;
+    std::int64_t deviceLatency = 0;  // frames
+    std::int64_t xruns = 0;          // the device's, plus bridgeLate
+    std::int64_t processErrors = 0;
     std::int64_t bridgeLate = 0;  // callback cycles a bridged plug-in made late (ADR-0081)
-    EngineBridgeTiming bridgeTiming;
+    std::int64_t anticipationMisses = 0;
+    bool restartNeeded = false;
     DeadlineReport deadline;  // the callback against its deadline; zero while stopped
+};
+
+// The real-time engine as engine.status reports it.
+struct EngineStatus : DeviceReadout {
+    bool preparingAudio = false;
+    std::uint64_t preparedVersion = 0, preparationVersion = 0;
+    std::string preparationError;
+    std::int64_t planLatency = 0;  // frames
+    std::int64_t cycles = 0;
+    EngineBridgeTiming bridgeTiming;
     std::int64_t midiDropped = 0, midiOutDropped = 0, midiLeadFrames = 0;
     json::Value midiInputs = json::Value::array(), midiOutputs = json::Value::array();
     std::vector<MidiInputWarning> midiOutputWarnings;
@@ -229,9 +238,7 @@ struct EngineStatus {
     std::vector<MidiInputWarning> midiWarnings;
     bool midiDevicesChanged = false;
     std::string midiDevicesMessage;
-    bool restartNeeded = false;
     bool anticipative = false;  // rendering ahead on the worker pool (ADR-0012)
-    std::int64_t anticipationMisses = 0;
     std::int64_t liveHelpers = 0;
     EngineScheduling scheduling;  // recorded at start; "none" while stopped
     EngineWorkgroup workgroup;
@@ -262,6 +269,13 @@ struct EngineStatus {
     json::Value failedErrors = json::Value::array();
     SyncReport sync;  // external sync (ADR-0071)
 };
+
+// A failed FX as fx.failed reported it, kept current while it stays failed.
+struct FxFailure {
+    std::string reason, incident;  // incident: empty, or a crash report id (ADR-0083)
+    bool operator==(const FxFailure&) const = default;
+};
+using FxFailures = std::map<model::Id, FxFailure>;
 
 struct RecordingWarning {
     std::string code, message, path, hint, track, file;
@@ -874,6 +888,8 @@ class EngineApp : public cmd::Host {
     std::string captureLine(const CaptureView& c, std::string_view then) const;
     const Backend* backend() const { return backend_; }  // null while stopped
     EngineStatus engineStatus();
+    // Main thread. Reads the device fields in one Backend::status() call.
+    DeviceReadout deviceReadout() const;
     bool preparingAudio() const { return !pendingSourceKey_.empty(); }
     const std::string& preparationError() const { return preparationError_; }
     // The meters (P5.3c): one reading per strip of the newest plan, covering
@@ -888,8 +904,11 @@ class EngineApp : public cmd::Host {
     // fx.restart: the next plan gets a new instance of `fx` (the failed one is
     // freed once no plan uses it).
     void restartFx(model::Id fx);
-    // Emits fx.failed once for each isolated instance that has failed.
-    void checkFailures();
+    // Emits fx.failed once for each isolated instance that has failed and
+    // updates reportedFailures(); fills `status`'s failed FX in the same pass.
+    void checkFailures(EngineStatus* status = nullptr);
+    // The failed FX, as of the last tick (or engineStatus()).
+    const FxFailures& reportedFailures() const { return reportedFailures_; }
     // Commits recorded takes as items on their tracks (one version).
     // `mayStack` false (a recovery): every take is laid as items, whatever stackRecordedTakes()
     // says.
@@ -1404,7 +1423,7 @@ class EngineApp : public cmd::Host {
     // project's copies (its journals among them retire once a save holds them).
     std::vector<std::filesystem::path> unpublishedCopies_;
     bool recordingMasters_ = false;  // armed masters record their output (ADR-0057)
-    std::set<model::Id> reportedFailures_;
+    FxFailures reportedFailures_;
     std::filesystem::path projectPath_;
     std::unique_ptr<lua::Runtime> scripts_;
     std::deque<cmd::LogRecord> records_;

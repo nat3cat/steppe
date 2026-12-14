@@ -286,7 +286,7 @@ class TransportButton : public ui::Button {
     std::string badge_;
 };
 
-EngineReadout engineReadout(const engine::EngineStatus& st) {
+EngineReadout engineReadout(const engine::DeviceReadout& st) {
     static constexpr const char* kDot = " \xc2\xb7 ";  // a middle dot between parts
     EngineReadout out;
     if (!st.running) {
@@ -308,9 +308,9 @@ EngineReadout engineReadout(const engine::EngineStatus& st) {
     auto problem = [&](std::int64_t n, const char* one, const char* many) {
         if (n > 0) out.problems += (out.problems.empty() ? "" : kDot) + counted(n, one, many);
     };
-    problem(st.xruns, "dropout", "dropouts");                      // the device ran dry
-    problem(st.anticipationMisses, "render gap", "render gaps");   // nothing rendered in time
-    problem(st.processErrors, "plug-in error", "plug-in errors");  // a plug-in would not start
+    problem(st.xruns, "dropout", "dropouts");                     // the device ran dry
+    problem(st.anticipationMisses, "render gap", "render gaps");  // nothing rendered in time
+    problem(st.processErrors, "processing error", "processing errors");
     return out;
 }
 
@@ -512,7 +512,7 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
     if (!lastStatus_ || moving != moving_ || (!moving && event) ||
         ((moving || syncOn_) && now - *lastStatus_ >= std::chrono::milliseconds(250))) {
         lastStatus_ = now;
-        if (onEngineReadout) onEngineReadout(engineReadout(app_.engineStatus()));
+        if (onEngineReadout) onEngineReadout(engineReadout(app_.deviceReadout()));
     }
     moving_ = moving;
 }

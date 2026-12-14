@@ -4022,7 +4022,7 @@ TEST_CASE("the FX chain badges each effect's state, and a failed one offers a re
     // A healthy engine reports no failure: no Restart button, and tick() keeps
     // the set empty.
     f.fx->tick();
-    CHECK(f.fx->failed().empty());
+    CHECK(f.fx->attention().failed().empty());
     CHECK(f.uiRoot().find("fx.restart." + fx.str()) == nullptr);
 }
 
@@ -4085,6 +4085,7 @@ TEST_CASE("a disabled plug-in is marked in the FX chain, with Enable on its row"
 }
 
 TEST_CASE("a failed effect links to the report its bridge's death left") {
+    engine::FxFailures failures;
     Fixture f;
     if (!f.ok) return;
     std::vector<std::string> shown;
@@ -4104,28 +4105,22 @@ TEST_CASE("a failed effect links to the report its bridge's death left") {
     f.key("Return");
     REQUIRE(f.fx->chain().size() == 1);
     const std::string id = f.fx->chain()[0].str();
-    auto statusWith = [&](const char* incident) {
-        engine::EngineStatus status;
-        status.failedFx = {id};
-        const auto* reason =
-            *incident ? "the bridge ended" : "the plugin reported a processing error";
-        auto failure = json::Value::object({{"fx", id}, {"reason", reason}});
-        if (*incident) failure["incident"] = incident;
-        status.failedErrors.asArray().push_back(std::move(failure));
-        return status;
-    };
+    const auto fx = f.fx->chain().front();
+    f.fx->attention().reports = failures;
     // A failure that left no report offers a restart and no link.
-    f.fx->applyFailures(statusWith(""));
+    failures[fx].reason = "the plugin reported a processing error";
+    f.fx->tick();
     f.frame();
     CHECK(f.uiRoot().find("fx.restart." + id));
     CHECK(f.uiRoot().find("fx.report." + id) == nullptr);
-    CHECK(f.fx->failed().at(id).incident.empty());
+    CHECK(f.fx->attention().failed().at(fx).incident.empty());
     REQUIRE(f.click("fx.editor." + id));
     CHECK(f.fxStatus().find("processing error") != std::string::npos);
     f.fx->press(f.fx->chain().front(), 0, 2);
-    CHECK(f.fxStatus().ends_with("Restart it in the FX window."));
+    CHECK(f.fxStatus().ends_with("Choose Restart to try again."));
     // One that did gets "Report", which opens the viewer on that incident.
-    f.fx->applyFailures(statusWith("0123456789abcdef0123456789abcdef"));
+    failures[fx] = {"the bridge ended", "0123456789abcdef0123456789abcdef"};
+    f.fx->tick();
     f.frame();
     REQUIRE(f.uiRoot().find("fx.report." + id));
     CHECK(f.uiRoot().find("fx.report." + id)->valueText() == "Show report");
@@ -4139,11 +4134,12 @@ TEST_CASE("a failed effect links to the report its bridge's death left") {
     CHECK(badge->runs()[0].colorToken == "ink-quiet");
     CHECK(badge->runs()[1].colorToken == "meter-clip");
     f.snapshot("fx-failed-report.png");
-    CHECK(f.fx->failed().at(id).incident == "0123456789abcdef0123456789abcdef");
+    CHECK(f.fx->attention().failed().at(fx).incident == "0123456789abcdef0123456789abcdef");
     REQUIRE(f.click("fx.report." + id));
     REQUIRE(shown.size() == 1);
     CHECK(shown[0] == "0123456789abcdef0123456789abcdef");
-    f.fx->applyFailures(engine::EngineStatus{});  // restarted: both go
+    failures.clear();  // restarted: both go
+    f.fx->tick();
     f.frame();
     CHECK(f.uiRoot().find("fx.restart." + id) == nullptr);
     CHECK(f.uiRoot().find("fx.report." + id) == nullptr);

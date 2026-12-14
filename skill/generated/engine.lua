@@ -2817,7 +2817,7 @@ q = nil
 ---@field meters fun(args: Steppe.fx_meters_args): Steppe.fx_meters_result Read a plugin's meters and readouts, playing now or as a render ended.
 ---@field move fun(args: Steppe.fx_move_args): Steppe.fx_move_result Move a plugin within a track chain or to another track.
 ---@field remove fun(args: Steppe.fx_remove_args): Steppe.fx_remove_result Remove a plugin instance (and its envelopes).
----@field restart fun(args: Steppe.fx_restart_args): Steppe.fx_restart_result Re-create a plugin instance from its saved patch/state (after a crash).
+---@field restart fun(args: Steppe.fx_restart_args): Steppe.fx_restart_result Recreate a plugin instance from its saved patch or state.
 ---@field set fun(args: Steppe.fx_set_args): Steppe.fx_set_result Set instance options: bypass, offline, wet, label, isolation, pins, MIDI.
 
 ---@class Steppe.fx.chain

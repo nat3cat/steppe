@@ -454,7 +454,7 @@ Status AudioDeviceDialog::start(bool fallback) {
             // rate is named. The missing device's row says so too.
             std::string note =
                 explain(st.error(), true) + " Audio is running on the default device";
-            const double rate = app_.engineStatus().sampleRate;
+            const double rate = app_.deviceReadout().sampleRate;
             if (settings_.rate > 0 && rate > 0 && rate != settings_.rate)
                 note += " at " + hzKept(rate);
             lastError_ = note + ". The choice is kept for when it returns.";
@@ -837,7 +837,7 @@ void AudioDeviceDialog::refresh() {
     if (!first) return;
     std::string text;
     if (app_.backend()) {
-        const engine::EngineStatus status = app_.engineStatus();
+        const engine::DeviceReadout status = app_.deviceReadout();
         const std::string name = status.backend == "jack"        ? "JACK"
                                  : status.backend == "portaudio" ? resolvedHost(running_, devices_)
                                                                  : status.backend;
@@ -850,8 +850,20 @@ void AudioDeviceDialog::refresh() {
             status.sampleRate > 0 ? 1000.0 * double(status.deviceLatency) / status.sampleRate : 0.0,
             kNoBreak);
         text = line;
-        if (status.restartNeeded) text += " The device changed or went away: Restart audio.";
+        if (status.restartNeeded) text += " The device changed or went away. Restart audio.";
         if (!lastError_.empty()) text += " " + lastError_;
+        if (!status.restartNeeded && lastError_.empty()) {
+            const auto& d = status.deadline;
+            text += "\nCallback load (99th percentile) ";
+            if (d.quanta) {
+                text += std::to_string(std::lround(d.p99Load * 100));
+                text += d.p99Load >= 2 ? "% or more" : "%";
+                text += " of buffer time. " + std::to_string(d.overBudget);
+                text += d.overBudget == 1 ? " callback over budget." : " callbacks over budget.";
+            } else {
+                text += "pending.";
+            }
+        }
     } else {
         text = lastError_.empty() ? "Stopped." : "Not running: " + lastError_;
     }
@@ -859,7 +871,7 @@ void AudioDeviceDialog::refresh() {
     for (int i = 0; i < 3; ++i) {
         auto* label = dynamic_cast<ui::Label*>(root_.find("audio.status." + std::to_string(i)));
         if (!label) break;
-        std::size_t end = text.size();
+        std::size_t end = std::min(text.find('\n'), text.size());
         if (end > 84) {
             end = text.rfind(' ', 84);
             if (end == std::string::npos || end == 0) end = 84;
@@ -871,7 +883,7 @@ void AudioDeviceDialog::refresh() {
         }
         label->setText(text.substr(0, end));
         text.erase(0, end);
-        if (!text.empty() && text.front() == ' ') text.erase(0, 1);
+        if (!text.empty() && (text.front() == ' ' || text.front() == '\n')) text.erase(0, 1);
     }
 }
 

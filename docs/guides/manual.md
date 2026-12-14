@@ -130,11 +130,15 @@ chose; the default device keeps its own rate. The missing device's row reads
 audio on the default device, and your choices stay saved. Once the device is
 back, **Refresh** or **Restart audio** runs on it again. If the default device
 fails too, audio stays stopped: choose another device, or **Restart audio**
-once the device is ready. The dialog's status lines show what is running: the
-backend, rate, buffer size, device period and output latency. Steppe adapts
-to changes in the device period while audio runs. Use **Restart audio** if
-the new period exceeds the available buffer space, the sample rate changes,
-or the device disconnects.
+once the device is ready. The dialog's status lines show the running backend,
+rate, buffer size, device period and output latency. **Callback load (99th
+percentile)** shows how much of each buffer's time the engine used. A reading
+of **60%** means 99% of callbacks since startup finished within 60% of their
+allotted time. The display tops out at **200% or more**. The count beside it
+includes every callback that ran over budget, even when you heard no dropout.
+Steppe adapts to device period changes while audio runs. Use
+**Restart audio** if the new period exceeds the available buffer space, the
+sample rate changes, or the device disconnects.
 
 When audio cannot start, the dialog says why and what to do. On Linux, "The
 JACK server did not answer" means PipeWire's JACK support (pipewire-jack) or a
@@ -154,10 +158,10 @@ audio engine restarts:
   size helps.
 - **render gaps** appear when Steppe had not finished rendering a stretch of
   the project in time. A larger buffer size or fewer heavy plug-ins helps.
-- **plug-in errors** can mean a plug-in refused to start, reported an
+- **processing errors** can mean a plug-in refused to start, reported an
   error or returned invalid audio. They can also mean Steppe removed
-  invalid samples from the signal feeding an effect. Check the FX window
-  for failed plug-ins and use **Restart** to try them again.
+  invalid samples from the signal feeding an effect. Check the FX window or
+  rack for failed plug-ins and use **Restart** to try them again.
 
 Agents and scripts can inspect `engine.status` for callback timing, oversized
 blocks and the number of invalid samples removed at the device output.
@@ -322,13 +326,20 @@ that only an older step of the history uses is not asked about, and loads normal
 step. And a project template is checked and then loaded by its name, so a template file that is changed
 between the question and the load is loaded without the question.
 
-A plug-in you disabled is marked in the mixer (its slot keeps its outline, its name goes dim and
-an amber bar runs down the slot's left edge), in the FX window ("disabled after an unexpected close · audio passes through") and in
-a rack (its module says "disabled"). Right-click it in the mixer or a rack, or press Enable in the FX window, to
-load it again. The choice lasts until you quit Steppe. A plug-in that failed (from a bridge crash or hang,
-a processing error, non-finite output, or a refused reactivation) gets the same mixer slot with a red bar.
-A track's "fx" button turns amber in the mixer and track list while its chain holds a disabled or failed plug-in.
-A failed plug-in's row in the FX window offers **Restart**, with **Show report** beside it when a bridge crash left a report.
+A plug-in you disabled shows an amber left bar and dimmed name in the mixer,
+"disabled after an unexpected close · audio passes through" in the FX window,
+and an amber left bar, faint jacks and "disabled" in a rack. Right-click it in
+the mixer or a rack, or click **Enable** in the FX window, to load it again for
+the rest of this run. A plug-in that failed (from a bridge crash or hang, a
+processing error, non-finite output, or a refused reactivation) gets a red left
+bar in the mixer and in a rack, where its module says "failed" and keeps its
+jack colours while passing latency-compensated dry audio. A disabled override
+takes precedence over a failed mark. A track's **fx** button turns amber in the
+mixer and track list whenever its chain holds a disabled or failed plug-in.
+Clicking a failed slot or rack module reports why it failed. Restart a failed
+plug-in from its row in the FX window (where **Show report** also appears when
+a bridge crash left a report) or by right-clicking its module in a rack and
+choosing **Restart**.
 
 #### Stopping Steppe from a script or a service
 
@@ -848,8 +859,9 @@ Rows that follow it say “(default)”.
 
 If a plug-in reports a processing error or returns invalid audio, Steppe stops
 using just that instance. A failed effect passes its input through with the
-same delay. A failed instrument goes silent. Click **Restart** in the FX
-window to try again, replace the plug-in, or change where it runs.
+same delay. A failed instrument goes silent. Use **Restart** in the FX window
+or a rack module's right-click menu to try again, replace the plug-in, or
+change where it runs.
 
 A bridged effect that briefly falls behind also passes its input through
 and fades the effect back in when it catches up. After 50 ms of consecutive
@@ -1523,9 +1535,10 @@ name, so a big patch stays readable. Each rack remembers where you left it.
 
 The browser on the left (the **Browser** button shows or hides it) has
 two views. **Modules** lists what you can add: search it, or click a tag
-to filter. Double-click a module or drag it into the space. **Plugin…**
-puts any CLAP or VST3 plugin in the rack as a module; click it to open
-its editor. **Patches** lists whole patches: your own under *Yours*, and
+to filter. Double-click a module or drag it into the space. **Plugin…** puts
+any CLAP or VST3 plugin in the rack as a module. Click it to open its editor,
+or right-click a failed or disabled module to **Restart** or **Enable** it.
+**Patches** lists whole patches: your own under *Yours*, and
 the ones that come with Steppe under *Factory*. Hover one to read what it
 is, search them, and double-click one or drag it into the space. Into an
 empty rack a patch arrives whole, as its author laid it out and in view,

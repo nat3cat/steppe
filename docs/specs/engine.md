@@ -2517,19 +2517,20 @@ renders do not meter at all (no bank: zero cost), and the publishers never
 touch the signal, so renders stay bit-identical.
 
 **Callback deadlines, oversize guards and output scrub (ADR-0114).** Both
-callback executors (`Callback` and split `Live`) reject callbacks longer than
-the plan block size by outputting silence, holding timeline position and
-counting `deadline.oversize` separately from `process_errors`. After audition
-and LTC output and before the hardware MIDI lead delay, a branch-free pass
-replaces any NaN or infinite sample on opened device outputs with `0.0f` and
-adds replacements to `deadline.nonfinite_samples`. Finite values pass untouched
-without clipping. `engine.status.deadline` (reset at `Engine::start()`, zero
-while stopped) times every nonzero-frame callback quantum (including MIDI lead
-delay and wakes) against its `frames / sampleRate` budget in a single-writer
-histogram. Each bucket rounds load up to the next whole percent, capped at
-200%. The counts and p99 come from one copy of the buckets. The report
-includes `quanta`, `over_budget`, nearest-rank `p99_load`, `max_us`, `oversize`
-and `nonfinite_samples`. The device and bridge `xruns` count stays separate.
+callback executors (`Callback` and split `Live`) silence callbacks longer than
+the plan block size, hold timeline position and count `deadline.oversize`
+separately from `process_errors`. After audition and LTC output and before the
+hardware MIDI lead delay, a branch-free pass replaces NaN or infinite samples on
+opened device outputs with `0.0f` and adds replacements to
+`deadline.nonfinite_samples`. Finite values pass untouched without clipping.
+`EngineApp::deviceReadout().deadline` and `engine.status.deadline` (reset at
+`Engine::start()`, zero while stopped) time every nonzero-frame callback quantum
+(including MIDI lead delay and wakes) against its `frames / sampleRate` budget
+in a single-writer histogram. Buckets round load up to the next whole percent
+and saturate at 200% (`p99_load` of `2.0` means 200% or more). Counts and
+nearest-rank `p99_load` come from one copy of the buckets, alongside `quanta`,
+`over_budget`, `max_us`, `oversize` and `nonfinite_samples`. Over-budget
+counts stay independent from device and bridge `xruns`.
 
 Everything in this cycle is `SUPPLE_RT` and runs under rtsan in the `rtsan`
 preset's engine tests (with the dummy backend). Step 1 is the executor's
@@ -3858,25 +3859,30 @@ field path and a corrective hint before loading a project or opening a device.
 decimal integers. Command schemas still validate the device/transport ranges.
 
 The engine registers the session-model §7 command catalogue on the command
-bus and exposes it through the control protocol (Unix socket), Lua and MCP (proxy or in-process). Engine-specific commands:
-`engine.start {backend, device, rate, block}`, `engine.stop`,
-`engine.status` (q: backend, rate, block, load, xruns (device xruns plus
-`bridge_late`, the callback cycles a bridged plug-in made late, ADR-0081),
-`bridge_timing` (the live bridged calls' waits and why cycles overran, §5),
-anticipation misses, meter drops), `engine.settings.set {render_ahead_ms,
-worker_threads, …}`.
+bus and exposes it through the control protocol (Unix socket), Lua and MCP (proxy
+or in-process). Engine-specific commands are `engine.start {backend, device,
+rate, block}`, `engine.stop`, `engine.status` and `engine.settings.set
+{render_ahead_ms, worker_threads, …}`. `engine.status` (`EngineApp::engineStatus()`)
+returns the full engine snapshot, including backend, rate, block, period,
+latencies, xruns (device xruns plus `bridge_late`, the callback cycles a
+bridged plug-in made late, ADR-0081), `bridge_timing` (live bridged call waits
+and overrun causes, §5), callback deadlines (§2.3), anticipation misses, process
+errors, meter drops, MIDI state, scheduling, warnings, sync and `failed_fx` /
+`failed_errors`. For frequent GUI updates, `EngineApp::deviceReadout()` returns
+the `DeviceReadout` base fields from one `Backend::status()` read (`running`,
+`backend`, `sampleRate`, `block`, `period`, `deviceLatency`, `xruns`,
+`bridgeLate`, `processErrors`, `anticipationMisses`, `restartNeeded` and
+`deadline`, zeroed while stopped).
 `audition.play {path}` (a WAV, FLAC or MP3, absolute or a name in the
-project's media folder; returns `path`, `seconds`, `sample_rate`,
-`channels`, `truncated`), `audition.stop` and `audition.get` (q: `playing`,
-`decoding`, `path`, `seconds`, `position`) play a file on outputs 1/2
-outside the project ("File audition" above, ADR-0094); errors
-`engine.stopped` and `audition.file`, a failed decode the event
-`audition.error {path, code, message}`.
-`OfflineResult::graph` supplies compiled graph text: input edges and residual
-padding, `lat_in` (the forward arrival diagnostic), `lat_chain` (compensated
-chain latency), and `timeline_shift` (processing position minus node-input
-timeline position). There is no registered `engine.graph` command.
-Use `engine.status` for xrun counts and callback deadlines (§2.3).
+project's media folder, returning `path`, `seconds`, `sample_rate`, `channels`
+and `truncated`), `audition.stop` and `audition.get` (`playing`, `decoding`,
+`path`, `seconds`, `position`) play a file on outputs 1/2 outside the project
+("File audition" above, ADR-0094), reporting `engine.stopped` or `audition.file`
+on error and emitting `audition.error {path, code, message}` on a failed decode.
+`OfflineResult::graph` supplies compiled graph text with input edges, residual
+padding, `lat_in` (forward arrival diagnostic), `lat_chain` (compensated chain
+latency) and `timeline_shift` (processing position minus node-input timeline
+position). There is no registered `engine.graph` command.
 The app emits `engine.restarting` and `engine.error` for device changes and
 errors, `fx.failed` for failed processors and `record.error` or
 `record.warning` for recording problems.
@@ -3890,13 +3896,20 @@ owner and registration still exist before invoking a plug-in. Consumers cancel
 old watches before owners/fds can be destroyed or reused. Remote instances use
 the same `setMainThreadWake` subscription contract; the bridge owns forwarding.
 
-`tick()` drains/rearms the relay before consuming work, services instances,
-consumes outputs and control MIDI, captures dirty state, reports failures,
-handles backend changes and autosave, then flushes dispatcher work/job events
-and delivers Lua events in the same pass. Retained work blocked by a model
-transaction resumes on commit/rollback. Inactive instances and persistent
-probes keep their main callbacks/timers/FDs serviced; probe outputs do not edit
-an unrelated FX. Finished worker threads notify and are joined on main.
+`tick()` drains and rearms the relay before consuming work, services instances,
+consumes outputs and control MIDI, captures dirty state, updates failure
+reports (`checkFailures()`), handles backend changes and autosave, then flushes
+dispatcher work, job events and Lua events in the same pass. `checkFailures()`
+keeps `EngineApp::reportedFailures()` (`FxFailures`) current with each failed
+instance's reason and optional crash report ID, emitting `fx.failed` once per
+new failure, updating an `incident` observed later without a second event, and
+removing entries once recovered or restarted. `engineStatus()` passes its
+`EngineStatus` into `checkFailures()` so `failed_fx` and `failed_errors` share
+one pass and payload shape with `fx.failed`. Retained work blocked by a model
+transaction resumes on commit or rollback. Inactive instances and persistent
+probes keep their main callbacks, timers and FDs serviced, and probe outputs
+leave unrelated FX untouched. Finished worker threads notify and are joined on
+main.
 
 Producers notify after publishing control MIDI (including drops), outputs and
 output/voice drops, executor plan adoption, epoch/state transitions, failures,
@@ -4429,11 +4442,13 @@ released quarantined instances (ADR-0112), records `engine.plugin_process` /
 reactivations, quarantined process faults and bridge failures are exposed in
 `failedErrors()` as `{fx, Error{code,message,path,hint}}` (and in the legacy
 string `failed()` API). Their stages pass compensated dry audio with the
-remembered latency; preparation does not retry them and edits do not recreate
-quarantined instances. `fx.restart` replaces the instance and clears the
-failure. `EngineApp::checkFailures()` publishes the structured `error` beside
-`reason` (and optional crash `incident` for bridge deaths, omitted for process
-faults) in `fx.failed` and `engine.status.failed_errors`.
+remembered latency, preparation skips retrying them and edits leave quarantined
+instances in place. `fx.restart` replaces the instance and clears the failure.
+`EngineApp::checkFailures()` updates `EngineApp::reportedFailures()` with each
+failure's `reason` and optional crash `incident` (for bridge deaths), emits
+`fx.failed` once per new failure with structured `error`, `reason` and optional
+`incident`, and fills `engine.status.failed_fx` and `failed_errors` with the
+same shape when called from `engineStatus()`.
 
 Local CLAP `request_process` is an atomic wake request. The audio owner consumes
 it at the next processed block. With `auto_bypass_on_silence`, a stage may idle

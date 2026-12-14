@@ -1034,10 +1034,10 @@ selected channel, or a new one).
   Shift+wheel scrolls across.
   A sideways wheel pans horizontally. Interactive displays keep vertical
   wheel editing. Per-rack view (offset, zoom) is in the UI sidecar.
-- **Modules** are panels placed anywhere, dragged freely by their body
-  (not their controls); several are selected with a marquee or Ctrl+click
-  and moved together. Right-click: rename, bypass, presets, duplicate,
-  randomize, delete, show source (scripts), open editor (plugins).
+- **Modules** are panels dragged by their body and multi-selected with a
+  marquee or Ctrl+click. Their right-click menu offers rename, bypass, presets,
+  duplicate, randomize, delete, show source for scripts, and editor or recovery
+  actions for plug-ins.
 - **Jacks** are circles, coloured by signal kind, lit by their level.
   Dragging from a jack draws a cable that follows the pointer; dropping on
   a jack of the other direction connects, on a knob makes a modulation
@@ -1050,8 +1050,17 @@ selected channel, or a new one).
   automation.
 - **Browser.** A searchable list of module types by tag (double-click or
   drag to add); host modules first, then stock, library, project.
-- **Plugin modules** show the plug-in's name (or the module's label) and
-  open its editor window on a click, as the mixer does.
+- **Plugin modules** show the plug-in's name (or the module's label) and open
+  its editor on a click. They follow `FxAttention` (`EngineApp::reportedFailures()`
+  and `EngineApp::loadOverridesVersion()`), where a disabled override takes
+  precedence over a failed state. A disabled plug-in module carries a 2-unit
+  `meter-hot` left bar, `ink-faint` title and jack rings (silent), "disabled"
+  on its vendor line and **Enable** at the top of its right-click menu. A
+  failed plug-in module uses `meter-clip` for the 2-unit left bar and "failed"
+  on the vendor line. Its jacks keep their signal colour
+  for latency-compensated dry audio. Clicking a failed module reports its
+  failure reason and recovery hint in the status bar, and right-clicking it
+  offers **Restart** (`fx.restart`) while omitting **Open editor**.
 
 ## 9. Stock modules (`modules/stock`)
 

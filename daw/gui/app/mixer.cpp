@@ -1310,7 +1310,7 @@ void Mixer::rebuild(bool keepLists) {
                     }
                     if (mark == FxAttention::Mark::Failed) {
                         if (actions_.onError)
-                            actions_.onError(attention_.failed().at(fx.str()).message(label));
+                            actions_.onError(attention_.failureMessage(fx, label));
                         return;
                     }
                     auto args = json::Value::object({{"fx", fx.str()}});

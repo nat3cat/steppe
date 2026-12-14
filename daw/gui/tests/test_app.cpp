@@ -2385,10 +2385,10 @@ TEST_CASE("transport: the engine readout is in words and warns only of what happ
     CHECK(gui::engineReadout(st).problems == "1 dropout");
     st.xruns = 3;
     st.processErrors = 1;
-    CHECK(gui::engineReadout(st).problems == "3 dropouts \xc2\xb7 1 plug-in error");
+    CHECK(gui::engineReadout(st).problems == "3 dropouts \xc2\xb7 1 processing error");
     st.anticipationMisses = 2;
     CHECK(gui::engineReadout(st).problems ==
-          "3 dropouts \xc2\xb7 2 render gaps \xc2\xb7 1 plug-in error");
+          "3 dropouts \xc2\xb7 2 render gaps \xc2\xb7 1 processing error");
 
     // The bar reads the same and hands it on (the top bar shows it, not the
     // transport bar); its buttons and readouts share a centre line.
@@ -4595,13 +4595,14 @@ TEST_CASE("the track list's heading adds tracks and toggles the mixer, racks, ch
 }
 
 TEST_CASE("the track list's \"fx\" takes the warning colour by the mixer's rule") {
+    engine::FxFailures failures;
     App a(1200, 800);
     REQUIRE(a.ok);
     const cmd::Origin origin{cmd::Origin::Type::Test, "t", {}};
     AppShell rig(a);
     gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
-    shell.attention().now = [] { return std::chrono::steady_clock::time_point{}; };
+    shell.attention().reports = failures;
     // Any installed plug-in will do: both tracks hold one of it (a partial build has none).
     auto listed = a.exec("plugin.list", "{}", origin);
     if (listed["plugins"].asArray().empty()) {
@@ -4635,14 +4636,12 @@ TEST_CASE("the track list's \"fx\" takes the warning colour by the mixer's rule"
     shell.sync();
     CHECK(colour(track).empty());
     // Failed counts the same, and only for the track that holds the failed plug-in.
-    engine::EngineStatus status;
-    status.failedFx = {fx};
-    shell.attention().apply(status);
+    failures.try_emplace(*model::Id::parse(fx));
     shell.sync();
     a.root->frame(false);
     CHECK(colour(track) == "meter-hot");
     CHECK(colour(quiet).empty());
-    shell.attention().apply(engine::EngineStatus{});
+    failures.clear();
     shell.sync();
     CHECK(colour(track).empty());
     // The rule is for both chains: a plug-in only in a track's input chain marks "fx" as well
@@ -4664,13 +4663,12 @@ TEST_CASE("the track list's \"fx\" takes the warning colour by the mixer's rule"
     a.exec("plugin.override", R"({"plugin":")" + plugin + R"(","mode":"normal"})", origin);
     shell.sync();
     CHECK(colour(voice).empty());
-    status.failedFx = {tap};
-    shell.attention().apply(status);
+    failures.try_emplace(*model::Id::parse(tap));
     shell.sync();
     a.root->frame(false);
     CHECK(colour(voice) == "meter-hot");
     CHECK(colour(track).empty());
-    shell.attention().apply(engine::EngineStatus{});
+    failures.clear();
     shell.sync();
     CHECK(colour(voice).empty());
 }

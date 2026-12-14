@@ -12,6 +12,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cmath>
 #include <condition_variable>
 #include <deque>
@@ -859,43 +860,86 @@ TEST_CASE("rack window: a plugin module shows the plug-in's name and a click ope
     f.snapshot("rack-plugin.png");
 }
 
-TEST_CASE(
-    "rack window: a plugin module of a disabled plug-in says it is disabled, and can be enabled") {
+TEST_CASE("rack window: enable a disabled plug-in or restart a failed one") {
+    using Mark = gui::FxAttention::Mark;
+    engine::FxFailures reports;
     Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH});
     if (!f.ok) return;
     Patch p(f);
-    const std::string sine = f.addPlugin(p.rack, "com.suppleaudio.test.sine", 260, 560);
-    std::vector<model::Id> enabled;
-    f.racks->enableFx = [&](model::Id fx) { enabled.push_back(fx); };
+    const auto id = *model::Id::parse(f.addPlugin(p.rack, "com.suppleaudio.test.sine", 260, 560));
+    const auto fx = *f.app->head().modules.find(id)->fx;
+    std::vector<model::Id> opened, enabled;
+    f.racks->openEditor = [&](model::Id which) -> Status {
+        opened.push_back(which);
+        return {};
+    };
+    f.racks->enableFx = [&](model::Id which) { enabled.push_back(which); };
+    f.racks->attention().reports = reports;
     f.open();
-    const model::Id id = *model::Id::parse(sine);
-    CHECK(f.racks->space()->scene().module(id)->subtitle != "disabled");
-    const model::Id fx = *f.app->head().modules.find(id)->fx;
-    {
-        const auto version = f.app->head().version;
-        f.exec("plugin.override", R"({"plugin":"com.suppleaudio.test.sine","mode":"disable"})");
-        CHECK(f.app->head().version == version);  // nothing in the project changed
-    }
-    f.racks->sync();  // the window follows the override
+    const auto version = f.app->head().version;
+    auto module = [&] { return f.racks->space()->scene().module(id); };
+    auto menu = [&](bool restart) {
+        const auto* popup = f.moduleMenu(id);
+        REQUIRE(popup);
+        auto items = ui::menuItems(*popup);
+        REQUIRE_FALSE(items.empty());
+        auto offers = [&](const char* text) {
+            return std::any_of(items.begin(), items.end(),
+                               [&](const auto& i) { return i.label == text; });
+        };
+        CHECK(offers("Restart") == restart);
+        CHECK(offers("Open editor") == !restart);
+        CHECK(offers("Enable") == (module()->mark == Mark::Disabled));
+        if (module()->mark == Mark::Disabled) CHECK(items.front().label == "Enable");
+    };
+    REQUIRE(module());
+    CHECK(module()->mark == Mark::None);
+    // A failure notification changes no project data.
+    reports[fx].reason = "it crashed";
     f.frame();
-    CHECK(f.racks->space()->scene().module(id)->subtitle == "disabled");
-    CHECK(f.racks->space()->scene().module(id)->silent);
-    f.snapshot("rack-plugin-disabled.png");
-    // Its menu starts with Enable.
-    const ui::Point body = *f.racks->space()->bodyAt(id);
+    CHECK(f.app->head().version == version);
+    CHECK(module()->mark == Mark::Failed);
+    CHECK(module()->subtitle == "failed");
+    f.snapshot("rack-plugin-failed.png");
+    const auto body = *f.racks->space()->bodyAt(id);
     f.pointer(ui::PointerEvent::Type::Move, body, 0);
-    f.click(body, 3);
+    f.click(body);
+    CHECK(opened.empty());
+    CHECK(f.racks->status() ==
+          "Test Sine failed (it crashed). Right-click the module and choose Restart.");
+    menu(true);
+    REQUIRE(f.pick("rack.module.menu", "Restart"));
+    // Reloading the rack may also log a rack.get.
+    const auto& log = f.app->records();
+    const auto record = std::find_if(log.rbegin(), log.rend(),
+                                     [](const auto& r) { return r.command == "fx.restart"; });
+    REQUIRE(record != log.rend());
+    REQUIRE(record->ok);
+    REQUIRE(record->args.find("fx"));
+    CHECK(record->args.find("fx")->asString() == fx.str());
+    CHECK(f.racks->status().find("failed") == std::string::npos);
+
+    // A disabled override wins even while the old failure is still reported.
+    f.exec("plugin.override", R"({"plugin":"com.suppleaudio.test.sine","mode":"disable"})");
     f.frame();
-    const auto items = ui::menuItems(*f.r().find("rack.module.menu"));
-    REQUIRE_FALSE(items.empty());
-    CHECK(items.front().label == "Enable");
-    items.front().run();
+    CHECK(f.app->head().version == version);
+    CHECK(module()->mark == Mark::Disabled);
+    CHECK(module()->subtitle == "disabled");
+    f.snapshot("rack-plugin-disabled.png");
+    menu(false);
+    REQUIRE(f.pick("rack.module.menu", "Enable"));
     CHECK(enabled == std::vector<model::Id>{fx});
     f.exec("plugin.override", R"({"plugin":"com.suppleaudio.test.sine","mode":"normal"})");
-    f.racks->sync();
     f.frame();
-    CHECK(f.racks->space()->scene().module(id)->subtitle != "disabled");
-    CHECK_FALSE(f.racks->space()->scene().module(id)->silent);
+    CHECK(module()->mark == Mark::Failed);
+    reports.clear();
+    f.frame();
+    CHECK(module()->mark == Mark::None);
+    CHECK(module()->subtitle != "disabled");
+    CHECK(module()->subtitle != "failed");
+    menu(false);
+    REQUIRE(f.pick("rack.module.menu", "Open editor"));
+    CHECK(opened == std::vector<model::Id>{fx});
 }
 
 TEST_CASE("rack window: a display hears the pointer; its edits are one undo step a press") {

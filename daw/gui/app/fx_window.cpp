@@ -916,20 +916,10 @@ std::string FxWindow::badgeText(const model::FxInstance& fx, model::Isolation ef
     return text;
 }
 
-void FxWindow::checkFailures() { applyFailures(app_.engineStatus()); }
-
-void FxWindow::applyFailures(const engine::EngineStatus& status) {
-    auto failed = fxFailures(status);
-    if (failed == failed_) return;
-    failed_ = std::move(failed);
-    refresh();
-}
-
-void FxWindow::tick(bool event) {
+void FxWindow::tick() {
     const bool replaced = app_.projectGeneration() != projectGeneration_;
     if (replaced) {
         latency_.clear();
-        failed_.clear();
         selected_ = anchor_ = {};
         picked_.clear();
         take_.reset();
@@ -952,7 +942,6 @@ void FxWindow::tick(bool event) {
     mainBrowser_->tick();
     sideBrowser_->tick();
     if (browser_) browser_->tick();
-    if (event) checkFailures();
     if (page_ && touched_) {
         const auto t = app_.lastTouched();
         const std::uint64_t serial = t ? t->serial : 0;
@@ -965,9 +954,8 @@ void FxWindow::tick(bool event) {
             root().damageAll();
         }
     }
-    const bool overridden = app_.loadOverridesVersion() != overridesVersion_;
-    overridesVersion_ = app_.loadOverridesVersion();
-    if (page_ && (replaced || overridden || app_.head().version != shownVersion_)) refresh();
+    const bool changed = attention_.poll();
+    if (page_ && (replaced || changed || app_.head().version != shownVersion_)) refresh();
     // The parameter tab's modulated sliders follow the engine (ADR-0096).
     if (page_ && tab_ == Tab::Params && params_) params_->tickLive();
     // The Rack devices' knobs follow their Macros (automation as it plays).
@@ -1072,8 +1060,8 @@ void FxWindow::openEditor(model::Id fx) {
                   "open its editor.");
         return;
     }
-    if (const auto at = failed_.find(fx.str()); at != failed_.end()) {
-        setStatus(at->second.message(nameOf(fx)));
+    if (attention_.failed().contains(fx)) {
+        setStatus(attention_.failureMessage(fx, nameOf(fx), "Choose Restart to try again."));
         return;
     }
     if (hooks_.openEditor)
@@ -1292,9 +1280,9 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
         row.onDrag = [this, fx](Row::Phase phase, ui::Point p) {
             dragRow(fx, static_cast<int>(phase), p);
         };
-    const bool isDisabled = app_.loadModeOf(inst->plugin) == engine::LoadMode::Disable;
-    const auto failure = failed_.find(id);
-    const bool isFailed = !isDisabled && failure != failed_.end();
+    const auto mark = attention_.markOf(fx, *inst);
+    const bool isDisabled = mark == FxAttention::Mark::Disabled;
+    const bool isFailed = mark == FxAttention::Mark::Failed;
     row.disabledMark = isDisabled;
 
     {
@@ -1321,15 +1309,17 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
                 auto args = json::Value::object({{"fx", fx.str()}});
                 if (dispatch("fx.restart", std::move(args))) {
                     latency_.erase(fx.str());
-                    failed_.erase(fx.str());
+                    attention_.poll();
+                    setStatus({});
                     refresh();
                 }
             });
         // The two answers to a failure side by side: restart it, or read what it left.
-        if (isFailed && hooks_.showCrashReport && !failure->second.incident.empty())
-            l1.emplace<ui::Button>(
-                  prefix + "report." + id, "Show report",
-                  [this, report = failure->second.incident] { hooks_.showCrashReport(report); })
+        if (isFailed && hooks_.showCrashReport && !attention_.failed().at(fx).incident.empty())
+            l1.emplace<ui::Button>(prefix + "report." + id, "Show report",
+                                   [this, report = attention_.failed().at(fx).incident] {
+                                       hooks_.showCrashReport(report);
+                                   })
                 .quiet = true;
 
         // Bypass, offline and remove act on every selected effect when the

@@ -640,11 +640,14 @@ class ObjectBuilder {
         layout_.elsewhere.emplace_back(std::move(member), std::move(hint));
         return *this;
     }
-    template <class M>
-    ObjectBuilder& field(std::string name, M T::* member,
+    // A member of T, or of an unambiguous public base of T.
+    template <class M, class Owner = T>
+        requires std::is_convertible_v<M Owner::*, M T::*>
+    ObjectBuilder& field(std::string name, M Owner::* member,
                          Schema<M> schema = detail::fieldSchema<M>()) {
+        M T::* const own = member;  // the base's member as one of T
         layout_.fields.push_back(
-            {std::move(name), std::make_shared<Member<M>>(member, std::move(schema)), {}});
+            {std::move(name), std::make_shared<Member<M>>(own, std::move(schema)), {}});
         return *this;
     }
     template <class M>

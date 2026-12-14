@@ -860,10 +860,10 @@ bool is(const std::array<int, 3>& pixel, const ui::Color& c) {
 
 TEST_CASE(
     "mixer: a slot is disabled or failed in the same place and size, a bar inside its outline") {
+    engine::FxFailures failures;
     Fixture f;
     if (!f.ok) return;
-    // A frozen clock: the marks follow what the test applies, not the real engine status.
-    f.mixer->attention().now = [] { return std::chrono::steady_clock::time_point{}; };
+    f.mixer->attention().reports = failures;
     const auto a = f.addTrack("channel", "A");
     const auto p1 = f.addFx(a, "Hickory");
     const auto p2 = f.addFx(a, "Hickory");
@@ -900,11 +900,8 @@ TEST_CASE(
     }
     SUBCASE(
         "failed: the same slot, a red bar, \" (failed)\", and it wins over offline and bypassed") {
-        engine::EngineStatus status;
-        status.failedFx = {p1, p2};
-        status.failedErrors.asArray().push_back(json::Value::object(
-            {{"fx", p1}, {"reason", "the plugin produced non-finite audio output"}}));
-        f.mixer->attention().apply(status);
+        failures[*model::Id::parse(p1)].reason = "the plugin produced non-finite audio output";
+        failures.try_emplace(*model::Id::parse(p2));
         f.refresh();
         CHECK(f.node("mixer.fx." + p1)->valueText().ends_with(" (failed)"));
         CHECK(f.node("mixer.fx." + p2)->valueText().ends_with(" (failed)"));
@@ -930,7 +927,7 @@ TEST_CASE(
         f.errors.clear();
         f.snapshot("mixer-slot-states-failed.png");
         // Restarted (no longer failed): the marks go.
-        f.mixer->attention().apply(engine::EngineStatus{});
+        failures.clear();
         f.refresh();
         CHECK(f.node("mixer.fx." + p1)->valueText().ends_with(" (bypassed)"));
         CHECK(dynamic_cast<ui::Button*>(f.node("mixer.fxadd." + a))->textColor().empty());
@@ -950,9 +947,7 @@ TEST_CASE(
             f.exec("fx.add", R"({"track":")" + a + R"(","plugin":")" + other + R"("})")["fx"]
                 .asString();
         f.exec("fx.set", R"({"fx":")" + q1 + R"(","bypass":true})");
-        engine::EngineStatus status;
-        status.failedFx = {q2};
-        f.mixer->attention().apply(status);
+        failures.try_emplace(*model::Id::parse(q2));
         f.exec("plugin.override", R"({"plugin":"Hickory","mode":"disable"})");
         f.refresh();
         CHECK(f.node("mixer.fx." + q1)->valueText().ends_with(" (bypassed)"));
@@ -962,9 +957,7 @@ TEST_CASE(
     }
     SUBCASE("a disabled plug-in that is also listed failed reads as disabled") {
         f.exec("plugin.override", R"({"plugin":"Hickory","mode":"disable"})");
-        engine::EngineStatus status;
-        status.failedFx = {p1};
-        f.mixer->attention().apply(status);
+        failures.try_emplace(*model::Id::parse(p1));
         f.refresh();
         CHECK(f.node("mixer.fx." + p1)->valueText().ends_with(" (disabled)"));
         CHECK(is(barPixel(f, "mixer.fx." + p1), theme.color("meter-hot")));
@@ -2958,6 +2951,11 @@ TEST_CASE("audio device: the dialog saves each choice and restarts the engine wi
     REQUIRE(audio.isOpen());
     CHECK_FALSE(prefs.isOpen());
     CHECK(f.node("audio.status.0")->valueText().find("Running") == 0);
+    const auto readout = f.node("audio.status.1")->valueText();
+    CHECK(readout.starts_with("Callback load (99th percentile)"));
+    CHECK((readout.find("over budget") != std::string::npos ||
+           readout.find("pending") != std::string::npos));
+    f.snapshot("audio-callback-budget.png");
     // Choose an output from the menu: saved, and the engine restarts with it.
     REQUIRE(f.root->click("audio.output.set"));
     auto* menu = dynamic_cast<ui::List*>(f.root->find("audio.output.menu"));

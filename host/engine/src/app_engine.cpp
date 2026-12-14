@@ -773,9 +773,35 @@ EngineBridgeTiming bridgeTimingStatus(const host::BridgeTiming::Calls& live,
     return t;
 }
 
+namespace {
+// The device's fields, from one status read (engineStatus, deviceReadout).
+DeviceReadout readDevice(const Engine& engine, const Backend& backend, const BackendStatus& b) {
+    DeviceReadout r;
+    r.running = true;
+    r.backend = backend.name();
+    r.sampleRate = engine.config().sampleRate;
+    r.block = engine.config().blockSize;
+    r.period = b.period;
+    r.deviceLatency = b.outputLatency;
+    // A cycle a bridged plug-in made late is an xrun too (ADR-0081).
+    r.bridgeLate = static_cast<std::int64_t>(engine.bridgeLateCycles());
+    r.xruns = static_cast<std::int64_t>(b.xruns) + r.bridgeLate;
+    r.processErrors = static_cast<std::int64_t>(engine.processErrors());
+    r.anticipationMisses = static_cast<std::int64_t>(engine.anticipationMisses());
+    r.restartNeeded = b.restartNeeded;
+    r.deadline = engine.deadlines();
+    return r;
+}
+}  // namespace
+
+DeviceReadout EngineApp::deviceReadout() const {
+    if (!engine_ || !backend_) return {};
+    return readDevice(*engine_, *backend_, backend_->status());
+}
+
 EngineStatus EngineApp::engineStatus() {
-    checkFailures();
     EngineStatus st;
+    checkFailures(&st);
     st.midiInputs = midiPortsState(false);
     st.midiOutputs = midiPortsState(true);
     st.midiLeadFrames = engine_ ? engine_->midiLeadFrames() : 0;
@@ -838,29 +864,12 @@ EngineStatus EngineApp::engineStatus() {
     if (engine_) st.modulationDeferred = static_cast<std::int64_t>(engine_->modulationDeferred());
     for (const model::Id& id : pool_->bridgeThreadsRefused())
         st.bridgeThreadsRefused.push_back(id.str());
-    for (const auto& [id, error] : pool_->failedErrors()) {
-        st.failedFx.push_back(id.str());
-        auto failure = json::Value::object(
-            {{"fx", id.str()}, {"reason", error.message}, {"error", cmd::encodeError(error)}});
-        if (auto incident = pool_->failureIncident(id); !incident.empty())
-            failure["incident"] = std::move(incident);
-        st.failedErrors.asArray().push_back(std::move(failure));
-    }
     st.sync = syncReport();
     if (!engine_ || !backend_) return st;
     const BackendStatus b = backend_->status();
-    st.running = true;
-    st.backend = backend_->name();
-    st.sampleRate = engine_->config().sampleRate;
-    st.block = engine_->config().blockSize;
-    st.period = b.period;
+    static_cast<DeviceReadout&>(st) = readDevice(*engine_, *backend_, b);
     st.planLatency = engine_->outputLatency();
-    st.deviceLatency = b.outputLatency;
-    // A cycle a bridged plug-in made late is an xrun too (ADR-0081).
-    st.bridgeLate = static_cast<std::int64_t>(engine_->bridgeLateCycles());
-    st.xruns = static_cast<std::int64_t>(b.xruns) + st.bridgeLate;
     st.bridgeTiming = bridgeTimingStatus(host::bridgeTiming().live, engine_->bridgeOverruns());
-    st.deadline = engine_->deadlines();
     st.midiDropped = static_cast<std::int64_t>(backend_->midiDropped());
     st.midiWarnings = backend_->midiWarnings();
     st.midiOutDropped = static_cast<std::int64_t>(backend_->midiOutDropped());
@@ -873,8 +882,6 @@ EngineStatus EngineApp::engineStatus() {
         st.warnings.push_back(warning.device + ": " + warning.message + " (" +
                               std::to_string(warning.osError) + "); " + warning.hint);
     st.cycles = static_cast<std::int64_t>(engine_->cycles());
-    st.processErrors = static_cast<std::int64_t>(engine_->processErrors());
-    st.restartNeeded = b.restartNeeded;
     st.midiDevicesChanged = b.midiDevicesChanged;
     if (st.midiDevicesChanged)
         st.midiDevicesMessage = "MIDI devices changed; restart the engine to pick up the new set";
@@ -889,7 +896,6 @@ EngineStatus EngineApp::engineStatus() {
                     group.osError, group.message, group.hint};
     const auto warnings = engine_->warnings();
     st.warnings.insert(st.warnings.end(), warnings.begin(), warnings.end());
-    st.anticipationMisses = static_cast<std::int64_t>(engine_->anticipationMisses());
     if (const std::shared_ptr<MeterBank> bank = engine_->meterBank()) {
         st.meterDrops.renderer = static_cast<std::int64_t>(bank->droppedRenderer());
         st.meterDrops.callback = static_cast<std::int64_t>(bank->droppedCallback());

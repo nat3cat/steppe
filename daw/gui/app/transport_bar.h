@@ -41,7 +41,7 @@ class TransportButton;
 struct EngineReadout {
     std::string format, problems;
 };
-EngineReadout engineReadout(const engine::EngineStatus& status);
+EngineReadout engineReadout(const engine::DeviceReadout& status);
 
 class TransportBar {
   public:

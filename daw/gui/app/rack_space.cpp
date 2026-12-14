@@ -598,7 +598,8 @@ void RackSpace::paintItem(ui::Canvas& c, const RackScene::Module& m, const Panel
         const bool output = item.kind == Kind::Output;
         const auto& port = output ? m.type->output(item.index) : m.type->input(item.index);
         // A disabled plug-in's jacks carry nothing: their rings go faint.
-        const ui::Color sig = t.color(m.silent ? "ink-faint" : signalToken(port.signal));
+        const ui::Color sig =
+            t.color(m.mark == FxAttention::Mark::Disabled ? "ink-faint" : signalToken(port.signal));
         const double level = jackLevel(m, item);
         if (level > 0.02)
             c.fillCircle(centre, kJackR + 3.5f, sig.withAlpha(static_cast<float>(0.32 * level)));
@@ -817,9 +818,13 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
     c.fillRound(r, kRadius, plate);
     c.restore();
     c.fillRect({r.x, r.y + head - 0.5f, r.w, 1}, t.color("rule").withAlpha(0.7f));
-    // A disabled plug-in: a 2-unit warning bar down the module's left edge.
-    if (m.silent) c.fillRect({r.x, r.y + kRadius, 2.0f, r.h - 2 * kRadius}, t.color("meter-hot"));
-    const ui::Color ink = m.bypass || m.silent ? t.color("ink-faint") : t.color("ink");
+    // A failed effect passes dry audio, so its jacks keep their signal colour.
+    const bool marked = m.mark != FxAttention::Mark::None;
+    if (marked)
+        c.fillRect({r.x, r.y + kRadius, 2.0f, r.h - 2 * kRadius},
+                   t.color(m.mark == FxAttention::Mark::Failed ? "meter-clip" : "meter-hot"));
+    const ui::Color ink =
+        t.color(m.bypass || m.mark == FxAttention::Mark::Disabled ? "ink-faint" : "ink");
     if (m.plugin) {
         // A plug-in shows its name, and opens on a click.
         if (words())
@@ -827,7 +832,9 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
                     ui::kCenter | ui::kMiddle);
         if (words())
             c.text({r.x + 10, r.y + 32, r.w - 20, 14}, m.subtitle.empty() ? "Plug-in" : m.subtitle,
-                   ui::Font::Ui, 9.5f, t.color("ink-quiet"), ui::kCenter | ui::kMiddle);
+                   ui::Font::Ui, 9.5f,
+                   t.color(m.mark == FxAttention::Mark::Failed ? "meter-clip" : "ink-quiet"),
+                   ui::kCenter | ui::kMiddle);
         // A cable over it: a drop picks one of its plug-in's parameters.
         if (drag_.kind == Drag::Kind::Cable && drag_.fromOutput && pointer_ &&
             r.contains(toSpace(*pointer_))) {

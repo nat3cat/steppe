@@ -967,6 +967,15 @@ void RackWindow::open(std::optional<model::Id> rack) {
     sh.open = [this](model::Id module) {
         const model::RackModule* m = app_.head().modules.find(module);
         if (!m || !m->fx) return;
+        // A failed plug-in has no editor to open: say why, and how to restart it.
+        if (const model::FxInstance* f = app_.head().fx.find(*m->fx);
+            f && attention_.markOf(*m->fx, *f) == FxAttention::Mark::Failed) {
+            const auto* shown = space_ ? space_->scene().module(module) : nullptr;
+            report(Error("fx.failed",
+                         attention_.failureMessage(*m->fx, shown ? shown->title : m->fx->str(),
+                                                   "Right-click the module and choose Restart.")));
+            return;
+        }
         if (!openEditor) return;
         if (auto r = openEditor(*m->fx); !r) report(r.error());
     };
@@ -1131,7 +1140,7 @@ Status RackWindow::reload() {
     catalog_ = racks::catalog(app_);
     projectGeneration_ = app_.projectGeneration();
     version_ = s.version;
-    overridesVersion_ = app_.loadOverridesVersion();
+    (void)attention_.poll();
     if (rack_ && !s.racks.find(*rack_)) rack_.reset();
     if (!rack_ && !s.racks.empty()) rack_ = s.racks.begin()->id;
     refreshTabs();
@@ -1150,18 +1159,8 @@ Status RackWindow::reload() {
             if (p.id == ref.id) return p.instrument;
         return false;
     };
-    bool plugins = false;
-    if (rack_)
-        for (const auto& e : s.modules)
-            plugins = plugins || (e.value->rack == *rack_ && e.value->fx);
-    const std::function<bool(const model::PluginRef&)> disabled =
-        [this](const model::PluginRef& ref) {
-            return app_.loadModeOf(ref) == engine::LoadMode::Disable;
-        };
-    RackScene scene = rack_ ? RackScene::build(s, *rack_, *catalog_,
-                                               plugins ? std::function(instrument) : nullptr,
-                                               plugins ? disabled : nullptr)
-                            : RackScene{};
+    RackScene scene =
+        rack_ ? RackScene::build(s, *rack_, *catalog_, attention_, instrument) : RackScene{};
     // Cables that close a loop carry the previous frame; they are drawn so.
     if (rack_ && !scene.cables.empty()) {
         auto args = json::Value::object({{"rack", rack_->str()}});
@@ -1223,8 +1222,9 @@ void RackWindow::show(std::optional<model::Id> rack) {
 
 void RackWindow::sync() {
     if (!isOpen()) return;
+    const bool marks = attention_.poll();  // an override, a failure or a recovery
     if (app_.projectGeneration() != projectGeneration_ || app_.head().version != version_ ||
-        app_.loadOverridesVersion() != overridesVersion_) {
+        marks) {
         error_.clear();
         (void)reload();
     }
@@ -2104,11 +2104,19 @@ void RackWindow::moduleMenu(model::Id module, ui::Point at) {
         (void)exec("module.set", std::move(args));
     };
     // First, for a plug-in this run has disabled: its module is silent until it loads again.
-    if (m->fx && enableFx)
-        if (const model::FxInstance* inst = app_.head().fx.find(*m->fx);
-            inst && app_.loadModeOf(inst->plugin) == engine::LoadMode::Disable)
-            items.push_back({"Enable", "", [this, fx = *m->fx] { enableFx(fx); }});
-    if (m->fx && openEditor)
+    // A failed one runs dry: Restart takes the place of its editor.
+    const model::FxInstance* inst = m->fx ? app_.head().fx.find(*m->fx) : nullptr;
+    const auto mark = inst ? attention_.markOf(*m->fx, *inst) : FxAttention::Mark::None;
+    if (mark == FxAttention::Mark::Disabled && enableFx)
+        items.push_back({"Enable", "", [this, fx = *m->fx] { enableFx(fx); }});
+    if (mark == FxAttention::Mark::Failed)
+        items.push_back({"Restart", "", [this, fx = *m->fx] {
+                             if (exec("fx.restart", json::Value::object({{"fx", fx.str()}}))) {
+                                 error_.clear();
+                                 (void)reload();
+                             }
+                         }});
+    else if (m->fx && openEditor)
         items.push_back({"Open editor", "", [this, fx = *m->fx] {
                              if (auto r = openEditor(fx); !r) report(r.error());
                          }});

@@ -1503,7 +1503,7 @@ int frontendMain(int argc, char** argv) {
                     if (meterFeed.visible()) (*app)->armMeterActivity(activity);
                 }
             }
-            fxWindow.tick(event);
+            fxWindow.tick();
             renderDialog.tick();
             audioEdit.poll();
             if (preferences.isOpen()) preferences.refresh();

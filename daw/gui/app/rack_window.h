@@ -19,6 +19,7 @@
 
 #include "app_actions.h"
 #include "floating_panel.h"
+#include "fx_attention.h"
 #include "rack_controls.h"
 #include "rack_plugin_params.h"
 #include "rack_space.h"
@@ -90,6 +91,8 @@ class RackWindow {
     std::optional<ui::Point> browserRowAt(const std::string& id) const;
     // Tests: a capture job is under way.
     bool capturing() const { return capture_.has_value(); }
+    // The plugin modules' disabled and failed marks (tests set its reports).
+    FxAttention& attention() { return attention_; }
 
   private:
     Status reload();
@@ -196,7 +199,7 @@ class RackWindow {
     UiState& ui_;
     std::shared_ptr<const rack::Catalog> catalog_;
     std::uint64_t version_ = ~std::uint64_t{0};
-    std::uint64_t overridesVersion_ = ~std::uint64_t{0};  // the engine's load overrides, as drawn
+    FxAttention attention_{app_};  // disabled and failed plug-ins, as drawn
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     std::optional<model::Id> rack_;
     std::map<model::Id, RackSpace::View> views_;

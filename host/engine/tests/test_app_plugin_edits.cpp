@@ -623,6 +623,7 @@ TEST_CASE(
         const int pid = peer->bridgePid();
         if (shared) CHECK((pid > 0 && crash->bridgePid() == pid));
         (void)app.takeEvents();
+        CHECK(app.reportedFailures().empty());
         REQUIRE(app.transport("play"));
 
         // Past the fault (64 blocks, unticked), its executor has let go of
@@ -643,7 +644,23 @@ TEST_CASE(
         CHECK(error->find("path")->asString() == "/fx/fx_2");
         CHECK_FALSE(error->find("message")->asString().empty());
         CHECK_FALSE(error->find("hint")->asString().empty());
+        // The tick kept what it reported, before any status read.
+        REQUIRE(app.reportedFailures().size() == 1);
+        REQUIRE(app.reportedFailures().contains(crashFx));
+        CHECK(app.reportedFailures().at(crashFx) ==
+              engine::FxFailure{error->find("message")->asString(), ""});
+        CHECK(failed[0].find("reason")->asString() == error->find("message")->asString());
+        const engine::DeviceReadout device = app.deviceReadout();
         const json::Value status = rig.run("engine.status");
+        CHECK(device.running);
+        CHECK(device.processErrors == 1);
+        CHECK(device.backend == status.find("backend")->asString());
+        CHECK(device.sampleRate == 48000);
+        CHECK(device.block == 256);
+        CHECK(device.xruns == status.find("xruns")->asInt());
+        CHECK(device.bridgeLate == status.find("bridge_late")->asInt());
+        CHECK(device.anticipationMisses == status.find("anticipation_misses")->asInt());
+        CHECK(device.restartNeeded == status.find("restart_needed")->asBool());
         CHECK(status.find("running")->asBool());
         CHECK(status.find("process_errors")->asInt() == 1);
         REQUIRE(status.find("failed_fx")->size() == 1);
@@ -653,10 +670,12 @@ TEST_CASE(
         CHECK(entry.find("fx")->asString() == "fx_2");
         CHECK(entry.find("error")->find("code")->asString() == c.code);
         CHECK(entry.find("incident") == nullptr);
+        CHECK(entry.find("reason")->asString() == app.reportedFailures().at(crashFx).reason);
 
         // Reported no more, while the sibling plays on.
         step(16, true);
         CHECK(failedEvents().empty());
+        CHECK(app.reportedFailures().size() == 1);
         CHECK_FALSE(peer->failed());
         CHECK(peer->processing());
         if (shared) CHECK(peer->bridgePid() == pid);
@@ -675,6 +694,8 @@ TEST_CASE(
         CHECK(recovered->active());
         CHECK(recovered->processing());
         if (shared) CHECK(recovered->bridgePid() == pid);
+        CHECK(app.reportedFailures().empty());  // the ticks saw it recover
+        CHECK(failedEvents().empty());
         const json::Value recoveredStatus = rig.run("engine.status");
         CHECK(recoveredStatus.find("failed_fx")->size() == 0);
         CHECK(recoveredStatus.find("failed_errors")->size() == 0);
@@ -682,6 +703,8 @@ TEST_CASE(
         CHECK(app.engine()->bridgeLateCycles() == 0);
         REQUIRE(app.transport("stop"));
         app.stopEngine();
+        CHECK(app.deviceReadout().running == false);
+        CHECK(app.deviceReadout().xruns == 0);
 
         // Heard after the fault (the dry left, the sibling right) and after
         // the restart, never non-finite.

@@ -93,7 +93,7 @@ class FxWindow {
     bool isOpen() const { return page_ != nullptr; }
 
     // Frame pass: refresh after changes made elsewhere (agents, undo).
-    void tick(bool event = true);
+    void tick();
     // When the Rack devices' knobs next read their Macros' telemetry.
     std::optional<std::chrono::steady_clock::time_point> nextDeadline() const;
     // Tests: the chain's Rack devices (racks that feed the track).
@@ -101,7 +101,7 @@ class FxWindow {
     // Before dispatching floating input: project commands may have run earlier
     // in the same SDL event batch, before the next frame's regular tick.
     void syncProject() {
-        if (app_.projectGeneration() != projectGeneration_) tick(false);
+        if (app_.projectGeneration() != projectGeneration_) tick();
     }
     void refresh();
     void setStatus(std::string message);
@@ -127,11 +127,7 @@ class FxWindow {
     // A note-output plug-in's place on the track's MIDI bus (ADR-0068).
     void openMidiOutputMenu(model::Id fx, const ui::Rect& anchor);
     void openChainMidiMenu(const ui::Rect& anchor);  // the track's chain_midi
-    // Engine-reported failures (engine.status failed_fx), by effect id.
-    const FxFailures& failed() const { return failed_; }
-    // Takes the failures (and the incident each left, when it left one) from an engine status;
-    // `tick` does this with the engine's own, a test with one it made.
-    void applyFailures(const engine::EngineStatus& status);
+    FxAttention& attention() { return attention_; }
     void select(model::Id fx);  // alone: any multi-selection ends
     // The selected effect, `delta` places along the track's chain (fx.move;
     // ui.fx.move_up/down, Alt+Up/Down).
@@ -189,7 +185,6 @@ class FxWindow {
     void savePreset();
     bool disabledFx(model::Id fx) const;  // its plug-in is one this run has disabled
     void openEditor(model::Id fx);
-    void checkFailures();  // engine.status failed_fx, at most twice a second
 
     engine::EngineApp& app_;
     cmd::Dispatcher& dispatcher_;
@@ -224,8 +219,7 @@ class FxWindow {
         bool value = false, accepts = false;  // note output, note input
     };
     std::map<std::string, NotesOut> notesOut_;
-    FxFailures failed_;
-    std::uint64_t overridesVersion_ = 0;  // the engine's load overrides, as last drawn
+    FxAttention attention_{app_};
     std::string presetChain_ = "main";
     bool chainMenuOpen_ = false;  // the Load chain… menu is showing
     bool trackMenuOpen_ = false;  // the title's track menu is showing

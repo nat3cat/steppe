@@ -1612,9 +1612,9 @@ Result:
 
 ## `fx.restart@1`
 
-Re-create a plugin instance from its saved patch/state (after a crash).
+Recreate a plugin instance from its saved patch or state.
 
-engine.status lists failed_fx: isolated plugins whose process crashed or hung. The new instance starts from the model's patch or state.
+engine.status lists failed instances in failed_fx and reasons in failed_errors. The new instance starts from the model's patch or state.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
