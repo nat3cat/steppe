@@ -143,11 +143,8 @@ bool collectAdoptedPlan(Engine& engine, Ready ready) {
 }
 
 void replayRetirementCheckpoint() {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.workers = 0});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.workers = 0}, {.sampleRate = 48000, .blockSize = kBlock});
     const auto original = model::Session::create(model::Project::linear());
     REQUIRE(engine.load(original));
     planReady(engine);

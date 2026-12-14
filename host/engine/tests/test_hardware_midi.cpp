@@ -6,8 +6,8 @@
 #include <limits>
 #include "../../../tests/file_platform.h"
 #include "engine_fixture.h"
-#include "fixture_pool.h"
 #include "hardware_midi.h"
+#include "playback_fixture.h"
 #include "rack_runtime.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
@@ -136,15 +136,12 @@ TEST_CASE("hardware MIDI: mute, route removal, disable, stop, locate and missing
             CAPTURE(anticipative);
             CAPTURE(action);
             Session session;
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend({.midiOutputPorts = {"Synth"}});
-            Engine engine(pool, media,
-                          {.anticipative = anticipative,
+            auto [pool, media, backend, engine] =
+                ManualRig({.anticipative = anticipative,
                            .renderBlock = 64,
                            .renderAheadMs = 10,
-                           .workers = 0});
-            REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
+                           .workers = 0},
+                          {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
             REQUIRE(engine.load(session.value));
             engine.play();
             run(engine, backend, anticipative, 5);
@@ -188,11 +185,9 @@ TEST_CASE("hardware MIDI: mute, route removal, disable, stop, locate and missing
         }
     for (auto tap : {model::Tap::PostFader, model::Tap::PreFx}) {
         Session session(tap, true);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.midiOutputPorts = {"Synth"}});
-        Engine engine(pool, media, {.anticipative = false, .workers = 0});
-        REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
+        auto [pool, media, backend, engine] =
+            ManualRig({.anticipative = false, .workers = 0}, {.blockSize = 64, .midiOutputs = true},
+                      {.midiOutputPorts = {"Synth"}});
         REQUIRE(engine.load(session.value));
         engine.play();
         backend.run(5);
@@ -200,11 +195,7 @@ TEST_CASE("hardware MIDI: mute, route removal, disable, stop, locate and missing
         engine.stop();
     }
     Session session;
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({});
-    Engine engine(pool, media, {.anticipative = false, .workers = 0});
-    REQUIRE(engine.start(backend, {}));
+    auto [pool, media, backend, engine] = ManualRig({.anticipative = false, .workers = 0}, {});
     REQUIRE(engine.load(session.value));
     CHECK(std::any_of(engine.warnings().begin(), engine.warnings().end(),
                       [](const auto& w) { return w.find("is absent") != std::string::npos; }));
@@ -212,11 +203,9 @@ TEST_CASE("hardware MIDI: mute, route removal, disable, stop, locate and missing
 }
 TEST_CASE("hardware MIDI: reset preference retains held notes until engine shutdown") {
     Session session;
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.midiOutputPorts = {"Synth"}});
-    Engine engine(pool, media, {.anticipative = false, .workers = 0});
-    REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false, .workers = 0}, {.blockSize = 64, .midiOutputs = true},
+                  {.midiOutputPorts = {"Synth"}});
     engine.setMidiPreferences({}, outputSettings(0, true, false));
     REQUIRE(engine.load(session.value));
     engine.play();
@@ -393,15 +382,12 @@ TEST_CASE("hardware MIDI: route and source mute automation follow compensated MI
                            {96. / 48000, 1, model::PointShape::Square, 0}};
             edit.create(lane);
             const auto s = requireValue(edit.commit());
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend({.midiOutputPorts = {"Synth"}});
-            Engine engine(pool, media,
-                          {.anticipative = anticipative,
+            auto [pool, media, backend, engine] =
+                ManualRig({.anticipative = anticipative,
                            .renderBlock = 64,
                            .renderAheadMs = 10,
-                           .workers = 0});
-            REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
+                           .workers = 0},
+                          {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
             REQUIRE(engine.load(s));
             engine.play();
             run(engine, backend, anticipative, 30);
@@ -584,11 +570,9 @@ TEST_CASE("hardware MIDI: scalar playrate edits retain an existing rate plan") {
     project.playrate.preservePitch = false;
     initial.setProject(project);
     const auto session = initial.commit().value();
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.midiOutputPorts = {"Synth"}});
-    Engine engine(pool, media, {.anticipative = false, .workers = 0});
-    REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false, .workers = 0}, {.blockSize = 64, .midiOutputs = true},
+                  {.midiOutputPorts = {"Synth"}});
     REQUIRE(engine.load(session));
     const auto generation = engine.planGeneration();
     model::EditTxn changed(session, 3);
@@ -619,15 +603,12 @@ TEST_CASE("hardware MIDI: plug-in bus output reaches compensated taps and keeps 
                     if (variant == 3) t.chainMidi = model::ChainMidi::Instrument;
                 });
                 auto session = setup.commit().value();
-                auto pool = makePool();
-                MediaCache media;
-                DummyBackend backend({.midiOutputPorts = {"Synth"}});
-                Engine engine(pool, media,
-                              {.anticipative = anticipative,
-                               .renderBlock = 64,
-                               .renderAheadMs = 10,
-                               .workers = 0});
-                REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
+                auto [pool, media, backend, engine] = ManualRig(
+                    {.anticipative = anticipative,
+                     .renderBlock = 64,
+                     .renderAheadMs = 10,
+                     .workers = 0},
+                    {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
                 REQUIRE(engine.load(session));
                 engine.play();
                 run(engine, backend, anticipative, 8);
@@ -693,15 +674,12 @@ TEST_CASE("hardware MIDI: adopting a post-FX route restarts the bus's held outpu
             setup.modify<model::Track>(base.track,
                                        [&](auto& t) { t.chain.insert(t.chain.begin(), fx); });
             const auto session = setup.commit().value();
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend({.midiOutputPorts = {"Synth"}});
-            Engine engine(pool, media,
-                          {.anticipative = anticipative,
+            auto [pool, media, backend, engine] =
+                ManualRig({.anticipative = anticipative,
                            .renderBlock = 64,
                            .renderAheadMs = 10,
-                           .workers = 0});
-            REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
+                           .workers = 0},
+                          {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
             REQUIRE(engine.load(session));
             engine.play();
             run(engine, backend, anticipative, 8);
@@ -728,15 +706,12 @@ TEST_CASE("hardware MIDI: reset-off boundaries preserve delayed releases and dro
                 CAPTURE(locate);
                 CAPTURE(beforeOnset);
                 Session base;
-                auto pool = makePool();
-                MediaCache media;
-                DummyBackend backend({.midiOutputPorts = {"Synth"}});
-                Engine engine(pool, media,
-                              {.anticipative = anticipative,
-                               .renderBlock = 64,
-                               .renderAheadMs = 10,
-                               .workers = 0});
-                REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
+                auto [pool, media, backend, engine] = ManualRig(
+                    {.anticipative = anticipative,
+                     .renderBlock = 64,
+                     .renderAheadMs = 10,
+                     .workers = 0},
+                    {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
                 engine.setMidiPreferences({}, outputSettings(100, true, false));
                 REQUIRE(engine.load(base.value));
                 engine.play();
@@ -1070,11 +1045,9 @@ TEST_CASE("hardware MIDI: routed onsets leave the period's release reserve") {
             const auto note = m.sequence.notes.front();
             m.sequence.notes.assign(kMaxMidiOutputEvents, note);
         });
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.midiOutputPorts = {"Synth"}});
-        Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
-        REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
+        auto [pool, media, backend, engine] =
+            ManualRig({.anticipative = anticipative, .workers = 0},
+                      {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
         REQUIRE(engine.load(edit.commit().value()));
         engine.play();
         run(engine, backend, anticipative, 8);

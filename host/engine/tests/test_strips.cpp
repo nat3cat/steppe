@@ -9,8 +9,8 @@
 #include <numbers>
 #include <optional>
 #include <random>
-#include "fixture_pool.h"
 #include "plan.h"
+#include "playback_fixture.h"
 
 using namespace supple;
 using namespace supple::engine;

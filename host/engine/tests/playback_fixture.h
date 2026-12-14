@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-#include <supple/engine/offline.h>
+#include <doctest/doctest.h>
+#include <supple/engine/realtime.h>
 #include <filesystem>
 #include <span>
+#include <utility>
 
 namespace engine_fixture {
 
@@ -21,5 +23,19 @@ inline supple::Result<supple::host::PluginInfo> fixturePlugin(const supple::mode
 inline supple::engine::InstancePool makePool() {
     return supple::engine::InstancePool(fixturePlugin);
 }
+
+// Tests can bind [pool, media, backend, engine] to one ManualRig. The
+// engine is destroyed first so stop() can still use all three dependencies.
+struct ManualRig {
+    ManualRig(supple::engine::EngineOptions options, supple::engine::BackendConfig config,
+              supple::engine::DummyBackend::Options device = {})
+        : backend(std::move(device)), engine(pool, media, std::move(options)) {
+        REQUIRE(engine.start(backend, config));
+    }
+    supple::engine::InstancePool pool = makePool();
+    supple::engine::MediaCache media;
+    supple::engine::DummyBackend backend;
+    supple::engine::Engine engine;
+};
 
 }  // namespace engine_fixture

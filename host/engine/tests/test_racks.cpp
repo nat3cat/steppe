@@ -7,7 +7,7 @@
 #include <supple/test/result.h>
 #include <set>
 #include "engine_fixture.h"
-#include "fixture_pool.h"
+#include "playback_fixture.h"
 
 #include <supple/audio/audio_file.h>
 #include <chrono>
@@ -46,6 +46,7 @@ std::vector<EngineOptions> rackExecutors(int workers, bool callbackHelpers = fal
 }
 
 using engine_fixture::makePool;
+using engine_fixture::ManualRig;
 
 Id addChannel(model::EditTxn& t) {
     model::Track tr;
@@ -1109,11 +1110,8 @@ TEST_CASE("racks: Note Out matches MIDI items offline and in both real-time exec
     for (const auto& options : executors) {
         INFO("live " << live << ", anticipative " << options.anticipative << ", workers "
                      << options.workers);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 100096});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 37}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 37}, {.captureFrames = 100096});
         REQUIRE(engine.load(scene.session));
         engine.play();
         for (std::int64_t left = 100096 / 37; left > 0;) {
@@ -1516,11 +1514,8 @@ TEST_CASE("racks: a running plug-in latency change rebuilds compensation" *
         fx, [](auto& effect) { (*effect.patch)["params"]["latency"] = "short"; });
     const auto delayed = commit(edit);
     for (bool anticipative : {false, true}) {
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        Engine engine(pool, media, {.anticipative = anticipative, .workers = 2});
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [pool, media, backend, engine] = ManualRig(
+            {.anticipative = anticipative, .workers = 2}, {.sampleRate = 48000, .blockSize = 128});
         REQUIRE(engine.load(none));
         REQUIRE(engine.awaitPlan());
         engine.play();
@@ -1774,12 +1769,9 @@ TEST_CASE("racks: In sends preserve tap level and pan without Console 9 trim" *
         for (bool anticipative : {false, true})
             for (int workers : {0, 2}) {
                 INFO("anticipative " << anticipative << ", workers " << workers);
-                auto livePool = makePool();
-                MediaCache liveMedia;
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 8192});
-                Engine engine(livePool, liveMedia,
-                              {.anticipative = anticipative, .workers = workers});
-                REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 37}));
+                auto [livePool, liveMedia, backend, engine] =
+                    ManualRig({.anticipative = anticipative, .workers = workers},
+                              {.sampleRate = 48000, .blockSize = 37}, {.captureFrames = 8192});
                 REQUIRE(engine.load(state));
                 engine.play();
                 for (int i = 0; i < 210; ++i) {
@@ -2482,11 +2474,8 @@ TEST_CASE("MIDI sends: a source mute or a route mute while playing needs no plan
     const Id send = t.create(route);
     const auto base = commit(t);
     auto play = [&](const model::Session& next, const EngineOptions& options, int run) {
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 300 * 256});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+        auto [pool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 300 * 256});
         REQUIRE(engine.load(base));
         engine.play();
         auto cycles = [&](int n) {
@@ -2571,11 +2560,8 @@ TEST_CASE("racks: a rack FX's wet or bypass edit while playing sounds like a com
     const auto base = commit(t);
     const Id gainFx = *base.modules.find(gain)->fx;
     auto play = [&](const model::Session& next, const EngineOptions& options, int run) {
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 300 * 256});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+        auto [pool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 300 * 256});
         REQUIRE(engine.load(base));
         engine.play();
         auto cycles = [&](int n) {
@@ -2702,12 +2688,9 @@ TEST_CASE("racks: a plan swap carries a rack plug-in stage's dry delay, oversamp
             });
             const auto base = commit(t);
             auto play = [&](const EngineOptions& options, bool swap) {
-                auto pool = makePool();
-                MediaCache media;
-                DummyBackend backend(
-                    {.mode = DummyBackend::Mode::Manual, .captureFrames = 300 * 256});
-                Engine engine(pool, media, engine::test::patient(options));
-                REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+                auto [pool, media, backend, engine] = ManualRig(
+                    engine::test::patient(options), {.sampleRate = 48000, .blockSize = 256},
+                    {.captureFrames = 300 * 256});
                 REQUIRE(engine.load(base));
                 engine.play();
                 auto cycles = [&](int n) {
@@ -3674,11 +3657,9 @@ TEST_CASE("rack sends: a home mute, a solo or a send mute while playing needs no
     // the slots, sample for sample as after a compiled reload.
     const RackSend r(false, false, false);
     auto play = [&](const model::Session& next, int run) {
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 300 * 256});
-        Engine engine(pool, media, {.anticipative = false, .workers = 0});
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+        auto [pool, media, backend, engine] =
+            ManualRig({.anticipative = false, .workers = 0},
+                      {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 300 * 256});
         REQUIRE(engine.load(r.s));
         engine.play();
         backend.run(100);
@@ -4210,17 +4191,14 @@ struct PoolRun {
 PoolRun playPooled(const model::Session& start, const std::vector<std::pair<int, PoolAction>>& at,
                    int cycles, bool ahead, bool pooled) {
     constexpr std::uint32_t kBlock = 256;
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend(
-        {.mode = DummyBackend::Mode::Manual, .captureFrames = std::int64_t(cycles) * kBlock});
-    Engine engine(pool, media,
-                  engine::test::patient({.anticipative = ahead,
+    auto [pool, media, backend, engine] =
+        ManualRig(engine::test::patient({.anticipative = ahead,
                                          .renderAheadMs = 20,
                                          .workers = 0,
                                          .recycleBuffers = pooled,
-                                         .poisonRecycledBuffers = pooled}));
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock}));
+                                         .poisonRecycledBuffers = pooled}),
+                  {.sampleRate = 48000, .blockSize = kBlock},
+                  {.captureFrames = std::int64_t(cycles) * kBlock});
     // Decided by state: a wait that never ends is the runner's timeout.
     const auto full = [&] {
         while (!engine.awaitRendered(std::numeric_limits<std::int64_t>::max())) {
@@ -4458,11 +4436,8 @@ TEST_CASE("reused buffers: plans with fewer and then more channels (compile step
 TEST_CASE("reused buffers: a steady compile allocates none (compile step 3)") {
     // Cost by count: once a plan has retired, compiling the same session
     // again takes every buffer from the pool.
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.anticipative = false, .workers = 0});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false, .workers = 0}, {.sampleRate = 48000, .blockSize = 256});
     model::Session s = pooledSession(false);
     REQUIRE(engine.load(s));
     engine.play();

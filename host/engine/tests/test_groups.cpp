@@ -7,7 +7,7 @@
 #include "../../../tests/file_platform.h"
 #include "bridge_patience.h"
 #include "engine_fixture.h"
-#include "fixture_pool.h"
+#include "playback_fixture.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
 #include "supple/model/groups.h"
@@ -245,13 +245,9 @@ TEST_CASE(
                 CHECK((reference.audio.channels == repeated.audio.channels));
                 for (bool ahead : {false, true}) {
                     CAPTURE(ahead);
-                    auto livePool = makePool();
-                    MediaCache media;
-                    DummyBackend backend(
-                        {.mode = DummyBackend::Mode::Manual, .captureFrames = 16384});
-                    Engine engine(livePool, media,
-                                  engine::test::patient({.anticipative = ahead, .workers = 1}));
-                    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+                    auto [livePool, media, backend, engine] = ManualRig(
+                        engine::test::patient({.anticipative = ahead, .workers = 1}),
+                        {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 16384});
                     REQUIRE(engine.load(s));
                     engine.play();
                     for (int i = 0; i < 128; ++i) {

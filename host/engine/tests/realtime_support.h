@@ -144,15 +144,20 @@ inline model::Session heldNoteSession(bool armed, model::Monitor monitor, const 
     return t.commit().value();
 }
 
-// Runs `frames` device frames (rounded up to whole callbacks), the
-// anticipative engine kept ahead as a device's clock would.
-inline void runFrames(Engine& engine, DummyBackend& backend, const EngineOptions& options,
-                      std::int64_t frames, std::uint32_t block) {
-    const std::int64_t cycles = (frames + block - 1) / block;
+// Drive the renderer ahead of playback as a paced device would.
+inline void runCycles(Engine& engine, DummyBackend& backend, const EngineOptions& options,
+                      std::int64_t cycles, std::uint32_t block) {
     if (options.anticipative)
         runAhead(engine, backend, cycles, block);
     else
         backend.run(cycles);
+}
+
+// Runs `frames` device frames (rounded up to whole callbacks), the
+// anticipative engine kept ahead as a device's clock would.
+inline void runFrames(Engine& engine, DummyBackend& backend, const EngineOptions& options,
+                      std::int64_t frames, std::uint32_t block) {
+    runCycles(engine, backend, options, (frames + block - 1) / block, block);
 }
 
 // The instrument on twoKeysSession's "Keys" track.

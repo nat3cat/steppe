@@ -429,11 +429,8 @@ TEST_CASE("take.comp: a comp renders in real time as offline, in both executors"
     for (const EngineOptions& options :
          {kInCallback, EngineOptions{.workers = 0}, EngineOptions{.workers = 2}}) {
         INFO("anticipative " << options.anticipative << ", workers " << options.workers);
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 96000 + 4096});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [rtPool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 96000 + 4096});
         REQUIRE(engine.load(session, f.dir));
         engine.play();
         const std::int64_t cycles = (96000 + 4096) / 128;

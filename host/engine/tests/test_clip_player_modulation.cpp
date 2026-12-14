@@ -588,13 +588,10 @@ TEST_CASE(
                 const std::int64_t cycles = (kSeg + block - 1) / block + 2;
                 constexpr std::int64_t kStopped = 3;
                 const std::int64_t each = cycles + (stopped ? 2 * kStopped : 0);
-                auto rtPool = makePool();
-                MediaCache media;
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                                      .captureFrames = std::int64_t(block) *
-                                                       (cycles + each * std::int64_t(to.size()))});
-                Engine engine(rtPool, media, withoutDeviceFades(options));
-                REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
+                auto [rtPool, media, backend, engine] = ManualRig(
+                    withoutDeviceFades(options), {.sampleRate = 48000, .blockSize = block},
+                    {.captureFrames =
+                         std::int64_t(block) * (cycles + each * std::int64_t(to.size()))});
                 REQUIRE(engine.load(s, p.app->projectDir()));
                 REQUIRE(engine.awaitPlan());
                 std::int64_t done = 0;
@@ -674,11 +671,8 @@ TEST_CASE(
     auto offline = requireValue(renderOffline(s, pool, settings));
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = frames});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kB}));
+        auto [rtPool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = kB}, {.captureFrames = frames});
         REQUIRE(engine.load(s, p.app->projectDir()));
         REQUIRE(engine.awaitPlan());
         engine.play();

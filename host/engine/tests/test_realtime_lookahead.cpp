@@ -647,12 +647,9 @@ TEST_CASE("deadline: each callback with frames is a quantum; a NaN or infinity p
     voice->right[5] = -std::numeric_limits<float>::infinity();
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         CAPTURE(options.anticipative);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend(
-            {.mode = DummyBackend::Mode::Manual, .captureFrames = kCycles * kBlock});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock, .outputs = 4}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = kBlock, .outputs = 4},
+                      {.captureFrames = kCycles * kBlock});
         REQUIRE(engine.load(model::Session::create(model::Project::linear())));
         CHECK(engine.audition(voice) != 0);
         backend.run(kCycles);

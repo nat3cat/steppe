@@ -5,7 +5,7 @@
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include "engine_fixture.h"
-#include "fixture_pool.h"
+#include "playback_fixture.h"
 
 #include <algorithm>
 #include <functional>

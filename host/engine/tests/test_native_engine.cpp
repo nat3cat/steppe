@@ -11,11 +11,8 @@ TEST_CASE("native isolated engine output equals offline through shared and dedic
         auto offlinePool = makePool();
         auto rendered = renderOffline(session, offlinePool, {.startSeconds = 0, .endSeconds = 0.1});
         REQUIRE(rendered);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 8192});
-        Engine engine(pool, media, {.workers = 1});
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [pool, media, backend, engine] = ManualRig(
+            {.workers = 1}, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 8192});
         REQUIRE(engine.load(session));
         engine.play();
         runAhead(engine, backend, 8192 / 128, 128);

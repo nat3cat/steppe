@@ -4,8 +4,8 @@
 #include <supple/test/result.h>
 #include <fstream>
 #include "../../../tests/file_platform.h"
-#include "fixture_pool.h"
 #include "native_files.h"
+#include "playback_fixture.h"
 
 #include <algorithm>
 #include <chrono>

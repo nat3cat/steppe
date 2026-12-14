@@ -27,7 +27,7 @@
 #include "../../clap-host/src/platform.h"
 #include "engine_fixture.h"
 #include "engine_test_access.h"
-#include "fixture_pool.h"
+#include "playback_fixture.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -161,11 +161,8 @@ TEST_CASE("a mix-only edit updates the running plan and plays as the compiled se
     for (const EngineOptions& options :
          {kInCallback, EngineOptions{.workers = 0}, EngineOptions{.workers = 2}}) {
         INFO("anticipative " << options.anticipative << ", workers " << options.workers);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 + 4096});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [pool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000 + 4096});
         REQUIRE(engine.load(m.session));
         const auto generation = engine.planGeneration();
         REQUIRE(engine.load(next));
@@ -190,11 +187,8 @@ TEST_CASE("a mix-only edit while playing sounds exactly like a compiled reload" 
     const model::Session next = moved(m);
     std::vector<std::vector<float>> outputs;
     for (bool compiled : {false, true}) {
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
-        Engine engine(pool, media, kInCallback);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [pool, media, backend, engine] = ManualRig(
+            kInCallback, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000});
         REQUIRE(engine.load(m.session));
         engine.play();
         backend.run(100);
@@ -221,11 +215,8 @@ TEST_CASE("a fader move ramps over 10 ms without compiling, after a playrate cha
             t.setProject(project);
             m.session = t.commit().value();
         }
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 96000});
-        Engine engine(pool, media, kInCallback);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+        auto [pool, media, backend, engine] = ManualRig(
+            kInCallback, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 96000});
         REQUIRE(engine.load(m.session));
         engine.play();
         model::Session s = m.session;
@@ -267,11 +258,8 @@ TEST_CASE("a fader move ramps over 10 ms without compiling, after a playrate cha
 
 TEST_CASE("what a running plan cannot take still compiles") {
     const Mix m = mixSession();
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128});
     REQUIRE(engine.load(m.session));
     std::uint64_t version = 2;
     auto compiles = [&](auto change) {
@@ -335,11 +323,8 @@ TEST_CASE("what a running plan cannot take still compiles") {
 
 TEST_CASE("a playrate edit together with a VCA edit compiles (not scalar-only)") {
     const Mix m = mixSession();
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128});
     model::EditTxn rate(m.session, 2);
     auto project = rate.project();
     project.playrate.rate = 1.25;
@@ -371,11 +356,8 @@ TEST_CASE("a playrate edit together with a rack edit compiles (not scalar-only)"
         t.setProject(project);
         m.session = t.commit().value();
     }
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128});
     REQUIRE(engine.load(m.session));
     engine.play();
     backend.run(8);
@@ -400,11 +382,8 @@ TEST_CASE("a playrate edit together with a rack edit compiles (not scalar-only)"
 // edits".
 TEST_CASE("a context-only edit compiles nothing and the same session again does") {
     Mix m = mixSession();
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128});
     REQUIRE(engine.load(m.session));
     engine.play();
     backend.run(8);
@@ -464,11 +443,8 @@ TEST_CASE("a write hold plays the static level over the curve until it is releas
         t.modify<model::Track>(m.a, [](auto& x) { x.volumeDb = model::kSilenceDb; });
         m.session = t.commit().value();
     }
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 48000});
     REQUIRE(engine.load(m.session));
     engine.play();
     backend.run(20);
@@ -731,11 +707,8 @@ TEST_CASE("a scalar playrate edit carries hold changes and compiles a released s
         t.modify<model::Track>(m.a, [](auto& x) { x.volumeDb = model::kSilenceDb; });
         m.session = t.commit().value();
     }
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 600 * 256});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    auto [pool, media, backend, engine] = ManualRig(
+        kInCallback, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 600 * 256});
     REQUIRE(engine.load(m.session));
     engine.play();
     backend.run(200);  // past a rate plan's silent lead-in
@@ -1347,11 +1320,8 @@ TEST_CASE("wet and bypass edits on input and take chains sound like a compiled r
 
 TEST_CASE("an FX wet or bypass edit compiles with anything else, or when the FX goes offline") {
     const Wet w = wetSession();
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128, .inputs = 2});
     REQUIRE(engine.load(w.m.session));
     std::uint64_t version = 3;
     auto compiles = [&](auto change) {
@@ -1571,11 +1541,8 @@ TEST_CASE("a mute or solo edit compiles where it changes what a plan holds") {
         plain = t.create(r);
         m.session = t.commit().value();
     }
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128});
     REQUIRE(engine.load(m.session));
     std::uint64_t version = 3;
     auto compiles = [&](auto change) {
@@ -1624,11 +1591,8 @@ TEST_CASE("pan controls: held writing width edits skip compilation and release t
     env.points = {{0, -100}, {4, 100}};
     const Id lane = initial.create(env);
     const auto base = initial.commit().value();
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128});
     REQUIRE(engine.load(base));
     engine.play();
     backend.run(4);
@@ -2028,11 +1992,8 @@ TEST_CASE("write holds: a release re-held before publication waits for the next 
         t.create(env);
         s = t.commit().value();
     }
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 48000});
     REQUIRE(engine.load(s));
     backend.run(4);
     CHECK_FALSE(engine.setWriteHolds({target}));

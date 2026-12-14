@@ -247,22 +247,16 @@ TEST_CASE("real-time output equals the offline render (any block size)" *
             auto pool = makePool();
             auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}).value();
 
-            auto rtPool = makePool();
-            MediaCache media;
-            DummyBackend backend(
-                {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
             BenchProbe probe(10000);
             probe.recording = true;
             auto measuredOptions = options;
             measuredOptions.benchProbe = &probe;
-            Engine engine(rtPool, media, measuredOptions);
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+            auto [rtPool, media, backend, engine] =
+                ManualRig(measuredOptions, {.sampleRate = 48000, .blockSize = 128},
+                          {.captureFrames = 48000 * 2 + 4096});
             REQUIRE(engine.load(s));
             engine.play();
-            if (options.anticipative)
-                runAhead(engine, backend, (48000 * 2 + 4096) / 128, 128);
-            else
-                backend.run((48000 * 2 + 4096) / 128);
+            runCycles(engine, backend, options, (48000 * 2 + 4096) / 128, 128);
             CHECK(engine.anticipationMisses() == 0);
             engine.stop();
             CHECK(probe.renderJob.dropped == 0);
@@ -353,18 +347,12 @@ TEST_CASE("pan modes and laws: real-time output equals the offline render (ADR-0
         // Bridged plug-ins run in the callback too (ADR-0081).
         for (const EngineOptions& options : {patient(kInCallback), patient({.workers = 2})}) {
             INFO("anticipative " << options.anticipative);
-            auto rtPool = makePool();
-            MediaCache media;
-            DummyBackend backend(
-                {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
-            Engine engine(rtPool, media, options);
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 96}));
+            auto [rtPool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = 48000, .blockSize = 96},
+                          {.captureFrames = 48000 * 2 + 4096});
             REQUIRE(engine.load(isolated));
             engine.play();
-            if (options.anticipative)
-                runAhead(engine, backend, (48000 * 2 + 4096) / 96, 96);
-            else
-                backend.run((48000 * 2 + 4096) / 96);
+            runCycles(engine, backend, options, (48000 * 2 + 4096) / 96, 96);
             CHECK(engine.bridgeLateCycles() == 0);
             engine.stop();
             CHECK(engine.processErrors() == 0);
@@ -414,18 +402,12 @@ TEST_CASE("several masters play to their own device outputs, in step (ADR-0056)"
     for (const EngineOptions& options :
          {kInCallback, EngineOptions{.workers = 0}, EngineOptions{.workers = 3}}) {
         INFO("anticipative " << options.anticipative << ", workers " << options.workers);
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend(
-            {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .outputs = 6}));
+        auto [rtPool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 128, .outputs = 6},
+                      {.captureFrames = 48000 * 2 + 4096});
         REQUIRE(engine.load(s));
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, (48000 * 2 + 4096) / 128, 128);
-        else
-            backend.run((48000 * 2 + 4096) / 128);
+        runCycles(engine, backend, options, (48000 * 2 + 4096) / 128, 128);
         engine.stop();
         CHECK(engine.processErrors() == 0);
         const std::uint32_t L = engine.outputLatency();
@@ -503,18 +485,11 @@ TEST_CASE("take FX: real-time output equals the offline render" * doctest::descr
         float loud = 0;
         for (float v : offline.audio.channels[0]) loud = std::max(loud, std::fabs(v));
         CHECK(loud > 0.05f);
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend(
-            {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [rtPool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000 * 2 + 4096});
         REQUIRE(engine.load(s));
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, (48000 * 2 + 4096) / 128, 128);
-        else
-            backend.run((48000 * 2 + 4096) / 128);
+        runCycles(engine, backend, options, (48000 * 2 + 4096) / 128, 128);
         engine.stop();
         CHECK(engine.outputLatency() == 0u);  // the take's latency runs ahead, inside the track
         CHECK(engine.processErrors() == 0);
@@ -569,18 +544,11 @@ TEST_CASE("a master's own items: real-time output equals the offline render (ADR
                 {.startSeconds = 0, .endSeconds = 2.0, .projectDir = dir, .media = &offlineMedia})
                 .value();
         CHECK(offline.warnings.empty());
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend(
-            {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [rtPool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000 * 2 + 4096});
         REQUIRE(engine.load(s, dir));
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, (48000 * 2 + 4096) / 128, 128);
-        else
-            backend.run((48000 * 2 + 4096) / 128);
+        runCycles(engine, backend, options, (48000 * 2 + 4096) / 128, 128);
         engine.stop();
         const std::uint32_t L = engine.outputLatency();
         CHECK(L == 64u);
@@ -638,11 +606,8 @@ TEST_CASE("a stretched take: real-time output equals the offline render" *
         offlinePeak = std::max(offlinePeak, std::fabs(double(offline.audio.channels[0][i])));
     CHECK(offlinePeak > 0.3);  // a stretched, audible take
 
-    auto rtPool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
-    Engine engine(rtPool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto [rtPool, media, backend, engine] = ManualRig(
+        kInCallback, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000 * 2 + 4096});
     REQUIRE(engine.load(session, dir));
     engine.play();
     backend.run((48000 * 2 + 4096) / 128);
@@ -843,11 +808,8 @@ TEST_CASE(
 TEST_CASE(
     "in the callback: plan swaps while playing, seek, pause; retired plans and instances are "
     "freed") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 48000});
     REQUIRE(engine.load(synthSession(0.0)));
     engine.play();
     backend.run(10);
@@ -879,7 +841,6 @@ TEST_CASE(
     backend.run(2);
     CHECK_FALSE(engine.transport().playing);
     CHECK(engine.transport().sample == 48000 + 256);  // paused: the position holds
-    engine.stop();
 }
 
 TEST_CASE("threaded backend: plan swaps from the main thread race-free" *
@@ -904,11 +865,8 @@ TEST_CASE("threaded backend: plan swaps from the main thread race-free" *
 
 TEST_CASE(
     "in the callback: transport requests between callbacks are never dropped (review round 3)") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 4800});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 4800});
     REQUIRE(engine.load(synthSession(0.0)));
     for (int i = 0; i < 40; ++i) {  // 120 requests, more than any queue held
         engine.play();
@@ -925,7 +883,6 @@ TEST_CASE(
     backend.run(1);
     CHECK_FALSE(engine.transport().playing);
     CHECK(engine.transport().sample == 48000 + 256);
-    engine.stop();
 }
 
 TEST_CASE("a seek off the block grid never grows event storage on the audio thread" *
@@ -958,14 +915,12 @@ TEST_CASE("in-callback, a pause resets each plug-in once (round 217)" *
     // A pause is a new epoch, which starts the plug-ins afresh (round 215
     // F-B1); the stop it also is reset them again in the same cycle, a
     // second round trip to a bridged plug-in. Also a seek and a pause in
-    // one cycle. (Stopping alone, as with no new epoch, still resets.)
+    // one cycle. (Every pause is a new epoch now: only a count-in started
+    // while playing stops without one, and that stop resets on its own.)
     for (const bool seekToo : {false, true}) {
         INFO("a seek in the same cycle " << seekToo);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
-        Engine engine(pool, media, kInCallback);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+        auto [pool, media, backend, engine] = ManualRig(
+            kInCallback, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 48000});
         const model::Session s = synthSession(0.0, "com.suppleaudio.test.gain");
         Id gain;
         for (const auto& e : s.fx)
@@ -981,7 +936,6 @@ TEST_CASE("in-callback, a pause resets each plug-in once (round 217)" *
         CHECK(pool.find(gain)->resets() - before == 1);
         backend.run(2);
         CHECK(pool.find(gain)->resets() - before == 1);
-        engine.stop();
     }
 }
 
@@ -1042,11 +996,9 @@ TEST_CASE("many plug-ins reset once per transport change, with live helpers or w
          {patient(kInCallback), patient({.anticipative = false, .workers = 3}),
           patient({.workers = 0}), patient({.workers = 3})}) {
         INFO("anticipative " << options.anticipative << ", workers " << options.workers);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2},
+                      {.captureFrames = 48000});
         REQUIRE(engine.load(s));
         INFO("live helpers " << engine.liveHelpers());
         if (options.anticipative) REQUIRE(engine.awaitPlan());
@@ -1111,11 +1063,8 @@ TEST_CASE("many plug-ins reset once per transport change, with live helpers or w
 
 TEST_CASE("a plugin that refuses to start is passed through, not processed") {
     for (const EngineOptions& options : {kInCallback, EngineOptions{}}) {
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 4800});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 4800});
         model::Session s = synthSession(0.0, "com.suppleaudio.test.edge");
         model::EditTxn t(s, 2);
         for (const auto& e : s.fx)
@@ -1142,7 +1091,6 @@ TEST_CASE("a plugin that refuses to start is passed through, not processed") {
         for (std::size_t i = 0; i < 2560; ++i)
             peak = std::max(peak, std::fabs(double(backend.capture().channels[0][i])));
         CHECK(peak > 0.1);  // the sine passes through the stage that did not start
-        engine.stop();
     }
 }
 
@@ -1167,11 +1115,7 @@ TEST_CASE("stop() stops plugins on the audio thread even with second-long gaps b
 }
 
 TEST_CASE("a manual backend's stop is the audio thread's stop") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    auto [pool, media, backend, engine] = ManualRig({}, {.sampleRate = 48000, .blockSize = 256});
     REQUIRE(engine.load(synthSession(0.0)));
     engine.play();
     backend.run(2);
@@ -1235,13 +1179,10 @@ TEST_CASE("the engine runs a session at the device's rate, not the project's") {
     // (0.25 s long, one per beat at 120 BPM) and the plugin runs at 44.1 kHz.
     for (bool anticipative : {false, true}) {
         CAPTURE(anticipative);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 44100});
         EngineOptions options;
         options.anticipative = anticipative;
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 44100, .blockSize = 147}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 44100, .blockSize = 147}, {.captureFrames = 44100});
         const model::Session s = synthSession(0.0);
         REQUIRE(s.project->sampleRate == 48000.0);
         REQUIRE(engine.load(s));
@@ -1270,11 +1211,8 @@ TEST_CASE(
     "the "
     "listener's" *
     doctest::description("rt")) {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
-    Engine engine(pool, media);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    auto [pool, media, backend, engine] =
+        ManualRig({}, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 48000});
     REQUIRE(engine.load(synthSession(0.0)));
     engine.play();
     REQUIRE(engine.awaitTransport());
@@ -1317,11 +1255,8 @@ TEST_CASE(
 
 TEST_CASE("anticipative: an edit takes effect after the audio already rendered, without a gap" *
           doctest::description("rt")) {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
-    Engine engine(pool, media);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    auto [pool, media, backend, engine] =
+        ManualRig({}, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 48000});
     REQUIRE(engine.load(synthSession(0.0)));
     engine.play();
     runAhead(engine, backend, 10, 256);
@@ -1340,7 +1275,6 @@ TEST_CASE("anticipative: an edit takes effect after the audio already rendered, 
     CHECK(peakOf(24000, 36000) / peakOf(2560, 12000) == doctest::Approx(0.5).epsilon(0.01));
     CHECK(engine.anticipationMisses() == 0);
     CHECK(pool.size() == 1);  // the instance was kept
-    engine.stop();
 }
 
 TEST_CASE("anticipative: a start plays its first cycle whole or not at all" *
@@ -1350,11 +1284,9 @@ TEST_CASE("anticipative: a start plays its first cycle whole or not at all" *
     // still, no miss), not 256 frames and a gap no counter shows. Then the
     // output is the offline render from its first frame.
     const model::Session s = synthSession(0.0);
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
-    Engine engine(pool, media, EngineOptions{.renderBlock = 256, .workers = 0});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 512}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.renderBlock = 256, .workers = 0}, {.sampleRate = 48000, .blockSize = 512},
+                  {.captureFrames = 48000});
     REQUIRE(engine.load(s));
     engine.holdRendererFrom(256);
     engine.play();
@@ -1412,11 +1344,8 @@ TEST_CASE("anticipative: a start and a locate are heard as soon as their first r
     // Pre-roll waits for a whole render block, which a plain start or a
     // locate renders first: the cycle after it plays, as it always did.
     const model::Session s = synthSession(0.0);
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
-    Engine engine(pool, media, EngineOptions{.workers = 0});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    auto [pool, media, backend, engine] = ManualRig(
+        {.workers = 0}, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 48000});
     REQUIRE(engine.load(s));
     engine.holdRendererFrom(1024);
     engine.play();
@@ -1433,7 +1362,6 @@ TEST_CASE("anticipative: a start and a locate are heard as soon as their first r
     CHECK(engine.transport().sample == 48000 + 256);
     CHECK(engine.anticipationMisses() == 0);
     engine.holdRendererFrom(INT64_MAX);
-    engine.stop();
 }
 
 TEST_CASE("anticipative: a cycle that plays audio and then runs short counts a miss" *
@@ -1442,12 +1370,9 @@ TEST_CASE("anticipative: a cycle that plays audio and then runs short counts a m
     // half a period short must hold the clock. The same shortage once
     // playing delivers the available prefix and counts exactly one miss.
     const model::Session s = synthSession(0.0);
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 4096});
-    Engine engine(pool, media,
-                  EngineOptions{.renderBlock = 64, .renderAheadMs = 10.0, .workers = 0});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 1024}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.renderBlock = 64, .renderAheadMs = 10.0, .workers = 0},
+                  {.sampleRate = 48000, .blockSize = 1024}, {.captureFrames = 4096});
     REQUIRE(engine.load(s));
     engine.holdRendererFrom(512);
     engine.play();
@@ -1473,15 +1398,11 @@ TEST_CASE("anticipative: a cycle that plays audio and then runs short counts a m
     CHECK(heard(2048, 2560));
     CHECK(heard(2560, 2560 + 144));  // a 3 ms decay into the hole
     CHECK_FALSE(heard(2560 + 144, 3072));
-    engine.stop();
 }
 
 TEST_CASE("anticipative: a renderer that falls behind counts misses and plays silence") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 96000});
-    Engine engine(pool, media);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    auto [pool, media, backend, engine] =
+        ManualRig({}, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 96000});
     REQUIRE(engine.load(synthSession(0.0)));
     engine.play();
     runAhead(engine, backend, 4, 256);
@@ -1495,7 +1416,6 @@ TEST_CASE("anticipative: a renderer that falls behind counts misses and plays si
     CHECK(tail == 0.0);
     engine.holdRenderer(false);
     runAhead(engine, backend, 10, 256);  // and it catches up
-    engine.stop();
 }
 
 TEST_CASE("anticipative on a paced device: edits and transport from the main thread race-free" *
@@ -1598,11 +1518,8 @@ TEST_CASE("isolation: the dry signal and its sibling survive a bridge crash" *
     }
     const model::Session s = t.commit().value();
 
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 96000});
-    Engine engine(pool, media);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    auto [pool, media, backend, engine] =
+        ManualRig({}, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 96000});
     REQUIRE(engine.load(s));
     host::Instance* crash = pool.find(crashFx);
     REQUIRE(crash);
@@ -1666,18 +1583,11 @@ TEST_CASE("plugin automation: real-time output equals the offline render" *
     auto pool = makePool();
     auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}).value();
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 3}}) {
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend(
-            {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [rtPool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000 * 2 + 4096});
         REQUIRE(engine.load(s));
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, (48000 * 2 + 4096) / 128, 128);
-        else
-            backend.run((48000 * 2 + 4096) / 128);
+        runCycles(engine, backend, options, (48000 * 2 + 4096) / 128, 128);
         engine.stop();
         const std::uint32_t L = engine.outputLatency();
         const auto& cap = backend.capture();
@@ -1729,19 +1639,12 @@ TEST_CASE(
 
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 3}}) {
         CAPTURE(options.workers);
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend(
-            {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [rtPool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000 * 2 + 4096});
         REQUIRE(engine.load(s));
         (void)observer.take();  // the load's own scoped calls are not what is checked here
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, (48000 * 2 + 4096) / 128, 128);
-        else
-            backend.run((48000 * 2 + 4096) / 128);
+        runCycles(engine, backend, options, (48000 * 2 + 4096) / 128, 128);
         engine.stop();
         const auto seen = observer.take();
         const std::uint32_t L = engine.outputLatency();
@@ -1756,18 +1659,15 @@ TEST_CASE("recording: every input frame lands in the take, placed where it was h
           doctest::description("rt")) {
     for (const EngineOptions& options : {kInCallback, EngineOptions{}}) {
         INFO("anticipative " << options.anticipative);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                              .input = [](float* const* in, std::uint32_t channels, std::uint32_t n,
-                                          std::int64_t frame) {
-                                  for (std::uint32_t c = 0; c < channels; ++c)
-                                      for (std::uint32_t i = 0; i < n; ++i)
-                                          in[c][i] = static_cast<float>((frame + i) % 1000) /
-                                                     1000.0f * (c ? -1.0f : 1.0f);
-                              }});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
+                      {.input = [](float* const* in, std::uint32_t channels, std::uint32_t n,
+                                   std::int64_t frame) {
+                          for (std::uint32_t c = 0; c < channels; ++c)
+                              for (std::uint32_t i = 0; i < n; ++i)
+                                  in[c][i] = static_cast<float>((frame + i) % 1000) / 1000.0f *
+                                             (c ? -1.0f : 1.0f);
+                      }});
         const model::Session s = synthSession(0.0);
         REQUIRE(engine.load(s));
         Id track;
@@ -1780,10 +1680,7 @@ TEST_CASE("recording: every input frame lands in the take, placed where it was h
         CHECK(engine.recording());
         engine.seek(1.0);
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, 100, 256);
-        else
-            backend.run(100);
+        runCycles(engine, backend, options, 100, 256);
         auto takes = requireValue(engine.stopRecording());
         REQUIRE(takes.size() == 1);
         const RecordedTake& t = takes[0];
@@ -1812,16 +1709,12 @@ TEST_CASE("recording through a playback dropout keeps the take on the timeline" 
     // chunks, so one cycle is half played). Input that went with played
     // audio is recorded; input during the dropout had no timeline position
     // and is counted as lost, never recorded as if it had been heard.
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend(
-        {.mode = DummyBackend::Mode::Manual,
-         .input = [](float* const* in, std::uint32_t channels, std::uint32_t n, std::int64_t) {
-             for (std::uint32_t c = 0; c < channels; ++c)
-                 for (std::uint32_t i = 0; i < n; ++i) in[c][i] = 0.5f;
-         }});
-    Engine engine(pool, media, EngineOptions{});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 384, .inputs = 2}));
+    auto [pool, media, backend, engine] = ManualRig(
+        {}, {.sampleRate = 48000, .blockSize = 384, .inputs = 2},
+        {.input = [](float* const* in, std::uint32_t channels, std::uint32_t n, std::int64_t) {
+            for (std::uint32_t c = 0; c < channels; ++c)
+                for (std::uint32_t i = 0; i < n; ++i) in[c][i] = 0.5f;
+        }});
     const model::Session s = synthSession(0.0);
     REQUIRE(engine.load(s));
     Id track;
@@ -1937,11 +1830,8 @@ TEST_CASE("recording a master: its take is render.mix of that master, in every e
          {Run{kInCallback, false}, Run{EngineOptions{}, false}, Run{EngineOptions{}, true}}) {
         INFO("anticipative " << run.options.anticipative << ", live " << run.live);
         const model::Session s = run.live ? monitoring(mix.session) : mix.session;
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        Engine engine(rtPool, media, run.options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}));
+        auto [rtPool, media, backend, engine] =
+            ManualRig(run.options, {.sampleRate = 48000, .blockSize = 128, .inputs = 2});
         REQUIRE(engine.load(s));
         const auto dir = std::filesystem::temp_directory_path() /
                          ("supple-master-rec-" + std::to_string(supple::test::processId()));
@@ -1951,10 +1841,7 @@ TEST_CASE("recording a master: its take is render.mix of that master, in every e
         REQUIRE(engine.startRecording({main, cue}));
         engine.play();
         const std::int64_t cycles = (48000 * 2 + 4096) / 128;
-        if (run.options.anticipative)
-            runAhead(engine, backend, cycles, 128);
-        else
-            backend.run(cycles);
+        runCycles(engine, backend, run.options, cycles, 128);
         auto takes = requireValue(engine.stopRecording());
         REQUIRE(takes.size() == 2);
         CHECK(engine.anticipationMisses() == 0);
@@ -1985,11 +1872,8 @@ TEST_CASE("an armed master that is not recording keeps its record ring drained" 
     auto pool = makePool();
     const auto offline =
         renderOffline(mix.session, pool, {.startSeconds = 0, .endSeconds = 2}).value();
-    auto rtPool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
-    Engine engine(rtPool, media, EngineOptions{});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto [rtPool, media, backend, engine] =
+        ManualRig({}, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000 * 2 + 4096});
     REQUIRE(engine.load(mix.session));
     engine.play();
     runAhead(engine, backend, (48000 * 2 + 4096) / 128, 128);
@@ -2042,12 +1926,8 @@ TEST_CASE("a recording master: its prints are silent in the punch range and neve
     const auto withPrint = renderOf(s), live = renderOf(dry);
     for (const EngineOptions& options : {kInCallback, EngineOptions{}}) {
         INFO("anticipative " << options.anticipative);
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend(
-            {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [rtPool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000 * 2 + 4096});
         // As transport.record does: punch 0.5 .. 1.5 s, the plan first.
         engine.setRecordingMasters({{kMaster, false, 0.5, 1.5}});
         REQUIRE(engine.load(s, dir));
@@ -2055,10 +1935,7 @@ TEST_CASE("a recording master: its prints are silent in the punch range and neve
         REQUIRE(engine.startRecording({{kMaster, {}, file, {}, true}}));
         engine.play();
         const std::int64_t cycles = (48000 * 2 + 4096) / 128;
-        if (options.anticipative)
-            runAhead(engine, backend, cycles, 128);
-        else
-            backend.run(cycles);
+        runCycles(engine, backend, options, cycles, 128);
         auto takes = engine.stopRecording();
         engine.stop();
         REQUIRE(takes);
@@ -2085,11 +1962,8 @@ TEST_CASE("a recording master: its prints are silent in the punch range and neve
 
 TEST_CASE("monitoring in the callback: the input is heard through the track, stopped or playing" *
           doctest::description("rt")) {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend(constantInput(48000));
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+    auto [pool, media, backend, engine] = ManualRig(
+        kInCallback, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}, constantInput(48000));
     // The sine track, monitoring; its notes are silent at 1.75 s (between notes).
     REQUIRE(engine.load(monitoring(synthSession(-6.0206))));
     backend.run(4);  // stopped: input only, through the fader (-6 dB) and centre pan (-3 dB)
@@ -2103,18 +1977,15 @@ TEST_CASE("monitoring in the callback: the input is heard through the track, sto
     backend.run(4);
     CHECK(double(cap.channels[0][1024 + 600]) == doctest::Approx(0.5 * g).epsilon(1e-4));
     CHECK(engine.transport().sample == static_cast<std::int64_t>(1.75 * 48000) + 1024);
-    engine.stop();
 }
 
 TEST_CASE("a delayed seek or pause drops the playing note but keeps its track's monitored input" *
           doctest::description("rt")) {
     for (bool pause : {false, true}) {
         CAPTURE(pause);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend(constantInput(48000));
-        Engine engine(pool, media, {.workers = 0});
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 2}));
+        auto [pool, media, backend, engine] =
+            ManualRig({.workers = 0}, {.sampleRate = 48000, .blockSize = 64, .inputs = 2},
+                      constantInput(48000));
         REQUIRE(engine.load(monitoring(synthSession())));
         REQUIRE(engine.awaitPlan());
         backend.run(8);
@@ -2149,11 +2020,8 @@ TEST_CASE("a delayed seek or pause drops the playing note but keeps its track's 
 namespace {
 TEST_CASE("monitoring needs the arm; auto hears the input stopped, the timeline playing" *
           doctest::description("rt")) {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend(constantInput(48000));
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+    auto [pool, media, backend, engine] = ManualRig(
+        kInCallback, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}, constantInput(48000));
     const auto& cap = backend.capture();
     const double g = 0.5;
     // Monitor on, not armed: nothing is heard.
@@ -2169,7 +2037,6 @@ TEST_CASE("monitoring needs the arm; auto hears the input stopped, the timeline 
     engine.play();
     backend.run(4);
     CHECK(double(cap.channels[0][2048 + 600]) == 0.0);
-    engine.stop();
 }
 
 // The sine track plus a "Vocal" track (a gain plugin at -6 dB) that monitors
@@ -2235,22 +2102,16 @@ TEST_CASE("anticipative monitoring: live input and rendered playback, identical 
     REQUIRE(vocalTrack.has_value());
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 3}}) {
         INFO("anticipative " << options.anticipative);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend(rampInput(kCycles * 256));
         BenchProbe probe(10000);
         probe.recording = true;
         auto measuredOptions = options;
         measuredOptions.benchProbe = &probe;
-        Engine engine(pool, media, measuredOptions);
-        REQUIRE(engine.start(backend,
-                             {.sampleRate = 48000, .blockSize = 256, .inputs = 2, .outputs = 4}));
+        auto [pool, media, backend, engine] = ManualRig(
+            measuredOptions, {.sampleRate = 48000, .blockSize = 256, .inputs = 2, .outputs = 4},
+            rampInput(kCycles * 256));
         REQUIRE(engine.load(s));
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, kCycles, 256);
-        else
-            backend.run(kCycles);
+        runCycles(engine, backend, options, kCycles, 256);
         CHECK(engine.anticipationMisses() == 0);
         CHECK(engine.processErrors() == 0);
         CHECK(engine.transport().sample == kCycles * 256);
@@ -2291,11 +2152,8 @@ TEST_CASE("anticipative monitoring: live input and rendered playback, identical 
 
 TEST_CASE("anticipative monitoring: heard while stopped; arming mid-play hands the plugin over" *
           doctest::description("rt")) {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend(rampInput(96000));
-    Engine engine(pool, media, {.workers = 2});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+    auto [pool, media, backend, engine] = ManualRig(
+        {.workers = 2}, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}, rampInput(96000));
     REQUIRE(engine.load(withVocal(true)));
     REQUIRE(engine.awaitPlan());
     backend.run(20);  // stopped: the vocal is heard, nothing else plays
@@ -2389,11 +2247,9 @@ TEST_CASE("a plug-in that asks to restart while processing gets restarted with i
           doctest::description("rt")) {
     for (const bool anticipative : {false, true}) {
         INFO("anticipative " << anticipative);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend(rampInput(96000));
-        Engine engine(pool, media, anticipative ? EngineOptions{.workers = 2} : kInCallback);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+        auto [pool, media, backend, engine] =
+            ManualRig(anticipative ? EngineOptions{.workers = 2} : kInCallback,
+                      {.sampleRate = 48000, .blockSize = 256, .inputs = 2}, rampInput(96000));
         auto withLatency = [](const char* choice) {
             auto s = synthSession(0, "com.suppleaudio.test.gain");
             model::EditTxn t(s, 5);
@@ -2439,7 +2295,6 @@ TEST_CASE("a plug-in that asks to restart while processing gets restarted with i
         for (int i = 0; i < 20 && !instance->processing(); ++i) run(4);
         CHECK(instance->processing());
         CHECK(engine.processErrors() == 0);
-        engine.stop();
     }
 }
 
@@ -2460,20 +2315,14 @@ TEST_CASE("loop playback wraps without a gap: the output is the offline render, 
             const model::Session s = synthSession(-3.0, extra);
             auto pool = makePool();
             auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}).value();
-            auto rtPool = makePool();
-            MediaCache media;
-            DummyBackend backend(
-                {.mode = DummyBackend::Mode::Manual, .captureFrames = kFrames + 4096});
-            Engine engine(rtPool, media, options);
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+            auto [rtPool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = 48000, .blockSize = 256},
+                          {.captureFrames = kFrames + 4096});
             REQUIRE(engine.load(s));
             engine.setLoop(1.0, 2.0, true);
             engine.play();
             const std::int64_t cycles = (kFrames + 4096) / 256;
-            if (options.anticipative)
-                runAhead(engine, backend, cycles, 256);
-            else
-                backend.run(cycles);
+            runCycles(engine, backend, options, cycles, 256);
             CHECK(engine.anticipationMisses() == 0);
             CHECK(engine.processErrors() == 0);
             const TransportState t = engine.transport();
@@ -2514,18 +2363,12 @@ TEST_CASE("a note held across the loop end is released at the wrap" * doctest::d
     }
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 96000});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 96000});
         REQUIRE(engine.load(s));
         engine.setLoop(0.5, 1.0, true);
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, 96000 / 256, 256);
-        else
-            backend.run(96000 / 256);
+        runCycles(engine, backend, options, 96000 / 256, 256);
         engine.stop();
         const auto& L = backend.capture().channels[0];
         double before = 0, after = 0;
@@ -2551,18 +2394,13 @@ TEST_CASE("anticipative monitoring with a loop: identical to the in-callback ref
     audio::AudioData reference;
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 3}}) {
         INFO("anticipative " << options.anticipative);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend(rampInput(kCycles * 256));
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
+                      rampInput(kCycles * 256));
         REQUIRE(engine.load(s));
         engine.setLoop(0.5, 1.2, true);
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, kCycles, 256);
-        else
-            backend.run(kCycles);
+        runCycles(engine, backend, options, kCycles, 256);
         CHECK(engine.anticipationMisses() == 0);
         CHECK(engine.processErrors() == 0);
         const std::int64_t played = kCycles * 256;
@@ -2585,17 +2423,14 @@ TEST_CASE("loop recording: one contiguous file, a run per pass, placed on the ti
     // frames, so the file shows exactly what was captured.
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                              .input = [](float* const* in, std::uint32_t channels, std::uint32_t n,
-                                          std::int64_t frame) {
-                                  for (std::uint32_t c = 0; c < channels; ++c)
-                                      for (std::uint32_t i = 0; i < n; ++i)
-                                          in[c][i] = static_cast<float>(frame + i);
-                              }});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
+                      {.input = [](float* const* in, std::uint32_t channels, std::uint32_t n,
+                                   std::int64_t frame) {
+                          for (std::uint32_t c = 0; c < channels; ++c)
+                              for (std::uint32_t i = 0; i < n; ++i)
+                                  in[c][i] = static_cast<float>(frame + i);
+                      }});
         const model::Session s = synthSession(0.0);
         REQUIRE(engine.load(s));
         Id track;
@@ -2609,10 +2444,7 @@ TEST_CASE("loop recording: one contiguous file, a run per pass, placed on the ti
         REQUIRE(engine.startRecording({{track, {0}, dir / "take.wav", {}}}));
         engine.play();
         constexpr std::int64_t kCycles = 400;  // 102400 frames: 36000 + 24000 * 2 + 18400
-        if (options.anticipative)
-            runAhead(engine, backend, kCycles, 256);
-        else
-            backend.run(kCycles);
+        runCycles(engine, backend, options, kCycles, 256);
         auto takes = requireValue(engine.stopRecording());
         const RecordedTake& t = takes[0];
         CHECK(t.frames == kCycles * 256);
@@ -2686,11 +2518,8 @@ TEST_CASE("a live processing error quarantines the failing stage and silences it
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         CAPTURE(options.anticipative);
         const auto session = monitoring(synthSession());
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 512});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}));
+        auto [pool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}, {.captureFrames = 512});
         REQUIRE(engine.load(session));
         if (options.anticipative) REQUIRE(engine.awaitPlan());
         engine.play();
@@ -2814,12 +2643,10 @@ TEST_CASE("master playrate: a note at tick 0 sounds, offline and in real time" *
 
 TEST_CASE("MIDI monitoring preserves every event in a device block" * doctest::description("rt")) {
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
-        auto pool = makePool();
-        MediaCache media;
         // Both messages fit in one block: losing the off leaves a stuck voice.
-        DummyBackend backend(keyboard({{10, 0x90, 60, 100}, {100, 0x80, 60, 0}}, 512));
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.blockSize = 256, .midiInputs = true}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.blockSize = 256, .midiInputs = true},
+                      keyboard({{10, 0x90, 60, 100}, {100, 0x80, 60, 0}}, 512));
         REQUIRE(engine.load(keyboardSession()));
         REQUIRE(engine.awaitPlan());
         backend.run(2);
@@ -2832,11 +2659,8 @@ TEST_CASE("MIDI monitoring preserves every event in a device block" * doctest::d
 
 TEST_CASE("live buffers cover a device block larger than the render block" *
           doctest::description("rt")) {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend(constantInput(512));
-    Engine engine(pool, media, {.renderBlock = 64, .workers = 0});
-    REQUIRE(engine.start(backend, {.blockSize = 256, .inputs = 2}));
+    auto [pool, media, backend, engine] = ManualRig(
+        {.renderBlock = 64, .workers = 0}, {.blockSize = 256, .inputs = 2}, constantInput(512));
     REQUIRE(engine.load(monitoring(synthSession())));
     // Check before driving it: the unfixed plan would overrun its buffers.
     REQUIRE(EngineTestAccess::latestPlan(engine).block >= 256);
@@ -2882,17 +2706,11 @@ TEST_CASE("selectable console summing: real-time output equals the offline rende
         for (const EngineOptions& options :
              {kInCallback, EngineOptions{.workers = 0}, EngineOptions{.workers = 2}}) {
             INFO("anticipative " << options.anticipative << ", workers " << options.workers);
-            auto rtPool = makePool();
-            MediaCache media;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 52096});
-            Engine engine(rtPool, media, options);
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 96}));
+            auto [rtPool, media, backend, engine] = ManualRig(
+                options, {.sampleRate = 48000, .blockSize = 96}, {.captureFrames = 52096});
             REQUIRE(engine.load(s));
             engine.play();
-            if (options.anticipative)
-                runAhead(engine, backend, 52096 / 96, 96);
-            else
-                backend.run(52096 / 96);
+            runCycles(engine, backend, options, 52096 / 96, 96);
             engine.stop();
             CHECK(engine.processErrors() == 0);
             const auto& cap = backend.capture();
@@ -2914,11 +2732,8 @@ TEST_CASE("seeking restarts the console seeds in both executors" * doctest::desc
     auto offlinePool = makePool();
     auto reference = requireValue(renderOffline(s, offlinePool, {.endSeconds = 0.1, .threads = 1}));
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.captureFrames = 8192});
-        Engine engine(pool, media, withoutDeviceFades(options));
-        REQUIRE(engine.start(backend, {.blockSize = 128}));
+        auto [pool, media, backend, engine] =
+            ManualRig(withoutDeviceFades(options), {.blockSize = 128}, {.captureFrames = 8192});
         REQUIRE(engine.load(s));
         engine.play();
         if (options.anticipative) REQUIRE(engine.awaitRendered(2048));
@@ -2936,21 +2751,18 @@ TEST_CASE("MIDI recording: events land on the timeline where they were heard, pe
           doctest::description("rt")) {
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
-        auto pool = makePool();
-        MediaCache media;
         // Loop 0.5 s .. 1 s from 0: pass 0 is 0 .. 1 s, then passes of 0.5 s
         // (device frames 48000.. and 72000..). The same note in each pass.
-        DummyBackend backend(keyboard({{30000, 0x90, 60, 90},
-                                       {36000, 0x80, 60, 40},
-                                       {54000, 0x90, 60, 90},
-                                       {60000, 0x80, 60, 40},
-                                       {78000, 0x90, 62, 90},
-                                       {84000, 0x80, 62, 40},
-                                       {90000, 0xb0, 1, 64}},
-                                      0));
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true})
-                    .ok());
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true},
+                      keyboard({{30000, 0x90, 60, 90},
+                                {36000, 0x80, 60, 40},
+                                {54000, 0x90, 60, 90},
+                                {60000, 0x80, 60, 40},
+                                {78000, 0x90, 62, 90},
+                                {84000, 0x80, 62, 40},
+                                {90000, 0xb0, 1, 64}},
+                               0));
         const model::Session s = keyboardSession(true);
         REQUIRE(engine.load(s));
         Id track;
@@ -2976,7 +2788,6 @@ TEST_CASE("MIDI recording: events land on the timeline where they were heard, pe
             CHECK(t.midi[i].timeline == want[i][0]);
             CHECK(t.midi[i].run == static_cast<std::uint32_t>(want[i][1]));
         }
-        engine.stop();
     }
 }
 
@@ -2984,12 +2795,9 @@ TEST_CASE("turning MIDI monitoring off while a key is held releases the note" *
           doctest::description("rt")) {
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend(keyboard({{500, 0x90, 60, 100}}, 40960));  // held, never released
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true})
-                    .ok());
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true},
+                      keyboard({{500, 0x90, 60, 100}}, 40960));  // held, never released
         model::Session s = keyboardSession();
         REQUIRE(engine.load(s));
         REQUIRE(engine.awaitPlan());
@@ -3018,13 +2826,9 @@ TEST_CASE("a monitored MIDI route change releases held notes" * doctest::descrip
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
         for (int change = 0; change < 3; ++change) {
             INFO("anticipative " << options.anticipative << ", change " << change);
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend(keyboard({{500, 0x90, 60, 100}, {18000, 0x80, 60, 0}}, 30720));
-            Engine engine(pool, media, options);
-            REQUIRE(
-                engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true})
-                    .ok());
+            auto [pool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true},
+                          keyboard({{500, 0x90, 60, 100}, {18000, 0x80, 60, 0}}, 30720));
             const model::Session s = keyboardSession();
             REQUIRE(engine.load(s));
             REQUIRE(engine.awaitPlan());
@@ -3055,11 +2859,8 @@ TEST_CASE("a monitored MIDI route change releases held notes" * doctest::descrip
 
 TEST_CASE("a mute while playing fades over 10 ms instead of clicking" *
           doctest::description("rt")) {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 48000});
     model::Session s = synthSession(0.0);
     REQUIRE(engine.load(s));
     engine.play();
@@ -3105,11 +2906,8 @@ TEST_CASE("wet and bypass edits retarget an active ramp without a step" *
                 }
             s = t.commit().value();
         }
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 8192});
-        Engine engine(pool, media, kInCallback);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+        auto [pool, media, backend, engine] = ManualRig(
+            kInCallback, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 8192});
         REQUIRE(engine.load(s));
         engine.play();
         backend.run(10);
@@ -3152,11 +2950,9 @@ TEST_CASE("a long, dense MIDI performance records without overflow (the writer d
     // more than one ring (4096 events) holds, drained while recording. The
     // test runs the cycles itself, a ring's worth at most between writer
     // passes, so how busy the machine is cannot decide it.
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend(
-        {.mode = DummyBackend::Mode::Manual,
-         .midiPorts = {"Keyboard"},
+    auto [pool, media, backend, engine] = ManualRig(
+        kInCallback, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true},
+        {.midiPorts = {"Keyboard"},
          .midi = [](std::vector<MidiInputEvent>& out, std::uint32_t n, std::int64_t frame) {
              for (std::uint32_t i = 0; i < n; i += 8) {
                  MidiInputEvent m;
@@ -3168,9 +2964,6 @@ TEST_CASE("a long, dense MIDI performance records without overflow (the writer d
                  out.push_back(m);
              }
          }});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(
-        engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true}).ok());
     const model::Session s = keyboardSession(true);
     REQUIRE(engine.load(s));
     Id track;
@@ -3192,7 +2985,6 @@ TEST_CASE("a long, dense MIDI performance records without overflow (the writer d
     const RecordedTake& t = takes[0];
     CHECK(t.overflowFrames == 0);
     CHECK(t.midi.size() > 4096);
-    engine.stop();
 }
 
 TEST_CASE("monitoring off while playing: the track plays on live, with its instance" *
@@ -3216,11 +3008,9 @@ TEST_CASE("monitoring off while playing: the track plays on live, with its insta
         s = t.commit().value();
     }
     const model::Session monitored = monitoring(s, model::Monitor::On);
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 96000});
-    Engine engine(pool, media, EngineOptions{.workers = 0});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.workers = 0}, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
+                  {.captureFrames = 96000});
     REQUIRE(engine.load(monitored));
     REQUIRE(engine.awaitPlan());
     engine.play();
@@ -3264,11 +3054,8 @@ TEST_CASE("a transport write in progress never stalls the audio callback" *
     // both executors then take the new epoch with its own loop.
     for (const bool anticipative : {true, false}) {
         CAPTURE(anticipative);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        Engine engine(pool, media, EngineOptions{.anticipative = anticipative, .workers = 0});
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+        auto [pool, media, backend, engine] = ManualRig(
+            {.anticipative = anticipative, .workers = 0}, {.sampleRate = 48000, .blockSize = 256});
         REQUIRE(engine.load(synthSession(0.0)));
         if (anticipative) REQUIRE(engine.awaitPlan());
         engine.setLoop(0.0, 1.0, true);
@@ -3304,7 +3091,6 @@ TEST_CASE("a transport write in progress never stalls the audio callback" *
             CHECK(EngineTestAccess::rendererLoop(engine).start == 4800);
             CHECK(EngineTestAccess::rendererLoop(engine).end == 24000);
         }
-        engine.stop();
     }
 }
 
@@ -3315,11 +3101,8 @@ TEST_CASE("a pause preempted halfway through its write resets each plug-in once,
     for (bool rate : {false, true})
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
             INFO("anticipative " << options.anticipative);
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-            Engine engine(pool, media, options);
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+            auto [pool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = 48000, .blockSize = 256});
             INFO("rate plan " << rate);
             auto s = synthSession(0.0, "com.suppleaudio.test.gain");
             if (rate) {
@@ -3336,10 +3119,7 @@ TEST_CASE("a pause preempted halfway through its write resets each plug-in once,
             if (options.anticipative) REQUIRE(engine.awaitPlan());
             engine.play();
             REQUIRE(engine.awaitTransport());
-            if (options.anticipative)
-                runAhead(engine, backend, 10, 256);
-            else
-                backend.run(10);
+            runCycles(engine, backend, options, 10, 256);
             REQUIRE(pool.find(gain));
             const std::uint32_t before = pool.find(gain)->resets();
             const std::uint64_t epoch = EngineTestAccess::rtEpoch(engine);
@@ -3357,7 +3137,6 @@ TEST_CASE("a pause preempted halfway through its write resets each plug-in once,
             CHECK(pool.find(gain)->resets() - before == 1);
             CHECK_FALSE(engine.transport().playing);
             CHECK(engine.processErrors() == 0);
-            engine.stop();
         }
 }
 
@@ -3369,11 +3148,8 @@ TEST_CASE("a count-in preempted halfway through its write is taken whole, and a 
     constexpr std::int64_t kBar = 96000;
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = kBlock});
         REQUIRE(engine.load(synthSession(0.0)));
         if (options.anticipative) REQUIRE(engine.awaitPlan());
         backend.run(2);
@@ -3415,7 +3191,6 @@ TEST_CASE("a count-in preempted halfway through its write is taken whole, and a 
             backend.run(1);
             CHECK_FALSE(engine.transport().countingIn);
         }
-        engine.stop();
     }
 }
 
@@ -3482,13 +3257,9 @@ TEST_CASE("a keyed plug-in plays in real time as offline, rendered ahead or live
                 auto pool = makePool();
                 auto offline =
                     renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}).value();
-                auto rtPool = makePool();
-                MediaCache media;
-                DummyBackend backend(
-                    {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
-                Engine engine(rtPool, media, options);
-                REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2})
-                            .ok());
+                auto [rtPool, media, backend, engine] =
+                    ManualRig(options, {.sampleRate = 48000, .blockSize = 128, .inputs = 2},
+                              {.captureFrames = 48000 * 2 + 4096});
                 REQUIRE(engine.load(s));
                 if (options.anticipative) REQUIRE(engine.awaitPlan());
                 engine.play();
@@ -3538,11 +3309,8 @@ TEST_CASE("a key routed while playing reaches a plug-in that follows port activa
         t.modify<model::Track>(keyed, [&](model::Track& x) { x.chain.push_back(keyedFx); });
         s = t.commit().value();
     }
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128});
     REQUIRE(engine.load(s));
     engine.play();
     backend.run(8);
@@ -3615,13 +3383,9 @@ TEST_CASE("auxiliary channels play in real time as offline, rendered ahead or li
             auto pool = makePool();
             auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}).value();
             REQUIRE(offline.warnings.empty());
-            auto rtPool = makePool();
-            MediaCache media;
-            DummyBackend backend(
-                {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
-            Engine engine(rtPool, media, options);
-            REQUIRE(
-                engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}).ok());
+            auto [rtPool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = 48000, .blockSize = 128, .inputs = 2},
+                          {.captureFrames = 48000 * 2 + 4096});
             REQUIRE(engine.load(s));
             if (options.anticipative) REQUIRE(engine.awaitPlan());
             engine.play();
@@ -3696,13 +3460,9 @@ TEST_CASE("a multi-out instrument's outputs play in real time as offline (ADR-00
             auto pool = makePool();
             auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 1.0}).value();
             REQUIRE(offline.warnings.empty());
-            auto rtPool = makePool();
-            MediaCache media;
-            DummyBackend backend(
-                {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 + 4096});
-            Engine engine(rtPool, media, options);
-            REQUIRE(
-                engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}).ok());
+            auto [rtPool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = 48000, .blockSize = 128, .inputs = 2},
+                          {.captureFrames = 48000 + 4096});
             REQUIRE(engine.load(s));
             if (options.anticipative) REQUIRE(engine.awaitPlan());
             engine.play();
@@ -3755,17 +3515,11 @@ TEST_CASE("multiple masters: real-time main output is independent of later roots
         requireValue(renderOffline(s, pool, {.master = alt, .startSeconds = 0, .endSeconds = 0.1}));
     CHECK(other.outputLatency == 64);
     for (const auto& options : {kInCallback, EngineOptions{.workers = 3}}) {
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 8192});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [rtPool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 8192});
         REQUIRE(engine.load(s));
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, 64, 128);
-        else
-            backend.run(64);
+        runCycles(engine, backend, options, 64, 128);
         CHECK(engine.outputLatency() == 0);
         CHECK(engine.processErrors() == 0);
         engine.stop();
@@ -3845,12 +3599,9 @@ TEST_CASE("meters report what has been heard, not what has been rendered" *
     item.activeTake = tk;
     t.create(item);
     const model::Session session = t.commit().value();
-
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
-    Engine engine(pool, media, EngineOptions{.workers = 0});  // anticipative
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.workers = 0}, {.sampleRate = 48000, .blockSize = 128},
+                  {.captureFrames = 48000});  // anticipative
     REQUIRE(engine.load(session, dir));
     const auto bank = engine.meterBank();
     REQUIRE(bank != nullptr);
@@ -3924,11 +3675,9 @@ TEST_CASE("meters report what has been heard, not what has been rendered" *
 // shows it, and the master's meter is exactly what the device was given.
 TEST_CASE("meters show a monitored input while the transport is stopped" *
           doctest::description("rt")) {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend(constantInput(4096));
-    Engine engine(pool, media, kInCallback);  // no anticipation: the callback meters
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
+                  constantInput(4096));  // no anticipation: the callback meters
     REQUIRE(engine.load(monitoring(synthSession(-6.0206))));  // its track monitors 1-2
     backend.run(4);                                           // stopped: input only
 
@@ -3951,7 +3700,6 @@ TEST_CASE("meters show a monitored input while the transport is stopped" *
     for (float sample : cap.channels[0])
         devicePeak = std::max(devicePeak, std::fabs(static_cast<double>(sample)));
     CHECK(masterPeak == doctest::Approx(devicePeak).epsilon(1e-6));
-    engine.stop();
 }
 
 TEST_CASE("the audio path runs at the rate the device granted, not the one requested" *
@@ -3964,21 +3712,14 @@ TEST_CASE("the audio path runs at the rate the device granted, not the one reque
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
         auto runOnce = [&](double requested, double granted) {
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                                  .captureFrames = kCycles * kBlock,
-                                  .grantedRate = granted});
-            Engine engine(pool, media, options);
-            REQUIRE(engine.start(backend, {.sampleRate = requested, .blockSize = kBlock}));
+            auto [pool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = requested, .blockSize = kBlock},
+                          {.captureFrames = kCycles * kBlock, .grantedRate = granted});
             CHECK(engine.config().sampleRate == 44100.0);
             REQUIRE(engine.load(synthSession(0.0)));
             engine.setMetronome(false, 0.0);  // the count clicks regardless
             engine.playCountIn(kBar, kBar / 4, 4);
-            if (options.anticipative)
-                runAhead(engine, backend, kCycles, kBlock);
-            else
-                backend.run(kCycles);
+            runCycles(engine, backend, options, kCycles, kBlock);
             engine.stop();
             return backend.capture().channels[0];
         };
@@ -4003,19 +3744,15 @@ TEST_CASE("a count-in clicks a bar while the position holds, then plays and reco
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
         auto runOnce = [&](bool countIn, std::vector<float>& out, RecordedTake* recorded) {
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                                  .captureFrames = kCycles * kBlock,
-                                  .input = [](float* const* in, std::uint32_t channels,
-                                              std::uint32_t n, std::int64_t frame) {
-                                      for (std::uint32_t c = 0; c < channels; ++c)
-                                          for (std::uint32_t i = 0; i < n; ++i)
-                                              in[c][i] = static_cast<float>(frame + i);
-                                  }});
-            Engine engine(pool, media, options);
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2})
-                        .ok());
+            auto [pool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2},
+                          {.captureFrames = kCycles * kBlock,
+                           .input = [](float* const* in, std::uint32_t channels, std::uint32_t n,
+                                       std::int64_t frame) {
+                               for (std::uint32_t c = 0; c < channels; ++c)
+                                   for (std::uint32_t i = 0; i < n; ++i)
+                                       in[c][i] = static_cast<float>(frame + i);
+                           }});
             const model::Session s = synthSession(0.0);
             REQUIRE(engine.load(s));
             engine.setMetronome(false, 0.0);  // the count clicks regardless
@@ -4033,19 +3770,13 @@ TEST_CASE("a count-in clicks a bar while the position holds, then plays and reco
             else
                 engine.play();
             const std::int64_t half = kBar / 2 / kBlock;  // mid-count
-            if (options.anticipative)
-                runAhead(engine, backend, half, kBlock);
-            else
-                backend.run(half);
+            runCycles(engine, backend, options, half, kBlock);
             if (countIn) {
                 const TransportState mid = engine.transport();
                 CHECK(mid.countingIn);
                 CHECK(mid.sample == 0);
             }
-            if (options.anticipative)
-                runAhead(engine, backend, kCycles - half, kBlock);
-            else
-                backend.run(kCycles - half);
+            runCycles(engine, backend, options, kCycles - half, kBlock);
             CHECK_FALSE(engine.transport().countingIn);
             if (recorded) {
                 auto takes = requireValue(engine.stopRecording());
@@ -4093,18 +3824,12 @@ TEST_CASE("the metronome clicks every beat in the live output, accented on the b
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
         const model::Session s = model::Session::create(model::Project::linear());  // 120 BPM, 4/4
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [rtPool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000 * 2});
         REQUIRE(engine.load(s));
         engine.setMetronome(true, 0.0);
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, 48000 * 2 / 128, 128);
-        else
-            backend.run(48000 * 2 / 128);
+        runCycles(engine, backend, options, 48000 * 2 / 128, 128);
         engine.stop();
         const auto& l = backend.capture().channels[0];
         const auto& r = backend.capture().channels[1];
@@ -4140,20 +3865,14 @@ TEST_CASE("the metronome clicks every beat in the live output, accented on the b
             project.playrate = {rate, false};
             t.setProject(project);
             const model::Session s = t.commit().value();
-            auto rtPool = makePool();
-            MediaCache media;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2});
-            Engine engine(rtPool, media, options);
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+            auto [rtPool, media, backend, engine] = ManualRig(
+                options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000 * 2});
             REQUIRE(engine.load(s));
             REQUIRE(engine.awaitPlan());
             engine.setMetronome(true, 0.0);
             engine.setLoop(0.0, 1.0, true);  // beats 1 and 2 of bar 1
             engine.play();
-            if (options.anticipative)
-                runAhead(engine, backend, 48000 * 2 / 128, 128);
-            else
-                backend.run(48000 * 2 / 128);
+            runCycles(engine, backend, options, 48000 * 2 / 128, 128);
             engine.stop();
             const auto& l = backend.capture().channels[0];
             REQUIRE(l.size() >= 96000);
@@ -4281,11 +4000,9 @@ TEST_CASE("a bridged start answered after its live deadline is not taken for a r
     // outlast the 7 s lifecycle deadline at which the engine fails it as hung
     // (ADR-0101); how fast cycles spin decides nothing.
     constexpr int kCycles = 2048;
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend(constantInput(kCycles * 128));
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128, .inputs = 2},
+                  constantInput(kCycles * 128));
     REQUIRE(engine.load(session));
     gate->hide();              // the bridge has it; nothing else made later
     backend.run(1);            // the start is held past this cycle's deadline
@@ -4381,11 +4098,9 @@ TEST_CASE("a bridged start held over many cycles is not failed, and they are not
         }
     const auto session = t.commit().value();
     constexpr int kHeld = 200;
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend(constantInput((kHeld + 4096) * 128));
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128, .inputs = 2},
+                  constantInput((kHeld + 4096) * 128));
     REQUIRE(engine.load(session));
     gate->hide();
     backend.run(1);  // posts the start, held past this cycle's deadline
@@ -4445,11 +4160,9 @@ TEST_CASE("a bridged start never answered fails as hung at the lifecycle deadlin
                 fx.id, [&](auto& f) { f.isolation = model::Isolation::Dedicated; });
         }
     const auto session = t.commit().value();
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend(constantInput(128 * 1024));
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128, .inputs = 2},
+                  constantInput(128 * 1024));
     REQUIRE(engine.load(session));
     gate->hide();
     backend.run(1);
@@ -4498,11 +4211,9 @@ TEST_CASE("a cycle late before its bridged call is not blamed on the bridge") {
     constexpr std::uint32_t kBlock = 128;
     // Cycles of room for the gain's start, 10 ms apart (as the hung case).
     constexpr int kStartRoom = 16'000;
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend(constantInput((kStartRoom + 16) * kBlock));
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2},
+                  constantInput((kStartRoom + 16) * kBlock));
     REQUIRE(engine.load(session));
     engine.play();
     backend.run(2);
@@ -4533,7 +4244,6 @@ TEST_CASE("a cycle late before its bridged call is not blamed on the bridge") {
     CHECK(after.notWaiting - before.notWaiting >= 1);
     CHECK(after.lateWait == before.lateWait);
     CHECK(after.slowBridge == before.slowBridge);
-    engine.stop();
 }
 
 TEST_CASE("a hung bridged plug-in on a live track fails within the bound; the rest plays") {
@@ -5165,11 +4875,8 @@ TEST_CASE("plan swaps reuse retired plans' frontier rings: none is allocated per
     // plans in use, as many as scheduling leaves in flight, so they may need
     // new rings; once the edits pause for a render-ahead time, the next
     // takes recycled ones. Cycle counts decide, not timing.
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.workers = 1});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.workers = 1}, {.sampleRate = 48000, .blockSize = 256, .inputs = 2});
     auto session = frontierSession();
     REQUIRE(engine.load(session));
     REQUIRE(EngineTestAccess::latestPlan(engine).frontierRings.size() == 2);
@@ -5190,16 +4897,12 @@ TEST_CASE("plan swaps reuse retired plans' frontier rings: none is allocated per
     edit(64);
     CHECK(detail::chunkRingAllocations() == before);
     CHECK(engine.anticipationMisses() == 0);
-    engine.stop();
 }
 
 TEST_CASE("a frontier ring is reused only once both executors have left its plan" *
           doctest::description("rt")) {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.workers = 1});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.workers = 1}, {.sampleRate = 48000, .blockSize = 256, .inputs = 2});
     auto session = frontierSession();
     REQUIRE(engine.load(session));
     engine.play();
@@ -5248,11 +4951,8 @@ TEST_CASE("plans retired while newer ones are in flight leave the pool what thos
     // plans retire in one collection while more than the newest are still
     // in flight: here the callback plays the first of three, and the renderer
     // has handed the last two over farther on.
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.workers = 1});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.workers = 1}, {.sampleRate = 48000, .blockSize = 256, .inputs = 2});
     const auto session = frontierSession();
     REQUIRE(engine.load(session));
     engine.play();
@@ -5293,7 +4993,6 @@ TEST_CASE("plans retired while newer ones are in flight leave the pool what thos
     publish();
     CHECK(detail::chunkRingAllocations() == before);
     CHECK(engine.anticipationMisses() == 0);
-    engine.stop();
 }
 
 TEST_CASE("a loop shorter than a render block still lets the renderer get its lead" *
@@ -5302,11 +5001,8 @@ TEST_CASE("a loop shorter than a render block still lets the renderer get its le
     // holds at most 300 frames: rings counted in whole render blocks fill
     // before the renderer is its render-ahead time ahead (round 36 F1).
     // The renderer stops by itself either way; the check is why it stopped.
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.workers = 1});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.workers = 1}, {.sampleRate = 48000, .blockSize = 256, .inputs = 2});
     std::vector<const detail::ChunkRing*> rings;
     SUBCASE("frontier rings, into the live master") {
         REQUIRE(engine.load(frontierSession()));
@@ -5346,7 +5042,6 @@ TEST_CASE("a loop shorter than a render block still lets the renderer get its le
     CHECK(ahead());
     CHECK_FALSE(full());
     CHECK(engine.anticipationMisses() == 0);
-    engine.stop();
 }
 
 TEST_CASE("a loop too short for a render block in the rings still starts, as with room to spare" *
@@ -5402,11 +5097,9 @@ TEST_CASE("a start with the renderer's rings full plays while the renderer looks
     for (bool split : {false, true}) {
         CAPTURE(split);
         const auto session = split ? frontierSession() : synthSession(-12.0, nullptr, 2);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 32});
-        Engine engine(pool, media, {.renderAheadMs = 10.0, .workers = 1});
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 32, .inputs = 2}));
+        auto [pool, media, backend, engine] =
+            ManualRig({.renderAheadMs = 10.0, .workers = 1},
+                      {.sampleRate = 48000, .blockSize = 32, .inputs = 2}, {.captureFrames = 32});
         REQUIRE(engine.load(session));
         REQUIRE(EngineTestAccess::latestPlan(engine).split == split);
         engine.setLoop(0.0, 50.0 / 48000.0, true);
@@ -5426,7 +5119,6 @@ TEST_CASE("a start with the renderer's rings full plays while the renderer looks
         CHECK(std::any_of(out.begin(), out.end(), [](float v) { return v != 0; }));
         CHECK(engine.anticipationMisses() == 0);
         engine.holdRenderer(false);
-        engine.stop();
     }
 }
 
@@ -5536,11 +5228,8 @@ model::Session edgeSession(std::uint8_t mode, bool automaticBypass = false, bool
 }  // namespace
 
 TEST_CASE("renderer notifications publish transport holds and plug-in requests") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.anticipative = false, .workers = 0});
-    REQUIRE(engine.start(backend, {.blockSize = 64}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false, .workers = 0}, {.blockSize = 64});
     const auto session = edgeSession(0);
     REQUIRE(engine.load(session));
     backend.run(1);
@@ -5584,11 +5273,8 @@ TEST_CASE("renderer notifications publish transport holds and plug-in requests")
 }
 
 TEST_CASE("plug-in wake detachment permits word destruction during concurrent requests") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.anticipative = false, .workers = 0});
-    REQUIRE(engine.start(backend, {.blockSize = 64}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false, .workers = 0}, {.blockSize = 64});
     const auto session = edgeSession(0);
     REQUIRE(engine.load(session));
     auto* instance = pool.find(session.fx.begin()->id);
@@ -5612,15 +5298,11 @@ TEST_CASE("plug-in wake detachment permits word destruction during concurrent re
     }
     producer.join();
     CHECK(instance->processRequested());
-    engine.stop();
 }
 
 TEST_CASE("plugin outputs retain FX epoch timeline flags addresses and counted overflow") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.anticipative = false});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false}, {.sampleRate = 48000, .blockSize = 64});
     const auto session = edgeSession(13);
     const auto fx = session.fx.begin()->id;
     REQUIRE(engine.load(session));
@@ -5657,15 +5339,11 @@ TEST_CASE("plugin outputs retain FX epoch timeline flags addresses and counted o
     CHECK(quiet.events.empty());
     CHECK(quiet.droppedFx.empty());  // nothing dropped since
     CHECK_FALSE(quiet.droppedAll);
-    engine.stop();
 }
 
 TEST_CASE("idle flush outputs join the main-thread engine take API") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.anticipative = false});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false}, {.sampleRate = 48000, .blockSize = 64});
     const auto session = edgeSession(10);
     const auto fx = session.fx.begin()->id;
     REQUIRE(engine.load(session));
@@ -5678,15 +5356,11 @@ TEST_CASE("idle flush outputs join the main-thread engine take API") {
         CHECK(output.fx == fx);
     }
     CHECK((outputs.events[1].event.flags & host::OutputEvent::DontRecord) != 0);
-    engine.stop();
 }
 
 TEST_CASE("request_process wakes a silent sleeping FX at the next block") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.anticipative = false});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false}, {.sampleRate = 48000, .blockSize = 64});
     const auto session = edgeSession(11, true);
     REQUIRE(engine.load(session));
     engine.play();
@@ -5729,11 +5403,8 @@ TEST_CASE("plug-ins keep running while the transport is stopped, in both executo
     for (const EngineOptions& options :
          {kInCallback, EngineOptions{.renderBlock = 64, .renderAheadMs = 20, .workers = 0}}) {
         INFO("anticipative " << options.anticipative);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 2}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 64, .inputs = 2});
         REQUIRE(engine.load(edgeSession(0)));
         if (options.anticipative) REQUIRE(engine.awaitPlan());
         std::size_t calls = 0;
@@ -5745,17 +5416,13 @@ TEST_CASE("plug-ins keep running while the transport is stopped, in both executo
         }
         CHECK(calls >= 8);
         CHECK(engine.processErrors() == 0);
-        engine.stop();
     }
 }
 
 TEST_CASE("both anticipative executors publish plug-in outputs through their own queues") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media,
-                  {.anticipative = true, .renderBlock = 64, .renderAheadMs = 20, .workers = 2});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 2}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = true, .renderBlock = 64, .renderAheadMs = 20, .workers = 2},
+                  {.sampleRate = 48000, .blockSize = 64, .inputs = 2});
     auto session = edgeSession(12, false, true);
     model::EditTxn edit(session, 2);
     model::Track track;
@@ -5780,15 +5447,11 @@ TEST_CASE("both anticipative executors publish plug-in outputs through their own
         return output.fx != renderedFx && !output.anticipative;
     }));
     CHECK(outputs.dropped == 0);
-    engine.stop();
 }
 
 TEST_CASE("main servicing publishes a new plan for parameter clear and rescan") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.anticipative = false});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false}, {.sampleRate = 48000, .blockSize = 64});
     auto session = edgeSession(12);
     const auto fx = session.fx.begin()->id;
     model::EditTxn edit(session, 2);
@@ -5824,7 +5487,6 @@ TEST_CASE("main servicing publishes a new plan for parameter clear and rescan") 
     CHECK(std::any_of(engine.warnings().begin(), engine.warnings().end(), [](const auto& warning) {
         return warning.find("orphaned automation parameter 7") != std::string::npos;
     }));
-    engine.stop();
 }
 
 TEST_CASE("a plug-in's values rescan publishes a plan only when automation depends on it") {
@@ -5832,11 +5494,8 @@ TEST_CASE("a plug-in's values rescan publishes a plan only when automation depen
     // values or text rescan (a preset chosen in its editor) reloads only if
     // it re-enables automation the plug-in had cleared, or the FX has an
     // active envelope, whose values a new plan sends again.
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.anticipative = false});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false}, {.sampleRate = 48000, .blockSize = 64});
     auto session = edgeSession(12);
     const auto fx = session.fx.begin()->id;
     REQUIRE(engine.load(session));
@@ -5886,15 +5545,11 @@ TEST_CASE("a plug-in's values rescan publishes a plan only when automation depen
     backend.run(1);
     rescan(CLAP_PARAM_RESCAN_VALUES, false);  // an inactive envelope sends nothing
     CHECK(engine.processErrors() == 0);
-    engine.stop();
 }
 
 TEST_CASE("plug-in output timeline samples subtract the latency ahead of the stage") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.anticipative = false});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false}, {.sampleRate = 48000, .blockSize = 128});
     auto session = synthSession(0, "com.suppleaudio.test.gain");
     model::EditTxn edit(session, 2);
     model::FxInstance fx;
@@ -5912,15 +5567,11 @@ TEST_CASE("plug-in output timeline samples subtract the latency ahead of the sta
     REQUIRE(outputs.events.size() == 1);
     CHECK(outputs.events[0].fx == outputFx);
     CHECK(outputs.events[0].timelineSample == 24000 - 64);
-    engine.stop();
 }
 
 TEST_CASE("a bypassed note target still receives note releases before it resumes") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 32000});
-    Engine engine(pool, media, {.anticipative = false});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64}));
+    auto [pool, media, backend, engine] = ManualRig(
+        {.anticipative = false}, {.sampleRate = 48000, .blockSize = 64}, {.captureFrames = 32000});
     const auto session = synthSession();
     const auto fx = session.fx.begin()->id;
     REQUIRE(engine.load(session));
@@ -5939,15 +5590,11 @@ TEST_CASE("a bypassed note target still receives note releases before it resumes
     for (std::size_t i = 251 * 64; i < 271 * 64; ++i)
         peak = std::max(peak, std::fabs(backend.capture().channels[0][i]));
     CHECK(peak == 0);  // the held voice was released while bypassed
-    engine.stop();
 }
 
 TEST_CASE("pause resets DSP and its owned voice tracker together") {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, {.anticipative = false});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false}, {.sampleRate = 48000, .blockSize = 64});
     REQUIRE(engine.load(synthSession()));
     engine.play();
     backend.run(1);
@@ -5962,7 +5609,6 @@ TEST_CASE("pause resets DSP and its owned voice tracker together") {
         CHECK(
             std::all_of(node.held.begin(), node.held.end(), [](auto count) { return count == 0; }));
     }
-    engine.stop();
 }
 
 TEST_CASE("anticipative Auto monitoring keeps callback state off renderer nodes") {
@@ -5983,11 +5629,9 @@ TEST_CASE("anticipative Auto monitoring keeps callback state off renderer nodes"
     t.modify<model::Track>(b, [&](auto& tr) { tr.record.input = route; });
     t.modify<model::Track>(kMaster, [&](auto& tr) { tr.children = {a, b}; });
     const auto session = requireValue(t.commit());
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 4096});
-    Engine engine(pool, media, {.renderBlock = 64, .renderAheadMs = 10, .workers = 0});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 2}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.renderBlock = 64, .renderAheadMs = 10, .workers = 0},
+                  {.sampleRate = 48000, .blockSize = 64, .inputs = 2}, {.captureFrames = 4096});
     REQUIRE(engine.load(session));
     REQUIRE(engine.awaitPlan());
     engine.play();
@@ -6032,11 +5676,8 @@ TEST_CASE("replaced media plans null against fresh offline in both executors" *
     for (const auto& options : {kInCallback, EngineOptions{.workers = 0}}) {
         CAPTURE(options.anticipative);
         REQUIRE(audio::writeWav(file, tone));
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 19200});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 19200});
         REQUIRE(engine.load(session, dir));  // leases the original stretch variant
         REQUIRE(engine.awaitPlan());
         auto replaced = tone;
@@ -6050,10 +5691,7 @@ TEST_CASE("replaced media plans null against fresh offline in both executors" *
             renderOffline(session, offlinePool, {.endSeconds = .4, .projectDir = dir}));
         engine.seek(0);
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, 150, 128);
-        else
-            backend.run(150);
+        runCycles(engine, backend, options, 150, 128);
         engine.stop();
         CHECK(engine.processErrors() == 0);
         CHECK(maxDiff(backend.capture().channels[0], 0, offline.audio.channels[0], 19200) == 0);
@@ -6090,18 +5728,11 @@ TEST_CASE("parallel, oversampled and pdc-ignored FX: real-time output equals the
         auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}).value();
         CHECK(offline.warnings.empty());
         CHECK(offline.outputLatency == 80 + 16);  // 4x round trip, 64 at the high rate
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend(
-            {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [rtPool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000 * 2 + 4096});
         REQUIRE(engine.load(s));
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, (48000 * 2 + 4096) / 128, 128);
-        else
-            backend.run((48000 * 2 + 4096) / 128);
+        runCycles(engine, backend, options, (48000 * 2 + 4096) / 128, 128);
         engine.stop();
         const std::uint32_t L = engine.outputLatency();
         CHECK(L == 96u);
@@ -6155,18 +5786,15 @@ TEST_CASE("input FX process the armed input: monitored and recorded, aligned wit
             auto committed = requireValue(t.commit());
             const model::Session s = std::move(committed);
 
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                                  .input = [](float* const* in, std::uint32_t channels,
-                                              std::uint32_t n, std::int64_t frame) {
-                                      for (std::uint32_t c = 0; c < channels; ++c)
-                                          for (std::uint32_t i = 0; i < n; ++i)
-                                              in[c][i] = static_cast<float>((frame + i) % 1000) /
-                                                         1000.0f * (c ? -1.0f : 1.0f);
-                                  }});
-            Engine engine(pool, media, options);
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+            auto [pool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
+                          {.input = [](float* const* in, std::uint32_t channels, std::uint32_t n,
+                                       std::int64_t frame) {
+                              for (std::uint32_t c = 0; c < channels; ++c)
+                                  for (std::uint32_t i = 0; i < n; ++i)
+                                      in[c][i] = static_cast<float>((frame + i) % 1000) / 1000.0f *
+                                                 (c ? -1.0f : 1.0f);
+                          }});
             REQUIRE(engine.load(s));
             CHECK(engine.processErrors() == 0);
             const auto dir = std::filesystem::temp_directory_path() /
@@ -6177,10 +5805,7 @@ TEST_CASE("input FX process the armed input: monitored and recorded, aligned wit
                                          {processed, {0, 1}, dir / "processed.wav", {}}})
                         .ok());
             engine.play();
-            if (options.anticipative)
-                runAhead(engine, backend, 100, 256);
-            else
-                backend.run(100);
+            runCycles(engine, backend, options, 100, 256);
             auto takes = engine.stopRecording();
             CHECK(engine.bridgeLateCycles() == 0);
             engine.stop();
@@ -6226,11 +5851,9 @@ TEST_CASE("a monitored input is heard through its input FX" * doctest::descripti
         const model::Session s = t.commit().value();
         for (const EngineOptions& options : {patient(kInCallback), patient({})}) {
             INFO("anticipative " << options.anticipative);
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend(constantInput(48000));
-            Engine engine(pool, media, options);
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
+            auto [pool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
+                          constantInput(48000));
             REQUIRE(engine.load(s));
             REQUIRE(engine.awaitPlan());
             backend.run(20);  // stopped: the input, the input FX, the fader and centre pan
@@ -6240,7 +5863,6 @@ TEST_CASE("a monitored input is heard through its input FX" * doctest::descripti
             CHECK(double(cap.channels[1][4000]) == doctest::Approx(-0.25 * g).epsilon(1e-4));
             CHECK(engine.processErrors() == 0);
             CHECK(engine.bridgeLateCycles() == 0);
-            engine.stop();
         }
     }
 }
@@ -6303,11 +5925,9 @@ TEST_CASE("live multiprocessing: exact offline output with frontier and all-live
         for (bool ahead : {false, true})
             for (int helpers : {0, 1, 2, 7}) {
                 INFO("live " << live << " ahead " << ahead << " helpers " << helpers);
-                auto pool = makePool();
-                MediaCache media;
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 12288});
-                Engine engine(pool, media, {.anticipative = ahead, .workers = helpers});
-                REQUIRE(engine.start(backend, {.blockSize = 128, .inputs = 2}));
+                auto [pool, media, backend, engine] =
+                    ManualRig({.anticipative = ahead, .workers = helpers},
+                              {.blockSize = 128, .inputs = 2}, {.captureFrames = 12288});
                 CHECK(engine.liveHelpers() ==
                       std::min(static_cast<unsigned>(helpers), detail::LiveWorkers::maxHelpers()));
                 REQUIRE(engine.load(session));
@@ -6338,11 +5958,9 @@ TEST_CASE("live multiprocessing: delayed departure protects plans during transpo
                 std::atomic<bool> enabled{false}, claimed{false}, joining{false};
                 std::binary_semaphore entered{0}, resume{0};
             } gate;
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 128 * 12});
-            Engine engine(pool, media, {.anticipative = ahead, .workers = 3});
-            REQUIRE(engine.start(backend, {.blockSize = 128, .inputs = 2}));
+            auto [pool, media, backend, engine] =
+                ManualRig({.anticipative = ahead, .workers = 3}, {.blockSize = 128, .inputs = 2},
+                          {.captureFrames = 128 * 12});
             EngineTestAccess::liveHooks(
                 engine, {[](void* p, detail::LiveWorkers::Event event) {
                              auto& g = *static_cast<Gate*>(p);
@@ -6548,18 +6166,12 @@ OfflineResult renderTiny(const model::Session& s, const std::filesystem::path& d
 std::vector<std::vector<float>> playTiny(const model::Session& s, const std::filesystem::path& dir,
                                          const EngineOptions& options, std::uint32_t block,
                                          const std::function<void()>& beforeStop = {}) {
-    auto pool = makePool();
-    MediaCache media;
     const auto frames = static_cast<std::int64_t>(kTinySeconds * 48000);
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = frames});
-    Engine engine(pool, media, options);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block, .inputs = 2}));
+    auto [pool, media, backend, engine] = ManualRig(
+        options, {.sampleRate = 48000, .blockSize = block, .inputs = 2}, {.captureFrames = frames});
     REQUIRE(engine.load(s, dir));
     engine.play();
-    if (options.anticipative)
-        runAhead(engine, backend, frames / block, block);
-    else
-        backend.run(frames / block);
+    runCycles(engine, backend, options, frames / block, block);
     if (beforeStop) beforeStop();
     engine.stop();
     CHECK(engine.processErrors() == 0);
@@ -7081,17 +6693,11 @@ TEST_CASE("MIDI sends: timeline chains null offline in both executors and all is
         for (const auto& options : {patient(kInCallback), patient({.workers = 2})}) {
             CAPTURE(isolation);
             CAPTURE(options.anticipative);
-            auto rtPool = makePool();
-            MediaCache media;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 100096});
-            Engine engine(rtPool, media, options);
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 96}));
+            auto [rtPool, media, backend, engine] = ManualRig(
+                options, {.sampleRate = 48000, .blockSize = 96}, {.captureFrames = 100096});
             REQUIRE(engine.load(isolated));
             engine.play();
-            if (options.anticipative)
-                runAhead(engine, backend, 100096 / 96, 96);
-            else
-                backend.run(100096 / 96);
+            runCycles(engine, backend, options, 100096 / 96, 96);
             CHECK(engine.bridgeLateCycles() == 0);
             engine.stop();
             CHECK(engine.processErrors() == 0);
@@ -7180,17 +6786,11 @@ TEST_CASE("MIDI sends: Notes destinations and compensated taps null offline in b
     }
     for (const auto& options : {kInCallback, EngineOptions{.workers = 2}}) {
         CAPTURE(options.anticipative);
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 100096});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 96}));
+        auto [rtPool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 96}, {.captureFrames = 100096});
         REQUIRE(engine.load(session));
         engine.play();
-        if (options.anticipative)
-            runAhead(engine, backend, 100096 / 96, 96);
-        else
-            backend.run(100096 / 96);
+        runCycles(engine, backend, options, 100096 / 96, 96);
         engine.stop();
         CHECK(engine.processErrors() == 0);
         for (int channel = 0; channel < 2; ++channel)
@@ -7285,17 +6885,11 @@ TEST_CASE("MIDI bus: plug-in note output nulls offline in both executors and all
             // Bridged plug-ins run in the callback too (ADR-0081).
             for (const auto& options : {patient(kInCallback), patient({.workers = 2})}) {
                 CAPTURE(options.anticipative);
-                auto rtPool = makePool();
-                MediaCache media;
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 100096});
-                Engine engine(rtPool, media, options);
-                REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 96}));
+                auto [rtPool, media, backend, engine] = ManualRig(
+                    options, {.sampleRate = 48000, .blockSize = 96}, {.captureFrames = 100096});
                 REQUIRE(engine.load(isolated));
                 engine.play();
-                if (options.anticipative)
-                    runAhead(engine, backend, 100096 / 96, 96);
-                else
-                    backend.run(100096 / 96);
+                runCycles(engine, backend, options, 100096 / 96, 96);
                 CHECK(engine.bridgeLateCycles() == 0);
                 engine.stop();
                 CHECK(engine.processErrors() == 0);
@@ -7372,12 +6966,10 @@ TEST_CASE("a bridged note plug-in's lost block ends the notes its output held" *
     t.create(send);
     const auto session = requireValue(t.commit());
 
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.midiOutputPorts = {"Synth"}});
-    Engine engine(pool, media,
-                  {.anticipative = false, .workers = 0, .liveBridgeDeadlineMs = 1000.0});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .midiOutputs = true}));
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false, .workers = 0, .liveBridgeDeadlineMs = 1000.0},
+                  {.sampleRate = 48000, .blockSize = 128, .midiOutputs = true},
+                  {.midiOutputPorts = {"Synth"}});
     auto port =
         json::Value::object({{"offset_ms", 0.0}, {"enabled", true}, {"reset_on_stop", true}});
     engine.setMidiPreferences({}, {{"Synth", port}});
@@ -7689,12 +7281,9 @@ TEST_CASE(
         REQUIRE(ref.audio.channels.size() == 2);
         REQUIRE(ref.audio.frames() >= 48000);
 
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 + 2048});
         const EngineOptions options = patient({.anticipative = c.anticipative, .workers = 0});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [pool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000 + 2048});
         REQUIRE(engine.load(faulted.session));
         host::Instance* crash = pool.find(faulted.crash);
         host::Instance* peer = pool.find(faulted.peer);
@@ -7798,12 +7387,9 @@ TEST_CASE("a late bridged effect plays its compensated dry live, stays healthy a
     // playing: what each block plays processed, or bypassed (its dry).
     const auto reference = [&](const EngineOptions& options, bool bypass, int preRoll) {
         Id gain;
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                              .captureFrames = std::int64_t{preRoll + kPlayed} * kBlock});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2}));
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2},
+                      {.captureFrames = std::int64_t{preRoll + kPlayed} * kBlock});
         REQUIRE(engine.load(build(model::Isolation::InProcess, bypass, gain)));
         backend.run(preRoll);
         engine.play();
@@ -7825,12 +7411,9 @@ TEST_CASE("a late bridged effect plays its compensated dry live, stays healthy a
         REQUIRE(gate.mapped());
         Id gainId;
         const auto session = build(c.isolation, false, gainId);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                              .captureFrames = std::int64_t{kStartRoom + kPlayed} * kBlock});
-        Engine engine(pool, media, c.options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2}));
+        auto [pool, media, backend, engine] =
+            ManualRig(c.options, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2},
+                      {.captureFrames = std::int64_t{kStartRoom + kPlayed} * kBlock});
         REQUIRE(engine.load(session));
         gate.hide();  // the bridge has it
         host::Instance* gain = pool.find(gainId);
@@ -8030,18 +7613,15 @@ TEST_CASE("a healthy plug-in fed NaN or infinity is not quarantined and plays on
         for (const bool bad : {false, true}) {
             CAPTURE(bad);
             const FedSession s = fedSession(c.isolation, fileOf(c.fromFile, bad), kFrames);
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                                  .captureFrames = kFrames,
-                                  .input = [bad](float* const* in, std::uint32_t channels,
-                                                 std::uint32_t n, std::int64_t frame) {
-                                      for (std::uint32_t ch = 0; ch < channels && ch < 2; ++ch)
-                                          for (std::uint32_t i = 0; i < n; ++i)
-                                              in[ch][i] = fedSample(ch, frame + i, bad);
-                                  }});
-            Engine engine(pool, media, c.options);
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}));
+            auto [pool, media, backend, engine] =
+                ManualRig(c.options, {.sampleRate = 48000, .blockSize = 128, .inputs = 2},
+                          {.captureFrames = kFrames,
+                           .input = [bad](float* const* in, std::uint32_t channels, std::uint32_t n,
+                                          std::int64_t frame) {
+                               for (std::uint32_t ch = 0; ch < channels && ch < 2; ++ch)
+                                   for (std::uint32_t i = 0; i < n; ++i)
+                                       in[ch][i] = fedSample(ch, frame + i, bad);
+                           }});
             REQUIRE(engine.load(s.session, dir));
             engine.play();
             if (c.options.anticipative) REQUIRE(engine.awaitTransport());

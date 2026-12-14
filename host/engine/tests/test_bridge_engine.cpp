@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <array>
 #include "bridge_patience.h"
-#include "fixture_pool.h"
+#include "playback_fixture.h"
 
 using namespace supple;
 using namespace supple::engine;

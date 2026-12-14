@@ -751,11 +751,8 @@ TEST_CASE("modulation: a target handed to the live executor mid-play keeps its o
     CHECK(render(armed, 2.0, kBlock).left == offline.left);  // arming changes no sound
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 96000 + 4096});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock}));
+        auto [rtPool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = kBlock}, {.captureFrames = 96000 + 4096});
         const auto run = [&](std::int64_t frames) {
             if (options.anticipative)
                 runAheadOnState(engine, backend, frames / kBlock, kBlock);
@@ -942,13 +939,9 @@ void checkLocates(const model::Session& s, std::uint32_t block, bool stopped, st
         const std::int64_t cycles = (seg + block - 1) / block + 2;  // a segment
         constexpr std::int64_t kStopped = 3;  // cycles paused before and after the seek
         const std::int64_t each = cycles + (stopped ? 2 * kStopped : 0);
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend(
-            {.mode = DummyBackend::Mode::Manual,
-             .captureFrames = std::int64_t(block) * (cycles + each * std::int64_t(to.size()))});
-        Engine engine(rtPool, media, withoutDeviceFades(options));
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
+        auto [rtPool, media, backend, engine] = ManualRig(
+            withoutDeviceFades(options), {.sampleRate = 48000, .blockSize = block},
+            {.captureFrames = std::int64_t(block) * (cycles + each * std::int64_t(to.size()))});
         REQUIRE(engine.load(s));
         REQUIRE(engine.awaitPlan());
         std::int64_t done = 0;
@@ -1069,12 +1062,9 @@ TEST_CASE(
                 const std::string what = edited == &routed ? "a route" : "an FX and its route";
                 INFO(what << ", block " << block << ", anticipative " << options.anticipative);
                 const std::int64_t cycles = 4000 / block + 3;
-                auto pool = makePool();
-                MediaCache media;
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                                      .captureFrames = std::int64_t(block) * cycles * 4});
-                Engine engine(pool, media, options);
-                REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
+                auto [pool, media, backend, engine] =
+                    ManualRig(options, {.sampleRate = 48000, .blockSize = block},
+                              {.captureFrames = std::int64_t(block) * cycles * 4});
                 REQUIRE(engine.load(plain.s));
                 REQUIRE(engine.awaitPlan());
                 auto run = [&](std::int64_t n) {
@@ -1127,12 +1117,9 @@ TEST_CASE(
                 const std::string when = seek ? "after a seek" : "after the play start";
                 INFO(when << ", block " << block << ", anticipative " << options.anticipative);
                 const std::int64_t cycles = 4000 / block + 3;
-                auto pool = makePool();
-                MediaCache media;
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                                      .captureFrames = std::int64_t(block) * cycles * 6});
-                Engine engine(pool, media, options);
-                REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
+                auto [pool, media, backend, engine] =
+                    ManualRig(options, {.sampleRate = 48000, .blockSize = block},
+                              {.captureFrames = std::int64_t(block) * cycles * 6});
                 REQUIRE(engine.load(unarmed));
                 REQUIRE(engine.awaitPlan());
                 auto run = [&](std::int64_t n) {
@@ -1695,11 +1682,8 @@ TEST_CASE("modulation through an envelope: a target handed to the live executor 
     CHECK(render(armed, 2.0, kBlock).left == offline.left);  // arming changes no sound
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
-        auto rtPool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 96000 + 4096});
-        Engine engine(rtPool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock}));
+        auto [rtPool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = kBlock}, {.captureFrames = 96000 + 4096});
         const auto run = [&](std::int64_t frames) {
             if (options.anticipative)
                 runAheadOnState(engine, backend, frames / kBlock, kBlock);
@@ -2240,11 +2224,8 @@ Played played(const model::Session& s, const EngineOptions& options, std::uint32
               std::int64_t frames, double startSeconds = 0.0,
               std::optional<std::pair<double, double>> loop = {},
               const model::Session* swap = nullptr, std::int64_t swapAfter = 0) {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = frames + 4096});
-    Engine engine(pool, media, options);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
+    auto [pool, media, backend, engine] = ManualRig(
+        options, {.sampleRate = 48000, .blockSize = block}, {.captureFrames = frames + 4096});
     REQUIRE(engine.load(s));
     REQUIRE(engine.awaitPlan());
     if (loop) engine.setLoop(loop->first, loop->second, true);

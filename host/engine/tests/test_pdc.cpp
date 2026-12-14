@@ -6,8 +6,8 @@
 #include <chrono>
 #include <cmath>
 #include "../../../tests/file_platform.h"
-#include "fixture_pool.h"
 #include "plan.h"
+#include "playback_fixture.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/realtime.h"
 
@@ -18,6 +18,7 @@ using model::kMaster;
 
 namespace {
 using engine_fixture::makePool;
+using engine_fixture::ManualRig;
 
 Id track(model::EditTxn& edit, model::StripType type = model::StripType::Channel) {
     model::Track value;
@@ -164,11 +165,9 @@ TEST_CASE("read-ahead PDC: monitored playback equals offline including playrate"
         for (bool anticipative : {false, true}) {
             CAPTURE(rate);
             CAPTURE(anticipative);
-            auto livePool = makePool();
-            MediaCache media;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 4096});
-            Engine engine(livePool, media, {.anticipative = anticipative, .workers = 1});
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}));
+            auto [livePool, media, backend, engine] = ManualRig(
+                {.anticipative = anticipative, .workers = 1},
+                {.sampleRate = 48000, .blockSize = 128, .inputs = 2}, {.captureFrames = 4096});
             REQUIRE(engine.load(session));
             engine.play();
             run(engine, backend, anticipative, 32);

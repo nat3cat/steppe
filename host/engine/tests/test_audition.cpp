@@ -51,11 +51,9 @@ constexpr std::uint32_t kFade = 240;  // 5 ms at 48 kHz
 template <class Step>
 std::vector<std::vector<float>> run(const model::Session& session, const EngineOptions& options,
                                     bool play, Step step) {
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = kCycles * kBlock});
-    Engine engine(pool, media, options);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock, .outputs = 4}));
+    auto [pool, media, backend, engine] =
+        ManualRig(options, {.sampleRate = 48000, .blockSize = kBlock, .outputs = 4},
+                  {.captureFrames = kCycles * kBlock});
     REQUIRE(engine.load(session));
     if (play) engine.play();
     for (std::int64_t c = 0; c < kCycles; ++c) {

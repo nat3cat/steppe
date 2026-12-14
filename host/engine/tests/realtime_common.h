@@ -6,7 +6,7 @@
 #include <supple/engine/realtime.h>
 #include <algorithm>
 #include <cmath>
-#include "fixture_pool.h"
+#include "playback_fixture.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -16,6 +16,7 @@ namespace {
 const std::filesystem::path kFixture = FIXTURE_CLAP_PATH;
 
 using engine_fixture::makePool;
+using engine_fixture::ManualRig;
 
 // A track playing a sine instrument: notes on beats 0, 1, 2, 3 (quarter notes).
 inline model::Session synthSession(double volumeDb = 0.0, const char* extraFx = nullptr,

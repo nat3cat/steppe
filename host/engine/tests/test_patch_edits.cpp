@@ -97,11 +97,8 @@ TEST_CASE("a patch-only edit compiles no plan and plays as the compiled session"
     for (const EngineOptions& options :
          {kInCallback, EngineOptions{.workers = 0}, EngineOptions{.workers = 2}}) {
         INFO("anticipative " << options.anticipative << ", workers " << options.workers);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 + 4096});
-        Engine engine(pool, media, options);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [pool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 48000 + 4096});
         REQUIRE(engine.load(p.session));
         const auto generation = engine.planGeneration();
         const auto serialized = pool.patchSerializations();
@@ -143,13 +140,9 @@ TEST_CASE("a patch-only edit while playing sounds exactly like a compiled reload
                 const model::Session next = repatched(p, 3);
                 std::vector<std::vector<float>> outputs;
                 for (int run = 0; run < 3; ++run) {  // patch-only, compiled, unedited
-                    auto pool = makePool();
-                    MediaCache media;
-                    DummyBackend backend(
-                        {.mode = DummyBackend::Mode::Manual, .captureFrames = 300 * 128});
-                    Engine engine(pool, media, options);
-                    REQUIRE(engine.start(backend,
-                                         {.sampleRate = 48000, .blockSize = 128, .inputs = 2}));
+                    auto [pool, media, backend, engine] =
+                        ManualRig(options, {.sampleRate = 48000, .blockSize = 128, .inputs = 2},
+                                  {.captureFrames = 300 * 128});
                     REQUIRE(engine.load(p.session));
                     engine.play();
                     const auto cycles = [&](int n) {
@@ -207,11 +200,8 @@ TEST_CASE("a plug-in that rescans its values after a patch keeps the edit off th
     for (const auto& [flags, fast] : cases) {
         CAPTURE(flags);
         const Patched p = patchedSession(false);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        Engine engine(pool, media, kInCallback);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [pool, media, backend, engine] =
+            ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128});
         REQUIRE(engine.load(p.session));
         for (const Id id : {p.trackGain, p.masterGain}) {
             const clap_plugin_t* plugin = pool.find(id)->raw();
@@ -231,11 +221,8 @@ TEST_CASE("a plug-in that rescans its values after a patch keeps the edit off th
 
 TEST_CASE("a patch edit a running instance cannot take compiles") {
     const Patched p = patchedSession(false);
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128});
     REQUIRE(engine.load(p.session));
     engine.play();
     backend.run(4);
@@ -337,11 +324,8 @@ TEST_CASE("a patch edit compiles while any plug-in's automation is cleared") {
         t.putBlob(*fx.state, std::make_shared<const model::Blob>(model::Blob{{0, 0, 0, 0}}));
         p.session = t.commit().value();
     }
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 64});
     REQUIRE(engine.load(p.session));
     backend.run(1);
     auto* instance = pool.find(edge);
@@ -369,11 +353,8 @@ TEST_CASE("a patch edit compiles while any plug-in's automation is cleared") {
 
 TEST_CASE("a patch-only edit while stopped compiles no plan either") {
     const Patched p = patchedSession(false);
-    auto pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128});
     REQUIRE(engine.load(p.session));
     const auto generation = engine.planGeneration();
     REQUIRE(engine.load(repatched(p, 3)));
@@ -404,11 +385,8 @@ TEST_CASE("whatever a patch changes that a plan holds makes the edit a compile (
              {"that activation fails", Trip::RestartError},
              {"another project folder", Trip::ProjectFolder}}) {
         CAPTURE(name);
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        Engine engine(pool, media, kInCallback);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        auto [pool, media, backend, engine] =
+            ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128});
         REQUIRE(engine.load(p.session, dir));
         host::Instance* gain = pool.find(p.trackGain);
         REQUIRE(gain);

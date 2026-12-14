@@ -14,7 +14,7 @@
 #include "bridge_patience.h"
 #include "engine_fixture.h"
 #include "engine_test_access.h"
-#include "fixture_pool.h"
+#include "playback_fixture.h"
 #include "stalled_backend.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
@@ -521,11 +521,9 @@ TEST_CASE("master playrate transitions: compensated take sources remain aligned"
                             take.phaseInvert = true;
                         });
                 const auto session = edit.commit().value();
-                auto pool = makePool();
-                MediaCache media;
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 140000});
-                Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
-                REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+                auto [pool, media, backend, engine] =
+                    ManualRig({.anticipative = anticipative, .workers = 0},
+                              {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 140000});
                 REQUIRE(engine.load(session));
                 if (looped) engine.setLoop(0, 512. / 48000., true);
                 engine.play();
@@ -643,11 +641,9 @@ TEST_CASE(
         for (bool anticipative : {false, true}) {
             CAPTURE(split);
             CAPTURE(anticipative);
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 10000});
-            Engine engine(pool, media, {.anticipative = anticipative, .workers = 1});
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 73, .inputs = 1}));
+            auto [pool, media, backend, engine] = ManualRig(
+                {.anticipative = anticipative, .workers = 1},
+                {.sampleRate = 48000, .blockSize = 73, .inputs = 1}, {.captureFrames = 10000});
             REQUIRE(engine.load(session));
             engine.play();
             const auto count = static_cast<std::int64_t>((reference.audio.frames() + 72) / 73);
@@ -672,11 +668,9 @@ TEST_CASE(
         for (bool anticipative : {false, true}) {
             CAPTURE(split);
             CAPTURE(anticipative);
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 16000});
-            Engine engine(pool, media, {.anticipative = anticipative, .workers = 1});
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 73, .inputs = 1}));
+            auto [pool, media, backend, engine] = ManualRig(
+                {.anticipative = anticipative, .workers = 1},
+                {.sampleRate = 48000, .blockSize = 73, .inputs = 1}, {.captureFrames = 16000});
             REQUIRE(engine.load(rateMidiSession(split, false)));
             engine.setLoop(0, 600. / 48000., true);
             engine.setMetronome(true, -12);
@@ -838,11 +832,9 @@ TEST_CASE("master playrate recording: returning to unity preserves loop pass coo
     for (bool anticipative : {false, true}) {
         PlayrateHost h;
         h.arm();
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 127, .inputs = 1}));
+        auto [pool, media, backend, engine] =
+            ManualRig({.anticipative = anticipative, .workers = 0},
+                      {.sampleRate = 48000, .blockSize = 127, .inputs = 1});
         model::EditTxn rate(h.app->head(), h.app->head().version + 1);
         auto project = rate.project();
         project.playrate.rate = 2;
@@ -1074,12 +1066,9 @@ TEST_CASE("master playrate edits: inserting multi-second latent FX preserves pla
                     initial.modify<model::Take>(inverted,
                                                 [](auto& take) { take.phaseInvert = true; });
                     auto session = initial.commit().value();
-                    auto pool = makePool();
-                    MediaCache media;
-                    DummyBackend backend(
-                        {.mode = DummyBackend::Mode::Manual, .captureFrames = 200000});
-                    Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
-                    REQUIRE(engine.start(backend, {.sampleRate = fs, .blockSize = 128}));
+                    auto [pool, media, backend, engine] =
+                        ManualRig({.anticipative = anticipative, .workers = 0},
+                                  {.sampleRate = fs, .blockSize = 128}, {.captureFrames = 200000});
                     REQUIRE(engine.load(session));
                     engine.play();
                     auto run = [&](int cycles) {
@@ -1240,11 +1229,9 @@ TEST_CASE("master playrate RT adoption: prepared knob edits keep their epoch") {
                 project.playrate = {.8, preserve};
                 edit.setProject(project);
                 const auto initial = edit.commit().value();
-                auto pool = makePool();
-                MediaCache media;
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-                Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
-                REQUIRE(engine.start(backend, {.sampleRate = fs, .blockSize = 128, .inputs = 1}));
+                auto [pool, media, backend, engine] =
+                    ManualRig({.anticipative = anticipative, .workers = 0},
+                              {.sampleRate = fs, .blockSize = 128, .inputs = 1});
                 REQUIRE(engine.load(initial));
                 engine.play();
                 auto run = [&](int cycles) {
@@ -1313,12 +1300,9 @@ TEST_CASE("master playrate scalar control: sustained sweep retains converters an
                                               [](auto& track) { track.pan = 100; });
                 }
                 auto session = edit.commit().value();
-                auto pool = makePool();
-                MediaCache media;
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 80000});
-                Engine engine(pool, media,
-                              {.anticipative = anticipative, .renderBlock = 256, .workers = 0});
-                REQUIRE(engine.start(backend, {.sampleRate = fs, .blockSize = 64, .inputs = 1}));
+                auto [pool, media, backend, engine] = ManualRig(
+                    {.anticipative = anticipative, .renderBlock = 256, .workers = 0},
+                    {.sampleRate = fs, .blockSize = 64, .inputs = 1}, {.captureFrames = 80000});
                 REQUIRE(engine.load(session));
                 engine.play();
                 std::size_t capturedFrames = 0;
@@ -1395,12 +1379,9 @@ TEST_CASE("master playrate scalar control: spaced knob steps join into one smoot
         project.playrate = {1.1, false};
         edit.setProject(project);
         auto session = edit.commit().value();
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        Engine engine(pool, media,
-                      {.anticipative = anticipative, .renderBlock = 256, .workers = 0});
-        REQUIRE(engine.start(backend, {.sampleRate = fs, .blockSize = 64}));
+        auto [pool, media, backend, engine] =
+            ManualRig({.anticipative = anticipative, .renderBlock = 256, .workers = 0},
+                      {.sampleRate = fs, .blockSize = 64});
         REQUIRE(engine.load(session));
         engine.play();
         std::vector<double> heard;
@@ -1473,12 +1454,9 @@ TEST_CASE("master playrate scalar control: a knob glides through and away from 1
                 project.playrate = {start, preserve};
                 edit.setProject(project);
                 auto session = edit.commit().value();
-                auto pool = makePool();
-                MediaCache media;
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 80000});
-                Engine engine(pool, media,
-                              {.anticipative = anticipative, .renderBlock = 256, .workers = 0});
-                REQUIRE(engine.start(backend, {.sampleRate = fs, .blockSize = 64}));
+                auto [pool, media, backend, engine] =
+                    ManualRig({.anticipative = anticipative, .renderBlock = 256, .workers = 0},
+                              {.sampleRate = fs, .blockSize = 64}, {.captureFrames = 80000});
                 REQUIRE(engine.load(session));
                 engine.play();
                 std::vector<double> heard;
@@ -1728,12 +1706,9 @@ TEST_CASE("master playrate scalar control: transport changes retain later edits"
             project.playrate = {.8, preserve};
             first.setProject(project);
             session = first.commit().value();
-            auto pool = makePool();
-            MediaCache media;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-            Engine engine(pool, media,
-                          {.anticipative = anticipative, .renderBlock = 256, .workers = 0});
-            REQUIRE(engine.start(backend, {.sampleRate = 8000, .blockSize = 128}));
+            auto [pool, media, backend, engine] =
+                ManualRig({.anticipative = anticipative, .renderBlock = 256, .workers = 0},
+                          {.sampleRate = 8000, .blockSize = 128});
             REQUIRE(engine.load(session));
             engine.play();
             auto run = [&](int cycles) {
@@ -1784,12 +1759,9 @@ TEST_CASE("master playrate scalar control: saturation coalesces without losing t
         project.playrate.rate = .8;
         initial.setProject(project);
         session = initial.commit().value();
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        Engine engine(pool, media,
-                      {.anticipative = anticipative, .renderBlock = 256, .workers = 0});
-        REQUIRE(engine.start(backend, {.sampleRate = 8000, .blockSize = 128}));
+        auto [pool, media, backend, engine] =
+            ManualRig({.anticipative = anticipative, .renderBlock = 256, .workers = 0},
+                      {.sampleRate = 8000, .blockSize = 128});
         REQUIRE(engine.load(session));
         engine.play();
         auto run = [&](int cycles) {
@@ -1832,12 +1804,9 @@ TEST_CASE("master playrate scalar control: plugin maintenance still recompiles c
         const auto id = edit.create(fx);
         edit.modify<model::Track>(model::kMaster, [&](auto& track) { track.chain.push_back(id); });
         auto session = edit.commit().value();
-        auto pool = makePool();
-        MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        Engine engine(pool, media,
-                      {.anticipative = anticipative, .renderBlock = 256, .workers = 0});
-        REQUIRE(engine.start(backend, {.sampleRate = 8000, .blockSize = 128}));
+        auto [pool, media, backend, engine] =
+            ManualRig({.anticipative = anticipative, .renderBlock = 256, .workers = 0},
+                      {.sampleRate = 8000, .blockSize = 128});
         REQUIRE(engine.load(session));
         engine.play();
         auto run = [&](int cycles) {
