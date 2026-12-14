@@ -386,7 +386,14 @@ saying when the library version is used instead or the type is unavailable.
 - `rack::Catalog`: module types by id (stock, library, project, host), with
   generations so racks notice changed code.
 - `rack::Instance`: one module's state (the struct, its runtime record,
-  its parameter slots and telemetry). Lives across schedule rebuilds.
+  its parameter state and telemetry). Lives across schedule rebuilds.
+  Each parameter's runtime state lives in `ParamState` (member pointer, unit
+  scale, value/smoothed state, smoothing coefficient, `moving` flag, optional
+  `glide` buffer for smoothed knobs, and a lazily allocated `modulation`
+  buffer). `prepareModulation(i)` allocates a parameter's 16 × 32 modulation
+  buffer on the main thread during `Schedule::build()` on the first cable into
+  that parameter; keeping ownership on `Instance` keeps bindings valid when old
+  schedules retire.
   `reset()` (main thread) makes the struct anew and prepares it;
   `restart()` (`SUPPLE_RT`, by the owner) returns it to the same state on
   the audio thread without allocating: `prepare()` keeps a copy of the
@@ -406,12 +413,14 @@ saying when the library version is used instead or the type is unavailable.
   executor releases, after joining all helpers. A host using ownership
   must own every instance before binding or processing a schedule.
 - `rack::Schedule`: an immutable compiled rack: order, feedback groups,
-  cable buffers, port and parameter bindings. Built on the main thread.
+  cable buffers, port bindings and per-module parameter-cable plans
+  (`ModulePlan::params`, built only for modules with parameter cables). Built
+  on the main thread.
   What it carries from block to block (each feedback cable's last frame,
   its outputs, where automation was last sampled) `restart()` (`SUPPLE_RT`,
   no allocation) returns to how `build()` left it: with the instances'
   `restart()`, a locate's fresh start (§6).
-- `rack::HostModule`: what a host module implements: `process(HostBlock&)`
+- `rack::HostModule`: what a host module implements: `process(const HostContext&)`
   given its port buffers and the block's context.
 
 ### 4.2 Processing
@@ -421,11 +430,20 @@ node's frames, its timeline position and a callback for per-grid-block
 context (transport, MIDI). The schedule splits the frames on the 32-frame
 grid of that position, and for each grid block:
 
-1. evaluates parameter values (slots, automation curves the host gave,
-   smoothing) and calls `update()` where they changed;
-2. zeroes outputs, fills modulation buffers (`at(i, c)`) from cables;
-3. runs modules in order: an acyclic module once for the block, a
-   feedback group frame by frame;
+1. evaluates parameter values (`Instance::beginParams`: knob slots, sampled
+   automation curves, smoothing), computing and binding a glide buffer only
+   while a smoothed knob is moving (`moving`; steady knobs leave glide unbound
+   so `Param::at()` reads the scalar directly), and calls `update()` where they
+   changed;
+2. binds direct single-cable inputs or sums multi-cable/feedback inputs, zeroes
+   active output channels (`max(width, lastChannels)`), and fills modulation
+   buffers (`at(i, c)`) for modules with parameter cables (uncabled modules
+   skip parameter-modulation setup, clearing prior modulation bindings once if
+   a reused instance lost its cables);
+3. runs modules in order: an acyclic module once for the block, a feedback
+   group frame by frame (binding one-frame glide slices via `bindGlides` during
+   the loop and restoring the full grid view before telemetry reads the last
+   frame);
 4. publishes telemetry when due.
 
 Automation targets are sampled at absolute grid starts and held when host
@@ -493,8 +511,12 @@ restarted.
 
 ### 4.4 Polyphony and buffers
 
-Every output owns 16 × 32 doubles. An input with one cable reads the source
-buffer directly; with several, a sum buffer. Channel counts are set before
+Every output owns 16 × 32 doubles. An input with one forward cable reads the
+source buffer directly; with several cables or feedback, a sum buffer.
+Parameter modulation buffers (16 × 32 doubles per modulated parameter) are
+allocated lazily on `Instance` on first cable connection during
+`Schedule::build()` and retained across schedule rebuilds; modules without
+parameter cables build no `ParamPlan` entries. Channel counts are set before
 dependents run (feedback reads the previous frame's count).
 
 ### 4.5 Automatic layout

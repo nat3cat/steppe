@@ -97,12 +97,18 @@ Once seeded, remove superseded older `main` caches (`gh cache list --ref refs/he
   `AudioUnitSDK`. 150 min cap. If switching from Homebrew LLVM, run
   `cmake --fresh --preset macos`.
 - **Windows (`windows-2022`, x64, clang-cl + Ninja + vcpkg):** `windows` preset
-  with `/Z7` embedded debug info for ccache (ccache 4.14.1+ intentionally skips
-  `/clang:` compiles) and CI-only Mesa/llvmpipe DLLs beside GUI tests. Minimum
-  OS is Windows 10 1903 (UTF-8 process code page, ADR-0044). 150 min cap.
+  with `/Z7` embedded debug info for ccache; because ccache rejects our
+  `clang-cl` `/clang:` options, `supple_precompile` (`cmake/Defaults.cmake`)
+  clears `CXX_COMPILER_LAUNCHER` on heavy targets (`model`, `engine`,
+  `engine.tests`, `rack-stock.tests`, `gui-app`, `gui-app.tests`) so they use
+  private precompiled headers instead. CI-only Mesa/llvmpipe DLLs sit beside GUI
+  tests. Minimum OS is Windows 10 1903 (UTF-8 process code page, ADR-0044).
+  150 min cap.
 
-All three runners set `SUPPLE_EDITOR_PROBE_TEST=1` (on-screen stock plugin
-editor probes; Linux under Xvfb) and leave hardware audio/MIDI opt-ins and
+All three runners set `SUPPLE_EDITOR_PROBE_TEST=1` (on-screen X11 and Win32
+editor probes via `plugins/editor_probes.py` for stock plugins and `Script
+Player`; Linux under Xvfb; macOS stock probes run directly via
+`clap-probe-mac.sh`) and leave hardware audio/MIDI opt-ins and
 `SUPPLE_EVAL_INTEGRATION` off (real evaluation-harness checks require
 `SUPPLE_EVAL_INTEGRATION=1` and never run in CI). Native GUI test runners need
 a desktop session and OpenGL 3.3 (4.1 on macOS); Linux reference PNGs are never
@@ -124,7 +130,7 @@ Research spikes and fuzzers reject non-Linux configuration explicitly.
 | `/proc/self/fd` fault & open-handle probes (`test_realtime`, `test_app`) | macOS, Windows | Linux `/proc`; portable I/O seam & Windows delete-sharing cover the same rules |
 | Restricted CPU affinity mask (`test_realtime`, `test_workers`) | macOS | macOS has no thread/process CPU affinity API |
 | CLAP `posix-fd` service (`test_app`) | Windows | Not offered on Windows |
-| Stock plugin `embedding` probes (`tsan-skip`) | Linux `tsan` | Software GL under TSan takes ~12 min; covered in all other presets |
+| Plugin `embedding` probes (`tsan-skip`) | Linux `tsan` | Software GL under TSan takes ~12 min; covered in all other presets |
 
 ## Building distribution packages
 

@@ -96,7 +96,7 @@ if(SUPPLE_BUILD_TESTS)
             -P ${PROJECT_SOURCE_DIR}/tools/gen/dsp_examples.cmake)
 endif()
 
-# What dsp.export's source exports are made of (host/dsp-commands), staged
+# What dsp.export's source exports are made of (host/commands), staged
 # beside the stock plugins as the player is: the template's framework and
 # root files, the suite without its compiler, and the files an export's own
 # part starts from (export/). Copied afresh at every build, so nothing

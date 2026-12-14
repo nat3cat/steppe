@@ -2,7 +2,9 @@
 
 **Status:** Implemented. Interface changes go through an ADR.
 **Libraries/binaries:** `host/clap-host` (`supple::host`), `host/sandbox`
-(`supple::sandbox` library + `<slug>-sandbox` CLI with `--mcp` stdio mode).
+(`supple::sandbox`, `supple::sandbox-render` + `<slug>-sandbox` CLI with `--mcp`
+stdio mode), `host/commands` (`supple::host-commands`, compiled once and shared
+with `host/engine` for `dsp.*` handlers, scan reports and analysis helpers).
 **Depends on:** core-*, midi, notation, audio-file, command-bus,
 control-protocol (optional socket mode), mcp.
 
@@ -678,11 +680,16 @@ before writing plug-in state.
 ## 5. CLI
 
 ```
-<slug>-sandbox --mcp [--workdir DIR] [--plugin-path P]...   # MCP over stdio
-<slug>-sandbox --socket [PATH]                               # control protocol server
-<slug>-sandbox exec '<json invocation or batch>'             # one-shot, prints result JSON
-<slug>-sandbox registry [--markdown | --mcp-tools]           # generator output (used by drift tests)
+<slug>-sandbox --mcp [--workdir DIR] [--record-midi] [--plugin-path P]...
+<slug>-sandbox serve [--workdir DIR] [--plugin-path P]... [--instance NAME] [--socket PATH]
+<slug>-sandbox exec '<json invocation or batch>' [--workdir DIR] [--record-midi] [--plugin-path P]...
+<slug>-sandbox registry [--markdown | --mcp-tools | --lua | --markdown-dir DIR | --groups | --group NAME]
+<slug>-sandbox eval-reference '<json>'
 ```
+
+Argument/binary-stdio setup, `registry`, `exec` dispatch and CLI error printing
+(`ErrorFormat::Cli`) use `supple::cmd::cli` (`libs/command-bus`), shared with
+`<slug>-engine`.
 
 ## 6. Test instrument
 
@@ -695,13 +702,7 @@ Tests take the smallest instrument that proves their point:
   (`plugins/suite/examples`) for DSP scripts;
 - the stock synth, Marram (`plugins/clap/Marram.clap` in the build), where a
   real synth is needed: the MCP demo, the optimizer tests and the evaluation
-  tasks. (Orrery's headless build served until Orrery was removed,
-  2026-10-21.)
-
-(Until 2026-10-20 an internal template-derived instrument,
-`plugins/probe-synth`, also existed to exercise the template, the extension
-and the MCP loop before Orrery; nothing loaded it by then and it was
-removed.)
+  tasks.
 
 ## 7. Acceptance
 
@@ -869,11 +870,21 @@ main sine by at least 3 dB, and instruments receive custom notes.
   rollback.
 
 
-### Catalogue diagnostics (2026-10-04)
+### Shared host commands and catalogue diagnostics
+
+`host/commands` (`supple::host-commands`) compiles the shared `dsp.*` command
+handlers (`src/dsp.cpp`, registered once through
+`supple::dsp_commands::registerCommands` with a lazy `dsp_commands::Host`
+adapter and host-selected `cmd::Exposure`, linking `supple::sandbox-render`)
+and plug-in scan report conversion/schema (`supple/commands/scan.h`,
+`src/scan.cpp`), alongside shared headers `supple/commands/analysis.h`
+(analysis layouts, reports and comparisons) and
+`supple/commands/script_library.h`.
 
 `plugin.list` always returns `scan` beside `plugins`, including when no plug-ins
 are available or a filter matches none. `scan.failures` contains `{module,
-reason: {code, message, path, hint, details?}, cached}`; `scan.warnings` carries
+reason: {code, message, path, hint, details?}, cached}` (nested `details`
+encoded via `cmd::encodeError`), `scan.warnings` carries
 structured errors and `scan.cached_modules` counts reused module results.
 The report belongs to this catalogue and survives unrelated host scans;
 `rescan: true` replaces both the catalogue and its report.
@@ -1001,6 +1012,13 @@ persisting across calls. The script compiler binds `Canvas` and other built-in
 methods directly to member pointers through thunks marshaling enums and
 booleans as `int` (`plugins/suite/compiler/src/builtins.cpp`), keeping `Script
 Player` and native exports on identical implementations.
+
+`ScriptProcessor`
+(`plugins/suite/glue/include/supple/suite/script_processor.h`) reads parameter
+values directly in table order via `ParamValues::atIndex(i)` (`load()`,
+matching generation parameter order) and binds smoothed parameter glides
+directly from `block.glides[k]` across `table_->smoothed()` (`runProcess()`),
+avoiding per-parameter ID lookup on the audio path.
 
 `ScriptProcessor::loadFile`
 (`plugins/suite/glue/include/supple/suite/script_processor.h`) runs on the

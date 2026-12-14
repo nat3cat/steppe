@@ -60,11 +60,11 @@ such as opening dialogs are not all engine commands.
 | audio | `libs/everyconsole` | Six other Airwindows console encode/decode curves (Original, Sin/Asin, Console 6/7, BShifty, Console Zero), Native and level-matched Unity staging; reference null tests | ADR-0106 |
 | perception | `libs/core-analysis` | loudness (BS.1770/R128), spectral, harmonic, envelope, stereo, comparison, masking; compact reports | `docs/specs/core-analysis.md` |
 | tuning | `libs/optimize` | CMA-ES for the patch optimizer | `docs/specs/optimizer.md` |
-| control | `libs/command-bus`, `libs/control-protocol`, `mcp/` | registry and dispatch; JSON-RPC over Unix socket; MCP adapter | ADR-0007, `docs/specs/command-bus.md` |
+| control | `libs/command-bus`, `libs/control-protocol`, `mcp/` | registry, dispatch, shared CLI and error encoding; JSON-RPC over Unix socket; MCP adapter | ADR-0007, `docs/specs/command-bus.md` |
 | scripting | `libs/lua-bus` (vendored PUC Lua 5.4) | sandboxed Lua scripts on the bus: generated bindings, `q.batch` transactions, `q.on` subscriptions; `script.run` | ADR-0006 |
 | diagnostics | `libs/diagnostics-context`, `libs/diagnostics-capture`, `libs/image-identity` (both GPL, DAW only), `host/diagnostics` | the execution table (which owned thread has which role, later which plug-in entry each instance is in) and the crash-report supervisor that reads it from outside the failing process; local reports only | ADR-0083, `docs/specs/diagnostics.md` |
 | hosting | `host/clap-host` | CLAP and VST3 hosting, the semantic-params extension, the bridge process (`host/clap-host/bridge/`) | ADR-0013, ADR-0017, `docs/specs/semantic-params-extension.md` |
-| sandbox | `host/sandbox`, `host/analysis-commands` | headless plugin sandbox (library, CLI, MCP); analysis commands shared with the engine | `docs/specs/sandbox.md` |
+| sandbox | `host/sandbox`, `host/commands` | headless plugin sandbox (`supple::sandbox`, `supple::sandbox-render`, CLI, MCP); compiled `host-commands` library sharing DSP commands, scan reports and analysis helpers with the engine | `docs/specs/sandbox.md` |
 | engine | `host/engine` | session model (`host/engine/model/`), commands, render plans, real-time engine, clip launcher, modulation, warp/playrate, JACK and native PortAudio backends, renders | `docs/specs/session-model.md`, `docs/specs/engine.md` |
 | racks | `modules/` | modular rack runtime and stock DSP/MIDI/utility modules (MIT) | ADR-0062, `docs/specs/rack.md` |
 | plugins | `plugins/*` | 24 stock plugins (`plugins/<name>` built together in `plugins/stock`), `Script Player`, shared extension code, the script suite and `plugins/template` | ADR-0011, ADR-0032, ADR-0047, ADR-0109 |
@@ -254,7 +254,12 @@ command actions and protocol dispatch at runtime (ADR-0110). Dispatch decodes
 and validates arguments once through a prepared call before opening a
 transaction, retains result-schema checks on handler output, formats bounded
 200-byte result digests via `json::writeCompactPrefix` and moves each
-`LogRecord` by value into the host. The skill's command
+`LogRecord` by value into the host. `libs/command-bus` also provides shared
+recursive error encoding (`cmd::encodeError` in `Command`, `Rpc` and `Cli`
+formats) and CLI helpers (`supple/cmd/cli.h`) used by both the engine and
+sandbox CLIs, while `host/commands` (`supple::host-commands`) compiles the
+`dsp.*` handlers and plug-in scan-report schemas once for both hosts alongside
+shared analysis helpers (`supple/commands/analysis.h`). The skill's command
 references, MCP tool schemas and Lua annotations are generated and committed,
 with drift tests.
 
@@ -360,7 +365,10 @@ form. Project files follow the same rules (`docs/specs/session-model.md` §5).
 
 ## 10. GUI (ADR-0005)
 
-SDL3 supplies native windows on Linux, macOS and Windows. Linux uses X11
+SDL3 supplies native windows on Linux, macOS and Windows (ADR-0039: OpenGL 3.3
+core / macOS 4.1, SDL display scaling, Command as the primary modifier on
+macOS, native hidden-window render tests and Linux-only golden references).
+Linux uses X11
 (XWayland on Wayland desktops) so third-party plugin GUIs embed as X11
 children. A custom retained-mode toolkit drawn with NanoVG on OpenGL,
 sharing rendering technology with the plugins' editors (arrange with context
@@ -383,14 +391,6 @@ Definition of done: code, tests, docs, `STATUS.md`, no license issues, and
 review by someone other than the author. Nothing is "done" that was not run.
 
 `STATUS.md` lists what works today, the known limits and what is planned.
-
-The DAW windowing uses SDL3 X11/Cocoa/Windows and OpenGL core
-(3.3, macOS 4.1), with native hidden-window render tests and Linux-only golden
-references (ADR-0039). SDL density/display scale maps design units to pixels.
-The UI's primary modifier maps to Command on macOS.
-Native editor embedding uses typed X11/NSView/HWND parents (ADR-0040); Cocoa
-bridges own floating windows, while local and Windows bridge editors embed.
-The shared GUI watcher services native app/model and plugin waitables.
 
 Local crash diagnostics follow ADR-0083 and `docs/specs/diagnostics.md`: an external
 supervisor precedes frontend startup, terminal work is bounded and separate from

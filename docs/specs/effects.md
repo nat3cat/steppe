@@ -49,26 +49,23 @@ instruments; their specs, implementation notes included, are
 ### 1.1 Build and layout
 
 All 24 stock plugins are DSP scripts compiled natively in one shared build in
-`plugins/stock/CMakeLists.txt` (ADR-0047, ADR-0109; see `plugins/README.md`). Shared
-framework, script runtime, GUI, CLAP and default-layer objects from
-`plugins/template/` and `plugins/suite/` compile once, and each plugin links
-into its own CLAP module under `build/<preset>/plugins/clap/` (plus an optional
-VST3 module when `SUPPLE_PLUGIN_VST3=ON` and `SUPPLE_PACKAGE_ONLY` is off).
-`product-core` also compiles `plugins/suite/glue/src/script_files.cpp` so
-scripted stock samplers and convolution plugins share off-thread exact-phase
-sample resampling (`supple::script::detail::resampleFile`, matching
-`dsp::resample` sample for sample with framework fallback and no audio-thread
-changes, verified by `plugins/coppice/test/resample.cpp`).
+`plugins/stock/CMakeLists.txt` (ADR-0047, ADR-0109; see `plugins/README.md` for
+folder layout, `stock-catalog`, `Layer.cpp`, embedded `samples/*.flac` assets
+and response harnesses). Each `stock-<name>` target attaches its layer so both
+plugin modules and `plugin.<name>.processor` tests share it. In non-sanitized
+Debug builds, `product-core`'s hot sources (`Definition.cpp`,
+`script_files.cpp`, `runtime.cpp`) and every native `stock-<name>` target
+compile at `-O2` while keeping debug symbols, assertions and strict floating
+point (`cmake/Defaults.cmake`).
 
-Each plugin folder `plugins/<name>/` contains `script/<name>.cpp` along with
-optional `test/*.cpp` or `tests/*.cpp` (processor unit tests), `samples/*.flac`
-(automatically embedded as `factory:<name>` assets via `Bin2c.cmake`) and
-`Layer.cpp` (custom CLAP extensions, as in `plugins/drumlin/Layer.cpp`).
-Product audio measurements live in `plugins/stock/response/<name>.py`, driven
-by `plugins/stock/response/{run.py,harness.py}` (Python stdlib). At build time,
-`stock-catalog` (`plugins/stock/catalog.cpp`) generates `Catalog.cpp` from
-`plugins/suite/export/product/Catalog.cpp.in` using
-`supple::scriptc::catalogFields`, the same helper `dsp.export` uses.
+`product-core` compiles `plugins/suite/glue/src/script_files.cpp` so scripted
+stock samplers and convolution plugins share off-thread exact-phase sample
+resampling (`supple::script::detail::resampleFile`, matching `dsp::resample`
+sample for sample with framework fallback and no audio-thread changes, verified
+by `plugins/coppice/test/resample.cpp`). On the audio path, `ScriptProcessor`
+(`plugins/suite/glue/include/supple/suite/script_processor.h`) reads parameter
+values and smoothed glide pointers directly in parameter-table order
+(`ParamValues::atIndex` and `block.glides`) without per-parameter ID lookup.
 
 ### 1.2 Parameters and state
 
@@ -156,9 +153,12 @@ of active bands and output level). Full detail may list every active setting.
   `plugin.<name>.vst3-unload` run on Linux, and
   `plugin.<name>.module-ownership` runs on Windows.
 - `plugin.<name>.embedding` runs the platform editor probe when
-  `SUPPLE_BUILD_GUI` is enabled (gated by `SUPPLE_EDITOR_PROBE_TEST=1` via
-  `plugins/EditorProbes.cmake` on Linux and Windows; direct via `stock-probe`
-  and `clap-probe-mac.sh` on macOS).
+  `SUPPLE_BUILD_GUI` is enabled: on Linux and Windows, `plugins/editor_probes.py`
+  launches the probe directly (so Windows shows the first host window) when
+  `SUPPLE_EDITOR_PROBE_TEST=1`, plus `x11_overlap_test.sh` or `--no-host-timer`
+  for `gain`, custom `Layer.cpp` plugins and `SUPPLE_TESTS_FULL=1`; on macOS,
+  `stock-probe` (built with each selected `plugin-<name>` target) runs directly
+  via `clap-probe-mac.sh` (`plugins/README.md`).
 - `plugin.<name>.validator` runs `tools/validator/run.sh` in non-sanitized
   builds (label `slow`).
 

@@ -114,6 +114,9 @@ build\windows\daw\gui\steppe.exe
 ```
 
 Like `macos`, the `windows` preset builds Debug unless you pass a build type.
+If you configure with `CMAKE_CXX_COMPILER_LAUNCHER=ccache`, `supple_precompile`
+(`cmake/Defaults.cmake`) clears the launcher on heavy PCH targets so private
+precompiled headers are used where `ccache` rejects `clang-cl` `/clang:` flags.
 Audio uses WASAPI by default, with ASIO available in **Edit > Audio device…**.
 
 ## Presets
@@ -153,6 +156,18 @@ GPU driver.
 `asan` also runs LeakSanitizer: a test fails when a process it starts exits
 with memory nothing points to any more.
 
+In non-sanitized Debug builds (`dev`, `gcc`, `macos`, `windows`),
+`cmake/Defaults.cmake` (`supple_hot_sources` and `_supple_kernel_flags`)
+compiles measured hot sources and native script targets at `-O2` (`/clang:-O2`
+on `clang-cl`): `core-base` `sha256.cpp`, `core-dsp`, `core-analysis`,
+`console9`, `everyconsole`, `modules/rack` (`instance.cpp`, `schedule.cpp`),
+`rack-stock`, engine `playrate_dsp.cpp`/`stretch.cpp`/`plan_process.cpp`,
+`plugins/suite/runtime/src/runtime.cpp`, stock `product-core`
+(`Definition.cpp`, `script_files.cpp`, `runtime.cpp`), and every native
+`stock-<name>` plugin target. Debug symbols, assertions, strict floating point
+(`-ffp-contract=off`) and frame pointers stay enabled; sanitizer presets keep
+their own flags untouched.
+
 The `engine-plan-soak.tests` target provides a short seeded playback plan-swap
 test in every preset, labelled `rt`. `SUPPLE_SOAK_SECONDS` extends it for stress
 runs; `SUPPLE_SOAK_SEED` and a flushed JSONL journal reproduce its edits.
@@ -173,10 +188,12 @@ Tests that open real hardware are skipped unless you opt in:
 `SUPPLE_AUDIO_DEVICE_TEST=1` (the audio device), `SUPPLE_MIDI_DEVICE_TEST=1`
 (native MIDI inputs on macOS and Windows), `SUPPLE_GUI_DISPLAY_TEST=1`
 (plugin editor windows on the desktop) and `SUPPLE_EDITOR_PROBE_TEST=1` (the
-stock plugins' X11 and Win32 editor probes, `plugin.<name>.embedding`, which
-open a window at a fixed spot on the screen and read it back; they show as
-skipped without it, so set it only on a machine, or an Xvfb, you are not
-using).
+X11 and Win32 on-screen editor probes, `plugin.<name>.embedding` for stock
+plugins and `plugin.player.embedding` for `Script Player`, launched directly by
+`plugins/editor_probes.py` so Windows shows the first host window; they skip
+with exit code 77 without it, so set it only on a machine, or an Xvfb, you are
+not using; `SUPPLE_TESTS_FULL=1` also enables the extra X11 overlap or Win32
+`--no-host-timer` pass for every stock plugin).
 
 ## What the build produces
 

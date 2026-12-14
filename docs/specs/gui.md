@@ -4652,15 +4652,20 @@ exactly `1`; `SUPPLE_GUI_DISPLAY_TEST` is a different switch and CI leaves it
 off.
 `tools/ci/tsan-gui.supp` suppresses the lock-order reports of libdbus,
 which SDL opens. The variables mean nothing on macOS and Windows. `rtsan`
-builds without the GUI, which adds nothing to the audio path. Stock plugin GUI
-embedding uses the template's platform probes via `plugins/stock/Tests.cmake`
-(`stock-probe` from `x11_probe.cpp` on Linux and per-product
-`stock-<name>-probe` from `win32_probe.cpp` on Windows through
-`plugins/EditorProbes.cmake`; `stock-probe` from `clap_probe.cpp` via
-`clap-probe-mac.sh` directly in the ordinary suite on macOS, serialized on
-`RESOURCE_LOCK plugin-editor-screen`), while `Script Player` runs the template's
-own nested embedding probes (`plugin.player.embedding` on Linux/Windows and
-inside `plugin.player.ctest` on macOS).
+builds without the GUI, which adds nothing to the audio path. Stock plugin GUI embedding uses the template's platform probes via
+`plugins/stock/Tests.cmake` and `plugins/editor_probes.py`: `stock-probe`
+(`x11_probe.cpp`) on Linux and per-product `stock-<name>-probe`
+(`win32_probe.cpp`) on Windows launch directly through Python so Windows shows
+the first host window (CMake's `execute_process` starts Windows children
+hidden), gated by `SUPPLE_EDITOR_PROBE_TEST=1` (exit 77 when unset); `gain`,
+plugins with a custom `Layer.cpp` and `SUPPLE_TESTS_FULL=1` runs also execute
+`x11_overlap_test.sh` (Linux) or `--no-host-timer` (Windows). On macOS,
+`stock-probe` (`clap_probe.cpp`, built with each selected `plugin-<name>`
+target) runs directly via `clap-probe-mac.sh`, serialized on
+`RESOURCE_LOCK plugin-editor-screen`. `Script Player` uses
+`plugins/editor_probes.py` for `plugin.player.embedding` to run its nested
+CTest on-screen probes on Linux and Windows (macOS runs its probe inside
+`plugin.player.ctest`).
 
 ## Platform directory roots (2026-10-14, ADR-0035)
 

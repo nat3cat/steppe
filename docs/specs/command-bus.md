@@ -331,14 +331,25 @@ native offscreen renderer to succeed. The binary `dsp_player_export` fixture run
 on Linux, macOS and Windows. Deterministic registry, MCP tool and Markdown
 outputs are checked against committed goldens under `libs/command-bus/tests/golden/`.
 
-### 1.9 Error codes owned by the bus
+### 1.9 Error encoding and codes owned by the bus
 
-`command.unknown`, `command.version`, `command.invalid_args` (also an unknown
+`cmd::encodeError(const Error&, ErrorFormat = ErrorFormat::Command)`
+(`supple/cmd/bus.h`, `src/bus.cpp`) recursively encodes `code`, `message` and
+nested `details` in one place:
+
+- `ErrorFormat::Command` (default — command results, job snapshots, scan-report
+  details and events): always emits `path` and `hint`; omits `line`/`column`.
+- `ErrorFormat::Rpc` (`libs/control-protocol`): always emits `path` and `hint`;
+  includes `line` and `column` when `error.loc` is set.
+- `ErrorFormat::Cli` (`cmd::cli::print(const Error&)`): includes `line` and
+  `column` when `error.loc` is set; omits empty `path` and `hint`.
+
+Bus error codes: `command.unknown`, `command.version`, `command.invalid_args` (also an unknown
 `registry.list` `kind` or `tag`), `command.unknown_group` (a `group` that no public command
 has across `registry.list`, `registry.groups` and MCP `describe`), `command.bad_result`,
 `transaction.restore_failed`, `batch.step_failed`, `batch.bad_reference`,
 `batch.too_many_steps`, `batch.not_transactional` (an Action that is not
-transaction-safe inside a batch), `rpc.*` (§3), `mcp.*` (§4).
+transaction-safe inside a batch), `cli.invocation`, `rpc.*` (§3), `mcp.*` (§4).
 
 ### 1.10 Jobs and posted work
 
@@ -366,6 +377,24 @@ the job ID while host-owned workers run off the model thread. `~Dispatcher` call
   is open so a batch or script waiting in `job.wait` sees the job finish without
   pulling the import into its own undo step or rollback. `PostKind::Service` runs
   at any flush.
+
+### 1.11 Shared CLI helpers (`supple/cmd/cli.h`)
+
+`supple::cmd::cli` (`libs/command-bus/src/cli.cpp`) is shared by `<slug>-engine`
+and `<slug>-sandbox`:
+
+- `arguments(argc, argv)` sets binary stdio mode on Windows and returns the
+  argument vector; `inputDescriptor()` / `outputDescriptor()` expose portable
+  stdio descriptors.
+- `print(const json::Value&)` writes canonical JSON plus a newline;
+  `print(const Error&)` writes `encodeError(error, ErrorFormat::Cli)`.
+- `showRegistry(registry, args, usage)` handles `registry` with no flag (JSON
+  export), `--markdown`, `--mcp-tools`, `--markdown-dir DIR`, `--groups`,
+  `--group NAME` and `--lua`.
+- `execute(dispatcher, request, example)` dispatches a parsed JSON object
+  carrying `batch` or `command` (plus optional `args`) with
+  `Origin{Rpc, "cli", ""}`, returning `cli.invocation` when neither key is
+  present (the caller verifies an object before opening a session).
 
 ---
 
@@ -413,7 +442,8 @@ the job ID while host-owned workers run off the model thread. `~Dispatcher` call
   command.
 - **Errors:** `-32700` parse error, `-32600` invalid request, `-32601`
   method not found, `-32602` invalid params, `-32000` command error. `data`
-  is always the `supple::Error` JSON (code, message, path, hint, details).
+  is always `cmd::encodeError(error, ErrorFormat::Rpc)` (`code`, `message`,
+  `path`, `hint`, optional `line`/`column`, recursive `details`).
   Invalid request ID types receive `id: null`, never the invalid value; a valid
   ID is preserved when another envelope field is invalid. MCP follows the same rule.
 - **Handshake:** `rpc.hello {"client": "...", "agent": "...", "protocol": 1}`
