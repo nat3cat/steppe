@@ -2,14 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #include <algorithm>
 #include <cmath>
-#include <complex>
 #include <cstdlib>
 #include <set>
 #include <sstream>
 
 #include "supple/analysis/analysis.h"
 #include "supple/base/closest.h"
-#include "supple/dsp/dsp.h"
 
 namespace supple::analysis {
 
@@ -143,66 +141,6 @@ json::Value round(double v, int decimals) {
     const double scale = std::pow(10.0, decimals);
     return std::isfinite(v) ? json::Value(std::round(v * scale) / scale + 0.0)
                             : json::Value(nullptr);
-}
-
-// Zwicker critical-band edges (Hz): 24 Bark bands.
-constexpr double kBark[25] = {20,   100,  200,  300,  400,  510,   630,  770,  920,
-                              1080, 1270, 1480, 1720, 2000, 2320,  2700, 3150, 3700,
-                              4400, 5300, 6400, 7700, 9500, 12000, 15500};
-
-std::vector<std::vector<double>> barkFrames(const Signal& s, std::int64_t frames, std::size_t n) {
-    // Mono downmix, zero-padded to `frames`.
-    std::vector<double> x(static_cast<std::size_t>(frames), 0.0);
-    constexpr double w50[5] = {1, 1, 1, 1.41, 1.41};
-    constexpr double w51[6] = {1, 1, 1, 0, 1.41, 1.41};
-    for (std::int64_t i = 0; i < s.frames; ++i) {
-        double v = 0.0;
-        if (s.layout == Layout::Mono) {
-            v = static_cast<double>(s.channels[0][i]);
-        } else if (s.layout == Layout::Stereo) {
-            v = 0.5 *
-                (static_cast<double>(s.channels[0][i]) + static_cast<double>(s.channels[1][i]));
-        } else {
-            const double* weights = s.layout == Layout::Surround50 ? w50 : w51;
-            double sum = 0.0;
-            for (std::size_t c = 0; c < s.channels.size(); ++c) {
-                v += weights[c] * static_cast<double>(s.channels[c][i]);
-                sum += weights[c];
-            }
-            v /= sum;
-        }
-        x[static_cast<std::size_t>(i)] = v;
-    }
-    std::vector<double> w(n);
-    double w2 = 0.0;
-    for (std::size_t i = 0; i < n; ++i) {
-        w[i] = dsp::hann(i, n);
-        w2 += w[i] * w[i];
-    }
-    const double norm = 2.0 / (static_cast<double>(n) * w2);
-    dsp::RealFft fft;
-    fft.prepare(n);
-    std::vector<double> frame(n);
-    std::vector<std::complex<double>> spec(n / 2 + 1);
-    std::vector<std::vector<double>> out;
-    const double df = s.sampleRate / static_cast<double>(n);
-    for (std::size_t start = 0; start < x.size(); start += n / 4) {
-        for (std::size_t i = 0; i < n; ++i)
-            frame[i] = start + i < x.size() ? x[start + i] * w[i] : 0.0;
-        fft.forward(frame, spec);
-        std::vector<double> bands(24, 0.0);
-        for (std::size_t k = 1; k <= n / 2; ++k) {
-            const double f = static_cast<double>(k) * df;
-            for (int b = 0; b < 24; ++b)
-                if (f >= kBark[b] && f < kBark[b + 1]) {
-                    bands[static_cast<std::size_t>(b)] += std::norm(spec[k]) * norm;
-                    break;
-                }
-        }
-        out.push_back(std::move(bands));
-        if (start + n >= x.size()) break;
-    }
-    return out;
 }
 
 }  // namespace
@@ -395,92 +333,6 @@ json::Value toJson(const ProfileResult& r) {
     out["loss"] = round(r.loss, 3);
     out["pass"] = r.pass;
     return out;
-}
-
-Result<MaskingReport> masking(const Signal& masker, const Signal& maskee) {
-    if (masker.channels.empty() || maskee.channels.empty() || masker.frames <= 0 ||
-        maskee.frames <= 0)
-        return Error("analysis.empty", "both signals need audio", {});
-    if (masker.sampleRate != maskee.sampleRate)
-        return Error("analysis.sample_rate", "masker and maskee must share a sample rate", {},
-                     "resample one of them");
-    auto validLayout = [](const Signal& s) {
-        const std::size_t expected = s.layout == Layout::Mono         ? 1
-                                     : s.layout == Layout::Stereo     ? 2
-                                     : s.layout == Layout::Surround50 ? 5
-                                     : s.layout == Layout::Surround51 ? 6
-                                                                      : 0;
-        return expected != 0 && s.channels.size() == expected;
-    };
-    if (!validLayout(masker) || !validLayout(maskee))
-        return Error("analysis.layout", "channel count does not match layout", "/channels");
-    if (!(masker.sampleRate >= 22050.0 && masker.sampleRate <= 192000.0))
-        return Error("analysis.sample_rate", "sample rate must be 22.05..192 kHz", {});
-    for (const Signal* signal : {&masker, &maskee}) {
-        for (const float* channel : signal->channels) {
-            if (!channel) return Error("analysis.samples", "channel data is null", "/channels");
-            for (std::int64_t i = 0; i < signal->frames; ++i)
-                if (!std::isfinite(channel[i]))
-                    return Error("analysis.samples", "audio contains nonfinite samples",
-                                 "/channels", "supply finite audio samples");
-        }
-    }
-    const std::int64_t frames = std::max(masker.frames, maskee.frames);
-    const double fs = masker.sampleRate;
-    const auto n = static_cast<std::size_t>(1)
-                   << static_cast<int>(std::round(std::log2(0.0427 * fs)));
-    const auto a = barkFrames(masker, frames, n), b = barkFrames(maskee, frames, n);
-    MaskingReport r;
-    std::vector<double> activeCount(24, 0.0), maskedCount(24, 0.0), excess(24, 0.0),
-        maskedEnergy(24, 0.0);
-    double totalEnergy = 0.0, totalMasked = 0.0;
-    auto spread = [](double dz) {
-        const double t = dz + 0.474;
-        return 15.81 + 7.5 * t - 17.5 * std::sqrt(1.0 + t * t);
-    };
-    for (std::size_t t = 0; t < std::min(a.size(), b.size()); ++t) {
-        for (int j = 0; j < 24; ++j) {
-            const double pe = b[t][static_cast<std::size_t>(j)];
-            const double le = 10.0 * std::log10(std::max(pe / 0.5, 1e-30));
-            if (le <= -70.0) continue;
-            double thr = 0.0;  // power sum of spread masker contributions
-            for (int i = 0; i < 24; ++i) {
-                const double pm = a[t][static_cast<std::size_t>(i)];
-                if (pm <= 0.0) continue;
-                const double lm = 10.0 * std::log10(pm / 0.5);
-                thr += std::pow(10.0, (lm + spread(j - i)) / 10.0);
-            }
-            const double thrDb = thr > 0.0 ? 10.0 * std::log10(thr) - 10.0 : -300.0;
-            activeCount[static_cast<std::size_t>(j)] += 1.0;
-            totalEnergy += pe;
-            if (le < thrDb) {
-                maskedCount[static_cast<std::size_t>(j)] += 1.0;
-                excess[static_cast<std::size_t>(j)] += thrDb - le;
-                maskedEnergy[static_cast<std::size_t>(j)] += pe;
-                totalMasked += pe;
-            }
-        }
-    }
-    for (int j = 0; j < 24; ++j) {
-        MaskingBand band;
-        band.lowHz = kBark[j];
-        band.highHz = kBark[j + 1];
-        const auto u = static_cast<std::size_t>(j);
-        band.maskedPct = activeCount[u] > 0.0 ? 100.0 * maskedCount[u] / activeCount[u] : 0.0;
-        band.meanExcessDb = maskedCount[u] > 0.0 ? excess[u] / maskedCount[u] : 0.0;
-        r.bands.push_back(band);
-    }
-    r.maskedEnergyPct = totalEnergy > 0.0 ? 100.0 * totalMasked / totalEnergy : 0.0;
-    std::vector<int> order(24);
-    for (int j = 0; j < 24; ++j) order[static_cast<std::size_t>(j)] = j;
-    std::stable_sort(order.begin(), order.end(), [&](int x, int y) {
-        return maskedEnergy[static_cast<std::size_t>(x)] >
-               maskedEnergy[static_cast<std::size_t>(y)];
-    });
-    for (int k = 0; k < 3; ++k)
-        if (maskedEnergy[static_cast<std::size_t>(order[static_cast<std::size_t>(k)])] > 0.0)
-            r.worst.push_back(order[static_cast<std::size_t>(k)]);
-    return r;
 }
 
 json::Value toJson(const MaskingReport& m) {

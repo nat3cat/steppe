@@ -138,6 +138,11 @@ STFT: Hann window, N = power of two nearest to 0.0427·fs (2048 at 48 kHz),
 hop N/4, zero-padded final frame. Magnitude `M[k]`, power `P[k] = M²`,
 bin frequency `f_k = k·fs/N`, k = 1 .. N/2 (DC excluded).
 
+Analysis and masking reuse a single frame of FFT storage per transform
+size. Spectral statistics and stereo width share the mid-channel transform.
+Width includes quiet frames even when the spectral statistics omit them.
+The onset detector uses its own shorter window.
+
 - **Centroid** (Hz): `Σ f_k·M[k] / Σ M[k]`.
 - **Rolloff85** (Hz): smallest `f_k` with cumulative power ≥ 85 % of total.
 - **Flatness:** geometric mean / arithmetic mean of `P[k]` over 30 Hz–16 kHz

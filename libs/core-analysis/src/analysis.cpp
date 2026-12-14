@@ -3,6 +3,7 @@
 #include "supple/analysis/analysis.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -47,30 +48,47 @@ Stats stats(const std::vector<double>& v) {
     return s;
 }
 
-std::vector<double> downmix(const Signal& s) {
-    std::vector<double> m(static_cast<std::size_t>(s.frames), 0.0);
-    const std::size_t n = s.channels.size();
-    for (std::int64_t i = 0; i < s.frames; ++i) {
-        double v = 0.0;
-        if (s.layout == Layout::Mono || n == 1) {
-            v = static_cast<double>(s.channels[0][i]);
-        } else if (s.layout == Layout::Stereo || n == 2) {
-            v = 0.5 *
-                (static_cast<double>(s.channels[0][i]) + static_cast<double>(s.channels[1][i]));
-        } else {
-            // BS.1770 weights: L R C (1.0), surrounds 1.41, LFE excluded; normalized.
-            constexpr double w50[5] = {1, 1, 1, 1.41, 1.41};
-            constexpr double w51[6] = {1, 1, 1, 0, 1.41, 1.41};
-            const double* w = s.layout == Layout::Surround50 ? w50 : w51;
-            double sum = 0.0;
-            for (std::size_t c = 0; c < std::min<std::size_t>(n, 6); ++c) {
-                v += w[c] * static_cast<double>(s.channels[c][i]);
-                sum += w[c];
-            }
-            v /= sum;
-        }
-        m[static_cast<std::size_t>(i)] = v;
+bool validLayout(const Signal& s) {
+    const std::size_t expected = s.layout == Layout::Mono         ? 1
+                                 : s.layout == Layout::Stereo     ? 2
+                                 : s.layout == Layout::Surround50 ? 5
+                                 : s.layout == Layout::Surround51 ? 6
+                                                                  : 0;
+    return expected && s.channels.size() == expected;
+}
+
+Status validateSamples(const Signal& s) {
+    for (const float* channel : s.channels) {
+        if (!channel) return Error("analysis.samples", "channel data is null", "/channels");
+        for (std::int64_t i = 0; i < s.frames; ++i)
+            if (!std::isfinite(channel[i]))
+                return Error("analysis.samples", "audio contains nonfinite samples", "/channels",
+                             "supply finite audio samples");
     }
+    return {};
+}
+
+std::vector<double> downmix(const Signal& s) {
+    const auto n = static_cast<std::size_t>(s.frames);
+    if (s.layout == Layout::Mono) return {s.channels[0], s.channels[0] + n};
+    std::vector<double> m(n);
+    if (s.layout == Layout::Stereo) {
+        for (std::size_t i = 0; i < n; ++i)
+            m[i] = 0.5 *
+                   (static_cast<double>(s.channels[0][i]) + static_cast<double>(s.channels[1][i]));
+        return m;
+    }
+    // BS.1770 weights in layout order. Omit LFE in 5.1.
+    constexpr double w50[5] = {1, 1, 1, 1.41, 1.41};
+    constexpr double w51[6] = {1, 1, 1, 0, 1.41, 1.41};
+    const double* weights = s.layout == Layout::Surround50 ? w50 : w51;
+    double sum = 0.0;
+    for (std::size_t c = 0; c < s.channels.size(); ++c) {
+        for (std::size_t i = 0; i < n; ++i)
+            m[i] += weights[c] * static_cast<double>(s.channels[c][i]);
+        sum += weights[c];
+    }
+    for (double& v : m) v /= sum;
     return m;
 }
 
@@ -82,39 +100,60 @@ double rms(const double* x, std::size_t n) {
 
 double db(double power) { return 10.0 * std::log10(std::max(power, 1e-12)); }
 
-// Short-time spectra: Hann window, hop N/4, zero-padded final frame.
+// Hann transform with a quarter-window hop. Consumers keep only the
+// statistics they need. Each call overwrites the preceding frame.
 struct Stft {
-    std::size_t n = 0, hop = 0;
-    double fs = 48000.0;
-    double norm = 1.0;                       // |X|² → one-sided power normalized to signal power
-    std::vector<std::vector<double>> power;  // [frame][k], k = 0..N/2
-    std::vector<bool> silent;
+    const std::size_t n, hop;
+    const double fs;
+    double norm;
+    dsp::RealFft fft;
+    std::vector<double> window, input, power;
+    std::vector<std::complex<double>> spec;
 
-    Stft(const std::vector<double>& x, double sampleRate, std::size_t size)
-        : n(size), hop(size / 4), fs(sampleRate) {
-        std::vector<double> w(n);
+    explicit Stft(double rate, double seconds = 0.0427)
+        : n(pow2Nearest(seconds * rate)),
+          hop(n / 4),
+          fs(rate),
+          window(n),
+          input(n),
+          power(n / 2 + 1),
+          spec(power.size()) {
+        fft.prepare(n);
         double w2 = 0.0;
         for (std::size_t i = 0; i < n; ++i) {
-            w[i] = dsp::hann(i, n);
-            w2 += w[i] * w[i];
+            window[i] = dsp::hann(i, n);
+            w2 += window[i] * window[i];
         }
         norm = 2.0 / (static_cast<double>(n) * w2);
-        dsp::RealFft fft;
-        fft.prepare(n);
-        std::vector<double> frame(n);
-        std::vector<std::complex<double>> spec(n / 2 + 1);
-        for (std::size_t start = 0; start < std::max<std::size_t>(x.size(), 1); start += hop) {
-            const std::size_t avail = start < x.size() ? std::min(n, x.size() - start) : 0;
-            for (std::size_t i = 0; i < n; ++i) frame[i] = i < avail ? x[start + i] * w[i] : 0.0;
-            fft.forward(frame, spec);
-            std::vector<double> p(n / 2 + 1);
-            for (std::size_t k = 0; k <= n / 2; ++k)
-                p[k] = std::norm(spec[k]) * norm * (k == 0 || k == n / 2 ? 0.5 : 1.0);
-            power.push_back(std::move(p));
-            silent.push_back(avail == 0 || rms(x.data() + start, avail) < kSilence);
-            if (start + n >= x.size()) break;
+    }
+
+    // One final zero-padded frame if the last complete window ends early.
+    std::size_t count(std::size_t samples) const {
+        return samples <= n ? 1 : 1 + (samples - n + hop - 1) / hop;
+    }
+
+    void transform(std::span<const double> x, std::size_t t) {
+        const std::size_t start = std::min(t * hop, x.size());
+        const std::size_t avail = std::min(n, x.size() - start);
+        for (std::size_t i = 0; i < n; ++i) input[i] = i < avail ? x[start + i] * window[i] : 0.0;
+        fft.forward(input, spec);
+    }
+
+    std::span<const double> frame(std::span<const double> x, std::size_t t) {
+        transform(x, t);
+        for (std::size_t k = 0; k < power.size(); ++k) power[k] = std::norm(spec[k]) * norm;
+        power.front() *= 0.5;
+        power.back() *= 0.5;
+        return power;
+    }
+
+    void accumulate(std::span<const double> x, std::span<double> sum) {
+        for (std::size_t t = 0; t < count(x.size()); ++t) {
+            const auto p = frame(x, t);
+            for (std::size_t k = 0; k < p.size(); ++k) sum[k] += p[k];
         }
     }
+
     double freq(std::size_t k) const {
         return static_cast<double>(k) * fs / static_cast<double>(n);
     }
@@ -173,32 +212,31 @@ LoudnessReport loudnessOf(const Signal& s) {
 
 // --- spectral ---------------------------------------------------------------------------------
 
-SpectralReport spectralOf(const Stft& st) {
+SpectralReport spectralOf(Stft& st, std::span<const double> x, std::span<double> midPower) {
     SpectralReport r;
     std::vector<double> centroid, rolloff, flatness, flux;
-    std::vector<double> ltas(st.n / 2 + 1, 0.0), prevNorm;
+    std::vector<double> ltas(st.power.size()), mag(st.power.size()), prevNorm(st.power.size());
     std::size_t active = 0;
-    for (std::size_t t = 0; t < st.power.size(); ++t) {
-        const auto& p = st.power[t];
-        std::vector<double> mag(p.size());
+    for (std::size_t t = 0; t < st.count(x.size()); ++t) {
+        const auto p = st.frame(x, t);
+        // Stereo width includes quiet frames, even though the spectral
+        // descriptors below are gated.
+        for (std::size_t k = 0; k < midPower.size(); ++k) midPower[k] += p[k];
         double norm2 = 0.0;
         for (std::size_t k = 1; k < p.size(); ++k) {
             mag[k] = std::sqrt(p[k]);
             norm2 += p[k];
         }
         const double inv = norm2 > 0.0 ? 1.0 / std::sqrt(norm2) : 0.0;
-        std::vector<double> unit(p.size());
-        for (std::size_t k = 1; k < p.size(); ++k) unit[k] = mag[k] * inv;
         double fl = 0.0;
-        if (!prevNorm.empty()) {
-            for (std::size_t k = 1; k < p.size(); ++k) {
-                const double d = std::max(0.0, unit[k] - prevNorm[k]);
-                fl += d * d;
-            }
-            fl = std::sqrt(fl);
+        for (std::size_t k = 1; k < p.size(); ++k) {
+            const double unit = mag[k] * inv;
+            const double d = std::max(0.0, unit - prevNorm[k]);
+            fl += d * d;
+            prevNorm[k] = unit;
         }
-        prevNorm = unit;
-        if (st.silent[t]) continue;
+        const std::size_t start = t * st.hop;
+        if (rms(x.data() + start, std::min(st.n, x.size() - start)) < kSilence) continue;
         ++active;
         double sm = 0.0, sfm = 0.0, total = 0.0;
         for (std::size_t k = 1; k < p.size(); ++k) {
@@ -229,7 +267,7 @@ SpectralReport spectralOf(const Stft& st) {
         if (count)
             flatness.push_back(std::exp(logSum / static_cast<double>(count)) /
                                (sum / static_cast<double>(count)));
-        if (t > 0) flux.push_back(fl);
+        if (t > 0) flux.push_back(std::sqrt(fl));
     }
     r.centroidHz = stats(centroid);
     r.rolloffHz = stats(rolloff);
@@ -539,20 +577,20 @@ EnvelopeReport envelopeOf(const std::vector<double>& x, double fs, std::optional
     const double total = rms(x.data(), x.size());
     r.crestDb = total > 0.0 ? 20.0 * std::log10(samplePeak / total) : 0.0;
     // Onsets: positive flux of log(1 + 100·M), N ≈ 21 ms, hop N/4.
-    const std::size_t n = pow2Nearest(0.0213 * fs);
-    Stft st(x, fs, n);
-    const double magNorm = 4.0 / static_cast<double>(n);  // full-scale sine peak → 1
+    Stft st(fs, 0.0213);
+    const double magNorm = 4.0 / static_cast<double>(st.n);  // full-scale sine peak → 1
     std::vector<double> odf, energy;
-    std::vector<double> prev(n / 2 + 1, 0.0);  // the first frame rises from silence
-    for (const auto& p : st.power) {
+    std::vector<double> prev(st.power.size());  // the first frame rises from silence
+    for (std::size_t t = 0; t < st.count(x.size()); ++t) {
+        const auto p = st.frame(x, t);
         energy.push_back(std::accumulate(p.begin(), p.end(), 0.0));
-        std::vector<double> l(p.size());
-        for (std::size_t k = 1; k < p.size(); ++k)
-            l[k] = std::log1p(100.0 * std::sqrt(p[k] / st.norm) * magNorm);
         double fl = 0.0;
-        for (std::size_t k = 1; k < p.size(); ++k) fl += std::max(0.0, l[k] - prev[k]);
+        for (std::size_t k = 1; k < p.size(); ++k) {
+            const double level = std::log1p(100.0 * std::sqrt(p[k] / st.norm) * magNorm);
+            fl += std::max(0.0, level - prev[k]);
+            prev[k] = level;
+        }
         odf.push_back(fl);
-        prev = std::move(l);
     }
     const double gmax = odf.empty() ? 0.0 : *std::max_element(odf.begin(), odf.end());
     const double frameS = static_cast<double>(st.hop) / fs;
@@ -601,7 +639,8 @@ double pearson(const float* l, const float* r, std::size_t n) {
     return sxx > 0.0 && syy > 0.0 ? sxy / std::sqrt(sxx * syy) : (sxx == syy ? 1.0 : 0.0);
 }
 
-StereoReport stereoOf(const Signal& s, bool monoLoss, const LoudnessReport* loudness) {
+StereoReport stereoOf(const Signal& s, bool monoLoss, const LoudnessReport* loudness, Stft& st,
+                      std::vector<double> samples, const std::vector<double>& pm) {
     StereoReport r;
     const float* l = s.channels[0];
     const float* rr = s.channels[1];
@@ -610,60 +649,49 @@ StereoReport stereoOf(const Signal& s, bool monoLoss, const LoudnessReport* loud
     const auto win = static_cast<std::size_t>(std::lround(0.1 * s.sampleRate));
     std::vector<double> corr;
     for (std::size_t p = 0; p + win <= n; p += win) {
-        double e = 0.0;
-        for (std::size_t i = p; i < p + win; ++i) {
-            const double m = 0.5 * (static_cast<double>(l[i]) + static_cast<double>(rr[i]));
-            e += m * m;
-        }
-        if (std::sqrt(e / static_cast<double>(win)) < kSilence) continue;
+        if (rms(samples.data() + p, win) < kSilence) continue;
         corr.push_back(pearson(l + p, rr + p, win));
     }
     r.correlationMean = corr.empty() ? r.correlation
                                      : std::accumulate(corr.begin(), corr.end(), 0.0) /
                                            static_cast<double>(corr.size());
     r.correlationP5 = corr.empty() ? r.correlation : percentile(corr, 0.05);
+    // Mono loss compares the stereo signal with its downmix on both channels.
+    if (monoLoss) {
+        const double stereoIntegrated = loudness ? loudness->integrated : loudnessOf(s).integrated;
+        const std::vector<float> m32(samples.begin(), samples.end());
+        const float* both[2] = {m32.data(), m32.data()};
+        Signal mono{std::span<const float* const>(both, 2), s.frames, s.sampleRate, Layout::Stereo};
+        const LoudnessReport monoL = loudnessOf(mono);
+        // Unavailable (NaN, left out of reports) when the stereo loudness is not
+        // measurable (under one 400 ms block); a downmix that cancels below the
+        // absolute gate is measured against that gate, -70 LUFS.
+        r.monoLossLu = !std::isfinite(stereoIntegrated)  ? std::numeric_limits<double>::quiet_NaN()
+                       : std::isfinite(monoL.integrated) ? stereoIntegrated - monoL.integrated
+                                                         : stereoIntegrated + 70.0;
+    }
     double em = 0.0, es = 0.0, eL = 0.0, eR = 0.0;
-    std::vector<double> mid(n), side(n);
+    // The mid spectrum and loudness are complete. Use the same storage for side.
     for (std::size_t i = 0; i < n; ++i) {
         const auto a = static_cast<double>(l[i]), b = static_cast<double>(rr[i]);
-        mid[i] = 0.5 * (a + b);
-        side[i] = 0.5 * (a - b);
-        em += mid[i] * mid[i];
-        es += side[i] * side[i];
+        const double mid = samples[i], side = 0.5 * (a - b);
+        em += mid * mid;
+        es += side * side;
+        samples[i] = side;
         eL += a * a;
         eR += b * b;
     }
     r.width = em + es > 0.0 ? es / (em + es) : 0.0;
     r.balanceDb = eL + eR > 0.0 ? 10.0 * std::log10(eR / eL) : 0.0;
-    const std::size_t nfft = pow2Nearest(0.0427 * s.sampleRate);
-    Stft sm(mid, s.sampleRate, nfft), ss(side, s.sampleRate, nfft);
-    std::vector<double> pm(nfft / 2 + 1, 0.0), ps(nfft / 2 + 1, 0.0);
-    for (std::size_t t = 0; t < sm.power.size(); ++t)
-        for (std::size_t k = 0; k < pm.size(); ++k) {
-            pm[k] += sm.power[t][k];
-            ps[k] += ss.power[t][k];
-        }
+    std::vector<double> ps(pm.size());
+    st.accumulate(samples, ps);
     for (int b = 0; b < kBandCount; ++b) {
         const double lo = kBandEdges[static_cast<std::size_t>(b)];
         const double hi = std::min(kBandEdges[static_cast<std::size_t>(b) + 1], s.sampleRate / 2);
-        const double a = hi > lo ? sm.bandPower(pm, lo, hi) : 0.0,
-                     c = hi > lo ? sm.bandPower(ps, lo, hi) : 0.0;
+        const double a = hi > lo ? st.bandPower(pm, lo, hi) : 0.0,
+                     c = hi > lo ? st.bandPower(ps, lo, hi) : 0.0;
         r.bandWidth[static_cast<std::size_t>(b)] = a + c > 0.0 ? c / (a + c) : 0.0;
     }
-    // Mono loss: loudness of the stereo signal minus the mono downmix in both channels.
-    if (!monoLoss) return r;
-    const double stereoIntegrated = loudness ? loudness->integrated : loudnessOf(s).integrated;
-    std::vector<float> m32(n);
-    for (std::size_t i = 0; i < n; ++i) m32[i] = static_cast<float>(mid[i]);
-    const float* both[2] = {m32.data(), m32.data()};
-    Signal mono{std::span<const float* const>(both, 2), s.frames, s.sampleRate, Layout::Stereo};
-    const LoudnessReport monoL = loudnessOf(mono);
-    // Unavailable (NaN, left out of reports) when the stereo loudness is not
-    // measurable (under one 400 ms block); a downmix that cancels below the
-    // absolute gate is measured against that gate, -70 LUFS.
-    r.monoLossLu = !std::isfinite(stereoIntegrated)  ? std::numeric_limits<double>::quiet_NaN()
-                   : std::isfinite(monoL.integrated) ? stereoIntegrated - monoL.integrated
-                                                     : stereoIntegrated + 70.0;
     return r;
 }
 
@@ -734,21 +762,10 @@ Result<Report> analyze(const Signal& s, const Options& o) {
     if (!(s.sampleRate >= 22050.0 && s.sampleRate <= 192000.0))
         return Error("analysis.sample_rate", "sample rate must be 22.05..192 kHz", {},
                      "resample first (audio::resample)");
-    const std::size_t expected = s.layout == Layout::Mono         ? 1
-                                 : s.layout == Layout::Stereo     ? 2
-                                 : s.layout == Layout::Surround50 ? 5
-                                 : s.layout == Layout::Surround51 ? 6
-                                                                  : 0;
-    if (s.channels.size() != expected)
+    if (!validLayout(s))
         return Error("analysis.layout", "channel count does not match layout", "/channels",
                      "supply channels in the declared layout order");
-    for (const float* channel : s.channels) {
-        if (!channel) return Error("analysis.samples", "channel data is null", "/channels");
-        for (std::int64_t i = 0; i < s.frames; ++i)
-            if (!std::isfinite(channel[i]))
-                return Error("analysis.samples", "audio contains nonfinite samples", "/channels",
-                             "supply finite audio samples");
-    }
+    if (auto checked = validateSamples(s); !checked) return std::move(checked).error();
     if (o.noteOffSeconds && (!std::isfinite(*o.noteOffSeconds) || *o.noteOffSeconds < 0))
         return Error("analysis.note_off", "note-off must be finite and nonnegative",
                      "/noteOffSeconds", "give the note-off time in seconds");
@@ -765,16 +782,112 @@ Result<Report> analyze(const Signal& s, const Options& o) {
     r.sampleRate = s.sampleRate;
     r.channels = static_cast<int>(s.channels.size());
     r.layout = s.layout;
-    const std::vector<double> mono = downmix(s);
     if (o.loudness) r.loudness = loudnessOf(s);
-    if (o.spectral)
-        r.spectral = spectralOf(Stft(mono, s.sampleRate, pow2Nearest(0.0427 * s.sampleRate)));
+    const bool stereo = o.stereo && s.layout == Layout::Stereo;
+    if (!o.spectral && !stereo && !o.harmonic && !o.envelope) return r;
+    auto mono = downmix(s);
     if (o.harmonic)
         r.harmonic = harmonicOf(mono, s.sampleRate, o.f0RangeHz.value_or(std::pair{30.0, 4000.0}),
                                 o.pitchFrames);
     if (o.envelope) r.envelope = envelopeOf(mono, s.sampleRate, o.noteOffSeconds);
-    if (o.stereo && s.layout == Layout::Stereo)
-        r.stereo = stereoOf(s, o.monoLoss, r.loudness ? &*r.loudness : nullptr);
+    if (o.spectral || stereo) {
+        Stft st(s.sampleRate);
+        std::vector<double> mid(stereo ? st.power.size() : 0);
+        if (o.spectral)
+            r.spectral = spectralOf(st, mono, mid);
+        else
+            st.accumulate(mono, mid);
+        if (stereo)
+            r.stereo = stereoOf(s, o.monoLoss, r.loudness ? &*r.loudness : nullptr, st,
+                                std::move(mono), mid);
+    }
+    return r;
+}
+
+Result<MaskingReport> masking(const Signal& masker, const Signal& maskee) {
+    if (masker.channels.empty() || maskee.channels.empty() || masker.frames <= 0 ||
+        maskee.frames <= 0)
+        return Error("analysis.empty", "both signals need audio", {});
+    if (masker.sampleRate != maskee.sampleRate)
+        return Error("analysis.sample_rate", "masker and maskee must share a sample rate", {},
+                     "resample one of them");
+    if (!validLayout(masker) || !validLayout(maskee))
+        return Error("analysis.layout", "channel count does not match layout", "/channels");
+    if (!(masker.sampleRate >= 22050.0 && masker.sampleRate <= 192000.0))
+        return Error("analysis.sample_rate", "sample rate must be 22.05..192 kHz", {});
+    if (auto ok = validateSamples(masker); !ok) return std::move(ok).error();
+    if (auto ok = validateSamples(maskee); !ok) return std::move(ok).error();
+
+    const auto maskerMono = downmix(masker), maskeeMono = downmix(maskee);
+    Stft st(masker.sampleRate);
+    // Zwicker critical-band edges (Hz): 24 Bark bands.
+    constexpr double kBark[25] = {20,   100,  200,  300,  400,  510,   630,  770,  920,
+                                  1080, 1270, 1480, 1720, 2000, 2320,  2700, 3150, 3700,
+                                  4400, 5300, 6400, 7700, 9500, 12000, 15500};
+
+    // Find the first bin in each critical band just once. Bark uses the
+    // full Nyquist bin (unlike one-sided power), as in the original model.
+    const double df = st.fs / static_cast<double>(st.n);
+    std::array<std::size_t, 25> edge{};
+    for (std::size_t i = 0, k = 1; i < edge.size(); ++i) {
+        while (k < st.spec.size() && k * df < kBark[i]) ++k;
+        edge[i] = k;
+    }
+    auto bands = [&](std::span<const double> samples, std::size_t frame) {
+        st.transform(samples, frame);
+        std::array<double, 24> p{};
+        for (std::size_t j = 0; j < p.size(); ++j)
+            for (std::size_t bin = edge[j]; bin < edge[j + 1]; ++bin)
+                p[j] += std::norm(st.spec[bin]) * st.norm;
+        return p;
+    };
+    MaskingReport r;
+    std::array<double, 24> activeCount{}, maskedCount{}, excess{}, maskedEnergy{};
+    double totalEnergy = 0.0, totalMasked = 0.0;
+    auto spread = [](double dz) {
+        const double t = dz + 0.474;
+        return 15.81 + 7.5 * t - 17.5 * std::sqrt(1.0 + t * t);
+    };
+    for (std::size_t t = 0; t < st.count(std::max(maskerMono.size(), maskeeMono.size())); ++t) {
+        const auto a = bands(maskerMono, t), b = bands(maskeeMono, t);
+        for (std::size_t j = 0; j < activeCount.size(); ++j) {
+            const double pe = b[j];
+            const double le = 10.0 * std::log10(std::max(pe / 0.5, 1e-30));
+            if (le <= -70.0) continue;
+            double thr = 0.0;  // power sum of spread masker contributions
+            for (std::size_t i = 0; i < a.size(); ++i) {
+                const double pm = a[i];
+                if (pm <= 0.0) continue;
+                const double lm = 10.0 * std::log10(pm / 0.5);
+                thr += std::pow(
+                    10.0, (lm + spread(static_cast<double>(j) - static_cast<double>(i))) / 10.0);
+            }
+            const double thrDb = thr > 0.0 ? 10.0 * std::log10(thr) - 10.0 : -300.0;
+            activeCount[j] += 1.0;
+            totalEnergy += pe;
+            if (le < thrDb) {
+                maskedCount[j] += 1.0;
+                excess[j] += thrDb - le;
+                maskedEnergy[j] += pe;
+                totalMasked += pe;
+            }
+        }
+    }
+    for (std::size_t j = 0; j < activeCount.size(); ++j) {
+        MaskingBand band;
+        band.lowHz = kBark[j];
+        band.highHz = kBark[j + 1];
+        band.maskedPct = activeCount[j] > 0.0 ? 100.0 * maskedCount[j] / activeCount[j] : 0.0;
+        band.meanExcessDb = maskedCount[j] > 0.0 ? excess[j] / maskedCount[j] : 0.0;
+        r.bands.push_back(band);
+    }
+    r.maskedEnergyPct = totalEnergy > 0.0 ? 100.0 * totalMasked / totalEnergy : 0.0;
+    std::array<std::size_t, 24> order;
+    std::iota(order.begin(), order.end(), 0u);
+    std::stable_sort(order.begin(), order.end(),
+                     [&](auto a, auto b) { return maskedEnergy[a] > maskedEnergy[b]; });
+    for (std::size_t k = 0; k < 3 && maskedEnergy[order[k]] > 0.0; ++k)
+        r.worst.push_back(static_cast<int>(order[k]));
     return r;
 }
 

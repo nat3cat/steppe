@@ -155,6 +155,22 @@ TEST_CASE("stereo: anti-phase and balance") {
     CHECK(run(panned).stereo->balanceDb == doctest::Approx(-6.02).epsilon(0.01));
 }
 
+TEST_CASE("stereo includes quiet frames when it shares a transform with spectral analysis") {
+    Audio a = sine(1000.0, 1e-5, 0.137);
+    std::fill(a.r.begin(), a.r.end(), 0.0f);
+    Options o;
+    o.loudness = o.harmonic = o.envelope = o.monoLoss = false;
+    const auto both = requireValue(analyze(a.signal(), o));
+    REQUIRE(both.spectral);
+    CHECK(both.spectral->centroidTrack.empty());
+    REQUIRE(both.stereo);
+    CHECK(both.stereo->bandWidth[3] == doctest::Approx(0.5));
+    o.spectral = false;
+    const auto stereo = requireValue(analyze(a.signal(), o));
+    REQUIRE(stereo.stereo);
+    CHECK(stereo.stereo->bandWidth == both.stereo->bandWidth);
+}
+
 TEST_CASE("hard-panned stereo balance keeps its infinite sign") {
     Options o;
     o.loudness = o.spectral = o.harmonic = o.envelope = false;
@@ -343,6 +359,16 @@ TEST_CASE("masking: a loud tone masks a quiet neighbour, not a distant one") {
     CHECK(m1.bands[static_cast<std::size_t>(m1.worst[0])].lowHz == 920.0);
     auto m2 = requireValue(masking(masker.signal(), far.signal()));
     CHECK(m2.maskedEnergyPct < 10.0);
+    // The short signal ends inside a window. Neither side may replay a
+    // previous frame past the end, even for a run of fully padded windows.
+    near.l.resize(3137);
+    near.r.resize(3137);
+    const auto shortMasker = requireValue(masking(near.signal(), masker.signal()));
+    const auto shortMaskee = requireValue(masking(masker.signal(), near.signal()));
+    near.l.resize(masker.l.size());
+    near.r.resize(masker.r.size());
+    CHECK(toJson(shortMasker) == toJson(requireValue(masking(near.signal(), masker.signal()))));
+    CHECK(toJson(shortMaskee) == toJson(requireValue(masking(masker.signal(), near.signal()))));
 }
 
 TEST_CASE("masking uses surround channels in its mono downmix") {
