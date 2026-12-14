@@ -296,38 +296,38 @@ inline schema::Schema<Diagnostic> diagnosticSchema() {
     return schema::object<Diagnostic>("dsp_diagnostic")
         .field("severity", &Diagnostic::severity, schema::string().doc("error or warning"))
         .field("code", &Diagnostic::code, schema::string().doc("script.<area>.<what>"))
-        .field("message", &Diagnostic::message, schema::string())
+        .field("message", &Diagnostic::message)
         .field("hint", &Diagnostic::hint, schema::string().doc("what to write instead"))
-        .field("line", &Diagnostic::line, schema::integer())
-        .field("column", &Diagnostic::column, schema::integer())
+        .field("line", &Diagnostic::line)
+        .field("column", &Diagnostic::column)
         .build();
 }
 
 inline schema::Schema<PluginSummary> pluginSchema() {
     auto param = schema::object<ParamEntry>("dsp_param")
                      .field("key", &ParamEntry::key, schema::string().doc("the patch key"))
-                     .field("name", &ParamEntry::name, schema::string())
+                     .field("name", &ParamEntry::name)
                      .field("kind", &ParamEntry::kind,
                             schema::string().doc("continuous, integer, choice or toggle"))
                      .field("unit", &ParamEntry::unit, schema::string().doc("dB, Hz, ms, % ..."))
-                     .field("min", &ParamEntry::min, schema::number())
-                     .field("max", &ParamEntry::max, schema::number())
-                     .field("default", &ParamEntry::def, schema::number())
-                     .field("choices", &ParamEntry::choices, schema::arrayOf(schema::string()))
+                     .field("min", &ParamEntry::min)
+                     .field("max", &ParamEntry::max)
+                     .field("default", &ParamEntry::def)
+                     .field("choices", &ParamEntry::choices)
                      .field("meter", &ParamEntry::meter,
                             schema::boolean().doc("an output the plugin reports"))
                      .build();
     auto file =
         schema::object<FileEntry>("dsp_file")
             .field("key", &FileEntry::key, schema::string().doc("the patch's properties key"))
-            .field("name", &FileEntry::name, schema::string())
+            .field("name", &FileEntry::name)
             .field("kind", &FileEntry::kind,
                    schema::string().doc("audio (a sample) or impulse (a Convolver's response)"))
-            .field("description", &FileEntry::description, schema::string())
+            .field("description", &FileEntry::description)
             .build();
     return schema::object<PluginSummary>("dsp_plugin")
-        .field("id", &PluginSummary::id, schema::string())
-        .field("name", &PluginSummary::name, schema::string())
+        .field("id", &PluginSummary::id)
+        .field("name", &PluginSummary::name)
         .field("kind", &PluginSummary::kind,
                schema::string().doc("effect (audio in, audio out) or instrument (notes in)"))
         .field("params", &PluginSummary::params, schema::arrayOf(param))
@@ -340,8 +340,8 @@ inline schema::Schema<PluginSummary> pluginSchema() {
 
 inline schema::Schema<WriteResult> writeResultSchema() {
     return schema::object<WriteResult>("dsp_write_result")
-        .field("name", &WriteResult::name, schema::string())
-        .field("path", &WriteResult::path, schema::string())
+        .field("name", &WriteResult::name)
+        .field("path", &WriteResult::path)
         .field("ok", &WriteResult::ok, schema::boolean().doc("it compiled"))
         .field("diagnostics", &WriteResult::diagnostics, schema::arrayOf(diagnosticSchema()))
         .field("plugin", &WriteResult::plugin, pluginSchema())
@@ -453,7 +453,7 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
                      .build();
         c.result =
             schema::object<Compiled>("dsp_check_result")
-                .field("ok", &Compiled::ok, schema::boolean())
+                .field("ok", &Compiled::ok)
                 .field("diagnostics", &Compiled::diagnostics, schema::arrayOf(diagnosticSchema()))
                 .field("plugin", &Compiled::plugin, pluginSchema())
                 .build();
@@ -482,9 +482,9 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
                      .field("name", &NameArgs::name, schema::string().minLength(1))
                      .build();
         c.result = schema::object<GetResult>("dsp_get_result")
-                       .field("name", &GetResult::name, schema::string())
-                       .field("path", &GetResult::path, schema::string())
-                       .field("source", &GetResult::source, schema::string())
+                       .field("name", &GetResult::name)
+                       .field("path", &GetResult::path)
+                       .field("source", &GetResult::source)
                        .build();
         c.errors = {{"dsp.unknown", "no such script", "dsp.list names the library's scripts"}};
         c.examples = {{"Read a script", j(R"({"name":"gain"})"),
@@ -503,15 +503,15 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
         c.tags = {"dsp"};
         c.args = schema::object<ListArgs>("dsp_list_args").build();
         auto entry = schema::object<ListEntry>("dsp_list_entry")
-                         .field("name", &ListEntry::name, schema::string())
-                         .field("path", &ListEntry::path, schema::string())
+                         .field("name", &ListEntry::name)
+                         .field("path", &ListEntry::path)
                          .field("ok", &ListEntry::ok, schema::boolean().doc("it compiles"))
                          .field("errors", &ListEntry::errors, schema::integer().min(0))
                          .field("id", &ListEntry::id, schema::string().doc("its plugin's id"))
-                         .field("plugin_name", &ListEntry::pluginName, schema::string())
+                         .field("plugin_name", &ListEntry::pluginName)
                          .build();
         c.result = schema::object<ListResult>("dsp_list_result")
-                       .field("library", &ListResult::library, schema::string())
+                       .field("library", &ListResult::library)
                        .field("scripts", &ListResult::scripts, schema::arrayOf(entry))
                        .build();
         c.examples = {

@@ -76,7 +76,7 @@ const schema::Schema<Document>& documentSchema() {
             .field("schema", &Document::schema,
                    schema::string().pattern("^supple\\.fx-chain/1\\.0$", "supple.fx-chain/1.0"))
             .field("name", &Document::name, schema::string().minLength(1))
-            .field("effects", &Document::effects, schema::arrayOf(schema::any()))
+            .field("effects", &Document::effects)
             .build();
     return value;
 }
@@ -395,16 +395,15 @@ struct TemplateDoc {
 };
 
 const schema::Schema<TemplateDoc>& templateSchema() {
-    static const auto value =
-        schema::object<TemplateDoc>("track_template")
-            .field("schema", &TemplateDoc::schema,
-                   schema::string().pattern("^supple\\.track-template/1\\.0$",
-                                            "supple.track-template/1.0"))
-            .field("name", &TemplateDoc::name, schema::string().minLength(1))
-            .field("track", &TemplateDoc::track, schema::any())
-            .field("chain", &TemplateDoc::chain, schema::arrayOf(schema::any()))
-            .field("input_chain", &TemplateDoc::inputChain, schema::arrayOf(schema::any()))
-            .build();
+    static const auto value = schema::object<TemplateDoc>("track_template")
+                                  .field("schema", &TemplateDoc::schema,
+                                         schema::string().pattern("^supple\\.track-template/1\\.0$",
+                                                                  "supple.track-template/1.0"))
+                                  .field("name", &TemplateDoc::name, schema::string().minLength(1))
+                                  .field("track", &TemplateDoc::track)
+                                  .field("chain", &TemplateDoc::chain)
+                                  .field("input_chain", &TemplateDoc::inputChain)
+                                  .build();
     return value;
 }
 
@@ -438,11 +437,11 @@ void registerTemplateCommands(cmd::Registry& registry) {
                      .field("track", &TemplateSaveArgs::track,
                             schema::string().pattern("^tr_[0-9]+$", "track id"))
                      .field("name", &TemplateSaveArgs::name, schema::string().minLength(1))
-                     .field("replace", &TemplateSaveArgs::replace, schema::boolean())
+                     .field("replace", &TemplateSaveArgs::replace)
                      .defaultValue(false)
                      .build();
         c.result = schema::object<SaveResult>("track_template_save_result")
-                       .field("path", &SaveResult::path, schema::string())
+                       .field("path", &SaveResult::path)
                        .field("effects", &SaveResult::effects, schema::integer().min(0))
                        .build();
         c.examples = {{"Save the bass track", j(R"({"track":"tr_1","name":"Bass"})"),
@@ -512,11 +511,10 @@ void registerTemplateCommands(cmd::Registry& registry) {
                      .field("parent", &TemplateLoadArgs::parent,
                             schema::string().pattern("^tr_[0-9]+$", "track id"))
                      .build();
-        c.result =
-            schema::object<TemplateLoadResult>("track_template_load_result")
-                .field("track", &TemplateLoadResult::track, schema::string())
-                .field("effects", &TemplateLoadResult::effects, schema::arrayOf(schema::string()))
-                .build();
+        c.result = schema::object<TemplateLoadResult>("track_template_load_result")
+                       .field("track", &TemplateLoadResult::track)
+                       .field("effects", &TemplateLoadResult::effects)
+                       .build();
         c.examples = {{"Add the saved bass track", j(R"({"name":"Bass"})"),
                        j(R"({"track":"<any>","effects":["<any>","<any>"]})"),
                        "song_with_saved_template"}};
@@ -580,8 +578,8 @@ void registerTemplateCommands(cmd::Registry& registry) {
         c.tags = {"track", "presets"};
         c.args = schema::object<NoArgs>("track_template_list_args").build();
         auto entry = schema::object<ChainEntry>("track_template_entry")
-                         .field("name", &ChainEntry::name, schema::string())
-                         .field("path", &ChainEntry::path, schema::string())
+                         .field("name", &ChainEntry::name)
+                         .field("path", &ChainEntry::path)
                          .field("effects", &ChainEntry::effects, schema::integer().min(0))
                          .build();
         c.result = schema::object<TemplateListResult>("track_template_list_result")
@@ -622,7 +620,7 @@ void registerTemplateCommands(cmd::Registry& registry) {
                      .field("name", &NameArgs::name, schema::string().minLength(1))
                      .build();
         c.result = schema::object<PathResult>("track_template_delete_result")
-                       .field("path", &PathResult::path, schema::string())
+                       .field("path", &PathResult::path)
                        .build();
         c.errors = {{"template.unknown", "no template has that name",
                      "use a name from track.template.list"}};
@@ -740,18 +738,17 @@ void registerProjectTemplateCommands(cmd::Registry& registry) {
         c.tags = {"project", "presets"};
         c.args = schema::object<ProjectTemplateSaveArgs>("project_template_save_args")
                      .field("name", &ProjectTemplateSaveArgs::name, schema::string().minLength(1))
-                     .field("replace", &ProjectTemplateSaveArgs::replace, schema::boolean())
+                     .field("replace", &ProjectTemplateSaveArgs::replace)
                      .defaultValue(false)
                      .build();
         c.result = schema::object<TemplateSaveResult>("project_template_save_result")
-                       .field("path", &TemplateSaveResult::path, schema::string())
+                       .field("path", &TemplateSaveResult::path)
                        .field("warnings", &TemplateSaveResult::warnings,
-                              schema::arrayOf(
-                                  schema::object<schema::Warning>("save_warning")
-                                      .field("code", &schema::Warning::code, schema::string())
-                                      .field("message", &schema::Warning::message, schema::string())
-                                      .field("path", &schema::Warning::path, schema::string())
-                                      .build()))
+                              schema::arrayOf(schema::object<schema::Warning>("save_warning")
+                                                  .field("code", &schema::Warning::code)
+                                                  .field("message", &schema::Warning::message)
+                                                  .field("path", &schema::Warning::path)
+                                                  .build()))
                        .build();
         c.errors = {{"template.exists", "the name already exists",
                      "choose another name or set replace: true"},
@@ -786,7 +783,7 @@ void registerProjectTemplateCommands(cmd::Registry& registry) {
                      .field("name", &NameArgs::name, schema::string().minLength(1))
                      .build();
         c.result = schema::object<ProjectTemplateLoadResult>("project_template_load_result")
-                       .field("name", &ProjectTemplateLoadResult::name, schema::string())
+                       .field("name", &ProjectTemplateLoadResult::name)
                        .build();
         c.examples = {{"Start from the band setup", j(R"({"name":"Band"})"),
                        j(R"({"name":"<any>"})"), "song_with_project_template"}};
@@ -811,8 +808,8 @@ void registerProjectTemplateCommands(cmd::Registry& registry) {
         c.tags = {"project", "presets"};
         c.args = schema::object<NoArgs>("project_template_list_args").build();
         auto entry = schema::object<ProjectTemplateEntry>("project_template_entry")
-                         .field("name", &ProjectTemplateEntry::name, schema::string())
-                         .field("path", &ProjectTemplateEntry::path, schema::string())
+                         .field("name", &ProjectTemplateEntry::name)
+                         .field("path", &ProjectTemplateEntry::path)
                          .build();
         c.result =
             schema::object<ProjectTemplateListResult>("project_template_list_result")
@@ -856,7 +853,7 @@ void registerProjectTemplateCommands(cmd::Registry& registry) {
                      .field("name", &NameArgs::name, schema::string().minLength(1))
                      .build();
         c.result = schema::object<PathResult>("project_template_delete_result")
-                       .field("path", &PathResult::path, schema::string())
+                       .field("path", &PathResult::path)
                        .build();
         c.errors = {{"template.unknown", "no template has that name",
                      "use a name from project.template.list"}};
@@ -904,12 +901,12 @@ const schema::Schema<PresetDocument>& presetSchema() {
                    schema::string().pattern("^supple\\.preset/1\\.0$", "supple.preset/1.0"))
             .field("version", &PresetDocument::version, schema::integer().min(1).max(1))
             .field("plugin", &PresetDocument::plugin, schema::string().minLength(1))
-            .field("plugin_name", &PresetDocument::pluginName, schema::string())
+            .field("plugin_name", &PresetDocument::pluginName)
             .field("name", &PresetDocument::name, schema::string().minLength(1))
-            .field("tags", &PresetDocument::tags, schema::arrayOf(schema::string()))
-            .field("notes", &PresetDocument::notes, schema::string())
-            .field("patch", &PresetDocument::patch, schema::any())
-            .field("state", &PresetDocument::state, schema::string())
+            .field("tags", &PresetDocument::tags)
+            .field("notes", &PresetDocument::notes)
+            .field("patch", &PresetDocument::patch)
+            .field("state", &PresetDocument::state)
             .build();
     return value;
 }
@@ -1060,9 +1057,9 @@ void registerPresetCommands(cmd::Registry& registry) {
                 .field("fx", &PresetListArgs::fx, schema::string().pattern("^fx_[0-9]+$", "fx id"))
                 .build();
         const auto entrySchema = schema::object<PresetEntry>("fx_preset_entry")
-                                     .field("name", &PresetEntry::name, schema::string())
-                                     .field("source", &PresetEntry::source, schema::string())
-                                     .field("path", &PresetEntry::path, schema::string())
+                                     .field("name", &PresetEntry::name)
+                                     .field("source", &PresetEntry::source)
+                                     .field("path", &PresetEntry::path)
                                      .build();
         c.result = schema::object<PresetListResult>("fx_preset_list_result")
                        .field("presets", &PresetListResult::presets, schema::arrayOf(entrySchema))
@@ -1106,8 +1103,8 @@ void registerPresetCommands(cmd::Registry& registry) {
                             schema::string().pattern("^(factory|user)$", "factory or user"))
                      .build();
         c.result = schema::object<PresetLoadResult>("fx_preset_load_result")
-                       .field("name", &PresetLoadResult::name, schema::string())
-                       .field("source", &PresetLoadResult::source, schema::string())
+                       .field("name", &PresetLoadResult::name)
+                       .field("source", &PresetLoadResult::source)
                        .build();
         c.errors = {
             {"fx.unknown_preset", "no preset has that name", "choose a name from fx.preset.list"},
@@ -1209,11 +1206,11 @@ void registerPresetCommands(cmd::Registry& registry) {
             schema::object<PresetSaveArgs>("fx_preset_save_args")
                 .field("fx", &PresetSaveArgs::fx, schema::string().pattern("^fx_[0-9]+$", "fx id"))
                 .field("name", &PresetSaveArgs::name, schema::string().minLength(1))
-                .field("replace", &PresetSaveArgs::replace, schema::boolean())
+                .field("replace", &PresetSaveArgs::replace)
                 .defaultValue(false)
                 .build();
         c.result = schema::object<PathResult>("fx_preset_save_result")
-                       .field("path", &PathResult::path, schema::string())
+                       .field("path", &PathResult::path)
                        .build();
         c.errors = {{"fx.preset_name", "invalid preset name", "use a name without path separators"},
                     {"fx.preset_factory", "a factory preset has the name",
@@ -1307,7 +1304,7 @@ void registerPresetCommands(cmd::Registry& registry) {
                      .field("name", &PresetDeleteArgs::name, schema::string().minLength(1))
                      .build();
         c.result = schema::object<PathResult>("fx_preset_delete_result")
-                       .field("path", &PathResult::path, schema::string())
+                       .field("path", &PathResult::path)
                        .build();
         c.errors = {{"fx.unknown_preset", "no user preset has that name",
                      "choose a user preset from fx.preset.list"},
@@ -1375,11 +1372,11 @@ void registerChainCommands(cmd::Registry& registry) {
                      .field("chain", &SaveArgs::chain,
                             schema::string().pattern("^(main|input)$", "main or input"))
                      .defaultValue(std::string("main"))
-                     .field("replace", &SaveArgs::replace, schema::boolean())
+                     .field("replace", &SaveArgs::replace)
                      .defaultValue(false)
                      .build();
         c.result = schema::object<SaveResult>("fx_chain_save_result")
-                       .field("path", &SaveResult::path, schema::string())
+                       .field("path", &SaveResult::path)
                        .field("effects", &SaveResult::effects, schema::integer().min(0))
                        .build();
         c.errors = {{"chain.name", "invalid preset name", "use a name without path separators"},
@@ -1436,7 +1433,7 @@ void registerChainCommands(cmd::Registry& registry) {
                      .defaultValue(std::string("append"))
                      .build();
         c.result = schema::object<LoadResult>("fx_chain_load_result")
-                       .field("effects", &LoadResult::effects, schema::arrayOf(schema::string()))
+                       .field("effects", &LoadResult::effects)
                        .build();
         c.errors = {
             {"chain.source", "name/path missing or both given", "give exactly one of name or path"},
@@ -1490,8 +1487,8 @@ void registerChainCommands(cmd::Registry& registry) {
         c.args = schema::object<NoArgs>("fx_chain_list_args").build();
         const auto entrySchema =
             schema::object<ChainEntry>("fx_chain_entry")
-                .field("name", &ChainEntry::name, schema::string())
-                .field("path", &ChainEntry::path, schema::string())
+                .field("name", &ChainEntry::name)
+                .field("path", &ChainEntry::path)
                 .field("effects", &ChainEntry::effects, schema::integer().min(0))
                 .build();
         c.result = schema::object<ListResult>("fx_chain_list_result")
@@ -1545,7 +1542,7 @@ void registerChainCommands(cmd::Registry& registry) {
                      .field("name", &NameArgs::name, schema::string().minLength(1))
                      .build();
         c.result = schema::object<PathResult>("fx_chain_delete_result")
-                       .field("path", &PathResult::path, schema::string())
+                       .field("path", &PathResult::path)
                        .build();
         c.errors = {{"chain.unknown", "no preset has that name", "use a name from fx.chain.list"}};
         c.examples = {{"Delete the bass chain", j(R"({"name":"Bass"})"), j(R"({"path":"<any>"})"),
@@ -1580,8 +1577,8 @@ void registerChainCommands(cmd::Registry& registry) {
                      .defaultValue(std::string("main"))
                      .build();
         c.result = schema::object<CopyResult>("fx_copy_result")
-                       .field("fx", &CopyResult::fx, schema::string())
-                       .field("chain", &CopyResult::chain, schema::arrayOf(schema::string()))
+                       .field("fx", &CopyResult::fx)
+                       .field("chain", &CopyResult::chain)
                        .build();
         c.errors = {
             {"fx.unknown", "no such plugin instance",
@@ -1646,7 +1643,7 @@ void registerChainCommands(cmd::Registry& registry) {
                                 .minItems(1))
                      .build();
         c.result = schema::object<DuplicateResult>("track_duplicate_result")
-                       .field("tracks", &DuplicateResult::tracks, schema::arrayOf(schema::string()))
+                       .field("tracks", &DuplicateResult::tracks)
                        .build();
         c.errors = {
             {"track.unknown", "no such track", "use a live id from track.list"},

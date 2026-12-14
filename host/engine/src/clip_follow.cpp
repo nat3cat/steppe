@@ -39,8 +39,8 @@ schema::Schema<FollowedInfo> followedSchema() {
                              schema::integer().doc("First project bar of the run."))
                       .field("to_bar", &FollowRegion::toBar,
                              schema::integer().doc("Last project bar of the run (inclusive)."))
-                      .field("from_key", &FollowRegion::fromKey, schema::string())
-                      .field("to_key", &FollowRegion::toKey, schema::string())
+                      .field("from_key", &FollowRegion::fromKey)
+                      .field("to_key", &FollowRegion::toKey)
                       .field("by", &FollowRegion::by,
                              schema::enumeration<std::string>({{"transpose", "transpose"},
                                                                {"degree", "degree"},
@@ -54,7 +54,7 @@ schema::Schema<FollowedInfo> followedSchema() {
                schema::enumeration<std::string>(
                    {{"none", "none"}, {"key", "key"}, {"chords", "chords"}}))
         .field("regions", &FollowedInfo::regions, schema::arrayOf(region))
-        .field("folded", &FollowedInfo::folded, schema::integer())
+        .field("folded", &FollowedInfo::folded)
         .field("copied", &FollowedInfo::copied,
                schema::enumeration<std::string>({{"drums", "drums"},
                                                  {"audio", "audio"},

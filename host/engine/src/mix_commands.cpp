@@ -36,9 +36,9 @@ auto argsSchema() {
 auto commitSchema() {
     return schema::object<Commit>("item_mix_to_track_commit")
         .field("items", &Commit::items, schema::arrayOf(model::idSchema()).minItems(1))
-        .field("expected", &Commit::expected, schema::string())
-        .field("start", &Commit::start, schema::number())
-        .field("end", &Commit::end, schema::number())
+        .field("expected", &Commit::expected)
+        .field("start", &Commit::start)
+        .field("end", &Commit::end)
         .field("media", &Commit::media, model::schemaOf<model::MediaSource>())
         .build();
 }

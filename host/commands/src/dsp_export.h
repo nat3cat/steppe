@@ -330,8 +330,8 @@ void registerDspExport(cmd::Registry& registry, Access app, cmd::Exposure exposu
     c.result = schema::object<ExportResult>("dsp_export_result")
                    .field("path", &ExportResult::path,
                           schema::string().doc("the plugin file, or the project's folder"))
-                   .field("id", &ExportResult::id, schema::string())
-                   .field("name", &ExportResult::name, schema::string())
+                   .field("id", &ExportResult::id)
+                   .field("name", &ExportResult::name)
                    .field("format", &ExportResult::format, schema::string().doc("clap or source"))
                    .field("player", &ExportResult::player,
                           schema::string().doc("clap: the script player it was copied from"))

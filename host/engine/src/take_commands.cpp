@@ -183,7 +183,7 @@ schema::Schema<TakeBakeArgs> takeBakeArgsSchema() {
             "pitches", &TakeBakeArgs::pitches,
             schema::arrayOf(schema::object<BakedPitch>("baked_pitch")
                                 .field("was", &BakedPitch::was, schema::integer().range(0, 127))
-                                .field("at", &BakedPitch::at, schema::integer())
+                                .field("at", &BakedPitch::at)
                                 .field("pitch", &BakedPitch::pitch, schema::integer().range(0, 127))
                                 .build())
                 .doc("Recorded by history, not given: each heard note's written pitch, where "
@@ -247,7 +247,7 @@ struct RecordSetArgs {
 };
 schema::Schema<RecordSettings> recordSettingsSchema() {
     return schema::object<RecordSettings>("record_settings")
-        .field("stack_takes", &RecordSettings::stackTakes, schema::boolean())
+        .field("stack_takes", &RecordSettings::stackTakes)
         .build();
 }
 
@@ -267,13 +267,13 @@ schema::Schema<RecordCommitArgs> recordCommitSchema() {
             .field("run", &RecMidiArg::run, schema::integer().range(0, UINT32_MAX))
             .field("bytes", &RecMidiArg::bytes, schema::arrayOf(schema::integer().min(0).max(255)))
             .field("route", &RecMidiArg::route, idArg("sd", "Route"))
-            .field("voice", &RecMidiArg::voice, schema::integer())
+            .field("voice", &RecMidiArg::voice)
             .build();
     auto take = schema::object<RecTakeArg>("record_commit_take")
                     .field("track", &RecTakeArg::track, idArg("tr", "Track"))
                     .field("file", &RecTakeArg::file,
                            schema::string().doc("Relative to the media folder when inside it"))
-                    .field("hash", &RecTakeArg::hash, schema::string())
+                    .field("hash", &RecTakeArg::hash)
                     .field("start_sample", &RecTakeArg::startSample, clock)
                     .field("frames", &RecTakeArg::frames, length)
                     .field("segments", &RecTakeArg::segments, schema::arrayOf(segment))
@@ -281,16 +281,16 @@ schema::Schema<RecordCommitArgs> recordCommitSchema() {
                     .field("loop_end", &RecTakeArg::loopEnd, length)
                     .field("overflow_frames", &RecTakeArg::overflowFrames, length)
                     .field("sample_rate", &RecTakeArg::sampleRate, schema::number().exclusiveMin(0))
-                    .field("midi", &RecTakeArg::midi, schema::boolean())
+                    .field("midi", &RecTakeArg::midi)
                     .field("events", &RecTakeArg::events, schema::arrayOf(event))
                     .build();
     return schema::object<RecordCommitArgs>("record_commit_args")
         .field("takes", &RecordCommitArgs::takes, schema::arrayOf(take))
         .field("punch", &RecordCommitArgs::punch,
                schema::object<RecPunchArg>("record_commit_punch")
-                   .field("enabled", &RecPunchArg::enabled, schema::boolean())
-                   .field("start", &RecPunchArg::start, schema::number())
-                   .field("end", &RecPunchArg::end, schema::number())
+                   .field("enabled", &RecPunchArg::enabled)
+                   .field("start", &RecPunchArg::start)
+                   .field("end", &RecPunchArg::end)
                    .build())
         .field("stack", &RecordCommitArgs::stack,
                schema::boolean().doc("A pass over an item becomes a take of it (ADR-0103)"))
@@ -496,7 +496,7 @@ void registerTakeCommands(cmd::Registry& registry) {
                        schema::number().range(-100, 100).unit(units::Unit::percent))
                 .field("channel_mode", &TakeSetArgs::channelMode,
                        model::schemaOf<model::ChannelMode>())
-                .field("name", &TakeSetArgs::name, schema::string())
+                .field("name", &TakeSetArgs::name)
                 .field("rebase_seconds", &TakeSetArgs::rebaseSeconds,
                        schema::number().doc("Rebase an audio take after trimming its item start; "
                                             "preserves the warp map."))
@@ -672,7 +672,7 @@ void registerTakeCommands(cmd::Registry& registry) {
         c.args = takeBakeArgsSchema();
         c.result = schema::object<TakeBakeResult>("take_bake_result")
                        .field("followed", &TakeBakeResult::followed, detail::followedSchema())
-                       .field("unrolled", &TakeBakeResult::unrolled, schema::boolean())
+                       .field("unrolled", &TakeBakeResult::unrolled)
                        .build();
         c.errors = {
             {"take.not_following", "the take's follow is none: its notes sound as written",
@@ -903,21 +903,21 @@ void registerTakeCommands(cmd::Registry& registry) {
                      .build();
         auto entry =
             schema::object<TakeEntry>("take_entry")
-                .field("id", &TakeEntry::id, schema::string())
-                .field("name", &TakeEntry::name, schema::string())
-                .field("source", &TakeEntry::source, schema::string())
-                .field("active", &TakeEntry::active, schema::boolean())
-                .field("gain_db", &TakeEntry::gainDb, schema::number())
-                .field("pan", &TakeEntry::pan, schema::number())
-                .field("start_offset", &TakeEntry::startOffset, schema::number())
+                .field("id", &TakeEntry::id)
+                .field("name", &TakeEntry::name)
+                .field("source", &TakeEntry::source)
+                .field("active", &TakeEntry::active)
+                .field("gain_db", &TakeEntry::gainDb)
+                .field("pan", &TakeEntry::pan)
+                .field("start_offset", &TakeEntry::startOffset)
                 .field("playrate", &TakeEntry::playrate, schema::number().unit(units::Unit::x))
-                .field("preserve_pitch", &TakeEntry::preservePitch, schema::boolean())
+                .field("preserve_pitch", &TakeEntry::preservePitch)
                 .field("pitch", &TakeEntry::pitch, schema::number().unit(units::Unit::st))
-                .field("pitch_mode", &TakeEntry::pitchMode, schema::string())
-                .field("stretch_markers", &TakeEntry::markers, schema::any())
-                .field("transients", &TakeEntry::hits, schema::any())
-                .field("warp_peers", &TakeEntry::peers, schema::any())
-                .field("hits_stale", &TakeEntry::hitsStale, schema::boolean())
+                .field("pitch_mode", &TakeEntry::pitchMode)
+                .field("stretch_markers", &TakeEntry::markers)
+                .field("transients", &TakeEntry::hits)
+                .field("warp_peers", &TakeEntry::peers)
+                .field("hits_stale", &TakeEntry::hitsStale)
                 .build();
         c.result = schema::object<TakeList>("take_list")
                        .field("takes", &TakeList::takes, schema::arrayOf(entry))
@@ -962,8 +962,8 @@ void registerTakeCommands(cmd::Registry& registry) {
                      .field("take", &TakeRef::take, idArg("tk", "Take"))
                      .build();
         c.result = schema::object<TakeRemoveResult>("take_remove_result")
-                       .field("item", &TakeRemoveResult::item, schema::string())
-                       .field("item_removed", &TakeRemoveResult::itemRemoved, schema::boolean())
+                       .field("item", &TakeRemoveResult::item)
+                       .field("item_removed", &TakeRemoveResult::itemRemoved)
                        .build();
         c.examples = {{"Delete the second take", j(R"({"take":"tk_2"})"),
                        j(R"({"item":"it_1","item_removed":false})"), "song_with_takes"}};
@@ -1017,7 +1017,7 @@ void registerTakeCommands(cmd::Registry& registry) {
                             schema::number().min(0).doc("Beats."))
                      .build();
         c.result = schema::object<ItemResult>("take_extract_result")
-                       .field("item", &ItemResult::item, schema::string())
+                       .field("item", &ItemResult::item)
                        .build();
         c.examples = {{"Move take 2 to beat 8", j(R"({"take":"tk_2","track":"tr_1","position":8})"),
                        j(R"({"item":"it_2"})"), "song_with_takes"}};
@@ -1070,8 +1070,8 @@ void registerTakeCommands(cmd::Registry& registry) {
                      .defaultValue(std::string("tracks"))
                      .build();
         c.result = schema::object<ExplodeResult>("item_explode_takes_result")
-                       .field("items", &ExplodeResult::items, schema::arrayOf(schema::string()))
-                       .field("tracks", &ExplodeResult::tracks, schema::arrayOf(schema::string()))
+                       .field("items", &ExplodeResult::items)
+                       .field("tracks", &ExplodeResult::tracks)
                        .build();
         c.examples = {{"Takes onto tracks", j(R"({"item":"it_1"})"),
                        j(R"({"items":["it_1","<any>","<any>"],"tracks":["<any>","<any>"]})"),
@@ -1150,9 +1150,9 @@ void registerTakeCommands(cmd::Registry& registry) {
                      .defaultValue(std::string("take"))
                      .build();
         c.result = schema::object<ApplyFxResult>("item_apply_fx_result")
-                       .field("take", &ApplyFxResult::take, schema::string())
-                       .field("source", &ApplyFxResult::source, schema::string())
-                       .field("path", &ApplyFxResult::path, schema::string())
+                       .field("take", &ApplyFxResult::take)
+                       .field("source", &ApplyFxResult::source)
+                       .field("path", &ApplyFxResult::path)
                        .build();
         c.examples = {{"MIDI through the instrument, as a new take", j(R"({"item":"it_1"})"),
                        j(R"({"take":"<any>","source":"<any>","path":"<any>"})"), "song_with_fx"}};
@@ -1387,7 +1387,7 @@ void registerTakeCommands(cmd::Registry& registry) {
             "stored in that commit, so undo, redo and merges do not depend on it later.";
         c.tags = {"transport", "take"};
         c.args = schema::object<RecordSetArgs>("record_set_args")
-                     .field("stack_takes", &RecordSetArgs::stackTakes, schema::boolean())
+                     .field("stack_takes", &RecordSetArgs::stackTakes)
                      .build();
         c.result = recordSettingsSchema();
         c.examples = {{"Layer passes as items again", j(R"({"stack_takes": false})"),

@@ -301,9 +301,14 @@ bool detail::ObjectLayout::decode(const json::Value& v, void* out, DecodeCtx& c,
         return false;
     }
     const auto before = c.errors.size();
+    // Our encoders write in schema order. When an input follows it, even
+    // with optional fields omitted, each key need only be visited once.
+    const auto& members = v.asObject();
+    auto next = members.begin();
     for (const auto& f : fields) {
         const Binding& b = *f.binding;
-        const auto* value = v.find(f.name);
+        const auto* value =
+            next != members.end() && next->key == f.name ? &(next++)->value : v.find(f.name);
         if (!value) {
             if (f.fallback) {
                 DecodeCtx defaults;
@@ -326,7 +331,8 @@ bool detail::ObjectLayout::decode(const json::Value& v, void* out, DecodeCtx& c,
                     c.errors[i].hint = "expected " + b.info().title_ +
                                        "; example: " + json::writeCompact(*f.fallback);
     }
-    for (const auto& m : v.asObject()) {
+    for (; next != members.end(); ++next) {
+        const auto& m = *next;
         if (std::any_of(fields.begin(), fields.end(),
                         [&](const Field& f) { return f.name == m.key; }))
             continue;

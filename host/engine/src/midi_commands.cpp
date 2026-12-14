@@ -991,7 +991,7 @@ void registerMidiCommands(cmd::Registry& registry) {
             "or changed (to keep a selection).";
         c.tags = {"midi"};
         auto point = schema::object<CcPoint>("cc_point")
-                         .field("beat", &CcPoint::beat, schema::number())
+                         .field("beat", &CcPoint::beat)
                          .field("value", &CcPoint::value, schema::integer().range(0, 127))
                          .build();
         auto opSchema =
@@ -1010,30 +1010,30 @@ void registerMidiCommands(cmd::Registry& registry) {
                                                     {OpKind::FitToChord, "fit_to_chord"}}))
                 .field("notes", &MidiOp::notes, schema::arrayOf(schema::integer().min(0)))
                 .field("pitch", &MidiOp::pitch, schema::integer().range(0, 127))
-                .field("start", &MidiOp::start, schema::number())
+                .field("start", &MidiOp::start)
                 .field("length", &MidiOp::length, schema::number().exclusiveMin(0))
                 .field("velocity", &MidiOp::velocity, schema::integer().range(1, 127))
                 .field("channel", &MidiOp::channel, schema::integer().range(1, 16))
-                .field("beats", &MidiOp::beats, schema::number())
+                .field("beats", &MidiOp::beats)
                 .field("semitones", &MidiOp::semitones, schema::integer().range(-127, 127))
-                .field("length_delta", &MidiOp::lengthDelta, schema::number())
-                .field("start_delta", &MidiOp::startDelta, schema::number())
+                .field("length_delta", &MidiOp::lengthDelta)
+                .field("start_delta", &MidiOp::startDelta)
                 .field("velocity_delta", &MidiOp::velocityDelta, schema::integer().range(-127, 127))
                 .field("grid", &MidiOp::grid, schema::number().exclusiveMin(0))
                 .field("strength", &MidiOp::strength, schema::number().range(0, 1))
-                .field("ends", &MidiOp::ends, schema::boolean())
+                .field("ends", &MidiOp::ends)
                 .field("number", &MidiOp::number, schema::integer().range(0, 127))
                 .field("points", &MidiOp::points, schema::arrayOf(point))
-                .field("from", &MidiOp::from, schema::number())
-                .field("to", &MidiOp::to, schema::number())
+                .field("from", &MidiOp::from)
+                .field("to", &MidiOp::to)
                 .field("degrees", &MidiOp::degrees, schema::integer().range(-127, 127))
                 .field(
                     "mode", &MidiOp::mode,
                     schema::enumeration<harmony::SnapMode>({{harmony::SnapMode::Nearest, "nearest"},
                                                             {harmony::SnapMode::Down, "down"},
                                                             {harmony::SnapMode::Up, "up"}}))
-                .field("key", &MidiOp::key, schema::string())
-                .field("chord", &MidiOp::chord, schema::string())
+                .field("key", &MidiOp::key)
+                .field("chord", &MidiOp::chord)
                 .build();
         c.args = schema::object<EditArgs>("midi_edit_args")
                      .field("item", &EditArgs::item, ownerIdArg())

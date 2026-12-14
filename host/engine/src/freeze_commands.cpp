@@ -33,13 +33,13 @@ auto stateSchema() {
     return schema::object<State>("freeze_fx_state")
         .field("fx", &State::fx, model::idSchema())
         .field("value", &State::value, model::schemaOf<model::FxInstance>())
-        .field("blob", &State::blob, schema::string())
+        .field("blob", &State::blob)
         .build();
 }
 auto commitSchema() {
     return schema::object<Commit>("track_freeze_commit")
         .field("track", &Commit::track, model::idSchema())
-        .field("expected", &Commit::expected, schema::string())
+        .field("expected", &Commit::expected)
         .field("media", &Commit::media, model::schemaOf<model::MediaSource>())
         .field("freeze", &Commit::freeze, model::trackFreezeSchema())
         .field("states", &Commit::states, schema::arrayOf(stateSchema()))
@@ -344,7 +344,7 @@ void registerFreezeCommands(cmd::Registry& registry) {
             "Fader, pan and outgoing sends remain live. Unfreeze to edit the captured sound.";
         c.args = schema::object<Args>("track_freeze_args")
                      .field("track", &Args::track, model::idSchema())
-                     .field("job", &Args::job, schema::boolean())
+                     .field("job", &Args::job)
                      .defaultValue(false)
                      .build();
         c.examples = {

@@ -540,26 +540,25 @@ void registerItemCommands(cmd::Registry& registry) {
                            .doc("Start at this bar (1-based)."))
                 .field("length", &ItemAddArgs::length,
                        schema::number().exclusiveMin(0).doc("Beats."))
-                .field("notation", &ItemAddArgs::notation, schema::string())
-                .field("audio_file", &ItemAddArgs::audioFile, schema::string())
-                .field("midi_file", &ItemAddArgs::midiFile, schema::string())
+                .field("notation", &ItemAddArgs::notation)
+                .field("audio_file", &ItemAddArgs::audioFile)
+                .field("midi_file", &ItemAddArgs::midiFile)
                 .field("clip", &ItemAddArgs::clip,
                        schema::string()
                            .pattern("^cl_[0-9]+$", "clip id")
                            .doc("Lay a copy of this clip's takes here."))
                 .field("follow", &ItemAddArgs::follow, detail::followArgSchema())
-                .field("name", &ItemAddArgs::name, schema::string())
+                .field("name", &ItemAddArgs::name)
                 .build();
-        c.result =
-            schema::object<ItemAddResult>("item_add")
-                .field("item", &ItemAddResult::item, schema::string())
-                .field("take", &ItemAddResult::take, schema::string())
-                .field("source", &ItemAddResult::source, schema::string())
-                .field("position", &ItemAddResult::position, schema::number())
-                .field("length", &ItemAddResult::length, schema::number())
-                .field("warnings", &ItemAddResult::warnings, schema::arrayOf(schema::string()))
-                .field("followed", &ItemAddResult::followed, detail::followedSchema())
-                .build();
+        c.result = schema::object<ItemAddResult>("item_add")
+                       .field("item", &ItemAddResult::item)
+                       .field("take", &ItemAddResult::take)
+                       .field("source", &ItemAddResult::source)
+                       .field("position", &ItemAddResult::position)
+                       .field("length", &ItemAddResult::length)
+                       .field("warnings", &ItemAddResult::warnings)
+                       .field("followed", &ItemAddResult::followed, detail::followedSchema())
+                       .build();
         c.errors = {
             {"notation.*", "the notation does not compile", "line:col and a hint in the error"},
             {"item.follow", "follow with a source other than clip",
@@ -650,7 +649,7 @@ void registerItemCommands(cmd::Registry& registry) {
         c.summary = "Remove an item with its takes (unpooled sources go too).";
         c.tags = {"item"};
         c.args = schema::object<ItemRef>("item_ref")
-                     .field("bypass_groups", &ItemRef::bypassGroups, schema::boolean())
+                     .field("bypass_groups", &ItemRef::bypassGroups)
                      .defaultValue(false)
                      .field("item", &ItemRef::item, timelineItemArg())
                      .build();
@@ -674,7 +673,7 @@ void registerItemCommands(cmd::Registry& registry) {
         c.summary = "Move an item in time (position in beats or bar) and/or to another track.";
         c.tags = {"item"};
         c.args = schema::object<ItemMoveArgs>("item_move_args")
-                     .field("bypass_groups", &ItemMoveArgs::bypassGroups, schema::boolean())
+                     .field("bypass_groups", &ItemMoveArgs::bypassGroups)
                      .defaultValue(false)
                      .field("item", &ItemMoveArgs::item, timelineItemArg())
                      .field("position", &ItemMoveArgs::position, schema::number().min(0))
@@ -726,10 +725,10 @@ void registerItemCommands(cmd::Registry& registry) {
         c.tags = {"midi"};
         c.args = schema::object<MidiWriteArgs>("midi_write_args")
                      .field("item", &MidiWriteArgs::item, ownerIdArg())
-                     .field("notation", &MidiWriteArgs::notation, schema::string())
+                     .field("notation", &MidiWriteArgs::notation)
                      .build();
         c.result = schema::object<MidiWriteResult>("midi_write_result")
-                       .field("follows", &MidiWriteResult::follows, schema::string())
+                       .field("follows", &MidiWriteResult::follows)
                        .build();
         c.examples = {{"Rewrite the bass line",
                        j(R"({"item": "it_1", "notation": "voice bass; 1: C2:e C2:e r:q G1:h"})"),
@@ -851,25 +850,24 @@ void registerItemCommands(cmd::Registry& registry) {
                        schema::number().doc("With sounding: the end song beat."))
                 .build();
         auto runSchema = schema::object<ContextRun>("context_run")
-                             .field("item_bar", &ContextRun::itemBar, schema::integer())
-                             .field("project_bar", &ContextRun::projectBar, schema::integer())
-                             .field("beat", &ContextRun::beat, schema::number())
-                             .field("what", &ContextRun::what, schema::string())
+                             .field("item_bar", &ContextRun::itemBar)
+                             .field("project_bar", &ContextRun::projectBar)
+                             .field("beat", &ContextRun::beat)
+                             .field("what", &ContextRun::what)
                              .build();
-        c.result =
-            schema::object<MidiGetResult>("midi_get")
-                .field("text", &MidiGetResult::text, schema::string())
-                .field("context", &MidiGetResult::context,
-                       schema::object<MidiContext>("midi_context")
-                           .field("keys", &MidiContext::keys, schema::arrayOf(runSchema))
-                           .field("chords", &MidiContext::chords, schema::arrayOf(runSchema))
-                           .field("text", &MidiContext::text, schema::string())
-                           .build())
-                .field("follow", &MidiGetResult::follow, schema::string())
-                .field("take_context", &MidiGetResult::takeContext, schema::string())
-                .field("sounding_differs", &MidiGetResult::soundingDiffers, schema::integer())
-                .field("differs_by_pass", &MidiGetResult::differsByPass, schema::boolean())
-                .build();
+        c.result = schema::object<MidiGetResult>("midi_get")
+                       .field("text", &MidiGetResult::text)
+                       .field("context", &MidiGetResult::context,
+                              schema::object<MidiContext>("midi_context")
+                                  .field("keys", &MidiContext::keys, schema::arrayOf(runSchema))
+                                  .field("chords", &MidiContext::chords, schema::arrayOf(runSchema))
+                                  .field("text", &MidiContext::text)
+                                  .build())
+                       .field("follow", &MidiGetResult::follow)
+                       .field("take_context", &MidiGetResult::takeContext)
+                       .field("sounding_differs", &MidiGetResult::soundingDiffers)
+                       .field("differs_by_pass", &MidiGetResult::differsByPass)
+                       .build();
         c.errors = {{"midi.sounding_clip",
                      "a clip has no place in time, so what it sounds as is not defined",
                      "ask launch.state how it follows, or lay it on the timeline first"},
@@ -1059,15 +1057,15 @@ void registerItemCommands(cmd::Registry& registry) {
             "length stays in seconds) or track (inherit); the item keeps its place now.";
         c.tags = {"item"};
         c.args = schema::object<ItemSetArgs>("item_set_args")
-                     .field("bypass_groups", &ItemSetArgs::bypassGroups, schema::boolean())
+                     .field("bypass_groups", &ItemSetArgs::bypassGroups)
                      .defaultValue(false)
                      .field("item", &ItemSetArgs::item, timelineItemArg())
                      .field("position", &ItemSetArgs::position, schema::number().min(0))
                      .field("bar", &ItemSetArgs::bar,
                             schema::integer().range(1, std::numeric_limits<int>::max()))
                      .field("length", &ItemSetArgs::length, schema::number().min(0))
-                     .field("mute", &ItemSetArgs::mute, schema::boolean())
-                     .field("loop", &ItemSetArgs::loop, schema::boolean())
+                     .field("mute", &ItemSetArgs::mute)
+                     .field("loop", &ItemSetArgs::loop)
                      .field("locked", &ItemSetArgs::locked,
                             schema::boolean().doc("The arrange view marks locked items."))
                      .field("gain_db", &ItemSetArgs::gainDb,
@@ -1078,8 +1076,8 @@ void registerItemCommands(cmd::Registry& registry) {
                      .field("fade_out_shape", &ItemSetArgs::fadeOutShape,
                             model::schemaOf<model::FadeShape>())
                      .field("fade_out", &ItemSetArgs::fadeOut, schema::number().min(0))
-                     .field("name", &ItemSetArgs::name, schema::string())
-                     .field("color", &ItemSetArgs::color, schema::string())
+                     .field("name", &ItemSetArgs::name)
+                     .field("color", &ItemSetArgs::color)
                      .field("timebase", &ItemSetArgs::timebase, model::itemTimebaseSchema())
                      .build();
         c.examples = {
@@ -1142,18 +1140,17 @@ void registerItemCommands(cmd::Registry& registry) {
         c.summary = "Copy an item and its takes to a new position (default: right after).";
         c.tags = {"item"};
         c.args = schema::object<ItemDuplicateArgs>("item_duplicate_args")
-                     .field("bypass_groups", &ItemDuplicateArgs::bypassGroups, schema::boolean())
+                     .field("bypass_groups", &ItemDuplicateArgs::bypassGroups)
                      .defaultValue(false)
                      .field("item", &ItemDuplicateArgs::item, timelineItemArg())
                      .field("to", &ItemDuplicateArgs::to, schema::number().min(0))
                      .build();
-        c.result =
-            schema::object<ItemDuplicateResult>("item_duplicate_result")
-                .field("id", &ItemDuplicateResult::id, schema::string())
-                .field("linked", &ItemDuplicateResult::linked, schema::arrayOf(schema::string()))
-                .defaultValue(std::vector<std::string>{})
-                .omitIfDefault()
-                .build();
+        c.result = schema::object<ItemDuplicateResult>("item_duplicate_result")
+                       .field("id", &ItemDuplicateResult::id)
+                       .field("linked", &ItemDuplicateResult::linked)
+                       .defaultValue(std::vector<std::string>{})
+                       .omitIfDefault()
+                       .build();
         c.examples = {{"Repeat", j(R"({"item":"it_1"})"), j(R"({"id":"it_2"})"), "song_with_item"}};
         c.run = [](const ItemDuplicateArgs& a, Context& ctx) -> Result<ItemDuplicateResult> {
             SUPPLE_TRY(refuseClip(
@@ -1201,7 +1198,7 @@ void registerItemCommands(cmd::Registry& registry) {
                      .field("items", &ItemPasteArgs::items, schema::arrayOf(placement))
                      .build();
         c.result = schema::object<ItemPasteResult>("item_paste_result")
-                       .field("items", &ItemPasteResult::items, schema::arrayOf(schema::string()))
+                       .field("items", &ItemPasteResult::items)
                        .build();
         c.examples = {{"Paste after itself",
                        j(R"({"items":[{"item":"it_1","track":"tr_1","position":16}]})"),
@@ -1325,7 +1322,7 @@ void registerItemCommands(cmd::Registry& registry) {
             "the initiating item's resolved split time. History records that time for replay.";
         c.tags = {"item"};
         c.args = schema::object<ItemSplitArgs>("item_split_args")
-                     .field("bypass_groups", &ItemSplitArgs::bypassGroups, schema::boolean())
+                     .field("bypass_groups", &ItemSplitArgs::bypassGroups)
                      .defaultValue(false)
                      .field("item", &ItemSplitArgs::item, timelineItemArg())
                      .field("at", &ItemSplitArgs::at, schema::number().min(0))
@@ -1334,17 +1331,16 @@ void registerItemCommands(cmd::Registry& registry) {
                                 {{"none", "none"}, {"zero_crossing", "zero_crossing"}}))
                      .defaultValue(std::string("none"))
                      .build();
-        c.result =
-            schema::object<SplitResult>("item_split_result")
-                .field("left", &SplitResult::left, schema::string())
-                .field("right", &SplitResult::right, schema::string())
-                .field("linked_left", &SplitResult::linkedLeft, schema::arrayOf(schema::string()))
-                .defaultValue(std::vector<std::string>{})
-                .omitIfDefault()
-                .field("linked_right", &SplitResult::linkedRight, schema::arrayOf(schema::string()))
-                .defaultValue(std::vector<std::string>{})
-                .omitIfDefault()
-                .build();
+        c.result = schema::object<SplitResult>("item_split_result")
+                       .field("left", &SplitResult::left)
+                       .field("right", &SplitResult::right)
+                       .field("linked_left", &SplitResult::linkedLeft)
+                       .defaultValue(std::vector<std::string>{})
+                       .omitIfDefault()
+                       .field("linked_right", &SplitResult::linkedRight)
+                       .defaultValue(std::vector<std::string>{})
+                       .omitIfDefault()
+                       .build();
         c.errors = {{"item.split_range", "the cursor is outside the item's interior",
                      "choose a beat strictly after the start and before the end"},
                     {"item.split_not_audio", "zero_crossing needs an active audio take",

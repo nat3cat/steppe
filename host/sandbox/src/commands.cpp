@@ -41,17 +41,8 @@ struct PluginListArgs {
     std::optional<std::string> filter;
     bool rescan = false;
 };
-struct PluginEntry {
-    std::string id, name, vendor;
-    bool instrument = false, semantic = false;
-    std::vector<std::string> features;
-    std::string path, version;
-    std::optional<bool> shadowed;  // another location earlier on the path has this id
-};
-struct PluginListResult {
-    std::vector<PluginEntry> plugins;
-    plugin_commands::ScanReport scan;
-};
+using plugin_commands::Listing;
+using plugin_commands::PluginList;
 
 struct LoadArgs {
     std::string plugin;
@@ -415,7 +406,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
 
     // plugin.list
     {
-        Command<PluginListArgs, PluginListResult> c("plugin.list", Kind::Query, Exposure::McpTool);
+        Command<PluginListArgs, PluginList> c("plugin.list", Kind::Query, Exposure::McpTool);
         c.summary = "List the CLAP plugins the sandbox can load.";
         c.description =
             "Scans the plugin path once (rescan: true to scan again). filter matches the id or "
@@ -424,53 +415,17 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
         c.args = schema::object<PluginListArgs>("plugin_list_args")
                      .field("filter", &PluginListArgs::filter,
                             schema::string().doc("Text to match in the id or name."))
-                     .field("rescan", &PluginListArgs::rescan, schema::boolean())
+                     .field("rescan", &PluginListArgs::rescan)
                      .defaultValue(false)
                      .build();
-        auto entry =
-            schema::object<PluginEntry>("plugin")
-                .field("id", &PluginEntry::id, schema::string())
-                .field("name", &PluginEntry::name, schema::string())
-                .field("vendor", &PluginEntry::vendor, schema::string())
-                .field("instrument", &PluginEntry::instrument, schema::boolean())
-                .field("semantic", &PluginEntry::semantic, schema::boolean())
-                .field("features", &PluginEntry::features, stringList())
-                .field("path", &PluginEntry::path, schema::string())
-                .field("version", &PluginEntry::version, schema::string())
-                .field("shadowed", &PluginEntry::shadowed,
-                       schema::boolean().doc("Not loadable by id: an earlier location on the "
-                                             "plugin path has the same id (load it by path)"))
-                .build();
-        c.result = schema::object<PluginListResult>("plugin_list")
-                       .field("plugins", &PluginListResult::plugins, schema::arrayOf(entry))
-                       .field("scan", &PluginListResult::scan, plugin_commands::scanReportSchema())
-                       .build();
+        c.result = plugin_commands::listSchema(Listing::Sandbox);
         c.examples = {{"List everything", obj("{}"),
                        obj(R"({"plugins": "<any>", "scan": "<any>"})"), "empty"}};
-        c.run = [](const PluginListArgs& a, Context& ctx) -> Result<PluginListResult> {
+        c.run = [](const PluginListArgs& a, Context& ctx) -> Result<PluginList> {
             auto list = S(ctx).plugins(a.rescan);
             if (!list) return std::move(list).error();
-            auto lower = [](std::string x) {
-                std::transform(x.begin(), x.end(), x.begin(), [](unsigned char ch) {
-                    return static_cast<char>(std::tolower(ch));
-                });
-                return x;
-            };
-            const std::string f = lower(a.filter.value_or(""));
-            PluginListResult r;
-            r.scan = plugin_commands::scanReport(S(ctx).pluginScanReport());
-            for (std::size_t i = 0; i < list->size(); ++i) {
-                const auto& p = (*list)[i];
-                if (!f.empty() && lower(p.id).find(f) == std::string::npos &&
-                    lower(p.name).find(f) == std::string::npos)
-                    continue;
-                PluginEntry e{p.id,       p.name,     p.vendor,        p.instrument,
-                              p.semantic, p.features, p.path.string(), p.version,
-                              {}};
-                if (host::shadowed(*list, i)) e.shadowed = true;
-                r.plugins.push_back(std::move(e));
-            }
-            return r;
+            return pluginList(Listing::Sandbox, *list, S(ctx).pluginScanReport(),
+                              a.filter.value_or(""));
         };
         registry.add(std::move(c));
     }
@@ -491,9 +446,9 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
                             schema::integer().min(0).doc("Chain index (0 = first)."))
                      .build();
         c.result = schema::object<LoadResult>("plugin_load")
-                       .field("instance", &LoadResult::instance, schema::string())
-                       .field("name", &LoadResult::name, schema::string())
-                       .field("semantic", &LoadResult::semantic, schema::boolean())
+                       .field("instance", &LoadResult::instance)
+                       .field("name", &LoadResult::name)
+                       .field("semantic", &LoadResult::semantic)
                        .field("chain", &LoadResult::chain, stringList())
                        .build();
         c.errors = {
@@ -566,13 +521,13 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
                      .defaultValue(Detail::Summary)
                      .build();
         c.result = schema::object<DescribeResult>("plugin_description")
-                       .field("plugin", &DescribeResult::plugin, schema::string())
-                       .field("name", &DescribeResult::name, schema::string())
-                       .field("params", &DescribeResult::params, schema::any())
-                       .field("patch_type", &DescribeResult::patchType, schema::string())
-                       .field("patch_schema", &DescribeResult::patchSchema, schema::any())
-                       .field("description", &DescribeResult::description, schema::string())
-                       .field("docs", &DescribeResult::docs, schema::string())
+                       .field("plugin", &DescribeResult::plugin)
+                       .field("name", &DescribeResult::name)
+                       .field("params", &DescribeResult::params)
+                       .field("patch_type", &DescribeResult::patchType)
+                       .field("patch_schema", &DescribeResult::patchSchema)
+                       .field("description", &DescribeResult::description)
+                       .field("docs", &DescribeResult::docs)
                        .field("status_available", &DescribeResult::statusAvailable,
                               schema::boolean().doc("The instance supplied its current problems"))
                        .field("problems", &DescribeResult::problems,
@@ -608,7 +563,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
                      .field("keys", &ParamGetArgs::keys, stringList())
                      .build();
         c.result = schema::object<ValuesResult>("param_values")
-                       .field("values", &ValuesResult::values, schema::any())
+                       .field("values", &ValuesResult::values)
                        .build();
         c.errors = {{"sandbox.unknown_param", "no parameter with that key",
                      "closest key in the hint; see plugin.describe"}};
@@ -641,7 +596,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
                      .field("values", &ParamSetArgs::values, schema::any().doc("Key -> value."))
                      .build();
         c.result = schema::object<ValuesResult>("param_values")
-                       .field("values", &ValuesResult::values, schema::any())
+                       .field("values", &ValuesResult::values)
                        .build();
         c.errors = {
             {"sandbox.unknown_param", "no parameter with that key", "closest key in the hint"},
@@ -676,9 +631,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
                                 {{PatchDetail::Changed, "changed"}, {PatchDetail::Full, "full"}}))
                      .defaultValue(PatchDetail::Changed)
                      .build();
-        c.result = schema::object<PatchResult>("patch")
-                       .field("patch", &PatchResult::patch, schema::any())
-                       .build();
+        c.result = schema::object<PatchResult>("patch").field("patch", &PatchResult::patch).build();
         c.errors = {{"sandbox.not_semantic", "the plugin has no semantic patch",
                      "use param.get / presets"}};
         c.examples = {{"Get the changed values", obj(R"({"instance": "in_2"})"),
@@ -702,10 +655,10 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
         c.tags = {"patch"};
         c.args = schema::object<PatchArgs>("patch_set_args")
                      .field("instance", &PatchArgs::instance, instanceField())
-                     .field("patch", &PatchArgs::patch, schema::any())
+                     .field("patch", &PatchArgs::patch)
                      .build();
         c.result = schema::object<DescriptionResult>("description")
-                       .field("description", &DescriptionResult::description, schema::string())
+                       .field("description", &DescriptionResult::description)
                        .build();
         c.errors = {
             {"sandbox.not_semantic", "the plugin has no semantic patch", "use presets"},
@@ -735,11 +688,11 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
         c.tags = {"patch"};
         c.args = schema::object<PatchArgs>("patch_merge_args")
                      .field("instance", &PatchArgs::instance, instanceField())
-                     .field("patch", &PatchArgs::patch, schema::any())
+                     .field("patch", &PatchArgs::patch)
                      .build();
         c.result = schema::object<MergeResult>("patch_merge")
-                       .field("changed", &MergeResult::changed, schema::any())
-                       .field("description", &MergeResult::description, schema::string())
+                       .field("changed", &MergeResult::changed)
+                       .field("description", &MergeResult::description)
                        .field("inactive", &MergeResult::inactive,
                               stringList().doc("Params set that do not apply now"))
                        .build();
@@ -772,11 +725,9 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
                      .field("instance", &PresetSaveArgs::instance, instanceField())
                      .field("name", &PresetSaveArgs::name, schema::string().minLength(1))
                      .field("tags", &PresetSaveArgs::tags, stringList())
-                     .field("notes", &PresetSaveArgs::notes, schema::string())
+                     .field("notes", &PresetSaveArgs::notes)
                      .build();
-        c.result = schema::object<PathResult>("path")
-                       .field("path", &PathResult::path, schema::string())
-                       .build();
+        c.result = schema::object<PathResult>("path").field("path", &PathResult::path).build();
         c.errors = {{"sandbox.preset_name", "the name has characters outside the allowed set",
                      "letters, digits, space _ . + -"}};
         c.examples = {{"Save", obj(R"({"instance": "in_2", "name": "Quiet", "tags": ["soft"]})"),
@@ -803,7 +754,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
                      .defaultValue(PresetSource::User)
                      .build();
         c.result = schema::object<DescriptionResult>("description")
-                       .field("description", &DescriptionResult::description, schema::string())
+                       .field("description", &DescriptionResult::description)
                        .build();
         c.errors = {{"sandbox.unknown_preset", "no preset with that name for this plugin",
                      "closest names in the hint"}};
@@ -824,15 +775,15 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
             "its immutable factory patches in declaration order.";
         c.tags = {"preset"};
         c.args = schema::object<PresetListArgs>("preset_list_args")
-                     .field("plugin", &PresetListArgs::plugin, schema::string())
+                     .field("plugin", &PresetListArgs::plugin)
                      .field("source", &PresetListArgs::source, presetSourceSchema())
                      .defaultValue(PresetSource::User)
                      .build();
         auto entry = schema::object<PresetEntry>("preset")
-                         .field("plugin", &PresetEntry::plugin, schema::string())
-                         .field("name", &PresetEntry::name, schema::string())
+                         .field("plugin", &PresetEntry::plugin)
+                         .field("name", &PresetEntry::name)
                          .field("tags", &PresetEntry::tags, stringList())
-                         .field("read_only", &PresetEntry::readOnly, schema::boolean())
+                         .field("read_only", &PresetEntry::readOnly)
                          .build();
         c.result = schema::object<PresetListResult>("preset_list")
                        .field("presets", &PresetListResult::presets, schema::arrayOf(entry))
@@ -869,8 +820,8 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
         c.args =
             schema::object<RenderArgs>("render_args")
                 .field("notation", &RenderArgs::notation, schema::string().doc("Notation text."))
-                .field("midi_file", &RenderArgs::midiFile, schema::string())
-                .field("audio_file", &RenderArgs::audioFile, schema::string())
+                .field("midi_file", &RenderArgs::midiFile)
+                .field("audio_file", &RenderArgs::audioFile)
                 .field("bars", &RenderArgs::bars, schema::number().exclusiveMin(0).max(1000))
                 .field("seconds", &RenderArgs::seconds, schema::number().exclusiveMin(0).max(600))
                 .field("tempo", &RenderArgs::tempo,
@@ -895,22 +846,21 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
                 .defaultValue(false)
                 .omitIfDefault()
                 .build();
-        c.result =
-            schema::object<RenderResultArgs>("render_result")
-                .field("render", &RenderResultArgs::render, schema::string())
-                .field("path", &RenderResultArgs::path, schema::string())
-                .field("preview_path", &RenderResultArgs::previewPath, schema::string())
-                .field("inline_audio", &RenderResultArgs::inlineAudio, schema::any())
-                .field("inline_audio_omitted", &RenderResultArgs::inlineAudioOmitted, schema::any())
-                .field("seconds", &RenderResultArgs::seconds, schema::number())
-                .field("peak_dbfs", &RenderResultArgs::peakDbfs, schema::number())
-                .field("tail_s", &RenderResultArgs::tailS, schema::number())
-                .field("tail_capped", &RenderResultArgs::tailCapped, schema::boolean())
-                .field("latency_samples", &RenderResultArgs::latencySamples, schema::integer())
-                .field("warnings", &RenderResultArgs::warnings, stringList())
-                .field("log", &RenderResultArgs::log, stringList())
-                .field("analysis", &RenderResultArgs::analysis, schema::any())
-                .build();
+        c.result = schema::object<RenderResultArgs>("render_result")
+                       .field("render", &RenderResultArgs::render)
+                       .field("path", &RenderResultArgs::path)
+                       .field("preview_path", &RenderResultArgs::previewPath)
+                       .field("inline_audio", &RenderResultArgs::inlineAudio)
+                       .field("inline_audio_omitted", &RenderResultArgs::inlineAudioOmitted)
+                       .field("seconds", &RenderResultArgs::seconds)
+                       .field("peak_dbfs", &RenderResultArgs::peakDbfs)
+                       .field("tail_s", &RenderResultArgs::tailS)
+                       .field("tail_capped", &RenderResultArgs::tailCapped)
+                       .field("latency_samples", &RenderResultArgs::latencySamples)
+                       .field("warnings", &RenderResultArgs::warnings, stringList())
+                       .field("log", &RenderResultArgs::log, stringList())
+                       .field("analysis", &RenderResultArgs::analysis)
+                       .build();
         c.errors = {
             {"notation.*", "the notation does not compile", "the error has line:col and a hint"},
             {"render.empty_chain", "nothing is loaded", "plugin.load first"},
@@ -972,10 +922,10 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
         c.summary = "Show the session: settings, chain, instances and renders.";
         c.tags = {"session"};
         c.result = schema::object<SessionGetResult>("session")
-                       .field("settings", &SessionGetResult::settings, schema::any())
-                       .field("chain", &SessionGetResult::chain, schema::any())
-                       .field("instances", &SessionGetResult::instances, schema::any())
-                       .field("renders", &SessionGetResult::renders, schema::any())
+                       .field("settings", &SessionGetResult::settings)
+                       .field("chain", &SessionGetResult::chain)
+                       .field("instances", &SessionGetResult::instances)
+                       .field("renders", &SessionGetResult::renders)
                        .build();
         c.examples = {
             {"An empty session", obj("{}"),
@@ -1007,7 +957,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
                 .field("tail_limit_s", &SessionSetArgs::tailLimitS, schema::number().range(0, 60))
                 .build();
         c.result = schema::object<SettingsResult>("settings")
-                       .field("settings", &SettingsResult::settings, schema::any())
+                       .field("settings", &SettingsResult::settings)
                        .build();
         c.examples = {
             {"Slow down, 3/4", obj(R"({"tempo": "90 bpm", "meter": "3/4"})"),

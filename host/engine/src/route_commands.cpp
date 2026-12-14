@@ -141,9 +141,9 @@ schema::Schema<T> routeArgsSchema(const char* name) {
     b.field("volume_db", &T::volumeDb,
             schema::number().range(model::kSilenceDb, 12).unit(units::Unit::dB));
     b.field("pan", &T::pan, model::routePanSchema());
-    b.field("mute", &T::mute, schema::boolean());
+    b.field("mute", &T::mute);
     b.field("mono", &T::mono, schema::boolean().doc("Sum the source to mono before the pan"));
-    b.field("phase_invert", &T::phaseInvert, schema::boolean());
+    b.field("phase_invert", &T::phaseInvert);
     b.field("channels", &T::channels,
             channelMapSchema().doc(
                 "Which source channel feeds which destination channel, pair by pair: "
@@ -475,20 +475,20 @@ void registerRouteCommands(cmd::Registry& registry) {
         c.summary = "List sends with endpoints and mixer settings.";
         c.tags = {"route"};
         auto entry = schema::object<RouteEntry>("route_entry")
-                         .field("id", &RouteEntry::id, schema::string())
-                         .field("from", &RouteEntry::from, schema::string())
-                         .field("to", &RouteEntry::to, schema::string())
-                         .field("fx", &RouteEntry::fx, schema::string())
-                         .field("tap", &RouteEntry::tap, schema::string())
-                         .field("volume_db", &RouteEntry::volumeDb, schema::number())
+                         .field("id", &RouteEntry::id)
+                         .field("from", &RouteEntry::from)
+                         .field("to", &RouteEntry::to)
+                         .field("fx", &RouteEntry::fx)
+                         .field("tap", &RouteEntry::tap)
+                         .field("volume_db", &RouteEntry::volumeDb)
                          .field("pan", &RouteEntry::pan, model::routePanSchema())
-                         .field("mute", &RouteEntry::mute, schema::boolean())
-                         .field("mono", &RouteEntry::mono, schema::boolean())
-                         .field("phase_invert", &RouteEntry::phaseInvert, schema::boolean())
+                         .field("mute", &RouteEntry::mute)
+                         .field("mono", &RouteEntry::mono)
+                         .field("phase_invert", &RouteEntry::phaseInvert)
                          .field("channels", &RouteEntry::channels, channelMapSchema())
                          .field("midi", &RouteEntry::midi, midiRouteArgs())
-                         .field("from_midi", &RouteEntry::fromMidi, schema::string())
-                         .field("to_midi", &RouteEntry::toMidi, schema::string())
+                         .field("from_midi", &RouteEntry::fromMidi)
+                         .field("to_midi", &RouteEntry::toMidi)
                          .build();
         c.result = schema::object<RouteList>("route_list")
                        .field("routes", &RouteList::routes, schema::arrayOf(entry))

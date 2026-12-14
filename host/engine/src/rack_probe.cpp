@@ -59,11 +59,11 @@ auto captureCommitSchema() {
     return schema::object<CaptureCommitArgs>("rack_capture_commit_args")
         .field("track", &CaptureCommitArgs::track, model::idSchema())
         .field("source", &CaptureCommitArgs::source, model::schemaOf<model::MidiSource>())
-        .field("name", &CaptureCommitArgs::name, schema::string())
+        .field("name", &CaptureCommitArgs::name)
         .field("at", &CaptureCommitArgs::at, schema::number().min(0))
         .field("beats", &CaptureCommitArgs::beats, schema::number().range(.25, 1024))
         .field("voices", &CaptureCommitArgs::voices, schema::integer().range(0, 16))
-        .field("warnings", &CaptureCommitArgs::warnings, schema::arrayOf(schema::string()))
+        .field("warnings", &CaptureCommitArgs::warnings)
         .build();
 }
 
@@ -572,7 +572,7 @@ void registerRackCapture(cmd::Registry& registry) {
         "unrelated item edits are allowed. Notes MIDI and incoming In routes are snapshotted.";
     c.tags = {"rack", "modular", "midi"};
     c.args = schema::object<CaptureArgs>("rack_capture_args")
-                 .field("async", &CaptureArgs::async, schema::boolean())
+                 .field("async", &CaptureArgs::async)
                  .defaultValue(false)
                  .field("rack", &CaptureArgs::rack,
                         schema::string().pattern("^rk_[0-9]+$", "Rack id").doc("Rack id"))
@@ -589,7 +589,7 @@ void registerRackCapture(cmd::Registry& registry) {
                  .field("at", &CaptureArgs::at, schema::number().min(0))
                  .field("quantize", &CaptureArgs::quantize, schema::number().range(1.0 / 64, 4))
                  .field("notes", &CaptureArgs::notes, schema::string().minLength(1))
-                 .field("name", &CaptureArgs::name, schema::string())
+                 .field("name", &CaptureArgs::name)
                  .build();
     c.errors = {{"rack.unknown", "no such rack", "rack.list"},
                 {"rack.port", "not an output of a module in the rack", "rack.get lists them"},

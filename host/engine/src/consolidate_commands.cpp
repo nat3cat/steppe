@@ -37,7 +37,7 @@ auto commitSchema() {
                      .build();
     return schema::object<Commit>("item_consolidate_commit")
         .field("items", &Commit::items, schema::arrayOf(model::idSchema()).minItems(1))
-        .field("expected", &Commit::expected, schema::string())
+        .field("expected", &Commit::expected)
         .field("media", &Commit::media, schema::arrayOf(media))
         .build();
 }

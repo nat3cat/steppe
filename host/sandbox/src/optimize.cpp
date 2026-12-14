@@ -378,7 +378,7 @@ void registerOptimizeCommands(cmd::Registry& registry) {
                    schema::any().doc("\"auto\" or a list of keys / {key, min, max}."))
             .defaultValue(json::Value("auto"))
             .field("target", &OptimizeArgs::target, schema::any().doc("{reference?, profile?}"))
-            .field("phrase", &OptimizeArgs::phrase, schema::string())
+            .field("phrase", &OptimizeArgs::phrase)
             .field("seconds", &OptimizeArgs::seconds, schema::number().exclusiveMin(0).max(30))
             .field("tail_s", &OptimizeArgs::tailS, schema::number().range(0, 10))
             .field("evaluations", &OptimizeArgs::evaluations, schema::integer().range(10, 5000))
@@ -387,10 +387,10 @@ void registerOptimizeCommands(cmd::Registry& registry) {
             .defaultValue(std::int64_t{0})
             .build();
     c.result = schema::object<JobStarted>("optimize_started")
-                   .field("job", &JobStarted::job, schema::string())
-                   .field("status", &JobStarted::status, schema::string())
-                   .field("params", &JobStarted::params, schema::arrayOf(schema::string()))
-                   .field("render", &JobStarted::render, schema::string())
+                   .field("job", &JobStarted::job)
+                   .field("status", &JobStarted::status)
+                   .field("params", &JobStarted::params)
+                   .field("render", &JobStarted::render)
                    .build();
     c.errors = {
         {"optimize.not_semantic", "the plugin has no semantic schema", "use a stock plugin"},

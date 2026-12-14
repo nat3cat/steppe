@@ -14,11 +14,11 @@ struct AuditionArgs {
 
 schema::Schema<AuditionStatus> statusSchema() {
     return schema::object<AuditionStatus>("audition_status")
-        .field("playing", &AuditionStatus::playing, schema::boolean())
-        .field("decoding", &AuditionStatus::decoding, schema::boolean())
-        .field("path", &AuditionStatus::path, schema::string())
-        .field("seconds", &AuditionStatus::seconds, schema::number())
-        .field("position", &AuditionStatus::position, schema::number())
+        .field("playing", &AuditionStatus::playing)
+        .field("decoding", &AuditionStatus::decoding)
+        .field("path", &AuditionStatus::path)
+        .field("seconds", &AuditionStatus::seconds)
+        .field("position", &AuditionStatus::position)
         .build();
 }
 
@@ -46,14 +46,14 @@ void registerAuditionCommands(cmd::Registry& registry) {
             "an undo step, not saved.";
         c.tags = {"transport", "media"};
         c.args = schema::object<AuditionArgs>("audition_args")
-                     .field("path", &AuditionArgs::path, schema::string())
+                     .field("path", &AuditionArgs::path)
                      .build();
         c.result = schema::object<AuditionInfo>("audition")
-                       .field("path", &AuditionInfo::path, schema::string())
-                       .field("seconds", &AuditionInfo::seconds, schema::number())
-                       .field("sample_rate", &AuditionInfo::sampleRate, schema::number())
-                       .field("channels", &AuditionInfo::channels, schema::integerOf<int>())
-                       .field("truncated", &AuditionInfo::truncated, schema::boolean())
+                       .field("path", &AuditionInfo::path)
+                       .field("seconds", &AuditionInfo::seconds)
+                       .field("sample_rate", &AuditionInfo::sampleRate)
+                       .field("channels", &AuditionInfo::channels)
+                       .field("truncated", &AuditionInfo::truncated)
                        .build();
         c.errors = {{"engine.stopped", "the engine is not running", "engine.start first"},
                     {"audition.file", "the file is missing, unreadable or not WAV, FLAC or MP3",

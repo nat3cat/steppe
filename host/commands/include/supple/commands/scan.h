@@ -3,7 +3,9 @@
 #pragma once
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "supple/host/clap_host.h"
 #include "supple/schema/schema.h"
@@ -26,7 +28,23 @@ struct ScanReport {
     std::uint64_t cachedModules = 0;
 };
 
-ScanReport scanReport(const host::ScanReport&);
-schema::Schema<ScanReport> scanReportSchema();
+struct PluginEntry {
+    std::string id, name, vendor, format, version, path;
+    bool instrument = false, semantic = false;
+    std::vector<std::string> features;
+    std::optional<bool> shadowed;
+};
+struct PluginList {
+    std::vector<PluginEntry> plugins;
+    ScanReport scan;
+    std::optional<std::string> job;
+};
+
+// The engine advertises format, the sandbox version. Only a background
+// scan can include a job ID.
+enum class Listing { Engine, Scan, Sandbox };
+schema::Schema<PluginList> listSchema(Listing);
+PluginList pluginList(Listing, std::span<const host::PluginInfo>, const host::ScanReport&,
+                      std::string_view filter = {});
 
 }  // namespace supple::plugin_commands

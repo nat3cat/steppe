@@ -23,9 +23,9 @@ void registerLogCommands(cmd::Registry& registry) {
         c.args = schema::object<LogArgs>("log_list_args")
                      .field("limit", &LogArgs::limit, schema::integer().range(1, 2000))
                      .field("since", &LogArgs::since, schema::integer().min(0))
-                     .field("queries", &LogArgs::queries, schema::boolean())
+                     .field("queries", &LogArgs::queries)
                      .defaultValue(false)
-                     .field("origin", &LogArgs::origin, schema::string())
+                     .field("origin", &LogArgs::origin)
                      .build();
         c.examples = {{"The last commands", j(R"({"limit": 5})"),
                        j(R"({"entries":"<any>","last_seq":"<any>"})"), "song"}};

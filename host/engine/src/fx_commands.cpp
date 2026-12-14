@@ -196,15 +196,15 @@ void registerFxCommands(cmd::Registry& registry) {
                      .field("take", &FxAddArgs::take, idArg("tk", "Take"))
                      .field("plugin", &FxAddArgs::plugin, schema::string().minLength(1))
                      .field("index", &FxAddArgs::index, schema::integer().min(0))
-                     .field("patch", &FxAddArgs::patch, schema::any())
+                     .field("patch", &FxAddArgs::patch)
                      .field("chain", &FxAddArgs::chain,
                             schema::string().pattern("^(main|input)$", "main or input"))
                      .build();
         c.result = schema::object<FxAddResult>("fx_add")
-                       .field("fx", &FxAddResult::fx, schema::string())
-                       .field("name", &FxAddResult::name, schema::string())
-                       .field("semantic", &FxAddResult::semantic, schema::boolean())
-                       .field("chain", &FxAddResult::chain, schema::arrayOf(schema::string()))
+                       .field("fx", &FxAddResult::fx)
+                       .field("name", &FxAddResult::name)
+                       .field("semantic", &FxAddResult::semantic)
+                       .field("chain", &FxAddResult::chain)
                        .build();
         c.errors = {
             {"plugin.unknown", "no such plugin", "closest ids in the hint; see plugin.list"}};
@@ -387,11 +387,11 @@ void registerFxCommands(cmd::Registry& registry) {
         c.tags = {"fx"};
         c.args = schema::object<FxSetArgs>("fx_set_args")
                      .field("fx", &FxSetArgs::fx, idArg("fx", "Plugin instance"))
-                     .field("bypass", &FxSetArgs::bypass, schema::boolean())
-                     .field("offline", &FxSetArgs::offline, schema::boolean())
+                     .field("bypass", &FxSetArgs::bypass)
+                     .field("offline", &FxSetArgs::offline)
                      .field("wet", &FxSetArgs::wet,
                             schema::number().range(0, 100).unit(units::Unit::percent))
-                     .field("label", &FxSetArgs::label, schema::string())
+                     .field("label", &FxSetArgs::label)
                      .field("isolation", &FxSetArgs::isolation, model::schemaOf<model::Isolation>())
                      .field("pins", &FxSetArgs::pins, model::pinMapSchema())
                      .field("midi_output", &FxSetArgs::midiOutput,
@@ -520,8 +520,8 @@ void registerFxCommands(cmd::Registry& registry) {
     };
     auto mergeResultSchema = [] {
         return schema::object<MergeResult>("merge_result")
-            .field("changed", &MergeResult::changed, schema::any())
-            .field("description", &MergeResult::description, schema::string())
+            .field("changed", &MergeResult::changed)
+            .field("description", &MergeResult::description)
             .field("inactive", &MergeResult::inactive,
                    schema::arrayOf(schema::string())
                        .doc("Params set that do not apply with the new values: kept, and heard "
@@ -539,7 +539,7 @@ void registerFxCommands(cmd::Registry& registry) {
         c.tags = {"fx", "patch"};
         c.args = schema::object<FxPatchArgs>("fx_patch_args")
                      .field("fx", &FxPatchArgs::fx, idArg("fx", "Plugin instance"))
-                     .field("patch", &FxPatchArgs::patch, schema::any())
+                     .field("patch", &FxPatchArgs::patch)
                      .build();
         c.result = mergeResultSchema();
         c.examples = {{"Turn the gain down",
@@ -559,7 +559,7 @@ void registerFxCommands(cmd::Registry& registry) {
         c.tags = {"fx", "params"};
         c.args = schema::object<FxParamSetArgs>("fx_param_set_args")
                      .field("fx", &FxParamSetArgs::fx, idArg("fx", "Plugin instance"))
-                     .field("values", &FxParamSetArgs::values, schema::any())
+                     .field("values", &FxParamSetArgs::values)
                      .build();
         c.result = mergeResultSchema();
         c.examples = {{"Set the gain", j(R"({"fx": "fx_2", "values": {"gain": -3}})"),
@@ -612,7 +612,7 @@ void registerFxCommands(cmd::Registry& registry) {
         c.tags = {"fx"};
         c.args = schema::object<FxDescribeArgs>("fx_describe_args")
                      .field("fx", &FxDescribeArgs::fx, idArg("fx", "Plugin instance"))
-                     .field("full", &FxDescribeArgs::full, schema::boolean())
+                     .field("full", &FxDescribeArgs::full)
                      .defaultValue(false)
                      .field("filter", &FxDescribeArgs::filter,
                             schema::string().doc(
@@ -621,15 +621,15 @@ void registerFxCommands(cmd::Registry& registry) {
                      .build();
         c.result =
             schema::object<FxDescription>("fx_description")
-                .field("plugin", &FxDescription::plugin, schema::string())
-                .field("name", &FxDescription::name, schema::string())
-                .field("description", &FxDescription::description, schema::string())
+                .field("plugin", &FxDescription::plugin)
+                .field("name", &FxDescription::name)
+                .field("description", &FxDescription::description)
                 .field("params", &FxDescription::params,
                        schema::any().doc("With full: each parameter; modulatable_by_envelope: "
                                          "true when a route reaches it through its envelope "
                                          "(ADR-0096 M4); modulatable: true when a "
                                          "modulation route can take it (modulation.add)"))
-                .field("patch", &FxDescription::patch, schema::any())
+                .field("patch", &FxDescription::patch)
                 .field("status_available", &FxDescription::statusAvailable,
                        schema::boolean().doc("A live instance supplied its current problems"))
                 .field("problems", &FxDescription::problems,
@@ -925,11 +925,11 @@ void registerFxCommands(cmd::Registry& registry) {
         c.tags = {"fx", "patch"};
         c.args = schema::object<FxPatchGetArgs>("fx_patch_get_args")
                      .field("fx", &FxPatchGetArgs::fx, idArg("fx", "Plugin instance"))
-                     .field("changed_only", &FxPatchGetArgs::changedOnly, schema::boolean())
+                     .field("changed_only", &FxPatchGetArgs::changedOnly)
                      .defaultValue(false)
                      .build();
         c.result = schema::object<FxPatchResult>("fx_patch_result")
-                       .field("patch", &FxPatchResult::patch, schema::any())
+                       .field("patch", &FxPatchResult::patch)
                        .build();
         c.examples = {
             {"Read gain", j(R"({"fx":"fx_2"})"), j(R"({"patch":"<any>"})"), "song_with_fx"}};
@@ -961,7 +961,7 @@ void registerFxCommands(cmd::Registry& registry) {
                      .field("fx", &FxPatchListArgs::fx, idArg("fx", "Plugin instance"))
                      .build();
         c.result = schema::object<FxPatchListResult>("fx_patch_list_result")
-                       .field("patches", &FxPatchListResult::patches, schema::any())
+                       .field("patches", &FxPatchListResult::patches)
                        .build();
         c.examples = {{"List factory patches", j(R"({"fx":"fx_2"})"), j(R"({"patches":[]})"),
                        "song_with_fx"}};
@@ -985,11 +985,11 @@ void registerFxCommands(cmd::Registry& registry) {
         c.args =
             schema::object<FxPatchSetArgs>("fx_patch_set_args")
                 .field("fx", &FxPatchSetArgs::fx, idArg("fx", "Plugin instance"))
-                .field("patch", &FxPatchSetArgs::patch, schema::any())
+                .field("patch", &FxPatchSetArgs::patch)
                 .field("name", &FxPatchSetArgs::name, schema::string().minLength(1).maxLength(64))
                 .build();
         c.result = schema::object<FxPatchResult>("fx_patch_result")
-                       .field("patch", &FxPatchResult::patch, schema::any())
+                       .field("patch", &FxPatchResult::patch)
                        .build();
         c.examples = {
             {"Replace gain",
@@ -1042,7 +1042,7 @@ void registerFxCommands(cmd::Registry& registry) {
                      .field("param", &FxParamGetArgs::param, schema::string().minLength(1))
                      .build();
         c.result = schema::object<FxParamResult>("fx_param_result")
-                       .field("value", &FxParamResult::value, schema::any())
+                       .field("value", &FxParamResult::value)
                        .build();
         c.examples = {{"Read gain", j(R"({"fx":"fx_2","param":"gain"})"), j(R"({"value":"<any>"})"),
                        "song_with_fx"}};

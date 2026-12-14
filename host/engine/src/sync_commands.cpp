@@ -373,26 +373,26 @@ struct SyncInfo {
 
 schema::Schema<SyncReport> syncReportSchema() {
     return schema::object<SyncReport>("sync_status")
-        .field("source", &SyncReport::source, schema::string())
-        .field("input", &SyncReport::input, schema::string())
-        .field("present", &SyncReport::present, schema::boolean())
-        .field("running", &SyncReport::running, schema::boolean())
-        .field("locked", &SyncReport::locked, schema::boolean())
-        .field("state", &SyncReport::state, schema::string())
-        .field("bpm", &SyncReport::bpm, schema::number())
-        .field("timecode", &SyncReport::timecode, schema::string())
-        .field("rate", &SyncReport::rate, schema::string())
-        .field("chase_rate", &SyncReport::chaseRate, schema::number())
-        .field("error_ms", &SyncReport::errorMs, schema::number())
-        .field("locate_ms", &SyncReport::locateMs, schema::number())
-        .field("ltc_output", &SyncReport::ltcOutput, schema::boolean())
-        .field("warnings", &SyncReport::warnings, schema::arrayOf(schema::string()))
+        .field("source", &SyncReport::source)
+        .field("input", &SyncReport::input)
+        .field("present", &SyncReport::present)
+        .field("running", &SyncReport::running)
+        .field("locked", &SyncReport::locked)
+        .field("state", &SyncReport::state)
+        .field("bpm", &SyncReport::bpm)
+        .field("timecode", &SyncReport::timecode)
+        .field("rate", &SyncReport::rate)
+        .field("chase_rate", &SyncReport::chaseRate)
+        .field("error_ms", &SyncReport::errorMs)
+        .field("locate_ms", &SyncReport::locateMs)
+        .field("ltc_output", &SyncReport::ltcOutput)
+        .field("warnings", &SyncReport::warnings)
         .build();
 }
 
 schema::Schema<SyncInfo> syncInfoSchema() {
     return schema::object<SyncInfo>("sync_info")
-        .field("settings", &SyncInfo::settings, schema::any())
+        .field("settings", &SyncInfo::settings)
         .field("status", &SyncInfo::status, syncReportSchema())
         .build();
 }

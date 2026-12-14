@@ -315,17 +315,17 @@ schema::Schema<Selectors> selectorSchema() {
                schema::any().doc("Mix, stems: play a launcher performance: \"captured\", a "
                                  "captured_performance, or {from: \"launcher\", start_beat, "
                                  "end_beat}; its range replaces bounds"))
-        .field("job", &Selectors::job, schema::boolean())
+        .field("job", &Selectors::job)
         .defaultValue(false)
         .omitIfDefault()
         .field("as_heard", &Selectors::asHeard,
                schema::boolean().doc("With performance: refuse unless it renders as heard"))
         .defaultValue(false)
         .omitIfDefault()
-        .field("include_audio", &Selectors::includeAudio, schema::boolean())
+        .field("include_audio", &Selectors::includeAudio)
         .defaultValue(false)
         .omitIfDefault()
-        .field("preview", &Selectors::preview, schema::boolean())
+        .field("preview", &Selectors::preview)
         .defaultValue(false)
         .omitIfDefault()
         .build();
@@ -1969,8 +1969,8 @@ void registerQueueCommands(cmd::Registry& registry) {
                      .field("command", &QueueAddArgs::command,
                             schema::string().pattern("^render\\.(mix|stems|regions)$",
                                                      "render.mix, render.stems or render.regions"))
-                     .field("args", &QueueAddArgs::args, schema::any())
-                     .field("label", &QueueAddArgs::label, schema::string())
+                     .field("args", &QueueAddArgs::args)
+                     .field("label", &QueueAddArgs::label)
                      .build();
         c.errors = renderErrors("render.dry-run");  // it plans the render now
         c.examples = {{"Queue the mix as it is now",
@@ -2059,8 +2059,8 @@ void registerQueueCommands(cmd::Registry& registry) {
         c.summary = "Take a render off the queue (id), or clear it (all: true).";
         c.tags = {"render"};
         c.args = schema::object<QueueRemoveArgs>("render_queue_remove_args")
-                     .field("id", &QueueRemoveArgs::id, schema::string())
-                     .field("all", &QueueRemoveArgs::all, schema::boolean())
+                     .field("id", &QueueRemoveArgs::id)
+                     .field("all", &QueueRemoveArgs::all)
                      .defaultValue(false)
                      .build();
         c.errors = {{"render.queue_unknown", "no queued render with that id",
@@ -2095,7 +2095,7 @@ void registerQueueCommands(cmd::Registry& registry) {
             "(job.get for progress). The result lists each render's files under its id.";
         c.tags = {"render"};
         c.args = schema::object<QueueRunArgs>("render_queue_run_args")
-                     .field("job", &QueueRunArgs::job, schema::boolean())
+                     .field("job", &QueueRunArgs::job)
                      .defaultValue(false)
                      .build();
         c.errors = renderErrors("render.mix");  // each queued render, planned and run
@@ -2309,7 +2309,7 @@ void registerSettingsCommands(cmd::Registry& registry) {
         c.tags = {"render"};
         c.args = schema::object<PresetSaveArgs>("render_preset_save_args")
                      .field("name", &PresetSaveArgs::name, nameField())
-                     .field("default", &PresetSaveArgs::isDefault, schema::boolean())
+                     .field("default", &PresetSaveArgs::isDefault)
                      .defaultValue(false)
                      .field("settings", &PresetSaveArgs::settings, rs::settingsSchema())
                      .build();
@@ -2346,7 +2346,7 @@ void registerSettingsCommands(cmd::Registry& registry) {
         c.tags = {"render"};
         c.args = schema::object<PresetNameArgs>("render_preset_load_args")
                      .field("name", &PresetNameArgs::name, nameField())
-                     .field("default", &PresetNameArgs::isDefault, schema::boolean())
+                     .field("default", &PresetNameArgs::isDefault)
                      .defaultValue(false)
                      .build();
         c.errors = presetErrors(true, false);
@@ -2389,7 +2389,7 @@ void registerSettingsCommands(cmd::Registry& registry) {
         c.tags = {"render"};
         c.args = schema::object<PresetNameArgs>("render_preset_delete_args")
                      .field("name", &PresetNameArgs::name, nameField())
-                     .field("default", &PresetNameArgs::isDefault, schema::boolean())
+                     .field("default", &PresetNameArgs::isDefault)
                      .defaultValue(false)
                      .build();
         c.errors = presetErrors(false, false);
@@ -2539,7 +2539,7 @@ struct AuditionArgs {
 schema::Schema<AuditionArgs> auditionArgsSchema() {
     auto before = schema::object<AuditionBefore>("audition_before")
                       .field("version", &AuditionBefore::version, schema::integer().min(0))
-                      .field("branch", &AuditionBefore::branch, schema::string())
+                      .field("branch", &AuditionBefore::branch)
                       .field("render", &AuditionBefore::render,
                              schema::string().pattern("^rd_[0-9]+$", "render id"))
                       .build();
@@ -2553,7 +2553,7 @@ schema::Schema<AuditionArgs> auditionArgsSchema() {
                schema::arrayOf(schema::string().pattern("^tr_[0-9]+$", "track id"))
                    .maxItems(64)
                    .doc("This render only"))
-        .field("branch", &AuditionArgs::branch, schema::string())
+        .field("branch", &AuditionArgs::branch)
         .field("version", &AuditionArgs::version, schema::integer().min(0))
         .field("before", &AuditionArgs::before, before.doc("A/B: one of version, branch, render"))
         .field("gap_s", &AuditionArgs::gapS, schema::number().range(0, 5))
@@ -2565,7 +2565,7 @@ schema::Schema<AuditionArgs> auditionArgsSchema() {
         .field("preview", &AuditionArgs::preview, schema::boolean().doc("false: float WAV"))
         .defaultValue(true)
         .omitIfDefault()
-        .field("include_audio", &AuditionArgs::includeAudio, schema::boolean())
+        .field("include_audio", &AuditionArgs::includeAudio)
         .defaultValue(true)
         .omitIfDefault()
         .field("analyze", &AuditionArgs::analyze,
@@ -3085,8 +3085,8 @@ void registerRenderCommands(cmd::Registry& registry) {
     ab.summary = "Render two branch heads over the same range and compare them.";
     ab.tags = {"branch", "render"};
     ab.args = schema::object<AbArgs>("render_ab_args")
-                  .field("a", &AbArgs::a, schema::string())
-                  .field("b", &AbArgs::b, schema::string())
+                  .field("a", &AbArgs::a)
+                  .field("b", &AbArgs::b)
                   .field("start_beat", &AbArgs::startBeat, schema::number().min(0))
                   .field("end_beat", &AbArgs::endBeat, schema::number().exclusiveMin(0))
                   .field("tail_s", &AbArgs::tailS, schema::number().range(0, 600))

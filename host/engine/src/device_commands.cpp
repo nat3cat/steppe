@@ -34,25 +34,25 @@ struct EngineStartArgs {
 
 schema::Schema<MeterDrops> meterDropsSchema() {
     return schema::object<MeterDrops>("meter_drops")
-        .field("renderer", &MeterDrops::renderer, schema::integer())
-        .field("callback", &MeterDrops::callback, schema::integer())
+        .field("renderer", &MeterDrops::renderer)
+        .field("callback", &MeterDrops::callback)
         .build();
 }
 
 schema::Schema<RuntimeProtectionError> runtimeProtectionErrorSchema() {
     return schema::object<RuntimeProtectionError>("runtime_protection_error")
-        .field("code", &RuntimeProtectionError::code, schema::string())
-        .field("message", &RuntimeProtectionError::message, schema::string())
-        .field("path", &RuntimeProtectionError::path, schema::string())
-        .field("hint", &RuntimeProtectionError::hint, schema::string())
-        .field("errno", &RuntimeProtectionError::errnoValue, schema::integer())
+        .field("code", &RuntimeProtectionError::code)
+        .field("message", &RuntimeProtectionError::message)
+        .field("path", &RuntimeProtectionError::path)
+        .field("hint", &RuntimeProtectionError::hint)
+        .field("errno", &RuntimeProtectionError::errnoValue)
         .build();
 }
 
 schema::Schema<RuntimeProtectionStatus> runtimeProtectionSchema() {
     return schema::object<RuntimeProtectionStatus>("runtime_protection_status")
-        .field("requested", &RuntimeProtectionStatus::requested, schema::boolean())
-        .field("active", &RuntimeProtectionStatus::active, schema::boolean())
+        .field("requested", &RuntimeProtectionStatus::requested)
+        .field("active", &RuntimeProtectionStatus::active)
         .field("error", &RuntimeProtectionStatus::error, runtimeProtectionErrorSchema())
         .build();
 }
@@ -60,18 +60,18 @@ schema::Schema<RuntimeProtectionStatus> runtimeProtectionSchema() {
 // memory_lock's fields, and whether a live bridged plug-in holds it (ADR-0086).
 schema::Schema<RuntimeProtectionStatus> cpuIdleLatencySchema() {
     return schema::object<RuntimeProtectionStatus>("cpu_idle_latency_status")
-        .field("requested", &RuntimeProtectionStatus::requested, schema::boolean())
-        .field("active", &RuntimeProtectionStatus::active, schema::boolean())
-        .field("automatic", &RuntimeProtectionStatus::automatic, schema::boolean())
+        .field("requested", &RuntimeProtectionStatus::requested)
+        .field("active", &RuntimeProtectionStatus::active)
+        .field("automatic", &RuntimeProtectionStatus::automatic)
         .field("error", &RuntimeProtectionStatus::error, runtimeProtectionErrorSchema())
         .build();
 }
 
 schema::Schema<ThpOptOutStatus> thpOptOutSchema() {
     return schema::object<ThpOptOutStatus>("thp_opt_out_status")
-        .field("active", &ThpOptOutStatus::active, schema::boolean())
-        .field("advised_only", &ThpOptOutStatus::advisedOnly, schema::boolean())
-        .field("inherited", &ThpOptOutStatus::inherited, schema::boolean())
+        .field("active", &ThpOptOutStatus::active)
+        .field("advised_only", &ThpOptOutStatus::advisedOnly)
+        .field("inherited", &ThpOptOutStatus::inherited)
         .field("error", &ThpOptOutStatus::error, runtimeProtectionErrorSchema())
         .build();
 }
@@ -81,10 +81,10 @@ schema::Schema<EngineStatus::AudioPageFaults> audioPageFaultsSchema() {
         .field("scope", &EngineStatus::AudioPageFaults::scope,
                schema::string().pattern("^(audio_threads|process|none)$",
                                         "audio_threads, process or none"))
-        .field("minor", &EngineStatus::AudioPageFaults::minor, schema::integer())
-        .field("major", &EngineStatus::AudioPageFaults::major, schema::integer())
-        .field("threads", &EngineStatus::AudioPageFaults::threads, schema::integer())
-        .field("saturated", &EngineStatus::AudioPageFaults::saturated, schema::boolean())
+        .field("minor", &EngineStatus::AudioPageFaults::minor)
+        .field("major", &EngineStatus::AudioPageFaults::major)
+        .field("threads", &EngineStatus::AudioPageFaults::threads)
+        .field("saturated", &EngineStatus::AudioPageFaults::saturated)
         .build();
 }
 
@@ -112,107 +112,103 @@ schema::Schema<EngineScheduling> engineSchedulingSchema() {
 schema::Schema<EngineBridgeTiming> engineBridgeTimingSchema() {
     using T = EngineBridgeTiming;
     return schema::object<T>("engine_bridge_timing")
-        .field("calls", &T::calls, schema::integer())
-        .field("late", &T::late, schema::integer())
-        .field("settles", &T::settles, schema::integer())
-        .field("past_deadline", &T::pastDeadline, schema::integer())
-        .field("spun", &T::spun, schema::integer())
-        .field("wait_max_us", &T::waitMaxUs, schema::number())
-        .field("wait_mean_us", &T::waitMeanUs, schema::number())
-        .field("wake_max_us", &T::wakeMaxUs, schema::number())
-        .field("wake_mean_us", &T::wakeMeanUs, schema::number())
-        .field("work_max_us", &T::workMaxUs, schema::number())
-        .field("return_max_us", &T::returnMaxUs, schema::number())
-        .field("wakes_over_200us", &T::wakesOver200us, schema::integer())
-        .field("wakes_over_1ms", &T::wakesOver1ms, schema::integer())
-        .field("bridge_cpus", &T::bridgeCpus, schema::arrayOf(schema::integer()))
-        .field("migrations", &T::migrations, schema::integer())
-        .field("class_mismatches", &T::classMismatches, schema::integer())
-        .field("longest_cycle_us", &T::longestCycleUs, schema::number())
-        .field("overruns_late_wait", &T::overrunsLateWait, schema::integer())
-        .field("overruns_slow_bridge", &T::overrunsSlowBridge, schema::integer())
-        .field("overruns_not_waiting", &T::overrunsNotWaiting, schema::integer())
+        .field("calls", &T::calls)
+        .field("late", &T::late)
+        .field("settles", &T::settles)
+        .field("past_deadline", &T::pastDeadline)
+        .field("spun", &T::spun)
+        .field("wait_max_us", &T::waitMaxUs)
+        .field("wait_mean_us", &T::waitMeanUs)
+        .field("wake_max_us", &T::wakeMaxUs)
+        .field("wake_mean_us", &T::wakeMeanUs)
+        .field("work_max_us", &T::workMaxUs)
+        .field("return_max_us", &T::returnMaxUs)
+        .field("wakes_over_200us", &T::wakesOver200us)
+        .field("wakes_over_1ms", &T::wakesOver1ms)
+        .field("bridge_cpus", &T::bridgeCpus)
+        .field("migrations", &T::migrations)
+        .field("class_mismatches", &T::classMismatches)
+        .field("longest_cycle_us", &T::longestCycleUs)
+        .field("overruns_late_wait", &T::overrunsLateWait)
+        .field("overruns_slow_bridge", &T::overrunsSlowBridge)
+        .field("overruns_not_waiting", &T::overrunsNotWaiting)
         .build();
 }
 
 schema::Schema<EngineWorkgroup> engineWorkgroupSchema() {
     return schema::object<EngineWorkgroup>("engine_workgroup")
-        .field("state", &EngineWorkgroup::state, schema::string())
-        .field("joined", &EngineWorkgroup::joined, schema::integer())
-        .field("failed", &EngineWorkgroup::failed, schema::integer())
-        .field("os_error", &EngineWorkgroup::osError, schema::integer())
-        .field("message", &EngineWorkgroup::message, schema::string())
-        .field("hint", &EngineWorkgroup::hint, schema::string())
+        .field("state", &EngineWorkgroup::state)
+        .field("joined", &EngineWorkgroup::joined)
+        .field("failed", &EngineWorkgroup::failed)
+        .field("os_error", &EngineWorkgroup::osError)
+        .field("message", &EngineWorkgroup::message)
+        .field("hint", &EngineWorkgroup::hint)
         .build();
 }
 
 schema::Schema<MidiInputWarning> midiInputWarningSchema() {
     return schema::object<MidiInputWarning>("midi_input_warning")
-        .field("device", &MidiInputWarning::device, schema::string())
-        .field("os_error", &MidiInputWarning::osError, schema::integer())
-        .field("message", &MidiInputWarning::message, schema::string())
-        .field("hint", &MidiInputWarning::hint, schema::string())
+        .field("device", &MidiInputWarning::device)
+        .field("os_error", &MidiInputWarning::osError)
+        .field("message", &MidiInputWarning::message)
+        .field("hint", &MidiInputWarning::hint)
         .build();
 }
 
 schema::Schema<EngineStatus> engineStatusSchema() {
     return schema::object<EngineStatus>("engine_status")
-        .field("running", &EngineStatus::running, schema::boolean())
-        .field("preparing_audio", &EngineStatus::preparingAudio, schema::boolean())
-        .field("prepared_version", &EngineStatus::preparedVersion,
-               schema::integerOf<std::uint64_t>())
-        .field("preparation_version", &EngineStatus::preparationVersion,
-               schema::integerOf<std::uint64_t>())
-        .field("preparation_error", &EngineStatus::preparationError, schema::string())
-        .field("backend", &EngineStatus::backend, schema::string())
-        .field("sample_rate", &EngineStatus::sampleRate, schema::number())
-        .field("block", &EngineStatus::block, schema::integer())
-        .field("period", &EngineStatus::period, schema::integer())
-        .field("plan_latency", &EngineStatus::planLatency, schema::integer())
-        .field("device_latency", &EngineStatus::deviceLatency, schema::integer())
-        .field("xruns", &EngineStatus::xruns, schema::integer())
-        .field("bridge_late", &EngineStatus::bridgeLate, schema::integer())
+        .field("running", &EngineStatus::running)
+        .field("preparing_audio", &EngineStatus::preparingAudio)
+        .field("prepared_version", &EngineStatus::preparedVersion)
+        .field("preparation_version", &EngineStatus::preparationVersion)
+        .field("preparation_error", &EngineStatus::preparationError)
+        .field("backend", &EngineStatus::backend)
+        .field("sample_rate", &EngineStatus::sampleRate)
+        .field("block", &EngineStatus::block)
+        .field("period", &EngineStatus::period)
+        .field("plan_latency", &EngineStatus::planLatency)
+        .field("device_latency", &EngineStatus::deviceLatency)
+        .field("xruns", &EngineStatus::xruns)
+        .field("bridge_late", &EngineStatus::bridgeLate)
         .field("bridge_timing", &EngineStatus::bridgeTiming, engineBridgeTimingSchema())
-        .field("midi_dropped", &EngineStatus::midiDropped, schema::integer())
-        .field("midi_inputs", &EngineStatus::midiInputs, schema::any())
-        .field("midi_outputs", &EngineStatus::midiOutputs, schema::any())
-        .field("midi_lead_frames", &EngineStatus::midiLeadFrames, schema::integer())
-        .field("midi_out_dropped", &EngineStatus::midiOutDropped, schema::integer())
+        .field("midi_dropped", &EngineStatus::midiDropped)
+        .field("midi_inputs", &EngineStatus::midiInputs)
+        .field("midi_outputs", &EngineStatus::midiOutputs)
+        .field("midi_lead_frames", &EngineStatus::midiLeadFrames)
+        .field("midi_out_dropped", &EngineStatus::midiOutDropped)
         .field("midi_output_warnings", &EngineStatus::midiOutputWarnings,
                schema::arrayOf(midiInputWarningSchema()))
-        .field("midi_output_latency", &EngineStatus::midiOutputLatency,
-               schema::arrayOf(schema::integer()))
+        .field("midi_output_latency", &EngineStatus::midiOutputLatency)
         .field("midi_warnings", &EngineStatus::midiWarnings,
                schema::arrayOf(midiInputWarningSchema()))
-        .field("midi_devices_changed", &EngineStatus::midiDevicesChanged, schema::boolean())
-        .field("midi_devices_message", &EngineStatus::midiDevicesMessage, schema::string())
-        .field("cycles", &EngineStatus::cycles, schema::integer())
-        .field("process_errors", &EngineStatus::processErrors, schema::integer())
-        .field("restart_needed", &EngineStatus::restartNeeded, schema::boolean())
-        .field("anticipative", &EngineStatus::anticipative, schema::boolean())
-        .field("anticipation_misses", &EngineStatus::anticipationMisses, schema::integer())
-        .field("live_helpers", &EngineStatus::liveHelpers, schema::integer())
+        .field("midi_devices_changed", &EngineStatus::midiDevicesChanged)
+        .field("midi_devices_message", &EngineStatus::midiDevicesMessage)
+        .field("cycles", &EngineStatus::cycles)
+        .field("process_errors", &EngineStatus::processErrors)
+        .field("restart_needed", &EngineStatus::restartNeeded)
+        .field("anticipative", &EngineStatus::anticipative)
+        .field("anticipation_misses", &EngineStatus::anticipationMisses)
+        .field("live_helpers", &EngineStatus::liveHelpers)
         .field("scheduling", &EngineStatus::scheduling, engineSchedulingSchema())
         .field("workgroup", &EngineStatus::workgroup, engineWorkgroupSchema())
-        .field("warnings", &EngineStatus::warnings, schema::arrayOf(schema::string()))
+        .field("warnings", &EngineStatus::warnings)
         .field("memory_lock", &EngineStatus::memoryLock, runtimeProtectionSchema())
         .field("cpu_idle_latency", &EngineStatus::cpuIdleLatency, cpuIdleLatencySchema())
         .field("thp_opt_out", &EngineStatus::thpOptOut, thpOptOutSchema())
         .field("audio_page_faults", &EngineStatus::audioPageFaults, audioPageFaultsSchema())
         .field("meter_drops", &EngineStatus::meterDrops, meterDropsSchema())
-        .field("failed_fx", &EngineStatus::failedFx, schema::arrayOf(schema::string()))
+        .field("failed_fx", &EngineStatus::failedFx)
         .field("disabled_fx", &EngineStatus::disabledFx,
                schema::arrayOf(schema::string())
                    .doc("fx whose plug-in this run has disabled (plugin.override): the strip "
                         "passes audio through"))
-        .field("bridge_threads_refused", &EngineStatus::bridgeThreadsRefused,
-               schema::arrayOf(schema::string()))
-        .field("dropped", &EngineStatus::dropped, schema::integer())
-        .field("voice_dropped", &EngineStatus::voiceDropped, schema::integer())
+        .field("bridge_threads_refused", &EngineStatus::bridgeThreadsRefused)
+        .field("dropped", &EngineStatus::dropped)
+        .field("voice_dropped", &EngineStatus::voiceDropped)
         .field("modulation_deferred", &EngineStatus::modulationDeferred,
                schema::integer().doc("Modulation events that waited past their grid point for "
                                      "room in a block (ADR-0096)"))
-        .field("failed_errors", &EngineStatus::failedErrors, schema::any())
+        .field("failed_errors", &EngineStatus::failedErrors)
         .field("sync", &EngineStatus::sync, syncStatusSchema())
         .build();
 }
@@ -237,16 +233,15 @@ void registerDeviceCommands(cmd::Registry& registry) {
         c.args = schema::object<EngineDevicesArgs>("engine_devices_args")
                      .field("backend", &EngineDevicesArgs::backend, backendSchema)
                      .build();
-        const auto device =
-            schema::object<AudioDevice>("audio_device")
-                .field("host_api", &AudioDevice::hostApi, schema::string())
-                .field("name", &AudioDevice::name, schema::string())
-                .field("inputs", &AudioDevice::inputs, schema::integerOf<std::uint32_t>())
-                .field("outputs", &AudioDevice::outputs, schema::integerOf<std::uint32_t>())
-                .field("default_rate", &AudioDevice::defaultRate, schema::number())
-                .field("default_input", &AudioDevice::defaultInput, schema::boolean())
-                .field("default_output", &AudioDevice::defaultOutput, schema::boolean())
-                .build();
+        const auto device = schema::object<AudioDevice>("audio_device")
+                                .field("host_api", &AudioDevice::hostApi)
+                                .field("name", &AudioDevice::name)
+                                .field("inputs", &AudioDevice::inputs)
+                                .field("outputs", &AudioDevice::outputs)
+                                .field("default_rate", &AudioDevice::defaultRate)
+                                .field("default_input", &AudioDevice::defaultInput)
+                                .field("default_output", &AudioDevice::defaultOutput)
+                                .build();
         c.result = schema::object<EngineDevicesResult>("engine_devices_result")
                        .field("devices", &EngineDevicesResult::devices, schema::arrayOf(device))
                        .build();
@@ -307,15 +302,15 @@ void registerDeviceCommands(cmd::Registry& registry) {
         c.tags = {"engine"};
         c.args = schema::object<EngineStartArgs>("engine_start_args")
                      .field("backend", &EngineStartArgs::backend, backendSchema)
-                     .field("host_api", &EngineStartArgs::hostApi, schema::string())
-                     .field("input_device", &EngineStartArgs::inputDevice, schema::string())
-                     .field("output_device", &EngineStartArgs::outputDevice, schema::string())
+                     .field("host_api", &EngineStartArgs::hostApi)
+                     .field("input_device", &EngineStartArgs::inputDevice)
+                     .field("output_device", &EngineStartArgs::outputDevice)
                      .field("rate", &EngineStartArgs::rate, schema::number().range(1, 768000))
                      .field("inputs", &EngineStartArgs::inputs, schema::integer().range(0, 64))
                      .field("outputs", &EngineStartArgs::outputs, schema::integer().range(2, 64))
                      .field("block", &EngineStartArgs::block, schema::integer().range(16, 4096))
-                     .field("anticipative", &EngineStartArgs::anticipative, schema::boolean())
-                     .field("force_graph", &EngineStartArgs::forceGraph, schema::boolean())
+                     .field("anticipative", &EngineStartArgs::anticipative)
+                     .field("force_graph", &EngineStartArgs::forceGraph)
                      .build();
         c.result = engineStatusSchema();
         c.errors = {
@@ -399,10 +394,9 @@ void registerDeviceCommands(cmd::Registry& registry) {
             "warnings names a capture launch.commit has not written; it stays committable "
             "after the engine starts again (launch.state's capture_kept).";
         c.tags = {"engine"};
-        c.result =
-            schema::object<EngineStopDone>("engine_stop_done")
-                .field("warnings", &EngineStopDone::warnings, schema::arrayOf(schema::string()))
-                .build();
+        c.result = schema::object<EngineStopDone>("engine_stop_done")
+                       .field("warnings", &EngineStopDone::warnings)
+                       .build();
         c.examples = {{"Stop", j("{}"), j("{}"), "engine_running"}};
         c.run = [](const NoArgs&, Context& ctx) -> Result<EngineStopDone> {
             EngineApp& a = app(ctx);

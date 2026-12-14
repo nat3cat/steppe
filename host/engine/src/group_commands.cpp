@@ -123,9 +123,9 @@ void registerGroupCommands(cmd::Registry& registry) {
         cmd::Command<Add, Ref> c;
         common(c, "group.add", "Create a named track group with optional links and members.");
         c.args = schema::object<Add>("group_add_args")
-                     .field("name", &Add::name, schema::string())
-                     .field("color", &Add::color, schema::string())
-                     .field("active", &Add::active, schema::boolean())
+                     .field("name", &Add::name)
+                     .field("color", &Add::color)
+                     .field("active", &Add::active)
                      .field("members", &Add::members, schema::arrayOf(model::idSchema()))
                      .field("links", &Add::links, linksSchema())
                      .build();
@@ -152,9 +152,9 @@ void registerGroupCommands(cmd::Registry& registry) {
         common(c, "group.set", "Change a group's name, color, links or active state.");
         c.args = schema::object<Set>("group_set_args")
                      .field("group", &Set::group, groupId())
-                     .field("name", &Set::name, schema::string())
-                     .field("color", &Set::color, schema::string())
-                     .field("active", &Set::active, schema::boolean())
+                     .field("name", &Set::name)
+                     .field("color", &Set::color)
+                     .field("active", &Set::active)
                      .field("links", &Set::links, linksSchema())
                      .build();
         c.examples = {{"Suspend linked edits", j(R"({"group":"gr_1","active":false})"), j("{}"),
@@ -223,8 +223,8 @@ void registerGroupCommands(cmd::Registry& registry) {
                      .field("group", &VcaArgs::group, groupId())
                      .field("volume_db", &VcaArgs::volume,
                             schema::number().range(model::kSilenceDb, 12).unit(units::Unit::dB))
-                     .field("mute", &VcaArgs::mute, schema::boolean())
-                     .field("solo", &VcaArgs::solo, schema::boolean())
+                     .field("mute", &VcaArgs::mute)
+                     .field("solo", &VcaArgs::solo)
                      .field("followers", &VcaArgs::followers, schema::arrayOf(model::idSchema()))
                      .build();
         c.description =
@@ -374,20 +374,19 @@ void registerGroupCommands(cmd::Registry& registry) {
                             schema::string().pattern("^tr_[0-9]+$", "track id"))
                      .field("at", &Describe::at, schema::number().min(0))
                      .build();
-        c.result =
-            schema::object<TrackResult>("track_description")
-                .field("track", &TrackResult::track, schema::string())
-                .field("name", &TrackResult::name, schema::string())
-                .field("type", &TrackResult::type, model::stripTypeSchema())
-                .field("groups", &TrackResult::groups, schema::arrayOf(model::idSchema()))
-                .field("vcas", &TrackResult::vcas, schema::arrayOf(model::idSchema()))
-                .field("volume_db", &TrackResult::volume, schema::number())
-                .field("requested_effective_volume_db", &TrackResult::requested, schema::number())
-                .field("effective_volume_db", &TrackResult::applied, schema::number())
-                .field("at", &TrackResult::at, schema::number())
-                .field("effective_mute", &TrackResult::mute, schema::boolean())
-                .field("solo_silenced", &TrackResult::soloSilenced, schema::boolean())
-                .build();
+        c.result = schema::object<TrackResult>("track_description")
+                       .field("track", &TrackResult::track)
+                       .field("name", &TrackResult::name)
+                       .field("type", &TrackResult::type, model::stripTypeSchema())
+                       .field("groups", &TrackResult::groups, schema::arrayOf(model::idSchema()))
+                       .field("vcas", &TrackResult::vcas, schema::arrayOf(model::idSchema()))
+                       .field("volume_db", &TrackResult::volume)
+                       .field("requested_effective_volume_db", &TrackResult::requested)
+                       .field("effective_volume_db", &TrackResult::applied)
+                       .field("at", &TrackResult::at)
+                       .field("effective_mute", &TrackResult::mute)
+                       .field("solo_silenced", &TrackResult::soloSilenced)
+                       .build();
         c.examples = {
             {"Inspect effective gain", j(R"({"track":"tr_1","at":0})"),
              j(R"({"track":"tr_1","name":"Bass","type":"channel","groups":[],"vcas":[],"volume_db":0.0,"requested_effective_volume_db":0.0,"effective_volume_db":0.0,"at":0.0,"effective_mute":false,"solo_silenced":false})"),

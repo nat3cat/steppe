@@ -27,12 +27,12 @@ schema::Schema<model::RouteWarningReason> routeWarningReasonSchema() {
 schema::Schema<RecordingWarning> recordingWarningSchema() {
     static const auto result =
         schema::object<RecordingWarning>("recording_warning")
-            .field("code", &RecordingWarning::code, schema::string())
-            .field("message", &RecordingWarning::message, schema::string())
-            .field("path", &RecordingWarning::path, schema::string())
-            .field("hint", &RecordingWarning::hint, schema::string())
-            .field("track", &RecordingWarning::track, schema::string())
-            .field("file", &RecordingWarning::file, schema::string())
+            .field("code", &RecordingWarning::code)
+            .field("message", &RecordingWarning::message)
+            .field("path", &RecordingWarning::path)
+            .field("hint", &RecordingWarning::hint)
+            .field("track", &RecordingWarning::track)
+            .field("file", &RecordingWarning::file)
             .field("reason", &RecordingWarning::reason, routeWarningReasonSchema())
             .build();
 
@@ -42,13 +42,13 @@ schema::Schema<RecordingWarning> recordingWarningSchema() {
 schema::Schema<RecordedInfo> recordedSchema() {
     static const auto result =
         schema::object<RecordedInfo>("recorded_take")
-            .field("track", &RecordedInfo::track, schema::string())
-            .field("item", &RecordedInfo::item, schema::string())
-            .field("take", &RecordedInfo::take, schema::string())
-            .field("file", &RecordedInfo::file, schema::string())
-            .field("seconds", &RecordedInfo::seconds, schema::number())
-            .field("lost_frames", &RecordedInfo::lostFrames, schema::integer())
-            .field("takes", &RecordedInfo::takes, schema::arrayOf(schema::string()))
+            .field("track", &RecordedInfo::track)
+            .field("item", &RecordedInfo::item)
+            .field("take", &RecordedInfo::take)
+            .field("file", &RecordedInfo::file)
+            .field("seconds", &RecordedInfo::seconds)
+            .field("lost_frames", &RecordedInfo::lostFrames)
+            .field("takes", &RecordedInfo::takes)
             .field("stacked", &RecordedInfo::stacked,
                    schema::boolean().doc("The takes went into an existing item (ADR-0103)."))
             .field("warnings", &RecordedInfo::warnings, schema::arrayOf(recordingWarningSchema()))
@@ -256,7 +256,7 @@ Result<std::pair<model::MidiSource, double>> compileNotation(const model::Sessio
 
 schema::Schema<IdResult> idResultSchema() {
     static const auto result =
-        schema::object<IdResult>("created_id").field("id", &IdResult::id, schema::string()).build();
+        schema::object<IdResult>("created_id").field("id", &IdResult::id).build();
 
     return result;
 }

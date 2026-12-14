@@ -89,12 +89,12 @@ struct CompResult {
 
 schema::Schema<PieceOut> pieceSchema() {
     return schema::object<PieceOut>("comp_piece")
-        .field("item", &PieceOut::item, schema::string())
+        .field("item", &PieceOut::item)
         .field("from", &PieceOut::from, schema::number().unit(units::Unit::beats))
         .field("to", &PieceOut::to, schema::number().unit(units::Unit::beats))
-        .field("take", &PieceOut::take, schema::string())
-        .field("index", &PieceOut::index, schema::integer())
-        .field("name", &PieceOut::name, schema::string())
+        .field("take", &PieceOut::take)
+        .field("index", &PieceOut::index)
+        .field("name", &PieceOut::name)
         .field("fade_in", &PieceOut::fadeIn, schema::number().doc("Seconds."))
         .field("fade_out", &PieceOut::fadeOut, schema::number().doc("Seconds."))
         .field("fade_in_shape", &PieceOut::fadeInShape,
@@ -107,8 +107,8 @@ schema::Schema<SeamOut> seamSchema() {
     return schema::object<SeamOut>("comp_seam")
         .field("seam", &SeamOut::seam, schema::integer().doc("0: between the first two pieces."))
         .field("at", &SeamOut::at, schema::number().unit(units::Unit::beats))
-        .field("left", &SeamOut::left, schema::string())
-        .field("right", &SeamOut::right, schema::string())
+        .field("left", &SeamOut::left)
+        .field("right", &SeamOut::right)
         .field("crossfade", &SeamOut::crossfade,
                schema::number().doc("This seam's own crossfade, seconds."))
         .field("crossfade_shape", &SeamOut::shape,
@@ -117,7 +117,7 @@ schema::Schema<SeamOut> seamSchema() {
 }
 schema::Schema<SkippedOut> skippedSchema() {
     return schema::object<SkippedOut>("comp_skipped")
-        .field("track", &SkippedOut::track, schema::string())
+        .field("track", &SkippedOut::track)
         .field("reason", &SkippedOut::reason,
                schema::enumeration<std::string>({{"no_item", "no_item"}, {"one_take", "one_take"}})
                    .doc("no_item: the track has no item over the comp. one_take: its items over "
@@ -128,12 +128,12 @@ schema::Schema<SkippedOut> skippedSchema() {
 
 schema::Schema<MemberOut> memberSchema() {
     return schema::object<MemberOut>("comp_member")
-        .field("track", &MemberOut::track, schema::string())
+        .field("track", &MemberOut::track)
         .field("pieces", &MemberOut::pieces, schema::arrayOf(pieceSchema()))
         .field("crossfade", &MemberOut::crossfade, schema::number().doc("Seconds."))
         .field("crossfade_shape", &MemberOut::shape,
                schema::enumeration<std::string>({{"cos", "cos"}, {"linear", "linear"}}))
-        .field("uniform", &MemberOut::uniform, schema::boolean())
+        .field("uniform", &MemberOut::uniform)
         .field("differing_seams", &MemberOut::differing, schema::arrayOf(seamSchema()))
         .build();
 }
@@ -143,11 +143,10 @@ schema::Schema<CompResult> resultSchema() {
         .field("crossfade", &CompResult::crossfade, schema::number().doc("Seconds."))
         .field("crossfade_shape", &CompResult::shape,
                schema::enumeration<std::string>({{"cos", "cos"}, {"linear", "linear"}}))
-        .field("uniform", &CompResult::uniform, schema::boolean())
+        .field("uniform", &CompResult::uniform)
         .field("differing_seams", &CompResult::differing, schema::arrayOf(seamSchema()))
         .field("members", &CompResult::members, schema::arrayOf(memberSchema()))
-        .field("differing_members", &CompResult::differingMembers,
-               schema::arrayOf(schema::string()))
+        .field("differing_members", &CompResult::differingMembers)
         .field("skipped_tracks", &CompResult::skippedTracks, schema::arrayOf(skippedSchema()))
         .build();
 }
@@ -939,7 +938,7 @@ void registerCompCommands(cmd::Registry& registry) {
                 .field("crossfade", &CompArgs::crossfade, schema::number().min(0).doc("Seconds."))
                 .field("crossfade_shape", &CompArgs::shape,
                        schema::enumeration<std::string>({{"cos", "cos"}, {"linear", "linear"}}))
-                .field("bypass_groups", &CompArgs::allowLinked, schema::boolean())
+                .field("bypass_groups", &CompArgs::allowLinked)
                 .defaultValue(false)
                 .build();
         c.result = resultSchema();

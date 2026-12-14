@@ -56,7 +56,7 @@ schema::Schema<PanLaw> panLawSchema() {
     return schema::object<PanLaw>("pan_law")
         .field("db", &PanLaw::db, db)
         .defaultValue(0.0)
-        .field("boost", &PanLaw::boost, schema::boolean())
+        .field("boost", &PanLaw::boost)
         .defaultValue(false)
         .omitIfDefault()
         .build();

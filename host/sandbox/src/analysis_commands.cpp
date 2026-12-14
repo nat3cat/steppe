@@ -114,9 +114,9 @@ json::Value lossJson(const detail::ReferenceScore& score, std::optional<double> 
 
 schema::Schema<CompareScoredResult> compareScoredSchema() {
     return schema::object<CompareScoredResult>("comparison")
-        .field("notable", &CompareScoredResult::notable, schema::any())
-        .field("ltas_rms_db", &CompareScoredResult::ltasRmsDb, schema::number())
-        .field("summary", &CompareScoredResult::summary, schema::string())
+        .field("notable", &CompareScoredResult::notable)
+        .field("ltas_rms_db", &CompareScoredResult::ltasRmsDb)
+        .field("summary", &CompareScoredResult::summary)
         .field("loss", &CompareScoredResult::loss,
                schema::any().doc("The score the optimizer minimizes: total, per-term "
                                  "contributions, and the note-off_s used per side."))
@@ -175,8 +175,8 @@ void registerAnalysisCommands(cmd::Registry& registry) {
                      .field("note_off_s", &AnalyzeArgs::noteOffS, schema::number().range(0, 3600))
                      .build();
         c.result = schema::object<AnalyzeResult>("analysis")
-                       .field("report", &AnalyzeResult::report, schema::any())
-                       .field("summary", &AnalyzeResult::summary, schema::string())
+                       .field("report", &AnalyzeResult::report)
+                       .field("summary", &AnalyzeResult::summary)
                        .build();
         c.errors = {{"sandbox.unknown_render", "no such render", "session.get lists the renders"},
                     {"audio.*", "the file cannot be read", "WAV, FLAC or MP3"}};
@@ -283,9 +283,8 @@ void registerAnalysisCommands(cmd::Registry& registry) {
                      .field("masker", &MaskingArgs::masker, sourceField())
                      .field("maskee", &MaskingArgs::maskee, sourceField())
                      .build();
-        c.result = schema::object<JsonResult>("masking")
-                       .field("result", &JsonResult::result, schema::any())
-                       .build();
+        c.result =
+            schema::object<JsonResult>("masking").field("result", &JsonResult::result).build();
         c.examples = {{"A render masking itself", obj(R"({"masker": "rd_1", "maskee": "rd_1"})"),
                        obj(R"({"result": "<any>"})"), "synth_and_render"}};
         c.run = [](const MaskingArgs& a, Context& ctx) -> Result<JsonResult> {
@@ -318,10 +317,10 @@ void registerAnalysisCommands(cmd::Registry& registry) {
         c.tags = {"analysis"};
         c.args = schema::object<ProfileArgs>("profile_args")
                      .field("source", &ProfileArgs::source, sourceField())
-                     .field("profile", &ProfileArgs::profile, schema::any())
+                     .field("profile", &ProfileArgs::profile)
                      .build();
         c.result = schema::object<JsonResult>("profile_result")
-                       .field("result", &JsonResult::result, schema::any())
+                       .field("result", &JsonResult::result)
                        .build();
         c.examples = {
             {"A brightness target",

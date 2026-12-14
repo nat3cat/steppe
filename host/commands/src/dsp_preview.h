@@ -154,17 +154,17 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
             .field("steps", &PointerStep::steps,
                    schema::number().range(-20, 20).doc("wheel: notches turned, up positive"))
             .defaultValue(1.0)
-            .field("shift", &PointerStep::shift, schema::boolean())
+            .field("shift", &PointerStep::shift)
             .defaultValue(false)
-            .field("ctrl", &PointerStep::ctrl, schema::boolean())
+            .field("ctrl", &PointerStep::ctrl)
             .defaultValue(false)
-            .field("alt", &PointerStep::alt, schema::boolean())
+            .field("alt", &PointerStep::alt)
             .defaultValue(false)
             .build();
     c.args = schema::object<PreviewArgs>("dsp_preview_args")
                  .field("plugin", &PreviewArgs::plugin, schema::string().minLength(1))
                  .field("script", &PreviewArgs::script, schema::string().minLength(1))
-                 .field("patch", &PreviewArgs::patch, schema::any())
+                 .field("patch", &PreviewArgs::patch)
                  .field("signal", &PreviewArgs::signal,
                         schema::enumeration<Signal>({{Signal::Sine, "sine"},
                                                      {Signal::Sweep, "sweep"},
@@ -191,14 +191,14 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
                  .field("pointer", &PreviewArgs::pointer, schema::arrayOf(step))
                  .build();
     c.result = schema::object<PreviewResult>("dsp_preview_result")
-                   .field("plugin", &PreviewResult::plugin, schema::string())
+                   .field("plugin", &PreviewResult::plugin)
                    .field("path", &PreviewResult::path, schema::string().doc("the PNG"))
                    .field("width", &PreviewResult::width, schema::integer().doc("pixels"))
                    .field("height", &PreviewResult::height, schema::integer().doc("pixels"))
                    .field("edits", &PreviewResult::edits,
                           schema::any().doc("what pointer changed, as a merge patch"))
-                   .field("problems", &PreviewResult::problems, schema::arrayOf(schema::string()))
-                   .field("log", &PreviewResult::log, schema::arrayOf(schema::string()))
+                   .field("problems", &PreviewResult::problems)
+                   .field("log", &PreviewResult::log)
                    .build();
     c.errors = {{"dsp.args", "neither or both of plugin and script", "give exactly one"},
                 {"dsp.id_taken", "another script in the library has the script's id",

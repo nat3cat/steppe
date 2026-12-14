@@ -404,13 +404,13 @@ void registerLearnCommands(cmd::Registry& registry) {
                        "A parameter's semantic key, id or name (fx.describe); a semantic "
                        "plugin's is stored as its key"));
         learnBindingArgFields(args)
-            .field("when_selected", &LearnArgs::whenSelected, schema::boolean())
-            .field("when_focused", &LearnArgs::whenFocused, schema::boolean())
-            .field("when_visible", &LearnArgs::whenVisible, schema::boolean());
+            .field("when_selected", &LearnArgs::whenSelected)
+            .field("when_focused", &LearnArgs::whenFocused)
+            .field("when_visible", &LearnArgs::whenVisible);
         c.args = args.build();
         c.result = schema::object<LearnSetResult>("fx_learn_set_result")
-                       .field("param", &LearnSetResult::param, schema::string())
-                       .field("control", &LearnSetResult::control, schema::string())
+                       .field("param", &LearnSetResult::param)
+                       .field("control", &LearnSetResult::control)
                        .build();
         c.examples = {
             {"Gain on CC 21",
@@ -478,9 +478,8 @@ void registerLearnCommands(cmd::Registry& registry) {
         c.args = schema::object<LearnListArgs>("fx_learn_list_args")
                      .field("fx", &LearnListArgs::fx, fxId)
                      .build();
-        c.result = schema::object<LearnList>("fx_learn_list")
-                       .field("learn", &LearnList::learn, schema::any())
-                       .build();
+        c.result =
+            schema::object<LearnList>("fx_learn_list").field("learn", &LearnList::learn).build();
         c.examples = {
             {"Every binding", json::Value::object(),
              j(R"({"learn":[{"fx":"fx_2","param":"gain","midi":{"kind":"cc","channel":1,"number":21},"control":"CC 21 · ch 1"}]})"),

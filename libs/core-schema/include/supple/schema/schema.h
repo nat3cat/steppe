@@ -570,6 +570,34 @@ struct ObjectLayout {
 };
 
 Schema<float> floatSchema(Schema<double> schema);
+
+// Unconstrained fields follow the member type. Supply an explicit schema for
+// units, bounds, IDs, enums, objects, or a different wire representation.
+template <class T>
+const Schema<T>& fieldSchema() {
+    static const Schema<T> schema = [] {
+        if constexpr (std::is_same_v<T, bool>)
+            return boolean();
+        else if constexpr (std::is_same_v<T, std::string>)
+            return string();
+        else if constexpr (std::is_same_v<T, json::Value>)
+            return any();
+        else if constexpr (std::is_same_v<T, double>)
+            return number();
+        else if constexpr (std::is_same_v<T, std::int64_t>)
+            return integer();
+        else if constexpr (std::is_integral_v<T>)
+            return integerOf<T>();
+        else if constexpr (IsOptional<T>::value)
+            return optional(fieldSchema<typename T::value_type>());
+        else {
+            using Item = typename T::value_type;
+            static_assert(std::is_same_v<T, std::vector<Item>>, "supply an explicit field schema");
+            return arrayOf(fieldSchema<Item>());
+        }
+    }();
+    return schema;
+}
 }  // namespace detail
 
 template <class T>
@@ -615,7 +643,8 @@ class ObjectBuilder {
         return *this;
     }
     template <class M>
-    ObjectBuilder& field(std::string name, M T::* member, Schema<M> schema) {
+    ObjectBuilder& field(std::string name, M T::* member,
+                         Schema<M> schema = detail::fieldSchema<M>()) {
         layout_.fields.push_back(
             {std::move(name), std::make_shared<Member<M>>(member, std::move(schema)), {}});
         return *this;

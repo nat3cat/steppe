@@ -98,9 +98,9 @@ inline CompareResult compare(const analysis::Report& reference, const analysis::
 
 inline schema::Schema<CompareResult> compareSchema() {
     return schema::object<CompareResult>("comparison")
-        .field("notable", &CompareResult::notable, schema::any())
-        .field("ltas_rms_db", &CompareResult::ltasRmsDb, schema::number())
-        .field("summary", &CompareResult::summary, schema::string())
+        .field("notable", &CompareResult::notable)
+        .field("ltas_rms_db", &CompareResult::ltasRmsDb)
+        .field("summary", &CompareResult::summary)
         .build();
 }
 }  // namespace supple::analysis_commands

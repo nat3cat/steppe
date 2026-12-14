@@ -342,15 +342,15 @@ void registerMidiPortCommands(cmd::Registry& registry) {
             "ports list.";
         auto fields = schema::object<PortEdit>("midi_port_edit");
         fields.field("port", &PortEdit::port, schema::string().minLength(1));
-        fields.field("enabled", &PortEdit::enabled, schema::boolean());
+        fields.field("enabled", &PortEdit::enabled);
         fields.field("offset_ms", &PortEdit::offset, schema::number().range(-1000, 1000));
         if (output) {
-            fields.field("reset_on_stop", &PortEdit::reset, schema::boolean());
-            fields.field("clock", &PortEdit::clock, schema::boolean());
-            fields.field("transport", &PortEdit::transport, schema::boolean());
-            fields.field("spp", &PortEdit::spp, schema::boolean());
-            fields.field("mtc", &PortEdit::mtc, schema::boolean());
-            fields.field("clock_while_stopped", &PortEdit::clockWhileStopped, schema::boolean());
+            fields.field("reset_on_stop", &PortEdit::reset);
+            fields.field("clock", &PortEdit::clock);
+            fields.field("transport", &PortEdit::transport);
+            fields.field("spp", &PortEdit::spp);
+            fields.field("mtc", &PortEdit::mtc);
+            fields.field("clock_while_stopped", &PortEdit::clockWhileStopped);
         }
         set.args = fields.build();
         set.tags = {"midi", "engine"};

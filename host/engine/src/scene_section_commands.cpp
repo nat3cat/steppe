@@ -87,9 +87,9 @@ struct BuildResult {
 
 schema::Schema<LaidClip> laidSchema(const char* second) {
     auto laid = schema::object<LaidClip>(std::string(second) == "item" ? "laid_item" : "laid_clip")
-                    .field("clip", &LaidClip::clip, schema::string())
+                    .field("clip", &LaidClip::clip)
                     .field(second, &LaidClip::item, schema::string())
-                    .field("track", &LaidClip::track, schema::string());
+                    .field("track", &LaidClip::track);
     if (std::string(second) == "item")
         laid.field("followed", &LaidClip::followed, detail::followedSchema());
     return laid.build();
@@ -138,7 +138,7 @@ std::vector<std::pair<model::Id, const model::Clip*>> clipsOf(const model::Sessi
 
 schema::Schema<ContextWritten> contextWrittenSchema() {
     return schema::object<ContextWritten>("context_written")
-        .field("written", &ContextWritten::written, schema::boolean())
+        .field("written", &ContextWritten::written)
         .field("keys", &ContextWritten::keys,
                schema::integer().doc("Key points written under the section."))
         .field("chords", &ContextWritten::chords,
@@ -151,9 +151,9 @@ schema::Schema<ContextWritten> contextWrittenSchema() {
                    .doc("Why nothing was written: the context track already has points under "
                         "the section, the clips disagree, it already says the same, or no clip "
                         "has a context."))
-        .field("clips", &ContextWritten::clips, schema::arrayOf(schema::string()))
-        .field("bar", &ContextWritten::bar, schema::integer())
-        .field("message", &ContextWritten::message, schema::string())
+        .field("clips", &ContextWritten::clips)
+        .field("bar", &ContextWritten::bar)
+        .field("message", &ContextWritten::message)
         .build();
 }
 
@@ -421,8 +421,8 @@ void registerSceneSectionCommands(cmd::Registry& registry) {
                      .field("bar", &SceneInsertArgs::bar,
                             schema::integer().range(1, kMaxBars).doc("Start bar, 1-based."))
                      .field("bars", &SceneInsertArgs::bars, schema::integer().min(1))
-                     .field("name", &SceneInsertArgs::name, schema::string())
-                     .field("pooled", &SceneInsertArgs::pooled, schema::boolean())
+                     .field("name", &SceneInsertArgs::name)
+                     .field("pooled", &SceneInsertArgs::pooled)
                      .defaultValue(false)
                      .field("follow", &SceneInsertArgs::follow, detail::followArgSchema())
                      .field("write_context", &SceneInsertArgs::writeContext,
@@ -432,7 +432,7 @@ void registerSceneSectionCommands(cmd::Registry& registry) {
         c.result =
             schema::object<SceneInsertResult>("scene_insert")
                 .field("items", &SceneInsertResult::items, schema::arrayOf(laidSchema("item")))
-                .field("region", &SceneInsertResult::region, schema::string())
+                .field("region", &SceneInsertResult::region)
                 .field("start", &SceneInsertResult::start,
                        schema::number().doc("The span's start, in beats."))
                 .field("end", &SceneInsertResult::end,
@@ -501,12 +501,12 @@ void registerSceneSectionCommands(cmd::Registry& registry) {
         c.tags = {"clip launcher", "scene", "arrangement"};
         c.args = schema::object<SceneCaptureArgs>("scene_capture_args")
                      .field("region", &SceneCaptureArgs::region, idArg("rg", "Region"))
-                     .field("name", &SceneCaptureArgs::name, schema::string())
-                     .field("pooled", &SceneCaptureArgs::pooled, schema::boolean())
+                     .field("name", &SceneCaptureArgs::name)
+                     .field("pooled", &SceneCaptureArgs::pooled)
                      .defaultValue(false)
                      .build();
         c.result = schema::object<SceneCaptureResult>("scene_capture")
-                       .field("scene", &SceneCaptureResult::scene, schema::string())
+                       .field("scene", &SceneCaptureResult::scene)
                        .field("clips", &SceneCaptureResult::clips,
                               schema::arrayOf(laidSchema("source_item")))
                        .build();
@@ -680,7 +680,7 @@ void registerSceneSectionCommands(cmd::Registry& registry) {
                             schema::number().min(0).doc("Start in beats, on a bar line."))
                      .field("bar", &BuildArgs::bar,
                             schema::integer().range(1, kMaxBars).doc("Start bar, 1-based [1]."))
-                     .field("pooled", &BuildArgs::pooled, schema::boolean())
+                     .field("pooled", &BuildArgs::pooled)
                      .defaultValue(false)
                      .field("follow", &BuildArgs::follow, detail::followArgSchema())
                      .field("write_context", &BuildArgs::writeContext,
@@ -688,10 +688,10 @@ void registerSceneSectionCommands(cmd::Registry& registry) {
                      .defaultValue(false)
                      .build();
         auto segment = schema::object<Segment>("arrangement_segment")
-                           .field("scene", &Segment::scene, schema::string())
-                           .field("region", &Segment::region, schema::string())
-                           .field("start", &Segment::start, schema::number())
-                           .field("end", &Segment::end, schema::number())
+                           .field("scene", &Segment::scene)
+                           .field("region", &Segment::region)
+                           .field("start", &Segment::start)
+                           .field("end", &Segment::end)
                            .field("items", &Segment::items, schema::arrayOf(laidSchema("item")))
                            .field("context", &Segment::context, contextWrittenSchema())
                            .build();

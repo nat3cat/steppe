@@ -691,7 +691,7 @@ const Schema<Project>& schemaOf<Project>() {
         dflt(b, d.timecode);
         b.field("masters", &Project::masters, ids());
         dflt(b, d.masters);
-        b.field("seed", &Project::seed, schema::integerOf<std::uint64_t>());
+        b.field("seed", &Project::seed);
         dflt(b, d.seed);
         b.field("history_budget_bytes", &Project::historyBudgetBytes,
                 schema::integerOf<std::uint64_t>().min(1));

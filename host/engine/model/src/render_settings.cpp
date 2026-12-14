@@ -94,9 +94,9 @@ Schema<Mp3> mp3Schema() {
 
 Schema<Pattern> patternSchemaImpl() {
     auto perSource = schema::object<Pattern>("pattern per source")
-                         .field("mix", &Pattern::mix, schema::string())
-                         .field("stems", &Pattern::stems, schema::string())
-                         .field("regions", &Pattern::regions, schema::string())
+                         .field("mix", &Pattern::mix)
+                         .field("stems", &Pattern::stems)
+                         .field("regions", &Pattern::regions)
                          .build();
     json::Value spec = json::Value::object();
     json::Value text = json::Value::object();
@@ -301,8 +301,8 @@ Schema<Settings> settingsSchema() {
                    schema::number().range(-60, 0).doc("A true-peak ceiling (dBTP)"))
             .field("trim", &Settings::trim,
                    schema::object<Trim>("trim")
-                       .field("start", &Trim::start, schema::boolean())
-                       .field("end", &Trim::end, schema::boolean())
+                       .field("start", &Trim::start)
+                       .field("end", &Trim::end)
                        .field("threshold_db", &Trim::thresholdDb,
                               schema::number().range(-144, 0).doc("[-60]"))
                        .build())
@@ -323,7 +323,7 @@ Schema<Settings> settingsSchema() {
             .field("metadata", &Settings::metadata, metadataSchema())
             .field("report", &Settings::report,
                    schema::boolean().doc("Write <file>.loudness.txt beside each file"))
-            .field("add_to_project", &Settings::addToProject, schema::boolean())
+            .field("add_to_project", &Settings::addToProject)
             .build();
     }();
     return s;

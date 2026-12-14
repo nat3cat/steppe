@@ -59,8 +59,8 @@ schema::Schema<T> rulerArgsSchema(const char* name) {
     } else {
         b.field("pos", &T::pos, schema::number().min(0));
     }
-    b.field("name", &T::name, schema::string());
-    b.field("color", &T::color, schema::string());
+    b.field("name", &T::name);
+    b.field("color", &T::color);
     if constexpr (Region)
         b.field("section", &T::section,
                 schema::boolean().doc("Whether the region is a section of the song, which "
@@ -70,14 +70,14 @@ schema::Schema<T> rulerArgsSchema(const char* name) {
 
 auto rulerListSchema(bool region) {
     auto entry = schema::object<RulerEntry>("ruler_entry")
-                     .field("id", &RulerEntry::id, schema::string())
+                     .field("id", &RulerEntry::id)
                      .field("timebase", &RulerEntry::timebase, model::timebaseSchema())
-                     .field("name", &RulerEntry::name, schema::string())
-                     .field("color", &RulerEntry::color, schema::string())
-                     .field("pos", &RulerEntry::pos, schema::number())
-                     .field("start", &RulerEntry::start, schema::number())
-                     .field("end", &RulerEntry::end, schema::number())
-                     .field("section", &RulerEntry::section, schema::boolean())
+                     .field("name", &RulerEntry::name)
+                     .field("color", &RulerEntry::color)
+                     .field("pos", &RulerEntry::pos)
+                     .field("start", &RulerEntry::start)
+                     .field("end", &RulerEntry::end)
+                     .field("section", &RulerEntry::section)
                      .build();
     return schema::object<RulerList>("ruler_list")
         .field(region ? "regions" : "markers", &RulerList::entries, schema::arrayOf(entry))
@@ -214,11 +214,11 @@ void registerRulerCommands(cmd::Registry& registry) {
                             schema::integer().range(1, std::numeric_limits<int>::max()))
                      .build();
         c.result = schema::object<TimeResult>("time_position")
-                       .field("seconds", &TimeResult::seconds, schema::number())
-                       .field("beat", &TimeResult::beat, schema::number())
-                       .field("bar", &TimeResult::bar, schema::integer())
-                       .field("beat_in_bar", &TimeResult::beatInBar, schema::integer())
-                       .field("fraction", &TimeResult::fraction, schema::number())
+                       .field("seconds", &TimeResult::seconds)
+                       .field("beat", &TimeResult::beat)
+                       .field("bar", &TimeResult::bar)
+                       .field("beat_in_bar", &TimeResult::beatInBar)
+                       .field("fraction", &TimeResult::fraction)
                        .build();
         c.examples = {{"Bar two", j(R"({"bar":2})"),
                        j(R"({"seconds":2,"beat":4,"bar":2,"beat_in_bar":1,"fraction":0})"),

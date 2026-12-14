@@ -46,15 +46,13 @@ void registerTempoCommands(cmd::Registry& registry) {
                          .field("beat", &TempoPointArg::beat, schema::number().min(0))
                          .field("bpm", &TempoPointArg::bpm,
                                 schema::number().range(1, 1000).unit(units::Unit::bpm))
-                         .field("ramp", &TempoPointArg::ramp, schema::boolean())
+                         .field("ramp", &TempoPointArg::ramp)
                          .defaultValue(false)
                          .build();
         c.args = schema::object<TempoSetArgs>("tempo_set_args")
                      .field("points", &TempoSetArgs::points, schema::arrayOf(point))
                      .build();
-        c.result = schema::object<CountResult>("count")
-                       .field("count", &CountResult::count, schema::integer())
-                       .build();
+        c.result = schema::object<CountResult>("count").field("count", &CountResult::count).build();
         c.examples = {
             {"Slow down after 8 bars",
              j(R"({"points": [{"beat": 0, "bpm": 120}, {"beat": 32, "bpm": 100, "ramp": false}]})"),

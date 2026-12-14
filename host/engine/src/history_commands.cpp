@@ -32,8 +32,8 @@ void registerHistoryCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- history
     auto historyResult = [] {
         return schema::object<HistoryResult>("history_result")
-            .field("version", &HistoryResult::version, schema::integer())
-            .field("label", &HistoryResult::label, schema::string())
+            .field("version", &HistoryResult::version)
+            .field("label", &HistoryResult::label)
             .build();
     };
     for (bool undo : {true, false}) {
@@ -66,21 +66,18 @@ void registerHistoryCommands(cmd::Registry& registry) {
         c.summary = "List the current branch's recent versions (newest first).";
         c.tags = {"history"};
         auto entry = schema::object<HistoryEntry>("history_entry")
-                         .field("version", &HistoryEntry::version, schema::integer())
-                         .field("label", &HistoryEntry::label, schema::string())
-                         .field("origin", &HistoryEntry::origin, schema::string())
-                         .field("squashed_steps", &HistoryEntry::squashedSteps,
-                                schema::integerOf<std::uint64_t>())
+                         .field("version", &HistoryEntry::version)
+                         .field("label", &HistoryEntry::label)
+                         .field("origin", &HistoryEntry::origin)
+                         .field("squashed_steps", &HistoryEntry::squashedSteps)
                          .build();
         c.result = schema::object<HistoryList>("history_list")
                        .field("versions", &HistoryList::versions, schema::arrayOf(entry))
-                       .field("can_undo", &HistoryList::canUndo, schema::boolean())
-                       .field("can_redo", &HistoryList::canRedo, schema::boolean())
-                       .field("truncated", &HistoryList::truncated, schema::boolean())
-                       .field("retained_bytes", &HistoryList::retainedBytes,
-                              schema::integerOf<std::uint64_t>())
-                       .field("budget_bytes", &HistoryList::budgetBytes,
-                              schema::integerOf<std::uint64_t>())
+                       .field("can_undo", &HistoryList::canUndo)
+                       .field("can_redo", &HistoryList::canRedo)
+                       .field("truncated", &HistoryList::truncated)
+                       .field("retained_bytes", &HistoryList::retainedBytes)
+                       .field("budget_bytes", &HistoryList::budgetBytes)
                        .build();
         c.examples = {
             {"List", j("{}"),
@@ -155,12 +152,11 @@ void registerHistoryCommands(cmd::Registry& registry) {
                             schema::integer().min(1).doc(
                                 "Start at this version of the current branch's history "
                                 "(history.list; a render result's version) instead of a head"))
-                     .field("switch", &BranchCreateArgs::switchTo, schema::boolean())
+                     .field("switch", &BranchCreateArgs::switchTo)
                      .defaultValue(true)
                      .build();
-        c.result = schema::object<BranchName>("branch_name")
-                       .field("name", &BranchName::name, schema::string())
-                       .build();
+        c.result =
+            schema::object<BranchName>("branch_name").field("name", &BranchName::name).build();
         c.errors = {{"branch.exists", "a branch with that name exists",
                      "pick another name or switch to it"}};
         c.examples = {{"An agent branch", j(R"({"name": "agent/claude/darker"})"),
@@ -188,9 +184,8 @@ void registerHistoryCommands(cmd::Registry& registry) {
         c.args = schema::object<BranchName>("branch_name")
                      .field("name", &BranchName::name, branchName())
                      .build();
-        c.result = schema::object<BranchName>("branch_name")
-                       .field("name", &BranchName::name, schema::string())
-                       .build();
+        c.result =
+            schema::object<BranchName>("branch_name").field("name", &BranchName::name).build();
         c.examples = {{"Back to main", j(R"({"name": "main"})"), j(R"({"name": "main"})"), "song"}};
         c.run = [](const BranchName& a, Context& ctx) -> Result<BranchName> {
             SUPPLE_TRY(app(ctx).switchBranch(a.name));
@@ -203,8 +198,8 @@ void registerHistoryCommands(cmd::Registry& registry) {
         c.summary = "List branches and the current one.";
         c.tags = {"branch"};
         c.result = schema::object<BranchList>("branch_list")
-                       .field("branches", &BranchList::branches, schema::arrayOf(schema::string()))
-                       .field("current", &BranchList::current, schema::string())
+                       .field("branches", &BranchList::branches)
+                       .field("current", &BranchList::current)
                        .build();
         c.examples = {
             {"List", j("{}"), j(R"({"branches": ["main"], "current": "main"})"), "empty"}};
@@ -223,9 +218,9 @@ void registerHistoryCommands(cmd::Registry& registry) {
                      .field("b", &BranchDiffArgs::b, branchName())
                      .build();
         auto entry = schema::object<DiffEntry>("diff_entry")
-                         .field("op", &DiffEntry::op, schema::string())
-                         .field("id", &DiffEntry::id, schema::string())
-                         .field("fields", &DiffEntry::fields, schema::arrayOf(schema::string()))
+                         .field("op", &DiffEntry::op)
+                         .field("id", &DiffEntry::id)
+                         .field("fields", &DiffEntry::fields)
                          .build();
         c.result = schema::object<BranchDiff>("branch_diff")
                        .field("changes", &BranchDiff::changes, schema::arrayOf(entry))
@@ -262,10 +257,10 @@ void registerHistoryCommands(cmd::Registry& registry) {
                      .field("into", &BranchMergeArgs::into, branchName())
                      .build();
         c.result = schema::object<BranchMergeResult>("branch_merge")
-                       .field("fast_forward", &BranchMergeResult::fastForward, schema::boolean())
-                       .field("up_to_date", &BranchMergeResult::upToDate, schema::boolean())
-                       .field("version", &BranchMergeResult::version, schema::integer())
-                       .field("remapped", &BranchMergeResult::remapped, schema::any())
+                       .field("fast_forward", &BranchMergeResult::fastForward)
+                       .field("up_to_date", &BranchMergeResult::upToDate)
+                       .field("version", &BranchMergeResult::version)
+                       .field("remapped", &BranchMergeResult::remapped)
                        .build();
         c.errors = {{"branch.conflict", "both sides changed the same thing",
                      "details: one per conflict with the object"}};

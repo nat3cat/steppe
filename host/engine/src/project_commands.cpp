@@ -31,33 +31,33 @@ struct ProjectInfo {
 
 schema::Schema<schema::Warning> warningSchema(std::string_view title) {
     return schema::object<schema::Warning>(std::string(title))
-        .field("code", &schema::Warning::code, schema::string())
-        .field("message", &schema::Warning::message, schema::string())
-        .field("path", &schema::Warning::path, schema::string())
+        .field("code", &schema::Warning::code)
+        .field("message", &schema::Warning::message)
+        .field("path", &schema::Warning::path)
         .build();
 }
 
 schema::Schema<ProjectInfo> projectInfoSchema() {
     return schema::object<ProjectInfo>("project_info")
-        .field("name", &ProjectInfo::name, schema::string())
-        .field("path", &ProjectInfo::path, schema::string())
-        .field("branch", &ProjectInfo::branch, schema::string())
+        .field("name", &ProjectInfo::name)
+        .field("path", &ProjectInfo::path)
+        .field("branch", &ProjectInfo::branch)
         .field("branches", &ProjectInfo::branches,
                schema::arrayOf(schema::string())
                    .doc("Every branch the project holds; the file keeps them all"))
-        .field("sample_rate", &ProjectInfo::sampleRate, schema::number())
-        .field("tempo", &ProjectInfo::tempo, schema::number())
-        .field("meter", &ProjectInfo::meter, schema::string())
+        .field("sample_rate", &ProjectInfo::sampleRate)
+        .field("tempo", &ProjectInfo::tempo)
+        .field("meter", &ProjectInfo::meter)
         .field("timecode", &ProjectInfo::timecode,
                schema::object<ProjectTimecode>("project_timecode")
-                   .field("rate", &ProjectTimecode::rate, schema::string())
-                   .field("start", &ProjectTimecode::start, schema::string())
+                   .field("rate", &ProjectTimecode::rate)
+                   .field("start", &ProjectTimecode::start)
                    .build()
                    .doc("The timecode frame rate and the label at project time 0"))
-        .field("version", &ProjectInfo::version, schema::integer())
-        .field("generation", &ProjectInfo::generation, schema::integer())
-        .field("recoverable", &ProjectInfo::recoverable, schema::integer())
-        .field("autosave_available", &ProjectInfo::autosaveAvailable, schema::boolean())
+        .field("version", &ProjectInfo::version)
+        .field("generation", &ProjectInfo::generation)
+        .field("recoverable", &ProjectInfo::recoverable)
+        .field("autosave_available", &ProjectInfo::autosaveAvailable)
         .field("recoverable_sessions", &ProjectInfo::recoverableSessions,
                schema::integer().doc("Unsaved projects earlier runs left behind "
                                      "(project.recoverable lists them)"))
@@ -219,10 +219,10 @@ void registerProjectCommands(cmd::Registry& registry) {
                 .elsewhere("meter", "the meter is set with timesig.set")
                 .elsewhere("time_signature", "the meter is set with timesig.set")
                 .elsewhere("key", "the key is set with key.set")
-                .field("name", &ProjectSetArgs::name, schema::string())
-                .field("title", &ProjectSetArgs::title, schema::string())
-                .field("author", &ProjectSetArgs::author, schema::string())
-                .field("notes", &ProjectSetArgs::notes, schema::string())
+                .field("name", &ProjectSetArgs::name)
+                .field("title", &ProjectSetArgs::title)
+                .field("author", &ProjectSetArgs::author)
+                .field("notes", &ProjectSetArgs::notes)
                 .field("console9", &ProjectSetArgs::console9,
                        schema::boolean().doc("Shorthand: true is console9 both ways, false "
                                              "none (linear) both ways"))
@@ -397,13 +397,13 @@ void registerProjectCommands(cmd::Registry& registry) {
             "(<file>-data) could not be read; nothing was written.";
         c.tags = {"project"};
         c.args = schema::object<SaveArgs>("save_args")
-                     .field("path", &SaveArgs::path, schema::string())
+                     .field("path", &SaveArgs::path)
                      .field("history", &SaveArgs::history,
                             schema::boolean().doc("Also keep undo and redo history (ADR-0076)"))
                      .defaultValue(false)
                      .build();
         c.result = schema::object<SaveResult>("save_result")
-                       .field("path", &SaveResult::path, schema::string())
+                       .field("path", &SaveResult::path)
                        .field("warnings", &SaveResult::warnings,
                               schema::arrayOf(warningSchema("save_warning")))
                        .build();
@@ -429,7 +429,7 @@ void registerProjectCommands(cmd::Registry& registry) {
         c.summary = "Open a project file and its branches (replaces the current project).";
         c.tags = {"project"};
         c.args = schema::object<PathArgs>("path_args")
-                     .field("path", &PathArgs::path, schema::string())
+                     .field("path", &PathArgs::path)
                      .field("expect_hash", &PathArgs::expectHash,
                             schema::string().doc(
                                 "The hash project.plugins returned: the file is opened only if "
@@ -493,8 +493,8 @@ void registerProjectCommands(cmd::Registry& registry) {
             "warn (project.suspect_plugin) of a plug-in still on the normal load.";
         c.tags = {"project"};
         c.args = schema::object<PluginsArgs>("project_plugins_args")
-                     .field("path", &PluginsArgs::path, schema::string())
-                     .field("template", &PluginsArgs::templateProject, schema::boolean())
+                     .field("path", &PluginsArgs::path)
+                     .field("template", &PluginsArgs::templateProject)
                      .field("session", &PluginsArgs::session,
                             schema::string().doc("A session project.recoverable lists"))
                      .field("autosave", &PluginsArgs::autosave,
@@ -600,7 +600,7 @@ void registerProjectCommands(cmd::Registry& registry) {
             "changes to the current project are lost: save first.";
         c.tags = {"project"};
         c.args = schema::object<NewArgs>("project_new_args")
-                     .field("name", &NewArgs::name, schema::string())
+                     .field("name", &NewArgs::name)
                      .field("sample_rate", &NewArgs::sampleRate,
                             schema::number().min(8000).max(384000).doc("Hz; default 48000."))
                      .build();
@@ -640,33 +640,30 @@ void registerProjectCommands(cmd::Registry& registry) {
                 .field("warnings", &RecoverableList::warnings,
                        schema::arrayOf(recordingWarningSchema()))
                 .field("recordings", &RecoverableList::recordings,
-                       schema::arrayOf(
-                           schema::object<RecoverableInfo>("recoverable_recording")
-                               .field("file", &RecoverableInfo::file, schema::string())
-                               .field("track", &RecoverableInfo::track, schema::string())
-                               .field("start_seconds", &RecoverableInfo::startSeconds,
-                                      schema::number())
-                               .field("seconds", &RecoverableInfo::seconds, schema::number())
-                               .field("channels", &RecoverableInfo::channels, schema::integer())
-                               .field("midi_events", &RecoverableInfo::midiEvents,
-                                      schema::integer().doc(
-                                          "A MIDI take's journal: the events it holds"))
-                               .build()))
+                       schema::arrayOf(schema::object<RecoverableInfo>("recoverable_recording")
+                                           .field("file", &RecoverableInfo::file)
+                                           .field("track", &RecoverableInfo::track)
+                                           .field("start_seconds", &RecoverableInfo::startSeconds)
+                                           .field("seconds", &RecoverableInfo::seconds)
+                                           .field("channels", &RecoverableInfo::channels)
+                                           .field("midi_events", &RecoverableInfo::midiEvents,
+                                                  schema::integer().doc(
+                                                      "A MIDI take's journal: the events it holds"))
+                                           .build()))
                 .field("sessions", &RecoverableList::sessions,
                        schema::arrayOf(
                            schema::object<RecoverableSession>("recoverable_session")
-                               .field("session", &RecoverableSession::session, schema::string())
+                               .field("session", &RecoverableSession::session)
                                .field("started_ms", &RecoverableSession::startedMs,
                                       schema::integer().doc("When that run started (Unix ms)"))
                                .field("autosaved_ms", &RecoverableSession::autosavedMs,
                                       schema::integer().doc(
                                           "When its newest readable autosave was written "
                                           "(Unix ms); absent: none, only recordings"))
-                               .field("name", &RecoverableSession::name, schema::string())
+                               .field("name", &RecoverableSession::name)
                                .field("tracks", &RecoverableSession::tracks,
                                       schema::integer().doc("Channels and busses, not masters"))
-                               .field("branches", &RecoverableSession::branches,
-                                      schema::arrayOf(schema::string()))
+                               .field("branches", &RecoverableSession::branches)
                                .field("recordings", &RecoverableSession::recordings,
                                       schema::integer().doc("Takes no autosaved version uses"))
                                .field("bytes", &RecoverableSession::bytes,
@@ -714,7 +711,7 @@ void registerProjectCommands(cmd::Registry& registry) {
             "autosave says so before the call), and loads normally.";
         c.tags = {"project", "recording"};
         c.args = schema::object<RecoverArgs>("recover_args")
-                     .field("files", &RecoverArgs::files, schema::arrayOf(schema::string()))
+                     .field("files", &RecoverArgs::files)
                      .field("track", &RecoverArgs::track, idArg("tr", "Track"))
                      .field("session", &RecoverArgs::session,
                             schema::string().doc("A session project.recoverable lists"))
@@ -818,10 +815,10 @@ void registerProjectCommands(cmd::Registry& registry) {
             "deleted for good (this is not an undo step).";
         c.tags = {"project", "recording"};
         c.args = schema::object<SessionArgs>("session_args")
-                     .field("session", &SessionArgs::session, schema::string())
+                     .field("session", &SessionArgs::session)
                      .build();
         c.result = schema::object<SessionArgs>("session_deleted")
-                       .field("session", &SessionArgs::session, schema::string())
+                       .field("session", &SessionArgs::session)
                        .build();
         c.errors = {
             {"recover.unknown_session", "no unsaved project of that name was left behind",
@@ -843,9 +840,7 @@ void registerProjectCommands(cmd::Registry& registry) {
         c.description =
             "The quickest way to see where things are; use the IDs it shows with other commands.";
         c.tags = {"session"};
-        c.result = schema::object<TextResult>("text")
-                       .field("text", &TextResult::text, schema::string())
-                       .build();
+        c.result = schema::object<TextResult>("text").field("text", &TextResult::text).build();
         c.examples = {{"Describe", j("{}"), j(R"({"text": "<any>"})"), "song"}};
         c.run = [](const NoArgs&, Context& ctx) -> Result<TextResult> {
             return TextResult{describeSession(app(ctx).view())};

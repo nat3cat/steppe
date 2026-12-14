@@ -158,9 +158,9 @@ void registerAudioCommands(cmd::Registry& registry) {
                 .field("take", &HitSet::take, idSchema("tk"))
                 .field("positions", &HitSet::positions,
                        schema::arrayOf(schema::number().min(0)).maxItems(model::kMaxAudioMarkers))
-                .field("source_hash", &HitSet::sourceHash, schema::string())
+                .field("source_hash", &HitSet::sourceHash)
                 .defaultValue(std::string())
-                .field("algorithm", &HitSet::algorithm, schema::string())
+                .field("algorithm", &HitSet::algorithm)
                 .defaultValue(std::string("manual"))
                 .field("sensitivity", &HitSet::sensitivity, schema::number().range(0, 1))
                 .defaultValue(.5)
@@ -201,8 +201,7 @@ void registerAudioCommands(cmd::Registry& registry) {
                      .field("sensitivity", &Detect::sensitivity, schema::number().range(0, 1))
                      .defaultValue(.5)
                      .build();
-        c.result =
-            schema::object<Job>("audio_job").field("job", &Job::job, schema::string()).build();
+        c.result = schema::object<Job>("audio_job").field("job", &Job::job).build();
         c.examples = {{"Detect attacks", j(R"({"takes":["tk_1"]})"), j(R"({"job":"<any>"})"),
                        "song_with_audio"}};
         c.run = [](const Detect& a, Context& ctx) -> Result<Job> {
@@ -324,9 +323,9 @@ void registerAudioCommands(cmd::Registry& registry) {
         auto args = schema::object<Marker>("stretch_marker_args")
                         .field("take", &Marker::take, idSchema("tk"));
         if (operation == "add")
-            args.field("source_pos", &Marker::sourcePos, schema::number());
+            args.field("source_pos", &Marker::sourcePos);
         else
-            args.field("index", &Marker::index, schema::integerOf<std::uint64_t>());
+            args.field("index", &Marker::index);
         if (operation != "remove")
             args.field("item_pos", &Marker::itemPos, schema::number().min(0));
         c.args = args.build();
@@ -437,7 +436,7 @@ void registerAudioCommands(cmd::Registry& registry) {
                 .field("mode", &Quantize::mode,
                        schema::enumeration<std::string>({{"warp", "warp"}, {"slice", "slice"}}))
                 .defaultValue(std::string("warp"))
-                .field("reference", &Quantize::reference, schema::string())
+                .field("reference", &Quantize::reference)
                 .defaultValue(std::string())
                 .field("hits", &Quantize::hits,
                        schema::enumeration<std::string>(

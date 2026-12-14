@@ -230,16 +230,16 @@ void registerExportCommands(cmd::Registry& registry) {
     c.tags = {"item", "export"};
     c.args = schema::object<ExportArgs>("item_export_args")
                  .field("item", &ExportArgs::item, ownerIdArg())
-                 .field("path", &ExportArgs::path, schema::string())
+                 .field("path", &ExportArgs::path)
                  .build();
     c.result = schema::object<ExportResult>("item_export_result")
-                   .field("path", &ExportResult::path, schema::string())
-                   .field("format", &ExportResult::format, schema::string())
-                   .field("sample_format", &ExportResult::sampleFormat, schema::string())
-                   .field("sample_rate", &ExportResult::sampleRate, schema::number())
-                   .field("channels", &ExportResult::channels, schema::integer())
-                   .field("frames", &ExportResult::frames, schema::integer())
-                   .field("notes", &ExportResult::notes, schema::integer())
+                   .field("path", &ExportResult::path)
+                   .field("format", &ExportResult::format)
+                   .field("sample_format", &ExportResult::sampleFormat)
+                   .field("sample_rate", &ExportResult::sampleRate)
+                   .field("channels", &ExportResult::channels)
+                   .field("frames", &ExportResult::frames)
+                   .field("notes", &ExportResult::notes)
                    .build();
     c.errors = {
         {"item.unknown", "no such item",

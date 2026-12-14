@@ -511,15 +511,15 @@ void registerModulationCommands(cmd::Registry& registry) {
         c.args = schema::object<ModAddArgs>("modulation_add_args")
                      .field("source", &ModAddArgs::source, sourceSchema())
                      .field("target", &ModAddArgs::target, targetSchema())
-                     .field("depth", &ModAddArgs::depth, schema::number())
-                     .field("enabled", &ModAddArgs::enabled, schema::boolean())
+                     .field("depth", &ModAddArgs::depth)
+                     .field("enabled", &ModAddArgs::enabled)
                      .field("lane", &ModAddArgs::lane,
                             schema::boolean().doc("Show the target's automation lane in the "
                                                   "timeline while the route exists (default "
                                                   "true). It never changes the sound."))
                      .build();
         c.result = schema::object<ModAdded>("modulation_added")
-                       .field("modulation", &ModAdded::modulation, schema::string())
+                       .field("modulation", &ModAdded::modulation)
                        .field("param", &ModAdded::param,
                               schema::string().doc("A plug-in target's canonical reference: "
                                                    "its semantic key or decimal id."))
@@ -606,8 +606,8 @@ void registerModulationCommands(cmd::Registry& registry) {
                      .field("modulation", &ModSetArgs::modulation, idArg("mr", "Modulation route"))
                      .field("source", &ModSetArgs::source, sourceSchema())
                      .field("target", &ModSetArgs::target, targetSchema())
-                     .field("depth", &ModSetArgs::depth, schema::number())
-                     .field("enabled", &ModSetArgs::enabled, schema::boolean())
+                     .field("depth", &ModSetArgs::depth)
+                     .field("enabled", &ModSetArgs::enabled)
                      .field("lane", &ModSetArgs::lane,
                             schema::boolean().doc("Show or hide the target's automation lane "
                                                   "for this route. It never changes the sound."))
@@ -685,29 +685,29 @@ void registerModulationCommands(cmd::Registry& registry) {
                      .build();
         auto entry =
             schema::object<ModEntry>("modulation_entry")
-                .field("modulation", &ModEntry::modulation, schema::string())
+                .field("modulation", &ModEntry::modulation)
                 .field("source", &ModEntry::source, sourceSchema())
                 .field("target", &ModEntry::target, targetSchema())
-                .field("depth", &ModEntry::depth, schema::number())
-                .field("enabled", &ModEntry::enabled, schema::boolean())
+                .field("depth", &ModEntry::depth)
+                .field("enabled", &ModEntry::enabled)
                 .field("lane", &ModEntry::lane,
                        schema::boolean().doc("The route asks for its target's lane to be shown "
                                              "(a display flag; the sound is the same either way)"))
-                .field("range", &ModEntry::range, schema::string())
+                .field("range", &ModEntry::range)
                 .field("fed_by", &ModEntry::fedBy,
                        schema::arrayOf(schema::object<FedBy>("modulation_fed_by")
-                                           .field("module", &FedBy::module, schema::string())
-                                           .field("output", &FedBy::output, schema::string())
-                                           .field("type", &FedBy::type, schema::string())
+                                           .field("module", &FedBy::module)
+                                           .field("output", &FedBy::output)
+                                           .field("type", &FedBy::type)
                                            .build()))
-                .field("inert", &ModEntry::inert, schema::string())
+                .field("inert", &ModEntry::inert)
                 .field("param_name", &ModEntry::param_name,
                        schema::string().doc("A plug-in target's display name."))
                 .field("owner", &ModEntry::owner,
                        schema::object<ModOwner>("modulation_owner")
-                           .field("item", &ModOwner::item, schema::string())
-                           .field("clip", &ModOwner::clip, schema::string())
-                           .field("take", &ModOwner::take, schema::string())
+                           .field("item", &ModOwner::item)
+                           .field("clip", &ModOwner::clip)
+                           .field("take", &ModOwner::take)
                            .build()
                            .doc("A take FX target's take, and the item or clip that holds it"))
                 .build();
@@ -846,22 +846,22 @@ void registerModulationCommands(cmd::Registry& registry) {
         c.args = schema::object<ModulateArgs>("modulate_args")
                      .field("target", &ModulateArgs::target, targetSchema())
                      .field("source", &ModulateArgs::source, modulateSourceSchema())
-                     .field("depth", &ModulateArgs::depth, schema::number())
+                     .field("depth", &ModulateArgs::depth)
                      .field("from", &ModulateArgs::from,
                             idArg("tr", "Track").doc("The track a follower listens to."))
                      .field("rack", &ModulateArgs::rack, idArg("rk", "Rack"))
                      .build();
         c.result = schema::object<Modulated>("modulated")
-                       .field("modulation", &Modulated::modulation, schema::string())
+                       .field("modulation", &Modulated::modulation)
                        .field("param", &Modulated::param,
                               schema::string().doc("A plug-in target's canonical reference."))
                        .field("param_name", &Modulated::param_name,
                               schema::string().doc("A plug-in target's display name."))
-                       .field("rack", &Modulated::rack, schema::string())
-                       .field("module", &Modulated::module, schema::string())
-                       .field("mod_out", &Modulated::mod_out, schema::string())
-                       .field("input", &Modulated::input, schema::string())
-                       .field("send", &Modulated::send, schema::string())
+                       .field("rack", &Modulated::rack)
+                       .field("module", &Modulated::module)
+                       .field("mod_out", &Modulated::mod_out)
+                       .field("input", &Modulated::input)
+                       .field("send", &Modulated::send)
                        .field("channel", &Modulated::channel,
                               schema::string().doc("The channel made for a new rack."))
                        .field("knob", &Modulated::knob,
@@ -1138,10 +1138,10 @@ void registerModulationCommands(cmd::Registry& registry) {
                      .field("track", &ModTelemetryArgs::track, idArg("tr", "Target track"))
                      .build();
         auto entry = schema::object<ModReading>("modulation_reading")
-                         .field("modulation", &ModReading::modulation, schema::string())
-                         .field("offset", &ModReading::offset, schema::number())
-                         .field("low", &ModReading::low, schema::number())
-                         .field("high", &ModReading::high, schema::number())
+                         .field("modulation", &ModReading::modulation)
+                         .field("offset", &ModReading::offset)
+                         .field("low", &ModReading::low)
+                         .field("high", &ModReading::high)
                          .build();
         c.result = schema::object<ModTelemetry>("modulation_telemetry")
                        .field("modulations", &ModTelemetry::modulations, schema::arrayOf(entry))

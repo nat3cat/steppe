@@ -116,16 +116,14 @@ void registerTrackCommands(cmd::Registry& registry) {
         c.args = schema::object<TrackAddArgs>("track_add_args")
                      .field("type", &TrackAddArgs::type, model::stripTypeSchema())
                      .defaultValue(model::StripType::Channel)
-                     .field("name", &TrackAddArgs::name, schema::string())
-                     .field("color", &TrackAddArgs::color, schema::string())
+                     .field("name", &TrackAddArgs::name)
+                     .field("color", &TrackAddArgs::color)
                      .field("parent", &TrackAddArgs::parent, idArg("tr", "Parent track"))
                      .field("index", &TrackAddArgs::index, schema::integer().min(0))
                      .field("channels", &TrackAddArgs::channels,
                             schema::integer().range(1, model::kMaxTrackChannels))
                      .build();
-        c.result = schema::object<TrackRef>("track_ref")
-                       .field("track", &TrackRef::track, schema::string())
-                       .build();
+        c.result = schema::object<TrackRef>("track_ref").field("track", &TrackRef::track).build();
         c.examples = {
             {"Add a bass track", j(R"({"name": "Bass"})"), j(R"({"track": "tr_1"})"), "empty"},
             {"Add a green buss for the drums",
@@ -304,13 +302,13 @@ void registerTrackCommands(cmd::Registry& registry) {
         c.tags = {"track", "mixer"};
         c.args =
             schema::object<TrackSetArgs>("track_set_args")
-                .field("bypass_groups", &TrackSetArgs::bypassGroups, schema::boolean())
+                .field("bypass_groups", &TrackSetArgs::bypassGroups)
                 .defaultValue(false)
                 .field("track", &TrackSetArgs::track, idArg("tr", "Track"))
                 .field("type", &TrackSetArgs::type, model::stripTypeSchema())
-                .field("name", &TrackSetArgs::name, schema::string())
-                .field("color", &TrackSetArgs::color, schema::string())
-                .field("notes", &TrackSetArgs::notes, schema::string())
+                .field("name", &TrackSetArgs::name)
+                .field("color", &TrackSetArgs::color)
+                .field("notes", &TrackSetArgs::notes)
                 .field("volume_db", &TrackSetArgs::volumeDb,
                        schema::number().range(model::kSilenceDb, 12).unit(units::Unit::dB))
                 .field("pan", &TrackSetArgs::pan,
@@ -341,7 +339,7 @@ void registerTrackCommands(cmd::Registry& registry) {
                                      "This track's pan law: db is the centre's cut (0, -2.5, "
                                      "-3, -4.5 or -6); boost raises the sides instead. null "
                                      "follows project.pan_law")))
-                .field("mute", &TrackSetArgs::mute, schema::boolean())
+                .field("mute", &TrackSetArgs::mute)
                 .field("phase_invert", &TrackSetArgs::phaseInvert,
                        schema::boolean().doc("Flip the polarity of the main pair (after the FX "
                                              "chain, before the fader)"))
@@ -352,7 +350,7 @@ void registerTrackCommands(cmd::Registry& registry) {
                 .field("solo", &TrackSetArgs::solo,
                        schema::string().pattern("^(off|on|in_place|defeat)$",
                                                 "off, on, in_place or defeat"))
-                .field("armed", &TrackSetArgs::armed, schema::boolean())
+                .field("armed", &TrackSetArgs::armed)
                 .field(
                     "record_input", &TrackSetArgs::recordInput,
                     clearable("clearable_channels", schema::arrayOf(schema::integer().range(1, 64)))
@@ -871,18 +869,18 @@ void registerTrackCommands(cmd::Registry& registry) {
                      .field("at", &TrackListArgs::at, schema::number().min(0))
                      .build();
         auto entry = schema::object<TrackEntry>("track_entry")
-                         .field("frozen", &TrackEntry::frozen, schema::boolean())
+                         .field("frozen", &TrackEntry::frozen)
                          .field("freeze", &TrackEntry::freeze, model::trackFreezeSchema())
-                         .field("id", &TrackEntry::id, schema::string())
-                         .field("name", &TrackEntry::name, schema::string())
+                         .field("id", &TrackEntry::id)
+                         .field("name", &TrackEntry::name)
                          .field("type", &TrackEntry::type, model::stripTypeSchema())
-                         .field("parent", &TrackEntry::parent, schema::string())
-                         .field("depth", &TrackEntry::depth, schema::integer())
-                         .field("volume_db", &TrackEntry::volumeDb, schema::number())
-                         .field("mute", &TrackEntry::mute, schema::boolean())
-                         .field("solo", &TrackEntry::solo, schema::string())
-                         .field("fx", &TrackEntry::fx, schema::arrayOf(schema::string()))
-                         .field("items", &TrackEntry::items, schema::arrayOf(schema::string()))
+                         .field("parent", &TrackEntry::parent)
+                         .field("depth", &TrackEntry::depth)
+                         .field("volume_db", &TrackEntry::volumeDb)
+                         .field("mute", &TrackEntry::mute)
+                         .field("solo", &TrackEntry::solo)
+                         .field("fx", &TrackEntry::fx)
+                         .field("items", &TrackEntry::items)
                          .field("groups", &TrackEntry::groups, schema::arrayOf(model::idSchema()))
                          .field("vcas", &TrackEntry::vcas, schema::arrayOf(model::idSchema()))
                          .field("hw_output", &TrackEntry::hwOutput,
@@ -892,12 +890,11 @@ void registerTrackCommands(cmd::Registry& registry) {
                                 schema::boolean().doc("Masters: recording takes the output"))
                          .field("lane_mute", &TrackEntry::laneMute,
                                 schema::boolean().doc("Masters: their own items are silent"))
-                         .field("requested_effective_volume_db", &TrackEntry::requestedEffective,
-                                schema::number())
-                         .field("effective_volume_db", &TrackEntry::effective, schema::number())
-                         .field("at", &TrackEntry::at, schema::number())
-                         .field("effective_mute", &TrackEntry::effectiveMute, schema::boolean())
-                         .field("solo_silenced", &TrackEntry::soloSilenced, schema::boolean())
+                         .field("requested_effective_volume_db", &TrackEntry::requestedEffective)
+                         .field("effective_volume_db", &TrackEntry::effective)
+                         .field("at", &TrackEntry::at)
+                         .field("effective_mute", &TrackEntry::effectiveMute)
+                         .field("solo_silenced", &TrackEntry::soloSilenced)
                          .build();
         c.result = schema::object<TrackList>("track_list")
                        .field("tracks", &TrackList::tracks, schema::arrayOf(entry))

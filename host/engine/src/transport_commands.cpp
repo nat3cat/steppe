@@ -21,21 +21,21 @@ struct RangeArgs {
 
 schema::Schema<TransportRange> rangeSchema(const char* name) {
     return schema::object<TransportRange>(name)
-        .field("enabled", &TransportRange::enabled, schema::boolean())
-        .field("start_seconds", &TransportRange::start, schema::number())
-        .field("end_seconds", &TransportRange::end, schema::number())
+        .field("enabled", &TransportRange::enabled)
+        .field("start_seconds", &TransportRange::start)
+        .field("end_seconds", &TransportRange::end)
         .build();
 }
 
 schema::Schema<TransportInfo> transportSchema() {
     auto recorded = recordedSchema();
     return schema::object<TransportInfo>("transport")
-        .field("playing", &TransportInfo::playing, schema::boolean())
-        .field("recording", &TransportInfo::recording, schema::boolean())
-        .field("counting_in", &TransportInfo::countingIn, schema::boolean())
-        .field("seconds", &TransportInfo::seconds, schema::number())
-        .field("beat", &TransportInfo::beat, schema::number())
-        .field("sample", &TransportInfo::sample, schema::integer())
+        .field("playing", &TransportInfo::playing)
+        .field("recording", &TransportInfo::recording)
+        .field("counting_in", &TransportInfo::countingIn)
+        .field("seconds", &TransportInfo::seconds)
+        .field("beat", &TransportInfo::beat)
+        .field("sample", &TransportInfo::sample)
         .field("loop", &TransportInfo::loop, rangeSchema("loop"))
         .field("punch", &TransportInfo::punch, rangeSchema("punch"))
         .field("recorded", &TransportInfo::recorded, schema::arrayOf(recorded))
@@ -55,10 +55,10 @@ struct PlayrateInfo {
 
 schema::Schema<PlayrateInfo> playrateSchema() {
     return schema::object<PlayrateInfo>("transport_playrate")
-        .field("requested_rate", &PlayrateInfo::requestedRate, schema::number())
-        .field("effective_rate", &PlayrateInfo::effectiveRate, schema::number())
-        .field("preserve_pitch", &PlayrateInfo::preservePitch, schema::boolean())
-        .field("envelope", &PlayrateInfo::envelope, schema::string())
+        .field("requested_rate", &PlayrateInfo::requestedRate)
+        .field("effective_rate", &PlayrateInfo::effectiveRate)
+        .field("preserve_pitch", &PlayrateInfo::preservePitch)
+        .field("envelope", &PlayrateInfo::envelope)
         .build();
 }
 
@@ -119,7 +119,7 @@ void registerTransportCommands(cmd::Registry& registry) {
         c.args = schema::object<PlayrateArgs>("transport_playrate_set_args")
                      .field("rate", &PlayrateArgs::rate,
                             schema::number().range(model::kMinPlayrate, model::kMaxPlayrate))
-                     .field("preserve_pitch", &PlayrateArgs::preservePitch, schema::boolean())
+                     .field("preserve_pitch", &PlayrateArgs::preservePitch)
                      .build();
         c.result = playrateSchema();
         c.errors = {{"record.playrate", "recording requires unity master playrate",
@@ -342,20 +342,19 @@ void registerTransportCommands(cmd::Registry& registry) {
             "current settings.";
         c.tags = {"transport", "recording"};
         c.args = schema::object<MetronomeArgs>("metronome_args")
-                     .field("enabled", &MetronomeArgs::enabled, schema::boolean())
+                     .field("enabled", &MetronomeArgs::enabled)
                      .field("volume_db", &MetronomeArgs::volumeDb,
                             schema::number().range(-60, 6).unit(units::Unit::dB))
                      .field("count_in_bars", &MetronomeArgs::countInBars,
                             schema::integerOf<int>().range(0, 8))
-                     .field("count_in_playback", &MetronomeArgs::countInPlayback, schema::boolean())
+                     .field("count_in_playback", &MetronomeArgs::countInPlayback)
                      .build();
-        c.result =
-            schema::object<MetronomeSettings>("metronome")
-                .field("enabled", &MetronomeSettings::enabled, schema::boolean())
-                .field("volume_db", &MetronomeSettings::volumeDb, schema::number())
-                .field("count_in_bars", &MetronomeSettings::countInBars, schema::integerOf<int>())
-                .field("count_in_playback", &MetronomeSettings::countInPlayback, schema::boolean())
-                .build();
+        c.result = schema::object<MetronomeSettings>("metronome")
+                       .field("enabled", &MetronomeSettings::enabled)
+                       .field("volume_db", &MetronomeSettings::volumeDb)
+                       .field("count_in_bars", &MetronomeSettings::countInBars)
+                       .field("count_in_playback", &MetronomeSettings::countInPlayback)
+                       .build();
         c.examples = {{"On", j(R"({"enabled": true})"),
                        j(R"({"enabled": true, "volume_db": -6.0, "count_in_bars": 0,
                                "count_in_playback": false})"),
@@ -393,8 +392,8 @@ void registerTransportCommands(cmd::Registry& registry) {
                    "keeps everything). Not an undo step.";
         c.tags = {"transport", "recording"};
         c.args = schema::object<RangeArgs>("range_args")
-                     .field("enabled", &RangeArgs::enabled, schema::boolean())
-                     .field("clear", &RangeArgs::clear, schema::boolean())
+                     .field("enabled", &RangeArgs::enabled)
+                     .field("clear", &RangeArgs::clear)
                      .field("start_seconds", &RangeArgs::startSeconds, schema::number().min(0))
                      .field("start_beat", &RangeArgs::startBeat, schema::number().min(0))
                      .field("start_bar", &RangeArgs::startBar,

@@ -669,7 +669,7 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
     c.args = schema::object<TestArgs>("dsp_test_args")
                  .field("plugin", &TestArgs::plugin, schema::string().minLength(1))
                  .field("script", &TestArgs::script, schema::string().minLength(1))
-                 .field("patch", &TestArgs::patch, schema::any())
+                 .field("patch", &TestArgs::patch)
                  .field("signals", &TestArgs::signals,
                         schema::arrayOf(schema::enumeration<Signal>({{Signal::Sine, "sine"},
                                                                      {Signal::Sweep, "sweep"},
@@ -708,7 +708,7 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
                             .range(8000, 384000)
                             .unit(units::Unit::Hz)
                             .doc("default: the session's or project's rate"))
-                 .field("save", &TestArgs::save, schema::boolean())
+                 .field("save", &TestArgs::save)
                  .defaultValue(false)
                  .field("trace_points", &TestArgs::tracePoints,
                         schema::integerOf<int>().range(1, 4096).doc(
@@ -716,15 +716,14 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
                  .defaultValue(100)
                  .build();
     auto point = schema::object<ResponsePoint>("dsp_response_point")
-                     .field("hz", &ResponsePoint::hz, schema::number())
-                     .field("db", &ResponsePoint::db, schema::number())
+                     .field("hz", &ResponsePoint::hz)
+                     .field("db", &ResponsePoint::db)
                      .build();
-    auto automationResult =
-        schema::object<AutomationResult>("dsp_automation_result")
-            .field("max_step", &AutomationResult::maxStep, schema::number())
-            .field("baseline_max_step", &AutomationResult::baselineMaxStep, schema::number())
-            .field("excess_step", &AutomationResult::excessStep, schema::number())
-            .build();
+    auto automationResult = schema::object<AutomationResult>("dsp_automation_result")
+                                .field("max_step", &AutomationResult::maxStep)
+                                .field("baseline_max_step", &AutomationResult::baselineMaxStep)
+                                .field("excess_step", &AutomationResult::excessStep)
+                                .build();
     schema::Schema<json::Value> nullableNumber(
         "number or null",
         [](const json::Value& v, json::Value& out, schema::DecodeCtx& ctx,
@@ -739,13 +738,13 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
         [](const json::Value& v) { return v; }, detail::j(R"({"type":["number","null"]})"));
     auto sidechainResult =
         schema::object<SidechainResult>("dsp_sidechain_result")
-            .field("rms_dbfs", &SidechainResult::rmsDbfs, schema::number())
-            .field("reference_rms_dbfs", &SidechainResult::referenceRmsDbfs, schema::number())
+            .field("rms_dbfs", &SidechainResult::rmsDbfs)
+            .field("reference_rms_dbfs", &SidechainResult::referenceRmsDbfs)
             .field("gain_change_db", &SidechainResult::gainChangeDb, nullableNumber)
             .build();
     auto traceResult =
         schema::object<TraceResult>("dsp_trace_result")
-            .field("name", &TraceResult::name, schema::string())
+            .field("name", &TraceResult::name)
             .field("last", &TraceResult::last,
                    schema::any().doc("each interval's last value, or null"))
             .field("low", &TraceResult::low, schema::any().doc("each interval's lowest"))
@@ -754,21 +753,21 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
                    schema::integer().min(0).doc("NaN or infinity given, not kept"))
             .build();
     auto signal = schema::object<SignalResult>("dsp_signal_result")
-                      .field("signal", &SignalResult::signal, schema::string())
-                      .field("peak_dbfs", &SignalResult::peakDbfs, schema::number())
-                      .field("rms_dbfs", &SignalResult::rmsDbfs, schema::number())
-                      .field("dc", &SignalResult::dc, schema::number())
+                      .field("signal", &SignalResult::signal)
+                      .field("peak_dbfs", &SignalResult::peakDbfs)
+                      .field("rms_dbfs", &SignalResult::rmsDbfs)
+                      .field("dc", &SignalResult::dc)
                       .field("clipped", &SignalResult::clipped, schema::integer().min(0))
                       .field("denormals", &SignalResult::denormals, schema::integer().min(0))
                       .field("gain_db", &SignalResult::gainDb,
                              schema::number().doc("sine: the fundamental out against in"))
-                      .field("thd_percent", &SignalResult::thdPercent, schema::number())
+                      .field("thd_percent", &SignalResult::thdPercent)
                       .field("response_db", &SignalResult::response, schema::arrayOf(point))
                       .field("pitch_hz", &SignalResult::pitchHz,
                              schema::number().doc("note: the pitch heard (A4 is 440 Hz)"))
                       .field("release_ms", &SignalResult::releaseMs,
                              schema::number().doc("an instrument's: sound after the last release"))
-                      .field("path", &SignalResult::path, schema::string())
+                      .field("path", &SignalResult::path)
                       .field("automation", &SignalResult::automation, automationResult)
                       .field("sidechain", &SignalResult::sidechain, sidechainResult)
                       .field("meters", &SignalResult::meters,
@@ -780,15 +779,15 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
                              schema::arrayOf(traceResult).doc("what trace() recorded, by name"))
                       .build();
     c.result = schema::object<TestResult>("dsp_test_result")
-                   .field("plugin", &TestResult::plugin, schema::string())
+                   .field("plugin", &TestResult::plugin)
                    .field("sample_rate", &TestResult::sampleRate,
                           schema::number().unit(units::Unit::Hz).doc("the rate rendered at"))
                    .field("latency", &TestResult::latency, schema::integer().doc("samples"))
                    .field("signals", &TestResult::signals, schema::arrayOf(signal))
                    .field("cpu_percent", &TestResult::cpuPercent,
                           schema::number().doc("of real time, measured"))
-                   .field("problems", &TestResult::problems, schema::arrayOf(schema::string()))
-                   .field("log", &TestResult::log, schema::arrayOf(schema::string()))
+                   .field("problems", &TestResult::problems)
+                   .field("log", &TestResult::log)
                    .build();
     c.errors = {{"dsp.args", "neither or both of plugin and script", "give exactly one"},
                 {"dsp.id_taken", "another script in the library has the script's id",

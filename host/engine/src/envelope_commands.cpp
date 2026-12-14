@@ -83,7 +83,7 @@ schema::Schema<EnvPointArg> envPointSchema() {
         .field("bar", &EnvPointArg::bar,
                schema::integer().range(1, std::numeric_limits<int>::max()))
         .field("seconds", &EnvPointArg::seconds, schema::number().min(0))
-        .field("value", &EnvPointArg::value, schema::any())
+        .field("value", &EnvPointArg::value)
         .field("shape", &EnvPointArg::shape, model::schemaOf<model::PointShape>())
         .field("tension", &EnvPointArg::tension, schema::number().range(-1, 1))
         .build();
@@ -195,12 +195,12 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                      .field("group", &EnvAddArgs::group, idArg("gr", "VCA group"))
                      .field("fx", &EnvAddArgs::fx, idArg("fx", "Plugin instance"))
                      .field("route", &EnvAddArgs::route, idArg("sd", "Route"))
-                     .field("param", &EnvAddArgs::param, schema::string())
+                     .field("param", &EnvAddArgs::param)
                      .field("points", &EnvAddArgs::points, schema::arrayOf(envPointSchema()))
                      .build();
         c.result = schema::object<EnvAddResult>("env_add")
-                       .field("env", &EnvAddResult::env, schema::string())
-                       .field("points", &EnvAddResult::points, schema::integer())
+                       .field("env", &EnvAddResult::env)
+                       .field("points", &EnvAddResult::points)
                        .field("param", &EnvAddResult::param,
                               schema::string().doc("A plug-in parameter's canonical reference: "
                                                    "its semantic key or decimal id."))
@@ -354,17 +354,16 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
         c.description =
             "Points with after < pos <= through go and the given points come in, in the "
             "envelope's own units (beats or seconds by its timebase, stored values).";
-        c.args =
-            schema::object<WriteArgs>("env_write_commit_args")
-                .field("env", &WriteArgs::env, idArg("en", "Envelope"))
-                .field("after", &WriteArgs::after, schema::number())
-                .field("through", &WriteArgs::through, schema::number())
-                .field("points", &WriteArgs::points,
-                       schema::arrayOf(schema::object<WritePoint>("env_write_point")
-                                           .field("pos", &WritePoint::pos, schema::number())
-                                           .field("value", &WritePoint::value, schema::number())
-                                           .build()))
-                .build();
+        c.args = schema::object<WriteArgs>("env_write_commit_args")
+                     .field("env", &WriteArgs::env, idArg("en", "Envelope"))
+                     .field("after", &WriteArgs::after)
+                     .field("through", &WriteArgs::through)
+                     .field("points", &WriteArgs::points,
+                            schema::arrayOf(schema::object<WritePoint>("env_write_point")
+                                                .field("pos", &WritePoint::pos)
+                                                .field("value", &WritePoint::value)
+                                                .build()))
+                     .build();
         c.run = [](const WriteArgs& a, Context& ctx) -> Result<Empty> {
             EngineApp& engine = app(ctx);
             auto id = existing<model::Envelope>(engine.view(), a.env, "/env");
@@ -390,9 +389,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                      .field("from_beat", &EnvPointsSetArgs::fromBeat, schema::number().min(0))
                      .field("to_beat", &EnvPointsSetArgs::toBeat, schema::number().min(0))
                      .build();
-        c.result = schema::object<EnvCount>("env_count")
-                       .field("points", &EnvCount::points, schema::integer())
-                       .build();
+        c.result = schema::object<EnvCount>("env_count").field("points", &EnvCount::points).build();
         c.examples = {
             {"Three points",
              j(R"({"env": "en_1", "points": [{"beat": 0, "value": -6}, {"beat": 2, "value": 0, "shape": "square"}, {"beat": 3, "value": "-3 dB"}]})"),
@@ -444,8 +441,8 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
         c.tags = {"automation"};
         c.args = schema::object<EnvSetArgs>("env_set_args")
                      .field("env", &EnvSetArgs::env, idArg("en", "Envelope"))
-                     .field("active", &EnvSetArgs::active, schema::boolean())
-                     .field("visible", &EnvSetArgs::visible, schema::boolean())
+                     .field("active", &EnvSetArgs::active)
+                     .field("visible", &EnvSetArgs::visible)
                      .field("mode", &EnvSetArgs::mode, model::schemaOf<model::EnvMode>())
                      .build();
         c.examples = {{"Mute the automation", j(R"({"env": "en_1", "active": false})"), j("{}"),
@@ -493,18 +490,18 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
         c.summary = "List envelopes (optionally of one track, route or plugin).";
         c.tags = {"automation"};
         c.args = schema::object<EnvListArgs>("env_list_args")
-                     .field("object", &EnvListArgs::object, schema::string())
+                     .field("object", &EnvListArgs::object)
                      .build();
         auto entry = schema::object<EnvEntry>("env_entry")
-                         .field("env", &EnvEntry::env, schema::string())
-                         .field("target", &EnvEntry::target, schema::string())
-                         .field("param", &EnvEntry::param, schema::string())
-                         .field("points", &EnvEntry::points, schema::integer())
-                         .field("active", &EnvEntry::active, schema::boolean())
-                         .field("visible", &EnvEntry::visible, schema::boolean())
+                         .field("env", &EnvEntry::env)
+                         .field("target", &EnvEntry::target)
+                         .field("param", &EnvEntry::param)
+                         .field("points", &EnvEntry::points)
+                         .field("active", &EnvEntry::active)
+                         .field("visible", &EnvEntry::visible)
                          .field("param_name", &EnvEntry::param_name,
                                 schema::string().doc("A plug-in parameter's display name."))
-                         .field("mode", &EnvEntry::mode, schema::string())
+                         .field("mode", &EnvEntry::mode)
                          .build();
         c.result = schema::object<EnvList>("env_list")
                        .field("envelopes", &EnvList::envelopes, schema::arrayOf(entry))
@@ -574,7 +571,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
         auto pointArgSchema = [] {
             return schema::object<ItemPointArg>("item_point")
                 .field("beat", &ItemPointArg::beat, schema::number().min(0))
-                .field("value", &ItemPointArg::value, schema::any())
+                .field("value", &ItemPointArg::value)
                 .field("shape", &ItemPointArg::shape, model::schemaOf<model::PointShape>())
                 .field("tension", &ItemPointArg::tension, schema::number().range(-1, 1))
                 .build();
@@ -651,8 +648,8 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                     .field("points", &AutoItemAddArgs::points, schema::arrayOf(pointArgSchema()))
                     .field("source_length", &AutoItemAddArgs::sourceLength,
                            schema::number().exclusiveMin(0))
-                    .field("loop", &AutoItemAddArgs::loop, schema::boolean())
-                    .field("name", &AutoItemAddArgs::name, schema::string())
+                    .field("loop", &AutoItemAddArgs::loop)
+                    .field("name", &AutoItemAddArgs::name)
                     .build();
             c.examples = {
                 {"A one-bar swell, looped over two bars",
@@ -724,11 +721,11 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                     .field("length", &AutoItemSetArgs::length, schema::number().exclusiveMin(0))
                     .field("source_length", &AutoItemSetArgs::sourceLength,
                            schema::number().exclusiveMin(0))
-                    .field("loop", &AutoItemSetArgs::loop, schema::boolean())
-                    .field("baseline", &AutoItemSetArgs::baseline, schema::number())
+                    .field("loop", &AutoItemSetArgs::loop)
+                    .field("baseline", &AutoItemSetArgs::baseline)
                     .field("amplitude", &AutoItemSetArgs::amplitude, schema::number().range(-2, 2))
                     .field("points", &AutoItemSetArgs::points, schema::arrayOf(pointArgSchema()))
-                    .field("name", &AutoItemSetArgs::name, schema::string())
+                    .field("name", &AutoItemSetArgs::name)
                     .build();
             c.examples = {{"Two beats later", j(R"({"item": "ai_1", "position": 2})"),
                            j(R"("<any>")"), "song_with_autoitem"}};
@@ -767,7 +764,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             c.args = schema::object<AutoItemDupArgs>("autoitem_duplicate_args")
                          .field("item", &AutoItemDupArgs::item, idArg("ai", "Automation item"))
                          .field("position", &AutoItemDupArgs::position, schema::number().min(0))
-                         .field("pooled", &AutoItemDupArgs::pooled, schema::boolean())
+                         .field("pooled", &AutoItemDupArgs::pooled)
                          .defaultValue(true)
                          .build();
             c.examples = {{"A pooled copy right after it", j(R"({"item": "ai_1"})"),

@@ -863,7 +863,7 @@ void registerRackAddCommand(cmd::Registry& registry) {
         "connect them with cable.add.";
     c.args = schema::object<RackAdd>("rack_add_args")
                  .field("track", &RackAdd::track, idOf("tr", "Channel"))
-                 .field("name", &RackAdd::name, schema::string())
+                 .field("name", &RackAdd::name)
                  .build();
     c.examples = {{"A rack on the bass channel", j(R"({"track": "tr_1"})"),
                    j(R"({"rack": "rk_1", "track": "tr_1", "out": "mo_1"})"), "song"},
@@ -971,7 +971,7 @@ void registerRackSetCommand(cmd::Registry& registry) {
         "and solo, ADR-0075). A frozen home's rack cannot move (track.frozen).";
     c.args = schema::object<RackSet>("rack_set_args")
                  .field("rack", &RackSet::rack, idOf("rk", "Rack"))
-                 .field("name", &RackSet::name, schema::string())
+                 .field("name", &RackSet::name)
                  .field("track", &RackSet::track, idOf("tr", "Channel"))
                  .build();
     c.examples = {
@@ -1155,8 +1155,8 @@ void registerModuleListCommand(cmd::Registry& registry) {
         "Host modules (Out, In, Notes, Transport) first, then stock, the user's library and "
         "the project's. query matches names, ids, tags and descriptions; tag one tag.";
     c.args = schema::object<ModuleList>("module_list_args")
-                 .field("query", &ModuleList::query, schema::string())
-                 .field("tag", &ModuleList::tag, schema::string())
+                 .field("query", &ModuleList::query)
+                 .field("tag", &ModuleList::tag)
                  .build();
     c.examples = {{"Find the VCA", j(R"({"query": "vca"})"),
                    j(R"({"types": [{"type": "com.suppleaudio.rack.vca", "name": "VCA",
@@ -1211,7 +1211,7 @@ void registerModuleDescribeCommand(cmd::Registry& registry) {
         "with nothing connected). A cable into a knob moves it by amount per unit of "
         "signal: octaves for a frequency, the knob's own unit otherwise.";
     c.args = schema::object<ModuleDescribe>("module_describe_args")
-                 .field("type", &ModuleDescribe::type, schema::string())
+                 .field("type", &ModuleDescribe::type)
                  .field("module", &ModuleDescribe::module, idOf("mo", "Module"))
                  .build();
     c.examples = {{"The VCA", j(R"({"type": "vca"})"),
@@ -1259,15 +1259,15 @@ void registerModuleAddCommand(cmd::Registry& registry) {
         "its size and keys.";
     c.args = schema::object<ModuleAdd>("module_add_args")
                  .field("rack", &ModuleAdd::rack, idOf("rk", "Rack"))
-                 .field("type", &ModuleAdd::type, schema::string())
-                 .field("label", &ModuleAdd::label, schema::string())
+                 .field("type", &ModuleAdd::type)
+                 .field("label", &ModuleAdd::label)
                  .field("preset", &ModuleAdd::preset, schema::string().minLength(1))
                  .field("x", &ModuleAdd::x, coordinate())
                  .field("y", &ModuleAdd::y, coordinate())
-                 .field("params", &ModuleAdd::params, schema::any())
+                 .field("params", &ModuleAdd::params)
                  .field("source", &ModuleAdd::source, notesSourceSchema())
-                 .field("device", &ModuleAdd::device, schema::string())
-                 .field("plugin", &ModuleAdd::plugin, schema::string())
+                 .field("device", &ModuleAdd::device)
+                 .field("plugin", &ModuleAdd::plugin)
                  .build();
     c.examples = {
         {"A VCA, half open", j(R"({"rack": "rk_1", "type": "vca", "params": {"level": -6}})"),
@@ -1426,15 +1426,15 @@ void registerModuleSetCommand(cmd::Registry& registry) {
         "preset by name (module.describe lists them): every knob to it, then params on top.";
     c.args = schema::object<ModuleSet>("module_set_args")
                  .field("module", &ModuleSet::module, idOf("mo", "Module"))
-                 .field("params", &ModuleSet::params, schema::any())
-                 .field("label", &ModuleSet::label, schema::string())
+                 .field("params", &ModuleSet::params)
+                 .field("label", &ModuleSet::label)
                  .field("preset", &ModuleSet::preset, schema::string().minLength(1))
                  .field("x", &ModuleSet::x, coordinate())
                  .field("y", &ModuleSet::y, coordinate())
-                 .field("bypass", &ModuleSet::bypass, schema::boolean())
+                 .field("bypass", &ModuleSet::bypass)
                  .field("source", &ModuleSet::source, clearableString(notesSourceSchema()))
                  .field("device", &ModuleSet::device, clearableString(schema::string()))
-                 .field("source_sends", &ModuleSet::sourceSends, schema::boolean())
+                 .field("source_sends", &ModuleSet::sourceSends)
                  .build();
     c.examples = {
         {"Turn the VCA down", j(R"({"module": "mo_3", "params": {"level": -12}})"), j("{}"),
@@ -1510,7 +1510,7 @@ void registerModuleDuplicateCommand(cmd::Registry& registry) {
                  .field("modules", &ModuleDuplicate::modules, schema::arrayOf(idOf("mo", "Module")))
                  .field("dx", &ModuleDuplicate::dx, coordinate())
                  .field("dy", &ModuleDuplicate::dy, coordinate())
-                 .field("cables", &ModuleDuplicate::cables, schema::boolean())
+                 .field("cables", &ModuleDuplicate::cables)
                  .build();
     c.examples = {{"Copy the VCA", j(R"({"modules": ["mo_3"]})"),
                    j(R"({"modules": ["mo_4"], "cables": []})"), "song_with_rack"}};
@@ -1588,7 +1588,7 @@ void registerModuleRandomizeCommand(cmd::Registry& registry) {
     c.args = schema::object<ModuleRandomize>("module_randomize_args")
                  .field("module", &ModuleRandomize::module, idOf("mo", "Module"))
                  .field("amount", &ModuleRandomize::amount, schema::number().range(0, 1))
-                 .field("seed", &ModuleRandomize::seed, schema::integer())
+                 .field("seed", &ModuleRandomize::seed)
                  .build();
     c.examples = {{"Nudge the VCA", j(R"({"module": "mo_3", "seed": 7})"),
                    j(R"({"params": "<any>"})"), "song_with_rack"}};
@@ -1649,8 +1649,8 @@ void registerCableAddCommand(cmd::Registry& registry) {
     c.args = schema::object<CableAdd>("cable_add_args")
                  .field("from", &CableAdd::from, endSchema())
                  .field("to", &CableAdd::to, endSchema())
-                 .field("amount", &CableAdd::amount, schema::number())
-                 .field("color", &CableAdd::color, schema::string())
+                 .field("amount", &CableAdd::amount)
+                 .field("color", &CableAdd::color)
                  .build();
     c.examples = {
         {"Notes' gate opens the VCA", j(R"({"from": "mo_2.gate", "to": "mo_3.cv"})"),
@@ -1784,8 +1784,8 @@ void registerCableSetCommand(cmd::Registry& registry) {
                                    "Set a modulation cable's amount or a cable's colour.");
     c.args = schema::object<CableSet>("cable_set_args")
                  .field("cable", &CableSet::cable, idOf("cb", "Cable"))
-                 .field("amount", &CableSet::amount, schema::number())
-                 .field("color", &CableSet::color, schema::string())
+                 .field("amount", &CableSet::amount)
+                 .field("color", &CableSet::color)
                  .build();
     c.examples = {
         {"Colour it", j(R"({"cable": "cb_1", "color": "violet"})"), j("{}"), "song_with_rack"}};
@@ -2106,8 +2106,8 @@ void registerRackPresetCommands(cmd::Registry& registry) {
                      .field("rack", &PresetSave::rack, idOf("rk", "Rack"))
                      .field("name", &PresetSave::name, schema::string().minLength(1))
                      .field("modules", &PresetSave::modules, schema::arrayOf(idOf("mo", "Module")))
-                     .field("description", &PresetSave::description, schema::string())
-                     .field("replace", &PresetSave::replace, schema::boolean())
+                     .field("description", &PresetSave::description)
+                     .field("replace", &PresetSave::replace)
                      .build();
         c.examples = {{"Save the whole rack", j(R"({"rack": "rk_1", "name": "Gated VCA"})"),
                        j(R"({"path": "<any>", "modules": 3, "cables": 1})"), "song_with_rack"}};
@@ -2535,8 +2535,8 @@ void registerRackPresetCommands(cmd::Registry& registry) {
             "cable counts and its module types. A saved preset hides a factory patch of its "
             "name. Files that are not rack presets are skipped with a warning (warnings).";
         c.args = schema::object<PresetList>("rack_preset_list_args")
-                     .field("query", &PresetList::query, schema::string())
-                     .field("factory", &PresetList::factory, schema::boolean())
+                     .field("query", &PresetList::query)
+                     .field("factory", &PresetList::factory)
                      .build();
         c.examples = {{"The saved presets", j(R"({"factory": false})"),
                        j(R"({"presets": [{"name": "Gated VCA", "path": "<any>",
@@ -3195,8 +3195,8 @@ void registerRackPatchCommand(cmd::Registry& registry) {
         "module.add and cable.add check it; one error changes nothing. Returns the ids by name.";
     c.args = schema::object<RackPatchArgs>("rack_patch_args")
                  .field("rack", &RackPatchArgs::rack, idOf("rk", "Rack"))
-                 .field("modules", &RackPatchArgs::modules, schema::any())
-                 .field("cables", &RackPatchArgs::cables, schema::arrayOf(schema::any()))
+                 .field("modules", &RackPatchArgs::modules)
+                 .field("cables", &RackPatchArgs::cables)
                  .field("x", &RackPatchArgs::x, coordinate())
                  .field("y", &RackPatchArgs::y, coordinate())
                  .build();

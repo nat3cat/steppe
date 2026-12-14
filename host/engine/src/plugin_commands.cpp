@@ -12,19 +12,8 @@ struct PluginArgs {
     std::optional<std::string> filter;
 };
 
-struct PluginEntry {
-    std::string id, name, vendor, format;
-    bool instrument = false, semantic = false;
-    std::string path;
-    std::optional<bool> shadowed;  // an earlier location on the plugin path has this id
-    std::vector<std::string> features;
-};
-
-struct PluginList {
-    std::vector<PluginEntry> plugins;
-    plugin_commands::ScanReport scan;
-    std::optional<std::string> job;  // plugin.scan {wait: false}: the background scan
-};
+using plugin_commands::Listing;
+using plugin_commands::PluginList;
 
 struct ScanArgs {
     std::optional<bool> wait;
@@ -82,48 +71,16 @@ void registerPluginCommands(cmd::Registry& registry) {
         c.summary = "List scanned plugins; filter matches id, name, or vendor.";
         c.tags = {"plugin"};
         c.args = schema::object<PluginArgs>("plugin_list_args")
-                     .field("filter", &PluginArgs::filter, schema::string())
+                     .field("filter", &PluginArgs::filter)
                      .build();
-        auto entry =
-            schema::object<PluginEntry>("plugin_entry")
-                .field("id", &PluginEntry::id, schema::string())
-                .field("name", &PluginEntry::name, schema::string())
-                .field("vendor", &PluginEntry::vendor, schema::string())
-                .field("format", &PluginEntry::format, schema::string().doc("clap or vst3"))
-                .field("instrument", &PluginEntry::instrument, schema::boolean())
-                .field("semantic", &PluginEntry::semantic, schema::boolean())
-                .field("features", &PluginEntry::features,
-                       schema::arrayOf(schema::string())
-                           .doc("CLAP features (a VST3's subcategories): the main category "
-                                "first, then the kind of plugin, such as reverb"))
-                .field("path", &PluginEntry::path, schema::string())
-                .field("shadowed", &PluginEntry::shadowed,
-                       schema::boolean().doc("Another location earlier on the plugin path has the "
-                                             "same id; fx.add by id uses that one"))
-                .build();
-        c.result = schema::object<PluginList>("plugin_list")
-                       .field("plugins", &PluginList::plugins, schema::arrayOf(entry))
-                       .field("scan", &PluginList::scan, plugin_commands::scanReportSchema())
-                       .build();
+        c.result = plugin_commands::listSchema(Listing::Engine);
         c.examples = {{"Find a test synth", j(R"({"filter":"test.sine"})"),
                        j(R"({"plugins":"<any>","scan":"<any>"})"), "empty"}};
         c.run = [](const PluginArgs& a, Context& ctx) -> Result<PluginList> {
             auto found = app(ctx).plugins();
             if (!found) return std::move(found).error();
-            PluginList out;
-            out.scan = plugin_commands::scanReport(app(ctx).pluginScanReport());
-            for (std::size_t i = 0; i < found->size(); ++i) {
-                const auto& p = (*found)[i];
-                if (a.filter && p.id.find(*a.filter) == std::string::npos &&
-                    p.name.find(*a.filter) == std::string::npos &&
-                    p.vendor.find(*a.filter) == std::string::npos)
-                    continue;
-                PluginEntry e{p.id,       p.name,          p.vendor, p.format,  p.instrument,
-                              p.semantic, p.path.string(), {},       p.features};
-                if (host::shadowed(*found, i)) e.shadowed = true;
-                out.plugins.push_back(std::move(e));
-            }
-            return out;
+            return pluginList(Listing::Engine, *found, app(ctx).pluginScanReport(),
+                              a.filter.value_or(""));
         };
         addChecked(registry, std::move(c));
     }();
@@ -140,27 +97,7 @@ void registerPluginCommands(cmd::Registry& registry) {
                      .field("wait", &ScanArgs::wait,
                             schema::boolean().doc("false: scan in the background (default true)"))
                      .build();
-        auto entry =
-            schema::object<PluginEntry>("plugin_entry")
-                .field("id", &PluginEntry::id, schema::string())
-                .field("name", &PluginEntry::name, schema::string())
-                .field("vendor", &PluginEntry::vendor, schema::string())
-                .field("format", &PluginEntry::format, schema::string().doc("clap or vst3"))
-                .field("instrument", &PluginEntry::instrument, schema::boolean())
-                .field("semantic", &PluginEntry::semantic, schema::boolean())
-                .field("features", &PluginEntry::features,
-                       schema::arrayOf(schema::string())
-                           .doc("CLAP features (a VST3's subcategories): the main category "
-                                "first, then the kind of plugin, such as reverb"))
-                .field("path", &PluginEntry::path, schema::string())
-                .field("shadowed", &PluginEntry::shadowed, schema::boolean())
-                .build();
-        c.result = schema::object<PluginList>("plugin_list")
-                       .field("plugins", &PluginList::plugins, schema::arrayOf(entry))
-                       .field("scan", &PluginList::scan, plugin_commands::scanReportSchema())
-                       .field("job", &PluginList::job,
-                              schema::string().doc("the background scan (wait: false)"))
-                       .build();
+        c.result = plugin_commands::listSchema(Listing::Scan);
         c.examples = {{"Scan", j("{}"), j(R"({"plugins":"<any>","scan":"<any>"})"), "empty"}};
         c.run = [](const ScanArgs& a, Context& ctx) -> Result<PluginList> {
             EngineApp& engine = app(ctx);
@@ -202,15 +139,7 @@ void registerPluginCommands(cmd::Registry& registry) {
             }
             auto found = engine.plugins(wait);
             if (!found) return std::move(found).error();
-            PluginList out;
-            out.scan = plugin_commands::scanReport(engine.pluginScanReport());
-            for (std::size_t i = 0; i < found->size(); ++i) {
-                const auto& p = (*found)[i];
-                PluginEntry e{p.id,       p.name,          p.vendor, p.format,  p.instrument,
-                              p.semantic, p.path.string(), {},       p.features};
-                if (host::shadowed(*found, i)) e.shadowed = true;
-                out.plugins.push_back(std::move(e));
-            }
+            auto out = pluginList(Listing::Scan, *found, engine.pluginScanReport());
             out.job = std::move(job);
             return out;
         };
@@ -236,9 +165,9 @@ void registerPluginCommands(cmd::Registry& registry) {
                      .field("mode", &OverrideArgs::mode, loadModeSchema())
                      .build();
         c.result = schema::object<OverrideResult>("plugin_override_result")
-                       .field("plugin", &OverrideResult::plugin, schema::string())
-                       .field("name", &OverrideResult::name, schema::string())
-                       .field("format", &OverrideResult::format, schema::string())
+                       .field("plugin", &OverrideResult::plugin)
+                       .field("name", &OverrideResult::name)
+                       .field("format", &OverrideResult::format)
                        .field("mode", &OverrideResult::mode, loadModeSchema())
                        .field("changed", &OverrideResult::changed,
                               schema::boolean().doc("false: it was set that way already"))
@@ -276,15 +205,15 @@ void registerPluginCommands(cmd::Registry& registry) {
         c.tags = {"plugin"};
         c.args = schema::object<NoArgs>("plugin_overrides_args").build();
         auto entry = schema::object<OverrideEntry>("plugin_override_entry")
-                         .field("plugin", &OverrideEntry::plugin, schema::string())
-                         .field("name", &OverrideEntry::name, schema::string())
-                         .field("format", &OverrideEntry::format, schema::string())
+                         .field("plugin", &OverrideEntry::plugin)
+                         .field("name", &OverrideEntry::name)
+                         .field("format", &OverrideEntry::format)
                          .field("mode", &OverrideEntry::mode, loadModeSchema())
-                         .field("fx", &OverrideEntry::fx, schema::arrayOf(schema::string()))
+                         .field("fx", &OverrideEntry::fx)
                          .build();
         c.result = schema::object<OverrideList>("plugin_override_list")
                        .field("overrides", &OverrideList::overrides, schema::arrayOf(entry))
-                       .field("bridge_available", &OverrideList::bridgeAvailable, schema::boolean())
+                       .field("bridge_available", &OverrideList::bridgeAvailable)
                        .build();
         c.examples = {
             {"None set", j("{}"), j(R"({"overrides":[],"bridge_available":"<any>"})"), "empty"}};

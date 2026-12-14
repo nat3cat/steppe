@@ -248,8 +248,8 @@ void registerGuiCommands(cmd::Registry& registry, const UiState& ui) {
         "correctness.";
     c.tags = {"gui"};
     c.result = schema::object<Selection>("selection")
-                   .field("tracks", &Selection::tracks, schema::arrayOf(schema::string()))
-                   .field("items", &Selection::items, schema::arrayOf(schema::string()))
+                   .field("tracks", &Selection::tracks)
+                   .field("items", &Selection::items)
                    .build();
     c.examples = {{"Read the selection", json::Value::object(),
                    *json::parse(R"({"tracks": [], "items": []})"), "empty"}};

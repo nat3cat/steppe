@@ -28,7 +28,7 @@ schema::Schema<PresetFile> presetFileSchema() {
         .field("schema", &PresetFile::schema,
                schema::string().pattern("^supple\\.render-preset/1\\.[0-9]+$",
                                         "supple.render-preset/1.0"))
-        .field("name", &PresetFile::name, schema::string())
+        .field("name", &PresetFile::name)
         .field("settings", &PresetFile::settings, rs::settingsSchema())
         .build();
 }

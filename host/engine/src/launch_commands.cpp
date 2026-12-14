@@ -210,15 +210,15 @@ std::string playsName(Engine::TrackLaunch::Plays p) {
 
 schema::Schema<LaunchDone> launchDoneSchema() {
     auto target = schema::object<LaunchTarget>("launch_target")
-                      .field("track", &LaunchTarget::track, schema::string())
-                      .field("clip", &LaunchTarget::clip, schema::string())
+                      .field("track", &LaunchTarget::track)
+                      .field("clip", &LaunchTarget::clip)
                       .build();
     return schema::object<LaunchDone>("launch_done")
-        .field("action", &LaunchDone::action, schema::string())
+        .field("action", &LaunchDone::action)
         .field("tracks", &LaunchDone::tracks, schema::arrayOf(target))
-        .field("beat", &LaunchDone::beat, schema::number())
-        .field("seconds", &LaunchDone::seconds, schema::number())
-        .field("started", &LaunchDone::started, schema::boolean())
+        .field("beat", &LaunchDone::beat)
+        .field("seconds", &LaunchDone::seconds)
+        .field("started", &LaunchDone::started)
         .build();
 }
 
@@ -393,32 +393,32 @@ void registerLaunchCommands(cmd::Registry& registry) {
             "(no tracks).";
         c.tags = {"clip launcher", "transport"};
         auto queued = schema::object<LaunchQueued>("launch_queued")
-                          .field("action", &LaunchQueued::action, schema::string())
-                          .field("clip", &LaunchQueued::clip, schema::string())
-                          .field("beat", &LaunchQueued::beat, schema::number())
-                          .field("seconds", &LaunchQueued::seconds, schema::number())
+                          .field("action", &LaunchQueued::action)
+                          .field("clip", &LaunchQueued::clip)
+                          .field("beat", &LaunchQueued::beat)
+                          .field("seconds", &LaunchQueued::seconds)
                           .build();
         auto track = schema::object<LaunchTrackState>("launch_track_state")
-                         .field("track", &LaunchTrackState::track, schema::string())
-                         .field("plays", &LaunchTrackState::plays, schema::string())
-                         .field("clip", &LaunchTrackState::clip, schema::string())
-                         .field("position", &LaunchTrackState::position, schema::number())
+                         .field("track", &LaunchTrackState::track)
+                         .field("plays", &LaunchTrackState::plays)
+                         .field("clip", &LaunchTrackState::clip)
+                         .field("position", &LaunchTrackState::position)
                          .field("queued", &LaunchTrackState::queued, queued)
                          .field("followed", &LaunchTrackState::followed,
                                 schema::enumeration<Engine::TrackLaunch::Followed>(
                                     {{Engine::TrackLaunch::Followed::None, "none"},
                                      {Engine::TrackLaunch::Followed::Key, "key"},
                                      {Engine::TrackLaunch::Followed::Chords, "chords"}}))
-                         .field("follow_budget", &LaunchTrackState::followBudget, schema::boolean())
+                         .field("follow_budget", &LaunchTrackState::followBudget)
                          .build();
         c.result = schema::object<LaunchStateResult>("launch_state")
-                       .field("playing", &LaunchStateResult::playing, schema::boolean())
-                       .field("capturing", &LaunchStateResult::capturing, schema::boolean())
-                       .field("capture_ends", &LaunchStateResult::captureEnds, schema::number())
-                       .field("capture_kept", &LaunchStateResult::captureKept, schema::boolean())
+                       .field("playing", &LaunchStateResult::playing)
+                       .field("capturing", &LaunchStateResult::capturing)
+                       .field("capture_ends", &LaunchStateResult::captureEnds)
+                       .field("capture_kept", &LaunchStateResult::captureKept)
                        .field("capture_version", &LaunchStateResult::captureVersion,
                               schema::integer().min(0))
-                       .field("unlogged", &LaunchStateResult::unlogged, schema::boolean())
+                       .field("unlogged", &LaunchStateResult::unlogged)
                        .field("tracks", &LaunchStateResult::tracks, schema::arrayOf(track))
                        .build();
         c.errors = {{"engine.stopped", "the engine is not running", "engine.start first"}};
@@ -494,19 +494,19 @@ void registerLaunchCommands(cmd::Registry& registry) {
             "launch.commit.stretched where its items cannot play that audio back bit for bit.";
         c.tags = {"clip launcher", "transport", "recording"};
         c.args = schema::object<CaptureArg>("launch_capture_args")
-                     .field("on", &CaptureArg::on, schema::boolean())
+                     .field("on", &CaptureArg::on)
                      .field("quantize", &CaptureArg::quantize,
                             model::launchQuantizeSchema().doc(
                                 "on: false only: end at this quantize's next boundary (none, or "
                                 "left out: now)"))
                      .build();
         c.result = schema::object<CaptureDone>("launch_capture")
-                       .field("on", &CaptureDone::on, schema::boolean())
-                       .field("from", &CaptureDone::from, schema::number())
-                       .field("to", &CaptureDone::to, schema::number())
-                       .field("ends_at", &CaptureDone::endsAt, schema::number())
+                       .field("on", &CaptureDone::on)
+                       .field("from", &CaptureDone::from)
+                       .field("to", &CaptureDone::to)
+                       .field("ends_at", &CaptureDone::endsAt)
                        .field("version", &CaptureDone::version, schema::integer().min(0))
-                       .field("warnings", &CaptureDone::warnings, schema::arrayOf(schema::string()))
+                       .field("warnings", &CaptureDone::warnings)
                        .build();
         c.errors = {{"engine.stopped", "the engine is not running", "engine.start first"},
                     {"launch.later", "the transport is relocating, or the playrate is changing",
@@ -575,14 +575,14 @@ void registerLaunchCommands(cmd::Registry& registry) {
         c.tags = {"clip launcher", "recording", "item"};
         c.args = commitArgsSchema();
         auto section = schema::object<CommittedSection>("committed_section")
-                           .field("scene", &CommittedSection::scene, schema::string())
-                           .field("region", &CommittedSection::region, schema::string())
-                           .field("start", &CommittedSection::start, schema::number())
-                           .field("end", &CommittedSection::end, schema::number())
+                           .field("scene", &CommittedSection::scene)
+                           .field("region", &CommittedSection::region)
+                           .field("start", &CommittedSection::start)
+                           .field("end", &CommittedSection::end)
                            .build();
         auto mismatch =
             schema::object<CommittedMismatch>("committed_mismatch")
-                .field("clip", &CommittedMismatch::clip, schema::string())
+                .field("clip", &CommittedMismatch::clip)
                 .field("kind", &CommittedMismatch::kind,
                        schema::enumeration<std::string>({{"key", "key"}, {"chord", "chord"}})
                            .doc("What differs: the key, or (in the same key) the chord."))
@@ -599,8 +599,8 @@ void registerLaunchCommands(cmd::Registry& registry) {
                        schema::integer().doc("The first project bar where they differ."))
                 .build();
         c.result = schema::object<CommitDone>("launch_commit")
-                       .field("tracks", &CommitDone::tracks, schema::arrayOf(schema::string()))
-                       .field("items", &CommitDone::items, schema::arrayOf(schema::string()))
+                       .field("tracks", &CommitDone::tracks)
+                       .field("items", &CommitDone::items)
                        .field("sections", &CommitDone::sections, schema::arrayOf(section))
                        .field("mismatches", &CommitDone::mismatches,
                               schema::arrayOf(mismatch).doc(
@@ -612,7 +612,7 @@ void registerLaunchCommands(cmd::Registry& registry) {
                                        "arrangement audio played under a master playrate that "
                                        "kept the pitch, as its launch.commit.stretched warning "
                                        "says: those items do not play it back bit for bit."))
-                       .field("from", &CommitDone::from, schema::number())
+                       .field("from", &CommitDone::from)
                        .field("to", &CommitDone::to,
                               schema::number().doc(
                                   "The capture's end, or later where a clip still fading out at "

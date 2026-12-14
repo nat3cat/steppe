@@ -334,8 +334,8 @@ void registerFor(cmd::Registry& registry, model::Kind kind) {
                    schema::string().minLength(1).doc("The control: " + controlNames(kind)));
         c.args = learnBindingArgFields(args).build();
         c.result = schema::object<LearnSetResult>(prefix + "_learn_set_result")
-                       .field("param", &LearnSetResult::param, schema::string())
-                       .field("control", &LearnSetResult::control, schema::string())
+                       .field("param", &LearnSetResult::param)
+                       .field("control", &LearnSetResult::control)
                        .build();
         if (route)
             c.examples = {
@@ -420,7 +420,7 @@ void registerFor(cmd::Registry& registry, model::Kind kind) {
                      .field(key, &LearnListArgs::target, idS)
                      .build();
         c.result = schema::object<LearnList>(prefix + "_learn_list")
-                       .field("learn", &LearnList::learn, schema::any())
+                       .field("learn", &LearnList::learn)
                        .build();
         c.examples = {
             {"Every binding", json::Value::object(),

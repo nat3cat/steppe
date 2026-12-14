@@ -266,20 +266,20 @@ Result<Empty> removePoint(const model::Session& s, model::EditTxn& txn, ContextT
 
 auto keyInfoSchema() {
     return schema::object<KeyInfo>("context_key")
-        .field("id", &KeyInfo::id, schema::string())
-        .field("tonic", &KeyInfo::tonic, schema::string())
-        .field("scale", &KeyInfo::scale, schema::string())
-        .field("from_beat", &KeyInfo::fromBeat, schema::number())
-        .field("known", &KeyInfo::known, schema::boolean())
+        .field("id", &KeyInfo::id)
+        .field("tonic", &KeyInfo::tonic)
+        .field("scale", &KeyInfo::scale)
+        .field("from_beat", &KeyInfo::fromBeat)
+        .field("known", &KeyInfo::known)
         .build();
 }
 
 auto chordInfoSchema() {
     return schema::object<ChordInfo>("context_chord")
-        .field("id", &ChordInfo::id, schema::string())
-        .field("symbol", &ChordInfo::symbol, schema::string())
-        .field("from_beat", &ChordInfo::fromBeat, schema::number())
-        .field("known", &ChordInfo::known, schema::boolean())
+        .field("id", &ChordInfo::id)
+        .field("symbol", &ChordInfo::symbol)
+        .field("from_beat", &ChordInfo::fromBeat)
+        .field("known", &ChordInfo::known)
         .build();
 }
 
@@ -327,8 +327,8 @@ void registerContextCommands(cmd::Registry& registry) {
         c.tags = {"context"};
         c.args = schema::object<KeySetArgs>("key_set_args")
                      .field("at", &KeySetArgs::at, schema::number().min(0))
-                     .field("tonic", &KeySetArgs::tonic, schema::string())
-                     .field("scale", &KeySetArgs::scale, schema::string())
+                     .field("tonic", &KeySetArgs::tonic)
+                     .field("scale", &KeySetArgs::scale)
                      .field("to", &KeySetArgs::to, schema::number().min(0))
                      .build();
         c.result = idResultSchema();
@@ -375,7 +375,7 @@ void registerContextCommands(cmd::Registry& registry) {
         c.tags = {"context"};
         c.args = schema::object<ChordSetArgs>("chord_set_args")
                      .field("at", &ChordSetArgs::at, schema::number().min(0))
-                     .field("symbol", &ChordSetArgs::symbol, schema::string())
+                     .field("symbol", &ChordSetArgs::symbol)
                      .field("to", &ChordSetArgs::to, schema::number().min(0))
                      .build();
         c.result = idResultSchema();
@@ -424,17 +424,17 @@ void registerContextCommands(cmd::Registry& registry) {
                      .field("bar", &ContextAtArgs::bar, schema::integerOf<std::int64_t>().min(1))
                      .build();
         c.result = schema::object<ContextAtResult>("context_at")
-                       .field("beat", &ContextAtResult::beat, schema::number())
-                       .field("bar", &ContextAtResult::bar, schema::integer())
-                       .field("beat_in_bar", &ContextAtResult::beatInBar, schema::number())
+                       .field("beat", &ContextAtResult::beat)
+                       .field("bar", &ContextAtResult::bar)
+                       .field("beat_in_bar", &ContextAtResult::beatInBar)
                        .field("key", &ContextAtResult::key, keyInfoSchema())
                        .field("chord", &ContextAtResult::chord, chordInfoSchema())
                        .field("section", &ContextAtResult::section,
                               schema::object<SectionInfo>("context_section")
-                                  .field("id", &SectionInfo::id, schema::string())
-                                  .field("name", &SectionInfo::name, schema::string())
-                                  .field("start", &SectionInfo::start, schema::number())
-                                  .field("end", &SectionInfo::end, schema::number())
+                                  .field("id", &SectionInfo::id)
+                                  .field("name", &SectionInfo::name)
+                                  .field("start", &SectionInfo::start)
+                                  .field("end", &SectionInfo::end)
                                   .build())
                        .build();
         c.examples = {{"At bar 2", j(R"({"bar":2})"), j(R"({"beat":4,"bar":2,"beat_in_bar":1,
@@ -483,22 +483,21 @@ void registerContextCommands(cmd::Registry& registry) {
                      .field("from", &ContextGetArgs::from, schema::number().min(0))
                      .field("to", &ContextGetArgs::to, schema::number().min(0))
                      .build();
-        c.result =
-            schema::object<ContextGetResult>("context_get")
-                .field("text", &ContextGetResult::text, schema::string())
-                .field("points", &ContextGetResult::points,
-                       schema::arrayOf(schema::object<PointRow>("context_point_row")
-                                           .field("id", &PointRow::id, schema::string())
-                                           .field("type", &PointRow::type, schema::string())
-                                           .field("beat", &PointRow::beat, schema::number())
-                                           .field("bar", &PointRow::bar, schema::integer())
-                                           .field("tonic", &PointRow::tonic, schema::string())
-                                           .field("scale", &PointRow::scale, schema::string())
-                                           .field("symbol", &PointRow::symbol, schema::string())
-                                           .build()))
-                .field("key", &ContextGetResult::key, keyInfoSchema())
-                .field("chord", &ContextGetResult::chord, chordInfoSchema())
-                .build();
+        c.result = schema::object<ContextGetResult>("context_get")
+                       .field("text", &ContextGetResult::text)
+                       .field("points", &ContextGetResult::points,
+                              schema::arrayOf(schema::object<PointRow>("context_point_row")
+                                                  .field("id", &PointRow::id)
+                                                  .field("type", &PointRow::type)
+                                                  .field("beat", &PointRow::beat)
+                                                  .field("bar", &PointRow::bar)
+                                                  .field("tonic", &PointRow::tonic)
+                                                  .field("scale", &PointRow::scale)
+                                                  .field("symbol", &PointRow::symbol)
+                                                  .build()))
+                       .field("key", &ContextGetResult::key, keyInfoSchema())
+                       .field("chord", &ContextGetResult::chord, chordInfoSchema())
+                       .build();
         c.examples = {{"Nothing yet", j("{}"), j(R"({"points":[]})"), "empty"}};
         c.run = [](const ContextGetArgs& a, Context& ctx) -> Result<ContextGetResult> {
             const auto s = app(ctx).view();
@@ -568,16 +567,15 @@ void registerContextCommands(cmd::Registry& registry) {
             "chords both follow the text: to leave the key alone, include it. Errors name "
             "the bar; nothing is changed when one occurs.";
         c.tags = {"context"};
-        c.args = schema::object<WriteArgs>("context_write_args")
-                     .field("text", &WriteArgs::text, schema::string())
-                     .build();
+        c.args =
+            schema::object<WriteArgs>("context_write_args").field("text", &WriteArgs::text).build();
         c.result = schema::object<WriteResult>("context_write")
-                       .field("first_bar", &WriteResult::firstBar, schema::integer())
-                       .field("last_bar", &WriteResult::lastBar, schema::integer())
-                       .field("added", &WriteResult::added, schema::integer())
-                       .field("replaced", &WriteResult::replaced, schema::integer())
-                       .field("removed", &WriteResult::removed, schema::integer())
-                       .field("unchanged", &WriteResult::unchanged, schema::integer())
+                       .field("first_bar", &WriteResult::firstBar)
+                       .field("last_bar", &WriteResult::lastBar)
+                       .field("added", &WriteResult::added)
+                       .field("replaced", &WriteResult::replaced)
+                       .field("removed", &WriteResult::removed)
+                       .field("unchanged", &WriteResult::unchanged)
                        .build();
         c.examples = {{"Two bars of changes",
                        j(R"({"text":"1: key Eb major {Ebmaj7}:w\n2: {Cm7}:h {Fm7}:h\n"})"),

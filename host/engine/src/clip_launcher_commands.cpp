@@ -824,13 +824,13 @@ schema::Schema<ClipAddArgs> clipAddArgsSchema() {
     return schema::object<ClipAddArgs>("clip_add_args")
         .field("track", &ClipAddArgs::track, idArg("tr", "Track"))
         .field("scene", &ClipAddArgs::scene, idArg("sc", "Scene"))
-        .field("notation", &ClipAddArgs::notation, schema::string())
-        .field("audio_file", &ClipAddArgs::audioFile, schema::string())
-        .field("midi_file", &ClipAddArgs::midiFile, schema::string())
+        .field("notation", &ClipAddArgs::notation)
+        .field("audio_file", &ClipAddArgs::audioFile)
+        .field("midi_file", &ClipAddArgs::midiFile)
         .field("item", &ClipAddArgs::item, idArg("it", "Item"))
-        .field("pooled", &ClipAddArgs::pooled, schema::boolean())
+        .field("pooled", &ClipAddArgs::pooled)
         .defaultValue(false)
-        .field("name", &ClipAddArgs::name, schema::string())
+        .field("name", &ClipAddArgs::name)
         .field("context", &ClipAddArgs::context,
                schema::string().doc("The key and chords the clip was written against, as a lead "
                                     "sheet in clip bars (bar 1 is the clip's start): "
@@ -842,15 +842,15 @@ schema::Schema<ClipAddArgs> clipAddArgsSchema() {
 
 schema::Schema<ClipSetArgs> clipSetArgsSchema() {
     auto loop = schema::object<LoopArg>("clip_loop_arg")
-                    .field("on", &LoopArg::on, schema::boolean())
+                    .field("on", &LoopArg::on)
                     .field("start", &LoopArg::start, schema::number().min(0))
-                    .field("length", &LoopArg::length, schema::number())
+                    .field("length", &LoopArg::length)
                     .build();
     return schema::object<ClipSetArgs>("clip_set_args")
         .field("clip", &ClipSetArgs::clip, idArg("cl", "Clip"))
-        .field("name", &ClipSetArgs::name, schema::string())
-        .field("color", &ClipSetArgs::color, schema::string())
-        .field("mute", &ClipSetArgs::mute, schema::boolean())
+        .field("name", &ClipSetArgs::name)
+        .field("color", &ClipSetArgs::color)
+        .field("mute", &ClipSetArgs::mute)
         .field("gain_db", &ClipSetArgs::gainDb, schema::number().range(model::kSilenceDb, 24))
         .field("fade_in", &ClipSetArgs::fadeIn,
                schema::number().min(0).doc("Seconds of take time, from each pass's start."))
@@ -858,7 +858,7 @@ schema::Schema<ClipSetArgs> clipSetArgsSchema() {
         .field("fade_out", &ClipSetArgs::fadeOut,
                schema::number().min(0).doc("Seconds of take time, to each pass's end."))
         .field("fade_out_shape", &ClipSetArgs::fadeOutShape, model::schemaOf<model::FadeShape>())
-        .field("length", &ClipSetArgs::length, schema::number())
+        .field("length", &ClipSetArgs::length)
         .field("loop", &ClipSetArgs::loop, loop)
         .field("mode", &ClipSetArgs::mode, model::schemaOf<model::ClipMode>())
         .field("quantize", &ClipSetArgs::quantize,
@@ -965,8 +965,8 @@ void registerSceneCommands(cmd::Registry& registry) {
             "move one column right. A project holds at most 1024 scenes.";
         c.tags = {"clip launcher", "scene"};
         c.args = schema::object<SceneAddArgs>("scene_add_args")
-                     .field("name", &SceneAddArgs::name, schema::string())
-                     .field("color", &SceneAddArgs::color, schema::string())
+                     .field("name", &SceneAddArgs::name)
+                     .field("color", &SceneAddArgs::color)
                      .field("at", &SceneAddArgs::at,
                             schema::integer().range(0, model::kMaxScenes).doc("Column, 0-based."))
                      .build();
@@ -1005,8 +1005,8 @@ void registerSceneCommands(cmd::Registry& registry) {
         c.tags = {"clip launcher", "scene"};
         c.args = schema::object<SceneSetArgs>("scene_set_args")
                      .field("scene", &SceneSetArgs::scene, sceneIdArg())
-                     .field("name", &SceneSetArgs::name, schema::string())
-                     .field("color", &SceneSetArgs::color, schema::string())
+                     .field("name", &SceneSetArgs::name)
+                     .field("color", &SceneSetArgs::color)
                      .build();
         c.examples = {
             {"Rename", j(R"({"scene": "sc_1", "name": "Verse 1"})"), j("{}"), "song_with_clip"}};
@@ -1087,11 +1087,11 @@ void registerSceneCommands(cmd::Registry& registry) {
         c.summary = "List scenes in column order with clip counts.";
         c.tags = {"clip launcher", "scene"};
         auto entry = schema::object<SceneEntry>("scene_entry")
-                         .field("id", &SceneEntry::id, schema::string())
-                         .field("name", &SceneEntry::name, schema::string())
-                         .field("color", &SceneEntry::color, schema::string())
-                         .field("order", &SceneEntry::order, schema::integer())
-                         .field("clips", &SceneEntry::clips, schema::integer())
+                         .field("id", &SceneEntry::id)
+                         .field("name", &SceneEntry::name)
+                         .field("color", &SceneEntry::color)
+                         .field("order", &SceneEntry::order)
+                         .field("clips", &SceneEntry::clips)
                          .build();
         c.result = schema::object<SceneList>("scene_list")
                        .field("scenes", &SceneList::scenes, schema::arrayOf(entry))
@@ -1141,15 +1141,14 @@ void registerClipCommands(cmd::Registry& registry) {
             "follows them live (ADR-0098).";
         c.tags = {"clip launcher", "clip"};
         c.args = clipAddArgsSchema();
-        c.result =
-            schema::object<ClipAddResult>("clip_add")
-                .field("clip", &ClipAddResult::clip, schema::string())
-                .field("takes", &ClipAddResult::takes, schema::arrayOf(schema::string()))
-                .field("source", &ClipAddResult::source, schema::string())
-                .field("kind", &ClipAddResult::kind, schema::string())
-                .field("length", &ClipAddResult::length, schema::number())
-                .field("warnings", &ClipAddResult::warnings, schema::arrayOf(schema::string()))
-                .build();
+        c.result = schema::object<ClipAddResult>("clip_add")
+                       .field("clip", &ClipAddResult::clip)
+                       .field("takes", &ClipAddResult::takes)
+                       .field("source", &ClipAddResult::source)
+                       .field("kind", &ClipAddResult::kind)
+                       .field("length", &ClipAddResult::length)
+                       .field("warnings", &ClipAddResult::warnings)
+                       .build();
         c.errors = {{"clip.track", "the track is not a channel", "put clips on a channel"},
                     {"clip.scene", "no such scene", "see scene.list, or add one with scene.add"},
                     {"clip.occupied", "the cell holds a clip", "choose an empty cell"},
@@ -1485,7 +1484,7 @@ void registerClipCommands(cmd::Registry& registry) {
                      .field("clip", &ClipDuplicateArgs::clip, clipIdArg())
                      .field("track", &ClipDuplicateArgs::track, idArg("tr", "Track"))
                      .field("scene", &ClipDuplicateArgs::scene, sceneIdArg())
-                     .field("pooled", &ClipDuplicateArgs::pooled, schema::boolean())
+                     .field("pooled", &ClipDuplicateArgs::pooled)
                      .defaultValue(false)
                      .build();
         c.result = idResultSchema();
