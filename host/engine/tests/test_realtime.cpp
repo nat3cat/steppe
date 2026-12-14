@@ -7624,6 +7624,15 @@ TEST_CASE(
         if (shared) CHECK(peer->bridgePid() == pid);
         engine.stop();
 
+        // A render using an already quarantined pool reports the live
+        // failure as a warning and preserves the bypass latency and audio.
+        const auto again = requireValue(renderOffline(faulted.session, pool, {.endSeconds = 1.0}));
+        CHECK(again.outputLatency == latency);
+        CHECK(again.audio.channels == ref.audio.channels);
+        CHECK(std::any_of(again.warnings.begin(), again.warnings.end(), [&](const auto& warning) {
+            return warning.find(failure.code) != std::string::npos;
+        }));
+
         const auto& cap = backend.capture();
         REQUIRE(cap.channels.size() == 2);
         REQUIRE(cap.frames() >= latency + 48000);

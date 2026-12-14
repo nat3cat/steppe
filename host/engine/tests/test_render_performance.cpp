@@ -906,6 +906,11 @@ TEST_CASE("each render.* command declares every code its sources answer (round 1
         const std::string_view which(name);
         for (const auto& [c, file] : renderCodes) {
             if (others.count(c)) continue;
+            // InstancePool reports existing quarantine as a warning. A new
+            // failure refuses the render with engine.process_error (test_realtime).
+            if (file == "host/engine/src/offline.cpp" &&
+                (c == "engine.plugin_process" || c == "engine.plugin_nonfinite"))
+                continue;
             if (which == "render.regions" && performance(c)) continue;
             if (which == "render.dry-run" && runOnly.count(c)) continue;
             if ((which == "render.mix" || which == "render.stems") && c == "region.unknown")
