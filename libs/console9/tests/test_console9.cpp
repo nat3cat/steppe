@@ -136,6 +136,16 @@ void staticNull(bool encoder) {
                         port.process(in, out, n);
                         reference->process(in, refOut, int32_t(n));
                         for (uint32_t i = 0; i < n; ++i) {
+                            if (i == n - 1 && !stats.endpoints &&
+                                (!identical(out[0][i], refOut[0][i]) ||
+                                 !identical(out[1][i], refOut[1][i]))) {
+                                std::printf(
+                                    "First endpoint mismatch: fader=%a pan=%a in=(%a,%a) "
+                                    "got=(%a,%a) reference=(%a,%a)\n",
+                                    double(B), double(A), double(in[0][i]), double(in[1][i]),
+                                    double(out[0][i]), double(out[1][i]), double(refOut[0][i]),
+                                    double(refOut[1][i]));
+                            }
                             stats.add(out[0][i], refOut[0][i], i == n - 1);
                             stats.add(out[1][i], refOut[1][i], i == n - 1);
                             if (p != 4) ordinary.add(out[0][i], refOut[0][i], false);

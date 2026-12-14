@@ -1,5 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Supple Audio
+# With clang-cl, even equally optimized callers can lower pow(x, 2) differently.
+# Keep the native fader, its reference and the diagnostic on the same CRT call.
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  add_compile_options(/clang:-fno-builtin-pow)
+endif()
 supple_add_library(console9 SOURCES src/console9.cpp DEPS supple::core-base)
 # Match optimization across the port, upstream and the null-test diagnostic.
 # Some compilers fold pow(x, 2) into x*x only when optimizing, changing rounding.
