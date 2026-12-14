@@ -2106,6 +2106,46 @@ TEST_CASE("monitoring in the callback: the input is heard through the track, sto
     engine.stop();
 }
 
+TEST_CASE("a delayed seek or pause drops the playing note but keeps its track's monitored input" *
+          doctest::description("rt")) {
+    for (bool pause : {false, true}) {
+        CAPTURE(pause);
+        auto pool = makePool();
+        MediaCache media;
+        DummyBackend backend(constantInput(48000));
+        Engine engine(pool, media, {.workers = 0});
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 2}));
+        REQUIRE(engine.load(monitoring(synthSession())));
+        REQUIRE(engine.awaitPlan());
+        backend.run(8);
+        const auto& heard = backend.capture().channels[0];
+        const float input = heard[256];
+        REQUIRE(input > 0);
+        const auto inputOnly = [&](int first, int end) {
+            return std::all_of(heard.begin() + first * 64, heard.begin() + end * 64,
+                               [input](float v) { return v == input; });
+        };
+        engine.play();
+        REQUIRE(engine.awaitTransport());
+        backend.run(48);
+        REQUIRE_FALSE(inputOnly(8, 56));
+        auto before = EngineTestAccess::rendererEpoch(engine);
+        if (pause)
+            engine.pause();
+        else
+            engine.seek(1.75);  // between notes
+        REQUIRE(engine.awaitTransport());
+        auto placed = EngineTestAccess::rendererEpoch(engine);
+        REQUIRE(before < placed);
+        EngineTestAccess::placedEpoch(engine, before);
+        backend.run(16);
+        EngineTestAccess::placedEpoch(engine, placed);
+        CHECK(inputOnly(56, 72));
+        backend.run(12);
+        CHECK(inputOnly(72, 84));
+    }
+}
+
 namespace {
 TEST_CASE("monitoring needs the arm; auto hears the input stopped, the timeline playing" *
           doctest::description("rt")) {
