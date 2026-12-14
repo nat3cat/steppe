@@ -11,6 +11,7 @@
 
 #include "../../../tests/file_platform.h"
 #include "../../../tests/wav_stream_test_support.h"
+#include "app_rig.h"
 #include "engine_fixture.h"
 #include "recording.h"
 #include "supple/audio/audio_file.h"
@@ -22,6 +23,7 @@
 using namespace supple;
 using namespace supple::engine;
 using namespace engine_fixture;
+using app_test::AppRig;
 namespace fs = std::filesystem;
 
 namespace supple::engine {
@@ -46,12 +48,28 @@ struct RecordingErrorTestAccess {
         }
     }
     static void passes(Engine& engine) { passes(*engine.control_.recorderOwned_); }
+    struct WriterStall {
+        detail::Recorder* recorder = nullptr;
+        explicit WriterStall(Engine& engine) : recorder(engine.control_.recorderOwned_.get()) {
+            REQUIRE(recorder);
+            recorder->writerStalled_.store(true, std::memory_order_release);
+            while (!recorder->writerStallAck_.load(std::memory_order_acquire))
+                recorder->writerStallAck_.wait(false);
+        }
+        WriterStall(const WriterStall&) = delete;
+        WriterStall& operator=(const WriterStall&) = delete;
+        void resume() {
+            if (recorder) {
+                recorder->writerStalled_.store(false, std::memory_order_release);
+                recorder = nullptr;
+            }
+        }
+        ~WriterStall() { resume(); }
+    };
     static void failNextAudioWrite(Engine& engine, audio::WavStreamWriterTestAccess::Fault& fault) {
-        auto& recorder = *engine.control_.recorderOwned_;
-        recorder.writerStalled_.store(true);
-        while (!recorder.writerStallAck_.load()) recorder.writerStallAck_.wait(false);
-        audio::WavStreamWriterTestAccess::inject(recorder.tracks_[0]->writer, fault);
-        recorder.writerStalled_.store(false);
+        WriterStall stall(engine);
+        audio::WavStreamWriterTestAccess::inject(engine.control_.recorderOwned_->tracks_[0]->writer,
+                                                 fault);
     }
     static void awaitError(Engine& engine) {
         auto& pending = engine.control_.recorderOwned_->tracks_[0]->errorPending;
@@ -193,6 +211,73 @@ TEST_CASE("audio write failure wakes the model before stop and retains the physi
     CHECK(failed->channels[0] == std::vector<float>(26, .25f));
     CHECK(healthy->channels[0] == std::vector<float>(512, .25f));
     app.stopEngine();
+}
+
+TEST_CASE_FIXTURE(
+    AppRig, "recording loop capacity warning reaches transport.stop and retained passes commit") {
+    run("track.add", R"({"name":"Input"})");
+    run("track.set", R"({"track":"tr_1","armed":true,"record_input":[1]})");
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 1},
+                             {.anticipative = false, .workers = 0}));
+    struct EngineGuard {
+        EngineApp& target;
+        ~EngineGuard() { target.stopEngine(); }
+    } stopEngine{*app};
+    run("transport.loop", R"({"start_seconds":0,"end_seconds":0.0013333333333333333})");
+    run("transport.record");
+    // Hold the writer so the 4096-slot segment ring fills deterministically while the
+    // 10-second audio ring (480,000 frames > 4097 * 64) absorbs input without IO overflow.
+    RecordingErrorTestAccess::WriterStall stall(*app->engine());
+    backend.run(4100);
+    app->tick();
+    std::size_t errors = 0;
+    std::string errorFile;
+    for (const auto& [topic, payload] : app->takeEvents()) {
+        if (topic != "record.error") continue;
+        ++errors;
+        REQUIRE(payload.find("track"));
+        REQUIRE(payload.find("file"));
+        REQUIRE(payload.find("code"));
+        REQUIRE(payload.find("path"));
+        REQUIRE(payload.find("message"));
+        REQUIRE(payload.find("hint"));
+        CHECK(payload.find("track")->asString() == "tr_1");
+        errorFile = payload.find("file")->asString();
+        CHECK(errorFile.find("Input-1.wav") != std::string::npos);
+        CHECK(payload.find("code")->asString() == "recording.loop_runs_full");
+        CHECK(payload.find("path")->asString() == "/recording");
+        CHECK_FALSE(payload.find("message")->asString().empty());
+        CHECK_FALSE(payload.find("hint")->asString().empty());
+    }
+    CHECK(errors == 1);
+    CHECK(app->engine()->recording());
+    app->tick();
+    for (const auto& [topic, payload] : app->takeEvents()) {
+        (void)payload;
+        CHECK(topic != "record.error");
+    }
+    stall.resume();
+    auto stopped = run("transport.stop");
+    REQUIRE(stopped["recorded"].size() == 1);
+    auto info = stopped["recorded"].at(0);
+    CHECK(info["lost_frames"].asInt() == 0);
+    REQUIRE(info["warnings"].size() == 1);
+    auto warning = info["warnings"].at(0);
+    CHECK(warning["code"].asString() == "recording.loop_runs_full");
+    CHECK(warning["path"].asString() == "/recording");
+    CHECK_FALSE(warning["message"].asString().empty());
+    CHECK_FALSE(warning["hint"].asString().empty());
+    CHECK(warning["track"].asString() == "tr_1");
+    CHECK(warning["file"].asString() == errorFile);
+    CHECK(info["takes"].size() == 4097);
+    CHECK(app->head().items.size() == 1);
+    app->tick();
+    for (const auto& [topic, payload] : app->takeEvents()) {
+        (void)payload;
+        CHECK(topic != "record.error");
+    }
+    app->stopEngine();
 }
 
 TEST_CASE("simultaneous recording names are distinct after ASCII case folding") {

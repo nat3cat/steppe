@@ -40,6 +40,11 @@ std::optional<RecordedPunch> parsePunch(const json::Value* value) {
         return {};
     return RecordedPunch{enabled->asBool(), start->asInt(), end->asInt()};
 }
+Error segmentOverflowError() {
+    return Error("recording.loop_runs_full",
+                 "recording stopped adding input because its segment transition ring overflowed",
+                 "/recording", "commit the retained passes and start a new recording");
+}
 }  // namespace
 
 Status validateRecordingPunch(RecordedPunch punch) {
@@ -90,7 +95,7 @@ Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info)
 
 Result<RecordingInfo> readSidecar(const std::filesystem::path& wav,
                                   const std::filesystem::path& root) {
-    auto text = readRecoveryText(root, sidecarPath(wav), 1 << 20);
+    auto text = readRecoveryText(root, sidecarPath(wav), std::size_t(256) << 20);
     if (!text) return std::move(text).error();
     auto v = json::parse(*text);
     if (!v) return std::move(v).error();
@@ -184,7 +189,13 @@ RecordedTake placeMidi(const MidiCapture& c) {
         // ev.at counts captured frames like an audio file's frames; the
         // runs are in those units, already shifted by the latency.
         std::size_t k = 0;
-        while (k + 1 < r.segments.size() && r.segments[k + 1].fileFrame <= ev.at) ++k;
+        if (!r.segments.empty()) {
+            const auto it = std::upper_bound(
+                r.segments.begin(), r.segments.end(), ev.at,
+                [](std::int64_t at, const RecordedSegment& seg) { return at < seg.fileFrame; });
+            k = it == r.segments.begin() ? 0
+                                         : static_cast<std::size_t>(it - r.segments.begin() - 1);
+        }
         const RecordedSegment sg =
             r.segments.empty() ? RecordedSegment{0, r.startSample} : r.segments[k];
         RecordedMidiEvent e;
@@ -225,11 +236,12 @@ RecordedTake placeMidi(const MidiCapture& c) {
             return std::tuple{a.run, a.timeline, rank(a)} < std::tuple{b.run, b.timeline, rank(b)};
         });
     }
-    if (c.runsFull)
-        r.warnings.emplace_back("recording.loop_runs_full",
-                                "recording stopped adding input because its loop run table is full",
-                                "/recording",
-                                "commit the retained passes and start a new recording");
+    if (c.runsFull) {
+        const Error err = segmentOverflowError();
+        r.failure = err;
+        r.error = err.toString();
+        r.warnings.push_back(err);
+    }
     return r;
 }
 
@@ -575,24 +587,32 @@ std::vector<RecordingError> Recorder::takeErrors() {
     for (auto& t : tracks_)
         if (t->errorPending.exchange(false, std::memory_order_acquire))
             errors.push_back({t->target.track, t->target.file, t->firstError.error()});
+    if (segmentOverflowPending_.exchange(false, std::memory_order_acquire)) {
+        const Error err = segmentOverflowError();
+        for (auto& t : tracks_) errors.push_back({t->target.track, t->target.file, err});
+        for (auto& t : midiTracks_) errors.push_back({t->target.track, t->target.file, err});
+        if (tracks_.empty() && midiTracks_.empty()) errors.push_back({{}, {}, err});
+    }
     return errors;
 }
 
 void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::uint32_t frames,
                        std::int64_t pos, std::span<const ProcessedInput> processed) SUPPLE_RT {
-    if (frames == 0 || runsFull_) return;
+    if (frames == 0 || runsFull_.load(std::memory_order_relaxed)) return;
     if (!started_.load(std::memory_order_relaxed)) {
         // What the performer heard at `pos` reaches us a round trip later.
         start_.store(pos - latency_, std::memory_order_relaxed);
         started_.store(true, std::memory_order_release);
     } else if (pos != expected_ &&  // a loop wrap: a new run on the timeline
                !(driftTolerant_ && std::abs(pos - expected_) < static_cast<std::int64_t>(frames))) {
-        const std::size_t n = segmentCount_.load(std::memory_order_relaxed);
-        if (n < kMaxSegments) {
-            segments_[n] = {captured_, pos};
-            segmentCount_.store(n + 1, std::memory_order_release);
+        const std::size_t w = segmentWrite_.load(std::memory_order_relaxed);
+        if (w - segmentRead_.load(std::memory_order_acquire) < kSegmentRing) {
+            segmentRing_[w % kSegmentRing] = {captured_, pos};
+            segmentWrite_.store(w + 1, std::memory_order_release);
         } else {
-            runsFull_ = true;
+            runsFull_.store(true, std::memory_order_release);
+            segmentOverflowPending_.store(true, std::memory_order_release);
+            if (mainWake_) mainWake_->notify();
             return;
         }
     }
@@ -600,11 +620,19 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
     static constexpr int kPair[2] = {0, 1};
     for (auto& t : tracks_) {
         const ProcessedInput* own = nullptr;
-        for (const ProcessedInput& p : processed)
-            if (p.track == t->target.track) {
-                own = &p;
-                break;
+        if (!processed.empty()) {
+            if (t->processedHint < processed.size() &&
+                processed[t->processedHint].track == t->target.track) {
+                own = &processed[t->processedHint];
+            } else {
+                for (std::size_t i = 0; i < processed.size(); ++i)
+                    if (processed[i].track == t->target.track) {
+                        t->processedHint = i;
+                        own = &processed[i];
+                        break;
+                    }
             }
+        }
         if (t->target.output ||
             t->target.rackInput) {  // rendered signal; none this part: pad silence
             const auto from = static_cast<std::uint32_t>(std::min<std::int64_t>(frames, t->skip));
@@ -641,7 +669,7 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
 void Recorder::captureMidi(std::span<const MidiInputEvent> events, std::uint32_t offset,
                            std::uint32_t frames, std::int64_t pos) SUPPLE_RT {
     (void)pos;  // placed by finish() from the captured position and the runs
-    if (runsFull_ || midiTracks_.empty() || events.empty() ||
+    if (runsFull_.load(std::memory_order_relaxed) || midiTracks_.empty() || events.empty() ||
         !started_.load(std::memory_order_relaxed))
         return;
     // capture() has counted this part: it began at captured_ - frames.
@@ -681,10 +709,9 @@ void Recorder::openJournal(Journal& t, const std::filesystem::path& path) {
 }
 
 void Recorder::appendJournal(Journal& t, const RecordTarget& target,
-                             std::span<const MidiEvent> events, std::int64_t frames,
-                             RecordedPunch punch) {
-    const auto captured = published_.load(std::memory_order_acquire);
-    const auto runs = segmentCount_.load(std::memory_order_acquire);
+                             std::span<const MidiEvent> events, std::int64_t captured,
+                             std::int64_t frames, RecordedPunch punch) {
+    const auto runs = segments_.size();
     const bool audio = !target.midi;
     std::string out;
     if (!t.header) {
@@ -748,11 +775,13 @@ void Recorder::appendJournal(Journal& t, const RecordTarget& target,
 
 void Recorder::writeJournals(bool sync) {
     if (!started_.load(std::memory_order_acquire)) return;
+    const auto captured = published_.load(std::memory_order_acquire);
+    drainSegments();
     const auto punch = getPunch();
     auto write = [&](Journal& t, const RecordTarget& target, std::span<const MidiEvent> events,
                      std::int64_t frames) {
         if (!t.journal || !t.journalError) return;
-        appendJournal(t, target, events, frames, punch);
+        appendJournal(t, target, events, captured, frames, punch);
         if (t.journalError && (sync ? !files::syncFile(t.journal) : std::fflush(t.journal) != 0))
             t.journalError =
                 Error("record.journal", "cannot flush " + t.journalFile.string(), "/recording",
@@ -807,7 +836,8 @@ void Recorder::pushMidi(MidiTrack& track, const MidiEvent& event) SUPPLE_RT {
 
 void Recorder::captureRoutedMidi(model::Id track, std::span<const RoutedMidiEvent> events,
                                  std::uint32_t frames) SUPPLE_RT {
-    if (runsFull_ || !started_.load(std::memory_order_relaxed)) return;
+    if (runsFull_.load(std::memory_order_relaxed) || !started_.load(std::memory_order_relaxed))
+        return;
     for (auto& t : midiTracks_) {
         if (t->target.track != track || !t->target.midi->routed) continue;
         for (const auto& event : events) {
@@ -830,8 +860,16 @@ void Recorder::drainMidi() {
     }
 }
 
+void Recorder::drainSegments() {
+    const std::size_t end = segmentWrite_.load(std::memory_order_acquire);
+    const std::size_t start = segmentRead_.load(std::memory_order_relaxed);
+    if (start == end) return;
+    for (std::size_t r = start; r != end; ++r) segments_.push_back(segmentRing_[r % kSegmentRing]);
+    segmentRead_.store(end, std::memory_order_release);
+}
+
 void Recorder::lose(std::uint32_t frames) SUPPLE_RT {
-    if (runsFull_) return;
+    if (runsFull_.load(std::memory_order_relaxed)) return;
     if (frames == 0 || !started_.load(std::memory_order_relaxed)) return;
     for (auto& t : tracks_) t->overflow.fetch_add(frames, std::memory_order_relaxed);
 }
@@ -928,6 +966,7 @@ void Recorder::writerLoop() {
         writeSidecars();
         for (auto& t : tracks_) drain(*t, scratch);
         drainMidi();  // the MIDI rings too (bounded: a long performance must not overflow)
+        drainSegments();
         const auto at = now();
         const bool due = at >= checkpoint;
         if (due) {
@@ -943,7 +982,8 @@ void Recorder::writerLoop() {
     }
     writeSidecars();
     drainMidi();
-    for (auto& t : tracks_) drain(*t, scratch);    // what arrived before the stop
+    for (auto& t : tracks_) drain(*t, scratch);  // what arrived before the stop
+    drainSegments();
     for (auto& t : tracks_) padTo(*t, captured_);  // a final dropped tail has no next timestamp
     updateHeaders();
     writeJournals(true);
@@ -951,14 +991,14 @@ void Recorder::writerLoop() {
     // stopped-but-unhashed loop take still has every pass. No main-thread I/O.
     if (started_.load(std::memory_order_acquire)) {
         const auto start = start_.load(std::memory_order_relaxed);
-        const auto count = segmentCount_.load(std::memory_order_acquire);
         for (auto& t : tracks_) {
             RecordingInfo info{t->target.track,   start, rate_, {{0, start}}, finishingLoop_.start,
                                finishingLoop_.end};
-            for (std::size_t i = 0; i < count; ++i) {
-                const auto frame = segments_[i].fileFrame + latency_;
+            info.segments.reserve(segments_.size() + 1);
+            for (const RecordedSegment& sg : segments_) {
+                const auto frame = sg.fileFrame + latency_;
                 if (frame < static_cast<std::int64_t>(t->writer.frames()))
-                    info.segments.push_back({frame, segments_[i].timeline});
+                    info.segments.push_back({frame, sg.timeline});
             }
             info.frames = static_cast<std::int64_t>(t->writer.frames());
             info.punch = getPunch();
@@ -975,15 +1015,18 @@ std::vector<RecordedTake> Recorder::finish(LoopRange loop) {
     finishingLoop_ = loop;
     stop_.store(true, std::memory_order_release);
     if (writer_.joinable()) writer_.join();
+    drainMidi();
+    drainSegments();
     std::vector<RecordedTake> out;
     const std::int64_t start =
         started_.load(std::memory_order_acquire) ? start_.load(std::memory_order_relaxed) : 0;
+    const bool runsFull = runsFull_.load(std::memory_order_acquire);
     // A run captured at output position P from file frame F was heard a
     // round trip earlier: its first frame on the timeline is F + latency.
     std::vector<RecordedSegment> segments = {{0, start}};
-    const std::size_t count = segmentCount_.load(std::memory_order_acquire);
-    for (std::size_t i = 0; i < count; ++i)
-        segments.push_back({segments_[i].fileFrame + latency_, segments_[i].timeline});
+    segments.reserve(segments_.size() + 1);
+    for (const RecordedSegment& sg : segments_)
+        segments.push_back({sg.fileFrame + latency_, sg.timeline});
     const auto punch = getPunch();
     // MIDI (ADR-0016): placed by the rule a journal's recovery uses too.
     for (auto& t : midiTracks_) {
@@ -993,12 +1036,12 @@ std::vector<RecordedTake> Recorder::finish(LoopRange loop) {
         c.start = start;
         c.latency = latency_;
         c.midi = *t->target.midi;
-        c.runs.assign(segments_.begin(), segments_.begin() + static_cast<std::ptrdiff_t>(count));
+        c.runs = segments_;
         c.captured = captured_;
         c.loop = loop;
         c.events = t->drained;
         c.overflow = t->overflow.load();
-        c.runsFull = runsFull_;
+        c.runsFull = runsFull;
         c.punch = punch;
         RecordedTake r = placeMidi(c);
         // The journal, only if this recording created it: a file already at
@@ -1025,11 +1068,14 @@ std::vector<RecordedTake> Recorder::finish(LoopRange loop) {
             r.failure = t->firstError.error();
             r.error = r.failure->toString();
         }
-        if (runsFull_)
-            r.warnings.emplace_back(
-                "recording.loop_runs_full",
-                "recording stopped adding input because its loop run table is full", "/recording",
-                "commit the retained passes and start a new recording");
+        if (runsFull) {
+            const Error err = segmentOverflowError();
+            if (!r.failure) {
+                r.failure = err;
+                r.error = err.toString();
+            }
+            r.warnings.push_back(err);
+        }
         out.push_back(std::move(r));
     }
     return out;

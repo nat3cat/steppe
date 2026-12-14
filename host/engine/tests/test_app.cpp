@@ -3122,33 +3122,6 @@ TEST_CASE_FIXTURE(AppRig, "recovery reports corrupt sidecars and recovers the va
     CHECK(app->head().items.size() == 1);
 }
 
-TEST_CASE_FIXTURE(
-    AppRig, "recording loop capacity warning reaches transport.stop and retained passes commit") {
-    run("track.add", R"({"name":"Input"})");
-    REQUIRE(
-        d.execute({"track.set", j(R"({"track":"tr_1","armed":true,"record_input":[1]})"), kTest}));
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 1},
-                             {.anticipative = false}));
-    REQUIRE(d.execute({"transport.loop",
-                       j(R"({"start_seconds":0,"end_seconds":0.0013333333333333333})"), kTest}));
-    run("transport.record");
-    backend.run(4100);
-    auto stopped = run("transport.stop");
-    REQUIRE(stopped["recorded"].size() == 1);
-    auto info = stopped["recorded"].at(0);
-    REQUIRE(info["warnings"].size() == 1);
-    auto warning = info["warnings"].at(0);
-    CHECK(warning["code"].asString() == "recording.loop_runs_full");
-    CHECK(warning["path"].asString() == "/recording");
-    CHECK_FALSE(warning["hint"].asString().empty());
-    CHECK(warning["track"].asString() == "tr_1");
-    CHECK_FALSE(warning["file"].asString().empty());
-    CHECK(info["takes"].size() > 1);
-    CHECK(app->head().items.size() == 1);
-    app->stopEngine();
-}
-
 TEST_CASE_FIXTURE(AppRig, "recovery skips an overflowing recording start beside a valid file") {
     app->setupFixture(d, "recording_interrupted");
     const auto invalid = app->recordDir() / "Overflow-1.wav";

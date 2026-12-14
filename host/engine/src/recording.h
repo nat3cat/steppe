@@ -222,6 +222,7 @@ class Recorder {
         // `shift` how far the file runs behind the captured frames (ahead of
         // them when negative: the start is padded with silence).
         std::int64_t skip = 0, shift = 0;
+        std::size_t processedHint = 0;  // audio-thread index hint into processedInputs
     };
     // MIDI: events stamped with the captured-frame position they arrived at
     // (placed on the timeline by finish(), knowing the runs).
@@ -246,7 +247,9 @@ class Recorder {
     void closeJournals();
     void openJournal(Journal& journal, const std::filesystem::path& path);
     void appendJournal(Journal& journal, const RecordTarget& target,
-                       std::span<const MidiEvent> events, std::int64_t frames, RecordedPunch punch);
+                       std::span<const MidiEvent> events, std::int64_t captured,
+                       std::int64_t frames, RecordedPunch punch);
+    void drainSegments();
     void drain(Track& t, std::vector<float>& scratch);
     void padTo(Track& t, std::int64_t frame);
     void writeSidecars();
@@ -259,9 +262,8 @@ class Recorder {
     std::int64_t latency_;
     std::atomic<bool> started_{false};
     std::atomic<std::int64_t> start_{0};
-    // Audio thread: where the next captured frame would continue the run,
-    // frames captured so far, and the runs after the first (preallocated;
-    // read by finish() after capture has stopped).
+    // Audio thread: where the next captured frame would continue the run, and
+    // frames captured so far.
     std::int64_t expected_ = 0, captured_ = 0;
     // captured_ as of the end of the latest capture(), for the journals: a
     // MIDI event the writer has drained was captured no later than this.
@@ -273,10 +275,17 @@ class Recorder {
     LoopRange startLoop_;
     bool loopConfigured_ = false;
     bool driftTolerant_ = false;
-    bool runsFull_ = false;
-    static constexpr std::size_t kMaxSegments = 4096;
-    std::array<RecordedSegment, kMaxSegments> segments_{};
-    std::atomic<std::size_t> segmentCount_{0};
+    // Preallocated SPSC of timeline segment transitions (audio -> writer),
+    // drained into `segments_` on the writer thread (then read by finish()
+    // after joining it).
+    static constexpr std::size_t kSegmentRing = 4096;
+    static_assert((kSegmentRing & (kSegmentRing - 1)) == 0);
+    std::array<RecordedSegment, kSegmentRing> segmentRing_{};
+    alignas(64) std::atomic<std::size_t> segmentWrite_{0};
+    alignas(64) std::atomic<std::size_t> segmentRead_{0};
+    std::vector<RecordedSegment> segments_;  // writer thread, then finish() after join
+    std::atomic<bool> runsFull_{false};
+    std::atomic<bool> segmentOverflowPending_{false};
     LoopRange finishingLoop_;  // published to the writer by stop_ (capture already stopped)
     std::atomic<bool> stop_{false};
     std::atomic<bool> writerStalled_{false}, writerStallAck_{false};  // test access

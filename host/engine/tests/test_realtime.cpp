@@ -37,6 +37,7 @@
 
 #include <supple/audio/audio_file.h>
 #include <supple/base/files.h>
+#include <supple/base/main_thread_wake.h>
 #include <supple/base/thread.h>
 #include <supple/base/waitable.h>
 #include <supple/clap/semantic_params.h>
@@ -84,6 +85,10 @@ struct RecorderTestAccess {
     }
     static void stall(Recorder& recorder) { recorder.writerStalled_.store(true); }
     static bool stalled(const Recorder& recorder) { return recorder.writerStallAck_.load(); }
+    static void waitStalled(Recorder& recorder) {
+        while (!recorder.writerStallAck_.load(std::memory_order_acquire))
+            recorder.writerStallAck_.wait(false);
+    }
     static void resume(Recorder& recorder) { recorder.writerStalled_.store(false); }
 #if defined(__linux__)
     static bool failHeader(Recorder& recorder, std::size_t index) {
@@ -4390,29 +4395,245 @@ TEST_CASE("a failed header update keeps its error and spares the other targets (
     std::filesystem::remove_all(dir, ignored);
 }
 
-TEST_CASE("a full recording loop table keeps its runs and stops adding input") {
+TEST_CASE("a stalled segment ring overflow wakes immediately, reports once and recovers cleanly") {
     using Access = detail::RecorderTestAccess;
-    const auto dir = std::filesystem::temp_directory_path() /
-                     ("supple-rec-runs-" + std::to_string(supple::test::processId()));
-    std::filesystem::remove_all(dir);
-    detail::Recorder recorder({{Id{model::Kind::Track, 1}, {0}, dir / "take.wav", {}}}, 1, 0);
+    const auto dir = supple::test::uniqueTempDir("supple-rec-runs-");
+    struct Cleanup {
+        std::filesystem::path dir;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } cleanup{dir};
+    RecordTarget audioTarget{Id{model::Kind::Track, 1}, {0}, dir / "take.wav", {}};
+    RecordTarget midiTarget{
+        Id{model::Kind::Track, 2}, {}, dir / "take.midi.jsonl", RecordTarget::Midi{.ports = 1}};
+    MainThreadWake wake;
+    detail::Recorder recorder({audioTarget, midiTarget}, 500, 0);
+    recorder.setMainThreadWake(&wake);
+    recorder.setLoop({0, 1, true});
     Access::stall(recorder);
     REQUIRE(recorder.open());
-    REQUIRE(waitForRecorder([&] { return Access::stalled(recorder); }));
-    const float sample = .5f;
-    const float* input[] = {&sample};
-    for (int pass = 0; pass < 4100; ++pass) recorder.capture(input, 1, 1, 0);
+    Access::waitStalled(recorder);
+    // Pass 0 establishes start_; passes 1..4096 fill all 4096 SPSC segment ring slots.
+    for (int pass = 0; pass < 4097; ++pass) {
+        const float sample = pass == 0 ? .25f : pass == 4096 ? .75f : .5f;
+        const float* input[] = {&sample};
+        recorder.capture(input, 1, 1, 0);
+        if (pass == 0 || pass == 4096) {
+            const MidiInputEvent ev{
+                0, 0, 3, {0x90, static_cast<std::uint8_t>(pass == 0 ? 60 : 64), 100}};
+            recorder.captureMidi(std::span(&ev, 1), 0, 1, 0);
+        }
+    }
+    CHECK(recorder.takeErrors().empty());
+    CHECK_FALSE(wake.drain());
+    // Pass 4097 overflows the undrained segment ring: immediate wake + one-shot error.
+    for (int pass = 4097; pass < 4100; ++pass) {
+        const float dropped = -.5f;
+        const float* input[] = {&dropped};
+        recorder.capture(input, 1, 1, 0);
+        const MidiInputEvent ev{0, 0, 3, {0x90, 72, 100}};
+        recorder.captureMidi(std::span(&ev, 1), 0, 1, 0);
+    }
+    WaitItem ready{wake.waitable(), kWaitRead};
+    REQUIRE(waitFor(std::span(&ready, 1), -1) == 1);
+    CHECK(wake.drain());
+    const auto errors = recorder.takeErrors();
+    REQUIRE(errors.size() == 2);
+    CHECK(errors[0].track == audioTarget.track);
+    CHECK(errors[0].file == audioTarget.file);
+    CHECK(errors[0].error.code == "recording.loop_runs_full");
+    CHECK(errors[0].error.path == "/recording");
+    CHECK_FALSE(errors[0].error.hint.empty());
+    CHECK(errors[1].track == midiTarget.track);
+    CHECK(errors[1].file == midiTarget.file);
+    CHECK(errors[1].error.code == "recording.loop_runs_full");
+    CHECK(recorder.takeErrors().empty());  // strictly one-shot
     const auto takes = recorder.finish({0, 1, true});
-    REQUIRE(takes.size() == 1);
-    CHECK(takes[0].error.empty());
-    CHECK(takes[0].frames == 4097);
-    REQUIRE(takes[0].segments.size() == 4097);
-    CHECK(takes[0].segments.back().fileFrame == 4096);
-    REQUIRE(takes[0].warnings.size() == 1);
-    CHECK(takes[0].warnings[0].code == "recording.loop_runs_full");
-    const auto side = requireValue(detail::readSidecar(takes[0].file));
+    REQUIRE(takes.size() == 2);
+    const auto& midi = takes[0].isMidi ? takes[0] : takes[1];
+    const auto& audio = takes[0].isMidi ? takes[1] : takes[0];
+    REQUIRE(audio.failure.has_value());
+    CHECK(audio.failure->code == "recording.loop_runs_full");
+    CHECK_FALSE(audio.error.empty());
+    CHECK(audio.frames == 4097);
+    CHECK(audio.overflowFrames == 0);
+    REQUIRE(audio.segments.size() == 4097);
+    CHECK(audio.segments.back().fileFrame == 4096);
+    REQUIRE(audio.warnings.size() == 1);
+    CHECK(audio.warnings[0].code == "recording.loop_runs_full");
+    const auto decoded = requireValue(audio::readAudio(audio.file));
+    REQUIRE(decoded.frames() == 4097);
+    CHECK(decoded.channels[0][0] == .25f);
+    CHECK(decoded.channels[0][4096] == .75f);
+    const auto side = requireValue(detail::readSidecar(audio.file, dir));
+    CHECK(side.frames == 4097);
     CHECK(side.segments.size() == 4097);
-    std::filesystem::remove_all(dir);
+    const auto audioJournal = requireValue(detail::readAudioJournal(audio.file, dir));
+    CHECK(audioJournal.frames == 4097);
+    CHECK(audioJournal.segments.size() == 4097);
+    REQUIRE(midi.failure.has_value());
+    CHECK(midi.failure->code == "recording.loop_runs_full");
+    REQUIRE(midi.warnings.size() == 1);
+    CHECK(midi.warnings[0].code == "recording.loop_runs_full");
+    CHECK(midi.frames == 4097);
+    REQUIRE(midi.segments.size() == 4097);
+    REQUIRE(midi.midi.size() == 2);
+    CHECK(midi.midi[0].run == 0);
+    CHECK(midi.midi[0].bytes[1] == 60);
+    CHECK(midi.midi[1].run == 4096);
+    CHECK(midi.midi[1].bytes[1] == 64);
+    const auto recoveredMidi =
+        detail::placeMidi(requireValue(detail::readMidiJournal(midi.file, dir)));
+    CHECK(recoveredMidi.frames == 4097);
+    CHECK(recoveredMidi.segments.size() == 4097);
+    REQUIRE(recoveredMidi.midi.size() == 2);
+    CHECK(recoveredMidi.midi[1].run == 4096);
+    CHECK(recoveredMidi.midi[1].bytes[1] == 64);
+}
+
+TEST_CASE("recording drains past 4096 segments and preserves beyond-4096 placement and recovery") {
+    using Access = detail::RecorderTestAccess;
+    const auto dir = supple::test::uniqueTempDir("supple-rec-many-runs-");
+    struct Cleanup {
+        std::filesystem::path dir;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } cleanup{dir};
+    RecordTarget audioTarget{Id{model::Kind::Track, 1}, {0}, dir / "take.wav", {}};
+    RecordTarget midiTarget{
+        Id{model::Kind::Track, 2}, {}, dir / "take.midi.jsonl", RecordTarget::Midi{.ports = 1}};
+    MainThreadWake wake;
+    // Latency = 3 frames; loop = [100, 104). Rate 1000 gives a 10000-frame ring so
+    // chunks of 1000 passes * 4 frames = 4000 frames drain without audio overflow.
+    detail::Recorder recorder({audioTarget, midiTarget}, 1000, 3);
+    recorder.setMainThreadWake(&wake);
+    recorder.setLoop({100, 104, true});
+    REQUIRE(recorder.open());
+    constexpr int kPasses = 5000;
+    constexpr int kChunk = 1000;
+    constexpr std::uint32_t kFrames = 4;
+    for (int pass = 0; pass < kPasses; ++pass) {
+        std::array<float, kFrames> block{};
+        block.fill(pass == 0 ? .25f : pass == 4500 ? .75f : 0.f);
+        const float* input[] = {block.data()};
+        recorder.capture(input, 1, kFrames, 100);
+        if (pass == 4500) {
+            // Captured frames 18000..18003. Segment 4500 starts at 18000 + latency(3) = 18003,
+            // so frame 1 (at=18001) belongs to run 4499 (timeline 102) and frame 3 (at=18003)
+            // belongs to run 4500 (timeline 100).
+            const std::array<MidiInputEvent, 2> evs = {{
+                {1, 0, 3, {0x90, 60, 100}},
+                {3, 0, 3, {0x90, 67, 110}},
+            }};
+            recorder.captureMidi(evs, 0, kFrames, 100);
+        }
+        if ((pass + 1) % kChunk == 0) Access::passes(recorder);
+    }
+    CHECK(recorder.takeErrors().empty());
+    CHECK_FALSE(wake.drain());
+    const auto takes = recorder.finish({100, 104, true});
+    REQUIRE(takes.size() == 2);
+    const auto& midi = takes[0].isMidi ? takes[0] : takes[1];
+    const auto& audio = takes[0].isMidi ? takes[1] : takes[0];
+    CHECK(audio.error.empty());
+    CHECK_FALSE(audio.failure.has_value());
+    CHECK(audio.warnings.empty());
+    CHECK(audio.overflowFrames == 0);
+    CHECK(audio.startSample == 97);
+    CHECK(audio.frames == kPasses * static_cast<std::int64_t>(kFrames));
+    REQUIRE(audio.segments.size() == kPasses);
+    CHECK(audio.segments[0].fileFrame == 0);
+    CHECK(audio.segments[0].timeline == 97);
+    CHECK(audio.segments[4500].fileFrame == 4500 * 4 + 3);
+    CHECK(audio.segments[4500].timeline == 100);
+    CHECK(audio.segments[4999].fileFrame == 4999 * 4 + 3);
+    CHECK(audio.segments[4999].timeline == 100);
+    const auto decoded = requireValue(audio::readAudio(audio.file));
+    REQUIRE(decoded.frames() == static_cast<std::size_t>(kPasses * kFrames));
+    CHECK(decoded.channels[0][0] == .25f);
+    CHECK(decoded.channels[0][4500 * 4] == .75f);
+    const auto side = requireValue(detail::readSidecar(audio.file, dir));
+    CHECK(side.frames == audio.frames);
+    REQUIRE(side.segments.size() == kPasses);
+    CHECK(side.segments[4500].fileFrame == 4500 * 4 + 3);
+    CHECK(side.segments[4999].fileFrame == 4999 * 4 + 3);
+    const auto audioJournal = requireValue(detail::readAudioJournal(audio.file, dir));
+    CHECK(audioJournal.frames == audio.frames);
+    REQUIRE(audioJournal.segments.size() == kPasses);
+    CHECK(audioJournal.segments[4500].fileFrame == 4500 * 4 + 3);
+    CHECK(audioJournal.segments[4999].fileFrame == 4999 * 4 + 3);
+    CHECK(midi.error.empty());
+    CHECK_FALSE(midi.failure.has_value());
+    CHECK(midi.warnings.empty());
+    CHECK(midi.startSample == 97);
+    CHECK(midi.frames == audio.frames);
+    REQUIRE(midi.segments.size() == kPasses);
+    REQUIRE(midi.midi.size() == 2);
+    CHECK(midi.midi[0].run == 4499);
+    CHECK(midi.midi[0].timeline == 102);
+    CHECK(midi.midi[0].bytes[1] == 60);
+    CHECK(midi.midi[1].run == 4500);
+    CHECK(midi.midi[1].timeline == 100);
+    CHECK(midi.midi[1].bytes[1] == 67);
+    const auto recoveredMidi =
+        detail::placeMidi(requireValue(detail::readMidiJournal(midi.file, dir)));
+    CHECK(recoveredMidi.frames == midi.frames);
+    REQUIRE(recoveredMidi.segments.size() == kPasses);
+    REQUIRE(recoveredMidi.midi.size() == 2);
+    CHECK(recoveredMidi.midi[0].run == 4499);
+    CHECK(recoveredMidi.midi[0].timeline == 102);
+    CHECK(recoveredMidi.midi[1].run == 4500);
+    CHECK(recoveredMidi.midi[1].timeline == 100);
+}
+
+TEST_CASE("recording processed input lookup stays accurate across reordered or removed entries") {
+    const auto dir = supple::test::uniqueTempDir("supple-rec-processed-swap-");
+    struct Cleanup {
+        std::filesystem::path dir;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } cleanup{dir};
+    const Id tr1{model::Kind::Track, 1}, tr2{model::Kind::Track, 2};
+    detail::Recorder recorder({{tr1, {0}, dir / "tr1.wav", {}}, {tr2, {0}, dir / "tr2.wav", {}}},
+                              64, 0);
+    REQUIRE(recorder.open());
+    const std::array<float, 4> raw = {.1f, .1f, .1f, .1f};
+    const std::array<float, 4> p1a = {.2f, .2f, .2f, .2f}, p2a = {.3f, .3f, .3f, .3f};
+    const std::array<float, 4> p1b = {.4f, .4f, .4f, .4f}, p2b = {.5f, .5f, .5f, .5f};
+    const std::array<float, 4> p2c = {.6f, .6f, .6f, .6f};
+    const float* in[] = {raw.data()};
+    const std::array<detail::ProcessedInput, 2> orderA = {{
+        {tr2, {p2a.data(), p2a.data()}, 0},
+        {tr1, {p1a.data(), p1a.data()}, 0},
+    }};
+    const std::array<detail::ProcessedInput, 2> orderB = {{
+        {tr1, {p1b.data(), p1b.data()}, 0},
+        {tr2, {p2b.data(), p2b.data()}, 0},
+    }};
+    const std::array<detail::ProcessedInput, 1> onlyTwo = {{
+        {tr2, {p2c.data(), p2c.data()}, 0},
+    }};
+    recorder.capture(in, 1, 4, 0, orderA);
+    recorder.capture(in, 1, 4, 4, orderB);
+    recorder.capture(in, 1, 4, 8, onlyTwo);
+    const auto takes = recorder.finish();
+    REQUIRE(takes.size() == 2);
+    const auto a1 = requireValue(audio::readAudio(dir / "tr1.wav"));
+    const auto a2 = requireValue(audio::readAudio(dir / "tr2.wav"));
+    REQUIRE(a1.frames() == 12);
+    REQUIRE(a2.frames() == 12);
+    CHECK(a1.channels[0][0] == .2f);
+    CHECK(a1.channels[0][4] == .4f);
+    CHECK(a1.channels[0][8] == .1f);
+    CHECK(a2.channels[0][0] == .3f);
+    CHECK(a2.channels[0][4] == .5f);
+    CHECK(a2.channels[0][8] == .6f);
 }
 
 TEST_CASE("recording recovery requires a complete valid sidecar") {
