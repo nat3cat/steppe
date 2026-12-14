@@ -484,6 +484,7 @@ q = nil
 ---@field xruns integer
 ---@field bridge_late integer
 ---@field bridge_timing table
+---@field deadline table
 ---@field midi_dropped integer
 ---@field midi_inputs any
 ---@field midi_outputs any
@@ -532,6 +533,7 @@ q = nil
 ---@field xruns integer
 ---@field bridge_late integer
 ---@field bridge_timing table
+---@field deadline table
 ---@field midi_dropped integer
 ---@field midi_inputs any
 ---@field midi_outputs any
