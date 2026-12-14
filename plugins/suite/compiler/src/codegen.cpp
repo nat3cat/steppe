@@ -120,6 +120,8 @@ class Codegen {
     std::shared_ptr<const Program> run();
 
   private:
+    bool generateProgram();
+
     // --- types ---------------------------------------------------------------------
     static VK kindOf(const Type* t) {
         if (t->kind == TypeKind::Float) return VK::F;
@@ -1803,10 +1805,21 @@ int Codegen::stackDepth(const FunctionDecl* f, std::map<const FunctionDecl*, int
 }
 
 std::shared_ptr<const Program> Codegen::run() {
+    // Keep ownership outside the setjmp frame. Clear both MIR callbacks' state
+    // on every return, including an error during import resolution.
     auto program = std::shared_ptr<Program>(new Program());
     program_ = program->d_.get();
+    const bool ok = generateProgram();
+    tImports = nullptr;
+    tMirJump = nullptr;
+    program_ = nullptr;
+    if (!ok) return nullptr;
+    return program;
+}
+
+bool Codegen::generateProgram() {
     PluginModel& model = an_.plugin;
-    ProgramData& d = *program->d_;
+    ProgramData& d = *program_;
     d.info = model.info;
     d.moduleInfo = model.moduleInfo;
     d.ports = model.ports;
@@ -1853,8 +1866,7 @@ std::shared_ptr<const Program> Codegen::run() {
         diags_.error(Loc{}, "script.internal",
                      std::string("internal error in code generation: ") + tMirError,
                      "please report it, with the script");
-        tMirJump = nullptr;
-        return nullptr;
+        return false;
     }
     MIR_set_error_func(ctx_, mirError);
     module_ = MIR_new_module(ctx_, "script");
@@ -1893,10 +1905,7 @@ std::shared_ptr<const Program> Codegen::run() {
             break;
         }
     MIR_finish_module(ctx_);
-    if (diags_.hasErrors()) {
-        tMirJump = nullptr;
-        return nullptr;
-    }
+    if (diags_.hasErrors()) return false;
     if (options_.listing) {
 #ifdef _WIN32
         // ISO C tmpfile is binary on Windows; this optional listing is made
@@ -1933,8 +1942,6 @@ std::shared_ptr<const Program> Codegen::run() {
                                    static_cast<unsigned>(std::clamp(options_.optimize, 0, 3)));
         MIR_link(ctx_, MIR_set_gen_interface, resolveImport);
     }
-    tImports = nullptr;
-    tMirJump = nullptr;
     auto hook = [&](FunctionDecl* f) -> void* {
         auto it = f ? items_.find(f) : items_.end();
         return it == items_.end() ? nullptr : it->second->addr;
@@ -1952,8 +1959,7 @@ std::shared_ptr<const Program> Codegen::run() {
     d.editor = reinterpret_cast<Program::UiHook>(hook(model.editor));
     d.draw = reinterpret_cast<Program::UiHook>(hook(model.draw));
     d.pointer = reinterpret_cast<Program::UiHook>(hook(model.pointer));
-    program_ = nullptr;
-    return program;
+    return true;
 }
 
 std::shared_ptr<const Program> generate(Unit& unit, Analysis& analysis,

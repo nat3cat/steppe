@@ -3378,7 +3378,7 @@ void Sema::memberRules() {
                     changed.insert(field);
                 } else {
                     walkExpr(target, [&](Expr* part) {
-                        if (const auto* field = rootField(part, plugin)) changed.insert(field);
+                        if (const auto* member = rootField(part, plugin)) changed.insert(member);
                         return true;
                     });
                 }

@@ -1705,6 +1705,7 @@ struct ModuleRun {
 
     ModuleRun(const sd::ModuleCode& codeIn, int inputChannels, int modChannels)
         : code(codeIn), self(code.create()) {
+        REQUIRE(self != nullptr);
         record.channels = 4;
         record.maxBlockSize = 32;
         record.seed = 1741;
