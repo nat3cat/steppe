@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <chrono>
 #include <memory>
 #include <utility>
@@ -46,13 +45,12 @@ Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch p
             if (control().backend_->ownsThread()) SUPPLE_TRY(awaitTransport());
         } else {
             const auto heard = readRateClock();
-            const auto state =
-                std::bit_cast<detail::PlayrateClock::State>(std::array<std::uint64_t, 6>{
-                    heard[0], heard[1], heard[2], heard[3], heard[4], heard[5]});
-            bool unsafe = state.scalar != 1 || state.target != 1 || effectivePlayrate() != 1;
-            const auto heardStream = std::bit_cast<std::int64_t>(heard[7]);
+            const auto& state = heard.clock;
+            bool unsafe = heard.generation == 0 || state.scalar != 1 || state.target != 1 ||
+                          effectivePlayrate() != 1;
+            const auto heardStream = heard.stream;
             for (const auto& pending : control().plans_) {
-                if (pending->generation < heard[9]) continue;
+                if (pending->generation < heard.generation) continue;
                 unsafe |= pending->masterPlayrate.rate != 1 ||
                           std::any_of(pending->rateEnvelope.points.begin(),
                                       pending->rateEnvelope.points.end(),

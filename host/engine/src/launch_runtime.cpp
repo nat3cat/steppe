@@ -6,7 +6,6 @@
 // boundary where the node's song position reaches the anchor (the target
 // plus the node's timeline shift), and acknowledges it for the log.
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <tuple>
 #include <utility>
@@ -268,7 +267,7 @@ Result<Engine::LaunchPlaced> Engine::placeRateLaunch(const detail::Plan& plan, s
                                                      model::LaunchQuantize quantize) const {
     // The running executor's rate clock, as prepareRatePlan reads it: a
     // copy of its timeline from there, with the controls that follow.
-    const auto words = readRateClock();
+    const auto published = readRateClock();
     const std::size_t clockClass = start_.options_.anticipative ? 1 : 0;
     // Not a relocation: the rate the boundary is reached by is changing
     // (review round 78 K1), or does not reach it within the search.
@@ -289,21 +288,15 @@ Result<Engine::LaunchPlaced> Engine::placeRateLaunch(const detail::Plan& plan, s
         toDevice = plan.rateOrigin;
     } else {
         for (const auto& candidate : control().plans_)
-            if (candidate->generation == words[9]) running = candidate.get();
+            if (candidate->generation == published.generation) running = candidate.get();
         // A rate control changed and has not reached the executors yet: the
         // trajectory to the boundary is not known (serviceLaunches retries).
-        if (words[8] != epoch || !running || !running->rateEnabled ||
+        if (published.epoch != epoch || !running || !running->rateEnabled ||
             running->requestedScalar != plan.requestedScalar ||
             running->timelines[0]->points() != plan.timelines[0]->points())
             return later();
-        std::array<std::uint64_t, 6> packed{};
-        std::copy_n(words.begin(), 6, packed.begin());
-        seed.clock = std::bit_cast<detail::PlayrateClock::State>(packed);
-        seed.device = std::bit_cast<std::int64_t>(words[6]);
-        seed.loopStart = std::bit_cast<double>(words[10]);
-        seed.loopEnd = std::bit_cast<double>(words[11]);
-        seed.looping = words[12] != 0;
-        toDevice = seed.device - std::bit_cast<std::int64_t>(words[7]);
+        seed = published.snapshot();
+        toDevice = published.device - published.stream;
     }
     // A small ring: the search walks forward, reading only recent frames.
     // (Its points are absolute already, and a live plan starts at 0.)
@@ -387,15 +380,14 @@ Result<Engine::LaunchPlaced> Engine::placeRateLaunch(const detail::Plan& plan, s
 }
 
 void Engine::voidRateLaunches(std::int64_t device) {
-    const auto words = readRateClock();
-    const std::int64_t toDevice =
-        std::bit_cast<std::int64_t>(words[6]) - std::bit_cast<std::int64_t>(words[7]);
+    const auto published = readRateClock();
     const std::uint64_t epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
+    if (published.epoch != epoch) return;
+    const std::int64_t toDevice = published.device - published.stream;
     for (LaunchSlot& s : *shared_.launch.launchSlots_) {
         std::uint64_t st = s.state.load(std::memory_order_acquire);
         if (status(st) != LaunchSlot::kPending && status(st) != LaunchSlot::kCommitted) continue;
-        if (s.epoch.load() != epoch || words[8] != epoch ||
-            s.target.load(std::memory_order_relaxed) + toDevice < device)
+        if (s.epoch.load() != epoch || s.target.load(std::memory_order_relaxed) + toDevice < device)
             continue;
         if (s.state.compare_exchange_strong(st, with(st, LaunchSlot::kVoided)))
             shared_.launch.launchesQueued_.fetch_sub(1);
@@ -1905,14 +1897,14 @@ std::optional<Engine::ClipFollowed> Engine::clipFollowed(model::Id track, model:
 // timeline, or at unity the epoch's start plus its stream. Absent before the
 // epoch has played.
 std::optional<Engine::HeardSong> Engine::heardSong(std::uint64_t epoch) const {
-    const auto words = readRateClock();
-    if (words[8] != epoch || words[9] == 0) return std::nullopt;
+    const auto published = readRateClock();
+    if (published.epoch != epoch || published.generation == 0) return std::nullopt;
     HeardSong out;
-    out.song = std::bit_cast<double>(words[0]);  // PlayrateClock::State::timeline
-    out.stream = std::bit_cast<std::int64_t>(words[7]);
-    out.looping = words[12] != 0;
-    out.loopStart = static_cast<std::int64_t>(std::bit_cast<double>(words[10]));
-    out.loopEnd = static_cast<std::int64_t>(std::bit_cast<double>(words[11]));
+    out.song = published.clock.timeline;
+    out.stream = published.stream;
+    out.looping = published.looping != 0;
+    out.loopStart = static_cast<std::int64_t>(published.loopStart);
+    out.loopEnd = static_cast<std::int64_t>(published.loopEnd);
     return out;
 }
 

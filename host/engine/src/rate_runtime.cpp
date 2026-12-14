@@ -14,11 +14,13 @@ namespace supple::engine {
 namespace {
 using Clock = detail::PlayrateClock;
 using Timeline = detail::PlayrateTimeline;
-static_assert(sizeof(Clock::State) == sizeof(std::array<std::uint64_t, 6>));
+using Played = detail::PlayedRateClock;
 }  // namespace
 
-std::array<std::uint64_t, 13> Engine::readRateClock() const {
-    std::array<std::uint64_t, 13> words{};
+Played Engine::readRateClock() const {
+    Played::Words words{};
+    static_assert(std::tuple_size_v<decltype(shared_.played.rateClockWords_)> ==
+                  std::tuple_size_v<Played::Words>);
     for (;;) {
         const auto seq = shared_.played.rateClockSequence_.load(std::memory_order_acquire);
         if (seq & 1) {
@@ -28,7 +30,8 @@ std::array<std::uint64_t, 13> Engine::readRateClock() const {
         for (std::size_t i = 0; i < words.size(); ++i)
             words[i] = shared_.played.rateClockWords_[i].load(std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_acquire);
-        if (seq == shared_.played.rateClockSequence_.load(std::memory_order_relaxed)) return words;
+        if (seq == shared_.played.rateClockSequence_.load(std::memory_order_relaxed))
+            return std::bit_cast<Played>(words);
     }
 }
 
@@ -46,16 +49,15 @@ void Engine::publishRateClock(detail::Plan& p, std::int64_t device, std::int64_t
         looping = snapshot.looping;
     } else
         clock.timeline = callback().rateEpochStart_ + double(stream);
-    const auto packed = std::bit_cast<std::array<std::uint64_t, 6>>(clock);
-    std::array<std::uint64_t, 13> words{};
-    std::copy(packed.begin(), packed.end(), words.begin());
-    words[6] = std::bit_cast<std::uint64_t>(device);
-    words[7] = std::bit_cast<std::uint64_t>(stream);
-    words[8] = epoch;
-    words[9] = p.generation;
-    words[10] = std::bit_cast<std::uint64_t>(double(callback().loopC_.start));
-    words[11] = std::bit_cast<std::uint64_t>(double(callback().loopC_.end));
-    words[12] = looping ? 1 : 0;
+    const Played published{.clock = clock,
+                           .device = device,
+                           .stream = stream,
+                           .epoch = epoch,
+                           .generation = p.generation,
+                           .loopStart = double(callback().loopC_.start),
+                           .loopEnd = double(callback().loopC_.end),
+                           .looping = looping};
+    const auto words = std::bit_cast<Played::Words>(published);
     if (shared_.rate.rateDeferredWake_.load(std::memory_order_acquire) &&
         (epoch != shared_.rate.rateSafeEpoch_.load(std::memory_order_acquire) ||
          stream + (start_.options_.anticipative
@@ -95,11 +97,10 @@ bool Engine::applyScalarRate(detail::Plan& plan, double saved) {
     if (!std::isfinite(value) || value < .25 || value > 4) return false;
     if (value != plan.requestedScalar) {
         // Keep controls newer than the consumed anchor for structural prediction.
-        const auto words = readRateClock();
-        const auto consumed = std::bit_cast<std::int64_t>(words[6]);
-        if (words[9] == plan.generation)
+        const auto published = readRateClock();
+        if (published.generation == plan.generation)
             std::erase_if(plan.scalarHistory,
-                          [&](const auto& old) { return old.device <= consumed; });
+                          [&](const auto& old) { return old.device <= published.device; });
         // A bounded queue never loses the final request: defer/coalesce only
         // on saturation, and retry from service once output advances.
         if (plan.timelines[0]->scalarEdits.free() == 0 ||
@@ -126,9 +127,9 @@ bool Engine::applyScalarRate(detail::Plan& plan, double saved) {
         // With every node live (a sync plan) nothing renders ahead of the
         // callback, so the edit lands after the device's latency (ADR-0071).
         if (start_.options_.anticipative &&
-            words[8] == shared_.xport.epoch_.load(std::memory_order_acquire) &&
+            published.epoch == shared_.xport.epoch_.load(std::memory_order_acquire) &&
             !plan.rendererNodes.empty()) {
-            const auto rendered = consumed + start_.aheadFrames_;
+            const auto rendered = published.device + start_.aheadFrames_;
             frontier = std::max(frontier, rendered + static_cast<std::int64_t>(plan.block) +
                                               detail::rateReserve(plan, rendered));
         }
@@ -210,24 +211,18 @@ Status Engine::prepareRatePlan(detail::Plan& p) {
     const auto transport = transportSnapshot();
     p.handEpoch = transport.epoch + (control().rateSeekTarget_ ? 1 : 0);
     p.rateSeekSequence = control().rateSeekTarget_ ? transport.seekSeq + 1 : 0;
-    const auto words = readRateClock();
-    Timeline::Snapshot seed;
-    std::array<std::uint64_t, 6> packed{};
-    std::copy_n(words.begin(), 6, packed.begin());
-    seed.clock = words[9] == 0 ? Clock::State{} : std::bit_cast<Clock::State>(packed);
-    seed.device = std::bit_cast<std::int64_t>(words[6]);
-    seed.loopStart = std::bit_cast<double>(words[10]);
-    seed.loopEnd = std::bit_cast<double>(words[11]);
-    seed.looping = words[12] != 0;
-    std::int64_t baseStream = std::bit_cast<std::int64_t>(words[7]);
+    const auto published = readRateClock();
+    auto seed = published.snapshot();
+    if (published.generation == 0) seed.clock = Clock::State{};
+    std::int64_t baseStream = published.stream;
     detail::Plan* previous = nullptr;
     for (const auto& candidate : control().plans_)
-        if (candidate->generation == words[9]) previous = candidate.get();
+        if (candidate->generation == published.generation) previous = candidate.get();
     // Prepared trajectories form an ordered control history even before the
     // listener reaches them. Replacing pending plans would debounce a drag.
     if (control().ratePreparedTail_ &&
         control().ratePreparedTail_->preparedRateBoundary.epoch == transport.epoch &&
-        control().ratePreparedTail_->generation > words[9]) {
+        control().ratePreparedTail_->generation > published.generation) {
         previous = control().ratePreparedTail_;
         seed = previous->rateControl[0];
         baseStream = previous->preparedRateBoundary.stream;

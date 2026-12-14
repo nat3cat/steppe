@@ -6,8 +6,10 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <type_traits>
 #include "playrate_dsp.h"
 #include "supple/base/spsc.h"
 #include "supple/model/env_shape.h"
@@ -228,5 +230,25 @@ class PlayrateTimeline {
     std::size_t scalarIndex_ = 0;
     std::atomic<std::int64_t> frontier_{0};
 };
+
+// The rate clock the executors last published (Engine::publishRateClock),
+// read by the control thread (Engine::readRateClock). It crosses threads as
+// 13 64-bit words behind a sequence lock; bit-cast only at those two ends.
+// Generation 0: nothing published yet (all words zero).
+struct PlayedRateClock {
+    using Words = std::array<std::uint64_t, 13>;
+    PlayrateClock::State clock;
+    std::int64_t device = 0, stream = 0;
+    std::uint64_t epoch = 0, generation = 0;
+    double loopStart = 0, loopEnd = 0;
+    std::uint64_t looping = 0;  // 0 or 1 in a full word to avoid padding
+    // The clock as a timeline seed (PlayrateTimeline::seed), as published.
+    PlayrateTimeline::Snapshot snapshot() const {
+        return {clock, device, loopStart, loopEnd, looping != 0};
+    }
+};
+static_assert(sizeof(PlayrateClock::State) == 6 * sizeof(std::uint64_t));
+static_assert(std::is_trivially_copyable_v<PlayedRateClock> &&
+              sizeof(PlayedRateClock) == sizeof(PlayedRateClock::Words));
 
 }  // namespace supple::engine::detail

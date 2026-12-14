@@ -45,6 +45,7 @@ namespace supple::engine {
 
 namespace detail {
 struct Plan;
+struct PlayedRateClock;
 class BufferPool;
 struct ChunkRing;
 class SyncRuntime;
@@ -1214,7 +1215,6 @@ class Engine {
     friend struct EngineTestAccess;  // defined by the tests alone
     friend struct OutputTestAccess;  // likewise (test_app.cpp)
     friend struct RecordingErrorTestAccess;
-    friend struct RateTestAccess;  // likewise (test_module_library.cpp)
     void cycle(const float* const* in, float* const* out, std::uint32_t frames) SUPPLE_RT;
     // cycle() after its bookkeeping: count-in, then the transport's work.
     void cycleTransport(const float* const* in, float* const* out, std::uint32_t frames) SUPPLE_RT;
@@ -1836,7 +1836,7 @@ class Engine {
         bool idleWork, std::chrono::steady_clock::duration safetyTimeout);
     void publishRateClock(detail::Plan& plan, std::int64_t device, std::int64_t stream,
                           std::uint64_t epoch, bool live) SUPPLE_RT;
-    std::array<std::uint64_t, 13> readRateClock() const;
+    detail::PlayedRateClock readRateClock() const;
     Status prepareRatePlan(detail::Plan& plan);
     // Classify a live edit once, before publishing any part of it.
     bool tryLiveEdit(const model::Session& session, const std::filesystem::path& projectDir);
@@ -2134,6 +2134,7 @@ class Engine {
             std::atomic<double> effectivePlayrate_{1};  // consumed output, never render lookahead
             std::atomic<double> rtTimeline_{0};
             std::atomic<std::uint64_t> timelineEpoch_{0};
+            // detail::PlayedRateClock::Words, behind rateClockSequence_
             std::array<std::atomic<std::uint64_t>, 13> rateClockWords_{};
             std::atomic<std::uint64_t> rateClockSequence_{0};
             std::atomic<std::int64_t> rtStream_{0};     // (frames played in the epoch)

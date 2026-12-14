@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -716,15 +715,13 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
             !last->timelines[0]->points().empty() || control().rateSeekTarget_ ||
             !shared_.xport.wantPlaying_.load(std::memory_order_acquire))
             return false;
-        const auto words = readRateClock();
-        std::array<std::uint64_t, 6> packed{};
-        std::copy_n(words.begin(), 6, packed.begin());
-        const auto clock = std::bit_cast<detail::PlayrateClock::State>(packed);
-        const auto consumed = std::bit_cast<std::int64_t>(words[6]);
-        const bool rests = words[9] == last->generation && words[8] == controlEpoch &&
-                           consumed >= last->rateHandDevice && clock.scalar == 1 &&
-                           clock.target == 1 && clock.rampAt >= clock.rampFrames &&
-                           clock.waitFrames == 0 &&
+        const auto published = readRateClock();
+        const auto& clock = published.clock;
+        const auto consumed = published.device;
+        const bool rests = published.generation == last->generation &&
+                           published.epoch == controlEpoch && consumed >= last->rateHandDevice &&
+                           clock.scalar == 1 && clock.target == 1 &&
+                           clock.rampAt >= clock.rampFrames && clock.waitFrames == 0 &&
                            std::none_of(last->scalarHistory.begin(), last->scalarHistory.end(),
                                         [&](const auto& edit) { return edit.device >= consumed; });
         return !rests;

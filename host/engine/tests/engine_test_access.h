@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The engine tests' friend probe (Engine declares `friend struct EngineTestAccess`). One
-// definition for every file of engine.tests, so the struct is identical wherever it is
-// included (test_realtime.cpp, test_launch_access.cpp).
+// One definition of Engine's friend probe shared by all engine tests.
 #pragma once
 
 #include <algorithm>
@@ -230,13 +228,14 @@ struct EngineTestAccess {
     static const detail::Plan& latestPlan(const Engine& e) {
         return *e.shared_.handoff.latestPlan_.load();
     }
-    // Every ring of every plan an executor may still use.
     // How far the renderer is ahead of what the callback played.
     static std::int64_t lead(const Engine& e) {
         return e.shared_.rendered.renderedStream_.load() -
                e.playedStream(e.shared_.rendered.epochDone_.load());
     }
     static std::int64_t aheadFrames(const Engine& e) { return e.start_.aheadFrames_; }
+    // The device frame of the clock the executors last published (consumed).
+    static std::int64_t consumedDevice(const Engine& e) { return e.readRateClock().device; }
     // The render-ahead the rings hold (start()), and the device's timing as
     // the main thread takes it (Engine::takeDevice), in a test's own status.
     static std::int64_t roomFrames(const Engine& e) { return e.start_.roomFrames_; }
