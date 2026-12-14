@@ -1043,17 +1043,14 @@ offset and key binding (`native::bindMembers`, `native::sharedMembers` in
 `script_native.h`) and scoped registrar restoration (`collectMembers` in
 `script_runtime.h`).
 
-Non-static member functions on a plugin struct (`Effect`, `Instrument`, or
-`Module`) may return `const Param&` lvalues, returning the selected member's
-address across native C++, JIT, and interpreter execution
-(`plugins/suite/compiler/src/sema.cpp`, `codegen.cpp`). Free functions, static
-methods, plain-struct methods, mutable `Param&` returns, and reference returns
-of any other type fail with `script.function.result_reference`. Every `return`
-statement in a selector must name a direct non-static `Param` member of that
-plugin struct, rejecting parameters, local references, indexed elements, and
-other expressions with `script.function.result_reference`. The body must end
-with a top-level unconditional `return` statement naming a `Param` member so no
-normal path can return a null pointer (`script.return.missing_path`).
+Only non-static methods of an `Effect`, `Instrument` or `Module` can return
+references, and only `const Param&`. A selector returns the address of a
+parameter member, a `const Param&` argument or the result of another selector
+on the same instance. Other references, including local aliases, fail with
+`script.function.result_reference`. A parameter reference must bind to an
+existing parameter, so even `{}` fails with `script.type.reference`. The last
+statement must be an unconditional `return` (`script.return.missing_path`).
+Native C++, the JIT and the interpreter all preserve the parameter's identity.
 
 `Canvas` (`plugins/suite/runtime/include/supple/script.h`,
 `plugins/suite/runtime/src/runtime.cpp`) exposes UI-only style/path shortcuts

@@ -544,25 +544,39 @@ struct T : Effect {
 };
 )";
     };
-    for (bool interpret : {false, true}) {
-        CAPTURE(interpret);
-        auto code =
-            compileOk(source("const Param& pick(int i) const { if (i == 0) return a; return b; }"),
-                      {.interpret = interpret});
-        JitRunner run(code.program);
-        run.prepare();
-        run.set(0, -3);
-        run.update();
-        Audio audio(2, 4);
-        run.process(audio, 4);
-        CHECK(audio.data[0][0] == -6);
-        CHECK(audio.data[0][1] == 8);
-    }
+    for (const char* selector :
+         {"const Param& pick(int i) const { if (i == 0) return a; return b; }",
+          R"(const Param& field(int i, const Param& left, const Param& right) const {
+                    if (i == 0) return left;
+                    return right;
+                }
+                const Param& pick(int i) const { return field(i, a, b); })"})
+        for (bool interpret : {false, true}) {
+            CAPTURE(selector);
+            CAPTURE(interpret);
+            auto code = compileOk(source(selector), {.interpret = interpret});
+            JitRunner run(code.program);
+            run.prepare();
+            run.set(0, -3);
+            run.update();
+            Audio audio(2, 4);
+            run.process(audio, 4);
+            CHECK(audio.data[0][0] == -6);
+            CHECK(audio.data[0][1] == 8);
+        }
     for (const char* invalid :
          {"Param& pick(int i) { return a; }", "const Param& pick(int i) const { return i; }",
           "const Param& pick(int i) const { const auto& p = a; return p; }",
-          "const Param& pick(const Param& p) const { return p; }"})
+          "const Param& pick(Param& p) const { return p; }",
+          "const Param& pick(int i) const { return read(a); }"})
         CHECK(firstError(source(invalid)) == "script.function.result_reference");
+    CHECK(firstError(source(R"(
+        const Param& field(const Param& p) const { return p; }
+        const Param& pick(int i) const { return field({}); })")) == "script.type.reference");
+    CHECK(firstError(source(R"(
+        const Param& field(const Param& p) const { return p; }
+        const Param& pick(int i) const { const T& t = {}; return field(t.a); })")) ==
+          "script.type.reference");
     CHECK(firstError(source("const Param& pick(int i) const { if (i == 0) return a; }")) ==
           "script.return.missing_path");
 }

@@ -898,7 +898,7 @@ void Sema::signature(FunctionDecl* f) {
           r && r->kind == TypeKind::Object && r->builtin == b_.param()))
         error(f->result->loc, "script.function.result_reference",
               "only a plugin method selecting a const Param& may return a reference",
-              "return a parameter member by name, or return an index instead");
+              "select a parameter with a const Param& result, or return an index");
     if (f->isConstexpr)
         error(f->loc, "script.unsupported.constexpr_function",
               "constexpr functions are not in the subset",
@@ -1400,13 +1400,27 @@ void Sema::checkStmt(Stmt* s) {
             }
             if (rt.isRef) {
                 r->value = check(r->value);
-                const auto* n =
-                    r->value->kind == ExprKind::Name ? static_cast<NameExpr*>(r->value) : nullptr;
-                if (!n || n->ref != RefKind::Field || n->field->owner != fn_->owner ||
-                    n->field->isStatic || n->type() != rt.type)
+                // Param objects live in the plugin. A const Param& argument
+                // binds only to an existing parameter, never a temporary.
+                bool parameter = false;
+                if (r->value->kind == ExprKind::Name) {
+                    const auto* n = static_cast<NameExpr*>(r->value);
+                    parameter = (n->ref == RefKind::Field && n->field->owner == fn_->owner &&
+                                 !n->field->isStatic) ||
+                                (n->ref == RefKind::Local && n->var->isParam &&
+                                 n->var->qt.isConst && n->var->qt.isRef);
+                } else if (r->value->kind == ExprKind::Call) {
+                    const auto* c = static_cast<CallExpr*>(r->value);
+                    parameter =
+                        c->function && c->function->owner == fn_->owner &&
+                        c->function->resultType.isRef &&
+                        (c->implicitThis || (c->object && c->object->kind == ExprKind::This));
+                }
+                if (!parameter || r->value->type() != rt.type)
                     error(r->loc, "script.function.result_reference",
                           "a parameter selector must return a parameter of this plugin",
-                          "return the member by name, for example: return gain;");
+                          "return a parameter member, a const Param& argument or another "
+                          "selector's result");
                 return;
             }
             const bool braced = r->value->kind == ExprKind::InitList;
@@ -1486,7 +1500,7 @@ void Sema::checkFunction(FunctionDecl* f) {
     if (f->resultType.isRef && f->body &&
         (f->body->body.empty() || f->body->body.back()->kind != StmtKind::Return))
         error(f->loc, "script.return.missing_path", f->name + "() needs a final parameter",
-              "end the selector with an unconditional return of a parameter member");
+              "end the selector with an unconditional return of a parameter");
     else if (f->resultType.type && !f->resultType.type->isVoid() && !returns(f->body))
         error(
             f->loc, "script.return.missing_path",

@@ -159,6 +159,13 @@ Expr* Sema::convert(Expr* e, QualType to, Loc loc, const std::string& what, bool
             return e;
         }
         const Type* t = to.type;
+        // A braced argument creates a temporary, even for {}. Apply the
+        // same rule as for locals, including a Param inside an aggregate.
+        if (to.isRef && !declarable(t)) {
+            error(loc, "script.type.reference", "braces cannot create a temporary " + t->name,
+                  "pass an existing " + t->name + " by reference");
+            return e;
+        }
         if (t->isScalar()) {
             if (list->items.empty()) {
                 // {} is zero.

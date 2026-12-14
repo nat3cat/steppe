@@ -678,20 +678,14 @@ mouse.
   A function's local storage, including temporaries, is limited to 64 KiB,
   and the functions along any chain of calls to 256 KiB together; keep
   larger arrays and structs as plugin members.
-- Parameter selector methods may return `const Param&` to select one of the
-  plugin's own parameters as an lvalue (`const auto& p = pick(i);`,
-  `pick(i).value()`, `pick(i).edit(...)` inside `pointer()`, or passing
-  `pick(i)` to a `const Param&` helper). Only a non-static member function of
-  the plugin struct itself (`Effect`, `Instrument`, or `Module`) may return a
-  reference, and only of type `const Param&`. Free functions, static methods,
-  plain-struct methods, mutable `Param&` returns, and reference returns of any
-  other type fail with `script.function.result_reference`. Every `return`
-  statement in a selector must name a direct non-static `Param` member of that
-  plugin struct, excluding function parameters, local references, indexed
-  elements, and other expressions (`script.function.result_reference`). The
-  selector body must also end with a top-level unconditional `return`
-  statement naming a `Param` member so every normal path returns a concrete
-  parameter (`script.return.missing_path`).
+- A non-static method of an `Effect`, `Instrument` or `Module` can select a
+  parameter by returning `const Param&`. Use the selection like any parameter,
+  for example `const auto& p = pick(i);`, `pick(i).value()` or
+  `pick(i).edit(v)` in `pointer()`. A selector may return a parameter member
+  by name, a `const Param&` argument, or another selector's result on the same
+  instance. Local aliases and other reference results are rejected
+  (`script.function.result_reference`). End the body with an unconditional
+  `return` to cover every path (`script.return.missing_path`).
 - Expressions, blocks and types nest at most a few hundred deep (a chain
   such as `a + b + c` counts a level per link).
 - `if`/`else`, `switch`, `for`, range-based `for`, `while`, `do`, `break`,

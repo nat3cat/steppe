@@ -1065,114 +1065,54 @@ struct Yarrow : Effect {
         load(out[7], b8On, b8Type, b8Freq, b8Gain, b8Q, b8Slope, b8Channel, b8Dynamic, b8Threshold);
     }
 
-    // how: 0 sets a value in its unit, 1 a knob position (0..1), 2 the default.
-    void act(int how, const Param& p, double v) {
-        if (how == 0)
-            p.edit(v);
-        else if (how == 1)
-            p.editNormalized(v);
-        else
-            p.reset();
+    const Param& bandField(int field, const Param& on, const Param& type, const Param& freq,
+                           const Param& gain, const Param& q, const Param& slope,
+                           const Param& channel, const Param& dynamic,
+                           const Param& threshold) const {
+        if (field == fOn) return on;
+        if (field == fType) return type;
+        if (field == fFreq) return freq;
+        if (field == fGain) return gain;
+        if (field == fQ) return q;
+        if (field == fSlope) return slope;
+        if (field == fChannel) return channel;
+        if (field == fDynamic) return dynamic;
+        return threshold;
     }
 
-    void actOn(int how, int field, double v, const Param& on, const Param& type, const Param& freq,
-               const Param& gain, const Param& q, const Param& slope, const Param& channel,
-               const Param& dynamic, const Param& threshold) {
-        switch (field) {
-            case fOn:
-                act(how, on, v);
-                break;
-            case fType:
-                act(how, type, v);
-                break;
-            case fFreq:
-                act(how, freq, v);
-                break;
-            case fGain:
-                act(how, gain, v);
-                break;
-            case fQ:
-                act(how, q, v);
-                break;
-            case fSlope:
-                act(how, slope, v);
-                break;
-            case fChannel:
-                act(how, channel, v);
-                break;
-            case fDynamic:
-                act(how, dynamic, v);
-                break;
-            default:
-                act(how, threshold, v);
-                break;
-        }
+    const Param& bandParam(int b, int field) const {
+        if (b == 0)
+            return bandField(field, b1On, b1Type, b1Freq, b1Gain, b1Q, b1Slope, b1Channel,
+                             b1Dynamic, b1Threshold);
+        if (b == 1)
+            return bandField(field, b2On, b2Type, b2Freq, b2Gain, b2Q, b2Slope, b2Channel,
+                             b2Dynamic, b2Threshold);
+        if (b == 2)
+            return bandField(field, b3On, b3Type, b3Freq, b3Gain, b3Q, b3Slope, b3Channel,
+                             b3Dynamic, b3Threshold);
+        if (b == 3)
+            return bandField(field, b4On, b4Type, b4Freq, b4Gain, b4Q, b4Slope, b4Channel,
+                             b4Dynamic, b4Threshold);
+        if (b == 4)
+            return bandField(field, b5On, b5Type, b5Freq, b5Gain, b5Q, b5Slope, b5Channel,
+                             b5Dynamic, b5Threshold);
+        if (b == 5)
+            return bandField(field, b6On, b6Type, b6Freq, b6Gain, b6Q, b6Slope, b6Channel,
+                             b6Dynamic, b6Threshold);
+        if (b == 6)
+            return bandField(field, b7On, b7Type, b7Freq, b7Gain, b7Q, b7Slope, b7Channel,
+                             b7Dynamic, b7Threshold);
+        return bandField(field, b8On, b8Type, b8Freq, b8Gain, b8Q, b8Slope, b8Channel, b8Dynamic,
+                         b8Threshold);
     }
 
-    double knobOf(int field, const Param& freq, const Param& gain, const Param& q,
-                  const Param& threshold) const {
-        if (field == fFreq) return freq.normalized();
-        if (field == fGain) return gain.normalized();
-        if (field == fQ) return q.normalized();
-        return threshold.normalized();
-    }
-
-    void change(int how, int b, int field, double v) {
-        switch (b) {
-            case 0:
-                actOn(how, field, v, b1On, b1Type, b1Freq, b1Gain, b1Q, b1Slope, b1Channel,
-                      b1Dynamic, b1Threshold);
-                break;
-            case 1:
-                actOn(how, field, v, b2On, b2Type, b2Freq, b2Gain, b2Q, b2Slope, b2Channel,
-                      b2Dynamic, b2Threshold);
-                break;
-            case 2:
-                actOn(how, field, v, b3On, b3Type, b3Freq, b3Gain, b3Q, b3Slope, b3Channel,
-                      b3Dynamic, b3Threshold);
-                break;
-            case 3:
-                actOn(how, field, v, b4On, b4Type, b4Freq, b4Gain, b4Q, b4Slope, b4Channel,
-                      b4Dynamic, b4Threshold);
-                break;
-            case 4:
-                actOn(how, field, v, b5On, b5Type, b5Freq, b5Gain, b5Q, b5Slope, b5Channel,
-                      b5Dynamic, b5Threshold);
-                break;
-            case 5:
-                actOn(how, field, v, b6On, b6Type, b6Freq, b6Gain, b6Q, b6Slope, b6Channel,
-                      b6Dynamic, b6Threshold);
-                break;
-            case 6:
-                actOn(how, field, v, b7On, b7Type, b7Freq, b7Gain, b7Q, b7Slope, b7Channel,
-                      b7Dynamic, b7Threshold);
-                break;
-            default:
-                actOn(how, field, v, b8On, b8Type, b8Freq, b8Gain, b8Q, b8Slope, b8Channel,
-                      b8Dynamic, b8Threshold);
-                break;
-        }
-    }
-
-    double normOf(int b, int field) const {
-        switch (b) {
-            case 0:
-                return knobOf(field, b1Freq, b1Gain, b1Q, b1Threshold);
-            case 1:
-                return knobOf(field, b2Freq, b2Gain, b2Q, b2Threshold);
-            case 2:
-                return knobOf(field, b3Freq, b3Gain, b3Q, b3Threshold);
-            case 3:
-                return knobOf(field, b4Freq, b4Gain, b4Q, b4Threshold);
-            case 4:
-                return knobOf(field, b5Freq, b5Gain, b5Q, b5Threshold);
-            case 5:
-                return knobOf(field, b6Freq, b6Gain, b6Q, b6Threshold);
-            case 6:
-                return knobOf(field, b7Freq, b7Gain, b7Q, b7Threshold);
-            default:
-                return knobOf(field, b8Freq, b8Gain, b8Q, b8Threshold);
-        }
+    const Param& knobParam(int k) const {
+        if (k == 4) return scale;
+        if (k == 5) return output;
+        if (k == 0) return bandParam(selected, fFreq);
+        if (k == 1) return bandParam(selected, fGain);
+        if (k == 2) return bandParam(selected, fQ);
+        return bandParam(selected, fThreshold);
     }
 
     // --- the editor -------------------------------------------------------------------
@@ -2015,9 +1955,9 @@ struct Yarrow : Effect {
         g.strokeLine(bx + 14, by + 46, bx + bw - 14, by + 46);
 
         // Frequency, gain, Q.
-        dial(g, knobX(0), knobY, normOf(selected, fFreq), colour, false, true, "FREQUENCY");
-        dial(g, knobX(1), knobY, normOf(selected, fGain), colour, true, hasGain(s.kind), "GAIN");
-        dial(g, knobX(2), knobY, normOf(selected, fQ), colour, false, true,
+        dial(g, knobX(0), knobY, knobParam(0).normalized(), colour, false, true, "FREQUENCY");
+        dial(g, knobX(1), knobY, knobParam(1).normalized(), colour, true, hasGain(s.kind), "GAIN");
+        dial(g, knobX(2), knobY, knobParam(2).normalized(), colour, false, true,
              s.kind == kTilt ? "SLOPE" : "Q");
         g.monoFont(10.5);
         g.fillStyle(Theme::text);
@@ -2074,7 +2014,7 @@ struct Yarrow : Effect {
         g.fillText(dyn ? format("%+.1f dB", static_cast<double>(uiLive[selected])) : "static",
                    mx + 32, my + 26);
         g.globalAlpha(1.0);
-        dial(g, knobX(3), knobY, normOf(selected, fThreshold), colour, false, can, "THRESHOLD");
+        dial(g, knobX(3), knobY, knobParam(3).normalized(), colour, false, can, "THRESHOLD");
         g.monoFont(10.5);
         g.fillStyle(Theme::text);
         g.textAlign(TextAlign::Center);
@@ -2118,8 +2058,9 @@ struct Yarrow : Effect {
         pill(g, ox + ow - 104, rowY + 2, 88, 22, "AUTO GAIN", autoGain.on(), Theme::accent, true);
         g.setStroke(Theme::line, 1);
         g.strokeLine(ox + 14, by + 46, ox + ow - 14, by + 46);
-        dial(g, knobX(4), knobY, scale.normalized(), Theme::accent, false, true, "GAIN SCALE");
-        dial(g, knobX(5), knobY, output.normalized(), Theme::accent, true, true, "OUTPUT");
+        dial(g, knobX(4), knobY, knobParam(4).normalized(), Theme::accent, false, true,
+             "GAIN SCALE");
+        dial(g, knobX(5), knobY, knobParam(5).normalized(), Theme::accent, true, true, "OUTPUT");
         g.monoFont(10.5);
         g.fillStyle(Theme::text);
         g.textAlign(TextAlign::Center);
@@ -2221,35 +2162,19 @@ struct Yarrow : Effect {
         return -1;
     }
 
-    double knobValue(int k) const {
-        if (k == 4) return scale.normalized();
-        if (k == 5) return output.normalized();
-        return normOf(selected, k == 0 ? fFreq : (k == 1 ? fGain : (k == 2 ? fQ : fThreshold)));
-    }
-
-    void setKnob(int k, int how, double v) {
-        if (k == 4)
-            act(how, scale, v);
-        else if (k == 5)
-            act(how, output, v);
-        else
-            change(how, selected, k == 0 ? fFreq : (k == 1 ? fGain : (k == 2 ? fQ : fThreshold)),
-                   v);
-    }
-
     // A band moved to where the pointer is: across for frequency, up and
     // down for gain (or for Q, on a band without gain).
     void place(int b, double x, double y, double dy, bool snap, double fine) {
         const Setting& s = ui[b];
         double hz = xToHz(clamp(x, gx, gx + gw), 20, 20000, gx, gw);
         if (snap) hz = 440.0 * pow(2.0, round(12.0 * log2(hz / 440.0)) / 12.0);
-        change(0, b, fFreq, hz);
+        bandParam(b, fFreq).edit(hz);
         if (hasGain(s.kind)) {
             const double r = eqRange();
             const double db = yToDb(clamp(y, gy, gy + gh), -r, r, gy, gh);
-            change(0, b, fGain, scale > 0.01 ? db / scale : db);
+            bandParam(b, fGain).edit(scale > 0.01 ? db / scale : db);
         } else {
-            change(0, b, fQ, s.q * exp(-dy * fine * 0.015));
+            bandParam(b, fQ).edit(s.q * exp(-dy * fine * 0.015));
         }
     }
 
@@ -2265,13 +2190,13 @@ struct Yarrow : Effect {
         int kind = kBell;
         if (hz < 32.0) kind = kLowCut;
         if (hz > 15000.0) kind = kHighCut;
-        change(0, free, fType, kind);
-        change(0, free, fFreq, hz);
+        bandParam(free, fType).edit(kind);
+        bandParam(free, fFreq).edit(hz);
         if (kind == kBell) {
-            change(0, free, fGain, scale > 0.01 ? db / scale : db);
-            change(0, free, fQ, 1.0);
+            bandParam(free, fGain).edit(scale > 0.01 ? db / scale : db);
+            bandParam(free, fQ).edit(1.0);
         }
-        change(0, free, fOn, 1);
+        bandParam(free, fOn).edit(1);
         selected = free;
         ui[free].on = true;
         ui[free].kind = kind;
@@ -2306,12 +2231,12 @@ struct Yarrow : Effect {
                 place(dragBand, vx, vy, p.dy(), p.ctrl(), fine);
             } else if (dragging == 2) {
                 knobPos = clamp(knobPos - p.dy() * fine / 220.0, 0.0, 1.0);
-                setKnob(dragKnob, 1, knobPos);
+                knobParam(dragKnob).editNormalized(knobPos);
             }
             return;
         }
         if (a == PointerAction::Release) {
-            if (listening) act(0, listen, 0);
+            if (listening) listen.edit(0);
             listening = false;
             dragging = 0;
             hot = inGraph ? nodeAt(p.x(), p.y()) : -1;
@@ -2327,14 +2252,17 @@ struct Yarrow : Effect {
                     int slope = 0;
                     for (int k = 0; k < 6; ++k)
                         if (orderOf(k) == s.order) slope = k;
-                    change(0, b, fSlope, clamp(slope + (notches > 0 ? 1 : -1), 0, 5));
+                    bandParam(b, fSlope).edit(clamp(slope + (notches > 0 ? 1 : -1), 0, 5));
                 } else {
-                    change(0, b, fQ, s.q * pow(2.0, notches * 0.125 * fine));
+                    bandParam(b, fQ).edit(s.q * pow(2.0, notches * 0.125 * fine));
                 }
                 return;
             }
             const int k = knobAt(p.x(), p.y());
-            if (k >= 0) setKnob(k, 1, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
+            if (k >= 0) {
+                const auto& param = knobParam(k);
+                param.editNormalized(clamp(param.normalized() + notches * 0.02 * fine, 0.0, 1.0));
+            }
         }
     }
 
@@ -2345,7 +2273,7 @@ struct Yarrow : Effect {
             for (int b = 0; b < 8; ++b) {
                 if (p.over(336 + b * 42, 17, 36, 26)) {
                     selected = b;
-                    if (p.doubleClick()) change(0, b, fOn, ui[b].on ? 0 : 1);
+                    if (p.doubleClick()) bandParam(b, fOn).edit(ui[b].on ? 0 : 1);
                 }
             }
             if (p.over(780, 18, 84, 24)) analyser = !analyser;
@@ -2357,12 +2285,12 @@ struct Yarrow : Effect {
             if (b >= 0) {
                 selected = b;
                 if (p.doubleClick()) {
-                    change(0, b, fOn, ui[b].on ? 0 : 1);
+                    bandParam(b, fOn).edit(ui[b].on ? 0 : 1);
                     return;
                 }
-                if (!ui[b].on) change(0, b, fOn, 1);
+                if (!ui[b].on) bandParam(b, fOn).edit(1);
                 if (p.alt()) {
-                    act(0, listen, b + 1);
+                    listen.edit(b + 1);
                     listening = true;
                 }
                 dragging = 1;
@@ -2384,31 +2312,31 @@ struct Yarrow : Effect {
         const int k = knobAt(x, y);
         if (k >= 0) {
             if (p.doubleClick()) {
-                setKnob(k, 2, 0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 2;
             dragKnob = k;
-            knobPos = knobValue(k);
+            knobPos = knobParam(k).normalized();
             return;
         }
         const Setting& s = ui[selected];
-        if (p.over(bx + 118, rowY + 2, 42, 22)) change(0, selected, fOn, s.on ? 0 : 1);
+        if (p.over(bx + 118, rowY + 2, 42, 22)) bandParam(selected, fOn).edit(s.on ? 0 : 1);
         if (p.over(bx + 166, rowY + 2, 54, 22) && s.on) {
-            act(0, listen, selected + 1);
+            listen.edit(selected + 1);
             listening = true;
             dragging = 3;
         }
         for (int t = 0; t < 7; ++t)
-            if (p.over(typeX + t * 35, rowY + 1, 31, 24)) change(0, selected, fType, t);
+            if (p.over(typeX + t * 35, rowY + 1, 31, 24)) bandParam(selected, fType).edit(t);
         for (int c = 0; c < 5; ++c)
-            if (p.over(chanX + c * 31, rowY + 1, 28, 24)) change(0, selected, fChannel, c);
+            if (p.over(chanX + c * 31, rowY + 1, 28, 24)) bandParam(selected, fChannel).edit(c);
         if (isCut(s.kind))
             for (int k2 = 0; k2 < 6; ++k2)
                 if (p.over(slopeX + imod(k2, 3) * 38, knobY - 20 + idiv(k2, 3) * 26, 34, 20))
-                    change(0, selected, fSlope, k2);
+                    bandParam(selected, fSlope).edit(k2);
         if (canBeDynamic(s.kind) && p.over(dynX, knobY - 34, 84, 22))
-            change(0, selected, fDynamic, s.dynamic ? 0 : 1);
-        if (p.over(ox + ow - 104, rowY + 2, 88, 22)) act(0, autoGain, autoGain.on() ? 0 : 1);
+            bandParam(selected, fDynamic).edit(s.dynamic ? 0 : 1);
+        if (p.over(ox + ow - 104, rowY + 2, 88, 22)) autoGain.edit(autoGain.on() ? 0 : 1);
     }
 };

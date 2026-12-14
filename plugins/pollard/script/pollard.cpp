@@ -73,7 +73,7 @@ struct Pollard : Instrument {
     //
     // Pad N's file is the member padN, its parameters pN...: parameters
     // cannot sit in an array, so each pad has its own, read into pad[] by
-    // readPads(), and the editor reaches them through padRead(), padWrite() and padText().
+    // readPads(), and the editor selects them with padParam().
 
     // Pad 1 sets the shared ranges, choices and help. Each repeat declares its
     // own automation key, activity conditions and any different default.
@@ -1327,352 +1327,103 @@ struct Pollard : Instrument {
 
     // --- parameters by code -------------------------------------------------------------------
 
-    double readOn(const Param& p, int how) const {
-        if (how == 0) return p.normalized();
-        if (how == 1) return p.value();
-        return p.index();
-    }
-    void editOn(const Param& p, int how, double v) {
-        if (how == 0)
-            p.edit(v);
-        else if (how == 1)
-            p.editNormalized(v);
-        else
-            p.reset();
-    }
-
-    // A pad's field `what`, given its parameters: read (how 0 its dial's
-    // position, 1 its value, 2 its choice), edited (how 0 to a value, 1 to a
-    // position, 2 to its default) or written out.
-    double padField(int what, int how, const Param& level, const Param& pan, const Param& tune,
-                    const Param& start, const Param& end, const Param& reverse, const Param& play,
-                    const Param& attack, const Param& decay, const Param& release,
-                    const Param& filter, const Param& cutoff, const Param& resonance,
-                    const Param& velocity, const Param& vary, const Param& choke,
-                    const Param& out) const {
-        if (what == cLevel) return readOn(level, how);
-        if (what == cPan) return readOn(pan, how);
-        if (what == cTune) return readOn(tune, how);
-        if (what == cStart) return readOn(start, how);
-        if (what == cEnd) return readOn(end, how);
-        if (what == cReverse) return readOn(reverse, how);
-        if (what == cPlay) return readOn(play, how);
-        if (what == cAttack) return readOn(attack, how);
-        if (what == cDecay) return readOn(decay, how);
-        if (what == cRelease) return readOn(release, how);
-        if (what == cFilter) return readOn(filter, how);
-        if (what == cCutoff) return readOn(cutoff, how);
-        if (what == cResonance) return readOn(resonance, how);
-        if (what == cVelocity) return readOn(velocity, how);
-        if (what == cVary) return readOn(vary, how);
-        if (what == cChoke) return readOn(choke, how);
-        return readOn(out, how);
-    }
-    void padEdit(int what, int how, double v, const Param& level, const Param& pan,
-                 const Param& tune, const Param& start, const Param& end, const Param& reverse,
-                 const Param& play, const Param& attack, const Param& decay, const Param& release,
-                 const Param& filter, const Param& cutoff, const Param& resonance,
-                 const Param& velocity, const Param& vary, const Param& choke, const Param& out) {
-        if (what == cLevel) editOn(level, how, v);
-        if (what == cPan) editOn(pan, how, v);
-        if (what == cTune) editOn(tune, how, v);
-        if (what == cStart) editOn(start, how, v);
-        if (what == cEnd) editOn(end, how, v);
-        if (what == cReverse) editOn(reverse, how, v);
-        if (what == cPlay) editOn(play, how, v);
-        if (what == cAttack) editOn(attack, how, v);
-        if (what == cDecay) editOn(decay, how, v);
-        if (what == cRelease) editOn(release, how, v);
-        if (what == cFilter) editOn(filter, how, v);
-        if (what == cCutoff) editOn(cutoff, how, v);
-        if (what == cResonance) editOn(resonance, how, v);
-        if (what == cVelocity) editOn(velocity, how, v);
-        if (what == cVary) editOn(vary, how, v);
-        if (what == cChoke) editOn(choke, how, v);
-        if (what == cOutput) editOn(out, how, v);
-    }
-    void padShow(Canvas& g, int what, double x, double y, const Param& level, const Param& pan,
-                 const Param& tune, const Param& start, const Param& end, const Param& reverse,
-                 const Param& play, const Param& attack, const Param& decay, const Param& release,
-                 const Param& filter, const Param& cutoff, const Param& resonance,
-                 const Param& velocity, const Param& vary, const Param& choke, const Param& out) {
-        if (what == cLevel) g.fillText(level.text(), x, y);
-        if (what == cPan) g.fillText(pan.text(), x, y);
-        if (what == cTune) g.fillText(tune.text(), x, y);
-        if (what == cStart) g.fillText(start.text(), x, y);
-        if (what == cEnd) g.fillText(end.text(), x, y);
-        if (what == cReverse) g.fillText(reverse.text(), x, y);
-        if (what == cPlay) g.fillText(play.text(), x, y);
-        if (what == cAttack) g.fillText(attack.text(), x, y);
-        if (what == cDecay) g.fillText(decay.value() >= kFull ? "FULL" : decay.text(), x, y);
-        if (what == cRelease) g.fillText(release.text(), x, y);
-        if (what == cFilter) g.fillText(filter.text(), x, y);
-        if (what == cCutoff) g.fillText(cutoff.text(), x, y);
-        if (what == cResonance) g.fillText(resonance.text(), x, y);
-        if (what == cVelocity) g.fillText(velocity.text(), x, y);
-        if (what == cVary) g.fillText(vary.text(), x, y);
-        if (what == cChoke) g.fillText(choke.text(), x, y);
-        if (what == cOutput) g.fillText(out.text(), x, y);
+    const Param& padField(int what, const Param& level, const Param& pan, const Param& tune,
+                          const Param& start, const Param& end, const Param& reverse,
+                          const Param& play, const Param& attack, const Param& decay,
+                          const Param& release, const Param& filter, const Param& cutoff,
+                          const Param& resonance, const Param& velocity, const Param& vary,
+                          const Param& choke, const Param& out) const {
+        if (what == cLevel) return level;
+        if (what == cPan) return pan;
+        if (what == cTune) return tune;
+        if (what == cStart) return start;
+        if (what == cEnd) return end;
+        if (what == cReverse) return reverse;
+        if (what == cPlay) return play;
+        if (what == cAttack) return attack;
+        if (what == cDecay) return decay;
+        if (what == cRelease) return release;
+        if (what == cFilter) return filter;
+        if (what == cCutoff) return cutoff;
+        if (what == cResonance) return resonance;
+        if (what == cVelocity) return velocity;
+        if (what == cVary) return vary;
+        if (what == cChoke) return choke;
+        return out;
     }
 
-    // Pad p's field, its parameters found by the pad.
-    double padRead(int p, int what, int how) const {
-        switch (p) {
-            case 0:
-                return padField(what, how, p1Level, p1Pan, p1Tune, p1Start, p1End, p1Reverse,
-                                p1Play, p1Attack, p1Decay, p1Release, p1Filter, p1Cutoff,
-                                p1Resonance, p1Velocity, p1Vary, p1Choke, p1Output);
-            case 1:
-                return padField(what, how, p2Level, p2Pan, p2Tune, p2Start, p2End, p2Reverse,
-                                p2Play, p2Attack, p2Decay, p2Release, p2Filter, p2Cutoff,
-                                p2Resonance, p2Velocity, p2Vary, p2Choke, p2Output);
-            case 2:
-                return padField(what, how, p3Level, p3Pan, p3Tune, p3Start, p3End, p3Reverse,
-                                p3Play, p3Attack, p3Decay, p3Release, p3Filter, p3Cutoff,
-                                p3Resonance, p3Velocity, p3Vary, p3Choke, p3Output);
-            case 3:
-                return padField(what, how, p4Level, p4Pan, p4Tune, p4Start, p4End, p4Reverse,
-                                p4Play, p4Attack, p4Decay, p4Release, p4Filter, p4Cutoff,
-                                p4Resonance, p4Velocity, p4Vary, p4Choke, p4Output);
-            case 4:
-                return padField(what, how, p5Level, p5Pan, p5Tune, p5Start, p5End, p5Reverse,
-                                p5Play, p5Attack, p5Decay, p5Release, p5Filter, p5Cutoff,
-                                p5Resonance, p5Velocity, p5Vary, p5Choke, p5Output);
-            case 5:
-                return padField(what, how, p6Level, p6Pan, p6Tune, p6Start, p6End, p6Reverse,
-                                p6Play, p6Attack, p6Decay, p6Release, p6Filter, p6Cutoff,
-                                p6Resonance, p6Velocity, p6Vary, p6Choke, p6Output);
-            case 6:
-                return padField(what, how, p7Level, p7Pan, p7Tune, p7Start, p7End, p7Reverse,
-                                p7Play, p7Attack, p7Decay, p7Release, p7Filter, p7Cutoff,
-                                p7Resonance, p7Velocity, p7Vary, p7Choke, p7Output);
-            case 7:
-                return padField(what, how, p8Level, p8Pan, p8Tune, p8Start, p8End, p8Reverse,
-                                p8Play, p8Attack, p8Decay, p8Release, p8Filter, p8Cutoff,
-                                p8Resonance, p8Velocity, p8Vary, p8Choke, p8Output);
-            case 8:
-                return padField(what, how, p9Level, p9Pan, p9Tune, p9Start, p9End, p9Reverse,
-                                p9Play, p9Attack, p9Decay, p9Release, p9Filter, p9Cutoff,
-                                p9Resonance, p9Velocity, p9Vary, p9Choke, p9Output);
-            case 9:
-                return padField(what, how, p10Level, p10Pan, p10Tune, p10Start, p10End, p10Reverse,
-                                p10Play, p10Attack, p10Decay, p10Release, p10Filter, p10Cutoff,
-                                p10Resonance, p10Velocity, p10Vary, p10Choke, p10Output);
-            case 10:
-                return padField(what, how, p11Level, p11Pan, p11Tune, p11Start, p11End, p11Reverse,
-                                p11Play, p11Attack, p11Decay, p11Release, p11Filter, p11Cutoff,
-                                p11Resonance, p11Velocity, p11Vary, p11Choke, p11Output);
-            case 11:
-                return padField(what, how, p12Level, p12Pan, p12Tune, p12Start, p12End, p12Reverse,
-                                p12Play, p12Attack, p12Decay, p12Release, p12Filter, p12Cutoff,
-                                p12Resonance, p12Velocity, p12Vary, p12Choke, p12Output);
-            case 12:
-                return padField(what, how, p13Level, p13Pan, p13Tune, p13Start, p13End, p13Reverse,
-                                p13Play, p13Attack, p13Decay, p13Release, p13Filter, p13Cutoff,
-                                p13Resonance, p13Velocity, p13Vary, p13Choke, p13Output);
-            case 13:
-                return padField(what, how, p14Level, p14Pan, p14Tune, p14Start, p14End, p14Reverse,
-                                p14Play, p14Attack, p14Decay, p14Release, p14Filter, p14Cutoff,
-                                p14Resonance, p14Velocity, p14Vary, p14Choke, p14Output);
-            case 14:
-                return padField(what, how, p15Level, p15Pan, p15Tune, p15Start, p15End, p15Reverse,
-                                p15Play, p15Attack, p15Decay, p15Release, p15Filter, p15Cutoff,
-                                p15Resonance, p15Velocity, p15Vary, p15Choke, p15Output);
-            case 15:
-                return padField(what, how, p16Level, p16Pan, p16Tune, p16Start, p16End, p16Reverse,
-                                p16Play, p16Attack, p16Decay, p16Release, p16Filter, p16Cutoff,
-                                p16Resonance, p16Velocity, p16Vary, p16Choke, p16Output);
-        }
-        return 0.0;
-    }
-    void padWrite(int p, int what, int how, double v) {
-        switch (p) {
-            case 0:
-                padEdit(what, how, v, p1Level, p1Pan, p1Tune, p1Start, p1End, p1Reverse, p1Play,
-                        p1Attack, p1Decay, p1Release, p1Filter, p1Cutoff, p1Resonance, p1Velocity,
-                        p1Vary, p1Choke, p1Output);
-                return;
-            case 1:
-                padEdit(what, how, v, p2Level, p2Pan, p2Tune, p2Start, p2End, p2Reverse, p2Play,
-                        p2Attack, p2Decay, p2Release, p2Filter, p2Cutoff, p2Resonance, p2Velocity,
-                        p2Vary, p2Choke, p2Output);
-                return;
-            case 2:
-                padEdit(what, how, v, p3Level, p3Pan, p3Tune, p3Start, p3End, p3Reverse, p3Play,
-                        p3Attack, p3Decay, p3Release, p3Filter, p3Cutoff, p3Resonance, p3Velocity,
-                        p3Vary, p3Choke, p3Output);
-                return;
-            case 3:
-                padEdit(what, how, v, p4Level, p4Pan, p4Tune, p4Start, p4End, p4Reverse, p4Play,
-                        p4Attack, p4Decay, p4Release, p4Filter, p4Cutoff, p4Resonance, p4Velocity,
-                        p4Vary, p4Choke, p4Output);
-                return;
-            case 4:
-                padEdit(what, how, v, p5Level, p5Pan, p5Tune, p5Start, p5End, p5Reverse, p5Play,
-                        p5Attack, p5Decay, p5Release, p5Filter, p5Cutoff, p5Resonance, p5Velocity,
-                        p5Vary, p5Choke, p5Output);
-                return;
-            case 5:
-                padEdit(what, how, v, p6Level, p6Pan, p6Tune, p6Start, p6End, p6Reverse, p6Play,
-                        p6Attack, p6Decay, p6Release, p6Filter, p6Cutoff, p6Resonance, p6Velocity,
-                        p6Vary, p6Choke, p6Output);
-                return;
-            case 6:
-                padEdit(what, how, v, p7Level, p7Pan, p7Tune, p7Start, p7End, p7Reverse, p7Play,
-                        p7Attack, p7Decay, p7Release, p7Filter, p7Cutoff, p7Resonance, p7Velocity,
-                        p7Vary, p7Choke, p7Output);
-                return;
-            case 7:
-                padEdit(what, how, v, p8Level, p8Pan, p8Tune, p8Start, p8End, p8Reverse, p8Play,
-                        p8Attack, p8Decay, p8Release, p8Filter, p8Cutoff, p8Resonance, p8Velocity,
-                        p8Vary, p8Choke, p8Output);
-                return;
-            case 8:
-                padEdit(what, how, v, p9Level, p9Pan, p9Tune, p9Start, p9End, p9Reverse, p9Play,
-                        p9Attack, p9Decay, p9Release, p9Filter, p9Cutoff, p9Resonance, p9Velocity,
-                        p9Vary, p9Choke, p9Output);
-                return;
-            case 9:
-                padEdit(what, how, v, p10Level, p10Pan, p10Tune, p10Start, p10End, p10Reverse,
-                        p10Play, p10Attack, p10Decay, p10Release, p10Filter, p10Cutoff,
-                        p10Resonance, p10Velocity, p10Vary, p10Choke, p10Output);
-                return;
-            case 10:
-                padEdit(what, how, v, p11Level, p11Pan, p11Tune, p11Start, p11End, p11Reverse,
-                        p11Play, p11Attack, p11Decay, p11Release, p11Filter, p11Cutoff,
-                        p11Resonance, p11Velocity, p11Vary, p11Choke, p11Output);
-                return;
-            case 11:
-                padEdit(what, how, v, p12Level, p12Pan, p12Tune, p12Start, p12End, p12Reverse,
-                        p12Play, p12Attack, p12Decay, p12Release, p12Filter, p12Cutoff,
-                        p12Resonance, p12Velocity, p12Vary, p12Choke, p12Output);
-                return;
-            case 12:
-                padEdit(what, how, v, p13Level, p13Pan, p13Tune, p13Start, p13End, p13Reverse,
-                        p13Play, p13Attack, p13Decay, p13Release, p13Filter, p13Cutoff,
-                        p13Resonance, p13Velocity, p13Vary, p13Choke, p13Output);
-                return;
-            case 13:
-                padEdit(what, how, v, p14Level, p14Pan, p14Tune, p14Start, p14End, p14Reverse,
-                        p14Play, p14Attack, p14Decay, p14Release, p14Filter, p14Cutoff,
-                        p14Resonance, p14Velocity, p14Vary, p14Choke, p14Output);
-                return;
-            case 14:
-                padEdit(what, how, v, p15Level, p15Pan, p15Tune, p15Start, p15End, p15Reverse,
-                        p15Play, p15Attack, p15Decay, p15Release, p15Filter, p15Cutoff,
-                        p15Resonance, p15Velocity, p15Vary, p15Choke, p15Output);
-                return;
-            case 15:
-                padEdit(what, how, v, p16Level, p16Pan, p16Tune, p16Start, p16End, p16Reverse,
-                        p16Play, p16Attack, p16Decay, p16Release, p16Filter, p16Cutoff,
-                        p16Resonance, p16Velocity, p16Vary, p16Choke, p16Output);
-                return;
-        }
-    }
-    void padText(Canvas& g, int p, int what, double x, double y) {
-        switch (p) {
-            case 0:
-                padShow(g, what, x, y, p1Level, p1Pan, p1Tune, p1Start, p1End, p1Reverse, p1Play,
-                        p1Attack, p1Decay, p1Release, p1Filter, p1Cutoff, p1Resonance, p1Velocity,
-                        p1Vary, p1Choke, p1Output);
-                return;
-            case 1:
-                padShow(g, what, x, y, p2Level, p2Pan, p2Tune, p2Start, p2End, p2Reverse, p2Play,
-                        p2Attack, p2Decay, p2Release, p2Filter, p2Cutoff, p2Resonance, p2Velocity,
-                        p2Vary, p2Choke, p2Output);
-                return;
-            case 2:
-                padShow(g, what, x, y, p3Level, p3Pan, p3Tune, p3Start, p3End, p3Reverse, p3Play,
-                        p3Attack, p3Decay, p3Release, p3Filter, p3Cutoff, p3Resonance, p3Velocity,
-                        p3Vary, p3Choke, p3Output);
-                return;
-            case 3:
-                padShow(g, what, x, y, p4Level, p4Pan, p4Tune, p4Start, p4End, p4Reverse, p4Play,
-                        p4Attack, p4Decay, p4Release, p4Filter, p4Cutoff, p4Resonance, p4Velocity,
-                        p4Vary, p4Choke, p4Output);
-                return;
-            case 4:
-                padShow(g, what, x, y, p5Level, p5Pan, p5Tune, p5Start, p5End, p5Reverse, p5Play,
-                        p5Attack, p5Decay, p5Release, p5Filter, p5Cutoff, p5Resonance, p5Velocity,
-                        p5Vary, p5Choke, p5Output);
-                return;
-            case 5:
-                padShow(g, what, x, y, p6Level, p6Pan, p6Tune, p6Start, p6End, p6Reverse, p6Play,
-                        p6Attack, p6Decay, p6Release, p6Filter, p6Cutoff, p6Resonance, p6Velocity,
-                        p6Vary, p6Choke, p6Output);
-                return;
-            case 6:
-                padShow(g, what, x, y, p7Level, p7Pan, p7Tune, p7Start, p7End, p7Reverse, p7Play,
-                        p7Attack, p7Decay, p7Release, p7Filter, p7Cutoff, p7Resonance, p7Velocity,
-                        p7Vary, p7Choke, p7Output);
-                return;
-            case 7:
-                padShow(g, what, x, y, p8Level, p8Pan, p8Tune, p8Start, p8End, p8Reverse, p8Play,
-                        p8Attack, p8Decay, p8Release, p8Filter, p8Cutoff, p8Resonance, p8Velocity,
-                        p8Vary, p8Choke, p8Output);
-                return;
-            case 8:
-                padShow(g, what, x, y, p9Level, p9Pan, p9Tune, p9Start, p9End, p9Reverse, p9Play,
-                        p9Attack, p9Decay, p9Release, p9Filter, p9Cutoff, p9Resonance, p9Velocity,
-                        p9Vary, p9Choke, p9Output);
-                return;
-            case 9:
-                padShow(g, what, x, y, p10Level, p10Pan, p10Tune, p10Start, p10End, p10Reverse,
-                        p10Play, p10Attack, p10Decay, p10Release, p10Filter, p10Cutoff,
-                        p10Resonance, p10Velocity, p10Vary, p10Choke, p10Output);
-                return;
-            case 10:
-                padShow(g, what, x, y, p11Level, p11Pan, p11Tune, p11Start, p11End, p11Reverse,
-                        p11Play, p11Attack, p11Decay, p11Release, p11Filter, p11Cutoff,
-                        p11Resonance, p11Velocity, p11Vary, p11Choke, p11Output);
-                return;
-            case 11:
-                padShow(g, what, x, y, p12Level, p12Pan, p12Tune, p12Start, p12End, p12Reverse,
-                        p12Play, p12Attack, p12Decay, p12Release, p12Filter, p12Cutoff,
-                        p12Resonance, p12Velocity, p12Vary, p12Choke, p12Output);
-                return;
-            case 12:
-                padShow(g, what, x, y, p13Level, p13Pan, p13Tune, p13Start, p13End, p13Reverse,
-                        p13Play, p13Attack, p13Decay, p13Release, p13Filter, p13Cutoff,
-                        p13Resonance, p13Velocity, p13Vary, p13Choke, p13Output);
-                return;
-            case 13:
-                padShow(g, what, x, y, p14Level, p14Pan, p14Tune, p14Start, p14End, p14Reverse,
-                        p14Play, p14Attack, p14Decay, p14Release, p14Filter, p14Cutoff,
-                        p14Resonance, p14Velocity, p14Vary, p14Choke, p14Output);
-                return;
-            case 14:
-                padShow(g, what, x, y, p15Level, p15Pan, p15Tune, p15Start, p15End, p15Reverse,
-                        p15Play, p15Attack, p15Decay, p15Release, p15Filter, p15Cutoff,
-                        p15Resonance, p15Velocity, p15Vary, p15Choke, p15Output);
-                return;
-            case 15:
-                padShow(g, what, x, y, p16Level, p16Pan, p16Tune, p16Start, p16End, p16Reverse,
-                        p16Play, p16Attack, p16Decay, p16Release, p16Filter, p16Cutoff,
-                        p16Resonance, p16Velocity, p16Vary, p16Choke, p16Output);
-                return;
-        }
+    const Param& padParam(int p, int what) const {
+        if (p == 0)
+            return padField(what, p1Level, p1Pan, p1Tune, p1Start, p1End, p1Reverse, p1Play,
+                            p1Attack, p1Decay, p1Release, p1Filter, p1Cutoff, p1Resonance,
+                            p1Velocity, p1Vary, p1Choke, p1Output);
+        if (p == 1)
+            return padField(what, p2Level, p2Pan, p2Tune, p2Start, p2End, p2Reverse, p2Play,
+                            p2Attack, p2Decay, p2Release, p2Filter, p2Cutoff, p2Resonance,
+                            p2Velocity, p2Vary, p2Choke, p2Output);
+        if (p == 2)
+            return padField(what, p3Level, p3Pan, p3Tune, p3Start, p3End, p3Reverse, p3Play,
+                            p3Attack, p3Decay, p3Release, p3Filter, p3Cutoff, p3Resonance,
+                            p3Velocity, p3Vary, p3Choke, p3Output);
+        if (p == 3)
+            return padField(what, p4Level, p4Pan, p4Tune, p4Start, p4End, p4Reverse, p4Play,
+                            p4Attack, p4Decay, p4Release, p4Filter, p4Cutoff, p4Resonance,
+                            p4Velocity, p4Vary, p4Choke, p4Output);
+        if (p == 4)
+            return padField(what, p5Level, p5Pan, p5Tune, p5Start, p5End, p5Reverse, p5Play,
+                            p5Attack, p5Decay, p5Release, p5Filter, p5Cutoff, p5Resonance,
+                            p5Velocity, p5Vary, p5Choke, p5Output);
+        if (p == 5)
+            return padField(what, p6Level, p6Pan, p6Tune, p6Start, p6End, p6Reverse, p6Play,
+                            p6Attack, p6Decay, p6Release, p6Filter, p6Cutoff, p6Resonance,
+                            p6Velocity, p6Vary, p6Choke, p6Output);
+        if (p == 6)
+            return padField(what, p7Level, p7Pan, p7Tune, p7Start, p7End, p7Reverse, p7Play,
+                            p7Attack, p7Decay, p7Release, p7Filter, p7Cutoff, p7Resonance,
+                            p7Velocity, p7Vary, p7Choke, p7Output);
+        if (p == 7)
+            return padField(what, p8Level, p8Pan, p8Tune, p8Start, p8End, p8Reverse, p8Play,
+                            p8Attack, p8Decay, p8Release, p8Filter, p8Cutoff, p8Resonance,
+                            p8Velocity, p8Vary, p8Choke, p8Output);
+        if (p == 8)
+            return padField(what, p9Level, p9Pan, p9Tune, p9Start, p9End, p9Reverse, p9Play,
+                            p9Attack, p9Decay, p9Release, p9Filter, p9Cutoff, p9Resonance,
+                            p9Velocity, p9Vary, p9Choke, p9Output);
+        if (p == 9)
+            return padField(what, p10Level, p10Pan, p10Tune, p10Start, p10End, p10Reverse, p10Play,
+                            p10Attack, p10Decay, p10Release, p10Filter, p10Cutoff, p10Resonance,
+                            p10Velocity, p10Vary, p10Choke, p10Output);
+        if (p == 10)
+            return padField(what, p11Level, p11Pan, p11Tune, p11Start, p11End, p11Reverse, p11Play,
+                            p11Attack, p11Decay, p11Release, p11Filter, p11Cutoff, p11Resonance,
+                            p11Velocity, p11Vary, p11Choke, p11Output);
+        if (p == 11)
+            return padField(what, p12Level, p12Pan, p12Tune, p12Start, p12End, p12Reverse, p12Play,
+                            p12Attack, p12Decay, p12Release, p12Filter, p12Cutoff, p12Resonance,
+                            p12Velocity, p12Vary, p12Choke, p12Output);
+        if (p == 12)
+            return padField(what, p13Level, p13Pan, p13Tune, p13Start, p13End, p13Reverse, p13Play,
+                            p13Attack, p13Decay, p13Release, p13Filter, p13Cutoff, p13Resonance,
+                            p13Velocity, p13Vary, p13Choke, p13Output);
+        if (p == 13)
+            return padField(what, p14Level, p14Pan, p14Tune, p14Start, p14End, p14Reverse, p14Play,
+                            p14Attack, p14Decay, p14Release, p14Filter, p14Cutoff, p14Resonance,
+                            p14Velocity, p14Vary, p14Choke, p14Output);
+        if (p == 14)
+            return padField(what, p15Level, p15Pan, p15Tune, p15Start, p15End, p15Reverse, p15Play,
+                            p15Attack, p15Decay, p15Release, p15Filter, p15Cutoff, p15Resonance,
+                            p15Velocity, p15Vary, p15Choke, p15Output);
+        return padField(what, p16Level, p16Pan, p16Tune, p16Start, p16End, p16Reverse, p16Play,
+                        p16Attack, p16Decay, p16Release, p16Filter, p16Cutoff, p16Resonance,
+                        p16Velocity, p16Vary, p16Choke, p16Output);
     }
 
-    // Parameter `code`'s position on its dial (how 0), value in its unit
-    // (1), or choice (2): the selected pad's, or every pad's.
-    double readParam(int code, int how) const {
-        if (code == cFirstKey) return readOn(firstKey, how);
-        if (code == cOversampling) return readOn(oversampling, how);
-        if (code == cOut) return readOn(output, how);
-        return padRead(selected, code, how);
+    const Param& editorParam(int code) const {
+        if (code == cFirstKey) return firstKey;
+        if (code == cOversampling) return oversampling;
+        if (code == cOut) return output;
+        return padParam(selected, code);
     }
-    // To a value (how 0), a position (1) or its default (2).
-    void editParam(int code, int how, double v) {
-        if (code == cFirstKey) editOn(firstKey, how, v);
-        if (code == cOversampling) editOn(oversampling, how, v);
-        if (code == cOut) editOn(output, how, v);
-        if (code < 100) padWrite(selected, code, how, v);
-    }
-    int choiceOf(int code) const { return roundToInt(readParam(code, 2)); }
-    double valueOf(int code) const { return readParam(code, 1); }
-    double padValue(int p, int what) const { return padRead(p, what, 1); }
-    int padChoice(int p, int what) const { return roundToInt(padRead(p, what, 2)); }
 
     bool bipolar(int code) const { return code == cPan || code == cTune; }
 
@@ -1696,14 +1447,11 @@ struct Pollard : Instrument {
 
     void fillParam(Canvas& g, int code, double x, double y) {
         if (code == cFirstKey) {
-            fillNote(g, choiceOf(cFirstKey), x, y);
+            fillNote(g, firstKey.index(), x, y);
             return;
         }
-        if (code == cOut) {
-            g.fillText(output.text(), x, y);
-            return;
-        }
-        padText(g, selected, code, x, y);
+        const auto& param = editorParam(code);
+        g.fillText(code == cDecay && param.value() >= kFull ? "FULL" : param.text(), x, y);
     }
 
     void fillDialName(Canvas& g, int code, double x, double y) const {
@@ -1805,11 +1553,11 @@ struct Pollard : Instrument {
         dial(cVary, selX + 300, soundY, r, kWillow, true);
         row(cPlay, 0, 2, selX + 340, soundY - 24, 160, 22, kWillow);
         button(cReverse, 0, selX + 340, soundY + 4, 160, 22, bToggle, kWillow);
-        const bool gated = choiceOf(cPlay) == kGated;
+        const bool gated = editorParam(cPlay).index() == kGated;
         dial(cAttack, selX + 44, envY, r, kWillow, true);
         dial(cDecay, selX + 108, envY, r, kWillow, true);
         dial(cRelease, selX + 172, envY, r, kWillow, gated);
-        const bool on = choiceOf(cFilter) != 0;
+        const bool on = editorParam(cFilter).index() != 0;
         row(cFilter, 0, 4, selX + 24, filterY - 11, 190, 22, kSand);
         dial(cCutoff, selX + 262, filterY, r, kSand, on);
         dial(cResonance, selX + 326, filterY, r, kSand, on);
@@ -1860,7 +1608,7 @@ struct Pollard : Instrument {
         g.lineCap(LineCap::Round);
         g.setStroke(kInk, r > 16 ? 5.0 : 4.0);
         g.strokeArc(x, y, r, from0, from0 + sweep);
-        const double at = from0 + sweep * clamp(readParam(code, 0), 0.0, 1.0);
+        const double at = from0 + sweep * clamp(editorParam(code).normalized(), 0.0, 1.0);
         const double from = bipolar(code) ? from0 + 0.5 * sweep : from0;
         g.setStroke(dialColour[k], r > 16 ? 3.6 : 3.0);
         if (abs(at - from) > 0.001) {
@@ -1887,8 +1635,8 @@ struct Pollard : Instrument {
     }
 
     bool buttonLit(int k) const {
-        if (buttonStyle[k] == bToggle) return valueOf(buttonCode[k]) > 0.5;
-        return choiceOf(buttonCode[k]) == buttonValue[k];
+        if (buttonStyle[k] == bToggle) return editorParam(buttonCode[k]).value() > 0.5;
+        return editorParam(buttonCode[k]).index() == buttonValue[k];
     }
 
     // A button's face, and the style its text takes.
@@ -1944,7 +1692,7 @@ struct Pollard : Instrument {
         g.fillStyle(Theme::textMuted);
         g.serifItalicFont(13);
         g.fillText("sixteen pads from ", x, 41);
-        fillNote(g, choiceOf(cFirstKey), x + g.measureText("sixteen pads from "), 41);
+        fillNote(g, firstKey.index(), x + g.measureText("sixteen pads from "), 41);
         g.label("VOICES", 1032, 24, TextAlign::Center);
         g.fillStyle(Theme::text);
         g.monoFont(13);
@@ -1960,8 +1708,8 @@ struct Pollard : Instrument {
     void drawPeaks(Canvas& g, int p, double x, double y, double w, double half, int colour,
                    bool lit) {
         const int columns = floorToInt(w);
-        const double a = min(padValue(p, cStart), padValue(p, cEnd));
-        const double b = max(padValue(p, cStart), padValue(p, cEnd));
+        const double start = padParam(p, cStart).value(), end = padParam(p, cEnd).value();
+        const double a = min(start, end), b = max(start, end);
         for (int pass = 0; pass < 2; ++pass) {
             g.save();
             if (pass == 1) g.clip(x + a * w, y - half - 1, max((b - a) * w, 1.0), 2 * half + 2);
@@ -1991,7 +1739,7 @@ struct Pollard : Instrument {
         const double x = cellX(p), y = cellY(p);
         const double faceH = cellH - slotH - 4;
         const bool sel = p == selected;
-        const bool hot = p == hotPad || (dragging == 3 && playedKey - choiceOf(cFirstKey) == p);
+        const bool hot = p == hotPad || (dragging == 3 && playedKey - firstKey.index() == p);
         const double lit = glow[p];
         g.linearGradient(0, y, 0, y + faceH, hot ? 0x3A2F27 : Theme::raised, kInk);
         g.fillRoundRect(x, y, cellW, faceH, 7);
@@ -2010,17 +1758,17 @@ struct Pollard : Instrument {
         g.fillText(format("%d", p + 1), x + 8, y + 12);
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
-        fillNote(g, choiceOf(cFirstKey) + p, x + 26, y + 12);
+        fillNote(g, firstKey.index() + p, x + 26, y + 12);
         // Its tune, which tells apart pads that share a file (a kit's toms).
-        const double tune = padValue(p, cTune);
+        const double tune = padParam(p, cTune).value();
         if (tune != 0) g.fillText(format("%+g st", tune), x + 8, y + 24);
         g.textAlign(TextAlign::Right);
         g.boldFont(8);
-        const int choke = padChoice(p, cChoke), out = padChoice(p, cOutput);
+        const int choke = padParam(p, cChoke).index(), out = padParam(p, cOutput).index();
         g.fillStyle(kSeaGlass);
         if (out > 0) g.fillText(format("OUT %d", out), x + cellW - 8, y + 12);
         if (choke > 0) g.fillText(format("CHOKE %d", choke), x + cellW - 8, y + 24);
-        if (padValue(p, cReverse) > 0.5) {
+        if (padParam(p, cReverse).value() > 0.5) {
             g.fillStyle(kWillow);
             g.fillText("REV", x + cellW - 8, y + faceH - 10);
         }
@@ -2069,7 +1817,7 @@ struct Pollard : Instrument {
         // The start and end flags.
         for (int k = 0; k < 2; ++k) {
             const int code = k == 0 ? cStart : cEnd;
-            const double x = xOfShare(valueOf(code));
+            const double x = xOfShare(editorParam(code).value());
             const bool hot = hotHandle == code || (dragging == 2 && handle == code);
             g.setStroke(hot ? kLinen : kWillow, hot ? 1.6 : 1.1);
             g.strokeLine(x + 0.5, wavY + 3, x + 0.5, wavY + wavH - 6);
@@ -2090,7 +1838,7 @@ struct Pollard : Instrument {
 
     // Where the selected pad starts, 2.5 ms each way: reversed, the region's end.
     void drawPane(Canvas& g) {
-        const bool back = valueOf(cReverse) > 0.5;
+        const bool back = editorParam(cReverse).value() > 0.5;
         g.label(back ? "START, FROM THE END" : "START", paneX + 2, paneY - 8, TextAlign::Left);
         g.aside("2.5 ms each way", paneX + paneW - 2, paneY - 8, TextAlign::Right, 10.5);
         g.shadedWell(paneX, paneY, paneW, paneH, kGraphTop, kGraphBottom);
@@ -2124,9 +1872,10 @@ struct Pollard : Instrument {
     // and for a gated pad the release after a held key.
     void drawShape(Canvas& g, double x, double y, double w, double h) {
         g.shadedWell(x, y, w, h, kGraphTop, kGraphBottom);
-        const double a = valueOf(cAttack), d = valueOf(cDecay), rel = valueOf(cRelease);
+        const double a = editorParam(cAttack).value(), d = editorParam(cDecay).value(),
+                     rel = editorParam(cRelease).value();
         const bool full = d >= kFull;
-        const bool gated = choiceOf(cPlay) == kGated;
+        const bool gated = editorParam(cPlay).index() == kGated;
         const double span = a + (full ? 400.0 : min(d, 2000.0)) + (gated ? min(rel, 1000.0) : 0.0);
         const double top = y + 8, bottom = y + h - 8;
         const double sx = (w - 16) / max(span, 1.0);
@@ -2163,7 +1912,7 @@ struct Pollard : Instrument {
         g.fillText(format("Pad %d", selected + 1), selX + 18, selY + 25);
         g.fillStyle(Theme::textMuted);
         g.monoFont(11);
-        fillNote(g, choiceOf(cFirstKey) + selected, selX + 82, selY + 25);
+        fillNote(g, firstKey.index() + selected, selX + 82, selY + 25);
         g.aside("drag the flags for the region it plays", selX + selW - 18, selY + 25,
                 TextAlign::Right, 10.5);
         drawWave(g);
@@ -2174,9 +1923,9 @@ struct Pollard : Instrument {
         g.label("FILTER", selX + 18, filterY - 32, TextAlign::Left);
         g.label("CHOKE", selX + 18, routeY - 20, TextAlign::Left);
         g.label("OUTPUT", selX + 18, routeY + 12, TextAlign::Left);
-        if (choiceOf(cOutput) > 0)
+        if (editorParam(cOutput).index() > 0)
             g.aside("out of the main mix", selX + 404, routeY + 12, TextAlign::Left, 10.5);
-        if (choiceOf(cChoke) > 0)
+        if (editorParam(cChoke).index() > 0)
             g.aside("cuts its group, itself too", selX + 404, routeY - 20, TextAlign::Left, 10.5);
     }
 
@@ -2206,7 +1955,8 @@ struct Pollard : Instrument {
         if (framesShown[selected] == 0 || x < wavX || x >= wavX + wavW || y < wavY ||
             y >= wavY + wavH)
             return -1;
-        const double xs = xOfShare(valueOf(cStart)), xe = xOfShare(valueOf(cEnd));
+        const double xs = xOfShare(editorParam(cStart).value()),
+                     xe = xOfShare(editorParam(cEnd).value());
         const double reach = y < wavY + flagH ? 10.0 : 6.0;
         const double ds = abs(x - xs), de = abs(x - xe);
         if (ds <= reach && ds <= de) return cStart;
@@ -2243,9 +1993,9 @@ struct Pollard : Instrument {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 dialPos = clamp(dialPos - p.dy() * fine / 200.0, 0.0, 1.0);
-                editParam(dialCode[dragDial], 1, dialPos);
+                editorParam(dialCode[dragDial]).editNormalized(dialPos);
             } else if (dragging == 2) {
-                editParam(handle, 0, clamp(pressA + (p.x() - pressX) * fine / inW, 0.0, 1.0));
+                editorParam(handle).edit(clamp(pressA + (p.x() - pressX) * fine / inW, 0.0, 1.0));
             }
             return;
         }
@@ -2262,12 +2012,15 @@ struct Pollard : Instrument {
             const double notches = p.wheel();
             const int k = dialAt(p.x(), p.y());
             if (k >= 0) {
-                const int code = dialCode[k];
-                editParam(code, 1, clamp(readParam(code, 0) + notches * 0.02 * fine, 0.0, 1.0));
+                const auto& param = editorParam(dialCode[k]);
+                param.editNormalized(clamp(param.normalized() + notches * 0.02 * fine, 0.0, 1.0));
                 return;
             }
             const int h = waveHandle(p.x(), p.y());
-            if (h >= 0) editParam(h, 0, clamp(valueOf(h) + notches * 0.001 * fine, 0.0, 1.0));
+            if (h >= 0) {
+                const auto& param = editorParam(h);
+                param.edit(clamp(param.value() + notches * 0.001 * fine, 0.0, 1.0));
+            }
         }
     }
 
@@ -2276,12 +2029,12 @@ struct Pollard : Instrument {
         const int k = dialAt(x, y);
         if (k >= 0) {
             if (p.doubleClick()) {
-                editParam(dialCode[k], 2, 0.0);
+                editorParam(dialCode[k]).reset();
                 return;
             }
             dragging = 1;
             dragDial = k;
-            dialPos = readParam(dialCode[k], 0);
+            dialPos = editorParam(dialCode[k]).normalized();
             return;
         }
         const int b = buttonAt(x, y);
@@ -2292,13 +2045,13 @@ struct Pollard : Instrument {
         const int h = waveHandle(x, y);
         if (h >= 0) {
             if (p.doubleClick()) {
-                editParam(h, 2, 0.0);
+                editorParam(h).reset();
                 return;
             }
             dragging = 2;
             handle = h;
             pressX = x;
-            pressA = valueOf(h);
+            pressA = editorParam(h).value();
             return;
         }
         const int pad = padAt(x, y);
@@ -2306,7 +2059,7 @@ struct Pollard : Instrument {
             selected = pad;
             const double faceH = cellH - slotH - 4;
             const double up = 1.0 - clamp((y - cellY(pad)) / faceH, 0.0, 1.0);
-            playedKey = choiceOf(cFirstKey) + pad;
+            playedKey = firstKey.index() + pad;
             playNote(playedKey, 0.35 + 0.65 * up, true);
             dragging = 3;
         }
@@ -2317,15 +2070,16 @@ struct Pollard : Instrument {
     void press(int b) {
         const int code = buttonCode[b], value = buttonValue[b];
         if (buttonStyle[b] == bToggle) {
-            editParam(code, 0, valueOf(code) > 0.5 ? 0.0 : 1.0);
+            const auto& param = editorParam(code);
+            param.edit(param.value() > 0.5 ? 0.0 : 1.0);
             return;
         }
         if (code == cFilter) {
-            const double was = valueOf(cCutoff);
-            const int type = choiceOf(cFilter);
-            if (was == openAt(type) && value != type) editParam(cCutoff, 0, openAt(value));
+            const double was = editorParam(cCutoff).value();
+            const int type = editorParam(cFilter).index();
+            if (was == openAt(type) && value != type) editorParam(cCutoff).edit(openAt(value));
         }
-        editParam(code, 0, value);
+        editorParam(code).edit(value);
     }
     double openAt(int type) const { return type == 3 ? 20.0 : type == 2 ? 1000.0 : 20000.0; }
 
