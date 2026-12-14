@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -336,15 +337,14 @@ HarmonicReport harmonicOf(const std::vector<double>& x, double fs, std::pair<dou
     auto tauMax = static_cast<std::size_t>(std::ceil(fs / range.first));
     tauMax = std::min(tauMax, w / 2);
     const std::size_t integ = w - tauMax;
-    // FFT cross-correlation of [0, integ) with [0, w).
-    const std::size_t nfft = static_cast<std::size_t>(1)
-                             << static_cast<int>(std::ceil(std::log2(static_cast<double>(2 * w))));
+    // At positive lags through tauMax, the prefix [0, integ) reads at most
+    // integ - 1 + tauMax == w - 1. A w-point circular correlation cannot wrap
+    // in that range, so only round up to the next radix-2 length.
+    const std::size_t nfft = std::bit_ceil(w);
     dsp::RealFft fft;
     fft.prepare(nfft);
-    std::vector<double> a(nfft), b(nfft);
-    std::vector<std::complex<double>> A(nfft / 2 + 1), Bs(nfft / 2 + 1), prod(nfft / 2 + 1);
-    std::vector<double> full(nfft);
-    std::vector<double> d(tauMax + 2), dn(tauMax + 2);
+    std::vector<double> frame(nfft), corr(nfft), energy(tauMax + 1), dn(tauMax + 1);
+    std::vector<std::complex<double>> spec(nfft / 2 + 1), whole(spec.size());
     std::vector<double> voicedF0, hnr, periods;
     std::vector<std::size_t> voicedStarts;
     std::size_t nonSilent = 0;
@@ -372,33 +372,24 @@ HarmonicReport harmonicOf(const std::vector<double>& x, double fs, std::pair<dou
         double ac = 0.0;
         for (std::size_t i = 0; i < w; ++i) ac += (f[i] - mean) * (f[i] - mean);
         if (std::sqrt(ac / static_cast<double>(w)) < std::max(kSilence, 1e-4 * level)) continue;
-        std::fill(a.begin(), a.end(), 0.0);
-        std::fill(b.begin(), b.end(), 0.0);
-        for (std::size_t i = 0; i < integ; ++i) a[i] = f[i];
-        for (std::size_t i = 0; i < w; ++i) b[i] = f[i];
-        fft.forward(a, A);
-        fft.forward(b, Bs);
-        // r(τ) = Σ a[j]·b[j+τ] = IFFT(conj(A)·B).
-        for (std::size_t k = 0; k <= nfft / 2; ++k) prod[k] = std::conj(A[k]) * Bs[k];
-        fft.inverse(prod, full);
-        std::vector<double> corr(full.begin(),
-                                 full.begin() + static_cast<std::ptrdiff_t>(tauMax + 1));
-        // Energies of the sliding window [τ, τ + integ).
-        std::vector<double> e(tauMax + 1);
+        std::copy_n(f, w, frame.begin());
+        fft.forward(frame, whole);
+        std::fill_n(frame.data() + integ, tauMax, 0.0);
+        fft.forward(frame, spec);
+        for (std::size_t k = 0; k < spec.size(); ++k) spec[k] = std::conj(spec[k]) * whole[k];
+        fft.inverse(spec, corr);
+
+        // Slide the energy window and normalize the difference in one pass.
         double e0 = 0.0;
         for (std::size_t i = 0; i < integ; ++i) e0 += f[i] * f[i];
-        double run = e0;
-        for (std::size_t t = 0; t <= tauMax; ++t) {
-            e[t] = run;
-            if (t + integ < w) run += f[t + integ] * f[t + integ] - f[t] * f[t];
-        }
-        d[0] = 0.0;
-        dn[0] = 1.0;
+        energy[0] = e0;
         double cum = 0.0;
         for (std::size_t t = 1; t <= tauMax; ++t) {
-            d[t] = std::max(0.0, e0 + e[t] - 2.0 * corr[t]);
-            cum += d[t];
-            dn[t] = cum > 0.0 ? d[t] * static_cast<double>(t) / cum : 1.0;
+            const double in = f[t + integ - 1], out = f[t - 1];
+            energy[t] = energy[t - 1] + (in * in - out * out);
+            const double diff = std::max(0.0, e0 + energy[t] - 2.0 * corr[t]);
+            cum += diff;
+            dn[t] = cum > 0.0 ? diff * static_cast<double>(t) / cum : 1.0;
         }
         std::size_t tau = 0;
         for (std::size_t t = tauMin; t <= tauMax; ++t)
@@ -425,8 +416,8 @@ HarmonicReport harmonicOf(const std::vector<double>& x, double fs, std::pair<dou
             voicedF0.push_back(f0);
             periods.push_back(refined);
             voicedStarts.push_back(start);
-            const double rr =
-                std::clamp(corr[tau] / std::sqrt(std::max(1e-30, e0 * e[tau])), 1e-6, 1.0 - 1e-6);
+            const double rr = std::clamp(corr[tau] / std::sqrt(std::max(1e-30, e0 * energy[tau])),
+                                         1e-6, 1.0 - 1e-6);
             hnr.push_back(10.0 * std::log10(rr / (1.0 - rr)));
         }
     }
@@ -449,21 +440,26 @@ HarmonicReport harmonicOf(const std::vector<double>& x, double fs, std::pair<dou
     r.hnrDb = percentile(hnr, 0.5);
     // Harmonics on up to 64 evenly spaced voiced frames.
     std::vector<std::vector<double>> amps(16);
-    std::vector<double> inharm;
+    std::vector<double> inharm, window;
     const std::size_t step = std::max<std::size_t>(1, voicedStarts.size() / 64);
     for (std::size_t v = 0; v < voicedStarts.size(); v += step) {
         const double f0 = voicedF0[v];
         const auto len = std::max<std::size_t>(2048, static_cast<std::size_t>(4.0 * periods[v]));
         const std::size_t start = voicedStarts[v];
         if (start + len > x.size()) continue;
-        std::size_t n = 1;
-        while (n < len * 2) n <<= 1;
-        dsp::RealFft hf;
-        hf.prepare(n);
-        std::vector<double> frame(n, 0.0);
-        for (std::size_t i = 0; i < len; ++i) frame[i] = x[start + i] * dsp::hann(i, len);
-        std::vector<std::complex<double>> spec(n / 2 + 1);
-        hf.forward(frame, spec);
+        const std::size_t n = std::bit_ceil(len * 2);
+        if (fft.size() != n) {
+            fft.prepare(n);
+            frame.resize(n);
+            spec.resize(n / 2 + 1);
+        }
+        if (window.size() != len) {
+            window.resize(len);
+            for (std::size_t i = 0; i < len; ++i) window[i] = dsp::hann(i, len);
+        }
+        for (std::size_t i = 0; i < len; ++i) frame[i] = x[start + i] * window[i];
+        std::fill_n(frame.data() + len, n - len, 0.0);
+        fft.forward(frame, spec);
         const double df = fs / static_cast<double>(n);
         std::array<double, 16> amp{}, freq{};
         for (int k = 1; k <= 16; ++k) {

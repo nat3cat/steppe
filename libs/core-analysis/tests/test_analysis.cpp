@@ -97,6 +97,26 @@ TEST_CASE("sine: centroid, pitch, band placement") {
     CHECK(r.stereo->monoLossLu == doctest::Approx(0.0).epsilon(0.05));
 }
 
+TEST_CASE("YIN at the longest lag includes the last sample of the frame") {
+    constexpr std::size_t lag = 2048;
+    Audio a;
+    a.l.resize(2 * lag);
+    Rng rng(31);
+    for (std::size_t i = 0; i < lag; ++i)
+        a.l[i] = a.l[i + lag] = rng.uniform(-1.0, 1.0) < 0 ? -0.5f : 0.5f;
+    a.l.back() *= -1;
+    Options o;
+    o.loudness = o.spectral = o.stereo = o.envelope = false;
+    o.f0RangeHz = std::pair{kFs / lag, kFs / (lag - 1)};
+    const auto r = run(a, false, o);
+    REQUIRE(r.harmonic);
+    REQUIRE(r.harmonic->pitched);
+    CHECK(r.harmonic->f0Hz == kFs / lag);
+    // All products are equal except the final one, which has the opposite sign.
+    constexpr double rho = 1.0 - 2.0 / lag;
+    CHECK(r.harmonic->hnrDb == doctest::Approx(10.0 * std::log10(rho / (1.0 - rho))));
+}
+
 TEST_CASE("sawtooth: harmonic ladder, f0, low inharmonicity") {
     Audio a = saw(220.0, 0.5);
     const Report r = run(a);
