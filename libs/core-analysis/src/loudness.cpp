@@ -34,21 +34,21 @@ int LoudnessMeter::bin(double lu) {
 }
 void LoudnessMeter::prepare(double sampleRate, Layout layout, Mode mode, double maxSeconds) {
     channels_ = channels(layout);
-    mode_ = mode;
     hop_ = static_cast<int>(std::llround(sampleRate * 0.1));
     window400_ = hop_ * 4;
     window3_ = hop_ * 30;
     factor_ = sampleRate <= 48000 ? 4 : (sampleRate <= 96000 ? 2 : 1);
     ring_.resize(static_cast<std::size_t>(window3_));
     const auto capacity =
-        static_cast<std::size_t>(std::ceil((maxSeconds > 0 ? maxSeconds : 600) * 10)) + 40;
-    if (mode_ == Mode::Exact) {
-        exactBlocks_.resize(capacity);
-        exactShort_.resize(capacity);
-    } else {
-        exactBlocks_.clear();
-        exactShort_.clear();
+        mode == Mode::Histogram
+            ? kBins
+            : static_cast<std::size_t>(std::ceil((maxSeconds > 0 ? maxSeconds : 600) * 10)) + 40;
+    for (Series* series : {&blocks_, &shortTerms_}) {
+        if (mode != mode_) *series = Series{};
+        series->energies.resize(capacity);
+        if (mode == Mode::Histogram) series->counts.resize(kBins);
     }
+    mode_ = mode;
     weights_ = {1, 1, 1, 1.41, 1.41, 0};
     if (layout == Layout::Surround51) weights_ = {1, 1, 1, 0, 1.41, 1.41};
     if (layout == Layout::Mono || layout == Layout::Stereo) weights_ = {1, 1, 0, 0, 0, 0};
@@ -64,11 +64,13 @@ void LoudnessMeter::reset() SUPPLE_RT {
     for (auto& f : highpass_) f.reset();
     for (auto& f : oversamplers_) f.reset();
     std::fill(ring_.begin(), ring_.end(), 0);
-    blocksHist_.fill(0);
-    shortHist_.fill(0);
-    blockEnergyHist_.fill(0);
-    shortEnergyHist_.fill(0);
-    blockCount_ = shortCount_ = 0;
+    for (Series* series : {&blocks_, &shortTerms_}) {
+        if (mode_ == Mode::Histogram) {
+            std::fill(series->energies.begin(), series->energies.end(), 0.0);
+            std::fill(series->counts.begin(), series->counts.end(), 0u);
+        }
+        series->size = 0;
+    }
     samples_ = 0;
     sum400_ = sum3_ = peak_ = samplePeak_ = 0;
     momentary_ = shortTerm_ = negInf;
@@ -114,91 +116,65 @@ void LoudnessMeter::process(std::span<const float* const> input, int frames) SUP
         if (samples_ >= static_cast<std::uint64_t>(window400_)) {
             const double e = std::max(0.0, sum400_) / window400_;
             momentary_ = loudness(e);
-            if (mode_ == Mode::Exact) {
-                if (blockCount_ < exactBlocks_.size()) exactBlocks_[blockCount_++] = e;
-            } else {
-                if (momentary_ >= -70) {
-                    const auto b = static_cast<std::size_t>(bin(momentary_));
-                    ++blocksHist_[b];
-                    blockEnergyHist_[b] += e;
-                }
-                ++blockCount_;
-            }
+            add(blocks_, e, momentary_);
         }
         if (samples_ >= static_cast<std::uint64_t>(window3_)) {
             const double e = std::max(0.0, sum3_) / window3_;
             shortTerm_ = loudness(e);
-            if (mode_ == Mode::Exact) {
-                if (shortCount_ < exactShort_.size()) exactShort_[shortCount_++] = e;
-            } else {
-                if (shortTerm_ >= -70) {
-                    const auto b = static_cast<std::size_t>(bin(shortTerm_));
-                    ++shortHist_[b];
-                    shortEnergyHist_[b] += e;
-                }
-                ++shortCount_;
-            }
+            add(shortTerms_, e, shortTerm_);
         }
     }
+}
+void LoudnessMeter::add(Series& series, double energy, double lu) SUPPLE_RT {
+    if (mode_ == Mode::Exact) {
+        if (series.size < series.energies.size()) series.energies[series.size++] = energy;
+        return;
+    }
+    if (lu >= -70) {
+        const auto b = static_cast<std::size_t>(bin(lu));
+        ++series.counts[b];
+        series.energies[b] += energy;
+    }
+    ++series.size;
+}
+// Energy sum and count of the entries that pass the -70 LUFS absolute gate and
+// `gate`. Histogram bins hold only absolute-gated entries and are gated by their
+// mean energy, so `gate = -inf` sums every bin.
+LoudnessMeter::Gated LoudnessMeter::gated(const Series& series, double gate) const {
+    Gated result;
+    if (mode_ == Mode::Exact) {
+        for (std::size_t i = 0; i < series.size; ++i) {
+            const double lu = loudness(series.energies[i]);
+            if (lu >= -70 && lu >= gate) {
+                result.energy += series.energies[i];
+                ++result.count;
+            }
+        }
+    } else {
+        for (std::size_t b = 0; b < series.counts.size(); ++b)
+            if (series.counts[b] &&
+                (gate == negInf || loudness(series.energies[b] / series.counts[b]) >= gate)) {
+                result.energy += series.energies[b];
+                result.count += series.counts[b];
+            }
+    }
+    return result;
 }
 double LoudnessMeter::integrated() const {
-    double sum = 0;
-    std::size_t count = 0;
-    if (mode_ == Mode::Exact) {
-        for (std::size_t i = 0; i < blockCount_; ++i)
-            if (loudness(exactBlocks_[i]) >= -70) {
-                sum += exactBlocks_[i];
-                ++count;
-            }
-    } else {
-        for (int b = 0; b < kBins; ++b) {
-            sum += blockEnergyHist_[static_cast<std::size_t>(b)];
-            count += blocksHist_[static_cast<std::size_t>(b)];
-        }
-    }
-    if (!count) return negInf;
-    const double gate = loudness(sum / count) - 10;
-    sum = 0;
-    count = 0;
-    if (mode_ == Mode::Exact) {
-        for (std::size_t i = 0; i < blockCount_; ++i)
-            if (loudness(exactBlocks_[i]) >= -70 && loudness(exactBlocks_[i]) >= gate) {
-                sum += exactBlocks_[i];
-                ++count;
-            }
-    } else {
-        for (int b = 0; b < kBins; ++b)
-            if (blocksHist_[static_cast<std::size_t>(b)] &&
-                loudness(blockEnergyHist_[static_cast<std::size_t>(b)] /
-                         blocksHist_[static_cast<std::size_t>(b)]) >= gate) {
-                sum += blockEnergyHist_[static_cast<std::size_t>(b)];
-                count += blocksHist_[static_cast<std::size_t>(b)];
-            }
-    }
-    return count ? loudness(sum / count) : negInf;
+    const Gated absolute = gated(blocks_, negInf);
+    if (!absolute.count) return negInf;
+    const Gated relative = gated(blocks_, loudness(absolute.energy / absolute.count) - 10);
+    return relative.count ? loudness(relative.energy / relative.count) : negInf;
 }
 double LoudnessMeter::loudnessRange() const {
-    double sum = 0;
-    std::size_t count = 0;
-    if (mode_ == Mode::Exact) {
-        for (std::size_t i = 0; i < shortCount_; ++i)
-            if (loudness(exactShort_[i]) >= -70) {
-                sum += exactShort_[i];
-                ++count;
-            }
-    } else {
-        for (int b = 0; b < kBins; ++b) {
-            sum += shortEnergyHist_[static_cast<std::size_t>(b)];
-            count += shortHist_[static_cast<std::size_t>(b)];
-        }
-    }
-    if (!count) return negInf;
-    const double gate = loudness(sum / count) - 20;
+    const Gated absolute = gated(shortTerms_, negInf);
+    if (!absolute.count) return negInf;
+    const double gate = loudness(absolute.energy / absolute.count) - 20;
     if (mode_ == Mode::Exact) {
         std::vector<double> values;
-        values.reserve(shortCount_);
-        for (std::size_t i = 0; i < shortCount_; ++i) {
-            const double lu = loudness(exactShort_[i]);
+        values.reserve(shortTerms_.size);
+        for (std::size_t i = 0; i < shortTerms_.size; ++i) {
+            const double lu = loudness(shortTerms_.energies[i]);
             if (lu >= -70 && lu >= gate) values.push_back(lu);
         }
         if (values.empty()) return negInf;
@@ -208,17 +184,20 @@ double LoudnessMeter::loudnessRange() const {
         };
         return percentile(0.95) - percentile(0.10);
     }
+    // Bin levels rise with the index, so the bins at or above the gate are a suffix.
+    const auto& counts = shortTerms_.counts;
+    const auto level = [](std::size_t b) { return -120.0 + static_cast<double>(b) * 0.01; };
+    std::size_t first = 0;
+    while (first < counts.size() && level(first) < gate - 0.005) ++first;
     std::size_t total = 0;
-    for (int b = 0; b < kBins; ++b)
-        if (-120.0 + b * 0.01 >= gate - 0.005) total += shortHist_[static_cast<std::size_t>(b)];
+    for (std::size_t b = first; b < counts.size(); ++b) total += counts[b];
     if (!total) return negInf;
     auto percentile = [&](double p) {
         const auto target = static_cast<std::size_t>(std::llround((total - 1) * p));
         std::size_t cumulative = 0;
-        for (int b = 0; b < kBins; ++b) {
-            if (-120.0 + b * 0.01 < gate - 0.005) continue;
-            cumulative += shortHist_[static_cast<std::size_t>(b)];
-            if (cumulative > target) return -120.0 + b * 0.01;
+        for (std::size_t b = first; b < counts.size(); ++b) {
+            cumulative += counts[b];
+            if (cumulative > target) return level(b);
         }
         return 30.0;
     };

@@ -34,12 +34,25 @@ class LoudnessMeter {
     double maxShortTerm() const;
     double truePeak() const;
     double samplePeak() const;
-    std::size_t blockCount() const { return blockCount_; }
+    std::size_t blockCount() const { return blocks_.size; }
 
   private:
-    static constexpr int kBins = 15001;
+    static constexpr int kBins = 15001;  // 0.01-LU bins from -120 to +30 LUFS
+    // Exact stores one energy per window. Histogram sums them per bin,
+    // with a matching count. Both are sized in prepare().
+    struct Series {
+        std::vector<double> energies;
+        std::vector<std::uint32_t> counts;
+        std::size_t size = 0;
+    };
+    struct Gated {
+        double energy = 0;
+        std::size_t count = 0;
+    };
     static double loudness(double energy);
     static int bin(double loudness);
+    void add(Series& series, double energy, double lu) SUPPLE_RT;
+    Gated gated(const Series& series, double gate) const;
     int channels_ = 0, factor_ = 1;
     int hop_ = 0, window400_ = 0, window3_ = 0;
     Mode mode_ = Mode::Histogram;
@@ -47,10 +60,7 @@ class LoudnessMeter {
     std::array<dsp::BiquadFilter, 6> shelf_, highpass_;
     std::array<dsp::PolyphaseUpsampler, 6> oversamplers_;
     std::vector<double> ring_;
-    std::vector<double> exactBlocks_, exactShort_;
-    std::array<std::uint32_t, kBins> blocksHist_{}, shortHist_{};
-    std::array<double, kBins> blockEnergyHist_{}, shortEnergyHist_{};
-    std::size_t blockCount_ = 0, shortCount_ = 0;
+    Series blocks_, shortTerms_;
     std::uint64_t samples_ = 0;
     double sum400_ = 0, sum3_ = 0;
     double momentary_ = -__builtin_huge_val(), shortTerm_ = -__builtin_huge_val();

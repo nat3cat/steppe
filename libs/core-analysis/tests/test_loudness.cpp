@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <numbers>
@@ -27,44 +28,44 @@ struct Result {
 void check(double actual, double expected, double tolerance) {
     CHECK(std::abs(actual - expected) <= tolerance);
 }
-Result measure(double rate, Layout layout, const std::vector<Segment>& segments,
-               bool alternating = false) {
-    int channelCount = layout == Layout::Surround50 ? 5 : 2;
-    double seconds = 0;
-    for (auto segment : segments) seconds += segment.seconds;
-    LoudnessMeter exact, hist;
-    exact.prepare(rate, layout, LoudnessMeter::Mode::Exact, seconds + 1);
-    hist.prepare(rate, layout, LoudnessMeter::Mode::Histogram);
+void feed(double rate, Layout layout, const std::vector<Segment>& segments,
+          std::initializer_list<LoudnessMeter*> meters) {
+    const std::size_t channels = layout == Layout::Surround50 ? 5 : layout == Layout::Mono ? 1 : 2;
     std::array<std::vector<float>, 5> audio;
     for (auto& channel : audio) channel.resize(4800);
     std::array<const float*, 5> ptr{};
-    for (int c = 0; c < channelCount; ++c)
-        ptr[static_cast<std::size_t>(c)] = audio[static_cast<std::size_t>(c)].data();
+    for (std::size_t c = 0; c < channels; ++c) ptr[c] = audio[c].data();
     std::int64_t position = 0;
     for (auto segment : segments) {
+        std::array<double, 5> gain;
+        for (std::size_t c = 0; c < channels; ++c) {
+            const double db = layout == Layout::Surround50 ? (c == 2   ? -24
+                                                              : c >= 3 ? -30
+                                                                       : -28)
+                                                           : segment.db;
+            gain[c] = std::pow(10.0, db / 20);
+        }
         const auto total = static_cast<std::int64_t>(std::llround(segment.seconds * rate));
         for (std::int64_t done = 0; done < total;) {
             const int count = static_cast<int>(std::min<std::int64_t>(4800, total - done));
             for (int j = 0; j < count; ++j) {
                 const double sine = std::sin(2 * pi * 1000 * (position + j) / rate);
-                for (int c = 0; c < channelCount; ++c) {
-                    double db = segment.db;
-                    if (layout == Layout::Surround50) db = c == 2 ? -24 : (c >= 3 ? -30 : -28);
-                    if (alternating && c == 1) db = segment.db;
-                    audio[static_cast<std::size_t>(c)][static_cast<std::size_t>(j)] =
-                        static_cast<float>(std::pow(10.0, db / 20) * sine);
-                }
+                for (std::size_t c = 0; c < channels; ++c)
+                    audio[c][static_cast<std::size_t>(j)] = static_cast<float>(gain[c] * sine);
             }
-            exact.process(
-                std::span<const float* const>(ptr.data(), static_cast<std::size_t>(channelCount)),
-                count);
-            hist.process(
-                std::span<const float* const>(ptr.data(), static_cast<std::size_t>(channelCount)),
-                count);
+            for (auto* meter : meters) meter->process({ptr.data(), channels}, count);
             position += count;
             done += count;
         }
     }
+}
+Result measure(double rate, Layout layout, const std::vector<Segment>& segments) {
+    double seconds = 0;
+    for (auto segment : segments) seconds += segment.seconds;
+    LoudnessMeter exact, hist;
+    exact.prepare(rate, layout, LoudnessMeter::Mode::Exact, seconds + 1);
+    hist.prepare(rate, layout, LoudnessMeter::Mode::Histogram);
+    feed(rate, layout, segments, {&exact, &hist});
     const Result a{exact.integrated(), exact.maxMomentary(), exact.maxShortTerm(),
                    exact.loudnessRange(), exact.truePeak()};
     const Result b{hist.integrated(), hist.maxMomentary(), hist.maxShortTerm(),
@@ -361,4 +362,49 @@ TEST_CASE("histogram loudness bounds an infinite bin before integer conversion")
     CHECK(meter.blockCount() == 1);
     CHECK(meter.momentary() == std::numeric_limits<double>::infinity());
     CHECK(meter.truePeak() == std::numeric_limits<double>::infinity());
+}
+
+namespace {
+void checkSame(const LoudnessMeter& a, const LoudnessMeter& b) {
+    CHECK(std::isfinite(a.integrated()));
+    CHECK(std::isfinite(a.loudnessRange()));
+    CHECK(a.blockCount() == b.blockCount());
+    CHECK(a.momentary() == b.momentary());
+    CHECK(a.shortTerm() == b.shortTerm());
+    CHECK(a.integrated() == b.integrated());
+    CHECK(a.loudnessRange() == b.loudnessRange());
+    CHECK(a.maxMomentary() == b.maxMomentary());
+    CHECK(a.maxShortTerm() == b.maxShortTerm());
+    CHECK(a.truePeak() == b.truePeak());
+    CHECK(a.samplePeak() == b.samplePeak());
+}
+}  // namespace
+
+// Leave stack space for analysis jobs and their callers on small-stack threads.
+static_assert(sizeof(LoudnessMeter) <= 4096);
+
+TEST_CASE("loudness storage supports mode changes, mid-stream copies and RT reset") {
+    using Mode = LoudnessMeter::Mode;
+    for (auto mode : {Mode::Exact, Mode::Histogram}) {
+        CAPTURE(static_cast<int>(mode));
+        LoudnessMeter fresh, meter;
+        const auto other = mode == Mode::Exact ? Mode::Histogram : Mode::Exact;
+        meter.prepare(44100, Layout::Mono, other, 4);
+        feed(44100, Layout::Mono, {{4, -16}}, {&meter});
+        fresh.prepare(48000, Layout::Stereo, mode, 8);
+        meter.prepare(48000, Layout::Stereo, mode, 8);
+        feed(48000, Layout::Stereo, {{4, -20}}, {&fresh, &meter});
+        LoudnessMeter copy = meter;
+        feed(48000, Layout::Stereo, {{4, -32}}, {&fresh, &meter, &copy});
+        checkSame(meter, fresh);
+        checkSame(copy, fresh);
+        meter.reset();
+        CHECK(meter.blockCount() == 0);
+        CHECK(std::isinf(meter.integrated()));
+        CHECK(std::isinf(meter.loudnessRange()));
+        // Each call starts its oscillator at phase zero, as above.
+        feed(48000, Layout::Stereo, {{4, -20}}, {&meter});
+        feed(48000, Layout::Stereo, {{4, -32}}, {&meter});
+        checkSame(meter, fresh);
+    }
 }

@@ -125,6 +125,13 @@ class LoudnessMeter {
 
 Histogram mode must agree with Exact mode within 0.02 LU on every §1.2 case.
 
+`prepare` allocates storage for the selected mode and releases the other
+mode's storage. `Histogram` uses 15,001 bins from −120 to +30 LUFS and
+needs no further allocations. `Exact` stores block energies up to the
+prepared capacity (sized from `maxSeconds`, default 600 s). Its
+`loudnessRange` sorts a temporary copy off the audio thread. In both modes
+`reset` and `process` use only preallocated memory.
+
 ## 2. Spectral descriptors (mono downmix)
 
 STFT: Hann window, N = power of two nearest to 0.0427·fs (2048 at 48 kHz),
