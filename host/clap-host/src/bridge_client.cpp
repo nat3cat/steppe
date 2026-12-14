@@ -1545,7 +1545,8 @@ void RemoteInstance::flush() SUPPLE_RT { lifecycle(Cmd::Flush); }
 
 static_assert(kMaxEvents == Instance::kBridgeBlockEvents, "the engine plans around this cut");
 
-bool RemoteInstance::process(const ProcessBlock& b, OutputEvents* out) SUPPLE_RT {
+Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
+                                                OutputEvents* out) SUPPLE_RT {
     const std::uint32_t frames = std::min(b.frames, layout_.maxFrames);
     auto silence = [&] {
         for (std::uint32_t c = 0; c < b.outputChannels; ++c)
@@ -1554,14 +1555,14 @@ bool RemoteInstance::process(const ProcessBlock& b, OutputEvents* out) SUPPLE_RT
             std::fill_n(b.auxOutputs[c], b.frames, 0.0f);
     };
     // Its output never arrives (ADR-0088): the engine ends what it held.
+    // Late for this call whether or not it has a sink to mark.
     auto lose = [&] {
         silence();
         if (out) out->lost = true;
+        return Instance::ProcessResult::Late;
     };
-    if (!hdr_ || process_->failed()) {
-        lose();  // a failed node is silent; the session plays on
-        return true;
-    }
+    if (!hdr_ || process_->failed())
+        return lose();  // a failed node is silent; the session plays on
     const auto own = static_cast<std::uint32_t>(std::min<std::size_t>(b.events.size(), kMaxEvents));
     if (carriedCount_ && carriedCount_ + own > kMaxEvents) overflow();
     if (!settle()) {
@@ -1569,8 +1570,7 @@ bool RemoteInstance::process(const ProcessBlock& b, OutputEvents* out) SUPPLE_RT
         // output is silence and its audio is lost, but what it tells the
         // plug-in reaches it with the next block it processes (ADR-0081 §4).
         carry(b.events);
-        lose();
-        return true;
+        return lose();
     }
     auto* base = static_cast<std::uint8_t*>(map_);
     auto* inAudio = reinterpret_cast<float*>(base + layout_.inAudio);
@@ -1616,10 +1616,7 @@ bool RemoteInstance::process(const ProcessBlock& b, OutputEvents* out) SUPPLE_RT
     // The bridge has those it sent, whether it answers in time or not.
     std::copy(carried_.get() + lead, carried_.get() + carriedCount_, carried_.get());
     carriedCount_ -= lead;
-    if (sent != Sent::Answered) {
-        lose();
-        return true;
-    }
+    if (sent != Sent::Answered) return lose();
     // The acknowledged arena is untrusted. Snapshot once, before copying any
     // output, and fail through the same atomic path as a dead bridge.
     const std::uint32_t outEventCount = hdr_->outEventCount;
@@ -1630,8 +1627,7 @@ bool RemoteInstance::process(const ProcessBlock& b, OutputEvents* out) SUPPLE_RT
                       static_cast<std::uint8_t>(OutputEvent::Kind::Midi);
     if (outEventCount > room || !kindsValid) {
         process_->fail(BridgeProcess::kProtocolViolation);
-        lose();
-        return true;
+        return lose();
     }
     for (std::uint32_t c = 0; c < b.outputChannels; ++c) {
         if (c < layout_.outChannels)
@@ -1658,7 +1654,9 @@ bool RemoteInstance::process(const ProcessBlock& b, OutputEvents* out) SUPPLE_RT
         out->dropped += hdr_->outEventsDropped;
         out->unsupported += hdr_->outEventsUnsupported;
     }
-    return hdr_->result != 0;
+    // The bridge's word for the plug-in's call (Header::result): 1 processed,
+    // 0 its error (the bridge's instance is local, never late).
+    return hdr_->result != 0 ? Instance::ProcessResult::Ok : Instance::ProcessResult::Fault;
 }
 
 }  // namespace supple::host

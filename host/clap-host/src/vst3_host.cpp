@@ -1062,7 +1062,8 @@ void collectNoteOutput(OutputEventList& list, std::uint32_t frames, OutputEvents
 }
 }  // namespace
 
-bool Vst3Instance::process(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT {
+Instance::ProcessResult Vst3Instance::process(const ProcessBlock& block,
+                                              OutputEvents* out) SUPPLE_RT {
     auto& s = *state_;
     s.inputChanges.clear();
     s.outputChanges.clear();
@@ -1263,6 +1264,16 @@ bool Vst3Instance::process(const ProcessBlock& block, OutputEvents* out) SUPPLE_
             ++note->count;
         }
     }
+    // An out-of-place output channel starts silent, so one the plug-in leaves
+    // unwritten, whole or in part (kResultFalse is no error), is not the
+    // buffer's last block; one that is also an input (in place) keeps it.
+    const auto clearOutput = [&](float* channel) {
+        for (std::uint32_t c = 0; block.inputs && c < block.inputChannels; ++c)
+            if (block.inputs[c] == channel) return;
+        for (std::uint32_t c = 0; block.sidechain && c < block.sidechainChannels; ++c)
+            if (block.sidechain[c] == channel) return;
+        if (channel) std::fill_n(channel, block.frames, 0.0f);
+    };
     // Main bus 0: the host's channels, then silence (input) or scratch (output)
     // up to the width the plug-in settled on, so the bus never reaches past the
     // host's channel array.
@@ -1276,15 +1287,20 @@ bool Vst3Instance::process(const ProcessBlock& block, OutputEvents* out) SUPPLE_
     }
     if (!s.outBuses.empty()) {
         const std::uint32_t have = std::min(block.outputChannels, s.outputs);
-        for (std::uint32_t c = 0; c < have; ++c) s.mainOut[c] = block.outputs[c];
+        for (std::uint32_t c = 0; c < have; ++c) {
+            s.mainOut[c] = block.outputs[c];
+            clearOutput(block.outputs[c]);
+        }
         for (std::uint32_t c = have; c < s.outputs; ++c) s.mainOut[c] = s.padOut.data();
         s.outBuses[0].numChannels = static_cast<Steinberg::int32>(s.outputs);
         s.outBuses[0].channelBuffers32 = s.mainOut.data();
     }
     // Auxiliary outputs: the block's, then scratch (ADR-0021).
-    for (std::size_t c = 0; c < s.outAuxPointers.size(); ++c)
-        s.outAuxPointers[c] = block.auxOutputs && c < block.auxOutputChannels ? block.auxOutputs[c]
-                                                                              : s.outAuxScratch[c];
+    for (std::size_t c = 0; c < s.outAuxPointers.size(); ++c) {
+        const bool given = block.auxOutputs && c < block.auxOutputChannels;
+        s.outAuxPointers[c] = given ? block.auxOutputs[c] : s.outAuxScratch[c];
+        if (given) clearOutput(block.auxOutputs[c]);
+    }
     for (std::size_t b = 1; b < s.inBuses.size(); ++b) {  // silent auxiliary inputs
         s.inBuses[b].channelBuffers32 = s.silentIn[b];
         s.inBuses[b].silenceFlags = ~0ull;
@@ -1329,7 +1345,8 @@ bool Vst3Instance::process(const ProcessBlock& block, OutputEvents* out) SUPPLE_
     data.inputEvents = &s.inputEvents;
     data.outputEvents = &s.outputEvents;
     data.processContext = &context;
-    const bool ok = s.processor->process(data) == kResultOk;
+    // kResultFalse is no failure: plug-ins return it with valid audio.
+    const Steinberg::tresult result = s.processor->process(data);
     // A plug-in that settled on a narrower output bus than the host passes
     // writes only its own channels: the host clears the rest, so a persistent
     // buffer cannot repeat the previous block.
@@ -1366,7 +1383,8 @@ bool Vst3Instance::process(const ProcessBlock& block, OutputEvents* out) SUPPLE_
         for (std::size_t i = 0; i < s.editorOutputs; ++i) push(s.editorOutput[i]);
         collectNoteOutput(s.outputEvents, block.frames, *out);
     }
-    return ok;
+    return result == kResultOk || result == kResultFalse ? Instance::ProcessResult::Ok
+                                                         : Instance::ProcessResult::Fault;
 }
 
 void Vst3Instance::setMainThreadWake(MainThreadWake& wake) {

@@ -1547,7 +1547,13 @@ void Instance::reset() SUPPLE_RT {
 }
 
 bool Instance::process(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT {
-    if (block.frames == 0 || block.frames > maxFrames_) return false;
+    const ProcessResult result = processBlock(block, out);
+    return result == ProcessResult::Ok || result == ProcessResult::Late;
+}
+
+Instance::ProcessResult Instance::processBlock(const ProcessBlock& block,
+                                               OutputEvents* out) SUPPLE_RT {
+    if (block.frames == 0 || block.frames > maxFrames_) return ProcessResult::Skipped;
     if (processFault() != ProcessFault::None) {
         if (block.outputs)
             for (std::uint32_t c = 0; c < block.outputChannels; ++c)
@@ -1555,8 +1561,9 @@ bool Instance::process(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT {
         if (block.auxOutputs)
             for (std::uint32_t c = 0; c < block.auxOutputChannels; ++c)
                 if (block.auxOutputs[c]) std::fill_n(block.auxOutputs[c], block.frames, 0.0f);
-        return false;
+        return ProcessResult::Skipped;
     }
+    if (!active_ || !processing_) return ProcessResult::Skipped;
     AudioEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Process);
     // A mono main port meets the engine's stereo pair here, for every backing
     // alike (ADR-0104): it hears (L + R) * 0.5 and its output is both sides.
@@ -1572,7 +1579,7 @@ bool Instance::process(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT {
     const bool monoOut = outChannels_ == 1 && block.outputs && block.outputChannels >= 2;
     if (monoOut) b.outputChannels = 1;
     const std::size_t first = out ? out->count : 0;
-    const bool ok = processBackend(b, out);
+    const ProcessResult result = processBackend(b, out);
     if (monoOut) {
         std::copy_n(block.outputs[0], block.frames, block.outputs[1]);
         for (std::uint32_t c = 2; c < block.outputChannels; ++c)
@@ -1580,13 +1587,13 @@ bool Instance::process(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT {
     }
     // One order for every backing and isolation: by time, stably (ADR-0068).
     if (out) midiout::sortByTime(out->storage.subspan(first, out->count - first));
-    return ok;
+    return result;
 }
 
-bool Instance::processBackend(const ProcessBlock& b, OutputEvents* out) SUPPLE_RT {
-    if (vst3_) return active_ && processing_ && vst3_->process(b, out);
-    if (remote_) return active_ && processing_ && remote_->process(b, out);
-    if (!active_ || !processing_) return false;
+Instance::ProcessResult Instance::processBackend(const ProcessBlock& b,
+                                                 OutputEvents* out) SUPPLE_RT {
+    if (vst3_) return vst3_->process(b, out);
+    if (remote_) return remote_->process(b, out);
     AudioThreadScope scope;
     HostState& h = *hostState_;
     h.eventCount = 0;
@@ -1768,7 +1775,7 @@ bool Instance::processBackend(const ProcessBlock& b, OutputEvents* out) SUPPLE_R
     h.outSink = nullptr;
     h.eventCount = 0;
     h.sleeping.store(status == CLAP_PROCESS_SLEEP, std::memory_order_relaxed);
-    return status != CLAP_PROCESS_ERROR;
+    return status == CLAP_PROCESS_ERROR ? ProcessResult::Fault : ProcessResult::Ok;
 }
 
 Result<json::Value> Instance::semanticSchema() {

@@ -595,12 +595,24 @@ class Instance {
     // Takes the instance for `owner` if nobody owns it (owner() is null), in
     // one compare-exchange; false if another token holds it.
     bool claimOwner(const void* owner) SUPPLE_RT;
-    // Returns false on CLAP_PROCESS_ERROR, or when not processing. Output
-    // events are appended to `out` (may be null) and sorted by time. Queued setParam() changes
-    // are delivered first, at time 0, as far as the event arena has room
+    // What one processBlock() call did; it never quarantines (the caller does).
+    // Ok: the plug-in processed (a VST3 kResultFalse with its audio counts).
+    // Skipped: not called and outputs untouched: no frames or more than
+    // maxFrames(), inactive, not processing, or quarantined (then silenced).
+    // Late: bridged, and this block's output never came (a missed deadline, a
+    // busy, failed or misbehaving bridge): silence, `out->lost` set, events
+    // carried as OutputEvents describes. Fault: the plug-in reported an error
+    // (CLAP_PROCESS_ERROR, a VST3 failure other than kResultFalse, or either
+    // in a bridge).
+    enum class ProcessResult : std::uint8_t { Ok, Skipped, Late, Fault };
+    // Output events are appended to `out` (may be null) and sorted by time. Queued setParam()
+    // changes are delivered first, at time 0, as far as the event arena has room
     // after the block's own events (the rest wait for the next block); block
     // events beyond the arena are dropped and counted (Notifications). A
     // mono main port is adapted to a stereo block (audioInputChannels()).
+    ProcessResult processBlock(const ProcessBlock& block, OutputEvents* out = nullptr) SUPPLE_RT;
+    // processBlock(), true on Ok or Late (a late bridged block is silent and
+    // the session plays on).
     bool process(const ProcessBlock& block, OutputEvents* out = nullptr) SUPPLE_RT;
     // Delivers queued setParam() changes through params.flush while active but
     // not processing (CLAP requires the audio thread for that case).
@@ -740,7 +752,7 @@ class Instance {
 
     Instance() = default;
     friend struct HostCallbacks;
-    bool processBackend(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT;
+    ProcessResult processBackend(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT;
 
     PluginInfo info_;
     std::shared_ptr<Library> library_;

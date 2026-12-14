@@ -680,6 +680,34 @@ TEST_CASE("lifecycle: refused start_processing blocks process(); tail is reporte
     CHECK_FALSE(Instance::create(find("com.suppleaudio.test.gain"), {}).value()->reportsTail());
 }
 
+TEST_CASE("processBlock skips invalid blocks and stopped instances without touching outputs") {
+    using R = Instance::ProcessResult;
+    auto inst = create(find("com.suppleaudio.test.gain"));
+    auto& g = *inst;
+    Buffers buf(64);
+    const auto filled = [&](float x, std::size_t from = 0) {
+        return std::all_of(buf.ol.begin() + static_cast<std::ptrdiff_t>(from), buf.ol.end(),
+                           [x](float s) { return s == x; });
+    };
+    std::fill(buf.ol.begin(), buf.ol.end(), 3.0f);
+    CHECK(g.processBlock(buf.block(32)) == R::Skipped);  // inactive
+    REQUIRE(g.activate(48000, 1, 32));
+    CHECK(g.processBlock(buf.block(32)) == R::Skipped);  // not processing
+    REQUIRE(g.startProcessing());
+    CHECK(g.processBlock(buf.block(0)) == R::Skipped);
+    CHECK(g.processBlock(buf.block(33)) == R::Skipped);  // beyond maxFrames()
+    CHECK_FALSE(g.process(buf.block(33)));
+    CHECK(filled(3.0f));
+    CHECK(g.processBlock(buf.block(32)) == R::Ok);
+    // Quarantined: still Skipped, its block's frames silenced and no more.
+    std::fill(buf.ol.begin(), buf.ol.end(), 3.0f);
+    REQUIRE(g.quarantine(Instance::ProcessFault::Error));
+    CHECK(g.processBlock(buf.block(32)) == R::Skipped);
+    CHECK(std::all_of(buf.ol.begin(), buf.ol.begin() + 32, [](float s) { return s == 0.0f; }));
+    CHECK(filled(3.0f, 32));
+    g.stopProcessing();
+}
+
 TEST_CASE("events: queued params wait when the arena is full; overflow is counted") {
     auto inst = create(find("com.suppleaudio.test.gain"));
     auto& g = *inst;
@@ -891,6 +919,52 @@ TEST_CASE("VST3 parameter and bus strings stay within their fixed buffers") {
     CHECK(ports[0].name == std::string(127, 'B'));
     const auto text = requireValue(made->paramText(1, 0));
     CHECK(text == std::string(127, 'V'));
+}
+
+TEST_CASE("a VST3 kResultFalse with its audio is Ok; unwritten out-of-place output is silent") {
+    using R = Instance::ProcessResult;
+    auto module = requireValue(platform::openLibrary(FIXTURE_VST3_MODULE));
+    struct ModuleGuard {
+        void* module;
+        void (*answer)(int, int);
+        ~ModuleGuard() {
+            if (answer) answer(0, -1);
+            platform::closeLibrary(module);
+        }
+    } guard{module,
+            reinterpret_cast<void (*)(int, int)>(platform::symbol(module, "fixtureProcessAnswer"))};
+    REQUIRE(guard.answer);
+    auto made = create(findVst3("Test VST3 Gain"));  // 0.5 by default
+    auto& gain = *made;
+    activateAndStart(gain);
+    Buffers buffer(64);
+    std::fill(buffer.l.begin(), buffer.l.end(), 1.0f);
+    std::fill(buffer.r.begin(), buffer.r.end(), 1.0f);
+    const auto filled = [](const std::vector<float>& v, float x) {
+        return std::all_of(v.begin(), v.end(), [x](float s) { return s == x; });
+    };
+    guard.answer(1, -1);  // kResultFalse, every channel written
+    CHECK(gain.processBlock(buffer.block(64)) == R::Ok);
+    CHECK(filled(buffer.ol, 0.5f));
+    CHECK(filled(buffer.orr, 0.5f));
+    CHECK(gain.process(buffer.block(64)));
+    // The right channel left unwritten: silence, not what the buffer held.
+    guard.answer(1, 1);
+    std::fill(buffer.orr.begin(), buffer.orr.end(), 7.0f);
+    CHECK(gain.processBlock(buffer.block(64)) == R::Ok);
+    CHECK(filled(buffer.ol, 0.5f));
+    CHECK(filled(buffer.orr, 0.0f));
+    // In place, an unwritten channel keeps its input.
+    ProcessBlock inPlace = buffer.block(64);
+    inPlace.outputs = buffer.in;
+    CHECK(gain.processBlock(inPlace) == R::Ok);
+    CHECK(filled(buffer.l, 0.5f));
+    CHECK(filled(buffer.r, 1.0f));
+    guard.answer(2, -1);  // kInternalError: a failure, left to the caller
+    CHECK(gain.processBlock(buffer.block(64)) == R::Fault);
+    CHECK_FALSE(gain.process(buffer.block(64)));
+    CHECK(gain.processFault() == Instance::ProcessFault::None);
+    stopAndDeactivate(gain);
 }
 
 #if !defined(_WIN32)

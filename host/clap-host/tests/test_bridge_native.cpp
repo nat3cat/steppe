@@ -370,6 +370,10 @@ TEST_CASE("native bridge deadlines kill a hung audio worker and return silence")
     CHECK(remote->failed());
     CHECK(remote->failure().find("stopped responding") != std::string::npos);
     CHECK(audio.silent());
+    // A failed bridge's blocks are Late, with or without a sink to mark.
+    audio.outLeft.fill(1.0f);
+    CHECK(remote->processBlock(audio.block()) == Instance::ProcessResult::Late);
+    CHECK(audio.silent());
 }
 TEST_CASE("a bridged instance's own call deadline outlasts a stall the process-wide one fails") {
     // An instance's own deadline replaces the process-wide one. The bridge
@@ -435,16 +439,18 @@ TEST_CASE("a bridged plug-in late for the callback's deadline is silent for that
     REQUIRE(c.setParam(1, 3));  // 20 ms over the next block
     {
         LiveBridgeDeadline deadline(steadyNanoseconds() + 1'000'000);
-        REQUIRE(c.process(audio.block()));
+        CHECK(c.processBlock(audio.block()) == Instance::ProcessResult::Late);  // no sink
     }
     CHECK(audio.silent());
     CHECK(bridgeLateCalls() == before + 1);
     CHECK_FALSE(c.failed());
     REQUIRE(c.setParam(1, 0));  // passes again from the next block
+    OutputEvents stale;  // a caller's `lost` left from an earlier block says nothing of this one
+    stale.lost = true;
     {
         // Waits for the late block's answer, then answers this one.
         LiveBridgeDeadline deadline(steadyNanoseconds() + 5'000'000'000);
-        REQUIRE(c.process(audio.block()));
+        CHECK(c.processBlock(audio.block(), &stale) == Instance::ProcessResult::Ok);
     }
     CHECK(audio.outLeft[0] == doctest::Approx(0.25));
     CHECK(bridgeLateCalls() == before + 1);
@@ -1087,6 +1093,7 @@ TEST_CASE("process fault quarantine is sticky, wakes main, stops cleanly and spa
         Audio audio(0.25f);
         REQUIRE(inst->setParam(1, 10));  // CLAP_PROCESS_ERROR; no auto-quarantine
         CHECK_FALSE(inst->process(audio.block()));
+        CHECK(inst->processBlock(audio.block()) == Instance::ProcessResult::Fault);
         CHECK(inst->processFault() == Fault::None);
         CHECK_FALSE(inst->failed());
 
@@ -1143,6 +1150,7 @@ TEST_CASE("process fault quarantine is sticky, wakes main, stops cleanly and spa
         Audio bad(0.5f), good(0.5f);
         REQUIRE(faulty->setParam(1, 10));
         CHECK_FALSE(faulty->process(bad.block()));
+        CHECK(faulty->processBlock(bad.block()) == Instance::ProcessResult::Fault);
         CHECK(faulty->processFault() == Fault::None);
         CHECK_FALSE(bridgeProcessFailed(process));
 
@@ -1160,7 +1168,7 @@ TEST_CASE("process fault quarantine is sticky, wakes main, stops cleanly and spa
         CHECK_FALSE(peer->failed());
         CHECK_FALSE(bridgeProcessFailed(process));
 
-        CHECK_FALSE(faulty->process(bad.block()));
+        CHECK(faulty->processBlock(bad.block()) == Instance::ProcessResult::Skipped);
         CHECK(bad.silent());
         faulty->stopProcessing();
         awaitWake(wake);

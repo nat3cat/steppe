@@ -238,7 +238,7 @@ class RemoteInstance {
     void stopProcessing() SUPPLE_RT;
     void reset() SUPPLE_RT;
     void flush() SUPPLE_RT;
-    bool process(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT;
+    Instance::ProcessResult process(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT;
     // Events a skipped block carries to the next one the plug-in processes.
     static constexpr std::uint32_t kMaxCarried = 512;
 

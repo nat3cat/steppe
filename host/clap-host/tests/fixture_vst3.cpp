@@ -51,6 +51,9 @@ constexpr double kTau = 6.28318530717958647692;
 std::atomic<int> gControllerCallsOffThread{0};
 std::atomic<int> gLayoutMode{0};
 std::atomic<bool> gUnterminatedText{false};
+// The audio path's answer (0: kResultOk, 1: kResultFalse, 2: kInternalError)
+// and how many main output channels it writes (-1: all).
+std::atomic<int> gProcessAnswer{0}, gWrittenChannels{-1};
 
 std::atomic<int> gRunLoopRemovedCalls{0}, gRunLoopTimerCalls{0}, gRunLoopFdCalls{0};
 std::atomic<int> gNoteOffs{0}, gWildcardOffs{0};
@@ -421,7 +424,11 @@ class Fixture final : public SingleComponentEffect {
                     if (phase_[note] >= 1) phase_[note] -= 1;
                 }
             }
-            for (int32 channel = 0; channel < data.outputs[0].numChannels; ++channel) {
+            const int32 written =
+                gWrittenChannels.load() < 0
+                    ? data.outputs[0].numChannels
+                    : std::min<int32>(gWrittenChannels.load(), data.outputs[0].numChannels);
+            for (int32 channel = 0; channel < written; ++channel) {
                 auto* output = data.outputs[0].channelBuffers32[channel];
                 const auto* input =
                     kind_ == Sine ? nullptr : data.inputs[0].channelBuffers32[channel];
@@ -434,7 +441,8 @@ class Fixture final : public SingleComponentEffect {
                                    : 0.0f);
             }
         }
-        return kResultOk;
+        const int answer = gProcessAnswer.load();
+        return answer == 1 ? kResultFalse : answer == 2 ? kInternalError : kResultOk;
     }
     OBJ_METHODS(Fixture, SingleComponentEffect)
   private:
@@ -631,6 +639,10 @@ extern "C" int fixtureNoteOffs(int id) {
 
 extern "C" void fixtureLayoutMode(int mode) { gLayoutMode = mode; }
 extern "C" void fixtureUnterminatedText(bool on) { gUnterminatedText = on; }
+extern "C" void fixtureProcessAnswer(int answer, int channels) {
+    gProcessAnswer = answer;
+    gWrittenChannels = channels;
+}
 
 #if defined(__APPLE__)
 extern "C" bool bundleEntry(void*) { return true; }
