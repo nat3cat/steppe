@@ -415,6 +415,29 @@ TEST_CASE("a parameter applies on conditions that name a toggle or a choice abov
           "script.param.active");
 }
 
+TEST_CASE("the bundled sampler compiles in either engine without opening user files") {
+    const std::string api = "#include <supple/script.h>\n";
+    const std::string sampler = "#include <supple/sampler.h>\n";
+    const std::string script = R"cpp(
+        struct Test : Effect {
+            static constexpr Info info = {.name = "Sample", .id = "com.example.sample"};
+            Env envelope;
+            void process(Block& io) { io[0][0] = wrap01(-0.25); }
+        };
+    )cpp";
+    for (bool interpret : {false, true}) {
+        auto compiled = compileOk(api + sampler + script, {.interpret = interpret});
+        JitRunner run(compiled.program);
+        run.prepare();
+        Audio audio(2, 16);
+        run.process(audio, 16);
+        CHECK(audio.data[0][0] == 0.75);
+    }
+    CHECK(firstError(api + sampler + sampler + script) == "script.include.duplicate");
+    CHECK(firstError(api + "#include <../supple/sampler.h>\n" + script) ==
+          "script.unsupported.include");
+}
+
 TEST_CASE("a gain script compiles and applies its gain") {
     for (bool interpret : {false, true}) {
         CAPTURE(interpret);

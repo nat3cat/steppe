@@ -19,8 +19,7 @@ Result compile(std::string_view source, const Options& options) {
                     "keep a script at most 4 MiB: compute tables in prepare() rather than writing "
                     "them out");
     } else {
-        std::vector<Token> tokens = lex(source, diags);
-        parse(tokens, unit, diags);
+        parse(lex(source, diags), unit, diags);
         if (!diags.hasErrors()) {
             Analysis analysis;
             analyse(unit, analysis, diags);

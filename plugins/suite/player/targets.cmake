@@ -19,16 +19,8 @@ if (SUPPLE_SANITIZE MATCHES "address")
     target_compile_options(suite-mir PRIVATE -fno-sanitize=alignment)
 endif()
 
-add_library(suite-compiler STATIC
-    ${SUPPLE_SUITE}/compiler/src/lexer.cpp
-    ${SUPPLE_SUITE}/compiler/src/parser.cpp
-    ${SUPPLE_SUITE}/compiler/src/builtins.cpp
-    ${SUPPLE_SUITE}/compiler/src/sema.cpp
-    ${SUPPLE_SUITE}/compiler/src/sema_expr.cpp
-    ${SUPPLE_SUITE}/compiler/src/codegen.cpp
-    ${SUPPLE_SUITE}/compiler/src/compiler.cpp)
-target_include_directories(suite-compiler PUBLIC ${SUPPLE_SUITE}/compiler/include
-                                          PRIVATE ${SUPPLE_SUITE}/compiler/src)
+include(${SUPPLE_SUITE}/compiler/Compiler.cmake)
+supple_script_compiler(suite-compiler "${SUPPLE_FRAMEWORK}")
 target_include_directories(suite-compiler SYSTEM PRIVATE ${SUPPLE_FRAMEWORK})
 target_include_directories(suite-compiler SYSTEM PRIVATE ${suite_fast_float}/include)
 target_link_libraries(suite-compiler PUBLIC suite-runtime PRIVATE suite-mir)

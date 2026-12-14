@@ -108,8 +108,7 @@ class Lexer {
                     if (src_[pos_] == '\\' && pos_ + 1 < src_.size() && src_[pos_ + 1] == '\n')
                         diags_.error(here(), "script.lex.continuation",
                                      "a preprocessor line cannot continue onto the next one",
-                                     "the only preprocessor line a script has is #include "
-                                     "<supple/script.h>");
+                                     "place the entire include on one line");
                     advance();
                 }
                 t.text = std::string(src_.substr(start, pos_ - start));

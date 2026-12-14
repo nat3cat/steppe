@@ -180,8 +180,7 @@ void Sema::collect() {
                 else
                     error(d->loc, "script.unsupported.include",
                           "#include <" + inc->header + "> is not available",
-                          "a script includes only <supple/script.h>, which has everything it can "
-                          "use");
+                          "include <supple/script.h> and optionally <supple/sampler.h>");
                 break;
             }
             case DeclKind::Using: {

@@ -591,6 +591,6 @@ struct Unit {
     }
 };
 
-void parse(const std::vector<Token>& tokens, Unit& unit, Diagnostics& diags);
+void parse(std::vector<Token> tokens, Unit& unit, Diagnostics& diags);
 
 }  // namespace supple::scriptc

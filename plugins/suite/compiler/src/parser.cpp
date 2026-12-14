@@ -12,6 +12,11 @@
 #include "ast.h"
 #include "builtins.h"
 
+extern "C" {
+extern const unsigned char supple_sampler_header[];
+extern const size_t supple_sampler_header_size;
+}
+
 namespace supple::scriptc {
 
 namespace {
@@ -241,6 +246,26 @@ class Parser {
             } else {
                 d->header = rest;
             }
+            // The only source include expands from a fixed library built into
+            // the compiler. Nothing in a script can name a file to open.
+            if (d->angled && d->header == "supple/sampler.h") {
+                if (samplerIncluded_) {
+                    error(t.loc, "script.include.duplicate", "the sampler is already included",
+                          "keep a single #include <supple/sampler.h>");
+                    return nullptr;
+                }
+                samplerIncluded_ = true;
+                const auto* source = reinterpret_cast<const char*>(supple_sampler_header);
+                auto tokens = lex({source, supple_sampler_header_size}, diags_);
+                // Keep the diagnostic on the include line without losing the
+                // declaration order checked by Sema::declaredBefore.
+                int column = t.loc.column;
+                for (Token& token : tokens) token.loc = {t.loc.line, column++};
+                Parser sampler(tokens, unit_, diags_);
+                sampler.run();
+                types_.merge(sampler.types_);
+                return nullptr;
+            }
             return d;
         }
         if (text.rfind("pragma once", 0) == 0) return nullptr;
@@ -250,7 +275,7 @@ class Parser {
             return nullptr;
         }
         error(t.loc, "script.unsupported.preprocessor", "the preprocessor is not in the subset",
-              "the only preprocessor line a script has is #include <supple/script.h>");
+              "include <supple/script.h> and optionally <supple/sampler.h>");
         return nullptr;
     }
 
@@ -1521,16 +1546,14 @@ class Parser {
     int inTemplate_ = 0;
     int depth_ = 0;
     bool abandoned_ = false;
+    bool samplerIncluded_ = false;
     std::set<std::string> types_;
 };
 
 }  // namespace
 
-void parse(const std::vector<Token>& tokens, Unit& unit, Diagnostics& diags) {
-    // The parser may turn a '>>' into '>' (closing nested templates), so it
-    // works on its own copy.
-    std::vector<Token> copy = tokens;
-    Parser(copy, unit, diags).run();
+void parse(std::vector<Token> tokens, Unit& unit, Diagnostics& diags) {
+    Parser(tokens, unit, diags).run();
 }
 
 }  // namespace supple::scriptc

@@ -18,16 +18,8 @@ supple_hot_sources(runtime/src/runtime.cpp)
 add_library(supple::script-runtime ALIAS script-runtime)
 
 # The compiler: front end and MIR code generation (supple/script_compiler.hpp).
-add_library(script-compiler STATIC
-  compiler/src/lexer.cpp
-  compiler/src/parser.cpp
-  compiler/src/builtins.cpp
-  compiler/src/sema.cpp
-  compiler/src/sema_expr.cpp
-  compiler/src/codegen.cpp
-  compiler/src/compiler.cpp)
-target_include_directories(script-compiler PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/compiler/include
-                                           PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/compiler/src)
+include(${CMAKE_CURRENT_SOURCE_DIR}/compiler/Compiler.cmake)
+supple_script_compiler(script-compiler "${SUPPLE_TEMPLATE_FRAMEWORK}")
 target_link_libraries(script-compiler PUBLIC supple::script-runtime PRIVATE supple::mir supple::fast-float)
 set_target_properties(script-compiler PROPERTIES POSITION_INDEPENDENT_CODE ON)
 supple_target_defaults(script-compiler)
