@@ -216,27 +216,6 @@ RateAdoption rateAdoption(const Plan& p, const Plan* previous, std::int64_t stre
     return stream == p.handAt ? RateAdoption::Ready : RateAdoption::Wait;
 }
 
-namespace {
-// The first quantum from `from` where `old` rests at `rate`: the previous
-// plan's scalar edits applied and no ramp, hold or glide under way. It looks
-// at most half the ring past `device`, which keeps the hand's history.
-std::int64_t restingFrom(const Plan& p, const Plan& previous, PlayrateTimeline& old,
-                         std::int64_t device, std::int64_t from) {
-    for (const auto& edit : previous.scalarHistory)
-        from = std::max(from, quantumAt(p, edit.device + kRateQuantum));
-    const auto limit = device + static_cast<std::int64_t>(old.capacity() / 2);
-    const double rate = p.masterPlayrate.rate;
-    for (auto q = from; q < limit; q += kRateQuantum) {
-        old.ensure(q);
-        const auto clock = old.snapshot(q).clock;
-        if (clock.scalar == rate && clock.target == rate && clock.rampAt >= clock.rampFrames &&
-            clock.waitFrames == 0 && old.rate(q) == rate)
-            return q;
-    }
-    return std::max(from, quantumAt(p, limit));
-}
-}  // namespace
-
 Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
                                std::int64_t device) {
     if (previous && previous->rateEnabled &&
@@ -284,13 +263,11 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
     const bool changed = controls || p.rateStretch != previous->rateStretch;
     p.rateControlsChanged = changed;
     const auto ahead = std::max(p.rateSourceAhead, previous ? previous->rateSourceAhead : 0);
+    // Keeping the pitch, a plan compiled at 1.0 reads tape only where the
+    // rate rests there (leaving 1.0 prepares stretch: Engine::applyScalarRate);
+    // a knob's glide to 1.0 still under way keeps the stretch converters
+    // (Engine::loadNow), so tape takes over at once, as any switch does.
     p.rateSwitchDevice = changed ? quantumAt(p, device + ahead + 63) : previous->rateSwitchDevice;
-    // Keeping the pitch, tape reads only at rest at 1.0, where this plan was
-    // compiled (leaving 1.0 prepares stretch: Engine::applyScalarRate). A
-    // knob's glide to 1.0 still under way ends on the previous plan's
-    // stretch converters, and tape takes over once the rate rests.
-    if (changed && !controls && !p.rateStretch)
-        p.rateSwitchDevice = restingFrom(p, *previous, old, device, p.rateSwitchDevice);
     // Launched audio under stretch on either side (S3 step D4, round 145 A1):
     // an outgoing reading may still read the old trajectory through its
     // switch crossfade, 240 song samples, at the slowest rate.

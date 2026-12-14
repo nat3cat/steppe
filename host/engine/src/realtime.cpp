@@ -698,6 +698,35 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
         for (const detail::Node& n : control().plans_.back()->nodes)
             if (n.live) keepLive.push_back(n.id);
     std::sort(keepLive.begin(), keepLive.end());
+    // A preserve-pitch plan compiled at exactly 1.0 reads tape (exact at
+    // unity: plan_compile.cpp), right only where the rate rests at 1.0.
+    // Playing on from a plan reading by stretch with 1.0 asked of it (a
+    // knob's move: applyScalarRate), it keeps stretch unless the consumed
+    // clock proves that rest: the latest plan's, in this epoch, from its
+    // hand on, none of its scalar edits still ahead, and no ramp, hold or
+    // glide under way. The converters then carry on (configureRateTransition)
+    // and the glide, its launches and later knob moves play on them; a
+    // compile at rest switches to tape. Decided once for every build below.
+    const bool keepStretch = [&] {
+        const detail::Plan* last =
+            control().plans_.empty() ? nullptr : control().plans_.back().get();
+        if (!last || !last->rateEnabled || !last->rateStretch || last->requestedScalar != 1 ||
+            !last->timelines[0]->points().empty() || control().rateSeekTarget_ ||
+            !shared_.xport.wantPlaying_.load(std::memory_order_acquire))
+            return false;
+        const auto words = readRateClock();
+        std::array<std::uint64_t, 6> packed{};
+        std::copy_n(words.begin(), 6, packed.begin());
+        const auto clock = std::bit_cast<detail::PlayrateClock::State>(packed);
+        const auto consumed = std::bit_cast<std::int64_t>(words[6]);
+        const bool rests = words[9] == last->generation && words[8] == controlEpoch &&
+                           consumed >= last->rateHandDevice && clock.scalar == 1 &&
+                           clock.target == 1 && clock.rampAt >= clock.rampFrames &&
+                           clock.waitFrames == 0 &&
+                           std::none_of(last->scalarHistory.begin(), last->scalarHistory.end(),
+                                        [&](const auto& edit) { return edit.device >= consumed; });
+        return !rests;
+    }();
     auto build = [&]() -> Result<std::unique_ptr<detail::Plan>> {
         // External sync input compiles the sync plan; anticipative engines
         // run it all live (a callback-only engine already does), and the rate
@@ -718,6 +747,9 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
         built->media = &media_;
         built->rateBackendLatency = control().device_.outputLatency;
         built->rateEnabled |= shared_.rate.rateScheduling_.load(std::memory_order_acquire);
+        if (keepStretch && built->rateEnabled && built->masterPlayrate.preservePitch &&
+            built->masterPlayrate.rate == 1 && built->rateEnvelope.points.empty())
+            built->rateStretch = true;  // a glide's converters (keepStretch)
         built->buffers = control().bufferPool_.get();
         built->gestureHolds = true;  // ADR-0061, amended: the hand holds its lanes
         auto sources = media_.prepareSources(session, projectDir, start_.config_.sampleRate);

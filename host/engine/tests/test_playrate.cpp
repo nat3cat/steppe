@@ -1585,13 +1585,14 @@ TEST_CASE("master playrate scalar control: a knob glides through and away from 1
             }
 }
 
-TEST_CASE("master playrate scalar control: a tape plan compiled while a knob glides to 1.0") {
+TEST_CASE("master playrate scalar control: a plan compiled while a knob glides to 1.0") {
     // Keeping the pitch at 0.94, a knob back to 1.0 glides on the stretch
-    // converters, and an edit compiled meanwhile at 1.0 reads tape: a switch
-    // of converters on the same trajectory. The glide still ahead plays on,
-    // once, and tape takes over only once the rate rests at 1.0, so it never
-    // shifts the pitch. (The plan once carried the stretch converters on as
-    // if nothing had changed: a tape plan reading by stretch.)
+    // converters, and an edit compiled meanwhile at 1.0, which at rest reads
+    // tape, keeps them (Engine::loadNow): it is published at once, not
+    // deferred until the glide rests, and the glide plays on them, once. The
+    // knob moved on at once, past 1.0, is a live edit on the same converters:
+    // no second compile, no recovery seek. (Tape once took over only at rest,
+    // holding later edits back for the glide's tail.)
     constexpr double fs = 8000;
     for (bool anticipative : {false, true}) {
         CAPTURE(anticipative);
@@ -1621,54 +1622,46 @@ TEST_CASE("master playrate scalar control: a tape plan compiled while a knob gli
         REQUIRE(engine.start(backend, {.sampleRate = fs, .blockSize = 64}));
         REQUIRE(engine.load(session));
         engine.play();
-        std::vector<std::pair<std::int64_t, double>> heard;  // stream heard, rate there
+        std::vector<double> heard;  // the rate heard, each cycle
         auto run = [&](int cycles) {
             for (int i = 0; i < cycles; ++i) {
                 if (anticipative) REQUIRE(engine.awaitRendered(1024));
                 backend.run(1);
                 engine.service();
-                heard.emplace_back(engine.meterClock().heardStream, engine.effectivePlayrate());
+                heard.push_back(engine.effectivePlayrate());
             }
         };
         run(64);
         const auto epoch = engine.meterClock().epoch;
         const auto generation = engine.planGeneration();
         const std::size_t mark = heard.size();
-        project.playrate.rate = 1;
-        model::EditTxn knob(session, session.version + 1);
-        knob.setProject(project);
-        session = knob.commit().value();
-        REQUIRE(engine.load(session));
+        auto knob = [&](double value) {
+            project.playrate.rate = value;
+            model::EditTxn move(session, session.version + 1);
+            move.setProject(project);
+            session = move.commit().value();
+            REQUIRE(engine.load(session));
+        };
+        knob(1);
         run(8);
         CHECK(engine.planGeneration() == generation);  // a live scalar edit
-        CHECK(heard.back().second < 1);                // still gliding
+        CHECK(heard.back() < 1);                       // still gliding
         session = recompiled(session);
         REQUIRE(engine.load(session));
-        const std::int64_t S = preparedSwitchForTests(engine);
+        const auto compiled = engine.planGeneration();
+        CHECK(compiled != generation);                       // published, not deferred
+        CHECK(preparedSwitchForTests(engine) == INT64_MIN);  // no switch of converters
+        knob(1.04);                                          // at once, the glide under way
+        CHECK(engine.planGeneration() == compiled);          // live, on stretch
         run(448);
-        CHECK(engine.planGeneration() != generation);
-        REQUIRE(S != INT64_MIN);  // the converters switch
-        // Tape takes over where the rate comes to rest: after it was last
-        // heard off 1.0, within a quantum of first heard at rest (each heard
-        // a frame behind, at no latency).
-        std::int64_t moving = INT64_MIN, rested = INT64_MAX;
-        for (const auto& [stream, rate] : heard)
-            if (rate != 1) {
-                moving = stream;
-                rested = INT64_MAX;
-            } else if (rested == INT64_MAX) {
-                rested = stream;
-            }
-        REQUIRE(rested != INT64_MAX);  // at rest by the end
-        const auto latency = static_cast<std::int64_t>(engine.outputLatency());
-        CHECK(S >= moving - 1 - latency);
-        CHECK(S < rested + 64 + latency);
+        CHECK(engine.planGeneration() == compiled);
+        CHECK(heard.back() == doctest::Approx(1.04));
         // One glide, smooth and never back: none dropped or played twice.
         double steepest = 0, corner = 0;
         bool back = false;
         for (std::size_t i = mark + 2; i < heard.size(); ++i) {
-            const double slope = heard[i].second - heard[i - 1].second;
-            const double before = heard[i - 1].second - heard[i - 2].second;
+            const double slope = heard[i] - heard[i - 1];
+            const double before = heard[i - 1] - heard[i - 2];
             back |= slope < 0;
             steepest = std::max(steepest, std::abs(slope));
             corner = std::max(corner, std::abs(slope - before));

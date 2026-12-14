@@ -45,10 +45,12 @@ TEST_CASE("a plan compiled at 1.0 after a pitch-keeping knob move reads tape: he
     // Keeping the pitch at 0.94, the knob goes back to 1.0 (a live scalar
     // edit), and once it rests there an edit compiles the project at 1.0: a
     // plan that reads tape, switching from the stretch converters at a
-    // crossfade. It once carried them on as unchanged, a tape plan's items
-    // reading by stretch that nothing ran while a MIDI clip held tr_2 (bar 2
-    // to bar 3): the converter fell behind the song and refused the jump
-    // when the arrangement came back, failing every block after.
+    // crossfade (compiled while the glide still runs, it keeps them, and
+    // runs them while held). It once carried them on as unchanged, a tape
+    // plan's items reading by stretch that nothing ran while a MIDI clip
+    // held tr_2 (bar 2 to bar 3): the converter fell behind the song and
+    // refused the jump when the arrangement came back, failing every block
+    // after.
     Project p;
     twoTracks(p);
     p.run("scene.add", "{}");  // sc_2

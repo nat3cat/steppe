@@ -87,11 +87,10 @@ bool Engine::applyScalarRate(detail::Plan& plan, double saved) {
     // A rate-enabled plan glides through exactly 1.0 like any other value (a
     // MIDI knob's centre lands there), on the converters it was compiled with.
     // A preserve-pitch plan compiled at exactly 1.0 reads its sources as tape
-    // (exact at unity, plan_compile.cpp): leaving 1.0 needs the stretch converter, so
-    // that prepares a plan, as leaving the unity bypass does.
-    if (value != 1 && plan.masterPlayrate.preservePitch && plan.masterPlayrate.rate == 1 &&
-        plan.timelines[0]->points().empty() && !plan.syncRate)
-        return false;
+    // (exact at unity, plan_compile.cpp), unless it kept a glide's stretch
+    // converters (loadNow): leaving 1.0 on tape needs the stretch converter,
+    // so that prepares a plan, as leaving the unity bypass does.
+    if (value != 1 && plan.masterPlayrate.preservePitch && !plan.rateStretch) return false;
     if (!std::isfinite(value) || value < .25 || value > 4) return false;
     if (value != plan.requestedScalar) {
         // Keep controls newer than the consumed anchor for structural prediction.

@@ -1253,9 +1253,10 @@ Status prepareRate(Plan& p) {
     std::vector<RatePoint> points;
     for (const auto& pt : p.rateEnvelope.points)
         points.push_back({double(pt.sample), pt.value, pt.shape, pt.tension});
-    // Timeline items read through stretch converters (the pitch preserved).
-    const bool preserve = p.masterPlayrate.preservePitch &&
-                          (p.masterPlayrate.rate != 1 || !points.empty() || p.syncRate);
+    // Timeline items read through stretch converters (the pitch preserved),
+    // as launched audio does: Plan::rateStretch, which a plan compiled at 1.0
+    // keeps from a glide still under way (Engine::loadNow).
+    const bool preserve = p.rateStretch;
     p.rateDeviceMargin = p.outputLatency + p.rateBackendLatency;
     for (const auto& node : p.nodes) {
         p.rateDeviceMargin = std::max(p.rateDeviceMargin, node.timelineShift + node.latChain);
