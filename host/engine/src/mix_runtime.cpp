@@ -286,7 +286,8 @@ bool Engine::applyMixValues(detail::Plan& plan, const model::Session& session) {
     const bool renderedAhead = control().renderedAheadEpoch_ == epoch &&
                                playedStream(epoch) < control().renderedAheadUntil_;
     if (changes.live && (changes.rendered || renderedAhead)) return false;
-    detail::publishMix(plan, session, control().writeHolds_);
+    detail::publishMix(plan, session, control().writeHolds_, control().releasedHolds_);
+    control().releasedHolds_.clear();
     // The renderer takes it no later than the start of its next block.
     if (changes.rendered) {
         control().renderedAheadEpoch_ = epoch;
@@ -319,12 +320,18 @@ bool Engine::releasesStaleCurve() const {
 void Engine::applyPendingHolds() {
     auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!control().holdsPending_ || !p || !control().latest_ || control().rateDeferred_) return;
-    detail::publishMix(*p, *control().latest_, control().writeHolds_);
+    detail::publishMix(*p, *control().latest_, control().writeHolds_, control().releasedHolds_);
+    control().releasedHolds_.clear();
     control().holdsPending_ = false;
 }
 
 bool Engine::setWriteHolds(std::vector<model::EnvTarget> holds, bool apply) {
     if (holds == control().writeHolds_) return false;
+    // Kept until a publication takes them, so a re-hold before then still
+    // releases the lane's latch.
+    for (const auto& t : control().writeHolds_)
+        if (!contains(holds, t) && !contains(control().releasedHolds_, t))
+            control().releasedHolds_.push_back(t);
     control().writeHolds_ = std::move(holds);
     control().holdsPending_ = true;         // until a plan carries them
     if (releasesStaleCurve()) return true;  // the released curve is stale: compile it

@@ -1998,6 +1998,8 @@ class Engine {
         std::int64_t renderedAheadUntil_ = 0;
         std::uint64_t patchEdits_ = 0;
         bool holdsPending_ = false;  // writeHolds_ not yet in the newest plan
+        // Released since the last publishMix/seedMix, without duplicates.
+        std::vector<model::EnvTarget> releasedHolds_;
         double ratePreparationSeconds_ = 0;
         std::unique_ptr<detail::Recorder> recorderOwned_;  // recording (Shared::Recording)
         std::vector<RecordedTake> stoppedTakes_;  // main thread; retained until stopRecording()

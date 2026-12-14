@@ -26,6 +26,7 @@
 #include "../../../tests/file_platform.h"
 #include "../../clap-host/src/platform.h"
 #include "engine_fixture.h"
+#include "engine_test_access.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -2001,6 +2002,81 @@ TEST_CASE("mix banks: lane hold and latch carry across same-plan and recompiled 
     d::carryMix(rendered, liveHeld, NodeClass::Live);
     d::syncMix(liveHeld, NodeClass::Live);
     checkLane(laneOf(liveHeld), true, true, 0u);
+
+    // Release -> hold coalesced before any publication (Engine::releasedHolds):
+    // the next publication counts one release, the one after none.
+    d::Plan u = buildPlan(s);
+    d::seedMix(u, nullptr, s, holds);
+    d::ParamLane& laneU = laneOf(u);
+    laneU.latched = true;
+    d::publishMix(u, s, holds, holds);
+    d::syncMix(u, NodeClass::All);
+    checkLane(laneU, false, true, 1u);
+    laneU.latched = true;
+    d::publishMix(u, s, holds);
+    d::syncMix(u, NodeClass::All);
+    checkLane(laneU, true, true, 1u);
+    // Or the recompile's seed counts it.
+    d::Plan v = buildPlan(s);
+    d::seedMix(v, &u, s, holds, holds);
+    d::carryMix(u, v, NodeClass::All);
+    d::syncMix(v, NodeClass::All);
+    checkLane(laneOf(v), false, true, 2u);
+}
+
+TEST_CASE("write holds: a release re-held before publication waits for the next one" *
+          doctest::description("rt")) {
+    const Wet w = wetSession();
+    const model::EnvTarget target{w.gainA, "gain"};
+    model::Session s = w.m.session;
+    {
+        model::EditTxn t(s, s.version + 1);
+        model::Envelope env;
+        env.target = target;
+        env.mode = model::EnvMode::Latch;
+        env.points = {{0.0, -12.0}};
+        t.create(env);
+        s = t.commit().value();
+    }
+    auto pool = makePool();
+    MediaCache media;
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
+    Engine engine(pool, media, kInCallback);
+    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    REQUIRE(engine.load(s));
+    backend.run(4);
+    CHECK_FALSE(engine.setWriteHolds({target}));
+    auto checkPublished = [&](std::uint32_t releases) {
+        const auto& mix = *EngineTestAccess::latestPlan(engine).mix;
+        const auto& lanes = mix.current().lanes;
+        REQUIRE(lanes.size() == 1);
+        CHECK(lanes.front().held);
+        CHECK(lanes.front().releaseGen == releases);
+    };
+    checkPublished(0);
+    auto releaseAndHold = [&] {
+        for (int i = 0; i < 2; ++i) {  // one latch to clear, even after multiple releases
+            CHECK_FALSE(engine.setWriteHolds({}, false));
+            CHECK_FALSE(engine.setWriteHolds({target}, false));
+        }
+    };
+    // A mix edit publishes it.
+    releaseAndHold();
+    const auto generation = engine.planGeneration();
+    model::EditTxn t(s, s.version + 1);
+    t.modify<model::Track>(w.m.a, [](auto& x) { x.volumeDb = -3.0; });
+    s = t.commit().value();
+    REQUIRE(engine.load(s));
+    CHECK(engine.planGeneration() == generation);
+    checkPublished(1);
+    // A compile seeds it.
+    releaseAndHold();
+    REQUIRE(engine.load(s));
+    CHECK(engine.planGeneration() == generation + 1);
+    checkPublished(2);
+    REQUIRE(engine.load(s));  // a later load must not replay the same release
+    checkPublished(2);
+    engine.stop();
 }
 
 TEST_CASE("mix banks: concurrent publication stays coherent across live and rendered readers") {

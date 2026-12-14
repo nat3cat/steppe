@@ -1754,8 +1754,11 @@ std::size_t matchInEdge(const Edge& edge, const Node& n, const Plan& from,
 double stripGain(bool master, double db) SUPPLE_RT;
 double sendGain(double routeDb, model::Tap tap, double sourceDb) SUPPLE_RT;
 // Mix-value publication (ADR-0060). `holds`: the volume/pan targets a write
-// pass holds (ADR-0061). Main thread, before or after the plan is published.
-void publishMix(Plan& p, const model::Session& s, std::span<const model::EnvTarget> holds);
+// pass holds (ADR-0061); `released`, targets released since the last
+// publication even if held again (a lane the published bank holds counts one
+// release). Main thread, before or after the plan is published.
+void publishMix(Plan& p, const model::Session& s, std::span<const model::EnvTarget> holds,
+                std::span<const model::EnvTarget> released = {});
 // Main thread (ADR-0093): whether publishing `s` into a split plan would
 // change a mute, solo, route mute, wet or bypass that the callback reads, and
 // one that the renderer reads. The callback takes values at its next block

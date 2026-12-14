@@ -247,7 +247,9 @@ struct MixSlots {
 // hold/release history from `previous`'s published bank by envelope id,
 // applies active write holds to `next`'s initial bank, and syncs executor-owned
 // fields to that coherent bank when anything changed from compiled defaults.
+// `released`: as publishMix's.
 void seedMix(Plan& next, const Plan* previous, const model::Session& s,
-             std::span<const model::EnvTarget> holds);
+             std::span<const model::EnvTarget> holds,
+             std::span<const model::EnvTarget> released = {});
 
 }  // namespace supple::engine::detail

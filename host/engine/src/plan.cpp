@@ -685,8 +685,12 @@ void assertMixBankAligned([[maybe_unused]] const Plan& p,
     assert(bank.modulations.size() == p.modEdges.size());
 }
 
+// `released`: targets the control thread released since the last publication,
+// re-held or not. A lane the published bank holds counts one release for them,
+// so a release -> hold coalesced before publication still clears its latch.
 void writeHolds(const Plan& p, MixSlots::Bank& dst, const MixSlots::Bank& src,
-                const model::Session& s, std::span<const model::EnvTarget> holds) {
+                const model::Session& s, std::span<const model::EnvTarget> holds,
+                std::span<const model::EnvTarget> released) {
     assertMixBankAligned(p, dst);
     assertMixBankAligned(p, src);
     for (std::size_t i = 0; i < p.nodes.size(); ++i) {
@@ -723,16 +727,18 @@ void writeHolds(const Plan& p, MixSlots::Bank& dst, const MixSlots::Bank& src,
         const model::Envelope* env = s.envelopes.find(laneEnvelopes[k]);
         const bool nowHeld =
             !holds.empty() && env && held(holds, env->target.object, env->target.param);
+        const bool release = src.lanes[k].held &&
+                             (!nowHeld || (!released.empty() && env &&
+                                           held(released, env->target.object, env->target.param)));
         // Compute releaseGen before updating held so dst and src may alias.
-        dst.lanes[k].releaseGen =
-            src.lanes[k].releaseGen + (src.lanes[k].held && !nowHeld ? 1u : 0u);
+        dst.lanes[k].releaseGen = src.lanes[k].releaseGen + (release ? 1u : 0u);
         dst.lanes[k].held = nowHeld;
     }
 }
 }  // namespace
 
 void seedMix(Plan& next, const Plan* previous, const model::Session& s,
-             std::span<const model::EnvTarget> holds) {
+             std::span<const model::EnvTarget> holds, std::span<const model::EnvTarget> released) {
     MixSlots& mix = *next.mix;
     MixSlots::Bank& bank = mix.current();
     assertMixBankAligned(next, bank);
@@ -771,13 +777,14 @@ void seedMix(Plan& next, const Plan* previous, const model::Session& s,
     }
 
     if (!seeded && holds.empty()) return;
-    writeHolds(next, bank, bank, s, holds);
+    writeHolds(next, bank, bank, s, holds, released);
     // Sync all executor-owned fields to the coherent initial bank before
     // publication so every audio read (even the first) is single-shot.
     applyMixBank(next, NodeClass::All, bank);
 }
 
-void publishMix(Plan& p, const model::Session& s, std::span<const model::EnvTarget> holds) {
+void publishMix(Plan& p, const model::Session& s, std::span<const model::EnvTarget> holds,
+                std::span<const model::EnvTarget> released) {
     MixSlots& mix = *p.mix;
     const MixSlots::Bank& prev = std::as_const(mix).current();
     const std::size_t nextBank = mix.selectFreeBank();
@@ -835,7 +842,7 @@ void publishMix(Plan& p, const model::Session& s, std::span<const model::EnvTarg
             next.modulations[i].depth = m->depth;
             next.modulations[i].enabled = m->enabled;
         }
-    writeHolds(p, next, prev, s, holds);
+    writeHolds(p, next, prev, s, holds, released);
     mix.publishBank(nextBank);
 }
 

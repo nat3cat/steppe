@@ -962,7 +962,9 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
     // release history from the previous plan before any handoff (ADR-0061).
     const detail::Plan* previousPlan =
         control().plans_.empty() ? nullptr : control().plans_.back().get();
-    detail::seedMix(*plan, previousPlan, *control().latest_, control().writeHolds_);
+    detail::seedMix(*plan, previousPlan, *control().latest_, control().writeHolds_,
+                    control().releasedHolds_);
+    control().releasedHolds_.clear();
     control().holdsPending_ = false;
     control().staleCurves_.clear();
     if (plan->rateEnabled) {
