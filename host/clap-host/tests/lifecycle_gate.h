@@ -43,6 +43,7 @@ enum class GatedCall : unsigned {
     StopProcessing = 3,
     Process = 4,  // the first process call
     Activate = 5,
+    None,  // mapped now, armed from the test later
 };
 
 // Maps an existing gate file, shared; nullptr when it cannot. Never unmapped
@@ -95,7 +96,7 @@ class LifecycleGate {
         }
         words_ = mapGateFile(path_.string().c_str());
         if (!words_) return;
-        words_[3].store(static_cast<unsigned>(call), std::memory_order_release);
+        arm(call);
         setVariable(path_.string().c_str());
     }
     ~LifecycleGate() {
@@ -117,6 +118,11 @@ class LifecycleGate {
     // Takes the file out of the environment: bridges spawned from now on
     // are not gated; those spawned before keep their mapping.
     void hide() const { setVariable(nullptr); }
+    // The test arms the gate between calls, while the plug-in is idle.
+    void arm(GatedCall call) const {
+        for (int i = 0; i < 3; ++i) words_[i].store(0, std::memory_order_relaxed);
+        words_[3].store(static_cast<unsigned>(call), std::memory_order_release);
+    }
     // Waits until the plug-in is inside the gated call.
     bool entered() const { return reached(0); }
     // Lets the held call go on; wentOn() waits until it has.

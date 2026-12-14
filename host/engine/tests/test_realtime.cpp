@@ -1419,18 +1419,18 @@ TEST_CASE("anticipative: the renderer stops the plugins when the JACK server goe
 
 // Phase 4 acceptance (engine.md §5): a crashing plugin in dedicated isolation
 // does not take down the engine; only its node goes silent.
-TEST_CASE("isolation: a plugin crashing in its bridge silences its node, the session plays on" *
+TEST_CASE("isolation: the dry signal and its sibling survive a bridge crash" *
           doctest::description("rt")) {
     host::setBridgeExecutable(BRIDGE_PATH);
     model::EditTxn t(model::Session::create(model::Project::linear()), 1);
-    Id tracks[2];
+    Id crashFx;
     for (int k = 0; k < 2; ++k) {
         model::Track tr;
         tr.name = k ? "Isolated" : "Steady";
         tr.parent = kMaster;
         tr.pan = k ? 100.0 : -100.0;  // steady left, isolated right
-        tracks[k] = t.create(tr);
-        t.modify<model::Track>(kMaster, [&](model::Track& m) { m.children.push_back(tracks[k]); });
+        const Id track = t.create(tr);
+        t.modify<model::Track>(kMaster, [&](model::Track& m) { m.children.push_back(track); });
         std::vector<const char*> chain = {"com.suppleaudio.test.sine"};
         if (k) chain.push_back("com.suppleaudio.test.crash");
         for (const char* plugin : chain) {
@@ -1438,7 +1438,8 @@ TEST_CASE("isolation: a plugin crashing in its bridge silences its node, the ses
             fx.plugin.id = plugin;
             if (k) fx.isolation = model::Isolation::Dedicated;
             const Id f = t.create(fx);
-            t.modify<model::Track>(tracks[k], [&](model::Track& x) { x.chain.push_back(f); });
+            if (k) crashFx = f;  // last on the isolated track
+            t.modify<model::Track>(track, [&](model::Track& x) { x.chain.push_back(f); });
         }
         model::MidiSource src;
         src.sequence.ppq = 960;
@@ -1450,16 +1451,13 @@ TEST_CASE("isolation: a plugin crashing in its bridge silences its node, the ses
         take.source = mi;
         const Id tk = t.create(take);
         model::Item item;
-        item.track = tracks[k];
+        item.track = track;
         item.length = 8.0;
         item.takes = {tk};
         item.activeTake = tk;
         t.create(item);
     }
     const model::Session s = t.commit().value();
-    Id crashFx;
-    for (const auto& e : s.fx)
-        if (e.value->plugin.id == "com.suppleaudio.test.crash") crashFx = e.id;
 
     auto pool = makePool();
     MediaCache media;
@@ -1487,8 +1485,26 @@ TEST_CASE("isolation: a plugin crashing in its bridge silences its node, the ses
     runAheadOnState(engine, backend, 200, 256);  // 51200 more frames
     CHECK(crash->failed());
     CHECK(pool.failed().size() == 1);
-    CHECK(peak(0, 50000, 61440) > 0.1);   // the steady track plays on
-    CHECK(peak(1, 50000, 61440) == 0.0);  // the crashed node is silent
+    // The crashed effect leaves its upstream sine audible, with the
+    // same samples on both channels as an explicit bypass.
+    model::EditTxn bypass(s, 2);
+    for (const auto& fx : s.fx)
+        bypass.modify<model::FxInstance>(fx.id, [&](auto& f) {
+            f.isolation = model::Isolation::InProcess;
+            f.bypass = fx.id == crashFx;
+        });
+    auto referencePool = makePool();
+    const auto ref =
+        requireValue(renderOffline(bypass.commit().value(), referencePool, {.endSeconds = 1.3}));
+    REQUIRE(ref.audio.frames() >= 61440);
+    for (int ch : {0, 1}) {
+        CAPTURE(ch);
+        CHECK(peak(ch, 50000, 61440) > 0.1);
+        const auto c = static_cast<std::size_t>(ch);
+        CHECK(std::equal(ref.audio.channels[c].begin() + 50000,
+                         ref.audio.channels[c].begin() + 61440,
+                         cap.channels[c].begin() + 50000 + engine.outputLatency()));
+    }
     CHECK(engine.processErrors() == 0);
     engine.stop();
     CHECK(engine.lastStopOnAudioThread());
@@ -3963,12 +3979,13 @@ TEST_CASE("a bridged start answered after its live deadline is not taken for a r
     const auto session = t.commit().value();
     // The product's live deadline, not patient(): the first cycle must pass
     // its deadline with the start unanswered. So any later cycle may be late
-    // too on a loaded machine. A late block is silent by design and counted
-    // in bridgeLateCycles(), which bounds them here (CI 44147509934: the
-    // third cycle was late and silent). Until the bridge's answer to the
-    // start is seen, the stage passes audio through and those cycles are not
-    // late (ADR-0101): on a slow runner the answer came three cycles after
-    // the release (CI 45267253541), which this case once counted as late.
+    // too on a loaded machine. A late block plays the stage's compensated dry
+    // (here the input: no latency) and is counted in bridgeLateCycles(),
+    // which bounds them here (CI 44147509934: the third cycle was late).
+    // Until the bridge's answer to the start is seen, the stage passes audio
+    // through and those cycles are not late (ADR-0101): on a slow runner the
+    // answer came three cycles after the release (CI 45267253541), which
+    // this case once counted as late.
     // A guard against a bridge that never answers: after the release, a
     // cycle still awaiting the start's answer sleeps 10 ms, so half of these
     // outlast the 7 s lifecycle deadline at which the engine fails it as hung
@@ -3990,13 +4007,15 @@ TEST_CASE("a bridged start answered after its live deadline is not taken for a r
     const auto at = [&](int cycle) {
         return double(out[static_cast<std::size_t>(cycle) * 128 + 64]);
     };
+    // The 10 ms ramp back to the wet level after a late block's dry.
+    const auto ramping = [&](int cycle) { return at(cycle) > processed && at(cycle) < 0.5; };
     host::Instance* instance = pool.find(fxId);
     REQUIRE(instance);
     // The start held over three more cycles, as a slow runner's answer came
     // (CI 45267253541): each passes audio through and only looks for the
     // answer, so none is late (ADR-0101).
     constexpr int kHeld = 3;
-    int cycle = 1, unprocessed = 0, starting = 0;
+    int cycle = 1, unprocessed = 0, starting = 0, ramped = 0;
     for (; cycle <= kHeld; ++cycle) {
         backend.run(1);  // on this thread: the instance is read after it
         CHECK(at(cycle) == 0.5);
@@ -4008,13 +4027,15 @@ TEST_CASE("a bridged start answered after its live deadline is not taken for a r
     REQUIRE(gate->wentOn());
     // Each cycle after those until one is processed: passed through while
     // the bridge's answer is still unseen (not late; the bridge is given
-    // time), or silent or passed through otherwise (a late cycle), never
-    // anything else.
+    // time), or its compensated dry, the input, otherwise (a late cycle), or
+    // ramping back from that, never anything else.
     for (; cycle < kCycles / 2 && !instance->failed(); ++cycle) {
         backend.run(1);  // on this thread: the instance is read after it
         if (at(cycle) == doctest::Approx(processed).epsilon(1e-4)) break;
-        CHECK((at(cycle) == 0.5 || at(cycle) == 0.0));
-        if (at(cycle) == 0.5 && instance->startUnanswered()) {
+        CHECK((at(cycle) == 0.5 || ramping(cycle)));
+        if (ramping(cycle)) {
+            ++ramped;
+        } else if (instance->startUnanswered()) {
             ++starting;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         } else {
@@ -4024,16 +4045,20 @@ TEST_CASE("a bridged start answered after its live deadline is not taken for a r
     MESSAGE(starting << " cycles passed through awaiting the start's answer");
     REQUIRE_FALSE(instance->failed());
     REQUIRE_MESSAGE(cycle < kCycles / 2, "the started bridge never processed a block");
-    // Once started, a cycle is processed or, late, silent: never passed through.
+    // Once started, a cycle is processed or, late, its compensated dry (or
+    // the ramp back from it): never silent.
     for (int more = 0; more < 16; ++more) {
         backend.run(1);
         ++cycle;
         if (at(cycle) == doctest::Approx(processed).epsilon(1e-4)) continue;
-        CHECK(at(cycle) == 0.0);
-        ++unprocessed;
+        CHECK((at(cycle) == 0.5 || ramping(cycle)));
+        ++(ramping(cycle) ? ramped : unprocessed);
     }
-    // Every other cycle that was not processed was a late one.
-    CHECK(unprocessed <= static_cast<int>(engine.bridgeLateCycles() - lateBefore));
+    // Every other cycle that was not processed was a late one, or one of the
+    // (at most four 128-frame) blocks of the 10 ms ramp after one.
+    const auto late = static_cast<int>(engine.bridgeLateCycles() - lateBefore);
+    CHECK(unprocessed <= late);
+    CHECK(ramped <= 4 * late);
     CHECK_FALSE(instance->failed());
     CHECK(instance->processing());
     CHECK(engine.processErrors() == 0);
@@ -4102,8 +4127,9 @@ TEST_CASE("a bridged start held over many cycles is not failed, and they are not
     backend.run(4);
     const double processed = .5 * 0.2511886;  // -12 dB on the 0.5 input
     const auto last = static_cast<std::size_t>(kHeld + 1 + more + 3) * 128 + 64;
+    // Or a late block's compensated dry (the input), or the ramp back from it.
     CHECK((double(out[last]) == doctest::Approx(processed).epsilon(1e-4) ||
-           double(out[last]) == 0.0));  // or a late, silent block
+           (double(out[last]) > processed && double(out[last]) <= 0.5)));
     CHECK(engine.processErrors() == 0);
     engine.stop();
     gate.reset();
@@ -4222,8 +4248,10 @@ TEST_CASE("a cycle late before its bridged call is not blamed on the bridge") {
 
 TEST_CASE("a hung bridged plug-in on a live track fails within the bound; the rest plays") {
     // ADR-0081: each callback waits for it only until the cycle's bridge
-    // deadline, its output silent; after 50 ms of late cycles it fails (the
-    // failed node of ADR-0013) and the session plays on, unchanged.
+    // deadline, its stage playing its compensated dry; after 50 ms of late
+    // cycles it fails (the failed node of ADR-0013) and the session plays on,
+    // unchanged. The hung track is hard left, the other hard right, so each
+    // can be checked against an explicit bypass.
     host::setBridgeExecutable(BRIDGE_PATH);
     auto build = [](bool hung) {
         auto base = monitoring(synthSession(0, "com.suppleaudio.test.crash", 2));
@@ -4231,12 +4259,15 @@ TEST_CASE("a hung bridged plug-in on a live track fails within the bound; the re
         Id live;  // the monitored track: the last channel
         for (const auto& e : base.tracks)
             if (e.value->type == model::StripType::Channel) live = e.id;
+        for (const Id track : base.tracks.find(kMaster)->children)
+            t.modify<model::Track>(
+                track, [&](model::Track& x) { x.pan = track == live ? -100.0 : 100.0; });
         const Id crash = base.tracks.find(live)->chain.back();
         if (hung)
             t.modify<model::FxInstance>(
                 crash, [&](auto& f) { f.isolation = model::Isolation::Dedicated; });
         else
-            t.modify<model::Track>(live, [](auto& tr) { tr.mute = true; });
+            t.modify<model::FxInstance>(crash, [](auto& f) { f.bypass = true; });
         return std::pair(t.commit().value(), crash);
     };
     constexpr std::uint32_t kBlock = 128;
@@ -4332,26 +4363,21 @@ TEST_CASE("a hung bridged plug-in on a live track fails within the bound; the re
     CHECK(late - lateBeforeHang >= 1);
     CHECK(late - lateBeforeHang <= 50 * 48000 / 1000 / kBlock + 2);
     CHECK(late < static_cast<std::uint64_t>(kCycles));
-    // The other track played on exactly as with the hung one muted, from the
-    // block it hung in (before it, the hung track played or, its start late,
-    // passed audio through).
-    const auto from = static_cast<std::size_t>(started) * kBlock;
+    // From the first hung block through failure, the effect plays dry
+    // and the sibling continues untouched.
     auto referencePool = makePool();
     const auto reference = run(false, referencePool, none, referenceLate);
     CHECK(referenceLate == 0);
-    double peak = 0;
-    for (float x : reference.channels[0]) peak = std::max(peak, double(std::fabs(x)));
-    REQUIRE(peak > 0.01);
-    CHECK(maxDiff(
-              played.channels[0], from,
-              std::vector<float>(reference.channels[0].begin() + static_cast<std::ptrdiff_t>(from),
-                                 reference.channels[0].end()),
-              static_cast<std::size_t>(kCycles) * kBlock) == 0);
-    CHECK(maxDiff(
-              played.channels[1], from,
-              std::vector<float>(reference.channels[1].begin() + static_cast<std::ptrdiff_t>(from),
-                                 reference.channels[1].end()),
-              static_cast<std::size_t>(kCycles) * kBlock) == 0);
+    const auto from = static_cast<std::ptrdiff_t>(started) * kBlock;
+    const auto end = from + kCycles * kBlock;
+    REQUIRE(played.frames() >= end);
+    REQUIRE(reference.frames() >= end);
+    for (std::size_t ch = 0; ch < 2; ++ch) {
+        CAPTURE(ch);
+        const auto first = reference.channels[ch].begin();
+        CHECK(std::any_of(first + from, first + end, [](float x) { return std::fabs(x) > 0.01f; }));
+        CHECK(std::equal(first + from, first + end, played.channels[ch].begin() + from));
+    }
 }
 
 // Linux only for now: it fails the header write by dup2-ing over the recorder's
@@ -7435,4 +7461,331 @@ TEST_CASE(
                              cap.channels[ch].begin() + latency + from));
         }
     }
+}
+
+TEST_CASE("a late bridged effect plays its compensated dry live, stays healthy and resumes" *
+          doctest::description("rt")) {
+    // A live block a bridged effect does not answer in time is not silence:
+    // its stage plays its dry, delayed by its latency as when bypassed. The
+    // instance is neither failed nor quarantined; from its next answered
+    // block the stage ramps back to its wet level over 10 ms, then plays as
+    // if nothing had happened. The gain (-12 dB, 64 frames of latency)
+    // follows the in-process sine, whose first note is held through it. One
+    // chosen process() waits at the lifecycle gate until the test opens it
+    // after that cycle: late however fast the machine, while the 1 s deadline
+    // keeps every other block on time (as for the echo's lost block).
+    host::setBridgeExecutable(BRIDGE_PATH);
+    const auto build = [](model::Isolation isolation, bool bypass, Id& gain) {
+        auto base = monitoring(synthSession(0, "com.suppleaudio.test.gain"));
+        model::EditTxn t(base, 2);
+        for (const auto& fx : base.fx)
+            if (fx.value->plugin.id == "com.suppleaudio.test.gain") {
+                gain = fx.id;
+                t.modify<model::FxInstance>(fx.id, [&](auto& f) {
+                    f.isolation = isolation;
+                    f.bypass = bypass;
+                    f.patch = json::parse(R"({"schema":"supple.test-gain-patch/1.0",
+                        "params":{"gain":-12,"latency":"short"}})")
+                                  .value();
+                });
+            }
+        return t.commit().value();
+    };
+    constexpr std::uint32_t kBlock = 128;
+    constexpr int kLate = 16, kPlayed = 96;  // cycles from play; the late one is in the first note
+    constexpr int kRamp = (480 + kBlock - 1) / kBlock;  // blocks of the plan's 10 ms wet ramp
+    constexpr int kStartRoom = 4000;  // stopped cycles, 10 ms apart, for the bridge's start
+    // In process, `preRoll` cycles stopped (the sine silent), then kPlayed
+    // playing: what each block plays processed, or bypassed (its dry).
+    const auto reference = [&](const EngineOptions& options, bool bypass, int preRoll) {
+        Id gain;
+        auto pool = makePool();
+        MediaCache media;
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual,
+                              .captureFrames = std::int64_t{preRoll + kPlayed} * kBlock});
+        Engine engine(pool, media, options);
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2}));
+        REQUIRE(engine.load(build(model::Isolation::InProcess, bypass, gain)));
+        backend.run(preRoll);
+        engine.play();
+        backend.run(kPlayed);
+        engine.stop();
+        return backend.capture();
+    };
+    struct Case {
+        EngineOptions options;
+        model::Isolation isolation;
+    };
+    for (const Case& c :
+         {Case{{.anticipative = false, .workers = 0, .liveBridgeDeadlineMs = 1000.0},
+               model::Isolation::Dedicated},
+          Case{{.anticipative = false, .workers = 2, .liveBridgeDeadlineMs = 1000.0},
+               model::Isolation::SharedBridge}}) {
+        CAPTURE(c.options.workers);
+        const supple::test::LifecycleGate gate(supple::test::GatedCall::None);
+        REQUIRE(gate.mapped());
+        Id gainId;
+        const auto session = build(c.isolation, false, gainId);
+        auto pool = makePool();
+        MediaCache media;
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual,
+                              .captureFrames = std::int64_t{kStartRoom + kPlayed} * kBlock});
+        Engine engine(pool, media, c.options);
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2}));
+        REQUIRE(engine.load(session));
+        gate.hide();  // the bridge has it
+        host::Instance* gain = pool.find(gainId);
+        REQUIRE(gain != nullptr);
+        REQUIRE(gain->isolated());
+        int preRoll = 0;  // stopped until its start is answered (asked in the callback)
+        while (!gain->processing()) {
+            REQUIRE(preRoll < kStartRoom);
+            REQUIRE_FALSE(gain->failed());
+            backend.run(1);
+            ++preRoll;
+            if (!gain->processing()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        engine.play();
+        backend.run(kLate);
+        const auto lateBefore = engine.bridgeLateCycles();
+        CHECK(lateBefore == 0);  // the healthy baseline
+        gate.arm(supple::test::GatedCall::Process);
+        backend.run(1);  // its process() is held past this cycle's deadline
+        const bool entered = gate.entered();
+        gate.release();
+        REQUIRE(entered);
+        CHECK(engine.bridgeLateCycles() == lateBefore + 1);
+        REQUIRE(gate.wentOn());
+        backend.run(kPlayed - kLate - 1);
+        CHECK(engine.bridgeLateCycles() == lateBefore + 1);  // that block alone
+        // Healthy: not failed or quarantined, processing, nothing reported.
+        CHECK_FALSE(gain->failed());
+        CHECK(gain->processing());
+        CHECK(gain->processFault() == host::Instance::ProcessFault::None);
+        CHECK(engine.processErrors() == 0);
+        engine.service();
+        CHECK(gain->active());
+        CHECK(pool.failedErrors().empty());
+        engine.stop();
+        const audio::AudioData got = backend.capture();
+        const auto wet = reference(c.options, false, preRoll);
+        const auto dry = reference(c.options, true, preRoll);
+        const auto frames = static_cast<std::size_t>(preRoll + kPlayed) * kBlock;
+        for (const audio::AudioData* a : {&got, &wet, &dry}) {
+            REQUIRE(a->channels.size() == 2);
+            REQUIRE(a->frames() >= frames);
+        }
+        // Block k of `a` is block k of `b`, on both sides.
+        const auto same = [](const audio::AudioData& a, const audio::AudioData& b, int k) {
+            const auto at = static_cast<std::ptrdiff_t>(k) * kBlock;
+            for (std::size_t ch = 0; ch < 2; ++ch)
+                if (!std::equal(a.channels[ch].begin() + at, a.channels[ch].begin() + at + kBlock,
+                                b.channels[ch].begin() + at))
+                    return false;
+            return true;
+        };
+        for (int k = preRoll; k < preRoll + kPlayed; ++k) {
+            CAPTURE(k - preRoll);
+            const int after = k - preRoll - kLate;
+            if (after == 0) {
+                // The held note's dry, compensated, where silence was played.
+                CHECK(same(got, dry, k));
+                CHECK_FALSE(same(got, wet, k));
+                const auto block =
+                    got.channels[0].begin() + static_cast<std::ptrdiff_t>(k) * kBlock;
+                CHECK(std::any_of(block, block + kBlock,
+                                  [](float x) { return std::fabs(x) > 0.05f; }));
+            } else if (after > 0 && after <= kRamp) {
+                // Ramping back: every sample between its dry and its wet.
+                for (std::size_t ch = 0; ch < 2; ++ch)
+                    for (std::size_t i = std::size_t(k) * kBlock; i < std::size_t(k + 1) * kBlock;
+                         ++i) {
+                        const float d = dry.channels[ch][i], w = wet.channels[ch][i];
+                        const float x = got.channels[ch][i];
+                        if (x < std::min(d, w) - 1e-6f || x > std::max(d, w) + 1e-6f) {
+                            FAIL_CHECK("outside the ramp at " << i << ": " << x);
+                            break;
+                        }
+                    }
+            } else {
+                CHECK(same(got, wet, k));  // processed, before and after
+            }
+        }
+    }
+}
+
+namespace {
+// What the device or a file feeds the invalid-input cases at frame f: a slow
+// sine on each side, but over [kBadFrom, kBadTo), when `bad`, NaN on the
+// left and infinities of both signs on the right.
+constexpr std::int64_t kBadFrom = 3000, kBadTo = 3300;
+float fedSample(std::uint32_t channel, std::int64_t f, bool bad) {
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    if (bad && f >= kBadFrom && f < kBadTo)
+        return channel == 0 ? std::numeric_limits<float>::quiet_NaN() : f % 2 ? kInf : -kInf;
+    return static_cast<float>(channel == 0 ? 0.5 * std::sin(double(f) * 0.01)
+                                           : -0.25 * std::sin(double(f) * 0.013));
+}
+// One track: the crash fixture passing audio through (mode 0), `isolation`,
+// then the gain at -12 dB with 64 frames of latency, in process; both
+// healthy. It hears the device, monitored, or `file` as an item from 0.
+struct FedSession {
+    model::Session session;
+    Id pass, gain;
+};
+FedSession fedSession(model::Isolation isolation, const char* file, std::int64_t frames) {
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+    model::Track tr;
+    tr.name = "Fed";
+    tr.parent = kMaster;
+    const Id track = t.create(tr);
+    t.modify<model::Track>(kMaster, [&](model::Track& m) { m.children.push_back(track); });
+    FedSession out;
+    model::FxInstance pass;
+    pass.plugin.id = "com.suppleaudio.test.crash";
+    pass.isolation = isolation;
+    out.pass = t.create(pass);
+    model::FxInstance gain;
+    gain.plugin.id = "com.suppleaudio.test.gain";
+    gain.isolation = model::Isolation::InProcess;
+    gain.patch = json::parse(R"({"schema":"supple.test-gain-patch/1.0",
+        "params":{"gain":-12,"latency":"short"}})")
+                     .value();
+    out.gain = t.create(gain);
+    t.modify<model::Track>(track, [&](model::Track& x) {
+        x.chain.push_back(out.pass);
+        x.chain.push_back(out.gain);
+    });
+    if (file) {
+        model::Take take;
+        take.source = t.create(model::MediaSource{file, "", "wav", 48000, 2, frames});
+        const Id tk = t.create(take);
+        model::Item item;
+        item.track = track;
+        item.length = double(frames) / 48000;
+        item.takes = {tk};
+        item.activeTake = tk;
+        t.create(item);
+    } else {
+        model::Route r;
+        r.from.hwChannels = std::vector<int>{1, 2};
+        r.to.track = track;
+        const Id in = t.create(r);
+        t.modify<model::Track>(track, [&](model::Track& x) {
+            x.record.input = in;
+            x.record.monitor = model::Monitor::On;
+            x.record.armed = true;
+        });
+    }
+    out.session = t.commit().value();
+    return out;
+}
+}  // namespace
+
+TEST_CASE("a healthy plug-in fed NaN or infinity is not quarantined and plays on finite" *
+          doctest::description("rt")) {
+    // Invalid samples from the device or a file, heard live by the first
+    // stage, are not its fault: no quarantine or failure, one process error
+    // counted while they last. The stage zeroes them, so the second stage is
+    // fed none and nothing invalid reaches the output's last-line scrub; once
+    // the bad span, the 10 ms ramp back and the latency have passed, the
+    // output is the clean run's, bit for bit (the gain's 64-frame delay and
+    // the stage's reset plug-in kept nothing invalid).
+    host::setBridgeExecutable(BRIDGE_PATH);
+    constexpr std::int64_t kFrames = 8192;
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("supple-rt-nonfinite-" + std::to_string(supple::test::processId()));
+    std::filesystem::remove_all(dir);
+    for (const bool bad : {false, true}) {
+        audio::AudioData file;
+        file.sampleRate = 48000;
+        file.channels.assign(2, std::vector<float>(static_cast<std::size_t>(kFrames)));
+        for (std::uint32_t c = 0; c < 2; ++c)
+            for (std::int64_t f = 0; f < kFrames; ++f)
+                file.channels[c][static_cast<std::size_t>(f)] = fedSample(c, f, bad);
+        REQUIRE(audio::writeWav(dir / "media" / (bad ? "bad.wav" : "clean.wav"), file));
+    }
+    const auto fileOf = [](bool fromFile, bool bad) -> const char* {
+        return !fromFile ? nullptr : bad ? "bad.wav" : "clean.wav";
+    };
+    const auto healthy = [](InstancePool& pool, const FedSession& s) {
+        for (const Id id : {s.pass, s.gain}) {
+            const host::Instance* instance = pool.find(id);
+            REQUIRE(instance != nullptr);
+            CHECK(instance->processFault() == host::Instance::ProcessFault::None);
+            CHECK_FALSE(instance->failed());
+            CHECK(instance->processing());
+        }
+        CHECK(pool.failedErrors().empty());
+    };
+    // The bad run against the clean one: finite throughout, different while
+    // the bad span was heard, and the same from `from` on, where it plays.
+    const auto compare = [](const audio::AudioData& got, const audio::AudioData& want,
+                            std::size_t from) {
+        const auto frames = static_cast<std::size_t>(kFrames);
+        REQUIRE(got.channels.size() == 2);
+        REQUIRE(want.channels.size() == 2);
+        REQUIRE(got.frames() >= frames);
+        REQUIRE(want.frames() >= frames);
+        REQUIRE(from < frames);
+        bool heard = false;
+        for (std::size_t ch = 0; ch < 2; ++ch) {
+            CAPTURE(ch);
+            const auto g = got.channels[ch].begin(), w = want.channels[ch].begin();
+            const auto at = static_cast<std::ptrdiff_t>(from),
+                       end = static_cast<std::ptrdiff_t>(frames);
+            CHECK(std::all_of(g, g + end, [](float x) { return std::isfinite(x); }));
+            heard |= !std::equal(g, g + at, w);
+            CHECK(std::equal(g + at, g + end, w + at));
+            CHECK(std::any_of(w + at, w + end, [](float x) { return std::fabs(x) > 0.01f; }));
+        }
+        CHECK(heard);
+    };
+    // Live: fed by the device (monitored) or the file, from play.
+    struct Case {
+        bool fromFile;
+        EngineOptions options;
+        model::Isolation isolation;  // the first stage's
+    };
+    for (const Case& c : {Case{false, kInCallback, model::Isolation::InProcess},
+                          Case{false, patient({.workers = 0}), model::Isolation::SharedBridge},
+                          Case{true, kInCallback, model::Isolation::InProcess}}) {
+        CAPTURE(c.fromFile);
+        CAPTURE(c.options.anticipative);
+        CAPTURE(static_cast<int>(c.isolation));
+        std::array<audio::AudioData, 2> out;  // clean, bad
+        std::uint32_t latency = 0;
+        for (const bool bad : {false, true}) {
+            CAPTURE(bad);
+            const FedSession s = fedSession(c.isolation, fileOf(c.fromFile, bad), kFrames);
+            auto pool = makePool();
+            MediaCache media;
+            DummyBackend backend({.mode = DummyBackend::Mode::Manual,
+                                  .captureFrames = kFrames,
+                                  .input = [bad](float* const* in, std::uint32_t channels,
+                                                 std::uint32_t n, std::int64_t frame) {
+                                      for (std::uint32_t ch = 0; ch < channels && ch < 2; ++ch)
+                                          for (std::uint32_t i = 0; i < n; ++i)
+                                              in[ch][i] = fedSample(ch, frame + i, bad);
+                                  }});
+            Engine engine(pool, media, c.options);
+            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}));
+            REQUIRE(engine.load(s.session, dir));
+            engine.play();
+            if (c.options.anticipative) REQUIRE(engine.awaitTransport());
+            backend.run(kFrames / 128);  // every node live: the device's or the callback's
+            CHECK(engine.processErrors() == (bad ? 1u : 0u));  // once while it lasts
+            CHECK(engine.bridgeLateCycles() == 0);
+            CHECK(engine.deadlines().nonfinite == 0);
+            engine.service();
+            healthy(pool, s);
+            latency = engine.outputLatency();
+            engine.stop();
+            out[bad ? 1 : 0] = backend.capture();
+        }
+        // The first whole valid block, the ramp, the latency and two blocks.
+        compare(out[1], out[0],
+                static_cast<std::size_t>((kBadTo + 127) / 128 * 128 + 480 + 256) + latency);
+    }
+    std::filesystem::remove_all(dir);
 }
