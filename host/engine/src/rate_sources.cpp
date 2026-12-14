@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include <cassert>
+
 #include "plan.h"
 #include "supple/dsp/dsp.h"
 #include "supple/model/fade_shape.h"
@@ -64,6 +66,8 @@ bool processQuantum(RateClipState& state, const Clip& clip, const PlayrateTimeli
     }
     state.gateFrom = source.gateFrom;
     state.gateUntil = source.gateUntil;
+    // Its furthest read lies within the prepared window (rateReserve).
+    assert(timeline.holds(q + kRateQuantum + (state.preserve ? state.stretch->lookahead() : 0)));
     bool ok;
     if (state.preserve) {
         const double end =
@@ -89,6 +93,7 @@ bool primeClip(RateClipState& state, const Clip& clip, PlayrateTimeline& timelin
     if (!state.preserve) return true;
     Source source{clip, timeline};
     const int latency = state.stretch->lookahead();
+    assert(timeline.holds(device + latency));  // its last prime's read
     const int quanta = (latency + kRateQuantum - 1) / kRateQuantum;
     const int extra = quanta * kRateQuantum - latency;
     const double start = sourcePosition(clip, timeline, device - extra);
@@ -117,8 +122,7 @@ void prepareRateWindow(Plan& p, std::int64_t pos, std::uint32_t frames, NodeClas
         if (!inClass(cls, c == 1)) continue;
         auto& timeline = *p.timelines[static_cast<std::size_t>(c)];
         if (loop) timeline.loop(double(loop->start), double(loop->end), loop->active());
-        const auto end =
-            pos + frames + p.rateDeviceMargin + static_cast<std::int64_t>(p.rate * .15) + 128;
+        const auto end = pos + frames + rateReserve(p, pos);
         timeline.ensure(end);
         if (p.previousTimelines[static_cast<std::size_t>(c)])
             p.previousTimelines[static_cast<std::size_t>(c)]->ensure(end);
@@ -141,7 +145,10 @@ Status prepareRateSources(Plan& p, std::int64_t device, double timeline, const L
 Status primeRateSources(Plan& p, std::int64_t device) {
     dsp::DenormalGuard denormals;
     if (!p.rateEnabled) return {};
-    prepareRateWindow(p, device, p.block, NodeClass::All);
+    // A changed trajectory primes its sources at the switch, which can lie
+    // the previous plan's source lead ahead: its window starts there.
+    prepareRateWindow(p, p.rateControlsChanged ? p.rateSwitchDevice : device, p.block,
+                      NodeClass::All);
     for (std::size_t c = 0; c < 2; ++c) p.rateControl[c] = p.timelines[c]->snapshot(device);
     const auto commonStart = quantumAt(p, device - p.rateSourceBehind);
     for (auto& node : p.nodes) {
@@ -269,10 +276,40 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
                           std::ceil(double(node.launchFadeFrames) / model::kMinPlayrate)));
     p.rateSafeDevice =
         changed ? p.rateSwitchDevice + keep + p.rateSourceBehind + 64 : previous->rateSafeDevice;
+    // Prepared fallbacks for newly added/replaced sources, while the previous
+    // trajectory is still read (playRateClip: through the switch's crossfade,
+    // from the earliest source frame this plan plays). Existing sources
+    // transfer their running converters at the executor's adoption boundary.
+    const bool mode =
+        previous && previous->masterPlayrate.preservePitch &&
+        (previous->masterPlayrate.rate != 1 || !old.points().empty() || previous->syncRate);
+    const bool read = changed || device - p.rateSourceBehind < p.rateSwitchDevice + p.smoothFrames;
+    std::int64_t fallbacks = 0;
+    bool sources = false;
+    for (auto& node : p.nodes)
+        for (auto& clip : node.clips) {
+            sources = true;
+            auto& fallback = clip.rateState->previous;
+            fallback.reset();
+            if (!read) continue;
+            fallback = std::make_unique<RateClipState>(clip.data->channelCount(), p.rate, mode);
+            if (fallback->stretch)
+                fallbacks = std::max<std::int64_t>(fallbacks, fallback->stretch->lookahead());
+        }
+    // Inherited converters read as far ahead as in the plan that prepared
+    // them (rateReserve). Unchanged controls carry the previous plan's running
+    // ones on for as long as they play (carryRateSources, carryLaunchReaders:
+    // a retiring launch's too), and until the safe frame its outgoing ones
+    // and the fallbacks read on as well.
+    if (!changed && (sources || stretchedAudio(*previous)))
+        p.rateHorizon = std::max(p.rateHorizon, previous->rateHorizon);
+    const auto outgoing = !previous ? 0
+                          : changed ? previous->rateHorizon
+                                    : previous->rateCrossHorizon;
+    p.rateCrossHorizon = std::max({p.rateHorizon, outgoing, fallbacks});
     const auto wait = changed ? static_cast<std::uint32_t>(p.rateSwitchDevice - device) : 0;
     const auto first = device - p.rateDeviceMargin - 64;
-    const auto last = device + wait + p.rateDeviceMargin + static_cast<std::int64_t>(p.rate * .15) +
-                      p.block + 128;
+    const auto last = device + wait + p.block + rateReserve(p, device);
     // Check before advancing the old ring: a large latency jump must not evict
     // the trajectory still used by playback while its replacement is prepared.
     if (last - first >= static_cast<std::int64_t>(old.capacity()) ||
@@ -295,6 +332,10 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
                       p.masterPlayrate.preservePitch == previous->masterPlayrate.preservePitch;
     const auto ramp = knob ? scalarRampFrames(p.rate) : p.smoothFrames;
     const auto smoothing = knob ? scalarSmoothingFrames(p.rate) : 0u;
+    // A retried preparation (prepareRatePlan) adopts again: the timelines
+    // drop what an earlier attempt queued (PlayrateTimeline::adopt), and the
+    // history still ahead is queued once, from here.
+    p.scalarPublication->latest = ScalarPublication::kUnresolved;
     for (std::size_t c = 0; c < 2; ++c) {
         p.timelines[c]->adopt(old, device, ramp, wait, changed, smoothing);
         const auto& prior = old;
@@ -311,16 +352,6 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
             p.scalarPublication->latest = std::max(p.scalarPublication->latest, edit.device);
         }
     }
-    for (auto& node : p.nodes)
-        for (auto& clip : node.clips) {
-            // Prepared fallback for newly added/replaced sources. Existing sources
-            // transfer their running converter at the executor's adoption boundary.
-            const bool mode =
-                previous && previous->masterPlayrate.preservePitch &&
-                (previous->masterPlayrate.rate != 1 || !old.points().empty() || previous->syncRate);
-            clip.rateState->previous =
-                std::make_unique<RateClipState>(clip.data->channelCount(), p.rate, mode);
-        }
     if (changed) p.scalarHistory.clear();
     return primeRateSources(p, device);
 }

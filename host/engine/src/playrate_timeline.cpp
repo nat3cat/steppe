@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cassert>
 #include <cmath>
 
 namespace supple::engine::detail {
@@ -75,6 +76,10 @@ PlayrateClock PlayrateTimeline::clockAt(std::int64_t device) const SUPPLE_RT {
 void PlayrateTimeline::adopt(const PlayrateTimeline& previous, std::int64_t device,
                              std::uint32_t rampFrames, std::uint32_t waitFrames, bool changed,
                              std::uint32_t smoothing) {
+    // No executor runs this timeline yet: the queue's consumer side is free.
+    ScalarRateEdit dropped;
+    while (scalarEdits.pop(dropped)) continue;
+    scalarLate.store(false, std::memory_order_relaxed);
     const auto past =
         static_cast<std::int64_t>(std::min(positions_.size(), previous.positions_.size()) / 2);
     first_.store(std::max(previous.first_.load(std::memory_order_acquire), device - past),
@@ -181,6 +186,9 @@ void PlayrateTimeline::ensure(std::int64_t last) SUPPLE_RT {
                                 ? scalarPublication_->resolve(
                                       edit.sequence, std::max(edit.device, next_), scalarIndex_)
                                 : edit.device;
+            // Only placed history can be behind: a sequenced edit resolves
+            // past every frame an executor played without it.
+            assert(at >= next_ || edit.sequence == 0 || !scalarPublication_);
             if (at == next_ || (at < next_ && (next_ & 63) == 0)) {
                 if (at < next_) scalarLate.store(true, std::memory_order_release);
                 scalar_ = edit.rate;

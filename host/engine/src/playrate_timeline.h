@@ -153,7 +153,11 @@ class PlayrateTimeline {
     PlayrateTimeline(std::size_t capacity, double rate, std::vector<RatePoint> points,
                      double origin = 0);
     void reset(std::int64_t device, double timeline) SUPPLE_RT;
-    // `smoothing`: a changed scalar glides as a live knob move does.
+    // Continues `previous`'s trajectory from `device`. What was queued for
+    // this timeline before (an earlier adoption's: a retried preparation)
+    // and its lateness are dropped; the caller queues what is still ahead.
+    // Control thread, before publication. `smoothing`: a changed scalar
+    // glides as a live knob move does.
     void adopt(const PlayrateTimeline& previous, std::int64_t device, std::uint32_t rampFrames,
                std::uint32_t waitFrames = 0, bool changed = true, std::uint32_t smoothing = 0);
     void inheritControls(const PlayrateTimeline& previous);
@@ -177,6 +181,12 @@ class PlayrateTimeline {
     }
     std::uint32_t untilWrap(std::int64_t device, std::uint32_t frames) const SUPPLE_RT;
     std::int64_t nextFrame() const SUPPLE_RT { return next_; }
+    // Whether the ring holds `device`'s frame (debug checks): one past what
+    // ensure() prepared, or overwritten, holds another frame.
+    bool holds(std::int64_t device) const SUPPLE_RT {
+        return positions_[static_cast<std::size_t>(device) & mask_].tag.load(
+                   std::memory_order_acquire) == device;
+    }
     std::size_t capacity() const { return positions_.size(); }
 
   private:

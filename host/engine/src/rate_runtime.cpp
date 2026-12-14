@@ -127,11 +127,11 @@ bool Engine::applyScalarRate(detail::Plan& plan, double saved) {
         // callback, so the edit lands after the device's latency (ADR-0071).
         if (start_.options_.anticipative &&
             words[8] == shared_.xport.epoch_.load(std::memory_order_acquire) &&
-            !plan.rendererNodes.empty())
-            frontier = std::max(frontier, consumed + start_.aheadFrames_ +
-                                              static_cast<std::int64_t>(plan.block) +
-                                              plan.rateDeviceMargin +
-                                              static_cast<std::int64_t>(plan.rate * .15) + 128);
+            !plan.rendererNodes.empty()) {
+            const auto rendered = consumed + start_.aheadFrames_;
+            frontier = std::max(frontier, rendered + static_cast<std::int64_t>(plan.block) +
+                                              detail::rateReserve(plan, rendered));
+        }
         // A callback can free a whole device block at once. Allow one such
         // refill burst (and at least two canonical quanta) before the edit.
         const auto headroom = std::max({plan.block, start_.config_.blockSize, 128u});
@@ -298,10 +298,14 @@ Status Engine::prepareRatePlan(detail::Plan& p) {
                     return result;
                 }
             }
+            // The old trajectory through the hand's window (configureRateTransition
+            // extends it through the switch's).
+            const auto window = [&] {
+                old.ensure(handDevice + p.block + detail::rateReserve(p, handDevice));
+            };
             for (int attempt = 0; attempt < 3; ++attempt) {
                 const auto began = std::chrono::steady_clock::now();
-                old.ensure(handDevice + p.rateDeviceMargin +
-                           static_cast<std::int64_t>(p.rate * .15) + p.block + 128);
+                window();
                 // The legacy unity executor wraps its device coordinate;
                 // the rate executor keeps it monotonic from adoption on.
                 if (attempt == 0 && (!previous || !previous->rateEnabled)) {
@@ -310,8 +314,7 @@ Status Engine::prepareRatePlan(detail::Plan& p) {
                     const auto offset = wrapped - handDevice;
                     handDevice = wrapped;
                     old.seed(seed, offset);
-                    old.ensure(handDevice + p.rateDeviceMargin +
-                               static_cast<std::int64_t>(p.rate * .15) + p.block + 128);
+                    window();
                 }
                 p.rateOrigin = handDevice - handStream;
                 result = detail::configureRateTransition(p, previous, old, handDevice);

@@ -775,17 +775,18 @@ std::string dumpPlan(const Plan& p) {
                                   rateHandDevice, rateSeekSequence, rateEpochSeekSequence,
                                   rateFromGeneration, rateFromUnity, ratePrepared, rateOrigin,
                                   rateDeviceMargin, rateBackendLatency, rateSourceAhead,
-                                  rateSourceBehind, rateSwitchDevice, rateSafeDevice,
-                                  rateControlsChanged, scalarPublication, scalarHistory,
-                                  requestedScalar, rate, smoothFrames, mix, startSeconds,
-                                  outputLatency, block, timeMap, warnings, clipPlayers, follow,
-                                  gestureHolds, projectDir, preparedSources, media, instances,
-                                  graph, anyLive, heldLive, rendererNodes, liveNodes, rendererGraph,
-                                  liveGraph, rendererInstances, liveInstances, modules,
-                                  rendererModules, liveModules, rendererMeterNodes, liveMeterNodes,
-                                  meterNodes, frontier, rateOutput, frontierRings, recordTaps,
-                                  recordRings, handAt, handEpoch, handContinuable, liveCarried,
-                                  split, deviceIn, deviceInChannels, deviceRecording, hardwareMidi,
+                                  rateSourceBehind, rateSwitchDevice, rateSafeDevice, rateHorizon,
+                                  rateCrossHorizon, rateControlsChanged, scalarPublication,
+                                  scalarHistory, requestedScalar, rate, smoothFrames, mix,
+                                  startSeconds, outputLatency, block, timeMap, warnings,
+                                  clipPlayers, follow, gestureHolds, projectDir, preparedSources,
+                                  media, instances, graph, anyLive, heldLive, rendererNodes,
+                                  liveNodes, rendererGraph, liveGraph, rendererInstances,
+                                  liveInstances, modules, rendererModules, liveModules,
+                                  rendererMeterNodes, liveMeterNodes, meterNodes, frontier,
+                                  rateOutput, frontierRings, recordTaps, recordRings, handAt,
+                                  handEpoch, handContinuable, liveCarried, split, deviceIn,
+                                  deviceInChannels, deviceRecording, hardwareMidi,
                                   midiInputsSettings, midiOutputsSettings, hardwareLead,
                                   hardwareLeadBase, deviceMidi, deviceMidiOffset, processedInputs,
                                   processErrors] = p;
@@ -816,7 +817,7 @@ std::string dumpPlan(const Plan& p) {
     d.put(a, "timelines", std::array{p.timelines[0] != nullptr, p.timelines[1] != nullptr});
     d.put(a, "rateMargins",
           std::array{p.rateDeviceMargin, p.rateBackendLatency, p.rateSourceAhead,
-                     p.rateSourceBehind});
+                     p.rateSourceBehind, p.rateHorizon});
     d.put(a, "timeMap", p.timeMap != nullptr);
     d.put(a, "warnings", p.warnings);
     d.put(a, "clipPlayers", p.clipPlayers);

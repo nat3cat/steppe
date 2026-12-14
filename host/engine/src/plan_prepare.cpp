@@ -1247,6 +1247,9 @@ Status prepareRate(Plan& p) {
     std::vector<RatePoint> points;
     for (const auto& pt : p.rateEnvelope.points)
         points.push_back({double(pt.sample), pt.value, pt.shape, pt.tension});
+    // Timeline items read through stretch converters (the pitch preserved).
+    const bool preserve = p.masterPlayrate.preservePitch &&
+                          (p.masterPlayrate.rate != 1 || !points.empty() || p.syncRate);
     p.rateDeviceMargin = p.outputLatency + p.rateBackendLatency;
     for (const auto& node : p.nodes) {
         p.rateDeviceMargin = std::max(p.rateDeviceMargin, node.timelineShift + node.latChain);
@@ -1291,12 +1294,20 @@ Status prepareRate(Plan& p) {
             if (!take.clipChain)
                 for (Automation* lane : {&take.volume, &take.pan, &take.mute})
                     lane->timeline = timeline;
-        for (auto& clip : node.clips)
-            clip.rateState = std::make_unique<RateClipState>(
-                clip.data->channelCount(), p.rate,
-                p.masterPlayrate.preservePitch &&
-                    (p.masterPlayrate.rate != 1 || !points.empty() || p.syncRate));
+        // Use the actual readers. A tape or MIDI-only plan needs no extra
+        // lead, and a launch may prime its switch from launchWarm ahead.
+        for (auto& clip : node.clips) {
+            clip.rateState =
+                std::make_unique<RateClipState>(clip.data->channelCount(), p.rate, preserve);
+            if (auto& reader = clip.rateState->stretch)
+                p.rateHorizon = std::max<std::int64_t>(p.rateHorizon, reader->lookahead());
+        }
+        if (node.launchWarm > 0) {
+            const auto& reader = node.launchReaders[0].state->stretch;
+            p.rateHorizon = std::max(p.rateHorizon, node.launchWarm + reader->lookahead());
+        }
     }
+    p.rateCrossHorizon = p.rateHorizon;
     for (auto& edge : p.edges) {
         // Source-owned send envelopes use the source's executor clock;
         // unencoded key edges use their target's (same trajectory).

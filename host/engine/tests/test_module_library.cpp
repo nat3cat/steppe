@@ -7,6 +7,7 @@
 #include <supple/test/result.h>
 
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -39,6 +40,15 @@ struct RateTestAccess {
     static double requestedScalar(const Engine& e) {
         return e.shared_.handoff.latestPlan_.load(std::memory_order_acquire)->requestedScalar;
     }
+    static const detail::Plan& latestPlan(const Engine& e) {
+        return *e.shared_.handoff.latestPlan_.load(std::memory_order_acquire);
+    }
+    // The device frame of the clock the executors last published (consumed).
+    static std::int64_t consumedDevice(const Engine& e) {
+        return std::bit_cast<std::int64_t>(e.readRateClock()[6]);
+    }
+    static std::int64_t aheadFrames(const Engine& e) { return e.start_.aheadFrames_; }
+    static std::uint64_t epoch(const Engine& e) { return e.shared_.xport.epoch_.load(); }
 };
 }  // namespace supple::engine
 
@@ -2181,8 +2191,9 @@ struct Deferral {
     bool anticipative;
     std::uint64_t generation = 0;  // the plan generation prepareRateSpan() left
 
-    explicit Deferral(bool withGain, bool ahead = false) : anticipative(ahead) {
-        f.run("transport.playrate.set", R"({"rate":0.8})");
+    explicit Deferral(bool withGain, bool ahead = false, const char* playrate = R"({"rate":0.8})")
+        : anticipative(ahead) {
+        f.run("transport.playrate.set", playrate);
         track = f.run("track.add", R"({"name":"Src"})")["track"].asString();
         if (withGain) {
             fxText = f.run("fx.add", "{\"track\":\"" + track +
@@ -2235,6 +2246,47 @@ struct Deferral {
     }
 };
 }  // namespace
+
+TEST_CASE("a playrate move lands just past what the converters read ahead, never late") {
+    // The timelines are prepared ahead of each window by what their
+    // converters read (Plan::rateHorizon: nothing for tape, a stretch
+    // converter's lookahead), no longer a blanket 150 ms besides: a move is
+    // placed that much sooner after what was heard, and plays exactly there.
+    for (const bool stretch : {false, true})
+        for (const bool anticipative : {false, true}) {
+            CAPTURE(stretch);
+            CAPTURE(anticipative);
+            Deferral d(false, anticipative,
+                       stretch ? R"({"rate":0.8,"preserve_pitch":true})" : R"({"rate":0.8})");
+            auto& engine = d.engine();
+            const supple::engine::detail::Plan& plan = RateTestAccess::latestPlan(engine);
+            REQUIRE(plan.rateStretch == stretch);
+            CHECK(plan.rateHorizon == 0);  // no audio converter, even with preserve_pitch
+            const auto generation = engine.planGeneration();
+            const auto epoch = RateTestAccess::epoch(engine);
+            const auto consumed = RateTestAccess::consumedDevice(engine);
+            d.f.run("transport.playrate.set", R"({"rate":0.9})");
+            REQUIRE(engine.planGeneration() == generation);  // a knob move: no compile
+            REQUIRE(plan.scalarHistory.size() == 1);
+            const auto placed = plan.scalarHistory.back().device;
+            // The earliest the blanket allowed (applyScalarRate): past the
+            // renderer's reach (anticipative) or the played window, its
+            // 150 ms besides the margin and guard, then the refill headroom.
+            const auto reach = anticipative ? RateTestAccess::aheadFrames(engine) +
+                                                  static_cast<std::int64_t>(plan.block)
+                                            : 0;
+            const std::int64_t blanket = 1200;  // 150 ms at 8 kHz
+            const auto headroom = std::max<std::int64_t>(plan.block, 128);
+            CHECK(placed > consumed);
+            CHECK(placed < consumed + reach + plan.rateDeviceMargin + 128 + blanket + headroom);
+            for (int i = 0; i < 64; ++i) d.cycle();
+            // Played where placed: no late edit, so no recovery seek.
+            CHECK(RateTestAccess::epoch(engine) == epoch);
+            CHECK(engine.planGeneration() == generation);
+            CHECK(plan.timelines[0]->rate(placed - 1) == doctest::Approx(0.8));
+            CHECK(plan.timelines[0]->rate(placed + 640) > 0.8);
+        }
+}
 
 TEST_CASE("a deferred playrate edit whose reload fails never frees what the playing plan runs") {
     // Review 37 F1. A structural edit inside a prepared playrate span is

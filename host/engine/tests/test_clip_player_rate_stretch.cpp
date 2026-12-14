@@ -115,6 +115,7 @@ TEST_CASE(
         REQUIRE(node.timelineShift == 0);  // (tr_2's latent gain shifts tr_1)
         REQUIRE(node.launchReaders[2].state);
         const int lookahead = node.launchReaders[2].state->stretch->lookahead();
+        CHECK(plan.rateHorizon == node.launchWarm + lookahead);
         const auto quanta = static_cast<std::uint32_t>((lookahead + 63) / 64);
         CHECK(node.launchWarm == (quanta + 1) * 64);  // the lookahead's quanta and one to spare
         detail::LaunchAction a;

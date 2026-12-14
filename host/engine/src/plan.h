@@ -1438,6 +1438,15 @@ struct Plan {
     std::int64_t rateOrigin = 0, rateDeviceMargin = 0, rateBackendLatency = 0;
     std::int64_t rateSourceAhead = 0, rateSourceBehind = 0;
     std::int64_t rateSwitchDevice = INT64_MIN, rateSafeDevice = INT64_MIN;
+    // How far past a played window its converters read the timelines, beyond
+    // the device margin and the guard (rateReserve): nothing for tape, which
+    // reads its own quantum; a stretch converter's output lookahead; that and
+    // a launched audio clip's warm-up (Node::launchWarm), which reads its
+    // switch's quanta from that far before it (prepareRate); and the previous
+    // plan's, whose running converters unchanged controls carry on. Until
+    // rateSafeDevice also its outgoing and fallback converters', which read
+    // previousTimelines through the crossfade (configureRateTransition).
+    std::int64_t rateHorizon = 0, rateCrossHorizon = 0;
     bool rateControlsChanged = false;
     // Commits and places live scalar edits for both timelines (bound at
     // publication; control producer, executor readers).
@@ -1552,6 +1561,13 @@ struct Plan {
 Status prepareRateSources(Plan& p, std::int64_t device, double timeline,
                           const LoopRange* loop = nullptr);
 Status primeRateSources(Plan& p, std::int64_t device);
+// How far past the end of a window starting at device frame `pos` its
+// timelines are prepared: a guard for a quantum's reads and rounding, the
+// device margin (latencies, a clip chain's launch lead) and the converters'
+// horizon (Plan::rateHorizon).
+inline std::int64_t rateReserve(const Plan& p, std::int64_t pos) SUPPLE_RT {
+    return 128 + p.rateDeviceMargin + (pos < p.rateSafeDevice ? p.rateCrossHorizon : p.rateHorizon);
+}
 void prepareRateWindow(Plan& p, std::int64_t pos, std::uint32_t frames, NodeClass cls,
                        const LoopRange* loop = nullptr) SUPPLE_RT;
 

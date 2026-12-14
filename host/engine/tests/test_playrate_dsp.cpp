@@ -4,10 +4,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <numbers>
+#include <thread>
 #include <vector>
 
 #include "playrate_dsp.h"
@@ -693,6 +696,88 @@ TEST_CASE("playrate timeline: bound timelines play placed history as queued") {
     reference.ensure(2000);
     CHECK(bound.scalarLate.load());
     CHECK(differing(bound, reference, 0, 2001) == 0);
+}
+
+TEST_CASE("playrate timeline: adopting again plays the history still ahead once, never late") {
+    // A preparation that missed its boundary adopts again, later
+    // (configureRateTransition, retried by prepareRatePlan). What the first
+    // adoption queued and left unplayed stayed queued beside the history
+    // queued again: an edit behind the next frame, played late and reported
+    // (a recovery seek), and a duplicate.
+    PlayrateTimeline old(8192, .8, {});
+    const std::array history{ScalarRateEdit{1536, 1.2, 0, 64}, ScalarRateEdit{2560, .9, 0, 64}};
+    for (const auto& edit : history) REQUIRE(old.scalarEdits.push(edit));
+    old.ensure(4000);
+    const auto adoptAt = [&](PlayrateTimeline& timeline, std::int64_t device) {
+        timeline.adopt(old, device, 0, 0, false);
+        for (const auto& edit : history)
+            if (edit.device > device) REQUIRE(timeline.scalarEdits.push(edit));
+    };
+    PlayrateTimeline retried(8192, .8, {}), once(8192, .8, {});
+    adoptAt(retried, 1000);
+    retried.ensure(1400);    // the first attempt's window: both edits still queued
+    adoptAt(retried, 1600);  // the retry, past the first edit
+    adoptAt(once, 1600);
+    retried.ensure(4000);
+    once.ensure(4000);
+    CHECK_FALSE(retried.scalarLate.load());
+    CHECK(differing(retried, once, 1600, 4001) == 0);
+    CHECK(retried.snapshot(4000).clock.target == .9);
+}
+
+TEST_CASE("playrate timeline: two executors and a publisher on threads play one trajectory") {
+    // R1 with real threads: the control thread proposes from the frontiers it
+    // reads, stalls (yields) before committing or resolving, while both
+    // executors advance in their own steps. Each edit resolves once, past
+    // whatever either played (a sequenced edit is never late: asserted in
+    // ensure()), so both end on the same clock. Nothing depends on timing.
+    constexpr std::int64_t kEnd = 1 << 18;
+    constexpr std::uint64_t kEdits = 3000;
+    PlayrateTimeline renderer(1 << 14, 1, {}), live(1 << 14, 1, {});
+    ScalarPublication publication;
+    renderer.bindScalarPublication(&publication, 0);
+    live.bindScalarPublication(&publication, 1);
+    std::atomic<int> playing{2};
+    int early = 0, lost = 0;
+    std::thread control([&] {
+        constexpr std::array rates{.7, 1.3, 2.1, .9};
+        for (std::uint64_t sequence = 1; sequence <= kEdits; ++sequence) {
+            while (renderer.scalarEdits.free() == 0 || live.scalarEdits.free() == 0) {
+                if (playing.load() == 0) return;  // both ended: nothing consumes
+                std::this_thread::yield();
+            }
+            const auto frontier = std::max(renderer.frontier(), live.frontier());
+            const auto proposal =
+                std::max(ceil64(frontier + 64 * static_cast<std::int64_t>(sequence % 3)),
+                         publication.latest);
+            publication.open(sequence);
+            const ScalarRateEdit edit{proposal, rates[sequence % rates.size()], sequence, 48,
+                                      sequence % 2 ? 96u : 0u};
+            lost += !renderer.scalarEdits.push(edit) + !live.scalarEdits.push(edit);
+            if (sequence % 4 == 1) std::this_thread::yield();  // before the commit
+            publication.commit(sequence);
+            if (sequence % 4 == 2) std::this_thread::yield();  // before resolving
+            publication.latest = publication.resolve(sequence, proposal);
+            early += publication.latest < proposal;
+        }
+    });
+    const auto play = [&](PlayrateTimeline& timeline, std::int64_t step) {
+        while (timeline.nextFrame() <= kEnd)
+            timeline.ensure(std::min(kEnd, timeline.nextFrame() + step - 1));
+        playing.fetch_sub(1);
+    };
+    std::thread rendering(play, std::ref(renderer), 61), callback(play, std::ref(live), 37);
+    rendering.join();
+    callback.join();
+    control.join();
+    CHECK(lost == 0);
+    CHECK(early == 0);
+    CHECK_FALSE(renderer.scalarLate.load());
+    CHECK_FALSE(live.scalarLate.load());
+    using Words = std::array<std::uint64_t, 6>;
+    CHECK(std::bit_cast<Words>(renderer.snapshot(kEnd).clock) ==
+          std::bit_cast<Words>(live.snapshot(kEnd).clock));
+    CHECK(differing(renderer, live, kEnd - 8192, kEnd + 1) == 0);
 }
 
 TEST_CASE("playrate timeline: scheduled scalar edits leave authored envelopes authoritative") {

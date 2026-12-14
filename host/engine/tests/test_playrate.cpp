@@ -1536,13 +1536,17 @@ TEST_CASE("master playrate scalar control: a knob glides through and away from 1
                 // Back to rest at 1.0, where an unrelated edit compiles the plan;
                 // a preserve-pitch plan compiled at 1.0 reads tape and must
                 // prepare the stretch converter to leave it, still gliding.
+                // Several edits carry the drag's running converter on, one
+                // prepared while the last is still pending.
                 rate(1);
                 run(384);
                 CHECK(engine.effectivePlayrate() == 1);
                 const auto beforeRebuild = engine.planGeneration();
-                session = recompiled(session);
-                REQUIRE(engine.load(session));
-                run(64);
+                for (const int cycles : {8, 64, 64}) {
+                    session = recompiled(session);
+                    REQUIRE(engine.load(session));
+                    run(cycles);
+                }
                 const auto compiled = engine.planGeneration();
                 REQUIRE(compiled != beforeRebuild);
                 mark = heard.size();

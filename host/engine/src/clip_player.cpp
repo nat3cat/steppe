@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <cmath>
 
 #include "clip_launcher.h"
@@ -859,6 +860,7 @@ bool stretchPrime(PlayerReader& r, const PlayrateTimeline& timeline,
                                                                         std::memory_order_relaxed);
         const std::int64_t at = r.startQuantum - std::int64_t(quanta) * kRateQuantum +
                                 std::int64_t(r.primes) * kRateQuantum + latency;
+        assert(at < timeline.frontier());
         if (!st.stretch->primeTo({&source, PlayerSource::read, 2},
                                  timeline.phase(at) + st.stretch->analysisLookahead()))
             st.failed = true;
@@ -905,6 +907,7 @@ const RateClipState& stretchQuantum(PlayerReader& r, const ClipPlayer& pl, std::
     const PlayerSource source = stretchSource(r, pl, timeline);
     while (st.quantum < q) {
         const std::int64_t next = st.quantum + kRateQuantum;
+        assert(next + kRateQuantum + st.stretch->lookahead() < timeline.frontier());
         const double end = timeline.phase(next + kRateQuantum + st.stretch->lookahead()) +
                            st.stretch->analysisLookahead();
         gStretchQuanta.fetch_add(1, std::memory_order_relaxed);
