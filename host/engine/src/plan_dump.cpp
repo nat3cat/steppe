@@ -218,8 +218,8 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   busHeld, busControllers, instance, fx, lanes, laneModRoutes,
                                   laneSlot, mods, modRoutes, modEvents, modHeard, modEpoch,
                                   modRunStart, bypass, instrument, autoBypassOnSilence, sleeping,
-                                  processed, inputLatency, rateLive, callbackBypass, wet,
-                                  appliedWet, rampFromWet, rampToWet, wetRampLeft,
+                                  processed, faultCleared, inputLatency, rateLive, callbackBypass,
+                                  wet, appliedWet, rampFromWet, rampToWet, wetRampLeft,
                                   preserveDryOnLocate, latency, dry, out, dryBuf, keyed,
                                   keyChannels, key, inPin, outPin, keyPins, pinned, chanDelay,
                                   pinBuf, auxOutPin, auxOut, auxOutPtr, auxWritten, blockEvents,
@@ -786,8 +786,8 @@ std::string dumpPlan(const Plan& p) {
                                   recordRings, handAt, handEpoch, handContinuable, liveCarried,
                                   split, deviceIn, deviceInChannels, deviceRecording, hardwareMidi,
                                   midiInputsSettings, midiOutputsSettings, hardwareLead,
-                                  hardwareLeadBase, deviceMidi, deviceMidiOffset, processedInputs] =
-        p;
+                                  hardwareLeadBase, deviceMidi, deviceMidiOffset, processedInputs,
+                                  processErrors] = p;
     Dump d;
     Names names;
     for (const Node& n : p.nodes) {

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 
 #include "live_workers.h"
 #include "rack_runtime.h"
@@ -62,6 +63,60 @@ const Stereo& edgeSignal(const Plan& p, const Edge& e) SUPPLE_RT {
 }
 
 namespace {
+bool stageQuarantined(const Stage& st) noexcept SUPPLE_RT {
+    return st.instance && st.instance->processFault() != host::Instance::ProcessFault::None;
+}
+bool stageUnavailable(const Stage& st, const void* self) noexcept SUPPLE_RT {
+    return st.callbackBypass || !st.instance || (self && st.instance->owner() != self) ||
+           !st.instance->processing() || stageQuarantined(st);
+}
+bool bufferFinite(const float* data, std::uint32_t frames) noexcept SUPPLE_RT {
+    static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == sizeof(std::uint32_t));
+    constexpr std::uint32_t kExpMask = 0x7f800000u;
+    std::uint32_t bad = 0;
+    for (std::uint32_t i = 0; i < frames; ++i) {
+        const auto bits = std::bit_cast<std::uint32_t>(data[i]);
+        bad |= static_cast<std::uint32_t>((bits & kExpMask) == kExpMask);
+    }
+    return bad == 0;
+}
+bool outputsFinite(const host::ProcessBlock& b) noexcept SUPPLE_RT {
+    if (b.outputs)
+        for (std::uint32_t c = 0; c < b.outputChannels; ++c)
+            if (b.outputs[c] && !bufferFinite(b.outputs[c], b.frames)) return false;
+    if (b.auxOutputs)
+        for (std::uint32_t c = 0; c < b.auxOutputChannels; ++c)
+            if (b.auxOutputs[c] && !bufferFinite(b.auxOutputs[c], b.frames)) return false;
+    return true;
+}
+// Clears a faulting stage's stale output buffers, open/held gestures and voices
+// without touching its dry/channel/parallel compensation delay lines.
+void clearStageFault(Stage& st) SUPPLE_RT {
+    st.outEvents.clear();
+    std::fill(st.out.l.begin(), st.out.l.end(), 0.0f);
+    std::fill(st.out.r.begin(), st.out.r.end(), 0.0f);
+    for (auto& buf : st.osOut) std::fill(buf.begin(), buf.end(), 0.0f);
+    st.osPad.clear();
+    for (auto& f : st.osFilters) f.reset();
+    for (auto& buf : st.auxOut) std::fill(buf.begin(), buf.end(), 0.0f);
+    st.openGesture.fill(0);
+    st.openGestures = 0;
+    for (ParamLane& ln : st.lanes) {
+        ln.gesture = false;
+        ln.latched = false;
+        ln.lastSent = std::numeric_limits<double>::quiet_NaN();
+    }
+    for (ModParam& m : st.mods) m.stale = true;
+    st.voices.clear();
+    st.pendingVoices.clear();
+    st.releases = 0;
+    st.processed = false;
+    st.auxWritten = false;
+    st.sleeping = false;
+    st.appliedWet = -1.0f;
+    st.wetRampLeft = 0;
+    st.faultCleared = true;
+}
 bool runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n, const host::Transport& transport,
               std::int64_t pos, const void* self) SUPPLE_RT;
 void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,
@@ -107,8 +162,7 @@ bool runModuleStage(Plan& p, Stage& st, Stereo& io, std::uint32_t n,
                     std::vector<host::Event>* sortScratch) SUPPLE_RT {
     // A compensated bypass delivers no events. Keep automation unsent, like
     // PluginModule's gate/modulation history, until the plug-in is available.
-    if (!st.callbackBypass && st.instance && (!self || st.instance->owner() == self) &&
-        st.instance->processing()) {
+    if (!stageUnavailable(st, self)) {
         automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), nullptr, nullptr,
                       sortScratch);
         // Notes from the patch, then automation at each frame.
@@ -197,7 +251,7 @@ void playSpan(Clip& c, Stereo& into, std::int64_t pos, std::int64_t from, std::i
 // cursor only moves forward), merged into the block's sorted events.
 void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin, const Plan* p,
                    const ClipLaneSource* clip, std::vector<host::Event>* sortScratch) SUPPLE_RT {
-    if (st.lanes.empty()) return;
+    if (st.lanes.empty() || stageQuarantined(st)) return;
     const std::size_t before = st.blockEvents.size();
     // The value a lane sends at `sample`, frame `frame` of the block: its
     // curve's, plus the sum of the routes it carries (ADR-0096 step M4),
@@ -352,7 +406,8 @@ void modulateStage(Plan& p, Stage& st, std::int64_t pos, std::uint32_t n, std::i
         st.modEpoch = in ? in->modulationEpoch() : 0;
         for (ModParam& m : st.mods) m.stale = true;
     }
-    if (st.callbackBypass || !in || (self && in->owner() != self) || !in->processing()) {
+    if (st.callbackBypass || !in || (self && in->owner() != self) || !in->processing() ||
+        in->processFault() != host::Instance::ProcessFault::None) {
         for (ModParam& m : st.mods) m.stale = true;
         return;
     }
@@ -731,10 +786,10 @@ bool runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n, const host::Tran
     st.outEvents.clear();
     st.auxWritten = false;
     holdGestures(st, transport.playing);  // a stop ends holds even where the plug-in idles
-    // A stage whose plugin is not processing (start_processing failed)
-    // passes audio through, delay-compensated, like a bypass.
-    if (st.callbackBypass || !st.instance || (self && st.instance->owner() != self) ||
-        !st.instance->processing()) {
+    // A stage whose plugin is not processing (start_processing failed) or
+    // quarantined passes audio through, delay-compensated, like a bypass.
+    if (stageUnavailable(st, self)) {
+        if (stageQuarantined(st) && !st.faultCleared) clearStageFault(st);
         st.dry.process(sum.l.data(), sum.r.data(), n);  // compensated bypass
         st.appliedWet = -1.0f;
         st.wetRampLeft = 0;  // no ramp to carry: `appliedWet` holds nothing
@@ -822,19 +877,33 @@ bool runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n, const host::Tran
     b.steadyTime = pos * os;
     noteSentValues(st);
     const bool processed = st.instance->process(b, &st.outEvents);
-    dropEchoes(st);
-    if (os > 1) {
+    if (os > 1)
         for (host::Event& e : st.blockEvents) e.time /= os;
-        for (std::size_t k = 0; k < st.outEvents.count; ++k) st.outEvents.storage[k].time /= os;
-        if (processed) {
-            st.osPad.process(st.osOut[0].data(), st.osOut[1].data(), n * os);
-            for (int c = 0; c < 2; ++c)
-                downsample(st.osFilters[static_cast<std::size_t>(c)], st.osOut[c].data(),
-                           c == 0 ? st.out.l.data() : st.out.r.data(), n, os);
-        }
+    using Fault = host::Instance::ProcessFault;
+    Fault fault = Fault::None;
+    if (!processed)
+        fault = Fault::Error;
+    else if (!outputsFinite(b))
+        fault = Fault::NonFinite;
+    if (fault == Fault::None && os > 1 && !st.midiOnly) {
+        st.osPad.process(st.osOut[0].data(), st.osOut[1].data(), n * os);
+        for (int c = 0; c < 2; ++c)
+            downsample(st.osFilters[static_cast<std::size_t>(c)], st.osOut[c].data(),
+                       c == 0 ? st.out.l.data() : st.out.r.data(), n, os);
+        if (!bufferFinite(st.out.l.data(), n) || !bufferFinite(st.out.r.data(), n))
+            fault = Fault::NonFinite;
     }
+    if (fault != Fault::None) {
+        clearStageFault(st);
+        if (!self) return false;
+        if (st.instance->quarantine(fault) && p.processErrors) p.processErrors->fetch_add(1);
+        st.dry.process(sum.l.data(), sum.r.data(), n);  // compensated dry (no synth)
+        return true;
+    }
+    if (os > 1)
+        for (std::size_t k = 0; k < st.outEvents.count; ++k) st.outEvents.storage[k].time /= os;
+    dropEchoes(st);
     holdGestures(st, transport.playing);
-    if (!processed) return false;
     st.processed = true;
     st.auxWritten = true;
     st.sleeping = st.autoBypassOnSilence && st.instance->sleeping();
@@ -899,30 +968,25 @@ bool runPinned(Plan& p, Node& node, Stage& st, std::uint32_t n, const host::Tran
         writeAuxOutputs(node, st, n);
         return true;
     }
-    if (st.callbackBypass || !st.instance || (self && st.instance->owner() != self) ||
-        !st.instance->processing() ||
+    if (stageUnavailable(st, self) ||
         (st.bypass && st.blockEvents.empty() && !st.instance->processRequested() &&
          !st.instance->needsAudioFlush())) {
+        if (stageQuarantined(st) && !st.faultCleared) clearStageFault(st);
         for (int c = 0; c < channels; ++c)
             st.chanDelay[static_cast<std::size_t>(c)].process(node.channel(c), n);
-        if (st.bypass && !st.callbackBypass && st.instance && st.instance->processing() &&
-            (!self || st.instance->owner() == self))
-            st.instance->takeProcessRequest();
-        st.appliedWet = st.bypass ? 0.0f : -1.0f;
+        if (st.bypass && !stageUnavailable(st, self)) st.instance->takeProcessRequest();
+        st.appliedWet = stageUnavailable(st, self) ? -1.0f : 0.0f;
         st.wetRampLeft = 0;
         return true;
     }
     std::copy_n(node.channel(st.inPin[0]), n, st.pinBuf.l.begin());
     std::copy_n(node.channel(st.inPin[1]), n, st.pinBuf.r.begin());
     if (!runStage(p, st, st.pinBuf, n, transport, pos, self)) return false;
-    if (st.bypass) {  // process queued note/param events without changing the pin routing
-        for (int c = 0; c < channels; ++c)
-            st.chanDelay[static_cast<std::size_t>(c)].process(node.channel(c), n);
-        return true;
-    }
+    // Keep every channel's delay line warm (including output pins) so bypass or
+    // first-block quarantine passes each channel through its own delayed audio.
     for (int c = 0; c < channels; ++c)
-        if (c != st.outPin[0] && c != st.outPin[1])
-            st.chanDelay[static_cast<std::size_t>(c)].process(node.channel(c), n);
+        st.chanDelay[static_cast<std::size_t>(c)].process(node.channel(c), n);
+    if (st.bypass || stageQuarantined(st)) return true;
     std::copy_n(st.pinBuf.l.begin(), n, node.channel(st.outPin[0]));
     if (st.outPin[1] >= 0) std::copy_n(st.pinBuf.r.begin(), n, node.channel(st.outPin[1]));
     writeAuxOutputs(node, st, n);
@@ -1159,9 +1223,7 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
             st.voices.clear();
             st.sleeping = false;
             clearStageDelays(st);
-            if (!st.callbackBypass && st.instance && st.instance->processing() &&
-                (!self || st.instance->owner() == self))
-                st.instance->reset();
+            if (!stageUnavailable(st, self)) st.instance->reset();
         }
         tc.held.fill(0);
         tc.delay.clear(static_cast<std::uint32_t>(tc.delay.l.size()));
@@ -1179,18 +1241,20 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     if (!pl.midi) clipChainAudio(p, node, tc, in, pos, lead, loop, n, tc.buf);
     if (tc.noteTarget >= 0 && pl.midi) {
         Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
-        // What it held ends where its input switched (heard at the switch),
-        // or at a wrap it did not run ahead of.
-        const bool wrapped = tc.releaseHeld && lead == 0;
-        if ((switched && tc.inputPlayer >= 0) || wrapped) {
-            releaseVoices(target, true);
-            tc.held.fill(0);
+        if (!stageQuarantined(target)) {
+            // What it held ends where its input switched (heard at the switch),
+            // or at a wrap it did not run ahead of.
+            const bool wrapped = tc.releaseHeld && lead == 0;
+            if ((switched && tc.inputPlayer >= 0) || wrapped) {
+                releaseVoices(target, true);
+                tc.held.fill(0);
+            }
+            // On a playrate plan its first frame reaches back to a new anchor.
+            const ClipWindow from = switched   ? ClipWindow::Anchor
+                                    : starting ? ClipWindow::Here
+                                               : ClipWindow::After;
+            clipChainMidi(p, node, tc.player, in, pos, lead, loop, n, target, from);
         }
-        // On a playrate plan its first frame reaches back to a new anchor.
-        const ClipWindow from = switched   ? ClipWindow::Anchor
-                                : starting ? ClipWindow::Here
-                                           : ClipWindow::After;
-        clipChainMidi(p, node, tc.player, in, pos, lead, loop, n, target, from);
     }
     tc.releaseHeld = false;
     tc.inputPlayer = inputPlayer;
@@ -1205,13 +1269,18 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
         modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
                       &node.midiSortScratch);
     }
+    const bool clearTargetHeld =
+        tc.noteTarget >= 0 && !tc.chain[static_cast<std::size_t>(tc.noteTarget)].faultCleared;
     for (Stage& st : tc.chain) {
         enterGroup(tc.chain, st, tc.buf, n);
         if (!runStage(p, st, tc.buf, n, transport, pos, self)) return false;
         leaveGroup(tc.chain, st, tc.buf, n);
     }
-    if (tc.noteTarget >= 0)
-        trackVoices(tc.chain[static_cast<std::size_t>(tc.noteTarget)], &tc.held);
+    if (tc.noteTarget >= 0) {
+        Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
+        if (clearTargetHeld && stageQuarantined(target)) tc.held.fill(0);
+        trackVoices(target, &tc.held);
+    }
     const bool enveloped = tc.volume.active() || tc.pan.active() || tc.mute.active();
     const std::size_t d = tc.delay.l.size();
     Stereo& into = node.postItems ? node.items : node.sum;  // ADR-0057
@@ -1310,9 +1379,7 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
             st.voices.clear();
             st.sleeping = false;
             clearStageDelays(st);
-            if (!st.callbackBypass && st.instance && st.instance->processing() &&
-                (!self || st.instance->owner() == self))
-                st.instance->reset();
+            if (!stageUnavailable(st, self)) st.instance->reset();
         }
     }
     if (!p.rateEnabled) tc.buf.clear(n);
@@ -1347,13 +1414,18 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
         modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
                       &node.midiSortScratch);
     }
+    const bool clearTargetHeld =
+        tc.noteTarget >= 0 && !tc.chain[static_cast<std::size_t>(tc.noteTarget)].faultCleared;
     for (Stage& st : tc.chain) {
         enterGroup(tc.chain, st, tc.buf, n);
         if (!runStage(p, st, tc.buf, n, transport, pos, self)) return false;
         leaveGroup(tc.chain, st, tc.buf, n);
     }
-    if (tc.noteTarget >= 0)
-        trackVoices(tc.chain[static_cast<std::size_t>(tc.noteTarget)], &tc.held);
+    if (tc.noteTarget >= 0) {
+        Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
+        if (clearTargetHeld && stageQuarantined(target)) tc.held.fill(0);
+        trackVoices(target, &tc.held);
+    }
     const std::int64_t length = tc.end - tc.start;
     for (std::uint32_t i = 0; i < n; ++i) {
         const std::int64_t t = pos + i;
@@ -1872,16 +1944,17 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
         // The pre-FX stream plays the note target under its own ids: item
         // notes' compiled ids, keys by tuple, routed notes past kRoutedNoteBase.
         auto& target = node.chain[static_cast<std::size_t>(node.noteTarget)];
-        for (std::size_t i = 0; i < node.midiPreFx.size(); ++i) {
-            const auto id = node.midiInstrument[i];
-            if (id == -2 || id == kNotTargetNote) continue;  // a take's own
-            auto event = node.midiPreFx[i];
-            event.noteId = id;
-            if (target.blockEvents.size() < target.blockEvents.capacity())
-                target.blockEvents.push_back(event);
-            else
-                ++target.voiceDropped;
-        }
+        if (!stageQuarantined(target))
+            for (std::size_t i = 0; i < node.midiPreFx.size(); ++i) {
+                const auto id = node.midiInstrument[i];
+                if (id == -2 || id == kNotTargetNote) continue;  // a take's own
+                auto event = node.midiPreFx[i];
+                event.noteId = id;
+                if (target.blockEvents.size() < target.blockEvents.capacity())
+                    target.blockEvents.push_back(event);
+                else
+                    ++target.voiceDropped;
+            }
     }
     // 2b. Plugin parameter automation (automateStage), then modulation.
     for (Stage& st : node.chain) {
@@ -1891,6 +1964,8 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
                       &node.midiSortScratch);
     }
     // 3. The FX chain, in place on `sum`; the MIDI bus through it.
+    const bool clearTargetHeld =
+        node.noteTarget >= 0 && !node.chain[static_cast<std::size_t>(node.noteTarget)].faultCleared;
     for (Stage& st : node.chain) {
         feedMidiBus(node, st, static_cast<std::size_t>(&st - node.chain.data()));
         // Its key first, every block (the key edges' delay lines and
@@ -1925,9 +2000,13 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
     finishMidiBus(node);
     for (std::size_t k = 0; k < node.chain.size(); ++k) {
         Stage& st = node.chain[k];
-        if (static_cast<int>(k) == node.noteTarget)
+        if (static_cast<int>(k) == node.noteTarget) {
+            if (clearTargetHeld && stageQuarantined(st)) {
+                node.held.fill(0);
+                node.liveHeld.fill(0);
+            }
             trackVoices(st, &node.held, &node.liveHeld);
-        else if (st.instance && st.instance->acceptsNotes())
+        } else if (st.instance && st.instance->acceptsNotes())
             trackVoices(st, nullptr);  // the bus's other listeners (ADR-0068)
     }
     // 3b. Polarity and mono (ADR-0022), on the main pair after the chain:

@@ -466,7 +466,12 @@ void EngineApp::consumePluginOutputs() {
 }
 
 void EngineApp::checkFailures() {
-    for (const auto& [id, error] : pool_->failedErrors()) {
+    const auto failed = pool_->failedErrors();
+    std::erase_if(reportedFailures_, [&](model::Id id) {
+        return std::none_of(failed.begin(), failed.end(),
+                            [id](const auto& entry) { return entry.first == id; });
+    });
+    for (const auto& [id, error] : failed) {
         if (!reportedFailures_.insert(id).second) continue;
         auto payload = json::Value::object(
             {{"fx", id.str()}, {"reason", error.message}, {"error", cmd::encodeError(error)}});

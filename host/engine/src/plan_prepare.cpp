@@ -157,7 +157,8 @@ void bindModulation(Plan& p, std::map<host::Instance*, json::Value>& schemas) {
                                  me.target.param + ": " + why +
                                  "; the modulation is inert (modulation.target)");
         };
-        if (!st || !st->instance) {
+        if (!st || !st->instance ||
+            st->instance->processFault() != host::Instance::ProcessFault::None) {
             inert("the plug-in is not available");
             continue;
         }
@@ -226,7 +227,9 @@ void bindModulation(Plan& p, std::map<host::Instance*, json::Value>& schemas) {
     if (p.pool)
         for (Node& n : p.nodes) {
             const auto owed = [&](Stage& st) {
-                if (st.instance && std::find(stages.begin(), stages.end(), &st) == stages.end() &&
+                if (st.instance &&
+                    st.instance->processFault() == host::Instance::ProcessFault::None &&
+                    std::find(stages.begin(), stages.end(), &st) == stages.end() &&
                     !p.pool->modulatedParams(st.fx, {}).empty())
                     stages.push_back(&st);
             };
@@ -410,8 +413,9 @@ Status prepareStages(Plan& p, const Session& s) {
             if (st.midiOnly) st.os = 1;
             const auto os = static_cast<std::uint32_t>(st.os);
             const bool keyChanged = in.sidechainActive() != (st.keyed && in.sidechainChannels());
-            if (in.active() && (in.sampleRate() != p.rate * os || in.maxFrames() < block * os ||
-                                (keyChanged && !in.processing())))
+            if (in.active() && !p.pool->failure(st.fx) &&
+                (in.sampleRate() != p.rate * os || in.maxFrames() < block * os ||
+                 (keyChanged && !in.processing())))
                 in.deactivate();
             if (!in.active() && !p.pool->failure(st.fx)) {
                 SUPPLE_TRY(in.setSidechainActive(st.keyed));
@@ -441,7 +445,8 @@ Status prepareStages(Plan& p, const Session& s) {
             } else {
                 st.latency = in.latency();
             }
-            if (in.active()) p.pool->rememberLatency(st.fx, static_cast<std::uint32_t>(st.latency));
+            if (in.active() && !p.pool->failure(st.fx))
+                p.pool->rememberLatency(st.fx, static_cast<std::uint32_t>(st.latency));
         }
         return {};
     };
@@ -550,7 +555,8 @@ void prepareLanes(Plan& p, const Session& s) {
     for (Node& node : p.nodes)
         forEachStage(node, [&](Stage& st) {
             st.lanes.clear();
-            if (!st.instance) return;
+            if (!st.instance || st.instance->processFault() != host::Instance::ProcessFault::None)
+                return;
             // On a clip's take FX its lanes are in clip time (ADR-0097,
             // amended 2026-11-20, C2): beats on a MIDI clip, seconds on an
             // audio one, from the clip's start.
@@ -616,6 +622,14 @@ void prepareLanes(Plan& p, const Session& s) {
 bool awaitsRestart(const std::vector<const host::Instance*>& restartingNow,
                    const host::Instance* in) {
     return std::binary_search(restartingNow.begin(), restartingNow.end(), in);
+}
+
+// Whether an executor may run `in`: active, not quarantined, and not waiting
+// for a restart it asked for.
+bool instanceRunnable(const host::Instance* in,
+                      const std::vector<const host::Instance*>& restartingNow) {
+    return in && in->active() && in->processFault() == host::Instance::ProcessFault::None &&
+           !awaitsRestart(restartingNow, in);
 }
 
 // Each input constraint joins a source tap to a destination stage. Aux
@@ -1148,10 +1162,8 @@ void buildGraphs(Plan& p, const std::vector<const host::Instance*>& restartingNo
     // The executors' shares (ADR-0014). Live propagates downstream, so a
     // renderer node never depends on a live one.
     std::vector<std::uint32_t> task(p.nodes.size(), 0);
-    // As p.instances: an instance waiting for its restart runs on neither.
-    auto runs = [&](const host::Instance* in) {
-        return in && in->active() && !awaitsRestart(restartingNow, in);
-    };
+    // As p.instances: an inactive, quarantined or restarting instance runs on neither.
+    auto runs = [&](const host::Instance* in) { return instanceRunnable(in, restartingNow); };
     for (std::size_t i = 0; i < p.nodes.size(); ++i) {
         (p.nodes[i].live ? p.liveNodes : p.rendererNodes).push_back(i);
         task[i] = static_cast<std::uint32_t>(
@@ -1310,12 +1322,12 @@ Status prepare(Plan& p, const Session& s) {
     }
     SUPPLE_TRY(prepareStages(p, s));
     prepareLanes(p, s);
-    // Inactive, or waiting for a restart it asked for: no executor runs it (the
-    // executors stop it on adopting this plan), so the restart can happen.
+    // Inactive, quarantined, or waiting for a restart it asked for: no
+    // executor runs it (the executors stop it on adopting this plan), so
+    // deactivation or restart can happen on the main thread.
     const std::vector<const host::Instance*> restartingNow =
         p.pool ? p.pool->restartingInstances() : std::vector<const host::Instance*>{};
-    std::erase_if(p.instances,
-                  [&](auto* in) { return !in->active() || awaitsRestart(restartingNow, in); });
+    std::erase_if(p.instances, [&](auto* in) { return !instanceRunnable(in, restartingNow); });
     solveLatencies(p);
     alignAutomation(p);
     prepareTakeSpans(p, s);

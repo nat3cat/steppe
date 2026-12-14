@@ -1182,7 +1182,16 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
     script::Output& outR = in.outputMember(1);
     outL.setChannels(1);
     outR.setChannels(1);
-    if (!binding || binding->stage < 0 || !plan || !node || failed) return;
+    auto clearOutput = [&] {
+        for (int i = 0; i < ctx.frames; ++i) {
+            outL[0][i] = 0.0;
+            outR[0][i] = 0.0;
+        }
+    };
+    if (!binding || binding->stage < 0 || !plan || !node || failed) {
+        clearOutput();
+        return;
+    }
     Stage& st = node->rackStages[static_cast<std::size_t>(binding->stage)];
     Stereo& io = binding->io;
     const script::Input& l = in.inputMember(0);
@@ -1211,23 +1220,34 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
     // The module and its hosted plug-in have separate ownership handoffs.
     // While the plug-in is unavailable, keep our gate/modulation history:
     // runStage's compensated bypass has delivered none of those events.
+    const bool quarantined =
+        st.instance && st.instance->processFault() != host::Instance::ProcessFault::None;
     if (st.callbackBypass || !st.instance || (self && st.instance->owner() != self) ||
-        !st.instance->processing()) {
-        // Observe edges without treating them as delivered. A fall/rise
-        // during absence must release the old key and start the new one on
-        // return, even when the gate is high at both ends of the handoff.
-        for (int c = 0; c < rack::kChannels; ++c) {
-            Voice& v = voices_[static_cast<std::size_t>(c)];
-            if (c >= gate.channels()) {
-                v.pending |= v.high;
-                v.high = false;
-                continue;
+        !st.instance->processing() || quarantined) {
+        if (quarantined) {
+            if (heard_ != nullptr || sentCount_ != 0) {
+                voices_ = {};
+                sentCount_ = 0;
+                heard_ = nullptr;
+                heardResets_ = 0;
             }
-            for (int i = 0; i < ctx.frames; ++i) {
-                const double g = gate[c][i];
-                if ((!v.high && g >= .5) || (v.high && g < .25)) {
-                    v.high = !v.high;
-                    v.pending = true;
+        } else {
+            // Observe edges without treating them as delivered. A fall/rise
+            // during absence must release the old key and start the new one on
+            // return, even when the gate is high at both ends of the handoff.
+            for (int c = 0; c < rack::kChannels; ++c) {
+                Voice& v = voices_[static_cast<std::size_t>(c)];
+                if (c >= gate.channels()) {
+                    v.pending |= v.high;
+                    v.high = false;
+                    continue;
+                }
+                for (int i = 0; i < ctx.frames; ++i) {
+                    const double g = gate[c][i];
+                    if ((!v.high && g >= .5) || (v.high && g < .25)) {
+                        v.high = !v.high;
+                        v.pending = true;
+                    }
                 }
             }
         }
@@ -1346,8 +1366,18 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
     if (!runModuleStage(*plan, st, io, frames, *transport, pos + ctx.offset, self,
                         &node->midiSortScratch)) {
         failed = true;
+        voices_ = {};
         sentCount_ = 0;  // not delivered
+        heard_ = nullptr;
+        heardResets_ = 0;
+        clearOutput();
         return;
+    }
+    if (st.instance && st.instance->processFault() != host::Instance::ProcessFault::None) {
+        voices_ = {};
+        sentCount_ = 0;
+        heard_ = nullptr;
+        heardResets_ = 0;
     }
     writeOutput();
 }

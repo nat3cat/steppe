@@ -1243,6 +1243,7 @@ std::uint32_t Instance::latency() const {
 }
 
 std::uint32_t Instance::tail() const {
+    if (processFault() != ProcessFault::None) return 0;
     MainEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Params);
     if (vst3_) return vst3_->tail();
     if (remote_) return remote_->tail();
@@ -1546,6 +1547,7 @@ void Instance::reset() SUPPLE_RT {
 }
 
 bool Instance::process(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT {
+    if (block.frames == 0 || block.frames > maxFrames_) return false;
     if (processFault() != ProcessFault::None) {
         if (block.outputs)
             for (std::uint32_t c = 0; c < block.outputChannels; ++c)
@@ -1556,7 +1558,6 @@ bool Instance::process(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT {
         return false;
     }
     AudioEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Process);
-    if (block.frames == 0 || block.frames > maxFrames_) return false;
     // A mono main port meets the engine's stereo pair here, for every backing
     // alike (ADR-0104): it hears (L + R) * 0.5 and its output is both sides.
     ProcessBlock b = block;
@@ -1875,6 +1876,8 @@ Result<std::string> Instance::describe(bool changedOnly) {
 }
 
 Result<json::Value> Instance::pluginStatus() {
+    if (const ProcessFault fault = processFault(); fault != ProcessFault::None)
+        return processFaultError(fault);
     MainEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Semantic);
     Result<std::string> text = std::string();
     if (remote_) {
@@ -2234,6 +2237,8 @@ bool Instance::hasEditor() const {
 
 Result<Instance::EditorSize> Instance::openEditor(NativeWindow parent, double scale,
                                                   std::optional<EditorFrame> frame) {
+    if (const ProcessFault fault = processFault(); fault != ProcessFault::None)
+        return processFaultError(fault);
     MainEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Gui);
     const bool floating = remote_ && nativeWindowKind() == NativeWindow::Kind::Cocoa &&
                           validFloatingEditorParent(parent);
@@ -2389,6 +2394,7 @@ Instance::EditorRequests Instance::takeEditorRequests() {
 }
 
 std::vector<std::pair<int, std::uint32_t>> Instance::watchedFds() const {
+    if (processFault() != ProcessFault::None) return {};
     if (vst3_) return vst3_->watchedFds();
     return hostState_ ? hostState_->fds : std::vector<std::pair<int, std::uint32_t>>{};
 }

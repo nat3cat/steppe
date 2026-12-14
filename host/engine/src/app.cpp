@@ -272,7 +272,9 @@ void EngineApp::headChanged() {
             if (!e.value->patch && !e.value->state)
                 if (const auto* before = loadedHead_->fx.find(e.id);
                     before && (before->patch || before->state))
-                    pool_->restart(e.id);
+                    if (const auto* in = pool_->find(e.id);
+                        !in || in->processFault() == host::Instance::ProcessFault::None)
+                        pool_->restart(e.id);
     (void)engine_->setWriteHolds(writeHolds(), false);  // the load takes them
     // An edit that a reload since the last tick found would never play (a
     // seek's, say) is reported first: a failure of this load would take it.

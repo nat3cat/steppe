@@ -185,7 +185,14 @@ Result<json::Value> EngineApp::fxSchema(const model::FxInstance& fx) {
 }
 
 Result<json::Value> EngineApp::fxFactoryPatches(model::Id id, const model::FxInstance& fx) {
-    if (auto* live = instanceOf(id)) return live->factoryPatches();
+    if (auto* live = instanceOf(id)) {
+        if (live->failed() || (pool_ && pool_->failure(id))) {
+            if (const Error* err = pool_ ? pool_->failure(id) : nullptr) return *err;
+            return Error("engine.fx_failed", live->failure(), "/fx/" + id.str(),
+                         "Use fx.restart to recreate this instance");
+        }
+        return live->factoryPatches();
+    }
     auto in = scratch(fx);
     if (!in) return std::move(in).error();
     return (*in)->factoryPatches();
@@ -219,7 +226,11 @@ Result<bool> EngineApp::fxAcceptsNotes(model::Id id, const model::FxInstance& fx
 
 Result<std::vector<host::NoteNameInfo>> EngineApp::fxNoteNames(model::Id id,
                                                                const model::FxInstance& fx) {
-    if (host::Instance* live = instanceOf(id)) return live->noteNames();
+    if (host::Instance* live = instanceOf(id)) {
+        if (live->failed() || (pool_ && pool_->failure(id)))
+            return std::vector<host::NoteNameInfo>{};
+        return live->noteNames();
+    }
     auto inr = scratch(fx);
     if (!inr) return std::move(inr).error();
     host::Instance& in = **inr;
@@ -255,7 +266,10 @@ Status restoreFx(host::Instance& instance, const model::FxInstance& fx, const mo
 
 Result<std::vector<host::ParamInfo>> EngineApp::fxStateParams(model::Id id,
                                                               const model::FxInstance& fx) {
-    if (host::Instance* live = instanceOf(id)) return live->params();
+    if (host::Instance* live = instanceOf(id)) {
+        if (live->failed() || (pool_ && pool_->failure(id))) return std::vector<host::ParamInfo>{};
+        return live->params();
+    }
     auto info = findPlugin(fx.plugin.id);
     if (!info) return std::move(info).error();
     auto probe = probeFor(*info, fx);
@@ -379,7 +393,15 @@ Status EngineApp::validatePluginMod(model::Id id, const model::FxInstance& fx,
         return {};
     };
     if (!validation)
-        if (auto* live = instanceOf(id)) return check(*live);
+        if (auto* live = instanceOf(id)) {
+            if (live->failed() || (pool_ && pool_->failure(id))) {
+                if (const Error* err = pool_ ? pool_->failure(id) : nullptr)
+                    return Error(*err).at(path);
+                return Error("engine.fx_failed", live->failure(), path,
+                             "Use fx.restart to recreate this instance");
+            }
+            return check(*live);
+        }
     // The fx's own state and parameters, put on `probe` (which must then be checked at once).
     auto prepare = [&](host::Instance& probe) -> Status {
         auto state = validation ? validation->session : view();
@@ -474,7 +496,11 @@ Result<std::uint32_t> EngineApp::fxLatencySamples(model::Id id, const model::FxI
                                    (instance.audioInputChannels() == 0 ? trip / 2 : trip);
         return static_cast<std::uint32_t>((high + os - 1) / os);
     };
-    if (host::Instance* live = instanceOf(id); live && live->active()) return measured(*live);
+    if (const host::Instance* live = instanceOf(id)) {
+        if (live->failed() || (pool_ && pool_->failure(id)))
+            return pool_ ? pool_->rememberedLatency(id) : 0u;
+        if (live->active()) return measured(*live);
+    }
     auto info = findPlugin(fx.plugin.id);
     if (!info) return std::move(info).error();
     auto lease = probeFor(*info, fx);

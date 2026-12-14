@@ -31,7 +31,10 @@ int partOf(const Node& node, std::int32_t id) SUPPLE_RT {
     return id < pool ? -1 : static_cast<int>((id - pool) / static_cast<std::int32_t>(kBusVoices));
 }
 
-bool accepts(const Stage& st) SUPPLE_RT { return st.instance && st.instance->acceptsNotes(); }
+bool accepts(const Stage& st) SUPPLE_RT {
+    return st.instance && st.instance->acceptsNotes() &&
+           st.instance->processFault() == host::Instance::ProcessFault::None;
+}
 
 host::Event noteEvent(host::Event::Kind kind, std::uint32_t time, std::int16_t port,
                       std::int16_t channel, std::int16_t key, std::int32_t id,
@@ -66,12 +69,17 @@ bool midiBusReaches(const Node& node, int part, std::size_t at) SUPPLE_RT {
 bool beginMidiBus(Node& node, const void* self) SUPPLE_RT {
     for (const int index : node.midiBusStages) {
         Stage& st = node.chain[static_cast<std::size_t>(index)];
-        // On the bus: it will run (a bypassed plug-in passes the bus as it
-        // passes audio). A plug-in that fails mid-block outputs nothing.
+        // On the bus: it will run (a bypassed or quarantined plug-in passes the
+        // bus as it passes audio). A plug-in that fails mid-block outputs nothing.
+        const bool quarantined =
+            st.instance && st.instance->processFault() != host::Instance::ProcessFault::None;
         const bool live = !st.bypass && !st.callbackBypass && st.instance &&
-                          st.instance->processing() && (!self || st.instance->owner() == self);
-        if (!live)
+                          st.instance->processing() && !quarantined &&
+                          (!self || st.instance->owner() == self);
+        if (!live) {
             for (auto& v : st.busHeld) v.high = false;
+            if (quarantined) st.busControllers.fill(0);
+        }
         st.busLive = live;
     }
     const bool target =
@@ -232,11 +240,14 @@ void stageMidiBus(Node& node, Stage& st) SUPPLE_RT {
                        clampedVelocity));
     };
     // ADR-0088: a block whose output never arrived (a late or skipped bridged
-    // block, or a failed bridge) lost whatever ends the plug-in sent. What its
-    // output holds ends now, at the block's start, and each channel it moved
-    // a controller on is reset, so nothing downstream stays held; the plug-in's
-    // own later ends of those notes match nothing and pass no further.
-    if (st.outEvents.lost) {
+    // block, or a failed bridge) or a stage that just quarantined mid-block
+    // lost whatever ends the plug-in sent. What its output holds ends now, at
+    // the block's start, and each channel it moved a controller on is reset, so
+    // nothing downstream stays held; the plug-in's own later ends of those
+    // notes match nothing and pass no further.
+    const bool quarantined =
+        st.instance && st.instance->processFault() != host::Instance::ProcessFault::None;
+    if (st.outEvents.lost || quarantined) {
         for (std::size_t s = 0; s < st.busHeld.size(); ++s)
             if (st.busHeld[s].high) end(s, host::Event::Kind::NoteOff, 0);
         for (std::size_t port = 0; port < st.busControllers.size(); ++port)

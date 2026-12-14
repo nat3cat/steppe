@@ -858,6 +858,7 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
     }
     std::optional<double> recoverySeek;
     plan->generation = ++control().publishedGen_;
+    plan->processErrors = &shared_.counters.processErrors_;
     plan->rateEpochSeekSequence = shared_.xport.seekSeq_.load(std::memory_order_relaxed) +
                                   (control().rateSeekTarget_ ? 1 : 0);
     if (plan->rateEnabled) {
@@ -1544,6 +1545,8 @@ void Engine::service() {
                 control().idleOutputs_.push_back(output);
             }
         };
+        const detail::Plan* latestPlan =
+            control().plans_.empty() ? nullptr : control().plans_.back().get();
         for (const auto& fx : control().latest_->fx) {
             auto* instance = plugins_.find(fx.id);
             if (!instance) continue;
@@ -1564,9 +1567,13 @@ void Engine::service() {
             const bool rescan =
                 detail::rescansParamList(notes) ||
                 (notes.paramsRescan && (cleared || detail::automated(*control().latest_, fx.id)));
+            const bool quarantined = instance->processFault() != host::Instance::ProcessFault::None;
+            const bool inLatestPlan =
+                latestPlan && std::binary_search(latestPlan->instances.begin(),
+                                                 latestPlan->instances.end(), instance);
             reload |= rescan || !notes.paramsClear.empty() || notes.restartError.has_value() ||
-                      active != instance->active() || notes.latencyChanged ||
-                      restarting != plugins_.restarting(fx.id);
+                      (!quarantined && active != instance->active()) || notes.latencyChanged ||
+                      restarting != plugins_.restarting(fx.id) || (quarantined && inLatestPlan);
             drainIdle(*instance, fx.id, control().publishedGen_);
         }
         // Replaced instances still belong to older executor plans. Keep their
@@ -1593,7 +1600,7 @@ void Engine::service() {
         !shared_.xport.wantPlaying_.load(std::memory_order_acquire) &&
         !shared_.played.reportedPlaying_.load(std::memory_order_acquire))
         reload = true;
-    if (reload && control().backend_ && control().latest_) {
+    if (reload && !control().rateDeferred_ && control().backend_ && control().latest_) {
         const auto session = *control().latest_;
         const auto dir = control().plans_.empty() ? std::filesystem::path{}
                                                   : control().plans_.back()->projectDir;
@@ -1747,7 +1754,8 @@ void Engine::adoptShare(std::vector<host::Instance*>& owned,
     // (lists are sorted; capacity was reserved and checked in load()).
     std::size_t kept = 0;
     for (host::Instance* in : owned) {
-        if (next && std::binary_search(next->begin(), next->end(), in)) {
+        if (next && in->processFault() == host::Instance::ProcessFault::None &&
+            std::binary_search(next->begin(), next->end(), in)) {
             owned[kept++] = in;
         } else {
             // Leaving this executor (removed, or moving to the other one):
@@ -1770,12 +1778,14 @@ void Engine::startFree(std::vector<host::Instance*>& owned,
                        const std::vector<host::Instance*>* next, const void* self) SUPPLE_RT {
     if (!next) return;
     for (host::Instance* in : *next) {
-        // Ours already, refused, or still owned by the other executor. The
-        // other executor may find the same instance free at the same moment
-        // (one handed into the live region while a newer plan, stopped or
-        // after an fx.move, gives it back to the renderer): the claim is one
-        // compare-exchange, so only one of them starts it.
-        if (in->owner() || in->processing() || !in->claimOwner(self)) continue;
+        // Ours already, quarantined, refused, or still owned by the other
+        // executor. The other executor may find the same instance free at the
+        // same moment (one handed into the live region while a newer plan,
+        // stopped or after an fx.move, gives it back to the renderer): the
+        // claim is one compare-exchange, so only one of them starts it.
+        if (in->processFault() != host::Instance::ProcessFault::None || in->owner() ||
+            in->processing() || !in->claimOwner(self))
+            continue;
         if (!in->startProcessing()) {
             // Refused: its stage passes audio through until a plan retries
             // it. It forgets what it holds here, where this executor has just
@@ -1783,11 +1793,10 @@ void Engine::startFree(std::vector<host::Instance*>& owned,
             // renderer's held note) that the callback then restarts must not
             // resume that note when a retry succeeds, untracked, so never ended.
             in->reset();
-            if (in->startUnanswered()) {
-                // Not refused: a bridge that has not answered by the live
-                // deadline (ADR-0081). Looked at again next cycle, without a
-                // wait; one that never answers fails at the lifecycle
-                // deadline, as a start off the callback (ADR-0101).
+            if (in->processFault() != host::Instance::ProcessFault::None || in->startUnanswered()) {
+                // Quarantined, or a bridge that has not answered by the live
+                // deadline (ADR-0081): release ownership without counting a
+                // start refusal.
                 in->setOwner(nullptr);
                 continue;
             }
