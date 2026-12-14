@@ -152,10 +152,11 @@ void step(Engine& engine, DummyBackend& backend, GatedDevice& device, std::int64
 }
 
 // Runs `action` on the main thread while the device runs a batch of cycles
-// (as many as the renderer has ready, at least one), then lets one more
-// cycle run when `relocates`: a seek or pause written after the batch's
-// last cycle began is taken there, so the renderer's relocation (which
-// waits for the callback to enter the epoch on a threaded device) can end.
+// (as many as the renderer has ready, at least one), then grants a cycle only
+// if the callback still needs to enter the new epoch. A seek can land
+// before the first cycle, in which case all eight cycles can consume the
+// new epoch's 1024-frame pre-roll. An unconditional ninth would race the
+// renderer for audio the test hasn't waited for.
 template <class F>
 void race(Engine& engine, DummyBackend& backend, GatedDevice& device, F&& action, bool relocates) {
     std::int64_t n = 4;
@@ -169,7 +170,10 @@ void race(Engine& engine, DummyBackend& backend, GatedDevice& device, F&& action
     device.grant(backend, n, false);
     action();
     device.finish(backend);
-    if (relocates) device.grant(backend, 1);
+    // finish() acquired the last completed callback's cycle count and
+    // the next callback is gated. Its transport state is stable here.
+    if (relocates && EngineTestAccess::rtEpoch(engine) != EngineTestAccess::epoch(engine))
+        device.grant(backend, 1);
 }
 
 // What the cycles played, against offline renders: each epoch begins at a
