@@ -1872,205 +1872,50 @@ struct Coppice : Instrument {
 
     // Its name over its dial.
     void fillDialName(Canvas& g, int code, double x, double y) const {
-        switch (code) {
-            case 1:
-                g.fillText("MODE", x, y);
-                return;
-            case 2:
-                g.fillText("START", x, y);
-                return;
-            case 3:
-                g.fillText("END", x, y);
-                return;
-            case 4:
-                g.fillText("REVERSE", x, y);
-                return;
-            case 5:
-                g.fillText("NORMALIZE", x, y);
-                return;
-            case 6:
-                g.fillText("GAIN", x, y);
-                return;
-            case 7:
-                g.fillText("ROOT", x, y);
-                return;
-            case 8:
-                g.fillText("TRANSPOSE", x, y);
-                return;
-            case 9:
-                g.fillText("KEYTRACK", x, y);
-                return;
-            case 10:
-                g.fillText("LOOP", x, y);
-                return;
-            case 11:
-                g.fillText("LOOP START", x, y);
-                return;
-            case 12:
-                g.fillText("LOOP END", x, y);
-                return;
-            case 13:
-                g.fillText("CROSSFADE", x, y);
-                return;
-            case 14:
-                g.fillText("SNAP", x, y);
-                return;
-            case 15:
-                g.fillText("PLAY ON", x, y);
-                return;
-            case 16:
-                g.fillText("SLICE BY", x, y);
-                return;
-            case 17:
-                g.fillText("SENSITIVITY", x, y);
-                return;
-            case 18:
-                g.fillText("SLICES", x, y);
-                return;
-            case 19:
-                g.fillText("FIRST KEY", x, y);
-                return;
-            case 20:
-                g.fillText("PLAY", x, y);
-                return;
-            case 21:
-                g.fillText("MODE", x, y);
-                return;
-            case 22:
-                g.fillText("VOICES", x, y);
-                return;
-            case 23:
-                g.fillText("GLIDE", x, y);
-                return;
-            case 24:
-                g.fillText("BEND", x, y);
-                return;
-            case 25:
-                g.fillText("TUNE", x, y);
-                return;
-            case 26:
-                g.fillText("OVERSAMPLING", x, y);
-                return;
-            case 30:
-                g.fillText("TYPE", x, y);
-                return;
-            case 31:
-                g.fillText("CUTOFF", x, y);
-                return;
-            case 32:
-                g.fillText("RESONANCE", x, y);
-                return;
-            case 33:
-                g.fillText("SLOPE", x, y);
-                return;
-            case 34:
-                g.fillText("MODE", x, y);
-                return;
-            case 35:
-                g.fillText("KEYTRACK", x, y);
-                return;
-            case 36:
-                g.fillText("ENV 2", x, y);
-                return;
-            case 37:
-                g.fillText("VELOCITY", x, y);
-                return;
-            case 38:
-                g.fillText("DRIVE", x, y);
-                return;
-            case 40:
-                g.fillText("ATTACK", x, y);
-                return;
-            case 41:
-                g.fillText("DECAY", x, y);
-                return;
-            case 42:
-                g.fillText("SUSTAIN", x, y);
-                return;
-            case 43:
-                g.fillText("RELEASE", x, y);
-                return;
-            case 44:
-                g.fillText("VELOCITY", x, y);
-                return;
-            case 45:
-                g.fillText("LEVEL", x, y);
-                return;
-            case 46:
-                g.fillText("PAN", x, y);
-                return;
-            case 50:
-                g.fillText("ATTACK", x, y);
-                return;
-            case 51:
-                g.fillText("DECAY", x, y);
-                return;
-            case 52:
-                g.fillText("SUSTAIN", x, y);
-                return;
-            case 53:
-                g.fillText("RELEASE", x, y);
-                return;
-            case 54:
-                g.fillText("PITCH", x, y);
-                return;
-            case 60:
-                g.fillText("SHAPE", x, y);
-                return;
-            case 61:
-                g.fillText("SYNC", x, y);
-                return;
-            case 62:
-                g.fillText("RATE", x, y);
-                return;
-            case 63:
-                g.fillText("DIVISION", x, y);
-                return;
-            case 64:
-                g.fillText("MODE", x, y);
-                return;
-            case 65:
-                g.fillText("PHASE", x, y);
-                return;
-            case 66:
-                g.fillText("DELAY", x, y);
-                return;
-            case 70:
-                g.fillText("SHAPE", x, y);
-                return;
-            case 71:
-                g.fillText("SYNC", x, y);
-                return;
-            case 72:
-                g.fillText("RATE", x, y);
-                return;
-            case 73:
-                g.fillText("DIVISION", x, y);
-                return;
-            case 74:
-                g.fillText("MODE", x, y);
-                return;
-            case 75:
-                g.fillText("PHASE", x, y);
-                return;
-            case 76:
-                g.fillText("DELAY", x, y);
-                return;
-            case 80:
-                g.fillText("MACRO 1", x, y);
-                return;
-            case 81:
-                g.fillText("MACRO 2", x, y);
-                return;
-            case 82:
-                g.fillText("MACRO 3", x, y);
-                return;
-            case 83:
-                g.fillText("MACRO 4", x, y);
-                return;
-            case 84:
-                g.fillText("OUTPUT", x, y);
-                return;
+        if (code >= 1 && code <= 26) {
+            const Array<const char*, 26> names = {
+                "MODE",      "START",       "END",      "REVERSE",  "NORMALIZE",   "GAIN",
+                "ROOT",      "TRANSPOSE",   "KEYTRACK", "LOOP",     "LOOP START",  "LOOP END",
+                "CROSSFADE", "SNAP",        "PLAY ON",  "SLICE BY", "SENSITIVITY", "SLICES",
+                "FIRST KEY", "PLAY",        "MODE",     "VOICES",   "GLIDE",       "BEND",
+                "TUNE",      "OVERSAMPLING"};
+            g.fillText(names[code - 1], x, y);
+            return;
+        }
+        if (code >= 30 && code <= 38) {
+            const Array<const char*, 9> names = {"TYPE",     "CUTOFF", "RESONANCE", "SLOPE", "MODE",
+                                                 "KEYTRACK", "ENV 2",  "VELOCITY",  "DRIVE"};
+            g.fillText(names[code - 30], x, y);
+            return;
+        }
+        if (code >= 40 && code <= 46) {
+            const Array<const char*, 7> names = {"ATTACK",   "DECAY", "SUSTAIN", "RELEASE",
+                                                 "VELOCITY", "LEVEL", "PAN"};
+            g.fillText(names[code - 40], x, y);
+            return;
+        }
+        if (code >= 50 && code <= 54) {
+            const Array<const char*, 5> names = {"ATTACK", "DECAY", "SUSTAIN", "RELEASE", "PITCH"};
+            g.fillText(names[code - 50], x, y);
+            return;
+        }
+        if (code >= 60 && code <= 66) {
+            const Array<const char*, 7> names = {"SHAPE", "SYNC",  "RATE", "DIVISION",
+                                                 "MODE",  "PHASE", "DELAY"};
+            g.fillText(names[code - 60], x, y);
+            return;
+        }
+        if (code >= 70 && code <= 76) {
+            const Array<const char*, 7> names = {"SHAPE", "SYNC",  "RATE", "DIVISION",
+                                                 "MODE",  "PHASE", "DELAY"};
+            g.fillText(names[code - 70], x, y);
+            return;
+        }
+        if (code >= 80 && code <= 84) {
+            const Array<const char*, 5> names = {"MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4",
+                                                 "OUTPUT"};
+            g.fillText(names[code - 80], x, y);
+            return;
         }
     }
 

@@ -1512,52 +1512,10 @@ struct Bracken : Effect {
     }
 
     void fillNote(Canvas& g, int k, double x, double y) {
-        switch (k) {
-            case 0:
-                g.fillText("FREE", x, y);
-                break;
-            case 1:
-                g.fillText("1/32", x, y);
-                break;
-            case 2:
-                g.fillText("1/16 T", x, y);
-                break;
-            case 3:
-                g.fillText("1/16", x, y);
-                break;
-            case 4:
-                g.fillText("1/16 D", x, y);
-                break;
-            case 5:
-                g.fillText("1/8 T", x, y);
-                break;
-            case 6:
-                g.fillText("1/8", x, y);
-                break;
-            case 7:
-                g.fillText("1/8 D", x, y);
-                break;
-            case 8:
-                g.fillText("1/4 T", x, y);
-                break;
-            case 9:
-                g.fillText("1/4", x, y);
-                break;
-            case 10:
-                g.fillText("1/4 D", x, y);
-                break;
-            case 11:
-                g.fillText("1/2 T", x, y);
-                break;
-            case 12:
-                g.fillText("1/2", x, y);
-                break;
-            case 13:
-                g.fillText("1/2 D", x, y);
-                break;
-            default:
-                g.fillText("1/1", x, y);
-        }
+        const Array<const char*, 15> labels = {"FREE",  "1/32",  "1/16 T", "1/16",  "1/16 D",
+                                               "1/8 T", "1/8",   "1/8 D",  "1/4 T", "1/4",
+                                               "1/4 D", "1/2 T", "1/2",    "1/2 D", "1/1"};
+        g.fillText(labels[k >= 0 && k < labels.size() ? k : labels.size() - 1], x, y);
     }
 
     // The note value nearest a time at the tempo, within 2%; 0 when none is.
@@ -2414,64 +2372,35 @@ struct Bracken : Effect {
             p.reset();
     }
 
+    const Param& knobParam(int k) const {
+        if (k == 0) return time;
+        if (k == 1) return groove;
+        if (k == 2) return offset;
+        if (k == 3) return feedback;
+        if (k == 4) return lowCut;
+        if (k == 5) return highCut;
+        if (k == 6) return diffusion;
+        if (k == 7) return shift;
+        if (k == 8) return age;
+        if (k == 9) return drive;
+        if (k == 10) return modulation;
+        if (k == 11) return modRate;
+        if (k == 12) return duck;
+        if (k == 13) return width;
+        if (k == 14) return input;
+        if (k == 15) return mix;
+        return output;
+    }
+
+    // Turning the high cut clockwise closes it.
     double knobValue(int k) const {
-        switch (k) {
-            case 0:
-                return time.normalized();
-            case 1:
-                return groove.normalized();
-            case 2:
-                return offset.normalized();
-            case 3:
-                return feedback.normalized();
-            case 4:
-                return lowCut.normalized();
-            case 5:
-                // The high cut turns the other way: clockwise closes it.
-                return 1.0 - highCut.normalized();
-            case 6:
-                return diffusion.normalized();
-            case 7:
-                return shift.normalized();
-            case 8:
-                return age.normalized();
-            case 9:
-                return drive.normalized();
-            case 10:
-                return modulation.normalized();
-            case 11:
-                return modRate.normalized();
-            case 12:
-                return duck.normalized();
-            case 13:
-                return width.normalized();
-            case 14:
-                return input.normalized();
-            case 15:
-                return mix.normalized();
-            default:
-                return output.normalized();
-        }
+        const double v = knobParam(k).normalized();
+        return k == 5 ? 1.0 - v : v;
     }
 
     void setKnob(int k, int how, double v) {
-        if (k == 0) act(how, time, v);
-        if (k == 1) act(how, groove, v);
-        if (k == 2) act(how, offset, v);
-        if (k == 3) act(how, feedback, v);
-        if (k == 4) act(how, lowCut, v);
-        if (k == 5) act(how, highCut, how == 1 ? 1.0 - v : v);
-        if (k == 6) act(how, diffusion, v);
-        if (k == 7) act(how, shift, v);
-        if (k == 8) act(how, age, v);
-        if (k == 9) act(how, drive, v);
-        if (k == 10) act(how, modulation, v);
-        if (k == 11) act(how, modRate, v);
-        if (k == 12) act(how, duck, v);
-        if (k == 13) act(how, width, v);
-        if (k == 14) act(how, input, v);
-        if (k == 15) act(how, mix, v);
-        if (k == 16) act(how, output, v);
+        if (k < 0 || k >= 17) return;
+        act(how, knobParam(k), k == 5 && how == 1 ? 1.0 - v : v);
     }
 
     int knobAt(double x, double y) const {

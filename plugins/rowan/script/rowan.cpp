@@ -2205,47 +2205,32 @@ struct Rowan : Instrument {
 
     // --- Parameters by knob ---------------------------------------------------------------
 
-    double knobNorm(int k) const {
-        if (k == 0) return neckVol.normalized();
-        if (k == 1) return bridgeVol.normalized();
-        if (k == 2) return neckTone.normalized();
-        if (k == 3) return bridgeTone.normalized();
-        if (k == 4) return style.normalized();
-        if (k == 5) return clank.normalized();
-        if (k == 6) return growl.normalized();
-        if (k == 7) return mute.normalized();
-        if (k == 8) return decay.normalized();
-        if (k == 9) return glide.normalized();
-        if (k == 10) return drive.normalized();
-        if (k == 11) return bass.normalized();
-        if (k == 12) return mid.normalized();
-        if (k == 13) return treble.normalized();
-        return volume.normalized();
+    const Param& knobParam(int k) const {
+        if (k == 0) return neckVol;
+        if (k == 1) return bridgeVol;
+        if (k == 2) return neckTone;
+        if (k == 3) return bridgeTone;
+        if (k == 4) return style;
+        if (k == 5) return clank;
+        if (k == 6) return growl;
+        if (k == 7) return mute;
+        if (k == 8) return decay;
+        if (k == 9) return glide;
+        if (k == 10) return drive;
+        if (k == 11) return bass;
+        if (k == 12) return mid;
+        if (k == 13) return treble;
+        return volume;
     }
 
     // how: 1 a knob position (0..1), 2 the default.
-    void knobOne(const Param& p, int how, double v) {
+    void knobSet(int k, int how, double v) {
+        if (k < 0 || k >= kKnobs) return;
+        const auto& p = knobParam(k);
         if (how == 1)
             p.editNormalized(clamp(v, 0.0, 1.0));
         else
             p.reset();
-    }
-    void knobSet(int k, int how, double v) {
-        if (k == 0) knobOne(neckVol, how, v);
-        if (k == 1) knobOne(bridgeVol, how, v);
-        if (k == 2) knobOne(neckTone, how, v);
-        if (k == 3) knobOne(bridgeTone, how, v);
-        if (k == 4) knobOne(style, how, v);
-        if (k == 5) knobOne(clank, how, v);
-        if (k == 6) knobOne(growl, how, v);
-        if (k == 7) knobOne(mute, how, v);
-        if (k == 8) knobOne(decay, how, v);
-        if (k == 9) knobOne(glide, how, v);
-        if (k == 10) knobOne(drive, how, v);
-        if (k == 11) knobOne(bass, how, v);
-        if (k == 12) knobOne(mid, how, v);
-        if (k == 13) knobOne(treble, how, v);
-        if (k == 14) knobOne(volume, how, v);
     }
 
     // Bass, Mid and Treble centre on 0 dB.
@@ -2263,21 +2248,7 @@ struct Rowan : Instrument {
     }
 
     void knobValue(Canvas& g, int k, double x, double y) const {
-        if (k == 0) g.fillText(neckVol.text(), x, y);
-        if (k == 1) g.fillText(bridgeVol.text(), x, y);
-        if (k == 2) g.fillText(neckTone.text(), x, y);
-        if (k == 3) g.fillText(bridgeTone.text(), x, y);
-        if (k == 4) g.fillText(style.text(), x, y);
-        if (k == 5) g.fillText(clank.text(), x, y);
-        if (k == 6) g.fillText(growl.text(), x, y);
-        if (k == 7) g.fillText(mute.text(), x, y);
-        if (k == 8) g.fillText(decay.text(), x, y);
-        if (k == 9) g.fillText(glide.text(), x, y);
-        if (k == 10) g.fillText(drive.text(), x, y);
-        if (k == 11) g.fillText(bass.text(), x, y);
-        if (k == 12) g.fillText(mid.text(), x, y);
-        if (k == 13) g.fillText(treble.text(), x, y);
-        if (k == 14) g.fillText(volume.text(), x, y);
+        if (k >= 0 && k < kKnobs) g.fillText(knobParam(k).text(), x, y);
     }
 
     void switchTitle(Canvas& g, int s, double x, double y) const {
@@ -3576,7 +3547,7 @@ struct Rowan : Instrument {
         g.setStroke(0x2a2d31, 0.6);
         g.stroke();
         // The pointer: white on the black, edged dark where it crosses the silver.
-        const double a = start + sweep * clamp(knobNorm(k), 0.0, 1.0);
+        const double a = start + sweep * clamp(knobParam(k).normalized(), 0.0, 1.0);
         const double ca = cos(a), sa = sin(a);
         g.lineCap(LineCap::Round);
         g.setStroke(0x08090a, max(2.6, r * 0.2));
@@ -3818,7 +3789,7 @@ struct Rowan : Instrument {
         }
         if (a == PointerAction::Wheel) {
             const int k = knobAt(p.x(), p.y());
-            if (k >= 0) knobSet(k, 1, knobNorm(k) + p.wheel() * 0.025 * fine);
+            if (k >= 0) knobSet(k, 1, knobParam(k).normalized() + p.wheel() * 0.025 * fine);
         }
     }
 
@@ -3846,7 +3817,7 @@ struct Rowan : Instrument {
             }
             dragging = 1;
             dragKnob = k;
-            knobPos = knobNorm(k);
+            knobPos = knobParam(k).normalized();
             return;
         }
         const int s = switchAt(x, y);

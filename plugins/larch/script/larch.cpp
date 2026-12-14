@@ -1659,41 +1659,29 @@ struct Larch : Instrument {
 
     // --- Parameters by knob ---------------------------------------------------------------
 
-    double knobNorm(int k) const {
-        if (k == 0) return hammer.normalized();
-        if (k == 1) return tone.normalized();
-        if (k == 2) return knock.normalized();
-        if (k == 3) return damper.normalized();
-        if (k == 4) return sympathetic.normalized();
-        if (k == 5) return honkyTonk.normalized();
-        if (k == 6) return age.normalized();
-        if (k == 7) return wobble.normalized();
-        if (k == 8) return spaceMix.normalized();
-        if (k == 9) return spaceDecay.normalized();
-        if (k == 10) return width.normalized();
-        return volume.normalized();
+    const Param& knobParam(int k) const {
+        if (k == 0) return hammer;
+        if (k == 1) return tone;
+        if (k == 2) return knock;
+        if (k == 3) return damper;
+        if (k == 4) return sympathetic;
+        if (k == 5) return honkyTonk;
+        if (k == 6) return age;
+        if (k == 7) return wobble;
+        if (k == 8) return spaceMix;
+        if (k == 9) return spaceDecay;
+        if (k == 10) return width;
+        return volume;
     }
 
     // how: 1 a knob position (0..1), 2 the default.
-    void knobOne(const Param& p, int how, double v) {
+    void knobSet(int k, int how, double v) {
+        if (k < 0 || k >= kKnobs) return;
+        const auto& p = knobParam(k);
         if (how == 1)
             p.editNormalized(clamp(v, 0.0, 1.0));
         else
             p.reset();
-    }
-    void knobSet(int k, int how, double v) {
-        if (k == 0) knobOne(hammer, how, v);
-        if (k == 1) knobOne(tone, how, v);
-        if (k == 2) knobOne(knock, how, v);
-        if (k == 3) knobOne(damper, how, v);
-        if (k == 4) knobOne(sympathetic, how, v);
-        if (k == 5) knobOne(honkyTonk, how, v);
-        if (k == 6) knobOne(age, how, v);
-        if (k == 7) knobOne(wobble, how, v);
-        if (k == 8) knobOne(spaceMix, how, v);
-        if (k == 9) knobOne(spaceDecay, how, v);
-        if (k == 10) knobOne(width, how, v);
-        if (k == 11) knobOne(volume, how, v);
     }
 
     // Tone centres on 0 dB.
@@ -1722,18 +1710,7 @@ struct Larch : Instrument {
     }
 
     void knobValue(Canvas& g, int k, double x, double y) const {
-        if (k == 0) g.fillText(hammer.text(), x, y);
-        if (k == 1) g.fillText(tone.text(), x, y);
-        if (k == 2) g.fillText(knock.text(), x, y);
-        if (k == 3) g.fillText(damper.text(), x, y);
-        if (k == 4) g.fillText(sympathetic.text(), x, y);
-        if (k == 5) g.fillText(honkyTonk.text(), x, y);
-        if (k == 6) g.fillText(age.text(), x, y);
-        if (k == 7) g.fillText(wobble.text(), x, y);
-        if (k == 8) g.fillText(spaceMix.text(), x, y);
-        if (k == 9) g.fillText(spaceDecay.text(), x, y);
-        if (k == 10) g.fillText(width.text(), x, y);
-        if (k == 11) g.fillText(volume.text(), x, y);
+        if (k >= 0 && k < kKnobs) g.fillText(knobParam(k).text(), x, y);
     }
 
     // --- Geometry -------------------------------------------------------------------------
@@ -2695,7 +2672,7 @@ struct Larch : Instrument {
         const bool hot = k == hotKnob || (dragging == 1 && k == dragKnob);
         const double fade = knobActive(k) ? 1.0 : 0.36;
         const double start = 0.75 * pi, sweep = 1.5 * pi;
-        const double v = clamp(knobNorm(k), 0.0, 1.0);
+        const double v = clamp(knobParam(k).normalized(), 0.0, 1.0);
         // Ticks, and a faint gilt arc to the value.
         g.lineCap(LineCap::Round);
         for (int t = 0; t <= 10; ++t) {
@@ -3089,7 +3066,7 @@ struct Larch : Instrument {
         }
         if (act == PointerAction::Wheel) {
             const int k = knobAt(p.x(), p.y());
-            if (k >= 0) knobSet(k, 1, knobNorm(k) + p.wheel() * 0.025 * fine);
+            if (k >= 0) knobSet(k, 1, knobParam(k).normalized() + p.wheel() * 0.025 * fine);
         }
     }
 
@@ -3111,7 +3088,7 @@ struct Larch : Instrument {
             }
             dragging = 1;
             dragKnob = k;
-            knobPos = knobNorm(k);
+            knobPos = knobParam(k).normalized();
             hotKnob = k;
             return;
         }

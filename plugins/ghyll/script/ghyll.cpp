@@ -2743,43 +2743,28 @@ struct Ghyll : Effect {
             p.reset();
     }
 
+    const Param& knobParam(int k) const {
+        if (k == 0) return decay;
+        if (k == 1) return scatter;
+        if (k == 2) return predelay;
+        if (k == 3) return early;
+        if (k == 4) return late;
+        if (k == 5) return lowCut;
+        if (k == 6) return highCut;
+        if (k == 7) return width;
+        if (k == 8) return mix;
+        return output;
+    }
+
+    // Turning the high cut clockwise closes it.
     double knobValue(int k) const {
-        switch (k) {
-            case 0:
-                return decay.normalized();
-            case 1:
-                return scatter.normalized();
-            case 2:
-                return predelay.normalized();
-            case 3:
-                return early.normalized();
-            case 4:
-                return late.normalized();
-            case 5:
-                return lowCut.normalized();
-            case 6:
-                // The high cut turns the other way: clockwise closes it.
-                return 1.0 - highCut.normalized();
-            case 7:
-                return width.normalized();
-            case 8:
-                return mix.normalized();
-            default:
-                return output.normalized();
-        }
+        const double v = knobParam(k).normalized();
+        return k == 6 ? 1.0 - v : v;
     }
 
     void setKnob(int k, int how, double v) {
-        if (k == 0) act(how, decay, v);
-        if (k == 1) act(how, scatter, v);
-        if (k == 2) act(how, predelay, v);
-        if (k == 3) act(how, early, v);
-        if (k == 4) act(how, late, v);
-        if (k == 5) act(how, lowCut, v);
-        if (k == 6) act(how, highCut, how == 1 ? 1.0 - v : v);
-        if (k == 7) act(how, width, v);
-        if (k == 8) act(how, mix, v);
-        if (k == 9) act(how, output, v);
+        if (k < 0 || k >= 10) return;
+        act(how, knobParam(k), k == 6 && how == 1 ? 1.0 - v : v);
     }
 
     int knobAt(double x, double y) const {

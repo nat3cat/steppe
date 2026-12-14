@@ -1860,32 +1860,23 @@ struct Sundew : Effect {
             p.reset();
     }
 
-    double knobValue(int k) const {
-        if (k == 0) return threshold.normalized();
-        if (k == 1) return ratioSet.normalized();
-        if (k == 2) return attack.normalized();
-        if (k == 3) return release.normalized();
-        if (k == 4) return knee.normalized();
-        if (k == 5) return range.normalized();
-        if (k == 6) return output.normalized();
-        if (k == 7) return mix.normalized();
-        if (k == 8) return colour.normalized();
-        if (k == 9) return keyHpf.normalized();
-        return link.normalized();
+    const Param& knobParam(int k) const {
+        if (k == 0) return threshold;
+        if (k == 1) return ratioSet;
+        if (k == 2) return attack;
+        if (k == 3) return release;
+        if (k == 4) return knee;
+        if (k == 5) return range;
+        if (k == 6) return output;
+        if (k == 7) return mix;
+        if (k == 8) return colour;
+        if (k == 9) return keyHpf;
+        return link;
     }
 
     void setKnob(int k, int how, double v) {
-        if (k == 0) act(how, threshold, v);
-        if (k == 1) act(how, ratioSet, v);
-        if (k == 2) act(how, attack, v);
-        if (k == 3) act(how, release, v);
-        if (k == 4) act(how, knee, v);
-        if (k == 5) act(how, range, v);
-        if (k == 6) act(how, output, v);
-        if (k == 7) act(how, mix, v);
-        if (k == 8) act(how, colour, v);
-        if (k == 9) act(how, keyHpf, v);
-        if (k == 10) act(how, link, v);
+        if (k < 0 || k >= 11) return;
+        act(how, knobParam(k), v);
     }
 
     int knobAt(double x, double y) const {
@@ -1969,7 +1960,8 @@ struct Sundew : Effect {
             }
             int k = knobAt(p.x(), p.y());
             if (k < 0) k = sliderAt(p.x(), p.y());
-            if (k >= 0) setKnob(k, 1, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
+            if (k >= 0)
+                setKnob(k, 1, clamp(knobParam(k).normalized() + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
@@ -1983,7 +1975,7 @@ struct Sundew : Effect {
             }
             dragging = 1;
             dragKnob = k;
-            knobPos = knobValue(k);
+            knobPos = knobParam(k).normalized();
             return;
         }
         const int s = sliderAt(x, y);

@@ -932,74 +932,15 @@ struct Pollia : Effect {
     }
 
     void fillSync(Canvas& g, int k, double x, double y) {
-        switch (k) {
-            case 0:
-                g.fillText("FREE", x, y);
-                break;
-            case 1:
-                g.fillText("8 BARS", x, y);
-                break;
-            case 2:
-                g.fillText("4 BARS", x, y);
-                break;
-            case 3:
-                g.fillText("2 BARS", x, y);
-                break;
-            case 4:
-                g.fillText("1 BAR", x, y);
-                break;
-            case 5:
-                g.fillText("1/2", x, y);
-                break;
-            case 6:
-                g.fillText("1/4", x, y);
-                break;
-            case 7:
-                g.fillText("1/8", x, y);
-                break;
-            case 8:
-                g.fillText("1/16", x, y);
-                break;
-            case 9:
-                g.fillText("1/2 D", x, y);
-                break;
-            case 10:
-                g.fillText("1/4 D", x, y);
-                break;
-            case 11:
-                g.fillText("1/8 D", x, y);
-                break;
-            case 12:
-                g.fillText("1/2 T", x, y);
-                break;
-            case 13:
-                g.fillText("1/4 T", x, y);
-                break;
-            default:
-                g.fillText("1/8 T", x, y);
-        }
+        const Array<const char*, 15> labels = {"FREE",  "8 BARS", "4 BARS", "2 BARS", "1 BAR",
+                                               "1/2",   "1/4",    "1/8",    "1/16",   "1/2 D",
+                                               "1/4 D", "1/8 D",  "1/2 T",  "1/4 T",  "1/8 T"};
+        g.fillText(labels[k >= 0 && k < labels.size() ? k : labels.size() - 1], x, y);
     }
 
     void fillShape(Canvas& g, int k, double x, double y) {
-        switch (k) {
-            case 0:
-                g.fillText("SINE", x, y);
-                break;
-            case 1:
-                g.fillText("TRI", x, y);
-                break;
-            case 2:
-                g.fillText("UP", x, y);
-                break;
-            case 3:
-                g.fillText("DOWN", x, y);
-                break;
-            case 4:
-                g.fillText("STEPS", x, y);
-                break;
-            default:
-                g.fillText("DRIFT", x, y);
-        }
+        const Array<const char*, 6> labels = {"SINE", "TRI", "UP", "DOWN", "STEPS", "DRIFT"};
+        g.fillText(labels[k >= 0 && k < labels.size() ? k : labels.size() - 1], x, y);
     }
 
     // --- the response -------------------------------------------------------------------------
@@ -1832,51 +1773,25 @@ struct Pollia : Effect {
             p.reset();
     }
 
-    double knobValue(int k) const {
-        switch (k) {
-            case 0:
-                return centre.normalized();
-            case 1:
-                return range.normalized();
-            case 2:
-                return spread.normalized();
-            case 3:
-                return feedback.normalized();
-            case 4:
-                return rate.normalized();
-            case 5:
-                return phase.normalized();
-            case 6:
-                return stereo.normalized();
-            case 7:
-                return envelope.normalized();
-            case 8:
-                return attack.normalized();
-            case 9:
-                return release.normalized();
-            case 10:
-                return keepBelow.normalized();
-            case 11:
-                return mix.normalized();
-            default:
-                return output.normalized();
-        }
+    const Param& knobParam(int k) const {
+        if (k == 0) return centre;
+        if (k == 1) return range;
+        if (k == 2) return spread;
+        if (k == 3) return feedback;
+        if (k == 4) return rate;
+        if (k == 5) return phase;
+        if (k == 6) return stereo;
+        if (k == 7) return envelope;
+        if (k == 8) return attack;
+        if (k == 9) return release;
+        if (k == 10) return keepBelow;
+        if (k == 11) return mix;
+        return output;
     }
 
     void setKnob(int k, int how, double v) {
-        if (k == 0) act(how, centre, v);
-        if (k == 1) act(how, range, v);
-        if (k == 2) act(how, spread, v);
-        if (k == 3) act(how, feedback, v);
-        if (k == 4) act(how, rate, v);
-        if (k == 5) act(how, phase, v);
-        if (k == 6) act(how, stereo, v);
-        if (k == 7) act(how, envelope, v);
-        if (k == 8) act(how, attack, v);
-        if (k == 9) act(how, release, v);
-        if (k == 10) act(how, keepBelow, v);
-        if (k == 11) act(how, mix, v);
-        if (k == 12) act(how, output, v);
+        if (k < 0 || k >= 13) return;
+        act(how, knobParam(k), v);
     }
 
     int knobAt(double x, double y) const {
@@ -1939,7 +1854,8 @@ struct Pollia : Effect {
                 return;
             }
             const int k = knobAt(p.x(), p.y());
-            if (k >= 0) setKnob(k, 1, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
+            if (k >= 0)
+                setKnob(k, 1, clamp(knobParam(k).normalized() + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
@@ -1953,7 +1869,7 @@ struct Pollia : Effect {
             }
             dragging = 1;
             dragKnob = k;
-            knobPos = knobValue(k);
+            knobPos = knobParam(k).normalized();
             return;
         }
         if (overGraph(x, y)) {

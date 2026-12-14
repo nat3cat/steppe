@@ -1762,80 +1762,12 @@ struct Lichen : Effect {
 
     // A key's name: 0..11 major from C, 12..23 minor.
     void fillKey(Canvas& g, int k, double x, double y) {
-        switch (k) {
-            case 0:
-                g.fillText("C major", x, y);
-                break;
-            case 1:
-                g.fillText("Db major", x, y);
-                break;
-            case 2:
-                g.fillText("D major", x, y);
-                break;
-            case 3:
-                g.fillText("Eb major", x, y);
-                break;
-            case 4:
-                g.fillText("E major", x, y);
-                break;
-            case 5:
-                g.fillText("F major", x, y);
-                break;
-            case 6:
-                g.fillText("F# major", x, y);
-                break;
-            case 7:
-                g.fillText("G major", x, y);
-                break;
-            case 8:
-                g.fillText("Ab major", x, y);
-                break;
-            case 9:
-                g.fillText("A major", x, y);
-                break;
-            case 10:
-                g.fillText("Bb major", x, y);
-                break;
-            case 11:
-                g.fillText("B major", x, y);
-                break;
-            case 12:
-                g.fillText("C minor", x, y);
-                break;
-            case 13:
-                g.fillText("C# minor", x, y);
-                break;
-            case 14:
-                g.fillText("D minor", x, y);
-                break;
-            case 15:
-                g.fillText("Eb minor", x, y);
-                break;
-            case 16:
-                g.fillText("E minor", x, y);
-                break;
-            case 17:
-                g.fillText("F minor", x, y);
-                break;
-            case 18:
-                g.fillText("F# minor", x, y);
-                break;
-            case 19:
-                g.fillText("G minor", x, y);
-                break;
-            case 20:
-                g.fillText("G# minor", x, y);
-                break;
-            case 21:
-                g.fillText("A minor", x, y);
-                break;
-            case 22:
-                g.fillText("Bb minor", x, y);
-                break;
-            default:
-                g.fillText("B minor", x, y);
-                break;
-        }
+        const Array<const char*, 24> labels = {
+            "C major",  "Db major", "D major",  "Eb major", "E major",  "F major",
+            "F# major", "G major",  "Ab major", "A major",  "Bb major", "B major",
+            "C minor",  "C# minor", "D minor",  "Eb minor", "E minor",  "F minor",
+            "F# minor", "G minor",  "G# minor", "A minor",  "Bb minor", "B minor"};
+        g.fillText(labels[k >= 0 && k < labels.size() ? k : labels.size() - 1], x, y);
     }
 
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,

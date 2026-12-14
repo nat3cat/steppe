@@ -1254,49 +1254,33 @@ struct Alder : Instrument {
 
     // --- Parameters by knob ---------------------------------------------------------------
 
-    double knobNorm(int k) const {
-        if (k == 0) return volume.normalized();
-        if (k == 1) return bass.normalized();
-        if (k == 2) return treble.normalized();
-        if (k == 3) return drive.normalized();
-        if (k == 4) return dynamics.normalized();
-        if (k == 5) return bark.normalized();
-        if (k == 6) return bell.normalized();
-        if (k == 7) return hammer.normalized();
-        if (k == 8) return decay.normalized();
-        if (k == 9) return release.normalized();
-        if (k == 10) return age.normalized();
-        if (k == 11) return vibratoRate.normalized();
-        if (k == 12) return vibratoDepth.normalized();
-        if (k == 13) return room.normalized();
-        if (k == 14) return stereoWidth.normalized();
-        return detune.normalized();
+    const Param& knobParam(int k) const {
+        if (k == 0) return volume;
+        if (k == 1) return bass;
+        if (k == 2) return treble;
+        if (k == 3) return drive;
+        if (k == 4) return dynamics;
+        if (k == 5) return bark;
+        if (k == 6) return bell;
+        if (k == 7) return hammer;
+        if (k == 8) return decay;
+        if (k == 9) return release;
+        if (k == 10) return age;
+        if (k == 11) return vibratoRate;
+        if (k == 12) return vibratoDepth;
+        if (k == 13) return room;
+        if (k == 14) return stereoWidth;
+        return detune;
     }
 
     // how: 1 a knob position (0..1), 2 the default.
-    void knobOne(const Param& p, int how, double v) {
+    void knobSet(int k, int how, double v) {
+        if (k < 0 || k >= kKnobs) return;
+        const auto& p = knobParam(k);
         if (how == 1)
             p.editNormalized(clamp(v, 0.0, 1.0));
         else
             p.reset();
-    }
-    void knobSet(int k, int how, double v) {
-        if (k == 0) knobOne(volume, how, v);
-        if (k == 1) knobOne(bass, how, v);
-        if (k == 2) knobOne(treble, how, v);
-        if (k == 3) knobOne(drive, how, v);
-        if (k == 4) knobOne(dynamics, how, v);
-        if (k == 5) knobOne(bark, how, v);
-        if (k == 6) knobOne(bell, how, v);
-        if (k == 7) knobOne(hammer, how, v);
-        if (k == 8) knobOne(decay, how, v);
-        if (k == 9) knobOne(release, how, v);
-        if (k == 10) knobOne(age, how, v);
-        if (k == 11) knobOne(vibratoRate, how, v);
-        if (k == 12) knobOne(vibratoDepth, how, v);
-        if (k == 13) knobOne(room, how, v);
-        if (k == 14) knobOne(stereoWidth, how, v);
-        if (k == 15) knobOne(detune, how, v);
     }
 
     // Bass Boost, Treble and Bell centre on 0 dB.
@@ -1330,22 +1314,7 @@ struct Alder : Instrument {
     }
 
     void knobValue(Canvas& g, int k, double x, double y) const {
-        if (k == 0) g.fillText(volume.text(), x, y);
-        if (k == 1) g.fillText(bass.text(), x, y);
-        if (k == 2) g.fillText(treble.text(), x, y);
-        if (k == 3) g.fillText(drive.text(), x, y);
-        if (k == 4) g.fillText(dynamics.text(), x, y);
-        if (k == 5) g.fillText(bark.text(), x, y);
-        if (k == 6) g.fillText(bell.text(), x, y);
-        if (k == 7) g.fillText(hammer.text(), x, y);
-        if (k == 8) g.fillText(decay.text(), x, y);
-        if (k == 9) g.fillText(release.text(), x, y);
-        if (k == 10) g.fillText(age.text(), x, y);
-        if (k == 11) g.fillText(vibratoRate.text(), x, y);
-        if (k == 12) g.fillText(vibratoDepth.text(), x, y);
-        if (k == 13) g.fillText(room.text(), x, y);
-        if (k == 14) g.fillText(stereoWidth.text(), x, y);
-        if (k == 15) g.fillText(detune.text(), x, y);
+        if (k >= 0 && k < kKnobs) g.fillText(knobParam(k).text(), x, y);
     }
 
     // --- Geometry -------------------------------------------------------------------------
@@ -2079,7 +2048,7 @@ struct Alder : Instrument {
         g.globalAlpha(0.14 * fade);
         g.fillEllipse(x - rc * 0.18, y - rc * 0.4, rc * 0.42, rc * 0.2);
         // The pointer: white, edged dark where it crosses the silver.
-        const double a = start + sweep * clamp(knobNorm(k), 0.0, 1.0);
+        const double a = start + sweep * clamp(knobParam(k).normalized(), 0.0, 1.0);
         const double ca = cos(a), sa = sin(a);
         g.globalAlpha(fade);
         g.lineCap(LineCap::Round);
@@ -2381,7 +2350,7 @@ struct Alder : Instrument {
         }
         if (a == PointerAction::Wheel) {
             const int k = knobAt(p.x(), p.y());
-            if (k >= 0) knobSet(k, 1, knobNorm(k) + p.wheel() * 0.025 * fine);
+            if (k >= 0) knobSet(k, 1, knobParam(k).normalized() + p.wheel() * 0.025 * fine);
         }
     }
 
@@ -2405,7 +2374,7 @@ struct Alder : Instrument {
             }
             dragging = 1;
             dragKnob = k;
-            knobPos = knobNorm(k);
+            knobPos = knobParam(k).normalized();
             hotKnob = k;
             return;
         }

@@ -2278,137 +2278,33 @@ struct Hornbeam : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
+    int choiceIndex(int k, int count) const { return k >= 0 && k < count ? k : count - 1; }
+
     // The editor's words, by group and index (drawn where they are made).
     void words(Canvas& g, int group, int k, double x, double y) {
         if (group == 0) {
-            switch (k) {
-                case 0:
-                    g.fillText("CLEAN", x, y);
-                    break;
-                case 1:
-                    g.fillText("CHIME", x, y);
-                    break;
-                case 2:
-                    g.fillText("CRUNCH", x, y);
-                    break;
-                case 3:
-                    g.fillText("LEAD", x, y);
-                    break;
-                default:
-                    g.fillText("BASS", x, y);
-                    break;
-            }
+            const Array<const char*, 5> labels = {"CLEAN", "CHIME", "CRUNCH", "LEAD", "BASS"};
+            g.fillText(labels[choiceIndex(k, labels.size())], x, y);
         } else if (group == 1) {
-            switch (k) {
-                case 0:
-                    g.fillText("1x12 OPEN", x, y);
-                    break;
-                case 1:
-                    g.fillText("2x12 OPEN", x, y);
-                    break;
-                case 2:
-                    g.fillText("2x12 CLOSED", x, y);
-                    break;
-                case 3:
-                    g.fillText("4x12 CLOSED", x, y);
-                    break;
-                case 4:
-                    g.fillText("4x10 CLOSED", x, y);
-                    break;
-                default:
-                    g.fillText("1x15 CLOSED", x, y);
-                    break;
-            }
+            const Array<const char*, 6> labels = {"1x12 OPEN",   "2x12 OPEN",   "2x12 CLOSED",
+                                                  "4x12 CLOSED", "4x10 CLOSED", "1x15 CLOSED"};
+            g.fillText(labels[choiceIndex(k, labels.size())], x, y);
         } else if (group == 2) {
-            switch (k) {
-                case 0:
-                    g.fillText("ALNICO", x, y);
-                    break;
-                case 1:
-                    g.fillText("VINTAGE", x, y);
-                    break;
-                case 2:
-                    g.fillText("MODERN", x, y);
-                    break;
-                default:
-                    g.fillText("HEAVY", x, y);
-                    break;
-            }
+            const Array<const char*, 4> labels = {"ALNICO", "VINTAGE", "MODERN", "HEAVY"};
+            g.fillText(labels[choiceIndex(k, labels.size())], x, y);
         } else if (group == 3) {
-            switch (k) {
-                case 0:
-                    g.fillText("DYNAMIC", x, y);
-                    break;
-                case 1:
-                    g.fillText("CONDENSER", x, y);
-                    break;
-                default:
-                    g.fillText("RIBBON", x, y);
-                    break;
-            }
+            const Array<const char*, 3> labels = {"DYNAMIC", "CONDENSER", "RIBBON"};
+            g.fillText(labels[choiceIndex(k, labels.size())], x, y);
         } else if (group == 4) {
-            switch (k) {
-                case 0:
-                    g.fillText("AMP AND CAB", x, y);
-                    break;
-                case 1:
-                    g.fillText("AMP ONLY", x, y);
-                    break;
-                default:
-                    g.fillText("CAB ONLY", x, y);
-                    break;
-            }
+            const Array<const char*, 3> labels = {"AMP AND CAB", "AMP ONLY", "CAB ONLY"};
+            g.fillText(labels[choiceIndex(k, labels.size())], x, y);
         } else if (group == 5) {
-            switch (k) {
-                case 0:
-                    g.fillText("1x", x, y);
-                    break;
-                case 1:
-                    g.fillText("2x", x, y);
-                    break;
-                case 2:
-                    g.fillText("4x", x, y);
-                    break;
-                case 3:
-                    g.fillText("8x", x, y);
-                    break;
-                default:
-                    g.fillText("16x", x, y);
-                    break;
-            }
+            const Array<const char*, 5> labels = {"1x", "2x", "4x", "8x", "16x"};
+            g.fillText(labels[choiceIndex(k, labels.size())], x, y);
         } else if (group == 6) {
-            switch (k) {
-                case 0:
-                    g.fillText("GAIN", x, y);
-                    break;
-                case 1:
-                    g.fillText("BASS", x, y);
-                    break;
-                case 2:
-                    g.fillText("MID", x, y);
-                    break;
-                case 3:
-                    g.fillText("TREBLE", x, y);
-                    break;
-                case 4:
-                    g.fillText("PRESENCE", x, y);
-                    break;
-                case 5:
-                    g.fillText("SAG", x, y);
-                    break;
-                case 6:
-                    g.fillText("MASTER", x, y);
-                    break;
-                case 7:
-                    g.fillText("ROOM", x, y);
-                    break;
-                case 8:
-                    g.fillText("MIX", x, y);
-                    break;
-                default:
-                    g.fillText("OUTPUT", x, y);
-                    break;
-            }
+            const Array<const char*, 10> labels = {"GAIN", "BASS",   "MID",  "TREBLE", "PRESENCE",
+                                                   "SAG",  "MASTER", "ROOM", "MIX",    "OUTPUT"};
+            g.fillText(labels[choiceIndex(k, labels.size())], x, y);
         } else if (group == 9) {
             switch (k) {
                 case 0:
@@ -2419,41 +2315,14 @@ struct Hornbeam : Effect {
                     break;
             }
         } else if (group == 7) {
-            switch (k) {
-                case 0:
-                    g.fillText("two stages, a scooped stack, firm power", x, y);
-                    break;
-                case 1:
-                    g.fillText("class A, no feedback: chime and bloom", x, y);
-                    break;
-                case 2:
-                    g.fillText("two stages and a follower into the stack", x, y);
-                    break;
-                case 3:
-                    g.fillText("four tight stages, one biased cold", x, y);
-                    break;
-                default:
-                    g.fillText("deep iron and headroom", x, y);
-                    break;
-            }
+            const Array<const char*, 5> labels = {
+                "two stages, a scooped stack, firm power", "class A, no feedback: chime and bloom",
+                "two stages and a follower into the stack", "four tight stages, one biased cold",
+                "deep iron and headroom"};
+            g.fillText(labels[choiceIndex(k, labels.size())], x, y);
         } else {
-            switch (k) {
-                case 0:
-                    g.fillText("1", x, y);
-                    break;
-                case 1:
-                    g.fillText("3", x, y);
-                    break;
-                case 2:
-                    g.fillText("10", x, y);
-                    break;
-                case 3:
-                    g.fillText("30", x, y);
-                    break;
-                default:
-                    g.fillText("100", x, y);
-                    break;
-            }
+            const Array<const char*, 5> labels = {"1", "3", "10", "30", "100"};
+            g.fillText(labels[choiceIndex(k, labels.size())], x, y);
         }
     }
 

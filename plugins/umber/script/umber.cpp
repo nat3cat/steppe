@@ -2135,30 +2135,30 @@ struct Umber : Effect {
     }
 
     // A knob's parameter, for the few things every knob does.
-    double knobValue(int k) const {
-        if (k == 0) return drive.normalized();
-        if (k == 1) return tape.normalized();
-        if (k == 2) return bias.normalized();
-        if (k == 3) return recordAmp.normalized();
-        if (k == 4) return hfSaturation.normalized();
-        if (k == 5) return recordHf.normalized();
-        if (k == 6) return output.normalized();
-        if (k == 7) return headBump.normalized();
-        if (k == 8) return bumpFreq.normalized();
-        if (k == 9) return azimuth.normalized();
-        if (k == 10) return headMagnetism.normalized();
-        if (k == 11) return dropouts.normalized();
-        if (k == 12) return dropDepth.normalized();
-        if (k == 13) return printThrough.normalized();
-        if (k == 14) return crosstalk.normalized();
-        if (k == 15) return reproAmp.normalized();
-        if (k == 16) return reproHf.normalized();
-        if (k == 17) return hiss.normalized();
-        if (k == 18) return modNoise.normalized();
-        if (k == 19) return wow.normalized();
-        if (k == 20) return flutter.normalized();
-        if (k == 21) return scrape.normalized();
-        return hum.normalized();
+    const Param& knobParam(int k) const {
+        if (k == 0) return drive;
+        if (k == 1) return tape;
+        if (k == 2) return bias;
+        if (k == 3) return recordAmp;
+        if (k == 4) return hfSaturation;
+        if (k == 5) return recordHf;
+        if (k == 6) return output;
+        if (k == 7) return headBump;
+        if (k == 8) return bumpFreq;
+        if (k == 9) return azimuth;
+        if (k == 10) return headMagnetism;
+        if (k == 11) return dropouts;
+        if (k == 12) return dropDepth;
+        if (k == 13) return printThrough;
+        if (k == 14) return crosstalk;
+        if (k == 15) return reproAmp;
+        if (k == 16) return reproHf;
+        if (k == 17) return hiss;
+        if (k == 18) return modNoise;
+        if (k == 19) return wow;
+        if (k == 20) return flutter;
+        if (k == 21) return scrape;
+        return hum;
     }
 
     // how: 1 a knob position (0..1), 2 the default.
@@ -2169,29 +2169,8 @@ struct Umber : Effect {
             p.reset();
     }
     void setKnob(int k, int how, double v) {
-        if (k == 0) setOne(drive, how, v);
-        if (k == 1) setOne(tape, how, v);
-        if (k == 2) setOne(bias, how, v);
-        if (k == 3) setOne(recordAmp, how, v);
-        if (k == 4) setOne(hfSaturation, how, v);
-        if (k == 5) setOne(recordHf, how, v);
-        if (k == 6) setOne(output, how, v);
-        if (k == 7) setOne(headBump, how, v);
-        if (k == 8) setOne(bumpFreq, how, v);
-        if (k == 9) setOne(azimuth, how, v);
-        if (k == 10) setOne(headMagnetism, how, v);
-        if (k == 11) setOne(dropouts, how, v);
-        if (k == 12) setOne(dropDepth, how, v);
-        if (k == 13) setOne(printThrough, how, v);
-        if (k == 14) setOne(crosstalk, how, v);
-        if (k == 15) setOne(reproAmp, how, v);
-        if (k == 16) setOne(reproHf, how, v);
-        if (k == 17) setOne(hiss, how, v);
-        if (k == 18) setOne(modNoise, how, v);
-        if (k == 19) setOne(wow, how, v);
-        if (k == 20) setOne(flutter, how, v);
-        if (k == 21) setOne(scrape, how, v);
-        if (k == 22) setOne(hum, how, v);
+        if (k < 0 || k >= kKnobs) return;
+        setOne(knobParam(k), how, v);
     }
 
     // Where a knob's arc starts: the middle for the two-sided ones.
@@ -2304,7 +2283,8 @@ struct Umber : Effect {
         const bool dim = knobDim(k);
         if (dim) colour = 0x6B5A48;
         g.globalAlpha(dim ? 0.6 : 1.0);
-        dial(g, knobX(k), knobY(k), knobR(k), knobValue(k), knobFrom(k), colour, hotKnob == k);
+        dial(g, knobX(k), knobY(k), knobR(k), knobParam(k).normalized(), knobFrom(k), colour,
+             hotKnob == k);
         knobLabel(g, k, knobX(k), knobY(k) - knobR(k) - 12);
         valueStyle(g, k == 0 ? 12 : 10);
         knobText(g, k, knobX(k), knobY(k) + knobR(k) + 12);
@@ -2728,7 +2708,8 @@ struct Umber : Effect {
                 return;
             }
             const int k = knobAt(p.x(), p.y());
-            if (k >= 0) setKnob(k, 1, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
+            if (k >= 0)
+                setKnob(k, 1, clamp(knobParam(k).normalized() + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
@@ -2744,7 +2725,7 @@ struct Umber : Effect {
             }
             dragging = 1;
             dragKnob = k;
-            knobPos = knobValue(k);
+            knobPos = knobParam(k).normalized();
             return;
         }
         if (p.over(lx, ly, ls, ls)) {

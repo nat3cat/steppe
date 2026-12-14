@@ -9630,68 +9630,68 @@ struct Drumlin : Instrument {
 
     // --- Parameters by control --------------------------------------------------------------
 
-    double ctlNorm(int k) const {
-        if (k == 0) return kickTune.normalized();
-        if (k == 1) return kickDecay.normalized();
-        if (k == 2) return kickBeater.normalized();
-        if (k == 3) return kickLevel.normalized();
-        if (k == 4) return kickPan.normalized();
-        if (k == 5) return kickOutput.normalized();
-        if (k == 6) return snareTune.normalized();
-        if (k == 7) return snareDecay.normalized();
-        if (k == 8) return snareWires.normalized();
-        if (k == 9) return snareWireTension.normalized();
-        if (k == 10) return snareLevel.normalized();
-        if (k == 11) return snare2Tune.normalized();
-        if (k == 12) return snare2Wires.normalized();
-        if (k == 13) return snare2Level.normalized();
-        if (k == 14) return snarePan.normalized();
-        if (k == 15) return snareOutput.normalized();
-        if (k == 16) return tomsTune.normalized();
-        if (k == 17) return tomsSpread.normalized();
-        if (k == 18) return tomsDecay.normalized();
-        if (k == 19) return tomsBend.normalized();
-        if (k == 20) return tomsLevel.normalized();
-        if (k == 21) return tomsWidth.normalized();
-        if (k == 22) return tomsOutput.normalized();
-        if (k == 23) return hatTune.normalized();
-        if (k == 24) return hatDecay.normalized();
-        if (k == 25) return hatHalfOpen.normalized();
-        if (k == 26) return hatTightness.normalized();
-        if (k == 27) return hatLevel.normalized();
-        if (k == 28) return hatPan.normalized();
-        if (k == 29) return hatOutput.normalized();
-        if (k == 30) return rideTune.normalized();
-        if (k == 31) return rideDecay.normalized();
-        if (k == 32) return rideBell.normalized();
-        if (k == 33) return rideWash.normalized();
-        if (k == 34) return rideLevel.normalized();
-        if (k == 35) return ridePan.normalized();
-        if (k == 36) return rideOutput.normalized();
-        if (k == 37) return crashTune.normalized();
-        if (k == 38) return crashDecay.normalized();
-        if (k == 39) return crashBloom.normalized();
-        if (k == 40) return crashLevel.normalized();
-        if (k == 41) return chinaLevel.normalized();
-        if (k == 42) return crashWidth.normalized();
-        if (k == 43) return crashOutput.normalized();
-        if (k == 44) return percTune.normalized();
-        if (k == 45) return percDecay.normalized();
-        if (k == 46) return percLevel.normalized();
-        if (k == 47) return percPan.normalized();
-        if (k == 48) return percOutput.normalized();
-        if (k == 49) return humanize.normalized();
-        if (k == 50) return dynamics.normalized();
-        if (k == 51) return stick.normalized();
-        if (k == 52) return sympathetic.normalized();
-        if (k == 53) return width.normalized();
-        if (k == 54) return space.normalized();
-        if (k == 55) return spaceMix.normalized();
-        if (k == 56) return spaceDecay.normalized();
-        if (k == 57) return tone.normalized();
-        if (k == 58) return punch.normalized();
-        if (k == 59) return glue.normalized();
-        return output.normalized();
+    const Param& controlParam(int k) const {
+        if (k == 0) return kickTune;
+        if (k == 1) return kickDecay;
+        if (k == 2) return kickBeater;
+        if (k == 3) return kickLevel;
+        if (k == 4) return kickPan;
+        if (k == 5) return kickOutput;
+        if (k == 6) return snareTune;
+        if (k == 7) return snareDecay;
+        if (k == 8) return snareWires;
+        if (k == 9) return snareWireTension;
+        if (k == 10) return snareLevel;
+        if (k == 11) return snare2Tune;
+        if (k == 12) return snare2Wires;
+        if (k == 13) return snare2Level;
+        if (k == 14) return snarePan;
+        if (k == 15) return snareOutput;
+        if (k == 16) return tomsTune;
+        if (k == 17) return tomsSpread;
+        if (k == 18) return tomsDecay;
+        if (k == 19) return tomsBend;
+        if (k == 20) return tomsLevel;
+        if (k == 21) return tomsWidth;
+        if (k == 22) return tomsOutput;
+        if (k == 23) return hatTune;
+        if (k == 24) return hatDecay;
+        if (k == 25) return hatHalfOpen;
+        if (k == 26) return hatTightness;
+        if (k == 27) return hatLevel;
+        if (k == 28) return hatPan;
+        if (k == 29) return hatOutput;
+        if (k == 30) return rideTune;
+        if (k == 31) return rideDecay;
+        if (k == 32) return rideBell;
+        if (k == 33) return rideWash;
+        if (k == 34) return rideLevel;
+        if (k == 35) return ridePan;
+        if (k == 36) return rideOutput;
+        if (k == 37) return crashTune;
+        if (k == 38) return crashDecay;
+        if (k == 39) return crashBloom;
+        if (k == 40) return crashLevel;
+        if (k == 41) return chinaLevel;
+        if (k == 42) return crashWidth;
+        if (k == 43) return crashOutput;
+        if (k == 44) return percTune;
+        if (k == 45) return percDecay;
+        if (k == 46) return percLevel;
+        if (k == 47) return percPan;
+        if (k == 48) return percOutput;
+        if (k == 49) return humanize;
+        if (k == 50) return dynamics;
+        if (k == 51) return stick;
+        if (k == 52) return sympathetic;
+        if (k == 53) return width;
+        if (k == 54) return space;
+        if (k == 55) return spaceMix;
+        if (k == 56) return spaceDecay;
+        if (k == 57) return tone;
+        if (k == 58) return punch;
+        if (k == 59) return glue;
+        return output;
     }
 
     // how: 1 a knob position (0..1), 2 the default, 3 a value in its unit (a
@@ -9705,135 +9705,14 @@ struct Drumlin : Instrument {
             p.edit(v);
     }
     void ctlSet(int k, int how, double v) {
-        if (k == 0) ctlOne(kickTune, how, v);
-        if (k == 1) ctlOne(kickDecay, how, v);
-        if (k == 2) ctlOne(kickBeater, how, v);
-        if (k == 3) ctlOne(kickLevel, how, v);
-        if (k == 4) ctlOne(kickPan, how, v);
-        if (k == 5) ctlOne(kickOutput, how, v);
-        if (k == 6) ctlOne(snareTune, how, v);
-        if (k == 7) ctlOne(snareDecay, how, v);
-        if (k == 8) ctlOne(snareWires, how, v);
-        if (k == 9) ctlOne(snareWireTension, how, v);
-        if (k == 10) ctlOne(snareLevel, how, v);
-        if (k == 11) ctlOne(snare2Tune, how, v);
-        if (k == 12) ctlOne(snare2Wires, how, v);
-        if (k == 13) ctlOne(snare2Level, how, v);
-        if (k == 14) ctlOne(snarePan, how, v);
-        if (k == 15) ctlOne(snareOutput, how, v);
-        if (k == 16) ctlOne(tomsTune, how, v);
-        if (k == 17) ctlOne(tomsSpread, how, v);
-        if (k == 18) ctlOne(tomsDecay, how, v);
-        if (k == 19) ctlOne(tomsBend, how, v);
-        if (k == 20) ctlOne(tomsLevel, how, v);
-        if (k == 21) ctlOne(tomsWidth, how, v);
-        if (k == 22) ctlOne(tomsOutput, how, v);
-        if (k == 23) ctlOne(hatTune, how, v);
-        if (k == 24) ctlOne(hatDecay, how, v);
-        if (k == 25) ctlOne(hatHalfOpen, how, v);
-        if (k == 26) ctlOne(hatTightness, how, v);
-        if (k == 27) ctlOne(hatLevel, how, v);
-        if (k == 28) ctlOne(hatPan, how, v);
-        if (k == 29) ctlOne(hatOutput, how, v);
-        if (k == 30) ctlOne(rideTune, how, v);
-        if (k == 31) ctlOne(rideDecay, how, v);
-        if (k == 32) ctlOne(rideBell, how, v);
-        if (k == 33) ctlOne(rideWash, how, v);
-        if (k == 34) ctlOne(rideLevel, how, v);
-        if (k == 35) ctlOne(ridePan, how, v);
-        if (k == 36) ctlOne(rideOutput, how, v);
-        if (k == 37) ctlOne(crashTune, how, v);
-        if (k == 38) ctlOne(crashDecay, how, v);
-        if (k == 39) ctlOne(crashBloom, how, v);
-        if (k == 40) ctlOne(crashLevel, how, v);
-        if (k == 41) ctlOne(chinaLevel, how, v);
-        if (k == 42) ctlOne(crashWidth, how, v);
-        if (k == 43) ctlOne(crashOutput, how, v);
-        if (k == 44) ctlOne(percTune, how, v);
-        if (k == 45) ctlOne(percDecay, how, v);
-        if (k == 46) ctlOne(percLevel, how, v);
-        if (k == 47) ctlOne(percPan, how, v);
-        if (k == 48) ctlOne(percOutput, how, v);
-        if (k == 49) ctlOne(humanize, how, v);
-        if (k == 50) ctlOne(dynamics, how, v);
-        if (k == 51) ctlOne(stick, how, v);
-        if (k == 52) ctlOne(sympathetic, how, v);
-        if (k == 53) ctlOne(width, how, v);
-        if (k == 54) ctlOne(space, how, v);
-        if (k == 55) ctlOne(spaceMix, how, v);
-        if (k == 56) ctlOne(spaceDecay, how, v);
-        if (k == 57) ctlOne(tone, how, v);
-        if (k == 58) ctlOne(punch, how, v);
-        if (k == 59) ctlOne(glue, how, v);
-        if (k == 60) ctlOne(output, how, v);
+        if (k >= 0 && k < kCtls) ctlOne(controlParam(k), how, v);
     }
 
     // A control's value as hosts show it, or (named) its parameter's name.
-    void ctlWrite(Canvas& g, const Param& p, bool named, double x, double y) const {
-        g.fillText(named ? p.name() : p.text(), x, y);
-    }
     void ctlText(Canvas& g, int k, bool named, double x, double y) const {
-        if (k == 0) ctlWrite(g, kickTune, named, x, y);
-        if (k == 1) ctlWrite(g, kickDecay, named, x, y);
-        if (k == 2) ctlWrite(g, kickBeater, named, x, y);
-        if (k == 3) ctlWrite(g, kickLevel, named, x, y);
-        if (k == 4) ctlWrite(g, kickPan, named, x, y);
-        if (k == 5) ctlWrite(g, kickOutput, named, x, y);
-        if (k == 6) ctlWrite(g, snareTune, named, x, y);
-        if (k == 7) ctlWrite(g, snareDecay, named, x, y);
-        if (k == 8) ctlWrite(g, snareWires, named, x, y);
-        if (k == 9) ctlWrite(g, snareWireTension, named, x, y);
-        if (k == 10) ctlWrite(g, snareLevel, named, x, y);
-        if (k == 11) ctlWrite(g, snare2Tune, named, x, y);
-        if (k == 12) ctlWrite(g, snare2Wires, named, x, y);
-        if (k == 13) ctlWrite(g, snare2Level, named, x, y);
-        if (k == 14) ctlWrite(g, snarePan, named, x, y);
-        if (k == 15) ctlWrite(g, snareOutput, named, x, y);
-        if (k == 16) ctlWrite(g, tomsTune, named, x, y);
-        if (k == 17) ctlWrite(g, tomsSpread, named, x, y);
-        if (k == 18) ctlWrite(g, tomsDecay, named, x, y);
-        if (k == 19) ctlWrite(g, tomsBend, named, x, y);
-        if (k == 20) ctlWrite(g, tomsLevel, named, x, y);
-        if (k == 21) ctlWrite(g, tomsWidth, named, x, y);
-        if (k == 22) ctlWrite(g, tomsOutput, named, x, y);
-        if (k == 23) ctlWrite(g, hatTune, named, x, y);
-        if (k == 24) ctlWrite(g, hatDecay, named, x, y);
-        if (k == 25) ctlWrite(g, hatHalfOpen, named, x, y);
-        if (k == 26) ctlWrite(g, hatTightness, named, x, y);
-        if (k == 27) ctlWrite(g, hatLevel, named, x, y);
-        if (k == 28) ctlWrite(g, hatPan, named, x, y);
-        if (k == 29) ctlWrite(g, hatOutput, named, x, y);
-        if (k == 30) ctlWrite(g, rideTune, named, x, y);
-        if (k == 31) ctlWrite(g, rideDecay, named, x, y);
-        if (k == 32) ctlWrite(g, rideBell, named, x, y);
-        if (k == 33) ctlWrite(g, rideWash, named, x, y);
-        if (k == 34) ctlWrite(g, rideLevel, named, x, y);
-        if (k == 35) ctlWrite(g, ridePan, named, x, y);
-        if (k == 36) ctlWrite(g, rideOutput, named, x, y);
-        if (k == 37) ctlWrite(g, crashTune, named, x, y);
-        if (k == 38) ctlWrite(g, crashDecay, named, x, y);
-        if (k == 39) ctlWrite(g, crashBloom, named, x, y);
-        if (k == 40) ctlWrite(g, crashLevel, named, x, y);
-        if (k == 41) ctlWrite(g, chinaLevel, named, x, y);
-        if (k == 42) ctlWrite(g, crashWidth, named, x, y);
-        if (k == 43) ctlWrite(g, crashOutput, named, x, y);
-        if (k == 44) ctlWrite(g, percTune, named, x, y);
-        if (k == 45) ctlWrite(g, percDecay, named, x, y);
-        if (k == 46) ctlWrite(g, percLevel, named, x, y);
-        if (k == 47) ctlWrite(g, percPan, named, x, y);
-        if (k == 48) ctlWrite(g, percOutput, named, x, y);
-        if (k == 49) ctlWrite(g, humanize, named, x, y);
-        if (k == 50) ctlWrite(g, dynamics, named, x, y);
-        if (k == 51) ctlWrite(g, stick, named, x, y);
-        if (k == 52) ctlWrite(g, sympathetic, named, x, y);
-        if (k == 53) ctlWrite(g, width, named, x, y);
-        if (k == 54) ctlWrite(g, space, named, x, y);
-        if (k == 55) ctlWrite(g, spaceMix, named, x, y);
-        if (k == 56) ctlWrite(g, spaceDecay, named, x, y);
-        if (k == 57) ctlWrite(g, tone, named, x, y);
-        if (k == 58) ctlWrite(g, punch, named, x, y);
-        if (k == 59) ctlWrite(g, glue, named, x, y);
-        if (k == 60) ctlWrite(g, output, named, x, y);
+        if (k < 0 || k >= kCtls) return;
+        const auto& p = controlParam(k);
+        g.fillText(named ? p.name() : p.text(), x, y);
     }
 
     void ctlLabel(Canvas& g, int k, double x, double y) const {
@@ -9858,7 +9737,9 @@ struct Drumlin : Instrument {
                k == kSpaceCtl;
     }
     int ctlOptions(int k) const { return k == kSpaceCtl ? 5 : 9; }
-    int ctlIndex(int k) const { return roundToInt(ctlNorm(k) * (ctlOptions(k) - 1)); }
+    int ctlIndex(int k) const {
+        return roundToInt(controlParam(k).normalized() * (ctlOptions(k) - 1));
+    }
 
     // The tunes, the pans, Ride Bell and Tone centre on 0.
     bool ctlBipolar(int k) const {
@@ -9875,83 +9756,52 @@ struct Drumlin : Instrument {
     }
 
     // Current mapped MIDI key (-1..127) for articulation a (aKickHard..aHatTip).
+    const Param& mapParam(int a) const {
+        if (a == 0) return mapKick;
+        if (a == 1) return mapKickRound;
+        if (a == 2) return mapSnare;
+        if (a == 3) return mapSnareGhost;
+        if (a == 4) return mapSnareStick;
+        if (a == 5) return mapSnareOff;
+        if (a == 6) return mapSnare2;
+        if (a == 7) return mapSnare2Ghost;
+        if (a == 8) return mapSnare2Off;
+        if (a == 9) return mapTomFloor;
+        if (a == 10) return mapTomLow;
+        if (a == 11) return mapTomMid;
+        if (a == 12) return mapTomHigh;
+        if (a == 13) return mapHatClosed;
+        if (a == 14) return mapHatHalf;
+        if (a == 15) return mapHatOpen;
+        if (a == 16) return mapHatChick;
+        if (a == 17) return mapHatSplash;
+        if (a == 18) return mapRide;
+        if (a == 19) return mapRideBell;
+        if (a == 20) return mapRide2;
+        if (a == 21) return mapRide2Bell;
+        if (a == 22) return mapRide2Edge;
+        if (a == 23) return mapCrash1;
+        if (a == 24) return mapCrash2;
+        if (a == 25) return mapCrash3;
+        if (a == 26) return mapChina1;
+        if (a == 27) return mapChina2;
+        if (a == 28) return mapSplash;
+        if (a == 29) return mapBell;
+        if (a == 30) return mapCowbell;
+        if (a == 31) return mapChokeRide;
+        if (a == 32) return mapChokeCrash;
+        if (a == 33) return mapChokeChina;
+        return mapHatTip;
+    }
+
     int mapKey(int a) const {
-        if (a == 0) return clamp(roundToInt(mapKick.value()), -1, 127);
-        if (a == 1) return clamp(roundToInt(mapKickRound.value()), -1, 127);
-        if (a == 2) return clamp(roundToInt(mapSnare.value()), -1, 127);
-        if (a == 3) return clamp(roundToInt(mapSnareGhost.value()), -1, 127);
-        if (a == 4) return clamp(roundToInt(mapSnareStick.value()), -1, 127);
-        if (a == 5) return clamp(roundToInt(mapSnareOff.value()), -1, 127);
-        if (a == 6) return clamp(roundToInt(mapSnare2.value()), -1, 127);
-        if (a == 7) return clamp(roundToInt(mapSnare2Ghost.value()), -1, 127);
-        if (a == 8) return clamp(roundToInt(mapSnare2Off.value()), -1, 127);
-        if (a == 9) return clamp(roundToInt(mapTomFloor.value()), -1, 127);
-        if (a == 10) return clamp(roundToInt(mapTomLow.value()), -1, 127);
-        if (a == 11) return clamp(roundToInt(mapTomMid.value()), -1, 127);
-        if (a == 12) return clamp(roundToInt(mapTomHigh.value()), -1, 127);
-        if (a == 13) return clamp(roundToInt(mapHatClosed.value()), -1, 127);
-        if (a == 14) return clamp(roundToInt(mapHatHalf.value()), -1, 127);
-        if (a == 15) return clamp(roundToInt(mapHatOpen.value()), -1, 127);
-        if (a == 16) return clamp(roundToInt(mapHatChick.value()), -1, 127);
-        if (a == 17) return clamp(roundToInt(mapHatSplash.value()), -1, 127);
-        if (a == 18) return clamp(roundToInt(mapRide.value()), -1, 127);
-        if (a == 19) return clamp(roundToInt(mapRideBell.value()), -1, 127);
-        if (a == 20) return clamp(roundToInt(mapRide2.value()), -1, 127);
-        if (a == 21) return clamp(roundToInt(mapRide2Bell.value()), -1, 127);
-        if (a == 22) return clamp(roundToInt(mapRide2Edge.value()), -1, 127);
-        if (a == 23) return clamp(roundToInt(mapCrash1.value()), -1, 127);
-        if (a == 24) return clamp(roundToInt(mapCrash2.value()), -1, 127);
-        if (a == 25) return clamp(roundToInt(mapCrash3.value()), -1, 127);
-        if (a == 26) return clamp(roundToInt(mapChina1.value()), -1, 127);
-        if (a == 27) return clamp(roundToInt(mapChina2.value()), -1, 127);
-        if (a == 28) return clamp(roundToInt(mapSplash.value()), -1, 127);
-        if (a == 29) return clamp(roundToInt(mapBell.value()), -1, 127);
-        if (a == 30) return clamp(roundToInt(mapCowbell.value()), -1, 127);
-        if (a == 31) return clamp(roundToInt(mapChokeRide.value()), -1, 127);
-        if (a == 32) return clamp(roundToInt(mapChokeCrash.value()), -1, 127);
-        if (a == 33) return clamp(roundToInt(mapChokeChina.value()), -1, 127);
-        if (a == 34) return clamp(roundToInt(mapHatTip.value()), -1, 127);
-        return -1;
+        if (a < 0 || a >= kArts) return -1;
+        return clamp(roundToInt(mapParam(a).value()), -1, 127);
     }
 
     // how: 2 reset to default, 3 set integer MIDI key (-1..127).
     void mapSet(int a, int how, int key) {
-        const int v = clamp(key, -1, 127);
-        if (a == 0) ctlOne(mapKick, how, v);
-        if (a == 1) ctlOne(mapKickRound, how, v);
-        if (a == 2) ctlOne(mapSnare, how, v);
-        if (a == 3) ctlOne(mapSnareGhost, how, v);
-        if (a == 4) ctlOne(mapSnareStick, how, v);
-        if (a == 5) ctlOne(mapSnareOff, how, v);
-        if (a == 6) ctlOne(mapSnare2, how, v);
-        if (a == 7) ctlOne(mapSnare2Ghost, how, v);
-        if (a == 8) ctlOne(mapSnare2Off, how, v);
-        if (a == 9) ctlOne(mapTomFloor, how, v);
-        if (a == 10) ctlOne(mapTomLow, how, v);
-        if (a == 11) ctlOne(mapTomMid, how, v);
-        if (a == 12) ctlOne(mapTomHigh, how, v);
-        if (a == 13) ctlOne(mapHatClosed, how, v);
-        if (a == 14) ctlOne(mapHatHalf, how, v);
-        if (a == 15) ctlOne(mapHatOpen, how, v);
-        if (a == 16) ctlOne(mapHatChick, how, v);
-        if (a == 17) ctlOne(mapHatSplash, how, v);
-        if (a == 18) ctlOne(mapRide, how, v);
-        if (a == 19) ctlOne(mapRideBell, how, v);
-        if (a == 20) ctlOne(mapRide2, how, v);
-        if (a == 21) ctlOne(mapRide2Bell, how, v);
-        if (a == 22) ctlOne(mapRide2Edge, how, v);
-        if (a == 23) ctlOne(mapCrash1, how, v);
-        if (a == 24) ctlOne(mapCrash2, how, v);
-        if (a == 25) ctlOne(mapCrash3, how, v);
-        if (a == 26) ctlOne(mapChina1, how, v);
-        if (a == 27) ctlOne(mapChina2, how, v);
-        if (a == 28) ctlOne(mapSplash, how, v);
-        if (a == 29) ctlOne(mapBell, how, v);
-        if (a == 30) ctlOne(mapCowbell, how, v);
-        if (a == 31) ctlOne(mapChokeRide, how, v);
-        if (a == 32) ctlOne(mapChokeCrash, how, v);
-        if (a == 33) ctlOne(mapChokeChina, how, v);
-        if (a == 34) ctlOne(mapHatTip, how, v);
+        if (a >= 0 && a < kArts) ctlOne(mapParam(a), how, clamp(key, -1, 127));
     }
 
     bool mapDuplicate(int a) const {
@@ -11994,7 +11844,7 @@ struct Drumlin : Instrument {
                          (dragging == 3 && k == kHalfOpenCtl);
         const double fade = ctlActive(k) ? 1.0 : 0.3;
         const double start = 0.75 * pi, sweep = 1.5 * pi;
-        const double v = clamp(ctlNorm(k), 0.0, 1.0);
+        const double v = clamp(controlParam(k).normalized(), 0.0, 1.0);
         const double ra = r + (compact ? 5.0 : 6.0);
         const int arc = k >= 49 ? kAmber : kEmerald;
         const int arcLit = k >= 49 ? 0xffd590 : 0x9af0c0;
@@ -12187,11 +12037,12 @@ struct Drumlin : Instrument {
             } else if (k >= 0 && ctlChoice(k))
                 ctlSet(k, 3, clamp(ctlIndex(k) + notches, 0, 8));
             else if (k >= 0)
-                ctlSet(k, 1, ctlNorm(k) + p.wheel() * 0.025 * fine);
+                ctlSet(k, 1, controlParam(k).normalized() + p.wheel() * 0.025 * fine);
             else if (pillAt(p.x(), p.y()) >= 0)
                 space.edit(clamp(space.index() - notches, 0, 4));
             else if (pieceAt(p.x(), p.y(), false, false) == kHat && hitPedal)
-                ctlSet(kHalfOpenCtl, 1, ctlNorm(kHalfOpenCtl) + p.wheel() * 0.025 * fine);
+                ctlSet(kHalfOpenCtl, 1,
+                       controlParam(kHalfOpenCtl).normalized() + p.wheel() * 0.025 * fine);
         }
     }
 
@@ -12259,7 +12110,7 @@ struct Drumlin : Instrument {
             }
             dragging = 1;
             dragCtl = k;
-            dragPos = ctlNorm(k);
+            dragPos = controlParam(k).normalized();
             return;
         }
         if (hotPill >= 0) {
@@ -12274,7 +12125,7 @@ struct Drumlin : Instrument {
             const bool pedalled = hitPedal;
             strikePiece(hotPiece);
             dragging = pedalled ? 3 : (heldArt > 30 ? 4 : 2);
-            dragPos = ctlNorm(kHalfOpenCtl);
+            dragPos = controlParam(kHalfOpenCtl).normalized();
         }
     }
 };

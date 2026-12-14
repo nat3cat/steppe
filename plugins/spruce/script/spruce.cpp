@@ -1983,47 +1983,32 @@ struct Spruce : Instrument {
 
     // --- Parameters by knob ---------------------------------------------------------------
 
-    double knobNorm(int k) const {
-        if (k == 0) return lid.normalized();
-        if (k == 1) return hammer.normalized();
-        if (k == 2) return dynamics.normalized();
-        if (k == 3) return tone.normalized();
-        if (k == 4) return damper.normalized();
-        if (k == 5) return action.normalized();
-        if (k == 6) return unison.normalized();
-        if (k == 7) return sympathetic.normalized();
-        if (k == 8) return duplex.normalized();
-        if (k == 9) return character.normalized();
-        if (k == 10) return stretch.normalized();
-        if (k == 11) return spaceMix.normalized();
-        if (k == 12) return spaceDecay.normalized();
-        if (k == 13) return width.normalized();
-        return volume.normalized();
+    const Param& knobParam(int k) const {
+        if (k == 0) return lid;
+        if (k == 1) return hammer;
+        if (k == 2) return dynamics;
+        if (k == 3) return tone;
+        if (k == 4) return damper;
+        if (k == 5) return action;
+        if (k == 6) return unison;
+        if (k == 7) return sympathetic;
+        if (k == 8) return duplex;
+        if (k == 9) return character;
+        if (k == 10) return stretch;
+        if (k == 11) return spaceMix;
+        if (k == 12) return spaceDecay;
+        if (k == 13) return width;
+        return volume;
     }
 
     // how: 1 a knob position (0..1), 2 the default.
-    void knobOne(const Param& p, int how, double v) {
+    void knobSet(int k, int how, double v) {
+        if (k < 0 || k >= kKnobs) return;
+        const auto& p = knobParam(k);
         if (how == 1)
             p.editNormalized(clamp(v, 0.0, 1.0));
         else
             p.reset();
-    }
-    void knobSet(int k, int how, double v) {
-        if (k == 0) knobOne(lid, how, v);
-        if (k == 1) knobOne(hammer, how, v);
-        if (k == 2) knobOne(dynamics, how, v);
-        if (k == 3) knobOne(tone, how, v);
-        if (k == 4) knobOne(damper, how, v);
-        if (k == 5) knobOne(action, how, v);
-        if (k == 6) knobOne(unison, how, v);
-        if (k == 7) knobOne(sympathetic, how, v);
-        if (k == 8) knobOne(duplex, how, v);
-        if (k == 9) knobOne(character, how, v);
-        if (k == 10) knobOne(stretch, how, v);
-        if (k == 11) knobOne(spaceMix, how, v);
-        if (k == 12) knobOne(spaceDecay, how, v);
-        if (k == 13) knobOne(width, how, v);
-        if (k == 14) knobOne(volume, how, v);
     }
 
     // Tone centres on 0 dB.
@@ -2053,21 +2038,7 @@ struct Spruce : Instrument {
     }
 
     void knobValue(Canvas& g, int k, double x, double y) const {
-        if (k == 0) g.fillText(lid.text(), x, y);
-        if (k == 1) g.fillText(hammer.text(), x, y);
-        if (k == 2) g.fillText(dynamics.text(), x, y);
-        if (k == 3) g.fillText(tone.text(), x, y);
-        if (k == 4) g.fillText(damper.text(), x, y);
-        if (k == 5) g.fillText(action.text(), x, y);
-        if (k == 6) g.fillText(unison.text(), x, y);
-        if (k == 7) g.fillText(sympathetic.text(), x, y);
-        if (k == 8) g.fillText(duplex.text(), x, y);
-        if (k == 9) g.fillText(character.text(), x, y);
-        if (k == 10) g.fillText(stretch.text(), x, y);
-        if (k == 11) g.fillText(spaceMix.text(), x, y);
-        if (k == 12) g.fillText(spaceDecay.text(), x, y);
-        if (k == 13) g.fillText(width.text(), x, y);
-        if (k == 14) g.fillText(volume.text(), x, y);
+        if (k >= 0 && k < kKnobs) g.fillText(knobParam(k).text(), x, y);
     }
 
     // --- Geometry -------------------------------------------------------------------------
@@ -3078,7 +3049,7 @@ struct Spruce : Instrument {
         const bool hot = k == hotKnob || (dragging == 1 && k == dragKnob);
         const double fade = knobActive(k) ? 1.0 : 0.32;
         const double start = 0.75 * pi, sweep = 1.5 * pi;
-        const double v = clamp(knobNorm(k), 0.0, 1.0);
+        const double v = clamp(knobParam(k).normalized(), 0.0, 1.0);
         const double ra = r + 5.5;
         g.lineCap(LineCap::Round);
         g.globalAlpha(fade);
@@ -3436,7 +3407,7 @@ struct Spruce : Instrument {
         }
         if (act == PointerAction::Wheel) {
             const int k = knobAt(p.x(), p.y());
-            if (k >= 0) knobSet(k, 1, knobNorm(k) + p.wheel() * 0.025 * fine);
+            if (k >= 0) knobSet(k, 1, knobParam(k).normalized() + p.wheel() * 0.025 * fine);
         }
     }
 
@@ -3458,7 +3429,7 @@ struct Spruce : Instrument {
             }
             dragging = 1;
             dragKnob = k;
-            knobPos = knobNorm(k);
+            knobPos = knobParam(k).normalized();
             hotKnob = k;
             return;
         }

@@ -1628,29 +1628,27 @@ struct Sorrel : Effect {
             p.reset();
     }
 
+    const Param& knobParam(int k) const {
+        if (k == 0) return threshold;
+        if (k == 1) return hysteresis;
+        if (k == 2) return range;
+        if (k == 3) return ratioSet;
+        if (k == 4) return attack;
+        if (k == 5) return hold;
+        if (k == 6) return release;
+        if (k == 7) return keyHpf;
+        return keyLpf;
+    }
+
+    // Turning the high cut clockwise closes it.
     double knobValue(int k) const {
-        if (k == 0) return threshold.normalized();
-        if (k == 1) return hysteresis.normalized();
-        if (k == 2) return range.normalized();
-        if (k == 3) return ratioSet.normalized();
-        if (k == 4) return attack.normalized();
-        if (k == 5) return hold.normalized();
-        if (k == 6) return release.normalized();
-        if (k == 7) return keyHpf.normalized();
-        // The low-pass knob turns the other way: clockwise closes it.
-        return 1.0 - keyLpf.normalized();
+        const double v = knobParam(k).normalized();
+        return k < 0 || k >= 8 ? 1.0 - v : v;
     }
 
     void setKnob(int k, int how, double v) {
-        if (k == 0) act(how, threshold, v);
-        if (k == 1) act(how, hysteresis, v);
-        if (k == 2) act(how, range, v);
-        if (k == 3) act(how, ratioSet, v);
-        if (k == 4) act(how, attack, v);
-        if (k == 5) act(how, hold, v);
-        if (k == 6) act(how, release, v);
-        if (k == 7) act(how, keyHpf, v);
-        if (k == 8) act(how, keyLpf, 1.0 - v);
+        if (k < 0 || k >= 9) return;
+        act(how, knobParam(k), k == 8 ? 1.0 - v : v);
     }
 
     int knobAt(double x, double y) const {

@@ -1343,49 +1343,10 @@ struct Withy : Effect {
     }
 
     void fillSync(Canvas& g, int k, double x, double y) {
-        switch (k) {
-            case 0:
-                g.fillText("FREE", x, y);
-                break;
-            case 1:
-                g.fillText("4 BARS", x, y);
-                break;
-            case 2:
-                g.fillText("2 BARS", x, y);
-                break;
-            case 3:
-                g.fillText("1 BAR", x, y);
-                break;
-            case 4:
-                g.fillText("1/2", x, y);
-                break;
-            case 5:
-                g.fillText("1/4", x, y);
-                break;
-            case 6:
-                g.fillText("1/8", x, y);
-                break;
-            case 7:
-                g.fillText("1/16", x, y);
-                break;
-            case 8:
-                g.fillText("1/32", x, y);
-                break;
-            case 9:
-                g.fillText("1/4 T", x, y);
-                break;
-            case 10:
-                g.fillText("1/8 T", x, y);
-                break;
-            case 11:
-                g.fillText("1/16 T", x, y);
-                break;
-            case 12:
-                g.fillText("1/4 D", x, y);
-                break;
-            default:
-                g.fillText("1/8 D", x, y);
-        }
+        const Array<const char*, 14> labels = {"FREE",  "4 BARS", "2 BARS", "1 BAR", "1/2",
+                                               "1/4",   "1/8",    "1/16",   "1/32",  "1/4 T",
+                                               "1/8 T", "1/16 T", "1/4 D",  "1/8 D"};
+        g.fillText(labels[k >= 0 && k < labels.size() ? k : labels.size() - 1], x, y);
     }
 
     void fillStyleName(Canvas& g, int st, double x, double y) {
@@ -2147,36 +2108,26 @@ struct Withy : Effect {
         return 21.0;
     }
 
+    const Param& knobParam(int k) const {
+        if (k == 0) return delay;
+        if (k == 1) return width;
+        if (k == 2) return rate;
+        if (k == 3) return depth;
+        if (k == 4) return shimmer;
+        if (k == 5) return drift;
+        if (k == 6) return bloom;
+        if (k == 7) return age;
+        if (k == 8) return highCut;
+        if (k == 9) return lowKeep;
+        if (k == 10) return feedback;
+        if (k == 11) return mix;
+        return output;
+    }
+
+    // Turning the high cut clockwise closes it.
     double knobValue(int k) const {
-        switch (k) {
-            case 0:
-                return delay.normalized();
-            case 1:
-                return width.normalized();
-            case 2:
-                return rate.normalized();
-            case 3:
-                return depth.normalized();
-            case 4:
-                return shimmer.normalized();
-            case 5:
-                return drift.normalized();
-            case 6:
-                return bloom.normalized();
-            case 7:
-                return age.normalized();
-            case 8:
-                // The high cut turns the other way: clockwise closes it.
-                return 1.0 - highCut.normalized();
-            case 9:
-                return lowKeep.normalized();
-            case 10:
-                return feedback.normalized();
-            case 11:
-                return mix.normalized();
-            default:
-                return output.normalized();
-        }
+        const double v = knobParam(k).normalized();
+        return k == 8 ? 1.0 - v : v;
     }
 
     // Whether a knob applies now (its parameter's conditions).
@@ -2280,19 +2231,8 @@ struct Withy : Effect {
     }
 
     void setKnob(int k, int how, double v) {
-        if (k == 0) act(how, delay, v);
-        if (k == 1) act(how, width, v);
-        if (k == 2) act(how, rate, v);
-        if (k == 3) act(how, depth, v);
-        if (k == 4) act(how, shimmer, v);
-        if (k == 5) act(how, drift, v);
-        if (k == 6) act(how, bloom, v);
-        if (k == 7) act(how, age, v);
-        if (k == 8) act(how, highCut, how == 1 ? 1.0 - v : v);
-        if (k == 9) act(how, lowKeep, v);
-        if (k == 10) act(how, feedback, v);
-        if (k == 11) act(how, mix, v);
-        if (k == 12) act(how, output, v);
+        if (k < 0 || k >= 13) return;
+        act(how, knobParam(k), k == 8 && how == 1 ? 1.0 - v : v);
     }
 
     int knobAt(double x, double y) const {
