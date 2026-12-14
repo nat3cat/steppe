@@ -100,6 +100,9 @@ version store's change list for adjacent edits and undo within the same
 generation; branch jumps compare
 shared object identities. Track geometry changes rebuild the rows; other
 edits update affected controls, item indexes and old/new item footprints.
+Each row draws its items by start time, then by item id for equal starts.
+A press picks the last drawn item under the pointer, with comp seams and
+take badges keeping their priority.
 Unrelated FX parameter edits preserve TCP control/capture identity and do
 not rebuild or repaint the arrange view. The mixer retains its last displayed
 shared `Session` snapshot and skips unchanged strips by identity (§4.4).

@@ -286,12 +286,24 @@ void Lanes::rebuild() {
     for (const auto& e : s.items) {  // indexOf: the track's own row, never its lanes
         if (auto row = layout_.indexOf(e.value->track)) rowItems_[*row].push_back(e.id);
     }
-    for (auto& items : rowItems_)
-        std::sort(items.begin(), items.end(), [&](model::Id a, model::Id b) {
-            return model::itemSpan(s, *s.items.find(a)).startSec <
-                   model::itemSpan(s, *s.items.find(b)).startSec;
-        });
+    for (std::size_t row = 0; row < rowItems_.size(); ++row)
+        if (rowItems_[row].size() > 1) sortRow(row);
     invalidate();
+}
+
+void Lanes::sortRow(std::size_t row) {
+    // Resolve each timebase once. Drop moved or deleted ids in the same
+    // pass, even when a whole group has left this track.
+    const auto& s = layout_.session();
+    auto& ids = rowItems_[row];
+    std::vector<std::pair<double, model::Id>> starts;
+    starts.reserve(ids.size());
+    for (auto id : ids)
+        if (const auto* item = s.items.find(id); item && item->track == layout_.rows()[row].track)
+            starts.emplace_back(model::itemSpan(s, *item).startSec, id);
+    std::sort(starts.begin(), starts.end());  // id breaks ties, last drawn wins
+    ids.clear();
+    for (const auto& start : starts) ids.push_back(start.second);
 }
 
 void Lanes::updateIndex(const model::Session& before, const std::set<model::Id>& items,
@@ -301,17 +313,15 @@ void Lanes::updateIndex(const model::Session& before, const std::set<model::Id>&
     for (auto id : items) {
         const auto* old = before.items.find(id);
         const auto* now = after.items.find(id);
-        if (old && now && old->track == now->track &&
+        const bool sameRow = old && now && old->track == now->track;
+        if (sameRow &&
             model::itemSpan(before, *old).startSec == model::itemSpan(after, *now).startSec)
             continue;
-        if (old)
-            if (auto row = layout_.indexOf(old->track)) {
-                std::erase(rowItems_[*row], id);
-                dirty.insert(*row);
-            }
+        if (old && !sameRow)
+            if (auto row = layout_.indexOf(old->track)) dirty.insert(*row);
         if (now)
             if (auto row = layout_.indexOf(now->track)) {
-                rowItems_[*row].push_back(id);
+                if (!sameRow) rowItems_[*row].push_back(id);
                 dirty.insert(*row);
             }
     }
@@ -320,12 +330,8 @@ void Lanes::updateIndex(const model::Session& before, const std::set<model::Id>&
     if (dirty.empty()) return;
     ++indexStats_.rebuilds;
     for (auto row : dirty) {
-        auto& ids = rowItems_[row];
-        indexStats_.items += ids.size();
-        std::sort(ids.begin(), ids.end(), [&](auto a, auto b) {
-            return model::itemSpan(after, *after.items.find(a)).startSec <
-                   model::itemSpan(after, *after.items.find(b)).startSec;
-        });
+        sortRow(row);
+        indexStats_.items += rowItems_[row].size();
     }
 }
 

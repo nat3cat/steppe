@@ -2565,19 +2565,30 @@ TEST_CASE("unrelated FX edits in 200 tracks and 2000 items have bounded invalida
     }
     {
         model::EditTxn txn(current, version++);
-        txn.modify<model::Item>(items[0], [&](auto& item) {
-            item.track = tracks[1];
-            item.position = 1;
-        });
+        txn.modify<model::Item>(items[0], [&](auto& item) { item.track = tracks[1]; });
+        txn.modify<model::Item>(items[10], [](auto& item) { item.length = 2; });
         apply(txn, false, true, true);
-        CHECK(std::find(arrange->lanes().itemsInRow(0).begin(),
-                        arrange->lanes().itemsInRow(0).end(),
-                        items[0]) == arrange->lanes().itemsInRow(0).end());
+        const auto& from = arrange->lanes().itemsInRow(0);
+        CHECK(std::find(from.begin(), from.end(), items[0]) == from.end());
+        // Same start. The shorter, higher id stays on top even when the
+        // longer one has just joined this row.
+        const auto& to = arrange->lanes().itemsInRow(1);
+        REQUIRE(to.size() == 11);
+        CHECK(to[0] == items[0]);
+        CHECK(to[1] == items[10]);
+        const auto r = arrange->lanes().itemRect(1, *current.items.find(items[0]));
+        const auto front = arrange->gestures().hit({r.x + r.w / 4, r.y + r.h / 2});
+        const auto back = arrange->gestures().hit({r.x + 3 * r.w / 4, r.y + r.h / 2});
+        REQUIRE(front);
+        REQUIRE(back);
+        CHECK(front->item == items[10]);
+        CHECK(back->item == items[0]);
     }
     {
         model::EditTxn txn(current, version++);
         txn.remove<model::Item>(items[0]);
         apply(txn, false, true, true);
+        CHECK(arrange->lanes().itemsInRow(1).size() == 10);
     }
     // Jump back over the move and delete without an adjacent-version hint.
     arrange->show(edited);

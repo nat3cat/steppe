@@ -761,7 +761,6 @@ std::optional<ItemGestures::Hit> ItemGestures::hit(ui::Point p) const {
     if (!row || view_.trackLayout().rows()[*row].lane())
         return std::nullopt;  // a lane has no items
     const model::Session& s = view_.session();
-    const model::Id track = view_.trackLayout().rows()[*row].track;
     // A comp's seam, across the pieces' height: it moves the seam, never
     // trims the pieces beside it (that would break the comp).
     for (const CompSeam& seam : view_.lanes().compSeams(*row)) {
@@ -792,17 +791,19 @@ std::optional<ItemGestures::Hit> ItemGestures::hit(ui::Point p) const {
         h.seamLeft = seam.left;
         return h;
     }
-    std::optional<Hit> best;
-    double bestStart = -1e300;
-    for (const auto& e : s.items) {
-        const model::Item& it = *e.value;
-        if (it.track != track) continue;
+    // Start at the last item drawn at or before this pixel. A short
+    // foreground item can still leave a longer one underneath exposed.
+    const auto& ids = view_.lanes().itemsInRow(*row);
+    auto end = std::ranges::upper_bound(ids, p.x, {}, [&](model::Id id) {
+        return view_.lanes().itemRect(*row, *s.items.find(id)).x;
+    });
+    while (end != ids.begin()) {
         Hit h;
-        h.item = e.id;
+        h.item = *--end;
+        const auto& it = *s.items.find(h.item);
         h.row = *row;
         h.rect = view_.lanes().itemRect(*row, it);
-        if (!h.rect.contains(p) || startBeat(s, it) < bestStart) continue;
-        bestStart = startBeat(s, it);
+        if (!h.rect.contains(p)) continue;
         const ui::Rect& r = h.rect;
         const bool roomy = r.w > 4 * kHandle;
         if (it.takes.size() > 1 && p.x >= r.right() - 24 && p.x < r.right() - kHandle &&
@@ -826,9 +827,9 @@ std::optional<ItemGestures::Hit> ItemGestures::hit(ui::Point p) const {
             h.takeLane = std::min(index, it.takes.size() - 1);
             h.zone = Drag::Comp;
         }
-        best = h;
+        return h;
     }
-    return best;
+    return std::nullopt;
 }
 
 ui::Cursor ItemGestures::cursorAt(ui::Point p) const {

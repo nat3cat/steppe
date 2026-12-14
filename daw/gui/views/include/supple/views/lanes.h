@@ -129,6 +129,7 @@ class Lanes : public ui::Node {
 
   private:
     friend class LaneLabels;
+    void sortRow(std::size_t row);
     void drawAudio(const ui::GlFrame& frame, const ui::Rect& r, const model::Item& item,
                    const model::Take& take, const model::MediaSource& source, std::uint32_t rgba);
     // `heard`: the item's id when `take` is its active take, which a
