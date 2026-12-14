@@ -327,7 +327,10 @@ struct Soak {
                   .renderBlock = 128,
                   .renderAheadMs = 20,
                   .workers = 2,
-                  .verifyPlans = true} {
+                  .verifyPlans = true,
+                  // Checkpoints compare from the first frame after a seek. The device fade is
+                  // tested independently in test_device_transitions.
+                  .smoothTransport = false} {
         automaticCheckpoints = !explicitCheckpoints;
         root = supple::test::uniqueTempDir("supple-plan-soak-");
         const auto candidate = root;
