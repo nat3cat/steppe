@@ -417,6 +417,7 @@ struct Filter {
 
 // A filter slot's settings for the next tick, and the glides toward them.
 struct FilterNow {
+    int type = kOff;
     Ladder ladder;
     double g = 0.0;
     double gStep = 0.0;
@@ -1204,7 +1205,6 @@ struct Marram : Instrument {
     Array<OscSet, 4> osc;
     Array<FilterSet, 2> filt;
     bool parallel = false;
-    Array<int, 2> combWas;  // each filter's type, as update() last saw it
     Array<double, kUnison> detuneRatio;
     Array<double, kUnison> spreadAt;
     int copies = 1;
@@ -1278,7 +1278,6 @@ struct Marram : Instrument {
             for (int f = 0; f < 4; ++f) s.filter[f].comb.prepare(longest);
             silence(s);
         }
-        combWas.fill(kComb);  // prepared lines are empty
         restL = 0.0;
         restR = 0.0;
         restFade = exp(-1.0 / (0.003 * rate));
@@ -1316,16 +1315,6 @@ struct Marram : Instrument {
                    f1Vowel, f1Shift, f1Keytrack, f1Env, f1Velocity);
         loadFilter(filt[1], f2Type, f2Cutoff, f2Resonance, f2Slope, f2Mode, f2Feedback, f2Damping,
                    f2Vowel, f2Shift, f2Keytrack, f2Env, f2Velocity);
-        // A filter that becomes a comb starts from an empty line, not from
-        // what a note long gone left in it.
-        for (int f = 0; f < 2; ++f) {
-            if (filt[f].type == kComb && combWas[f] != kComb)
-                for (Voice& s : voice) {
-                    s.filter[f * 2].comb.clear();
-                    s.filter[f * 2 + 1].comb.clear();
-                }
-            combWas[f] = filt[f].type;
-        }
         // Routing: in series an oscillator sent to both enters filter 1.
         parallel = routing.index() == 1;
         for (int o = 0; o < 4; ++o) {
@@ -1396,10 +1385,7 @@ struct Marram : Instrument {
         dice.seed(notes * 7919 + 17);
         s.velocity = voiceVelocity(v);
         if (!s.sounding) {
-            for (int f = 0; f < 4; ++f) {
-                s.filter[f].clear();
-                if (filt[f / 2].type == kComb) s.filter[f].comb.clear();
-            }
+            for (Filter& f : s.filter) f.clear();
             for (int x = 0; x < 32; ++x) {
                 OscCopy& part = s.oscillators[x];
                 part.panAt = 2.0;
@@ -1595,14 +1581,25 @@ struct Marram : Instrument {
         FilterRead r;
         for (int f = 0; f < 2; ++f) {
             const FilterSet& c = filt[f];
+            // Switch algorithms and coefficients together, even for an edit
+            // between ticks. A newly selected comb starts with an empty line.
+            FilterNow& n = s.now[f];
+            const bool changed = snap || n.type != c.type;
+            n.type = c.type;
             if (c.type == kOff) continue;
+            if (changed && c.type == kComb) {
+                for (int ch = 0; ch < 2; ++ch) {
+                    Filter& filter = s.filter[f * 2 + ch];
+                    filter.comb.clear();
+                    filter.combLp = 0.0;
+                }
+            }
             if (f == 0)
                 readFilter(v, c, r, f1Cutoff, f1Resonance, f1Feedback, f1Damping, f1Vowel, f1Shift,
                            f1Drive);
             else
                 readFilter(v, c, r, f2Cutoff, f2Resonance, f2Feedback, f2Damping, f2Vowel, f2Shift,
                            f2Drive);
-            FilterNow& n = s.now[f];
             const double octs =
                 c.keytrack * keyOct + c.env * modEnv + c.velocity * s.velocity + driftCut;
             const double hz = clamp(r.cutoff * exp2(octs), 10.0, min(22000.0, 0.45 * rate));
@@ -1611,7 +1608,7 @@ struct Marram : Instrument {
                                  ? 4.0 * r.resonance
                                  : max(0.005, 2.0 * (1.0 - r.resonance) * (1.0 - r.resonance));
             const double delay = clamp(rate / max(hz, 25.0), 2.0, rate / 25.0);
-            if (snap) {
+            if (changed) {
                 n.g = g;
                 n.gStep = 0.0;
                 n.k = k;
@@ -1835,9 +1832,9 @@ struct Marram : Instrument {
     // --- Audio --------------------------------------------------------------------------------
 
     double filterOne(Filter& f, const FilterSet& c, const FilterNow& n, double x) {
-        if (c.type == kLadder) return f.ladder(x, n.ladder, c.steep);
-        if (c.type == kSvf) return f.svf(x * n.drive, n.g, n.k, c.mode);
-        if (c.type == kComb) return f.combFilter(x * n.drive, n.delay, n.feedback, n.damping);
+        if (n.type == kLadder) return f.ladder(x, n.ladder, c.steep);
+        if (n.type == kSvf) return f.svf(x * n.drive, n.g, n.k, c.mode);
+        if (n.type == kComb) return f.combFilter(x * n.drive, n.delay, n.feedback, n.damping);
         const double one = f.formantBand(0, x, n.fa1[0], n.fa2[0], n.fa3[0], n.fk[0]);
         const double two = f.formantBand(1, x, n.fa1[1], n.fa2[1], n.fa3[1], n.fk[1]);
         const double three = f.formantBand(2, x, n.fa1[2], n.fa2[2], n.fa3[2], n.fk[2]);
@@ -1848,8 +1845,8 @@ struct Marram : Instrument {
     // filter 2, d past both.
     double filters(Voice& s, int c, double a, double b, double d) {
         double one = a;
-        if (filt[0].type != kOff) one = filterOne(s.filter[c], filt[0], s.now[0], a);
-        if (filt[1].type == kOff) return one + b + d;
+        if (s.now[0].type != kOff) one = filterOne(s.filter[c], filt[0], s.now[0], a);
+        if (s.now[1].type == kOff) return one + b + d;
         if (parallel) return one + filterOne(s.filter[2 + c], filt[1], s.now[1], b) + d;
         return filterOne(s.filter[2 + c], filt[1], s.now[1], one + b) + d;
     }
@@ -1961,10 +1958,11 @@ struct Marram : Instrument {
                 const double yR = s.narrow ? yL : filters(s, 1, aR, bR, dR);
                 for (int f = 0; f < 2; ++f) {
                     FilterNow& n = s.now[f];
+                    if (n.type == kOff) continue;
                     n.g += n.gStep;
                     n.k += n.kStep;
                     n.delay += n.delayStep;
-                    if (filt[f].type == kLadder && (n.gStep != 0.0 || n.kStep != 0.0))
+                    if (n.type == kLadder && (n.gStep != 0.0 || n.kStep != 0.0))
                         n.ladder.tune(n.g, n.k, n.drive);
                 }
                 s.ampL += s.ampLStep;
