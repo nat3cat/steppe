@@ -22,6 +22,7 @@
 #include <numeric>
 #include <regex>
 #include <set>
+#include <string_view>
 #include <thread>
 
 #include "app_actions.h"
@@ -114,6 +115,8 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         return *r;
     }
     json::Value notes() { return exec("midi.notes", R"({"item":")" + item + R"("})")["notes"]; }
+    // The undo history's length: one edit, one step.
+    std::size_t steps() { return exec("history.list", "{}")["versions"].size(); }
     // The Lanes menu's rows, a checked one as "[x] label"; the menu is closed again.
     std::vector<std::string> lanesMenu() {
         REQUIRE(root->click("midi.lanes"));
@@ -158,6 +161,10 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         e.mods = mods;
         root->pointer(e);
         frame();
+    }
+    void click(ui::Point p, int clicks = 1, unsigned mods = 0) {
+        pointer(ui::PointerEvent::Type::Down, p, clicks, mods);
+        pointer(ui::PointerEvent::Type::Up, p, clicks, mods);
     }
     void drag(ui::Point from, ui::Point to, unsigned mods = 0) {
         pointer(ui::PointerEvent::Type::Down, from, 1, mods);
@@ -291,8 +298,7 @@ TEST_CASE("MIDI editor: a double-click on the strip's chords edits them with the
         f.frame();
     };
     // On a chord's name: the ruler's chord field, holding it.
-    f.pointer(ui::PointerEvent::Type::Down, {x(4.1), row}, 2);
-    f.pointer(ui::PointerEvent::Type::Up, {x(4.1), row}, 2);
+    f.click({x(4.1), row}, 2);
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText() == "Cmaj7");
     type("Dmin7", SDLK_RETURN);
@@ -303,8 +309,7 @@ TEST_CASE("MIDI editor: a double-click on the strip's chords edits them with the
     const double grid = f.editor->state().grid;
     REQUIRE(grid > 0);
     const double at = std::round(6.6 / grid) * grid;
-    f.pointer(ui::PointerEvent::Type::Down, {x(6.6), row}, 2);
-    f.pointer(ui::PointerEvent::Type::Up, {x(6.6), row}, 2);
+    f.click({x(6.6), row}, 2);
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText().empty());
     type("G7", SDLK_TAB);
@@ -413,26 +418,23 @@ TEST_CASE("MIDI editor: the key button makes drags and arrows move by scale degr
     f.frame();
     CHECK(key->enabled);
     const ui::Rect box = key->bounds();
-    f.pointer(ui::PointerEvent::Type::Down, {box.x + box.w / 2, box.y + box.h / 2});
-    f.pointer(ui::PointerEvent::Type::Up, {box.x + box.w / 2, box.y + box.h / 2});
+    f.click({box.x + box.w / 2, box.y + box.h / 2});
     REQUIRE(key->on());
     CHECK(s.degrees);
     f.snapshot("midi-key-button.png");
     auto pitch = [&](int i) { return static_cast<int>(f.notes().at(i).find("pitch")->asInt()); };
-    auto history = [&] { return f.exec("history.list", "{}").find("versions")->size(); };
-    auto n = history();
+    auto n = f.steps();
     // Up: E4 to F4, one degree of C major, in one step; Down back.
-    f.pointer(ui::PointerEvent::Type::Down, f.at(1.5, 64));
-    f.pointer(ui::PointerEvent::Type::Up, f.at(1.5, 64));
+    f.click(f.at(1.5, 64));
     REQUIRE(s.selected == std::set<std::size_t>{1});
     f.root->key(SDLK_UP, 0);
     f.frame();
     CHECK(pitch(1) == 65);
-    CHECK(history() == ++n);
+    CHECK(f.steps() == ++n);
     f.root->key(SDLK_DOWN, 0);
     f.frame();
     CHECK(pitch(1) == 64);
-    CHECK(history() == ++n);
+    CHECK(f.steps() == ++n);
     // A drag three rows up from C4 (to Eb4's row): the nearest scale pitch,
     // D4, as the preview showed it, one step.
     f.pointer(ui::PointerEvent::Type::Down, f.at(0.5, 60));
@@ -441,7 +443,7 @@ TEST_CASE("MIDI editor: the key button makes drags and arrows move by scale degr
     CHECK(s.dDegrees == 1);
     f.pointer(ui::PointerEvent::Type::Up, f.at(0.5, 63));
     CHECK(pitch(0) == 62);
-    CHECK(history() == ++n);
+    CHECK(f.steps() == ++n);
     // G4 at the item's beat 2 is in A major's span, where G is not a scale
     // pitch: one degree up from it is G#4, in the preview and in the commit.
     f.pointer(ui::PointerEvent::Type::Down, f.at(2.5, 67));
@@ -449,7 +451,7 @@ TEST_CASE("MIDI editor: the key button makes drags and arrows move by scale degr
     CHECK(s.dDegrees == 1);
     f.pointer(ui::PointerEvent::Type::Up, f.at(2.5, 68));
     CHECK(pitch(2) == 68);
-    CHECK(history() == ++n);
+    CHECK(f.steps() == ++n);
     // Moved in time and up together: the degree counts in the key where the
     // note lands (D4 dragged into A major's span and to E4's row: one degree).
     // Halfway between two scale pitches, the note stays where it is.
@@ -469,15 +471,14 @@ TEST_CASE("MIDI editor: the key button makes drags and arrows move by scale degr
     CHECK(index(2, 64));  // the dragged note
     CHECK(index(2, 68));
     CHECK(index(1, 64));
-    CHECK(history() == ++n);
+    CHECK(f.steps() == ++n);
     // The degree actions are there to bind; off, the arrows are semitones.
     REQUIRE(index(1, 64));
     s.selected = {*index(1, 64)};
     REQUIRE(f.actions->run("ui.midi.notes.degree_up"));
     f.frame();
     REQUIRE(index(1, 65));
-    f.pointer(ui::PointerEvent::Type::Down, {box.x + box.w / 2, box.y + box.h / 2});
-    f.pointer(ui::PointerEvent::Type::Up, {box.x + box.w / 2, box.y + box.h / 2});
+    f.click({box.x + box.w / 2, box.y + box.h / 2});
     CHECK_FALSE(s.degrees);
     s.selected = {*index(1, 65)};
     f.root->focus(f.editor->roll());
@@ -544,8 +545,7 @@ TEST_CASE("MIDI CC lane edits only its displayed channel in one undo step") {
     const auto steps = f.app->versions().history(1000).size();
     const auto bounds = f.root->find("midi.cc")->bounds();
     const ui::Point p{f.at(0.05, 60).x, bounds.y + bounds.h / 2};
-    f.pointer(ui::PointerEvent::Type::Down, p);
-    f.pointer(ui::PointerEvent::Type::Up, p);
+    f.click(p);
     const auto after = f.exec("midi.notes", R"({"item":")" + f.item + R"("})")["cc"];
     REQUIRE(after.size() == 2);
     bool preserved = false;
@@ -1102,8 +1102,7 @@ TEST_CASE("MIDI editor: open, draw, select, move, resize, transpose, delete, vel
     CHECK(f.notes().at(0).find("length")->asDouble() == doctest::Approx(1.5));
 
     // Keys: Up transposes the selection, Delete removes it.
-    f.pointer(ui::PointerEvent::Type::Down, f.at(0.5, 60));
-    f.pointer(ui::PointerEvent::Type::Up, f.at(0.5, 60));
+    f.click(f.at(0.5, 60));
     REQUIRE(s.selected.size() == 1);
     f.root->key(SDLK_UP, 0);
     f.frame();
@@ -1157,11 +1156,10 @@ TEST_CASE("MIDI editor: the CC lane draws a ramp in one step, erases, and switch
                                  static_cast<int>(c.find("value")->asInt()));
         return out;
     };
-    auto steps = [&] { return f.exec("history.list", "{}")["versions"].size(); };
     const ui::Rect lane = f.root->find("midi.cc")->bounds();
     REQUIRE(lane.h > 20);
     const auto xAt = [&](double beat) { return f.at(beat, 60).x + 1; };
-    const auto s0 = steps();
+    const auto s0 = f.steps();
     // Draw from beat 0 (low) to beat 2 (high).
     f.pointer(ui::PointerEvent::Type::Down, {xAt(0.0), lane.bottom() - 8});
     f.pointer(ui::PointerEvent::Type::Move, {xAt(1.0), lane.y + lane.h / 2});
@@ -1173,7 +1171,7 @@ TEST_CASE("MIDI editor: the CC lane draws a ramp in one step, erases, and switch
     CHECK(drawn.back().first == doctest::Approx(2.0));
     CHECK(drawn.front().second < 30);
     CHECK(drawn.back().second > 100);
-    CHECK(steps() == s0 + 1);
+    CHECK(f.steps() == s0 + 1);
     // Right-drag erases the span.
     ui::PointerEvent down{ui::PointerEvent::Type::Down, {xAt(0.9), lane.y + 10}, 3};
     f.root->pointer(down);
@@ -1189,8 +1187,7 @@ TEST_CASE("MIDI editor: the CC lane draws a ramp in one step, erases, and switch
     f.pickLane("CC 7 volume");
     CHECK(s.ccNumber == 7);
     CHECK(s.cc.empty());
-    f.pointer(ui::PointerEvent::Type::Down, {xAt(1.0), lane.y + 10});
-    f.pointer(ui::PointerEvent::Type::Up, {xAt(1.0), lane.y + 10});
+    f.click({xAt(1.0), lane.y + 10});
     CHECK(cc(7).size() == 1);
     CHECK(cc(1).size() == 1);
     f.snapshot("midi-editor-cc.png");
@@ -1315,6 +1312,75 @@ TEST_CASE("MIDI editor: the notation panel compiles live, writes back, and follo
     CHECK_FALSE(f.editor->isOpen());
 }
 
+namespace {
+
+// The routing matrix in a floating panel of its own. The panel's title is
+// the matrix's to set.
+struct Routing {
+    gui::FloatingPanel panel;
+    gui::RoutingMatrix matrix;
+    explicit Routing(Fixture& f, int width = 860)
+        : panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", width, 560, 800,
+                360),
+          matrix(panel, *f.actions, *f.dispatcher, *f.app) {}
+    ui::Root& root() { return panel.root(); }
+    void open() {
+        matrix.open();
+        root().frame(false);
+    }
+    // The first row of source `id` (its main pair), and of `pair` when given.
+    std::size_t row(const std::string& id, int pair = 0) const {
+        const auto& sources = matrix.model().sources;
+        for (std::size_t i = 0; i < sources.size(); ++i)
+            if (sources[i].id == id && (pair == 0 || sources[i].pair == pair)) return i;
+        FAIL("no source " << id);
+        return 0;
+    }
+    // The first column of destination `id`, of `kind` when given.
+    std::size_t col(const std::string& id, std::string_view kind = {}) const {
+        const auto& destinations = matrix.model().destinations;
+        for (std::size_t i = 0; i < destinations.size(); ++i)
+            if (destinations[i].id == id && (kind.empty() || destinations[i].kind == kind))
+                return i;
+        FAIL("no destination " << id);
+        return 0;
+    }
+    // The id of the source row named `name` (the fixture's channel is "Keys").
+    std::string named(const std::string& name) const {
+        for (const auto& s : matrix.model().sources)
+            if (s.name == name) return s.id;
+        FAIL("no source named " << name);
+        return {};
+    }
+    // A press and release of `button` at `at`.
+    void click(ui::Point at, int button = 1, int clicks = 1) {
+        root().pointer({ui::PointerEvent::Type::Down, at, button, clicks});
+        root().pointer({ui::PointerEvent::Type::Up, at, button, clicks});
+    }
+    // A right-click on column `col`'s header, through the grid's own pointer path.
+    bool headerMenu(std::size_t col) {
+        const ui::Rect b = matrix.grid()->bounds();
+        ui::PointerEvent click;
+        click.type = ui::PointerEvent::Type::Down;
+        click.button = 3;
+        click.pos = {b.x + 190 + static_cast<float>(col) * 22 + 11, b.y + 60};
+        const bool heard = matrix.grid()->onPointer(click);
+        root().frame(false);
+        return heard;
+    }
+    // Clicks row `index` (rows are 26 units) of the open menu `menu`.
+    void menuRow(const char* menu, int index) {
+        const ui::Node* m = root().find(menu);
+        REQUIRE_MESSAGE(m, menu);
+        const ui::Point at{m->bounds().x + 30, m->bounds().y + static_cast<float>(index) * 26 + 13};
+        root().pointer({ui::PointerEvent::Type::Move, at});
+        click(at);
+        root().frame(false);
+    }
+};
+
+}  // namespace
+
 TEST_CASE("routing matrix: rules shown, a double click sends, the send edits and goes") {
     Fixture f;
     if (!f.ok) return;
@@ -1323,109 +1389,83 @@ TEST_CASE("routing matrix: rules shown, a double click sends, the send edits and
     const std::string verb =
         f.exec("track.add", R"({"type":"buss","name":"Verb"})")["track"].asString();
     f.exec("route.add", R"({"from":")" + verb + R"(","to":")" + drums + R"("})");
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 860,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
-    matrix.open();
-    panel.root().frame(false);
+    Routing routing(f);
+    auto& matrix = routing.matrix;
+    routing.open();
     REQUIRE(matrix.isOpen());
-    CHECK(std::string(SDL_GetWindowTitle(panel.window()->sdl())) == "Routing");
-    CHECK(panel.root().find("routing.title")->valueText() ==
-          SDL_GetWindowTitle(panel.window()->sdl()));
+    CHECK(std::string(SDL_GetWindowTitle(routing.panel.window()->sdl())) == "Routing");
+    CHECK(routing.root().find("routing.title")->valueText() ==
+          SDL_GetWindowTitle(routing.panel.window()->sdl()));
     const auto& m = matrix.model();
-    auto row = [&](const std::string& id) {
-        for (std::size_t i = 0; i < m.sources.size(); ++i)
-            if (m.sources[i].id == id) return i;
-        FAIL("no source " << id);
-        return std::size_t{0};
-    };
-    auto col = [&](const std::string& id) {
-        for (std::size_t i = 0; i < m.destinations.size(); ++i)
-            if (m.destinations[i].id == id) return i;
-        FAIL("no destination " << id);
-        return std::size_t{0};
-    };
-    std::string keys;
-    for (const auto& s : m.sources)
-        if (s.name == "Keys") keys = s.id;
-    REQUIRE_FALSE(keys.empty());
+    const std::string keys = routing.named("Keys");
     // Rules: a channel takes no strip audio; the master is terminal; Drums -> Verb feeds back.
-    CHECK_FALSE(m.blocked(row(drums), col(keys)).empty());
-    CHECK_FALSE(m.blocked(row("tr_0"), col(drums)).empty());
-    CHECK(m.blocked(row(drums), col(verb)).find("feed back") != std::string::npos);
-    CHECK(m.blocked(row(keys), col(drums)).empty());
+    CHECK_FALSE(m.blocked(routing.row(drums), routing.col(keys)).empty());
+    CHECK_FALSE(m.blocked(routing.row("tr_0"), routing.col(drums)).empty());
+    CHECK(m.blocked(routing.row(drums), routing.col(verb)).find("feed back") != std::string::npos);
+    CHECK(m.blocked(routing.row(keys), routing.col(drums)).empty());
     // Hovering a blocked cell says why.
     auto* grid = matrix.grid();
     REQUIRE(grid);
-    f.snapshot("routing-open.png", &panel.root());
+    f.snapshot("routing-open.png", &routing.root());
     // A click on an allowed cell selects it; a double click there sends (one
     // version) and the new send is the one the controls show.
     const auto v = f.app->head().version;
-    REQUIRE(matrix.clickCell(row(keys), col(drums)));
+    REQUIRE(matrix.clickCell(routing.row(keys), routing.col(drums)));
     CHECK(f.app->head().version == v);
-    CHECK(matrix.isSelected(row(keys), col(drums)));
-    REQUIRE(matrix.doubleClickCell(row(keys), col(drums)));
+    CHECK(matrix.isSelected(routing.row(keys), routing.col(drums)));
+    REQUIRE(matrix.doubleClickCell(routing.row(keys), routing.col(drums)));
     CHECK(f.app->head().version == v + 1);
     REQUIRE(matrix.selectedSend());
-    CHECK(m.sendsAt(row(keys), col(drums)).size() == 1);
+    CHECK(m.sendsAt(routing.row(keys), routing.col(drums)).size() == 1);
     // A blocked double click changes nothing.
-    CHECK_FALSE(matrix.doubleClickCell(row(drums), col(verb)));
+    CHECK_FALSE(matrix.doubleClickCell(routing.row(drums), routing.col(verb)));
     CHECK(f.app->head().version == v + 1);
-    REQUIRE(matrix.clickCell(row(keys), col(drums)));
+    REQUIRE(matrix.clickCell(routing.row(keys), routing.col(drums)));
     // Edit the send: the level (the fader's one-shot: a double click or the
     // wheel), pre-fader, mute; then remove it.
     REQUIRE(matrix.volumeControl());
     matrix.volumeControl()->onChange(-6.0, ui::Gesture::Set);
-    CHECK(m.sendsAt(row(keys), col(drums)).front()->volumeDb == doctest::Approx(-6.0));
-    CHECK(panel.root().find("routing.volume.value")->valueText() == "-6.0 dB");
-    REQUIRE(panel.root().click("routing.tap.pre"));
-    CHECK(m.sendsAt(row(keys), col(drums)).front()->tap == "pre_fader");
-    REQUIRE(panel.root().click("routing.mute"));
-    CHECK(m.sendsAt(row(keys), col(drums)).front()->mute);
-    f.snapshot("routing-send.png", &panel.root());
+    CHECK(m.sendsAt(routing.row(keys), routing.col(drums)).front()->volumeDb ==
+          doctest::Approx(-6.0));
+    CHECK(routing.root().find("routing.volume.value")->valueText() == "-6.0 dB");
+    REQUIRE(routing.root().click("routing.tap.pre"));
+    CHECK(m.sendsAt(routing.row(keys), routing.col(drums)).front()->tap == "pre_fader");
+    REQUIRE(routing.root().click("routing.mute"));
+    CHECK(m.sendsAt(routing.row(keys), routing.col(drums)).front()->mute);
+    f.snapshot("routing-send.png", &routing.root());
     // Channels: the menu's second row swaps left and right (route.set channels).
-    REQUIRE(panel.root().click("routing.channels"));
-    panel.root().frame(false);
-    ui::Node* menu = panel.root().find("routing.channels.menu");
-    REQUIRE(menu);
-    const ui::Point swapRow{menu->bounds().x + 30, menu->bounds().y + 26 + 13};
-    panel.root().pointer({ui::PointerEvent::Type::Move, swapRow});
-    panel.root().pointer({ui::PointerEvent::Type::Down, swapRow, 1});
-    panel.root().pointer({ui::PointerEvent::Type::Up, swapRow, 1});
-    panel.root().frame(false);
-    CHECK(m.sendsAt(row(keys), col(drums)).front()->mapTo == std::vector<int>{2, 1});
-    CHECK(panel.root().find("routing.channels")->valueText() == "Swap R/L");
+    REQUIRE(routing.root().click("routing.channels"));
+    routing.root().frame(false);
+    routing.menuRow("routing.channels.menu", 1);
+    CHECK(m.sendsAt(routing.row(keys), routing.col(drums)).front()->mapTo ==
+          std::vector<int>{2, 1});
+    CHECK(routing.root().find("routing.channels")->valueText() == "Swap R/L");
     // A 4-channel destination offers its aux pair (ADR-0020): row 7, "1/2 -> 3/4".
     f.exec("track.set", R"({"track":")" + drums + R"(","channels":4})");
     matrix.sync();
-    REQUIRE(panel.root().click("routing.channels"));
-    panel.root().frame(false);
-    menu = panel.root().find("routing.channels.menu");
-    REQUIRE(menu);
-    const ui::Point auxRow{menu->bounds().x + 30, menu->bounds().y + 7 * 26 + 13};
-    panel.root().pointer({ui::PointerEvent::Type::Move, auxRow});
-    panel.root().pointer({ui::PointerEvent::Type::Down, auxRow, 1});
-    panel.root().pointer({ui::PointerEvent::Type::Up, auxRow, 1});
-    panel.root().frame(false);
-    CHECK(m.sendsAt(row(keys), col(drums)).front()->mapTo == std::vector<int>{3, 4});
-    CHECK(panel.root().find("routing.channels")->valueText() == "1/2\u21923/4");
-    REQUIRE(panel.root().click("routing.phase"));
-    CHECK(m.sendsAt(row(keys), col(drums)).front()->phaseInvert);
-    f.snapshot("routing-channels.png", &panel.root());
-    REQUIRE(panel.root().click("routing.remove"));
-    CHECK(m.sendsAt(row(keys), col(drums)).empty());
+    REQUIRE(routing.root().click("routing.channels"));
+    routing.root().frame(false);
+    routing.menuRow("routing.channels.menu", 7);
+    CHECK(m.sendsAt(routing.row(keys), routing.col(drums)).front()->mapTo ==
+          std::vector<int>{3, 4});
+    CHECK(routing.root().find("routing.channels")->valueText() == "1/2\u21923/4");
+    REQUIRE(routing.root().click("routing.phase"));
+    CHECK(m.sendsAt(routing.row(keys), routing.col(drums)).front()->phaseInvert);
+    f.snapshot("routing-channels.png", &routing.root());
+    REQUIRE(routing.root().click("routing.remove"));
+    CHECK(m.sendsAt(routing.row(keys), routing.col(drums)).empty());
     // Changes from elsewhere arrive on sync.
     f.exec("route.add", R"({"from":")" + keys + R"(","to":")" + verb + R"("})");
     matrix.sync();
-    CHECK(m.sendsAt(row(keys), col(verb)).size() == 1);
+    CHECK(m.sendsAt(routing.row(keys), routing.col(verb)).size() == 1);
     // A double click on the parent's cell toggles the parent send.
-    REQUIRE(matrix.doubleClickCell(row(keys), col("tr_0")));
+    REQUIRE(matrix.doubleClickCell(routing.row(keys), routing.col("tr_0")));
     CHECK_FALSE(f.app->head().tracks.find(*model::Id::parse(keys))->parentSend.enabled);
-    REQUIRE(matrix.doubleClickCell(row(keys), col("tr_0")));
+    REQUIRE(matrix.doubleClickCell(routing.row(keys), routing.col("tr_0")));
     CHECK(f.app->head().tracks.find(*model::Id::parse(keys))->parentSend.enabled);
-    REQUIRE(panel.root().click("routing.close"));
+    REQUIRE(routing.root().click("routing.close"));
     CHECK_FALSE(matrix.isOpen());
-    CHECK(panel.root().focused() == nullptr);
+    CHECK(routing.root().focused() == nullptr);
 }
 
 TEST_CASE("routing matrix: a rack's In modules are columns; a cell sends into one") {
@@ -1436,50 +1476,36 @@ TEST_CASE("routing matrix: a rack's In modules are columns; a cell sends into on
         f.exec("rack.add", R"({"track":")" + synth + R"("})")["rack"].asString();
     const std::string in =
         f.exec("module.add", R"({"rack":")" + rack + R"(","type":"in"})")["module"].asString();
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 860,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
-    matrix.open();
-    panel.root().frame(false);
+    Routing routing(f);
+    auto& matrix = routing.matrix;
+    routing.open();
     REQUIRE(matrix.isOpen());
     const auto& m = matrix.model();
-    auto row = [&](const std::string& id, int pair = 1) {
-        for (std::size_t i = 0; i < m.sources.size(); ++i)
-            if (m.sources[i].id == id && m.sources[i].pair == pair) return i;
-        FAIL("no source " << id);
-        return std::size_t{0};
-    };
-    std::size_t col = m.destinations.size();
-    for (std::size_t i = 0; i < m.destinations.size(); ++i)
-        if (m.destinations[i].id == in) col = i;
-    REQUIRE(col < m.destinations.size());
+    const std::size_t col = routing.col(in);
     // The In module's column follows its channel's, named as the input menu names an Out.
     CHECK(m.destinations[col].kind == "module");
     CHECK(m.destinations[col].name == "Synth \u00bb In 1");
     CHECK(m.destinations[col].track == synth);
     REQUIRE(col > 0);
     CHECK(m.destinations[col - 1].id == synth);
-    std::string keys;
-    for (const auto& s : m.sources)
-        if (s.name == "Keys") keys = s.id;
-    REQUIRE_FALSE(keys.empty());
+    const std::string keys = routing.named("Keys");
     // The rack's own channel would feed back (its Out is the channel's input);
     // the master is terminal; another channel may send.
-    CHECK(m.blocked(row(synth), col) ==
+    CHECK(m.blocked(routing.row(synth, 1), col) ==
           "it would feed back: Synth (rack) -> Synth -> Synth (rack)");  // by name
-    CHECK_FALSE(m.blocked(row("tr_0"), col).empty());
-    CHECK(m.blocked(row(keys), col).empty());
+    CHECK_FALSE(m.blocked(routing.row("tr_0", 1), col).empty());
+    CHECK(m.blocked(routing.row(keys, 1), col).empty());
     // The rack's Out route is the channel's input, not a send.
     CHECK(m.sends.empty());
     CHECK(matrix.status().starts_with("0 sends"));
-    CHECK_FALSE(matrix.doubleClickCell(row(synth), col));
+    CHECK_FALSE(matrix.doubleClickCell(routing.row(synth, 1), col));
     // A double click sends Keys into the In module (route.add {to: mo_N}), one version.
     const auto v = f.app->head().version;
-    REQUIRE(matrix.clickCell(row(keys), col));
-    REQUIRE(matrix.doubleClickCell(row(keys), col));
+    REQUIRE(matrix.clickCell(routing.row(keys, 1), col));
+    REQUIRE(matrix.doubleClickCell(routing.row(keys, 1), col));
     CHECK(f.app->head().version == v + 1);
-    REQUIRE(m.sendsAt(row(keys), col).size() == 1);
-    const std::string send = m.sendsAt(row(keys), col).front()->id;
+    REQUIRE(m.sendsAt(routing.row(keys, 1), col).size() == 1);
+    const std::string send = m.sendsAt(routing.row(keys, 1), col).front()->id;
     CHECK(matrix.selectedSend() == send);
     const model::Route* r = f.app->head().routes.find(*model::Id::parse(send));
     REQUIRE(r);
@@ -1490,23 +1516,23 @@ TEST_CASE("routing matrix: a rack's In modules are columns; a cell sends into on
     REQUIRE(matrix.volumeControl());
     matrix.volumeControl()->onChange(-6.0, ui::Gesture::Set);
     CHECK(f.app->head().routes.find(*model::Id::parse(send))->volumeDb == doctest::Approx(-6.0));
-    REQUIRE(panel.root().click("routing.tap.pre"));
-    CHECK(m.sendsAt(row(keys), col).front()->tap == "pre_fader");
-    REQUIRE(panel.root().click("routing.mute"));
-    CHECK(m.sendsAt(row(keys), col).front()->mute);
-    f.snapshot("routing-rack-in.png", &panel.root());
+    REQUIRE(routing.root().click("routing.tap.pre"));
+    CHECK(m.sendsAt(routing.row(keys, 1), col).front()->tap == "pre_fader");
+    REQUIRE(routing.root().click("routing.mute"));
+    CHECK(m.sendsAt(routing.row(keys, 1), col).front()->mute);
+    f.snapshot("routing-rack-in.png", &routing.root());
     // Remove takes it away.
-    REQUIRE(panel.root().click("routing.remove"));
-    CHECK(m.sendsAt(row(keys), col).empty());
+    REQUIRE(routing.root().click("routing.remove"));
+    CHECK(m.sendsAt(routing.row(keys, 1), col).empty());
     CHECK_FALSE(f.app->head().routes.find(*model::Id::parse(send)));
     // An auxiliary pair sends into the In module's pair (ADR-0021).
     f.exec("track.set", R"({"track":")" + keys + R"(","channels":4})");
     matrix.sync();
-    REQUIRE(matrix.doubleClickCell(row(keys, 3), col));
-    REQUIRE(m.sendsAt(row(keys, 3), col).size() == 1);
-    CHECK(m.sendsAt(row(keys), col).empty());
-    const model::Route* aux =
-        f.app->head().routes.find(*model::Id::parse(m.sendsAt(row(keys, 3), col).front()->id));
+    REQUIRE(matrix.doubleClickCell(routing.row(keys, 3), col));
+    REQUIRE(m.sendsAt(routing.row(keys, 3), col).size() == 1);
+    CHECK(m.sendsAt(routing.row(keys, 1), col).empty());
+    const model::Route* aux = f.app->head().routes.find(
+        *model::Id::parse(m.sendsAt(routing.row(keys, 3), col).front()->id));
     REQUIRE(aux);
     CHECK(aux->to.module == model::Id::parse(in));
     CHECK(aux->channels.from == std::vector<int>{3, 4});
@@ -1521,53 +1547,36 @@ TEST_CASE("routing matrix: a rack's Out rows send to busses and masters only (AD
     const std::string out = added.find("out")->asString();
     const std::string verb =
         f.exec("track.add", R"({"type":"buss","name":"Verb"})")["track"].asString();
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 860,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
-    matrix.open();
-    panel.root().frame(false);
+    Routing routing(f);
+    auto& matrix = routing.matrix;
+    routing.open();
     REQUIRE(matrix.isOpen());
     const auto& m = matrix.model();
-    auto row = [&](const std::string& id) {
-        for (std::size_t i = 0; i < m.sources.size(); ++i)
-            if (m.sources[i].id == id && m.sources[i].pair == 1) return i;
-        FAIL("no source " << id);
-        return std::size_t{0};
-    };
-    auto col = [&](const std::string& id) {
-        for (std::size_t i = 0; i < m.destinations.size(); ++i)
-            if (m.destinations[i].id == id && m.destinations[i].kind == "track") return i;
-        FAIL("no destination " << id);
-        return std::size_t{0};
-    };
-    std::string keys;
-    for (const auto& s : m.sources)
-        if (s.name == "Keys") keys = s.id;
-    REQUIRE_FALSE(keys.empty());
+    const std::string keys = routing.named("Keys");
     // The Out's row follows its channel's, one level in, named as the input menu names it.
-    const std::size_t o = row(out);
-    CHECK(o == row(synth) + 1);
+    const std::size_t o = routing.row(out, 1);
+    CHECK(o == routing.row(synth, 1) + 1);
     CHECK(m.sources[o].type == "rack_out");
     CHECK(m.sources[o].name == "Synth » Out 1");
-    CHECK(m.sources[o].depth == m.sources[row(synth)].depth + 1);
+    CHECK(m.sources[o].depth == m.sources[routing.row(synth, 1)].depth + 1);
     // Busses and masters are open; channels (its own and others) are not.
-    CHECK(m.blocked(o, col(verb)).empty());
-    CHECK(m.blocked(o, col("tr_0")).empty());
-    CHECK(m.blocked(o, col(keys)) == "a rack's Out sends to busses and masters");
-    CHECK_FALSE(m.blocked(o, col(synth)).empty());
+    CHECK(m.blocked(o, routing.col(verb, "track")).empty());
+    CHECK(m.blocked(o, routing.col("tr_0", "track")).empty());
+    CHECK(m.blocked(o, routing.col(keys, "track")) == "a rack's Out sends to busses and masters");
+    CHECK_FALSE(m.blocked(o, routing.col(synth, "track")).empty());
     // The hover text names the home whose mute and solo a send follows.
     CHECK(m.sources[o].track == synth);
-    CHECK(matrix.hoverText(o, col(verb)) ==
+    CHECK(matrix.hoverText(o, routing.col(verb, "track")) ==
           "Synth » Out 1 → Verb: double-click to send; follows Synth's mute and solo");
     // Its being the channel's input is not a send.
     CHECK(m.sends.empty());
-    CHECK_FALSE(matrix.doubleClickCell(o, col(keys)));
+    CHECK_FALSE(matrix.doubleClickCell(o, routing.col(keys, "track")));
     // A double click sends it to the buss, one version.
     const auto v = f.app->head().version;
-    REQUIRE(matrix.doubleClickCell(o, col(verb)));
+    REQUIRE(matrix.doubleClickCell(o, routing.col(verb, "track")));
     CHECK(f.app->head().version == v + 1);
-    REQUIRE(m.sendsAt(o, col(verb)).size() == 1);
-    const std::string send = m.sendsAt(o, col(verb)).front()->id;
+    REQUIRE(m.sendsAt(o, routing.col(verb, "track")).size() == 1);
+    const std::string send = m.sendsAt(o, routing.col(verb, "track")).front()->id;
     CHECK(matrix.selectedSend() == send);
     const model::Route* r = f.app->head().routes.find(*model::Id::parse(send));
     REQUIRE(r);
@@ -1578,29 +1587,29 @@ TEST_CASE("routing matrix: a rack's Out rows send to busses and masters only (AD
     REQUIRE(matrix.volumeControl());
     matrix.volumeControl()->onChange(-6.0, ui::Gesture::Set);
     CHECK(f.app->head().routes.find(*model::Id::parse(send))->volumeDb == doctest::Approx(-6.0));
-    CHECK(matrix.hoverText(o, col(verb))
+    CHECK(matrix.hoverText(o, routing.col(verb, "track"))
               .ends_with("; follows Synth's mute and solo — click to select"));
-    CHECK(matrix.hoverText(o, col(verb)).find("post_fader") == std::string::npos);
+    CHECK(matrix.hoverText(o, routing.col(verb, "track")).find("post_fader") == std::string::npos);
     CHECK(matrix.volumeControl()->enabled);
     CHECK_FALSE(matrix.panControl()->enabled);
     for (const char* id : {"routing.tap.post", "routing.tap.pre", "routing.tap.prefx",
                            "routing.channels", "routing.phase"}) {
         CAPTURE(id);
-        const auto* control = panel.root().find(id);
+        const auto* control = routing.root().find(id);
         REQUIRE(control);
         CHECK_FALSE(control->enabled);
     }
-    REQUIRE(panel.root().click("routing.mute"));
+    REQUIRE(routing.root().click("routing.mute"));
     CHECK(f.app->head().routes.find(*model::Id::parse(send))->mute);
-    panel.root().frame(false);
-    f.snapshot("routing-rack-send.png", &panel.root());
+    routing.root().frame(false);
+    f.snapshot("routing-rack-send.png", &routing.root());
     // A strip send's controls come back with a strip send selected.
-    REQUIRE(matrix.doubleClickCell(row(keys), col(verb)));
+    REQUIRE(matrix.doubleClickCell(routing.row(keys, 1), routing.col(verb, "track")));
     CHECK(matrix.panControl()->enabled);
     // Remove takes the rack send away.
-    REQUIRE(matrix.clickCell(o, col(verb)));
-    REQUIRE(panel.root().click("routing.remove"));
-    CHECK(m.sendsAt(o, col(verb)).empty());
+    REQUIRE(matrix.clickCell(o, routing.col(verb, "track")));
+    REQUIRE(routing.root().click("routing.remove"));
+    CHECK(m.sendsAt(o, routing.col(verb, "track")).empty());
     CHECK_FALSE(f.app->head().routes.find(*model::Id::parse(send)));
 }
 
@@ -1612,11 +1621,9 @@ TEST_CASE("routing matrix: a channel's hardware or MIDI input is not a send") {
     const std::string keys = f.exec("track.add", R"({"name":"Keyboard"})")["track"].asString();
     f.exec("track.set", R"({"track":")" + mic + R"(","record_input":[1, 2]})");
     f.exec("track.set", R"({"track":")" + keys + R"(","record_midi":"*"})");
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 860,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
-    matrix.open();
-    panel.root().frame(false);
+    Routing routing(f);
+    auto& matrix = routing.matrix;
+    routing.open();
     REQUIRE(matrix.isOpen());
     CHECK(matrix.model().sends.empty());
     CHECK(matrix.status().starts_with("0 sends"));
@@ -1637,92 +1644,76 @@ TEST_CASE(
         f.exec("track.add", R"({"type":"buss","name":"Drums"})")["track"].asString();
     const std::string verb =
         f.exec("track.add", R"({"type":"buss","name":"Verb"})")["track"].asString();
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 860,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
-    matrix.open();
-    panel.root().frame(false);
+    Routing routing(f);
+    auto& matrix = routing.matrix;
+    routing.open();
     const auto& m = matrix.model();
-    auto row = [&](const std::string& id) {
-        for (std::size_t i = 0; i < m.sources.size(); ++i)
-            if (m.sources[i].id == id) return i;
-        FAIL("no source " << id);
-        return std::size_t{0};
-    };
-    auto col = [&](const std::string& id) {
-        for (std::size_t i = 0; i < m.destinations.size(); ++i)
-            if (m.destinations[i].id == id) return i;
-        FAIL("no destination " << id);
-        return std::size_t{0};
-    };
-    std::string keys;
-    for (const auto& s : m.sources)
-        if (s.name == "Keys") keys = s.id;
-    REQUIRE_FALSE(keys.empty());
-    auto steps = [&] { return f.exec("history.list", "{}")["versions"].size(); };
+    const std::string keys = routing.named("Keys");
     // Through the grid: a click selects, a double click sends.
     auto* grid = matrix.grid();
     REQUIRE(grid);
-    const ui::Point at{grid->bounds().x + 190 + (static_cast<float>(col(drums)) + 0.5f) * 22,
-                       grid->bounds().y + 112 + (static_cast<float>(row(keys)) + 0.5f) * 22};
-    auto before = steps();
-    panel.root().pointer({ui::PointerEvent::Type::Down, at, 1});
-    panel.root().pointer({ui::PointerEvent::Type::Up, at, 1});
-    CHECK(steps() == before);
+    const ui::Point at{
+        grid->bounds().x + 190 + (static_cast<float>(routing.col(drums)) + 0.5f) * 22,
+        grid->bounds().y + 112 + (static_cast<float>(routing.row(keys)) + 0.5f) * 22};
+    auto before = f.steps();
+    routing.click(at);
+    CHECK(f.steps() == before);
     CHECK(matrix.selectedCells() == 1);
-    panel.root().pointer({ui::PointerEvent::Type::Down, at, 1, 2});
-    panel.root().pointer({ui::PointerEvent::Type::Up, at, 1, 2});
-    CHECK(steps() == before + 1);
-    CHECK(m.sendsAt(row(keys), col(drums)).size() == 1);
+    routing.click(at, 1, 2);
+    CHECK(f.steps() == before + 1);
+    CHECK(m.sendsAt(routing.row(keys), routing.col(drums)).size() == 1);
     // Add, over a cell and Ctrl+click another: the one without a send gets one.
-    REQUIRE(matrix.clickCell(row(keys), col(verb), ui::kCtrl));
+    REQUIRE(matrix.clickCell(routing.row(keys), routing.col(verb), ui::kCtrl));
     CHECK(matrix.selectedCells() == 2);
-    before = steps();
-    REQUIRE(panel.root().click("routing.add"));
-    CHECK(steps() == before + 1);
-    REQUIRE(m.sendsAt(row(keys), col(verb)).size() == 1);
+    before = f.steps();
+    REQUIRE(routing.root().click("routing.add"));
+    CHECK(f.steps() == before + 1);
+    REQUIRE(m.sendsAt(routing.row(keys), routing.col(verb)).size() == 1);
     CHECK(matrix.selectedSends().size() == 2);
     // A level drag moves both by the same dB (one undo step); the shown send
     // is the last one clicked.
-    f.exec("route.set",
-           R"({"route":")" + m.sendsAt(row(keys), col(verb)).front()->id + R"(","volume_db":-3})");
+    f.exec("route.set", R"({"route":")" +
+                            m.sendsAt(routing.row(keys), routing.col(verb)).front()->id +
+                            R"(","volume_db":-3})");
     matrix.sync();
     auto* fader = matrix.volumeControl();
-    before = steps();
+    before = f.steps();
     fader->onChange(-3, ui::Gesture::Begin);
     fader->onChange(-6, ui::Gesture::Move);
     fader->onChange(-9, ui::Gesture::Move);
     fader->onChange(-9, ui::Gesture::End);
-    CHECK(steps() == before + 1);
-    CHECK(m.sendsAt(row(keys), col(verb)).front()->volumeDb == doctest::Approx(-9.0));
-    CHECK(m.sendsAt(row(keys), col(drums)).front()->volumeDb == doctest::Approx(-6.0));
+    CHECK(f.steps() == before + 1);
+    CHECK(m.sendsAt(routing.row(keys), routing.col(verb)).front()->volumeDb ==
+          doctest::Approx(-9.0));
+    CHECK(m.sendsAt(routing.row(keys), routing.col(drums)).front()->volumeDb ==
+          doctest::Approx(-6.0));
     // Pan and mute go to both.
     matrix.panControl()->onChange(-40, ui::Gesture::Set);
-    REQUIRE(panel.root().click("routing.mute"));
+    REQUIRE(routing.root().click("routing.mute"));
     for (const std::string& to : {drums, verb}) {
-        CHECK(m.sendsAt(row(keys), col(to)).front()->pan == doctest::Approx(-40.0));
-        CHECK(m.sendsAt(row(keys), col(to)).front()->mute);
+        CHECK(m.sendsAt(routing.row(keys), routing.col(to)).front()->pan == doctest::Approx(-40.0));
+        CHECK(m.sendsAt(routing.row(keys), routing.col(to)).front()->mute);
     }
     // Shift+click: the rectangle from the anchor. A row's name: all of it.
-    REQUIRE(matrix.clickCell(row(drums), col(drums)));
-    REQUIRE(matrix.clickCell(row(verb), col(verb), ui::kShift));
+    REQUIRE(matrix.clickCell(routing.row(drums), routing.col(drums)));
+    REQUIRE(matrix.clickCell(routing.row(verb), routing.col(verb), ui::kShift));
     CHECK(matrix.selectedCells() == 4);
-    matrix.clickRow(row(keys));
+    matrix.clickRow(routing.row(keys));
     CHECK(matrix.selectedCells() == m.destinations.size());
     CHECK(matrix.selectedSends().size() == 2);
-    matrix.clickColumn(col(drums), ui::kCtrl);
-    CHECK(matrix.isSelected(row(verb), col(drums)));
+    matrix.clickColumn(routing.col(drums), ui::kCtrl);
+    CHECK(matrix.isSelected(routing.row(verb), routing.col(drums)));
     matrix.selectAll();
     CHECK(matrix.selectedCells() == m.sources.size() * m.destinations.size());
     // Remove over the keys row: both sends, and its parent send, in one step.
-    matrix.clickRow(row(keys));
-    before = steps();
-    REQUIRE(panel.root().click("routing.remove"));
-    CHECK(steps() == before + 1);
-    CHECK(m.sendsAt(row(keys), col(drums)).empty());
-    CHECK(m.sendsAt(row(keys), col(verb)).empty());
+    matrix.clickRow(routing.row(keys));
+    before = f.steps();
+    REQUIRE(routing.root().click("routing.remove"));
+    CHECK(f.steps() == before + 1);
+    CHECK(m.sendsAt(routing.row(keys), routing.col(drums)).empty());
+    CHECK(m.sendsAt(routing.row(keys), routing.col(verb)).empty());
     CHECK_FALSE(f.app->head().tracks.find(*model::Id::parse(keys))->parentSend.enabled);
-    f.snapshot("routing-selection.png", &panel.root());
+    f.snapshot("routing-selection.png", &routing.root());
 }
 
 TEST_CASE(
@@ -1734,20 +1725,12 @@ TEST_CASE(
         f.exec("track.add", R"({"type":"buss","name":"Drums"})")["track"].asString();
     const std::string verb =
         f.exec("track.add", R"({"type":"buss","name":"Verb"})")["track"].asString();
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 860,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
-    matrix.open();
-    panel.root().frame(false);
+    Routing routing(f);
+    auto& matrix = routing.matrix;
+    routing.open();
     const auto& m = matrix.model();
-    std::size_t keys = m.sources.size(), toDrums = 0, toVerb = 0;
-    for (std::size_t i = 0; i < m.sources.size(); ++i)
-        if (m.sources[i].name == "Keys") keys = i;
-    for (std::size_t i = 0; i < m.destinations.size(); ++i) {
-        if (m.destinations[i].id == drums) toDrums = i;
-        if (m.destinations[i].id == verb) toVerb = i;
-    }
-    REQUIRE(keys < m.sources.size());
+    const std::size_t keys = routing.row(routing.named("Keys"));
+    const std::size_t toDrums = routing.col(drums), toVerb = routing.col(verb);
     REQUIRE(matrix.doubleClickCell(keys, toDrums));
     REQUIRE(matrix.doubleClickCell(keys, toVerb));
     REQUIRE(matrix.clickCell(keys, toDrums));
@@ -1758,31 +1741,25 @@ TEST_CASE(
     auto route = [&](const std::string& id) {
         return *f.app->head().routes.find(*model::Id::parse(id));
     };
-    auto steps = [&] { return f.exec("history.list", "{}")["versions"].size(); };
 
     // A right-click on the level: its menu, then the dialog; OK binds both.
     const ui::Rect level = matrix.volumeControl()->bounds();
     const ui::Point at{level.x + level.w / 2, level.y + level.h / 2};
-    panel.root().pointer({ui::PointerEvent::Type::Down, at, 3});
-    panel.root().pointer({ui::PointerEvent::Type::Up, at, 3});
-    panel.root().frame(false);
-    ui::Node* menu = panel.root().find("strip.learn.menu");
+    routing.click(at, 3);
+    routing.root().frame(false);
+    ui::Node* menu = routing.root().find("strip.learn.menu");
     REQUIRE(menu);
     CHECK(ui::menuItems(*menu)[0].label == "MIDI learn: Volume…");
-    const ui::Point row{menu->bounds().x + 40, menu->bounds().y + 13};
-    panel.root().pointer({ui::PointerEvent::Type::Move, row, 0});
-    panel.root().pointer({ui::PointerEvent::Type::Down, row, 1});
-    panel.root().pointer({ui::PointerEvent::Type::Up, row, 1});
-    panel.root().frame(false);
-    REQUIRE(panel.root().find("learn"));
+    routing.menuRow("strip.learn.menu", 0);
+    REQUIRE(routing.root().find("learn"));
     engine::EngineApp::ControlEvent cc;
     cc.midi.bytes[0] = 0xb0;
     cc.midi.bytes[1] = 30;
     cc.midi.bytes[2] = 100;
     f.actions->control({cc});
-    auto before = steps();
-    REQUIRE(panel.root().click("learn.ok"));
-    CHECK(steps() == before + 1);
+    auto before = f.steps();
+    REQUIRE(routing.root().click("learn.ok"));
+    CHECK(f.steps() == before + 1);
     for (const std::string& id : {drumsSend, verbSend}) {
         REQUIRE(route(id).learn.size() == 1);
         CHECK(route(id).learn[0].param == "volume");
@@ -1811,25 +1788,18 @@ TEST_CASE("routing matrix: a multi-out instrument's outputs get rows that send t
     const std::string kick =
         f.exec("track.add", R"({"type":"buss","name":"Kick"})")["track"].asString();
     f.exec("fx.add", R"({"track":")" + drums + R"(","plugin":"com.suppleaudio.test.multiout"})");
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 860,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
-    matrix.open();
-    panel.root().frame(false);
+    Routing routing(f);
+    auto& matrix = routing.matrix;
+    routing.open();
     const auto& m = matrix.model();
-    std::size_t main = m.sources.size();
-    for (std::size_t i = 0; i < m.sources.size(); ++i)
-        if (m.sources[i].id == drums && m.sources[i].pair == 1) main = i;
+    const std::size_t main = routing.row(drums, 1);
     REQUIRE(main + 2 < m.sources.size());
     // Under the strip's own row: its outputs' pairs, by their names.
     CHECK(m.sources[main + 1].id == drums);
     CHECK(m.sources[main + 1].pair == 3);
     CHECK(m.sources[main + 1].name == "3/4  Kick");
     CHECK(m.sources[main + 2].name == "5/6  Snare");
-    std::size_t col = m.destinations.size();
-    for (std::size_t i = 0; i < m.destinations.size(); ++i)
-        if (m.destinations[i].id == kick) col = i;
-    REQUIRE(col < m.destinations.size());
+    const std::size_t col = routing.col(kick);
     // A double click on the Kick row sends 3/4 to the buss's main pair; its
     // cell alone shows it.
     REQUIRE(matrix.doubleClickCell(main + 1, col));
@@ -1840,7 +1810,7 @@ TEST_CASE("routing matrix: a multi-out instrument's outputs get rows that send t
     const model::Route& route = *f.app->head().routes.begin()->value;
     CHECK(route.channels.from == std::vector<int>{3, 4});
     CHECK(route.channels.to == std::vector<int>{1, 2});
-    CHECK(panel.root().find("routing.send")->valueText().find("Drums 3/4  Kick") == 0);
+    CHECK(routing.root().find("routing.send")->valueText().find("Drums 3/4  Kick") == 0);
     // An auxiliary pair's send leaves room for the main pair's (and a send drag's).
     const auto drumsId = *model::Id::parse(drums), kickId = *model::Id::parse(kick);
     CHECK_FALSE(model::sendsTo(f.app->head(), drumsId, kickId));
@@ -1848,7 +1818,7 @@ TEST_CASE("routing matrix: a multi-out instrument's outputs get rows that send t
     CHECK(m.sendsAt(main, col).size() == 1);
     CHECK(model::sendsTo(f.app->head(), drumsId, kickId));
     CHECK(f.app->head().routes.size() == 2);
-    f.snapshot("routing-multiout.png", &panel.root());
+    f.snapshot("routing-multiout.png", &routing.root());
 }
 
 TEST_CASE("mixer: grouped strips, a fader drag is one undo step, toggles, pan, Console 9, meters") {
@@ -1926,8 +1896,7 @@ TEST_CASE("mixer: grouped strips, a fader drag is one undo step, toggles, pan, C
     };
 
     // A fader drag: many moves, one undo step; a second drag is another.
-    auto steps = [&] { return f.exec("history.list", "{}")["versions"].size(); };
-    const auto s0 = steps();
+    const auto s0 = f.steps();
     const ui::Rect fb = strips[0].fader->bounds();
     REQUIRE(fb.h > 60);
     const ui::Point cap{fb.x + fb.w / 2,
@@ -1938,14 +1907,14 @@ TEST_CASE("mixer: grouped strips, a fader drag is one undo step, toggles, pan, C
     f.pointer(ui::PointerEvent::Type::Up, {cap.x, cap.y + 30});
     mixer.sync(f.now);
     CHECK(track(keys)->volumeDb < -3);
-    CHECK(steps() == s0 + 1);
+    CHECK(f.steps() == s0 + 1);
     const double dragged = track(keys)->volumeDb;
     const ui::Point cap2{cap.x, cap.y + 30};
     f.pointer(ui::PointerEvent::Type::Down, cap2);
     for (int i = 1; i <= 5; ++i)
         f.pointer(ui::PointerEvent::Type::Move, {cap2.x, cap2.y + static_cast<float>(i) * 3});
     f.pointer(ui::PointerEvent::Type::Up, {cap2.x, cap2.y + 15});
-    CHECK(steps() == s0 + 2);
+    CHECK(f.steps() == s0 + 2);
     f.exec("history.undo", "{}");
     CHECK(track(keys)->volumeDb == doctest::Approx(dragged));  // only the second drag undone
     mixer.sync(f.now);
@@ -2051,15 +2020,12 @@ ui::Point eventCell(Fixture& f, std::size_t row, gui::MidiEventList::Column colu
 void editEventCell(Fixture& f, std::size_t row, gui::MidiEventList::Column column,
                    const std::string& text, bool commit = true) {
     const auto p = eventCell(f, row, column);
-    f.pointer(ui::PointerEvent::Type::Down, p, 2);
-    f.pointer(ui::PointerEvent::Type::Up, p, 2);
+    f.click(p, 2);
     REQUIRE(f.root->focused() == f.root->find("midi.list.edit"));
     f.root->text(text);  // the inline field selects its old value
     f.root->key(commit ? SDLK_RETURN : SDLK_ESCAPE);
     f.frame();
 }
-
-std::size_t eventSteps(Fixture& f) { return f.exec("history.list", "{}")["versions"].size(); }
 
 json::Value eventCcs(Fixture& f) {
     return f.exec("midi.notes", R"({"item":")" + f.item + R"("})")["cc"];
@@ -2084,8 +2050,7 @@ TEST_CASE("MIDI event list: toggle, ordered rows, formatting and shared selectio
     CHECK(events->rowText(3)[3] == "E4");
     CHECK_FALSE(f.root->find("midi.left")->visible);
     CHECK(f.root->find("midi.notation")->visible);
-    f.pointer(ui::PointerEvent::Type::Down, eventCell(f, 3, gui::MidiEventList::Column::Pitch));
-    f.pointer(ui::PointerEvent::Type::Up, eventCell(f, 3, gui::MidiEventList::Column::Pitch));
+    f.click(eventCell(f, 3, gui::MidiEventList::Column::Pitch));
     CHECK(f.editor->state().selected == std::set<std::size_t>{1});
     REQUIRE(f.root->click("midi.list.toggle"));
     f.frame();
@@ -2107,22 +2072,22 @@ TEST_CASE(
     if (!f.ok) return;
     showEventList(f);
     using Col = gui::MidiEventList::Column;
-    const auto initial = eventSteps(f);
+    const auto initial = f.steps();
     editEventCell(f, 0, Col::Value, "110");
     CHECK(f.notes().asArray()[0]["velocity"].asInt() == 110);
-    CHECK(eventSteps(f) == initial + 1);
+    CHECK(f.steps() == initial + 1);
     editEventCell(f, 0, Col::Position, "2.1.480");
     CHECK(f.notes().asArray()[0]["start"].asDouble() == doctest::Approx(0.5));
-    CHECK(eventSteps(f) == initial + 2);
+    CHECK(f.steps() == initial + 2);
     editEventCell(f, 0, Col::Pitch, "C#4");
     CHECK(f.notes().asArray()[0]["pitch"].asInt() == 61);
-    CHECK(eventSteps(f) == initial + 3);
+    CHECK(f.steps() == initial + 3);
     editEventCell(f, 0, Col::Pitch, "62");
     CHECK(f.notes().asArray()[0]["pitch"].asInt() == 62);
-    CHECK(eventSteps(f) == initial + 4);
+    CHECK(f.steps() == initial + 4);
     editEventCell(f, 0, Col::Length, "1.240");
     CHECK(f.notes().asArray()[0]["length"].asDouble() == doctest::Approx(1.25));
-    CHECK(eventSteps(f) == initial + 5);
+    CHECK(f.steps() == initial + 5);
     for (const auto& bad : {std::pair{Col::Value, "128"},
                             {Col::Value, "-1"},
                             {Col::Position, "2.5.0"},
@@ -2132,14 +2097,14 @@ TEST_CASE(
                             {Col::Pitch, "C#"},
                             {Col::Pitch, "9999999999999999"}}) {
         editEventCell(f, 0, bad.first, bad.second);
-        CHECK(eventSteps(f) == initial + 5);
+        CHECK(f.steps() == initial + 5);
         CHECK_FALSE(f.root->find("midi.list.status")->valueText().empty());
         f.root->key(SDLK_ESCAPE);
         f.frame();
     }
     editEventCell(f, 0, Col::Value, "64", false);
     CHECK(f.notes().asArray()[0]["velocity"].asInt() == 110);
-    CHECK(eventSteps(f) == initial + 5);
+    CHECK(f.steps() == initial + 5);
     CHECK_FALSE(f.root->find("midi.list.edit")->visible);
     f.exec("history.undo", "{}");
     f.frame();
@@ -2153,21 +2118,19 @@ TEST_CASE("MIDI event list: multi-row Delete and quarter-note addition") {
       {"op":"cc.set","number":1,"channel":2,"points":[{"beat":0.5,"value":32},{"beat":0.5010416667,"value":48}]},
       {"op":"cc.set","number":1,"points":[{"beat":0.5,"value":64}]}]})");
     showEventList(f);
-    const auto initial = eventSteps(f);
+    const auto initial = f.steps();
     using Col = gui::MidiEventList::Column;
     auto p = eventCell(f, 0, Col::Position);
-    f.pointer(ui::PointerEvent::Type::Down, p);
-    f.pointer(ui::PointerEvent::Type::Up, p);
+    f.click(p);
     p = eventCell(f, 2, Col::Position);  // channel 2 CC
-    f.pointer(ui::PointerEvent::Type::Down, p, 1, ui::kCtrl);
-    f.pointer(ui::PointerEvent::Type::Up, p, 1, ui::kCtrl);
+    f.click(p, 1, ui::kCtrl);
     f.root->key(SDLK_DELETE);
     f.frame();
     CHECK(f.notes().size() == 3);
     REQUIRE(eventCcs(f).size() == 2);
     CHECK(eventCcs(f).asArray()[0]["value"].asInt() == 64);
     CHECK(eventCcs(f).asArray()[1]["value"].asInt() == 48);  // adjacent tick survived
-    CHECK(eventSteps(f) == initial + 1);
+    CHECK(f.steps() == initial + 1);
     REQUIRE(f.root->click("midi.list.add"));
     f.frame();
     CHECK(f.notes().size() == 4);
@@ -2176,24 +2139,23 @@ TEST_CASE("MIDI event list: multi-row Delete and quarter-note addition") {
     CHECK(f.notes().asArray()[0]["velocity"].asInt() == 96);
     CHECK(f.notes().asArray()[0]["length"].asDouble() == 1);
     CHECK(f.editor->state().selected == std::set<std::size_t>{0});
-    CHECK(eventSteps(f) == initial + 2);
+    CHECK(f.steps() == initial + 2);
     // Add at a selected row, then delete all rows with a Shift selection.
     p = eventCell(f, 4, Col::Position);
-    f.pointer(ui::PointerEvent::Type::Down, p);
-    f.pointer(ui::PointerEvent::Type::Up, p);
+    f.click(p);
     REQUIRE(f.root->click("midi.list.add"));
     f.frame();
     CHECK(f.notes().size() == 5);
     CHECK(f.notes().asArray()[2]["pitch"].asInt() == 60);
     CHECK(f.notes().asArray()[2]["start"].asDouble() == 2);
-    CHECK(eventSteps(f) == initial + 3);
+    CHECK(f.steps() == initial + 3);
     f.root->key(SDLK_HOME);
     f.root->key(SDLK_END, ui::kShift);
     f.root->key(SDLK_DELETE);
     f.frame();
     CHECK(f.notes().size() == 0);
     CHECK(eventCcs(f).size() == 0);
-    CHECK(eventSteps(f) == initial + 4);
+    CHECK(f.steps() == initial + 4);
 }
 
 TEST_CASE("MIDI event list: CC text edits preserve controller channels and neighbors") {
@@ -2203,20 +2165,20 @@ TEST_CASE("MIDI event list: CC text edits preserve controller channels and neigh
       {"op":"cc.set","number":11,"channel":3,"points":[{"beat":0.5,"value":32},{"beat":0.5010416667,"value":48}]}]})");
     showEventList(f);
     using Col = gui::MidiEventList::Column;
-    const auto initial = eventSteps(f);
+    const auto initial = f.steps();
     editEventCell(f, 1, Col::Value, "0");
     CHECK(eventCcs(f).asArray()[0]["value"].asInt() == 0);
     CHECK(eventCcs(f).asArray()[0]["channel"].asInt() == 3);
     CHECK(eventCcs(f).asArray()[1]["value"].asInt() == 48);
-    CHECK(eventSteps(f) == initial + 1);
+    CHECK(f.steps() == initial + 1);
     editEventCell(f, 1, Col::Position, "2.2.480");
     CHECK(eventCcs(f).asArray()[1]["beat"].asDouble() == doctest::Approx(1.5));
     CHECK(eventCcs(f).asArray()[0]["value"].asInt() == 48);
-    CHECK(eventSteps(f) == initial + 2);
+    CHECK(f.steps() == initial + 2);
     editEventCell(f, 3, Col::Pitch, "7");
     CHECK(eventCcs(f).asArray()[1]["number"].asInt() == 7);
     CHECK(eventCcs(f).asArray()[1]["channel"].asInt() == 3);
-    CHECK(eventSteps(f) == initial + 3);
+    CHECK(f.steps() == initial + 3);
 }
 
 TEST_CASE("MIDI event list: project meter, source offset and playrate, virtualization") {
@@ -2254,15 +2216,14 @@ TEST_CASE("MIDI event list: stale inline edits and closing cannot target hidden 
     if (!f.ok) return;
     showEventList(f);
     const auto p = eventCell(f, 0, gui::MidiEventList::Column::Value);
-    f.pointer(ui::PointerEvent::Type::Down, p, 2);
-    f.pointer(ui::PointerEvent::Type::Up, p, 2);
+    f.click(p, 2);
     f.root->text("120");
-    const auto initial = eventSteps(f);
+    const auto initial = f.steps();
     f.exec("midi.edit",
            R"({"item":")" + f.item + R"(","ops":[{"op":"move","notes":[0],"beats":3.5}]})");
     // Another client edited before the next UI sync: refuse the stale index.
     f.root->key(SDLK_RETURN);
-    CHECK(eventSteps(f) == initial + 1);
+    CHECK(f.steps() == initial + 1);
     CHECK(f.notes().asArray()[3]["velocity"].asInt() == 96);
     CHECK_FALSE(f.root->find("midi.list.edit")->visible);
     CHECK_FALSE(f.root->find("midi.list.status")->valueText().empty());
@@ -2273,7 +2234,7 @@ TEST_CASE("MIDI event list: stale inline edits and closing cannot target hidden 
     CHECK(f.root->focused() == nullptr);
     CHECK(f.editor->eventList()->list()->count() == 0);
     f.root->key(SDLK_DELETE);
-    CHECK(eventSteps(f) == initial + 1);
+    CHECK(f.steps() == initial + 1);
     REQUIRE(f.editor->open(f.item));
     f.frame();
     CHECK(f.editor->eventList()->list()->count() == 4);
@@ -2334,11 +2295,9 @@ TEST_CASE("routing matrix clamps scrolling when channel rows are deleted") {
     for (int i = 0; i < 30; ++i)
         tracks.push_back(
             f.exec("track.add", R"({"type":"buss","name":"Bus"})")["track"].asString());
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 860,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
-    matrix.open();
-    panel.root().frame(false);
+    Routing routing(f);
+    auto& matrix = routing.matrix;
+    routing.open();
     const auto bounds = matrix.grid()->bounds();
     ui::PointerEvent wheel;
     wheel.type = ui::PointerEvent::Type::Wheel;
@@ -2348,13 +2307,13 @@ TEST_CASE("routing matrix clamps scrolling when channel rows are deleted") {
     matrix.grid()->onPointer(wheel);
     for (const auto& track : tracks) f.exec("track.remove", R"({"track":")" + track + R"("})");
     matrix.sync();
-    panel.root().frame(false);
+    routing.root().frame(false);
     // Row zero and column zero return to their ordinary screen positions.
     ui::PointerEvent hover;
     hover.type = ui::PointerEvent::Type::Move;
     hover.pos = {bounds.x + 201, bounds.y + 123};
     matrix.grid()->onPointer(hover);
-    auto* status = panel.root().find("routing.status");
+    auto* status = routing.root().find("routing.status");
     REQUIRE(status);
     CHECK(status->valueText().find(matrix.model().blocked(0, 0)) != std::string::npos);
     CHECK(status->valueText().find("not allowed") != std::string::npos);
@@ -2378,8 +2337,7 @@ TEST_CASE("audit3: empty event-list double-click never edits the old selection")
     auto* list = f.root->find("midi.list.rows");
     REQUIRE(list);
     const auto b = list->bounds();
-    f.pointer(ui::PointerEvent::Type::Down, {b.x + 30, b.y + 8});
-    f.pointer(ui::PointerEvent::Type::Up, {b.x + 30, b.y + 8});
+    f.click({b.x + 30, b.y + 8});
     const auto count = f.editor->eventList()->list()->count();
     const auto y = b.y + static_cast<float>(count) * 24 + 10;
     REQUIRE(y < b.bottom());
@@ -2480,21 +2438,19 @@ TEST_CASE("routing matrix: MIDI mode exposes channels and note modules with MIDI
     const auto output =
         f.exec("module.add", R"({"rack":")" + rack + R"(","type":"notes_out"})")["module"]
             .asString();
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
-    matrix.open();
-    panel.root().frame(false);
-    REQUIRE(panel.root().click("routing.mode.midi"));
-    panel.root().frame(false);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
+    routing.open();
+    REQUIRE(routing.root().click("routing.mode.midi"));
+    routing.root().frame(false);
     REQUIRE(matrix.midiMode());
     // The switch shows the mode: the MIDI tab lit, the Audio tab not.
     const auto tab = [&](const char* id) {
-        return static_cast<const ui::Toggle*>(panel.root().find(id))->on();
+        return static_cast<const ui::Toggle*>(routing.root().find(id))->on();
     };
     CHECK(tab("routing.mode.midi"));
     CHECK_FALSE(tab("routing.mode.audio"));
-    REQUIRE(panel.root().click("routing.mode.midi"));  // the lit tab stays lit
+    REQUIRE(routing.root().click("routing.mode.midi"));  // the lit tab stays lit
     CHECK(tab("routing.mode.midi"));
     CHECK(matrix.midiMode());
     const auto& model = matrix.model();
@@ -2523,29 +2479,29 @@ TEST_CASE("routing matrix: MIDI mode exposes channels and note modules with MIDI
     REQUIRE(hasOutput);
     REQUIRE(hasNotes);
     REQUIRE(matrix.doubleClickCell(row, col));
-    panel.root().frame(false);
+    routing.root().frame(false);
     REQUIRE(model.sendsAt(row, col).size() == 1);
     CHECK_FALSE(matrix.volumeControl()->visible);
-    CHECK(panel.root().find("routing.midi.from")->visible);
-    CHECK(panel.root().find("routing.midi.to")->visible);
-    REQUIRE(panel.root().click("routing.tap.prefx"));
+    CHECK(routing.root().find("routing.midi.from")->visible);
+    CHECK(routing.root().find("routing.midi.to")->visible);
+    REQUIRE(routing.root().click("routing.tap.prefx"));
     CHECK(model.sendsAt(row, col).front()->tap == "pre_fx");
-    f.snapshot("routing-midi.png", &panel.root());
-    REQUIRE(panel.root().click("routing.mute"));
+    f.snapshot("routing-midi.png", &routing.root());
+    REQUIRE(routing.root().click("routing.mute"));
     CHECK(model.sendsAt(row, col).front()->mute);
-    REQUIRE(panel.root().click("routing.midi.from"));
-    CHECK(panel.root().find("routing.midi.channels") != nullptr);
-    panel.root().closePopup();
+    REQUIRE(routing.root().click("routing.midi.from"));
+    CHECK(routing.root().find("routing.midi.channels") != nullptr);
+    routing.root().closePopup();
     // A double-click on a send selects it, in both modes; Remove removes it.
     REQUIRE(matrix.doubleClickCell(row, col));
     CHECK(model.sendsAt(row, col).size() == 1);
-    REQUIRE(panel.root().click("routing.remove"));
+    REQUIRE(routing.root().click("routing.remove"));
     CHECK(model.sendsAt(row, col).empty());
-    REQUIRE(panel.root().click("routing.mode.audio"));
+    REQUIRE(routing.root().click("routing.mode.audio"));
     CHECK_FALSE(matrix.midiMode());
     CHECK(tab("routing.mode.audio"));
     CHECK_FALSE(tab("routing.mode.midi"));
-    f.snapshot("routing-audio.png", &panel.root());
+    f.snapshot("routing-audio.png", &routing.root());
     CHECK(matrix.volumeControl()->visible);
     matrix.setMidiMode(true);
     matrix.close();
@@ -2560,13 +2516,11 @@ TEST_CASE("routing matrix: hardware ports share input assignments and output men
     auto output = input;
     output["clock"] = true;
     REQUIRE(f.app->setMidiPreferences({{"Keyboard", input}}, {{"Synth", output}}, false));
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
-    matrix.open();
-    panel.root().frame(false);
-    REQUIRE(panel.root().click("routing.mode.hardware"));
-    panel.root().frame(false);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
+    routing.open();
+    REQUIRE(routing.root().click("routing.mode.hardware"));
+    routing.root().frame(false);
     REQUIRE(matrix.hardwareMidiMode());
     CHECK(matrix.midiMode());
     const auto& model = matrix.model();
@@ -2588,17 +2542,11 @@ TEST_CASE("routing matrix: hardware ports share input assignments and output men
     CHECK_FALSE(matrix.volumeControl()->visible);
     // A stored clock record with no device running sends nothing: no mark.
     CHECK_FALSE(model.destinations[out].clock);
-    CHECK_FALSE(static_cast<ui::Toggle*>(panel.root().find("routing.mode.midi"))->on());
-    CHECK(static_cast<ui::Toggle*>(panel.root().find("routing.mode.hardware"))->on());
+    CHECK_FALSE(static_cast<ui::Toggle*>(routing.root().find("routing.mode.midi"))->on());
+    CHECK(static_cast<ui::Toggle*>(routing.root().find("routing.mode.hardware"))->on());
     // Drive the header's actual right-click path, then inspect and invoke its menu.
-    const auto b = matrix.grid()->bounds();
-    ui::PointerEvent click;
-    click.type = ui::PointerEvent::Type::Down;
-    click.button = 3;
-    click.pos = {b.x + 190 + float(out) * 22 + 11, b.y + 60};
-    REQUIRE(matrix.grid()->onPointer(click));
-    panel.root().frame(false);
-    auto* menu = panel.root().find("routing.port.menu");
+    REQUIRE(routing.headerMenu(out));
+    auto* menu = routing.root().find("routing.port.menu");
     REQUIRE(menu);
     const auto items = ui::menuItems(*menu);
     auto item = [&](const std::string& label) -> const ui::MenuItem& {
@@ -2613,27 +2561,27 @@ TEST_CASE("routing matrix: hardware ports share input assignments and output men
     CHECK(item("Reset notes on stop").checked);
     CHECK(items.back().label == "Timing offset…");
     auto timing = item("Timing offset…").run;
-    panel.root().closePopup();
+    routing.root().closePopup();
     timing();
-    panel.root().frame(false);
-    auto* field = static_cast<ui::TextField*>(panel.root().find("routing.port.offset.value"));
+    routing.root().frame(false);
+    auto* field = static_cast<ui::TextField*>(routing.root().find("routing.port.offset.value"));
     REQUIRE(field);
-    REQUIRE(panel.root().find("routing.port.offset.lead"));
-    CHECK(panel.root().find("routing.port.offset.lead")->valueText().find("all audio") !=
+    REQUIRE(routing.root().find("routing.port.offset.lead"));
+    CHECK(routing.root().find("routing.port.offset.lead")->valueText().find("all audio") !=
           std::string::npos);
     field->setText("-3.5");
-    REQUIRE(panel.root().click("routing.port.offset.apply"));
+    REQUIRE(routing.root().click("routing.port.offset.apply"));
     CHECK(engine::midiPortSettings(f.app->midiOutputsPreferences(), "Synth").offsetMs == -3.5);
     auto settings = matrix.midiPortMenu(true, "Synth");
     REQUIRE(settings[0].label == "Enabled");
     settings[0].run();
     CHECK_FALSE(engine::midiPortSettings(f.app->midiOutputsPreferences(), "Synth").enabled);
-    f.snapshot("routing-hardware-midi.png", &panel.root());
+    f.snapshot("routing-hardware-midi.png", &routing.root());
     matrix.close();
     matrix.open();
     CHECK(matrix.hardwareMidiMode());
-    panel.root().frame(false);
-    REQUIRE(panel.root().click("routing.mode.midi"));
+    routing.root().frame(false);
+    REQUIRE(routing.root().click("routing.mode.midi"));
     CHECK_FALSE(matrix.hardwareMidiMode());
 }
 
@@ -2644,16 +2592,12 @@ TEST_CASE("routing matrix: wildcard input removal is atomic and replacements are
     REQUIRE(f.app->setMidiPreferences({{"Keyboard", record}, {"Pads", record}}, {}, false));
     const auto channel = f.exec("track.add", R"({"name":"Input target"})")["track"].asString();
     f.exec("track.set", R"({"track":")" + channel + R"(","record_midi":"*"})");
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareMidiMode();
-    matrix.open();
-    panel.root().frame(false);
+    routing.open();
     const auto& model = matrix.model();
-    std::size_t col = 0;
-    for (std::size_t i = 0; i < model.destinations.size(); ++i)
-        if (model.destinations[i].id == channel) col = i;
+    const std::size_t col = routing.col(channel);
     REQUIRE(model.sendsAt(0, col).size() == 1);
     CHECK(model.sendsAt(0, col)[0]->allInputs);
     REQUIRE(matrix.clickCell(0, col));
@@ -2669,7 +2613,7 @@ TEST_CASE("routing matrix: wildcard input removal is atomic and replacements are
     CHECK(matrix.status().find("replaces Keyboard") != std::string::npos);
     f.exec("track.set", R"({"track":")" + channel + R"(","record_midi":"*"})");
     matrix.sync();
-    f.snapshot("routing-hardware-all-inputs.png", &panel.root());
+    f.snapshot("routing-hardware-all-inputs.png", &routing.root());
 }
 
 TEST_CASE("routing matrix: output offset previews the prepared shared audio lead") {
@@ -2681,25 +2625,23 @@ TEST_CASE("routing matrix: output offset previews the prepared shared audio lead
                                {.anticipative = false, .workers = 0}));
     const auto source = f.exec("track.add", R"({"name":"Hardware notes"})")["track"].asString();
     f.exec("route.add", R"({"from":")" + source + R"(","to_midi":"Synth","midi":{}})");
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareMidiMode();
-    matrix.open();
-    panel.root().frame(false);
+    routing.open();
     auto menu = matrix.midiPortMenu(true, "Synth");
     REQUIRE(menu.back().label == "Timing offset…");
     menu.back().run();
-    panel.root().frame(false);
-    auto* field = static_cast<ui::TextField*>(panel.root().find("routing.port.offset.value"));
+    routing.root().frame(false);
+    auto* field = static_cast<ui::TextField*>(routing.root().find("routing.port.offset.value"));
     REQUIRE(field);
-    panel.root().focus(field);
+    routing.root().focus(field);
     field->selectAll();
-    panel.root().text("-20");
-    auto* lead = panel.root().find("routing.port.offset.lead");
+    routing.root().text("-20");
+    auto* lead = routing.root().find("routing.port.offset.lead");
     REQUIRE(lead);
     CHECK(lead->valueText() == "adds 20.0 ms latency to all audio");
-    f.snapshot("routing-hardware-offset-lead.png", &panel.root());
+    f.snapshot("routing-hardware-offset-lead.png", &routing.root());
 }
 
 TEST_CASE("routing matrix: an output header's menu sets clock output, its mark shows it sends") {
@@ -2709,12 +2651,10 @@ TEST_CASE("routing matrix: an output header's menu sets clock output, its mark s
     gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .midiOutputs = true},
                                {.anticipative = false, .workers = 0}));
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareMidiMode();
-    matrix.open();
-    panel.root().frame(false);
+    routing.open();
     auto column = [&](const std::string& name) {
         for (const auto& d : matrix.model().destinations)
             if (d.kind == "midi_output" && d.name == name) return d;
@@ -2726,7 +2666,7 @@ TEST_CASE("routing matrix: an output header's menu sets clock output, its mark s
             if (item.label == label) {
                 REQUIRE(item.enabled);
                 item.run();
-                panel.root().frame(false);
+                routing.root().frame(false);
                 return;
             }
         FAIL("no menu item " << label);
@@ -2756,23 +2696,17 @@ TEST_CASE("routing matrix: an output header's menu sets clock output, its mark s
     CHECK_FALSE(column("Drums").clock);
     run("Synth", "Reset notes on stop");
     CHECK_FALSE(engine::midiPortSettings(f.app->midiOutputsPreferences(), "Synth").resetOnStop);
-    f.snapshot("routing-hardware-clock.png", &panel.root());
+    f.snapshot("routing-hardware-clock.png", &routing.root());
     // The header's right-click opens the same menu.
     std::size_t out = 0;
     for (std::size_t i = 0; i < matrix.model().destinations.size(); ++i)
         if (matrix.model().destinations[i].name == "Synth") out = i;
-    const auto b = matrix.grid()->bounds();
-    ui::PointerEvent click;
-    click.type = ui::PointerEvent::Type::Down;
-    click.button = 3;
-    click.pos = {b.x + 190 + float(out) * 22 + 11, b.y + 60};
-    REQUIRE(matrix.grid()->onPointer(click));
-    panel.root().frame(false);
-    auto* menu = panel.root().find("routing.port.menu");
+    REQUIRE(routing.headerMenu(out));
+    auto* menu = routing.root().find("routing.port.menu");
     REQUIRE(menu);
     CHECK(ui::menuItems(*menu).size() == 10);
-    f.snapshot("routing-hardware-clock-menu.png", &panel.root());
-    panel.root().closePopup();
+    f.snapshot("routing-hardware-clock-menu.png", &routing.root());
+    routing.root().closePopup();
     // Off again, every member back at its default: the record goes.
     for (const char* label : {"Clock while stopped", "Send clock", "Send transport",
                               "Song Position Pointer", "MTC", "Reset notes on stop"})
@@ -2787,16 +2721,12 @@ TEST_CASE("routing matrix: a single wildcard input cell can be removed") {
     REQUIRE(f.app->setMidiPreferences({{"Keyboard", json::Value::object()}}, {}, false));
     const auto channel = f.exec("track.add", R"({"name":"Single input"})")["track"].asString();
     f.exec("track.set", R"({"track":")" + channel + R"(","record_midi":"*"})");
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareMidiMode();
-    matrix.open();
-    panel.root().frame(false);
+    routing.open();
     const auto& model = matrix.model();
-    std::size_t col = 0;
-    for (std::size_t i = 0; i < model.destinations.size(); ++i)
-        if (model.destinations[i].id == channel) col = i;
+    const std::size_t col = routing.col(channel);
     REQUIRE(model.sendsAt(0, col).size() == 1);
     CHECK(model.sendsAt(0, col)[0]->allInputs);
     REQUIRE(matrix.clickCell(0, col));
@@ -2854,11 +2784,10 @@ TEST_CASE("Hardware Audio: assignments replace inputs, edit masters and warn abo
     const auto channel = f.exec("track.add", R"({"name":"Vocal input"})")["track"].asString();
     const auto bus = f.exec("track.add", R"({"name":"Bus","type":"buss"})")["track"].asString();
     f.exec("track.set", R"({"track":")" + channel + R"(","record_midi":"Keyboard"})");
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     REQUIRE(f.actions->run("ui.routing.hardware_audio"));
-    panel.root().frame(false);
+    routing.root().frame(false);
     REQUIRE(matrix.hardwareAudioMode());
     CHECK_FALSE(matrix.hardwareMidiMode());
     CHECK_FALSE(matrix.midiMode());
@@ -2873,15 +2802,15 @@ TEST_CASE("Hardware Audio: assignments replace inputs, edit masters and warn abo
     hover.type = ui::PointerEvent::Type::Move;
     hover.pos = {gridBounds.x + 190 + static_cast<float>(col) * 22 + 11,
                  gridBounds.y + 112 + static_cast<float>(in) * 22 + 11};
-    panel.root().pointer(hover);
-    CHECK(panel.root().find("routing.status")->valueText().find("replaces MIDI input Keyboard") !=
+    routing.root().pointer(hover);
+    CHECK(routing.root().find("routing.status")->valueText().find("replaces MIDI input Keyboard") !=
           std::string::npos);
     REQUIRE(matrix.doubleClickCell(in, col));
     CHECK(audioInput(f, channel) == std::vector<int>{1, 2});
     CHECK_FALSE(model::midiInputRoute(f.app->head(), *model::Id::parse(channel)));
     CHECK(matrix.status().find("replaces MIDI input Keyboard") != std::string::npos);
     REQUIRE(matrix.clickCell(in, col));
-    CHECK(panel.root().find("routing.send")->valueText() == "1 cell selected");
+    CHECK(routing.root().find("routing.send")->valueText() == "1 cell selected");
     REQUIRE(matrix.removeSelected());
     CHECK(audioInput(f, channel).empty());
     // A rack Out is replaced through the same existing track.set path.
@@ -2913,25 +2842,25 @@ TEST_CASE("Hardware Audio: assignments replace inputs, edit masters and warn abo
     const auto sends = matrix.model().sendsAt(audioRow(matrix, "tr_0"), output);
     REQUIRE(sends.size() == 1);
     CHECK(sends.front()->warning.find("LTC replaces Master's audio") != std::string::npos);
-    f.snapshot("routing-hardware-audio.png", &panel.root());
+    f.snapshot("routing-hardware-audio.png", &routing.root());
     REQUIRE(matrix.clickCell(audioRow(matrix, "tr_0"), output));
-    REQUIRE(panel.root().click("routing.remove"));
+    REQUIRE(routing.root().click("routing.remove"));
     CHECK(audioOutput(f).empty());
     matrix.close();
     matrix.open();
     CHECK(matrix.hardwareAudioMode());
-    panel.root().frame(false);
-    REQUIRE(panel.root().click("routing.mode.hardware"));
+    routing.root().frame(false);
+    REQUIRE(routing.root().click("routing.mode.hardware"));
     CHECK_FALSE(matrix.hardwareAudioMode());
     CHECK(matrix.hardwareMidiMode());
-    REQUIRE(panel.root().click("routing.mode.hardware_audio"));
+    REQUIRE(routing.root().click("routing.mode.hardware_audio"));
     CHECK(matrix.hardwareAudioMode());
     CHECK_FALSE(matrix.hardwareMidiMode());
     REQUIRE(matrix.clickCell(audioRow(matrix, "audio_in:1"), audioCol(matrix, channel)));
-    REQUIRE(panel.root().click("routing.mode.hardware_audio"));
+    REQUIRE(routing.root().click("routing.mode.hardware_audio"));
     CHECK(matrix.selectedCells() == 1);
-    CHECK(static_cast<ui::Toggle*>(panel.root().find("routing.mode.hardware_audio"))->on());
-    REQUIRE(panel.root().click("routing.mode.audio"));
+    CHECK(static_cast<ui::Toggle*>(routing.root().find("routing.mode.hardware_audio"))->on());
+    REQUIRE(routing.root().click("routing.mode.audio"));
     CHECK_FALSE(matrix.hardwareAudioMode());
     CHECK(matrix.selectedCells() == 0);
 }
@@ -2941,12 +2870,10 @@ TEST_CASE("Hardware Audio: per-signal and whole-tab split edit only representabl
     REQUIRE(f.ok);
     AudioGridDevice device(*f.app, 4, 4);
     const auto channel = f.exec("track.add", R"({"name":"Stereo input"})")["track"].asString();
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareAudioMode();
-    matrix.open();
-    panel.root().frame(false);
+    routing.open();
     const auto version = f.app->head().version;
     // Exercise the row-header right-click path as well as the menu seam.
     ui::PointerEvent context;
@@ -2954,11 +2881,11 @@ TEST_CASE("Hardware Audio: per-signal and whole-tab split edit only representabl
     context.button = 3;
     const auto gridBounds = matrix.grid()->bounds();
     context.pos = {gridBounds.x + 30, gridBounds.y + 112 + 11};
-    panel.root().pointer(context);
-    REQUIRE(panel.root().find("routing.audio.signal"));
+    routing.root().pointer(context);
+    REQUIRE(routing.root().find("routing.audio.signal"));
     context.type = ui::PointerEvent::Type::Up;
-    panel.root().pointer(context);
-    panel.root().closePopup();
+    routing.root().pointer(context);
+    routing.root().closePopup();
     auto menu = matrix.audioSignalMenu(true, audioRow(matrix, "audio_in:1"));
     REQUIRE(menu.size() == 1);
     CHECK(menu[0].label == "Split into L/R");
@@ -2973,8 +2900,8 @@ TEST_CASE("Hardware Audio: per-signal and whole-tab split edit only representabl
     CHECK(audioInput(f, channel) == std::vector<int>{1});
     REQUIRE(matrix.doubleClickCell(audioRow(matrix, "audio_in:3"), audioCol(matrix, channel)));
     CHECK(audioInput(f, channel) == std::vector<int>{3, 4});
-    panel.root().frame(false);
-    REQUIRE(panel.root().click("routing.audio.split"));
+    routing.root().frame(false);
+    REQUIRE(routing.root().click("routing.audio.split"));
     CHECK(matrix.model().destinations[audioCol(matrix, channel, 1)].side == 1);
     REQUIRE(
         matrix.doubleClickCell(audioRow(matrix, "audio_in:1", 1), audioCol(matrix, channel, 2)));
@@ -2988,8 +2915,8 @@ TEST_CASE("Hardware Audio: per-signal and whole-tab split edit only representabl
     f.exec("history.redo", "{}");
     matrix.sync();
     CHECK(audioOutput(f) == std::vector<int>{3, 2});
-    panel.root().frame(false);
-    f.snapshot("routing-hardware-audio-split.png", &panel.root());
+    routing.root().frame(false);
+    f.snapshot("routing-hardware-audio-split.png", &routing.root());
     REQUIRE(matrix.clickCell(audioRow(matrix, "tr_0", 1), audioCol(matrix, "audio_out:3", 1)));
     auto partial = matrix.removeSelected();
     REQUIRE_FALSE(partial);
@@ -3011,8 +2938,8 @@ TEST_CASE("Hardware Audio: per-signal and whole-tab split edit only representabl
     CHECK(matrix.model().sources[audioRow(matrix, "tr_0")].side == 0);
     matrix.loadAudioSplits(splits);
     CHECK(matrix.model().sources[audioRow(matrix, "tr_0", 1)].side == 1);
-    panel.root().frame(false);
-    REQUIRE(panel.root().click("routing.audio.split"));
+    routing.root().frame(false);
+    REQUIRE(routing.root().click("routing.audio.split"));
     CHECK(matrix.saveAudioSplits().asArray().empty());
     REQUIRE(matrix.doubleClickCell(audioRow(matrix, "tr_0"), audioCol(matrix, "audio_out:1")));
     // Joined master -> one output is the existing mono sum, not left-only.
@@ -3027,9 +2954,8 @@ TEST_CASE("Hardware Audio: conflicting selections refuse atomically, input sides
     REQUIRE(f.ok);
     AudioGridDevice device(*f.app, 4, 4);
     const auto channel = f.exec("track.add", R"({"name":"Unassigned input"})")["track"].asString();
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareAudioMode();
     matrix.open();
     const auto version = f.app->head().version;
@@ -3068,9 +2994,8 @@ TEST_CASE("Hardware Audio: a 64-channel device stays addressable and refreshes o
     REQUIRE(f.ok);
     AudioGridDevice device(*f.app, 64, 64);
     const auto channel = f.exec("track.add", R"({"name":"Last pair"})")["track"].asString();
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareAudioMode();
     matrix.open();
     CHECK(audioRow(matrix, "audio_in:63") < matrix.model().sources.size());
@@ -3088,7 +3013,7 @@ TEST_CASE("Hardware Audio: a 64-channel device stays addressable and refreshes o
     REQUIRE(matrix.clickCell(audioRow(matrix, "audio_in:63", 2), audioCol(matrix, channel, 2),
                              ui::kCtrl));
     CHECK(matrix.selectedCells() == 2);
-    CHECK(panel.root().find("routing.send")->valueText() == "2 cells selected");
+    CHECK(routing.root().find("routing.send")->valueText() == "2 cells selected");
     REQUIRE(matrix.clickCell(audioRow(matrix, "audio_in:1", 1), audioCol(matrix, channel, 1)));
     REQUIRE(matrix.clickCell(audioRow(matrix, "audio_in:1", 2), audioCol(matrix, channel, 2),
                              ui::kCtrl));
@@ -3097,8 +3022,8 @@ TEST_CASE("Hardware Audio: a 64-channel device stays addressable and refreshes o
     f.exec("history.undo", "{}");
     matrix.sync();
     CHECK(audioInput(f, channel) == std::vector<int>{63, 64});
-    panel.root().frame(false);
-    f.snapshot("routing-hardware-audio-64.png", &panel.root());
+    routing.root().frame(false);
+    f.snapshot("routing-hardware-audio-64.png", &routing.root());
     f.app->stopEngine();
     matrix.sync();
     CHECK(matrix.model().sources[audioRow(matrix, "audio_in:63", 2)].name.find("engine stopped") !=
@@ -3124,9 +3049,8 @@ TEST_CASE("Hardware Audio: mono signals and odd device channels stay joined") {
     REQUIRE(f.ok);
     AudioGridDevice device(*f.app, 3, 3);
     const auto mono = f.exec("track.add", R"({"name":"Mono","channels":1})")["track"].asString();
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareAudioMode();
     matrix.open();
     CHECK_FALSE(matrix.audioSignalMenu(false, audioCol(matrix, mono))[0].enabled);
@@ -3142,9 +3066,8 @@ TEST_CASE("Hardware Audio: LTC resolves the unavailable default to output two") 
     Fixture f;
     REQUIRE(f.ok);
     AudioGridDevice device(*f.app, 2, 2);
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareAudioMode();
     matrix.open();
     f.exec("sync.set", R"({"ltc_output":true,"ltc_output_channel":3})");
@@ -3157,18 +3080,18 @@ TEST_CASE("Hardware Audio: LTC resolves the unavailable default to output two") 
     const auto sends = matrix.model().sendsAt(audioRow(matrix, "tr_0"), col);
     REQUIRE(sends.size() == 1);
     CHECK(sends.front()->warning == "LTC replaces Master's audio on output 2");
-    panel.root().frame(false);
+    routing.root().frame(false);
     const auto b = matrix.grid()->bounds();
     ui::PointerEvent hover;
     hover.type = ui::PointerEvent::Type::Move;
     hover.pos = {b.x + 190 + static_cast<float>(col) * 22 + 11,
                  b.y + 112 + static_cast<float>(audioRow(matrix, "tr_0")) * 22 + 11};
-    panel.root().pointer(hover);
-    CHECK(panel.root()
+    routing.root().pointer(hover);
+    CHECK(routing.root()
               .find("routing.status")
               ->valueText()
               .find("LTC replaces Master's audio on output 2") != std::string::npos);
-    f.snapshot("routing-hardware-audio-ltc-fallback.png", &panel.root());
+    f.snapshot("routing-hardware-audio-ltc-fallback.png", &routing.root());
     matrix.splitAllAudio(true);
     CHECK_FALSE(
         matrix.model().destinations[audioCol(matrix, "audio_out:1", 1)].name.starts_with("[LTC] "));
@@ -3184,9 +3107,8 @@ TEST_CASE("Hardware Audio: swap sides atomically and refuse mixed blocked select
     Fixture f;
     REQUIRE(f.ok);
     AudioGridDevice device(*f.app, 2, 4);
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareAudioMode();
     matrix.open();
     matrix.splitAllAudio(true);
@@ -3218,20 +3140,18 @@ TEST_CASE("Hardware Audio: joined mono cells identify mono and double-click rest
     const auto channel = f.exec("track.add", R"({"name":"Mono input"})")["track"].asString();
     f.exec("track.set", R"({"track":")" + channel + R"(","record_input":[1]})");
     f.exec("track.set", R"({"track":"tr_0","hw_output":[5]})");
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareAudioMode();
-    matrix.open();
-    panel.root().frame(false);
+    routing.open();
     auto hover = [&](std::size_t row, std::size_t col) {
         const auto b = matrix.grid()->bounds();
         ui::PointerEvent e;
         e.type = ui::PointerEvent::Type::Move;
         e.pos = {b.x + 190 + static_cast<float>(col) * 22 + 11,
                  b.y + 112 + static_cast<float>(row) * 22 + 11};
-        panel.root().pointer(e);
-        return panel.root().find("routing.status")->valueText();
+        routing.root().pointer(e);
+        return routing.root().find("routing.status")->valueText();
     };
     const auto input = audioRow(matrix, "audio_in:1"), col = audioCol(matrix, channel);
     const auto master = audioRow(matrix, "tr_0"), output = audioCol(matrix, "audio_out:5");
@@ -3239,7 +3159,7 @@ TEST_CASE("Hardware Audio: joined mono cells identify mono and double-click rest
     CHECK(matrix.model().sendsAt(master, output).front()->mono);
     CHECK(hover(input, col).find("mono: input 1 to both sides") != std::string::npos);
     CHECK(hover(master, output).find("mono: (L+R)/2 to output 5") != std::string::npos);
-    f.snapshot("routing-hardware-audio-mono.png", &panel.root());
+    f.snapshot("routing-hardware-audio-mono.png", &routing.root());
     REQUIRE(matrix.doubleClickCell(input, col));
     CHECK(audioInput(f, channel) == std::vector<int>{1, 2});
     CHECK_FALSE(matrix.model().sendsAt(input, col).front()->mono);
@@ -3258,9 +3178,8 @@ TEST_CASE(
     const auto channel = f.exec("track.add", R"({"name":"Mono input"})")["track"].asString();
     f.exec("track.set", R"({"track":")" + channel + R"(","record_input":[1]})");
     f.exec("track.set", R"({"track":"tr_0","hw_output":[1]})");
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareAudioMode();
     matrix.open();
     matrix.splitAllAudio(true);
@@ -3283,9 +3202,8 @@ TEST_CASE("Hardware Audio: save keeps project device splits and drops deleted tr
     Fixture f;
     REQUIRE(f.ok);
     const auto channel = f.exec("track.add", R"({"name":"Transient"})")["track"].asString();
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     auto splits = json::Value::array();
     for (const auto& signal :
          {std::string("audio_in:1"), std::string("audio_out:1"), channel, std::string("tr_99999")})
@@ -3322,9 +3240,8 @@ TEST_CASE("Hardware Audio: stale deleted targets refuse the whole selection") {
     REQUIRE(f.ok);
     AudioGridDevice device(*f.app, 2, 4);
     const auto channel = f.exec("track.add", R"({"name":"Removed input"})")["track"].asString();
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareAudioMode();
     matrix.open();
     REQUIRE(matrix.clickCell(audioRow(matrix, "tr_0"), audioCol(matrix, "audio_out:3")));
@@ -3345,12 +3262,10 @@ TEST_CASE("Hardware Audio: lit multi-channel input cells preserve the complete r
     const auto channel =
         f.exec("track.add", R"({"name":"Four inputs","channels":4})")["track"].asString();
     f.exec("track.set", R"({"track":")" + channel + R"(","record_input":[1,2,3,4]})");
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareAudioMode();
-    matrix.open();
-    panel.root().frame(false);
+    routing.open();
     auto check = [&](const std::vector<int>& expected, const std::string& description) {
         const auto row = audioRow(matrix, "audio_in:1"), col = audioCol(matrix, channel);
         REQUIRE(matrix.model().sendsAt(row, col).size() == 1);
@@ -3359,8 +3274,8 @@ TEST_CASE("Hardware Audio: lit multi-channel input cells preserve the complete r
         e.type = ui::PointerEvent::Type::Move;
         e.pos = {b.x + 190 + static_cast<float>(col) * 22 + 11,
                  b.y + 112 + static_cast<float>(row) * 22 + 11};
-        panel.root().pointer(e);
-        const auto hover = panel.root().find("routing.status")->valueText();
+        routing.root().pointer(e);
+        const auto hover = routing.root().find("routing.status")->valueText();
         CHECK(hover.find(description) != std::string::npos);
         CHECK(hover.find("assign the pair") == std::string::npos);
         CHECK(hover.find("replaces") == std::string::npos);
@@ -3372,9 +3287,9 @@ TEST_CASE("Hardware Audio: lit multi-channel input cells preserve the complete r
     check({1, 2, 3, 4}, "4-channel input 1, 2, 3, 4");
     f.exec("track.set", R"({"track":")" + channel + R"(","record_input":[1,3,2,4]})");
     matrix.sync();
-    panel.root().frame(false);
+    routing.root().frame(false);
     check({1, 3, 2, 4}, "4-channel input 1, 3, 2, 4");
-    f.snapshot("routing-hardware-audio-multichannel.png", &panel.root());
+    f.snapshot("routing-hardware-audio-multichannel.png", &routing.root());
 
     // A command may widen the input after the cached cell offered a pair replacement.
     f.exec("track.set", R"({"track":")" + channel + R"(","record_input":[1]})");
@@ -3395,9 +3310,8 @@ TEST_CASE("routing matrix: every tab opens with grid focus and immediate keyboar
         CAPTURE(mode);
         Fixture f;
         REQUIRE(f.ok);
-        gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing",
-                                 1000, 560, 800, 360);
-        gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+        Routing routing(f, 1000);
+        auto& matrix = routing.matrix;
         if (mode == 0) {
             const auto bus =
                 f.exec("track.add", R"({"name":"Bus","type":"buss"})")["track"].asString();
@@ -3417,21 +3331,20 @@ TEST_CASE("routing matrix: every tab opens with grid focus and immediate keyboar
             f.exec("track.set", R"({"track":"tr_1","record_input":[1,2]})");
             matrix.setHardwareAudioMode();
         }
-        matrix.open();
-        panel.root().frame(false);
-        REQUIRE(panel.root().focused() == matrix.grid());
+        routing.open();
+        REQUIRE(routing.root().focused() == matrix.grid());
         REQUIRE_FALSE(matrix.model().sends.empty());
-        panel.root().key(SDLK_A, ui::kCtrl);
+        routing.root().key(SDLK_A, ui::kCtrl);
         CHECK(matrix.selectedCells() ==
               matrix.model().sources.size() * matrix.model().destinations.size());
-        panel.root().key(SDLK_DELETE);
+        routing.root().key(SDLK_DELETE);
         CHECK(matrix.model().sends.empty());
         CHECK(matrix.midiMode() == (mode == 1 || mode == 2));
         CHECK(matrix.hardwareMidiMode() == (mode == 2));
         CHECK(matrix.hardwareAudioMode() == (mode == 3));
         matrix.close();
         matrix.open();
-        CHECK(panel.root().focused() == matrix.grid());
+        CHECK(routing.root().focused() == matrix.grid());
     }
 }
 
@@ -3440,12 +3353,10 @@ TEST_CASE("routing matrix: hardware MIDI replaces audio and rack inputs") {
     if (!f.ok) return;
     auto input = json::Value::object({{"enabled", true}});
     REQUIRE(f.app->setMidiPreferences({{"Keyboard", input}}, {}, false));
-    gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 1000,
-                             560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    Routing routing(f, 1000);
+    auto& matrix = routing.matrix;
     matrix.setHardwareMidiMode();
-    matrix.open();
-    panel.root().frame(false);
+    routing.open();
     std::size_t col = 0;
     while (matrix.model().destinations[col].kind != "track") ++col;
     const auto track = matrix.model().destinations[col].id;
@@ -3567,20 +3478,18 @@ TEST_CASE("MIDI editor: a clip's take envelopes and take FX parameters get lanes
     // A click in the lane's upper quarter at beat 4 adds a point there, three
     // quarters up the parameter's curve; one undo step.
     const views::EnvScale scale = s.envLanes[0].scale;
-    const auto steps = [&] { return f.exec("history.list", "{}")["versions"].size(); };
-    const auto s0 = steps();
+    const auto s0 = f.steps();
     const ui::Rect r = lane->bounds();
     const float top = r.y + 14, bottom = r.bottom() - 4;
     const auto yAt = [&](double norm) {
         return bottom - static_cast<float>(norm) * (bottom - top);
     };
     const auto xAt = [&](double beat) { return f.at(beat, 60).x; };
-    f.pointer(ui::PointerEvent::Type::Down, {xAt(4), yAt(0.75)});
-    f.pointer(ui::PointerEvent::Type::Up, {xAt(4), yAt(0.75)});
+    f.click({xAt(4), yAt(0.75)});
     REQUIRE(points().size() == 2);
     CHECK(points()[1].pos == doctest::Approx(4));
     CHECK(scale.toNorm(points()[1].value) == doctest::Approx(0.75).epsilon(0.05));
-    CHECK(steps() == s0 + 1);
+    CHECK(f.steps() == s0 + 1);
     // Dragged to beat 6 (snapped to the grid), then past the clip's end: it
     // stops at the end, beat 8.
     f.pointer(ui::PointerEvent::Type::Down, {xAt(4), yAt(0.75)});
@@ -3595,8 +3504,7 @@ TEST_CASE("MIDI editor: a clip's take envelopes and take FX parameters get lanes
     CHECK(points()[1].pos == doctest::Approx(8));
     f.snapshot("midi-editor-clip-lanes.png");
     // Alt+click on a point removes it (a right-click opens the lane's menu).
-    f.pointer(ui::PointerEvent::Type::Down, {xAt(8), yAt(0.5)}, 1, ui::kAlt);
-    f.pointer(ui::PointerEvent::Type::Up, {xAt(8), yAt(0.5)}, 1, ui::kAlt);
+    f.click({xAt(8), yAt(0.5)}, 1, ui::kAlt);
     f.frame();
     CHECK(points().size() == 1);
     // With an instrument in the take FX, the take's volume has a lane: before
@@ -3626,8 +3534,7 @@ TEST_CASE("MIDI editor: a clip's take envelopes and take FX parameters get lanes
     ui::Node* volumeLane = f.root->find("midi.env." + volumeEnv.str());
     REQUIRE(volumeLane);
     const ui::Rect vr = volumeLane->bounds();
-    f.pointer(ui::PointerEvent::Type::Down, {vr.x + 10, vr.y + 10});
-    f.pointer(ui::PointerEvent::Type::Up, {vr.x + 10, vr.y + 10});
+    f.click({vr.x + 10, vr.y + 10});
     REQUIRE(s.envLanes.size() == 1);
     CHECK(s.envLanes[0].env == env);
     CHECK_FALSE(f.root->find("midi.env." + volumeEnv.str()));
@@ -3706,8 +3613,7 @@ TEST_CASE("MIDI editor: a clip in another key than the project's: degrees previe
     ui::Toggle* key = f.editor->keyButton();
     REQUIRE(key->enabled);
     const ui::Rect box = key->bounds();
-    f.pointer(ui::PointerEvent::Type::Down, {box.x + box.w / 2, box.y + box.h / 2});
-    f.pointer(ui::PointerEvent::Type::Up, {box.x + box.w / 2, box.y + box.h / 2});
+    f.click({box.x + box.w / 2, box.y + box.h / 2});
     REQUIRE(s.degrees);
     auto pitch = [&](int i) {
         const json::Value notes = f.exec("midi.notes", R"({"item":")" + clip + R"("})")["notes"];
@@ -3794,8 +3700,7 @@ TEST_CASE(
     ui::Toggle* key = f.editor->keyButton();
     REQUIRE(key->enabled);
     const ui::Rect box = key->bounds();
-    f.pointer(ui::PointerEvent::Type::Down, {box.x + box.w / 2, box.y + box.h / 2});
-    f.pointer(ui::PointerEvent::Type::Up, {box.x + box.w / 2, box.y + box.h / 2});
+    f.click({box.x + box.w / 2, box.y + box.h / 2});
     REQUIRE(s.degrees);
     auto pitch = [&](int i) {
         const json::Value notes = f.exec("midi.notes", R"({"item":")" + clip + R"("})")["notes"];
@@ -3980,8 +3885,7 @@ TEST_CASE("MIDI editor: an audio clip opens as its take's waveform in seconds, i
     // A press on the waveform edits nothing; the note actions do nothing.
     const auto version = f.app->head().version;
     const ui::Rect roll = f.root->find("midi.roll")->bounds();
-    f.pointer(ui::PointerEvent::Type::Down, {roll.x + 100, roll.y + 60});
-    f.pointer(ui::PointerEvent::Type::Up, {roll.x + 100, roll.y + 60});
+    f.click({roll.x + 100, roll.y + 60});
     f.actions->invoke("ui.midi.quantize");
     CHECK(f.app->head().version == version);
     // A MIDI item again: the roll, its controls and the notation are back.
@@ -4105,20 +4009,17 @@ TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band a
     // there is no envelope to add a point to.
     std::vector<std::string> said;
     f.actions->onError = [&](const std::string& message) { said.push_back(message); };
-    const auto steps = [&] { return f.exec("history.list", "{}")["versions"].size(); };
-    const auto s0 = steps();
+    const auto s0 = f.steps();
     const ui::Rect r = node->bounds();
-    f.pointer(ui::PointerEvent::Type::Down, {f.at(4, 60).x, r.y + r.h / 2});
-    f.pointer(ui::PointerEvent::Type::Up, {f.at(4, 60).x, r.y + r.h / 2});
+    f.click({f.at(4, 60).x, r.y + r.h / 2});
     f.drag({f.at(2, 60).x, r.y + r.h / 2}, {f.at(5, 60).x, r.y + 20});
-    CHECK(steps() == s0);
+    CHECK(f.steps() == s0);
     CHECK(f.app->head().envelopes.size() == 0);
     CHECK(said.empty());
     // Its header's hide turns the route's lane off, one undo step; the route
     // plays on.
-    f.pointer(ui::PointerEvent::Type::Down, {r.x + 8, r.y + 10});
-    f.pointer(ui::PointerEvent::Type::Up, {r.x + 8, r.y + 10});
-    CHECK(steps() == s0 + 1);
+    f.click({r.x + 8, r.y + 10});
+    CHECK(f.steps() == s0 + 1);
     const model::Modulation* m = f.app->head().modulations.find(*model::Id::parse(route));
     REQUIRE(m);
     CHECK_FALSE(m->lane);
@@ -4151,8 +4052,7 @@ TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band a
     ui::Node* envNode = f.root->find(envKey);
     REQUIRE(envNode);
     const ui::Rect er = envNode->bounds();
-    f.pointer(ui::PointerEvent::Type::Down, {er.x + 8, er.y + 10});
-    f.pointer(ui::PointerEvent::Type::Up, {er.x + 8, er.y + 10});
+    f.click({er.x + 8, er.y + 10});
     CHECK_FALSE(f.app->head().modulations.find(*model::Id::parse(route))->lane);
     CHECK(s.envLanes.empty());
 }
@@ -4232,8 +4132,7 @@ TEST_CASE("MIDI editor: an audio clip's Lanes menu and clip-time lanes are in se
     const ui::Rect r = lane->bounds();
     const float y = r.y + 14 + (r.bottom() - 4 - r.y - 14) / 2;
     auto click = [&](double seconds) {
-        f.pointer(ui::PointerEvent::Type::Down, {f.at(seconds, 60).x, y});
-        f.pointer(ui::PointerEvent::Type::Up, {f.at(seconds, 60).x, y});
+        f.click({f.at(seconds, 60).x, y});
         f.frame();
     };
     CHECK(s.audioGrid() == doctest::Approx(0.1));
@@ -4391,19 +4290,17 @@ TEST_CASE("MIDI editor: a clip-time lane selects points, moves them together, sh
         return ui::Point{f.at(seconds, 60).x, yAt(value)};
     };
     const auto points = [&] { return f.app->head().envelopes.find(env)->points; };
-    const auto steps = [&] { return f.exec("history.list", "{}")["versions"].size(); };
     auto click = [&](ui::Point p, unsigned mods = 0) {
-        f.pointer(ui::PointerEvent::Type::Down, p, 1, mods);
-        f.pointer(ui::PointerEvent::Type::Up, p, 1, mods);
+        f.click(p, 1, mods);
         f.frame();
     };
     // A click selects a point; Ctrl+click adds another; neither edits.
-    const auto s0 = steps();
+    const auto s0 = f.steps();
     click(at(0.5, -6));
     CHECK(s.envSel.size() == 1);
     click(at(1.0, -6), ui::kCtrl);
     CHECK(s.envSel.size() == 2);
-    CHECK(steps() == s0);
+    CHECK(f.steps() == s0);
     // Dragging one moves both by the same time (Shift: off the grid) and the
     // same share of the lane: one step.
     f.pointer(ui::PointerEvent::Type::Down, at(0.5, -6), 1, ui::kShift);
@@ -4417,7 +4314,7 @@ TEST_CASE("MIDI editor: a clip-time lane selects points, moves them together, sh
     CHECK(points()[1].value == doctest::Approx(-6).epsilon(0.05));
     CHECK(points()[0].pos == 0);
     CHECK(points()[3].pos == doctest::Approx(1.5));
-    CHECK(steps() == s0 + 1);
+    CHECK(f.steps() == s0 + 1);
     CHECK(s.envSel.size() == 2);  // the selection follows its points
     // The lane's menu: Point shape… > Square shapes the two selected only.
     auto menu = [&](ui::Point p) {
@@ -4457,12 +4354,12 @@ TEST_CASE("MIDI editor: a clip-time lane selects points, moves them together, sh
     CHECK(points()[3].shape == model::PointShape::Linear);
     f.snapshot("midi-editor-lane-selection.png");
     // Delete removes the selected points, one step.
-    const auto s1 = steps();
+    const auto s1 = f.steps();
     f.root->key(SDLK_DELETE);
     f.frame();
     REQUIRE(points().size() == 2);
     CHECK(points()[1].pos == doctest::Approx(1.5));
-    CHECK(steps() == s1 + 1);
+    CHECK(f.steps() == s1 + 1);
     CHECK(s.envSel.empty());
     // Select all points, then a press on the waveform takes the selection away.
     menu(at(1.8, -12)).at("Select all points").second();
@@ -4501,8 +4398,7 @@ TEST_CASE("MIDI editor: a clip-time lane takes a marquee, and copies, cuts and p
     const float top = r.y + 15, bottom = r.bottom() - 5;
     const auto x = [&](double seconds) { return f.at(seconds, 60).x; };
     const auto points = [&](model::Id env) { return f.app->head().envelopes.find(env)->points; };
-    const auto steps = [&] { return f.exec("history.list", "{}")["versions"].size(); };
-    const auto s0 = steps();
+    const auto s0 = f.steps();
     auto rightButton = [&](ui::PointerEvent::Type type, ui::Point p) {
         ui::PointerEvent e{type, p, 3};
         f.root->pointer(e);
@@ -4524,12 +4420,12 @@ TEST_CASE("MIDI editor: a clip-time lane takes a marquee, and copies, cuts and p
     f.frame();
     CHECK(s.envSel.size() == 3);
     CHECK(points(volume).size() == 4);
-    CHECK(steps() == s0);
+    CHECK(f.steps() == s0);
     // Ctrl+X takes them out, one step; Ctrl+V puts them back where they were.
     f.root->key(SDLK_X, ui::kCtrl);
     f.frame();
     REQUIRE(points(volume).size() == 1);
-    CHECK(steps() == s0 + 1);
+    CHECK(f.steps() == s0 + 1);
     f.root->key(SDLK_V, ui::kCtrl);
     f.frame();
     REQUIRE(points(volume).size() == 4);
@@ -4537,7 +4433,7 @@ TEST_CASE("MIDI editor: a clip-time lane takes a marquee, and copies, cuts and p
     CHECK(points(volume)[2].value == doctest::Approx(-6));
     CHECK(points(volume)[3].pos == doctest::Approx(1.5));
     CHECK(s.envSel.size() == 3);  // the pasted points are the selection
-    CHECK(steps() == s0 + 2);
+    CHECK(f.steps() == s0 + 2);
     // The pan lane's menu (a right-click without a drag): Paste points at the
     // pointer, 0.2 s, keeping their offsets.
     const ui::Rect pr = f.root->find("midi.env." + pan.str())->bounds();
@@ -4571,14 +4467,13 @@ TEST_CASE("MIDI editor: a clip-time lane takes a marquee, and copies, cuts and p
     CHECK(s.envSelLane == pan);
     // A press on the waveform gives the keys back to the notes: no lane paste.
     const ui::Rect roll = f.root->find("midi.roll")->bounds();
-    f.pointer(ui::PointerEvent::Type::Down, {roll.x + 80, roll.y + 40});
-    f.pointer(ui::PointerEvent::Type::Up, {roll.x + 80, roll.y + 40});
+    f.click({roll.x + 80, roll.y + 40});
     f.frame();
     CHECK_FALSE(s.envLastLane);
-    const auto s1 = steps();
+    const auto s1 = f.steps();
     f.root->key(SDLK_V, ui::kCtrl);
     f.frame();
-    CHECK(steps() == s1);
+    CHECK(f.steps() == s1);
 }
 
 TEST_CASE("MIDI editor: a clip's key and chords are edited in its roll") {
@@ -4650,8 +4545,7 @@ TEST_CASE("MIDI editor: a clip's key and chords are edited in its roll") {
     CHECK(f.editor->keyText() == "D dorian");
     // A double-click on the strip of a clip with no chords starts its first,
     // at the grid beat there.
-    f.pointer(ui::PointerEvent::Type::Down, stripAt(4.02), 2);
-    f.pointer(ui::PointerEvent::Type::Up, stripAt(4.02), 2);
+    f.click(stripAt(4.02), 2);
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText().empty());
     type("Gm7");
@@ -4662,8 +4556,7 @@ TEST_CASE("MIDI editor: a clip's key and chords are edited in its roll") {
     // The chord row is there now: a double-click on the chord holds it.
     f.frame();
     const float row = strip->bounds().y + 16 + 9;
-    f.pointer(ui::PointerEvent::Type::Down, {f.at(4.1, 60).x, row}, 2);
-    f.pointer(ui::PointerEvent::Type::Up, {f.at(4.1, 60).x, row}, 2);
+    f.click({f.at(4.1, 60).x, row}, 2);
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText() == "Gm7");
     type("C7");
@@ -4698,10 +4591,10 @@ TEST_CASE("MIDI editor: a clip's key and chords are edited in its roll") {
     CHECK(said[0].find("is not a key") != std::string::npos);
     f.root->closePopup();
     // Clear context: back to none, one undo step.
-    const auto versions = f.exec("history.list", "{}")["versions"].size();
+    const auto versions = f.steps();
     menu(0.5).at("Clear context").second();
     CHECK(context().empty());
-    CHECK(f.exec("history.list", "{}")["versions"].size() == versions + 1);
+    CHECK(f.steps() == versions + 1);
 }
 
 TEST_CASE("MIDI editor: a clip's chords and keys drag to another beat in its strip") {
@@ -4744,13 +4637,12 @@ TEST_CASE("MIDI editor: a clip's chords and keys drag to another beat in its str
         f.pointer(ui::PointerEvent::Type::Up, {x(to + 0.1), y}, 1, mods);
         f.frame();
     };
-    const auto versions = [&] { return f.exec("history.list", "{}")["versions"].size(); };
     // G7 from beat 2 to beat 5, on the grid: one step.
-    auto v = versions();
+    auto v = f.steps();
     drag(2, 5, chordRow);
     CHECK(points() ==
           std::vector<std::pair<double, std::string>>{{0, "key D"}, {0, "Dm7"}, {5, "G7"}});
-    CHECK(versions() == v + 1);
+    CHECK(f.steps() == v + 1);
     // Alt copies: Dm7 again at beat 4, the first kept.
     drag(0, 4, chordRow, ui::kAlt);
     CHECK(points() == std::vector<std::pair<double, std::string>>{
@@ -4764,17 +4656,16 @@ TEST_CASE("MIDI editor: a clip's chords and keys drag to another beat in its str
     // Past the clip's end it is refused into the status line, nothing moved.
     std::vector<std::string> said;
     f.actions->onError = [&](const std::string& message) { said.push_back(message); };
-    v = versions();
+    v = f.steps();
     drag(5, 9, chordRow);
-    CHECK(versions() == v);
+    CHECK(f.steps() == v);
     REQUIRE(said.size() == 1);
     CHECK(said[0].rfind("Context: ", 0) == 0);
     CHECK(points().size() == 4);
     // A click without a move changes nothing, and a double-click still edits.
     drag(5, 5, chordRow);
-    CHECK(versions() == v);
-    f.pointer(ui::PointerEvent::Type::Down, {x(5.1), chordRow}, 2);
-    f.pointer(ui::PointerEvent::Type::Up, {x(5.1), chordRow}, 2);
+    CHECK(f.steps() == v);
+    f.click({x(5.1), chordRow}, 2);
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText() == "G7");
 }
@@ -5024,11 +4915,9 @@ TEST_CASE(
     CHECK(f.editor->otherChordLabels() == std::vector<std::string>{"C", "F"});
     f.golden("midi-following-sounding.png");
     // A click hits a note where it is drawn, not its outline.
-    f.pointer(ui::PointerEvent::Type::Down, f.at(0.5, 64));
-    f.pointer(ui::PointerEvent::Type::Up, f.at(0.5, 64));
+    f.click(f.at(0.5, 64));
     CHECK(s.selected == std::set<std::size_t>{0});
-    f.pointer(ui::PointerEvent::Type::Down, f.at(0.5, 60));
-    f.pointer(ui::PointerEvent::Type::Up, f.at(0.5, 60));
+    f.click(f.at(0.5, 60));
     CHECK(s.selected.empty());
 
     // Written: the written pitches, the sounding ones outlined, the take's
@@ -5231,8 +5120,7 @@ TEST_CASE("MIDI editor: a looped item's roll wraps start_offset: a split loop an
     }
     CHECK(f.notes().asArray()[0]["start"].asDouble() == doctest::Approx(-4));
     // A double-click at beat 0.5 writes D5 where it plays: source beat 0.5.
-    f.pointer(ui::PointerEvent::Type::Down, f.at(0.5, 74), 2);
-    f.pointer(ui::PointerEvent::Type::Up, f.at(0.5, 74), 2);
+    f.click(f.at(0.5, 74), 2);
     auto engineStart = [&](int pitch) -> std::optional<double> {
         const json::Value notes = f.notes();
         for (const json::Value& n : notes.asArray())
@@ -5344,8 +5232,7 @@ TEST_CASE("MIDI editor: a looped item's roll wraps start_offset at playrate 2: C
     const ui::Rect lane = f.root->find("midi.cc")->bounds();
     REQUIRE(lane.h > 20);
     const auto xAt = [&](double beat) { return f.at(beat, 60).x + 1; };
-    f.pointer(ui::PointerEvent::Type::Down, {xAt(1.0), lane.y + 10});
-    f.pointer(ui::PointerEvent::Type::Up, {xAt(1.0), lane.y + 10});
+    f.click({xAt(1.0), lane.y + 10});
     f.frame();
     REQUIRE(ccBeats().size() == 1);
     CHECK(ccBeats()[0] == doctest::Approx(-1));
@@ -5433,8 +5320,7 @@ TEST_CASE("MIDI editor: the event list of a split loop shows and edits the roll'
     // Rows: C4, E4, G4 and the CC (beat 3), C5. Delete removes the CC.
     REQUIRE(events->rowText(3)[1] == "CC 1");
     auto p = eventCell(f, 3, Col::Position);
-    f.pointer(ui::PointerEvent::Type::Down, p);
-    f.pointer(ui::PointerEvent::Type::Up, p);
+    f.click(p);
     f.root->key(SDLK_DELETE);
     f.frame();
     CHECK(eventCcs(f).size() == 0);
@@ -5442,8 +5328,7 @@ TEST_CASE("MIDI editor: the event list of a split loop shows and edits the roll'
     // + Note at the selected C5 row (beat 4 of bar 3) adds C4 there: item
     // beat -1, source beat 3.
     p = eventCell(f, 3, Col::Position);
-    f.pointer(ui::PointerEvent::Type::Down, p);
-    f.pointer(ui::PointerEvent::Type::Up, p);
+    f.click(p);
     REQUIRE(events->rowText(3)[3] == "C5");
     REQUIRE(f.root->click("midi.list.add"));
     f.frame();
@@ -5459,8 +5344,7 @@ TEST_CASE("a following take's roll: the pencil writes what sounds as the row, or
     std::vector<std::string> errors;
     f.actions->onError = [&](const std::string& e) { errors.push_back(e); };
     // D5 sounds from B4 (C major's seventh degree onto E minor's).
-    f.pointer(ui::PointerEvent::Type::Down, f.at(0.6, 74), 2);
-    f.pointer(ui::PointerEvent::Type::Up, f.at(0.6, 74), 2);
+    f.click(f.at(0.6, 74), 2);
     bool written = false;
     const json::Value notes = f.notes();
     for (const json::Value& n : notes.asArray())
@@ -5471,8 +5355,7 @@ TEST_CASE("a following take's roll: the pencil writes what sounds as the row, or
     // No written pitch sounds as G#4 here (C major's E and F go to G and A):
     // nothing is written, and the status line says so.
     const auto before = f.notes().asArray().size();
-    f.pointer(ui::PointerEvent::Type::Down, f.at(2.6, 68), 2);
-    f.pointer(ui::PointerEvent::Type::Up, f.at(2.6, 68), 2);
+    f.click(f.at(2.6, 68), 2);
     CHECK(f.notes().asArray().size() == before);
     REQUIRE(errors.size() == 1);
     CHECK(errors[0] == "MIDI: nothing written sounds as G#4 here: draw it in Written");
@@ -5480,8 +5363,7 @@ TEST_CASE("a following take's roll: the pencil writes what sounds as the row, or
     // a key follow ignores the chord, so still nothing sounds as it.
     f.exec("chord.set", R"({"at":4,"symbol":"Ab"})");
     f.frame();
-    f.pointer(ui::PointerEvent::Type::Down, f.at(2.6, 68), 2);
-    f.pointer(ui::PointerEvent::Type::Up, f.at(2.6, 68), 2);
+    f.click(f.at(2.6, 68), 2);
     CHECK(f.notes().asArray().size() == before);
     REQUIRE(errors.size() == 2);
     CHECK(errors[1] == "MIDI: nothing written sounds as Ab4 here: draw it in Written");
@@ -5790,8 +5672,7 @@ TEST_CASE("a following take's strip: its own row takes edits, each one take.set 
     CHECK(f.editor->otherChordLabels() == std::vector<std::string>{"C", "F"});
     // A double-click on the take's row: the chord field, holding the take's
     // chord there; Enter writes it in its place.
-    f.pointer(ui::PointerEvent::Type::Down, {x(4.02), takeRow}, 2);
-    f.pointer(ui::PointerEvent::Type::Up, {x(4.02), takeRow}, 2);
+    f.click({x(4.02), takeRow}, 2);
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText() == "C");
     f.root->frame(false);

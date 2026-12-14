@@ -208,10 +208,24 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     void cable(const std::string& from, const std::string& to, const std::string& extra = "") {
         exec("cable.add", R"({"from":")" + from + R"(","to":")" + to + "\"" + extra + "}");
     }
+    // A plugin module of `plugin` in `rack`, at (x, y).
+    std::string addPlugin(const std::string& rack, const std::string& plugin, int x, int y) {
+        return exec("module.add", R"({"rack":")" + rack + R"(","plugin":")" + plugin + R"(","x":)" +
+                                      std::to_string(x) + R"(,"y":)" + std::to_string(y) +
+                                      "}")["module"]
+            .asString();
+    }
+    // The undo history's length: one edit, one step.
+    std::size_t steps() { return exec("history.list", "{}")["versions"].size(); }
     ui::Root& r() { return panel->root(); }
     void frame() {
         racks->sync();
         r().frame(false);
+    }
+    // The window opened on its current rack, drawn once.
+    void open() {
+        racks->open();
+        frame();
     }
     void pointer(ui::PointerEvent::Type type, ui::Point p, int button = 1, unsigned mods = 0,
                  int clicks = 1) {
@@ -233,6 +247,23 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
                      a.y + (b.y - a.y) * static_cast<float>(k) / 4},
                     0, mods);
         pointer(ui::PointerEvent::Type::Up, b, button, mods);
+    }
+    void click(ui::Point p, int button = 1, unsigned mods = 0, int clicks = 1) {
+        pointer(ui::PointerEvent::Type::Down, p, button, mods, clicks);
+        pointer(ui::PointerEvent::Type::Up, p, button, mods, clicks);
+    }
+    // A right-click on a module's body: its menu, or null.
+    const ui::Node* moduleMenu(model::Id module) {
+        const auto at = racks->space()->bodyAt(module);
+        if (!at) return nullptr;
+        click(*at, 3);
+        return r().find("rack.module.menu");
+    }
+    // A right-click on the space's empty top-left corner: its menu, or null.
+    const ui::Node* spaceMenu() {
+        const ui::Rect b = racks->space()->bounds();
+        click({b.x + 20, b.y + 20}, 3);
+        return r().find("rack.space.menu");
     }
     // Runs the row of the open menu `menu` whose label starts with `label`.
     bool pick(const std::string& menu, const std::string& label) {
@@ -274,6 +305,36 @@ struct Patch {
         f.cable(vca + ".out", out + ".l");
         f.cable(vca + ".out", scope + ".in");
         f.cable(transport + ".beat_phase", osc + ".fine", R"(,"amount":40)");
+    }
+};
+
+// A device the test plays (engine/tests/test_learn.cpp's rig): a manual
+// dummy backend with one MIDI input port, whose messages the test queues
+// for the next cycle.
+struct MidiDevice {
+    std::mutex lock;
+    std::deque<engine::MidiInputEvent> queued;
+    engine::DummyBackend backend;
+    explicit MidiDevice(const std::string& port, std::int64_t captureFrames = 0)
+        : backend(options(port, captureFrames)) {}
+    void send(const engine::MidiInputEvent& e) {
+        std::lock_guard<std::mutex> g(lock);
+        queued.push_back(e);
+    }
+
+  private:
+    engine::DummyBackend::Options options(const std::string& port, std::int64_t captureFrames) {
+        engine::DummyBackend::Options o{.mode = engine::DummyBackend::Mode::Manual,
+                                        .captureFrames = captureFrames,
+                                        .midiPorts = {port}};
+        o.midi = [this](std::vector<engine::MidiInputEvent>& out, std::uint32_t, std::int64_t) {
+            std::lock_guard<std::mutex> g(lock);
+            while (!queued.empty()) {
+                out.push_back(queued.front());
+                queued.pop_front();
+            }
+        };
+        return o;
     }
 };
 
@@ -340,8 +401,7 @@ TEST_CASE("rack window: a patch draws its faces, cables and modulation") {
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     const auto& scene = f.racks->space()->scene();
     REQUIRE(scene.modules.size() == 6);
     CHECK(scene.cables.size() == 6);
@@ -363,8 +423,7 @@ TEST_CASE("rack window: the light theme") {
     Fixture f(ui::Theme::light());
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     f.golden("rack-patch-light.png");
     // Close up: the faces at 160 %.
     f.racks->space()->setView({200, 20, 1.6});
@@ -375,8 +434,7 @@ TEST_CASE("rack window: a module held at the space's edge pans the view and goes
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     using T = ui::PointerEvent::Type;
     gui::RackSpace& space = *f.racks->space();
     const model::Id vca = *model::Id::parse(p.vca);
@@ -390,7 +448,7 @@ TEST_CASE("rack window: a module held at the space's edge pans the view and goes
     const ui::Point a = *space.bodyAt(vca);
     const gui::RackSpace::View v0 = space.view();
     const double grab = static_cast<double>(space.toSpace(a).x) - moduleX();
-    const auto steps = f.exec("history.list", "{}")["versions"].size();
+    const auto steps = f.steps();
     // In the middle a drag pans nothing.
     f.pointer(T::Move, a, 0);
     f.pointer(T::Down, a);
@@ -445,8 +503,8 @@ TEST_CASE("rack window: a module held at the space's edge pans the view and goes
     CHECK(lands - before ==
           doctest::Approx(held.x - v0.x + static_cast<double>(inside.x - a.x) / held.zoom)
               .epsilon(0.01));
-    CHECK(held.x - v0.x > static_cast<double>(b.w) / held.zoom);          // further than one view
-    CHECK(f.exec("history.list", "{}")["versions"].size() == steps + 1);  // one undo step
+    CHECK(held.x - v0.x > static_cast<double>(b.w) / held.zoom);  // further than one view
+    CHECK(f.steps() == steps + 1);                                // one undo step
 
     // A marquee from empty space pans at the top edge too, and keeps its
     // first corner; a pan of the space itself does not edge-scroll.
@@ -470,15 +528,14 @@ TEST_CASE("rack window: a cable held at the space's edge pans the view, and stil
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     using T = ui::PointerEvent::Type;
     gui::RackSpace& space = *f.racks->space();
     const model::Id osc = *model::Id::parse(p.osc), vca = *model::Id::parse(p.vca);
     const ui::Rect b = space.bounds();
     const gui::RackSpace::View v0 = space.view();
     const std::size_t cables = f.app->head().cables.size();
-    const auto steps = f.exec("history.list", "{}")["versions"].size();
+    const auto steps = f.steps();
     // A cable taken from the oscillator's sub output: in the middle of the
     // space it pans nothing.
     const ui::Point out = *space.jackAt(osc, "sub", true);
@@ -535,7 +592,7 @@ TEST_CASE("rack window: a cable held at the space's edge pans the view, and stil
         lands = lands || (e.value->from.object == osc && e.value->from.key == "sub" &&
                           e.value->to.object == vca && e.value->to.key == "in");
     CHECK(lands);
-    CHECK(f.exec("history.list", "{}")["versions"].size() == steps + 1);
+    CHECK(f.steps() == steps + 1);
 }
 
 TEST_CASE(
@@ -543,8 +600,7 @@ TEST_CASE(
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     gui::RackSpace& space = *f.racks->space();
     const model::Id vca = *model::Id::parse(p.vca), osc = *model::Id::parse(p.osc);
     const auto before = *f.app->head().modules.find(vca);
@@ -566,8 +622,7 @@ TEST_CASE(
     CHECK(after.y == doctest::Approx(before.y + 20).epsilon(0.02));
     CHECK(space.selection() == std::set<model::Id>{vca});
     // Ctrl+click adds the oscillator; both move together.
-    f.pointer(ui::PointerEvent::Type::Down, *space.bodyAt(osc), 1, ui::kCtrl);
-    f.pointer(ui::PointerEvent::Type::Up, *space.bodyAt(osc), 1, ui::kCtrl);
+    f.click(*space.bodyAt(osc), 1, ui::kCtrl);
     CHECK(space.selection().size() == 2);
     const double oscX = f.app->head().modules.find(osc)->x;
     const ui::Point b = *space.bodyAt(vca);
@@ -636,8 +691,7 @@ TEST_CASE("rack window: knobs turn by dragging and reset by double-click; cables
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     gui::RackSpace& space = *f.racks->space();
     const model::Id osc = *model::Id::parse(p.osc), vca = *model::Id::parse(p.vca);
     const ui::Point tune = *space.controlAt(osc, "tune");
@@ -645,8 +699,7 @@ TEST_CASE("rack window: knobs turn by dragging and reset by double-click; cables
     const json::Value* t = f.app->head().modules.find(osc)->params.find("tune");
     REQUIRE(t);
     CHECK(t->asDouble() == doctest::Approx(12));
-    f.pointer(ui::PointerEvent::Type::Down, tune, 1, 0, 2);
-    f.pointer(ui::PointerEvent::Type::Up, tune, 1, 0, 2);
+    f.click(tune, 1, 0, 2);
     CHECK(!f.app->head().modules.find(osc)->params.find("tune"));
     // A cable from the oscillator's sub to the VCA's input: it sums with
     // the one there.
@@ -670,16 +723,14 @@ TEST_CASE("rack window: each rack keeps its view in the UI sidecar") {
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     f.racks->space()->setView({100, 50, 1.5});
     json::Value saved = f.racks->saveLayout();
     CHECK(saved["rack"].asString() == p.rack);
     CHECK(saved["views"][p.rack]["zoom"].asDouble() == doctest::Approx(1.5));
     f.racks->close();
     f.racks->loadLayout(saved);
-    f.racks->open();
-    f.frame();
+    f.open();
     CHECK(f.racks->space()->view() == gui::RackSpace::View{100, 50, 1.5});
 }
 
@@ -688,8 +739,7 @@ TEST_CASE("rack window: a cable that closes a loop is drawn as feedback") {
     if (!f.ok) return;
     Patch p(f);
     f.cable(p.vca + ".out", p.osc + ".fm");  // osc -> vca -> osc
-    f.racks->open();
-    f.frame();
+    f.open();
     int feedback = 0;
     for (const auto& c : f.racks->space()->scene().cables) feedback += c.feedback ? 1 : 0;
     CHECK(feedback == 1);
@@ -700,13 +750,11 @@ TEST_CASE("rack window: Show lane on a knob makes an envelope, a lane on the hom
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     gui::RackSpace& space = *f.racks->space();
     const model::Id vca = *model::Id::parse(p.vca);
     const ui::Point level = *space.controlAt(vca, "level");
-    f.pointer(ui::PointerEvent::Type::Down, level, 3);
-    f.pointer(ui::PointerEvent::Type::Up, level, 3);
+    f.click(level, 3);
     REQUIRE(f.r().find("rack.param.menu"));
     // The strips' wording (gui.md §4.2): Reset to the default, Show lane.
     {
@@ -742,8 +790,7 @@ TEST_CASE("rack window: Show lane on a knob makes an envelope, a lane on the hom
     REQUIRE(home);
     CHECK(*lane > *home);
     // The menu now hides (and shows) the lane instead.
-    f.pointer(ui::PointerEvent::Type::Down, level, 3);
-    f.pointer(ui::PointerEvent::Type::Up, level, 3);
+    f.click(level, 3);
     REQUIRE(f.pick("rack.param.menu", "Hide lane"));
     CHECK_FALSE(f.app->head().envelopes.find(envId)->visible);
 }
@@ -751,8 +798,7 @@ TEST_CASE("rack window: Show lane on a knob makes an envelope, a lane on the hom
 TEST_CASE("rack window: a stock module's source forks into the library, which compiles on save") {
     Fixture f;
     if (!f.ok) return;
-    f.racks->open();
-    f.frame();
+    f.open();
     f.racks->showSource("vca");
     f.frame();
     auto* text = dynamic_cast<ui::TextArea*>(f.r().find("rack.source.text"));
@@ -790,18 +836,13 @@ TEST_CASE("rack window: a plugin module shows the plug-in's name and a click ope
     Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH});
     if (!f.ok) return;
     Patch p(f);
-    const std::string sine =
-        f.exec("module.add",
-               R"({"rack":")" + p.rack +
-                   R"(","plugin":"com.suppleaudio.test.sine","x":440,"y":300})")["module"]
-            .asString();
+    const std::string sine = f.addPlugin(p.rack, "com.suppleaudio.test.sine", 440, 300);
     std::vector<model::Id> opened;
     f.racks->openEditor = [&](model::Id fx) -> Status {
         opened.push_back(fx);
         return {};
     };
-    f.racks->open();
-    f.frame();
+    f.open();
     const model::Id id = *model::Id::parse(sine);
     const auto* m = f.racks->space()->scene().module(id);
     REQUIRE(m);
@@ -813,8 +854,7 @@ TEST_CASE("rack window: a plugin module shows the plug-in's name and a click ope
     // A click (not a drag) on it opens the plug-in's own window.
     const ui::Point at = *f.racks->space()->bodyAt(id);
     f.pointer(ui::PointerEvent::Type::Move, at, 0);
-    f.pointer(ui::PointerEvent::Type::Down, at);
-    f.pointer(ui::PointerEvent::Type::Up, at);
+    f.click(at);
     CHECK(opened == std::vector<model::Id>{*rm->fx});
     f.snapshot("rack-plugin.png");
 }
@@ -824,15 +864,10 @@ TEST_CASE(
     Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH});
     if (!f.ok) return;
     Patch p(f);
-    const std::string sine =
-        f.exec("module.add",
-               R"({"rack":")" + p.rack +
-                   R"(","plugin":"com.suppleaudio.test.sine","x":260,"y":560})")["module"]
-            .asString();
+    const std::string sine = f.addPlugin(p.rack, "com.suppleaudio.test.sine", 260, 560);
     std::vector<model::Id> enabled;
     f.racks->enableFx = [&](model::Id fx) { enabled.push_back(fx); };
-    f.racks->open();
-    f.frame();
+    f.open();
     const model::Id id = *model::Id::parse(sine);
     CHECK(f.racks->space()->scene().module(id)->subtitle != "disabled");
     const model::Id fx = *f.app->head().modules.find(id)->fx;
@@ -849,8 +884,7 @@ TEST_CASE(
     // Its menu starts with Enable.
     const ui::Point body = *f.racks->space()->bodyAt(id);
     f.pointer(ui::PointerEvent::Type::Move, body, 0);
-    f.pointer(ui::PointerEvent::Type::Down, body, 3);
-    f.pointer(ui::PointerEvent::Type::Up, body, 3);
+    f.click(body, 3);
     f.frame();
     const auto items = ui::menuItems(*f.r().find("rack.module.menu"));
     REQUIRE_FALSE(items.empty());
@@ -868,8 +902,7 @@ TEST_CASE("rack window: a display hears the pointer; its edits are one undo step
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     gui::RackSpace& space = *f.racks->space();
     const model::Id scope = *model::Id::parse(p.scope);
     auto time = [&]() -> double {
@@ -880,7 +913,7 @@ TEST_CASE("rack window: a display hears the pointer; its edits are one undo step
     auto at = [&](double x, double y) {
         return space.toWindow({620.0f + float(x), 300.0f + float(y)});
     };
-    const std::size_t steps = f.exec("history.list", "{}")["versions"].size();
+    const std::size_t steps = f.steps();
     // A hover is heard (the display outlines itself) but edits nothing.
     f.pointer(ui::PointerEvent::Type::Move, at(70, 60), 0);
     CHECK(time() == doctest::Approx(20));
@@ -889,7 +922,7 @@ TEST_CASE("rack window: a display hears the pointer; its edits are one undo step
     f.drag(at(12, 60), at(138, 60));
     CHECK(time() > 800);  // 98 % across, on its log scale
     CHECK(f.app->head().modules.find(scope)->x == doctest::Approx(620));
-    CHECK(f.exec("history.list", "{}")["versions"].size() == steps + 1);
+    CHECK(f.steps() == steps + 1);
     f.exec("history.undo", "{}");
     f.frame();
     CHECK(time() == doctest::Approx(20));
@@ -914,13 +947,11 @@ TEST_CASE("rack window: a display hears the pointer; its edits are one undo step
 TEST_CASE("rack window: the browser's tags fold into one row, opened by +N") {
     Fixture f;
     if (!f.ok) return;
-    f.racks->open();
-    f.frame();
+    f.open();
     auto click = [&](const std::string& label) {
         const auto at = f.racks->tagChipAt(label);
         REQUIRE(at);
-        f.pointer(ui::PointerEvent::Type::Down, *at);
-        f.pointer(ui::PointerEvent::Type::Up, *at);
+        f.click(*at);
     };
     // Folded: a row of the most used tags, then "+N" for the rest.
     auto folded = f.racks->tagChips();
@@ -954,13 +985,11 @@ TEST_CASE("rack window: a knob learns a MIDI controller from its menu, shows it 
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     const model::Id vca = *model::Id::parse(p.vca);
     auto menu = [&] {
         const ui::Point level = *f.racks->space()->controlAt(vca, "level");
-        f.pointer(ui::PointerEvent::Type::Down, level, 3);
-        f.pointer(ui::PointerEvent::Type::Up, level, 3);
+        f.click(level, 3);
         REQUIRE(f.r().find("rack.param.menu"));
     };
     menu();
@@ -997,13 +1026,8 @@ TEST_CASE(
     Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH});
     if (!f.ok) return;
     Patch p(f);
-    const std::string gain =
-        f.exec("module.add",
-               R"({"rack":")" + p.rack +
-                   R"(","plugin":"com.suppleaudio.test.gain","x":840,"y":300})")["module"]
-            .asString();
-    f.racks->open();
-    f.frame();
+    const std::string gain = f.addPlugin(p.rack, "com.suppleaudio.test.gain", 840, 300);
+    f.open();
     gui::RackSpace& space = *f.racks->space();
     space.frameAll();
     f.frame();
@@ -1060,8 +1084,7 @@ TEST_CASE(
     // The cable's right-click names the parameter, sets the amount, removes it.
     auto menu = [&] {
         const ui::Point at = *space.socketAt(id, "gain");
-        f.pointer(ui::PointerEvent::Type::Down, at, 3);
-        f.pointer(ui::PointerEvent::Type::Up, at, 3);
+        f.click(at, 3);
         REQUIRE(f.r().find("rack.cable.menu"));
     };
     menu();
@@ -1081,8 +1104,7 @@ TEST_CASE(
     f.frame();
     const ui::Point cord = *space.cableAt(*made);
     f.pointer(ui::PointerEvent::Type::Move, cord, 0);
-    f.pointer(ui::PointerEvent::Type::Down, cord, 3);
-    f.pointer(ui::PointerEvent::Type::Up, cord, 3);
+    f.click(cord, 3);
     REQUIRE(f.pick("rack.cable.menu", "Remove cable"));
     CHECK_FALSE(f.app->head().cables.find(*made));
     CHECK(space.scene().module(id)->mods.empty());
@@ -1100,13 +1122,8 @@ TEST_CASE("rack window: a plug-in without semantic keys is modulated by its para
     if (!f.ok) return;
     Patch p(f);
     // A third-party-style plug-in: CLAP parameters and no semantic keys.
-    const std::string raw =
-        f.exec("module.add",
-               R"({"rack":")" + p.rack +
-                   R"(","plugin":"com.suppleaudio.test.raw-gain","x":840,"y":300})")["module"]
-            .asString();
-    f.racks->open();
-    f.frame();
+    const std::string raw = f.addPlugin(p.rack, "com.suppleaudio.test.raw-gain", 840, 300);
+    f.open();
     gui::RackSpace& space = *f.racks->space();
     space.frameAll();
     f.frame();
@@ -1157,31 +1174,17 @@ TEST_CASE("rack window: a plug-in without semantic keys is modulated by its para
 }
 
 TEST_CASE("rack window: a knob learned in the window turns on screen when its controller moves") {
-    // A device the test plays (engine/tests/test_learn.cpp's rig): a manual
-    // dummy backend with a MIDI input whose messages the test queues.
-    std::mutex lock;
-    std::deque<engine::MidiInputEvent> queued;
-    engine::DummyBackend backend(engine::DummyBackend::Options{
-        .mode = engine::DummyBackend::Mode::Manual,
-        .midiPorts = {"nanoKONTROL2 CTRL"},
-        .midi = [&](std::vector<engine::MidiInputEvent>& out, std::uint32_t, std::int64_t) {
-            std::lock_guard<std::mutex> g(lock);
-            while (!queued.empty()) {
-                out.push_back(queued.front());
-                queued.pop_front();
-            }
-        }});
+    MidiDevice device("nanoKONTROL2 CTRL");
+    engine::DummyBackend& backend = device.backend;
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
     f.app->attachCommands(*f.dispatcher);
-    f.racks->open();
-    f.frame();
+    f.open();
     const model::Id vca = *model::Id::parse(p.vca);
     // Bound through the knob's menu and the learn dialog.
     const ui::Point level = *f.racks->space()->controlAt(vca, "level");
-    f.pointer(ui::PointerEvent::Type::Down, level, 3);
-    f.pointer(ui::PointerEvent::Type::Up, level, 3);
+    f.click(level, 3);
     REQUIRE(f.pick("rack.param.menu", "MIDI learn"));
     engine::EngineApp::ControlEvent heard;
     heard.midi.bytes[0] = 0xb0;
@@ -1196,15 +1199,7 @@ TEST_CASE("rack window: a knob learned in the window turns on screen when its co
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true},
                                {.anticipative = false}));
     auto turn = [&](std::uint8_t value) {
-        {
-            std::lock_guard<std::mutex> g(lock);
-            engine::MidiInputEvent e;
-            e.size = 3;
-            e.bytes[0] = 0xb0;
-            e.bytes[1] = 21;
-            e.bytes[2] = value;
-            queued.push_back(e);
-        }
+        device.send({.frame = 0, .port = 0, .size = 3, .bytes = {0xb0, 21, value}});
         backend.run(1);
         f.app->pollControl();
         f.frame();
@@ -1231,8 +1226,7 @@ TEST_CASE("rack window: a big patch at 1400x900 and at a small size") {
         if (!f.ok) return;
         auto r = f.exec("rack.add", R"({"name":"Big"})");
         bigPatch(f, r["rack"].asString(), r["out"].asString());
-        f.racks->open();
-        f.frame();
+        f.open();
         f.racks->space()->frameAll();
         f.frame();
         gui::RackSpace& space = *f.racks->space();
@@ -1266,8 +1260,7 @@ TEST_CASE("rack window: typing adds a module at the pointer; a cable let go on n
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     gui::RackSpace& space = *f.racks->space();
     const ui::Rect b = space.bounds();
     const ui::Point empty{b.x + b.w - 90, b.y + 60};
@@ -1296,8 +1289,7 @@ TEST_CASE("rack window: typing adds a module at the pointer; a cable let go on n
     // A double-click on nothing opens it too; Escape closes it.
     const ui::Point other{b.x + b.w - 90, b.y + b.h - 40};
     f.pointer(ui::PointerEvent::Type::Move, other, 0);
-    f.pointer(ui::PointerEvent::Type::Down, other, 1, 0, 2);
-    f.pointer(ui::PointerEvent::Type::Up, other, 1, 0, 2);
+    f.click(other, 1, 0, 2);
     REQUIRE(f.r().find("rack.add"));
     f.r().key(SDLK_ESCAPE);
     f.frame();
@@ -1328,8 +1320,7 @@ TEST_CASE("rack window: copy, paste, cut and duplicate keep the cables among the
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     gui::RackSpace& space = *f.racks->space();
     const model::Id osc = *model::Id::parse(p.osc), vca = *model::Id::parse(p.vca);
     auto count = [&](model::Id rack) {
@@ -1404,8 +1395,7 @@ TEST_CASE("rack window: Delete, Backspace and Alt+C delete the selection, and st
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     gui::RackSpace& space = *f.racks->space();
     // What the window leaves unhandled reaches the app's keys (the arrange
     // view's edit.delete): none of these.
@@ -1443,11 +1433,7 @@ TEST_CASE(
     Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH});
     if (!f.ok) return;
     Patch p(f);
-    const std::string gain =
-        f.exec("module.add",
-               R"({"rack":")" + p.rack +
-                   R"(","plugin":"com.suppleaudio.test.gain","x":840,"y":300})")["module"]
-            .asString();
+    const std::string gain = f.addPlugin(p.rack, "com.suppleaudio.test.gain", 840, 300);
     const std::string macro = f.add(p.rack, "macro", 40, 520, R"(,"label":"Hands")");
     const model::Id fx = *f.app->head().modules.find(*model::Id::parse(gain))->fx;
     // By its key: named as the plug-in writes it.
@@ -1469,8 +1455,7 @@ TEST_CASE(
     // asked again (the views share the answers).
     gui::RackDevice again(*f.app, rack, hooks);
     CHECK(again.shown()[0].name == "Test Gain Gain");
-    f.racks->open();
-    f.frame();
+    f.open();
     const auto* m = f.racks->space()->scene().module(*model::Id::parse(gain));
     REQUIRE(m);
     CHECK(m->modName("gain") == "Gain");
@@ -1493,25 +1478,16 @@ TEST_CASE("rack window: a cut plugin module pastes into another rack with its se
     Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH});
     if (!f.ok) return;
     Patch p(f);
-    const std::string gain =
-        f.exec("module.add",
-               R"({"rack":")" + p.rack +
-                   R"(","plugin":"com.suppleaudio.test.gain","x":840,"y":300})")["module"]
-            .asString();
+    const std::string gain = f.addPlugin(p.rack, "com.suppleaudio.test.gain", 840, 300);
     const model::Id id = *model::Id::parse(gain), osc = *model::Id::parse(p.osc);
     f.cable(p.osc + ".out", gain + ".in_l");
     const std::string fx = f.app->head().modules.find(id)->fx->str();
     f.exec("fx.param.set", R"({"fx":")" + fx + R"(","values":{"gain":-17}})");
-    f.racks->open();
-    f.frame();
+    f.open();
     gui::RackSpace& space = *f.racks->space();
     // Nothing copied yet: the space's Paste is off.
     auto pasteEnabled = [&] {
-        const ui::Rect b = space.bounds();
-        const ui::Point empty{b.x + 20, b.y + 20};
-        f.pointer(ui::PointerEvent::Type::Down, empty, 3);
-        f.pointer(ui::PointerEvent::Type::Up, empty, 3);
-        const ui::Node* menu = f.r().find("rack.space.menu");
+        const ui::Node* menu = f.spaceMenu();
         REQUIRE(menu);
         bool on = false;
         for (const auto& item : ui::menuItems(*menu))
@@ -1562,8 +1538,7 @@ TEST_CASE("rack window: modules saved as a patch load into another rack from the
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
-    f.racks->open();
-    f.frame();
+    f.open();
     const model::Id osc = *model::Id::parse(p.osc), vca = *model::Id::parse(p.vca);
     // Two modules, saved under a name asked for.
     f.racks->space()->select({osc, vca});
@@ -1616,8 +1591,7 @@ TEST_CASE("rack window: modules saved as a patch load into another rack from the
     // The space's menu: Add module… asks which at the pointer, and puts it there.
     const ui::Rect b = f.racks->space()->bounds();
     const ui::Point empty{b.x + b.w - 60, b.y + b.h - 60};
-    f.pointer(ui::PointerEvent::Type::Down, empty, 3);
-    f.pointer(ui::PointerEvent::Type::Up, empty, 3);
+    f.click(empty, 3);
     REQUIRE(f.pick("rack.space.menu", "Add module"));
     REQUIRE(f.r().find("rack.add"));
     const ui::Point at = f.racks->space()->toSpace(empty);
@@ -1646,8 +1620,7 @@ TEST_CASE("rack window: patches have a view of their own, searchable, with a car
     Patch p(f);
     f.exec("rack.preset.save",
            R"({"rack":")" + p.rack + R"(","name":"My Bass","modules":[")" + p.osc + R"("]})");
-    f.racks->open();
-    f.frame();
+    f.open();
     // The default view lists module types only, so patches never move it.
     auto shows = f.racks->browserShows();
     CHECK(std::none_of(shows.begin(), shows.end(),
@@ -1657,8 +1630,7 @@ TEST_CASE("rack window: patches have a view of their own, searchable, with a car
     // Patches: the user's, then the factory's; no module types, no tags.
     const auto view = f.racks->browserViewAt(true);
     REQUIRE(view);
-    f.pointer(ui::PointerEvent::Type::Down, *view, 1);
-    f.pointer(ui::PointerEvent::Type::Up, *view, 1);
+    f.click(*view, 1);
     f.frame();
     CHECK(f.racks->patchesShown());
     shows = f.racks->browserShows();
@@ -1720,20 +1692,9 @@ TEST_CASE("rack window: patches have a view of their own, searchable, with a car
 }
 
 TEST_CASE("rack window: a Notes module's menu picks its MIDI input and the track it plays") {
-    // A keyboard the test plays: a manual dummy backend with one MIDI port.
-    std::mutex lock;
-    std::deque<engine::MidiInputEvent> queued;
-    engine::DummyBackend backend(engine::DummyBackend::Options{
-        .mode = engine::DummyBackend::Mode::Manual,
-        .captureFrames = 48000 * 12,
-        .midiPorts = {"Keys"},
-        .midi = [&](std::vector<engine::MidiInputEvent>& out, std::uint32_t, std::int64_t) {
-            std::lock_guard<std::mutex> g(lock);
-            while (!queued.empty()) {
-                out.push_back(queued.front());
-                queued.pop_front();
-            }
-        }});
+    // A keyboard the test plays, its output kept.
+    MidiDevice device("Keys", 48000 * 12);
+    engine::DummyBackend& backend = device.backend;
     Fixture f;
     if (!f.ok) return;
     f.app->attachCommands(*f.dispatcher);
@@ -1750,17 +1711,11 @@ TEST_CASE("rack window: a Notes module's menu picks its MIDI input and the track
     const model::Id notes = *found;
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true},
                                {.anticipative = false}));
-    f.racks->open();
-    f.frame();
-    gui::RackSpace& space = *f.racks->space();
+    f.open();
     auto openMenu = [&]() -> const ui::Node* {
         f.r().closePopups();
         f.frame();
-        const auto at = space.bodyAt(notes);
-        REQUIRE(at);
-        f.pointer(ui::PointerEvent::Type::Down, *at, 3);
-        f.pointer(ui::PointerEvent::Type::Up, *at, 3);
-        return f.r().find("rack.module.menu");
+        return f.moduleMenu(notes);
     };
     auto item = [](const ui::Node& menu, const std::string& label) -> const ui::MenuItem* {
         for (const auto& i : ui::menuItems(menu))
@@ -1784,17 +1739,11 @@ TEST_CASE("rack window: a Notes module's menu picks its MIDI input and the track
             backend.run(1);
             played += 256;
         }
-        {
-            std::lock_guard<std::mutex> g(lock);
-            queued.push_back({.frame = 0, .port = 0, .size = 3, .bytes = {0x90, 60, 100}});
-        }
+        device.send({.frame = 0, .port = 0, .size = 3, .bytes = {0x90, 60, 100}});
         const std::int64_t from = played;
         for (int k = 0; k < 40; ++k) backend.run(1);
         played += 40 * 256;
-        {
-            std::lock_guard<std::mutex> g(lock);
-            queued.push_back({.frame = 0, .port = 0, .size = 3, .bytes = {0x80, 60, 0}});
-        }
+        device.send({.frame = 0, .port = 0, .size = 3, .bytes = {0x80, 60, 0}});
         for (int k = 0; k < 160; ++k) backend.run(1);  // the release dies away
         played += 160 * 256;
         float peak = 0;
@@ -1884,8 +1833,7 @@ TEST_CASE("rack window: stopped, a patch that follows the song says to press pla
     if (!f.ok) return;
     auto made = f.exec("rack.add", R"({"name":"Bells"})");
     const std::string rack = made["rack"].asString();
-    f.racks->open();
-    f.frame();
+    f.open();
     const std::string hint = "Stopped: press play to start the patch";
     auto hinted = [&] { return f.racks->status().find(hint) != std::string::npos; };
 #if defined(__APPLE__)
@@ -1937,24 +1885,21 @@ TEST_CASE("rack window: an empty rack invites a start, and a patch lands in it w
     if (!f.ok) return;
     auto made = f.exec("rack.add", R"({"name":"Start"})");
     const model::Id out = *model::Id::parse(made["out"].asString());
-    f.racks->open();
-    f.frame();
+    f.open();
     gui::RackSpace& space = *f.racks->space();
     REQUIRE(space.startHint());
     f.snapshot("rack-start.png");  // the golden is rack-empty.png
     // "start from a patch" opens the Patches view.
     const auto link = space.startLinkAt(true);
     REQUIRE(link);
-    f.pointer(ui::PointerEvent::Type::Down, *link, 1);
-    f.pointer(ui::PointerEvent::Type::Up, *link, 1);
+    f.click(*link, 1);
     f.frame();
     CHECK(f.racks->patchesShown());
     // A double-click loads one: the rack's Out is its Out (nothing replaced),
     // moved into the patch's own layout, all in view, one undo step.
     const auto row = f.racks->browserRowAt("preset:Init Voice");
     REQUIRE(row);
-    f.pointer(ui::PointerEvent::Type::Down, *row, 1);
-    f.pointer(ui::PointerEvent::Type::Up, *row, 1);
+    f.click(*row, 1);
     f.pointer(ui::PointerEvent::Type::Down, *row, 1, 0, 2);
     f.pointer(ui::PointerEvent::Type::Up, *row, 1);
     f.frame();
@@ -1992,8 +1937,7 @@ TEST_CASE("rack window: an empty rack invites a start, and a patch lands in it w
     f.frame();
     const auto add = space.startLinkAt(false);
     REQUIRE(add);
-    f.pointer(ui::PointerEvent::Type::Down, *add, 1);
-    f.pointer(ui::PointerEvent::Type::Up, *add, 1);
+    f.click(*add, 1);
     f.frame();
     CHECK_FALSE(f.racks->patchesShown());
 }
@@ -2005,8 +1949,7 @@ TEST_CASE("rack window: a cable glows with its source's signal, even from out of
     const std::string lfo = f.add(rack, "lfo", 0, 0), vca = f.add(rack, "vca", 1600, 0);
     const std::string far = f.add(rack, "drift", -2000, 0);
     f.cable(lfo + ".out", vca + ".in");
-    f.racks->open();
-    f.frame();
+    f.open();
     const model::Id lfoId = *model::Id::parse(lfo), vcaId = *model::Id::parse(vca);
     const model::Id farId = *model::Id::parse(far);
     auto watched = [&](model::Id id) {
@@ -2163,15 +2106,9 @@ TEST_CASE("rack window: a sequencer's notes are captured to a track from its men
     const std::string rack = f.exec("rack.add", R"({"name":"Seq"})")["rack"].asString();
     const std::string seq = f.add(rack, "sequencer", 40, 40), vca = f.add(rack, "vca", 400, 40);
     const model::Id track = f.app->head().racks.find(*model::Id::parse(rack))->track;
-    f.racks->open();
-    f.frame();
-    gui::RackSpace& space = *f.racks->space();
+    f.open();
     auto menuOf = [&](const std::string& module) {
-        const auto at = space.bodyAt(*model::Id::parse(module));
-        REQUIRE(at);
-        f.pointer(ui::PointerEvent::Type::Down, *at, 3);
-        f.pointer(ui::PointerEvent::Type::Up, *at, 3);
-        const ui::Node* menu = f.r().find("rack.module.menu");
+        const ui::Node* menu = f.moduleMenu(*model::Id::parse(module));
         REQUIRE(menu);
         std::vector<std::string> labels;
         for (const auto& item : ui::menuItems(*menu)) labels.push_back(item.label);
@@ -2207,10 +2144,7 @@ TEST_CASE("rack window: a sequencer's notes are captured to a track from its men
     CHECK(f.racks->nextDeadline());
     // A second capture waits for it.
     {
-        const auto at = space.bodyAt(*model::Id::parse(seq));
-        f.pointer(ui::PointerEvent::Type::Down, *at, 3);
-        f.pointer(ui::PointerEvent::Type::Up, *at, 3);
-        const ui::Node* menu = f.r().find("rack.module.menu");
+        const ui::Node* menu = f.moduleMenu(*model::Id::parse(seq));
         REQUIRE(menu);
         for (const auto& item : ui::menuItems(*menu))
             if (item.label == "Capture notes to track\u2026") CHECK_FALSE(item.enabled);
@@ -2263,8 +2197,7 @@ TEST_CASE("rack window: a sequencer's notes are captured to a track from its men
     capture();
     {
         const ui::Rect b = f.r().find("rack.capture.stop")->bounds();
-        f.pointer(ui::PointerEvent::Type::Down, {b.x + b.w / 2, b.y + b.h / 2});
-        f.pointer(ui::PointerEvent::Type::Up, {b.x + b.w / 2, b.y + b.h / 2});
+        f.click({b.x + b.w / 2, b.y + b.h / 2});
     }
     CHECK_FALSE(f.racks->capturing());
     CHECK(statusText().find("Capture stopped") != std::string::npos);
@@ -2305,8 +2238,7 @@ TEST_CASE("rack window: Tidy up lays out the rack, or the selection, in one undo
     f.cable(vco + ".sine", vca + ".in");
     f.cable(adsr + ".envelope", vca + ".cv");
     f.cable(vca + ".out", out + ".l");
-    f.racks->open();
-    f.frame();
+    f.open();
     const std::vector<std::string> all{lfo, vco, vca, adsr, out};
     auto place = [&](const std::string& id) {
         const auto* m = f.app->head().modules.find(*model::Id::parse(id));
@@ -2319,10 +2251,7 @@ TEST_CASE("rack window: Tidy up lays out the rack, or the selection, in one undo
         return m->rect();
     };
     auto menu = [&](const std::string& label) {
-        const ui::Rect b = f.racks->space()->bounds();
-        const ui::Point empty{b.x + 20, b.y + 20};
-        f.pointer(ui::PointerEvent::Type::Down, empty, 3);
-        f.pointer(ui::PointerEvent::Type::Up, empty, 3);
+        f.spaceMenu();
         return f.pick("rack.space.menu", label);
     };
     SUBCASE("the whole rack") {
@@ -2451,8 +2380,7 @@ TEST_CASE("rack window: every stock module's face, at 100 %") {
                              std::to_string(static_cast<int>(y)) + "}");
     if (y > pages.back() && y + 200 - pages.back() > 760) pages.push_back(y);
     CHECK(count > 40);
-    f.racks->open();
-    f.frame();
+    f.open();
     for (std::size_t i = 0; i < pages.size(); ++i) {
         f.racks->space()->setView({-20, pages[i] - 20, 1.0});
         f.frame();
@@ -2605,11 +2533,7 @@ struct NotesLoop {
     bool moduleMenu(model::Id module) {
         f.r().closePopups();
         f.frame();
-        const auto at = f.racks->space()->bodyAt(module);
-        if (!at) return false;
-        f.pointer(ui::PointerEvent::Type::Down, *at, 3);
-        f.pointer(ui::PointerEvent::Type::Up, *at, 3);
-        return f.r().find("rack.module.menu") != nullptr;
+        return f.moduleMenu(module) != nullptr;
     }
     // The window's status, after a refusal that changed nothing.
     void refused(std::uint64_t version, const std::string& words) {
@@ -2676,8 +2600,7 @@ TEST_CASE("racks: a Notes gesture that would loop a modulation is refused in the
         REQUIRE(tabs);
         const ui::Rect t = tabs->bounds();
         const ui::Point at{t.x + 30, t.y + t.h / 2};
-        p.f.pointer(ui::PointerEvent::Type::Down, at, 3);
-        p.f.pointer(ui::PointerEvent::Type::Up, at, 3);
+        p.f.click(at, 3);
         REQUIRE(p.f.r().find("rack.tab.menu"));
         const auto version = p.f.app->head().version;
         REQUIRE(p.f.pick("rack.tab.menu", "Home: Charlie"));
@@ -2692,10 +2615,7 @@ TEST_CASE("racks: a Notes gesture that would loop a modulation is refused in the
         const std::string notes = p.f.add(keys, "notes", 100, 300, R"(,"source":")" + p.c + "\"");
         p.f.exec("module.copy", R"({"modules":[")" + notes + R"("]})");
         p.open();
-        const ui::Rect b = p.f.racks->space()->bounds();
-        const ui::Point empty{b.x + 20, b.y + 20};
-        p.f.pointer(ui::PointerEvent::Type::Down, empty, 3);
-        p.f.pointer(ui::PointerEvent::Type::Up, empty, 3);
+        REQUIRE(p.f.spaceMenu());
         const auto version = p.f.app->head().version;
         REQUIRE(p.f.pick("rack.space.menu", "Paste"));
         p.refused(version, "A pasted Notes module would loop its modulation");
