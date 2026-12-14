@@ -88,6 +88,19 @@ void TaskGraph::build(const std::vector<std::vector<std::uint32_t>>& deps) {
                 break;
             }
     }
+    // Successors are ascending. A task with an earliest successor beyond the
+    // next task runs beside that next task, so the tail starts no sooner than
+    // that successor; a sink before the last task leaves no tail. Then for any
+    // k >= serialFrom each earlier task has a successor <= k, so (by induction
+    // down from k) reaches k, and each tail task's first successor is the next.
+    serialFrom = 0;
+    for (std::size_t i = 0; i + 1 < n; ++i) {
+        if (succ[i].empty()) {
+            serialFrom = static_cast<std::uint32_t>(n);
+            break;
+        }
+        if (succ[i].front() > i + 1) serialFrom = std::max(serialFrom, succ[i].front());
+    }
     pending = std::make_unique<std::atomic<std::uint32_t>[]>(std::max<std::size_t>(n, 1));
     ready.init(n);
 }

@@ -44,6 +44,8 @@ class LiveWorkers {
     Status configure(Backend& backend);
     ThreadPolicy policy();  // main thread: the first helper's (None without helpers)
     // One callback at a time. No helper can access this job after return.
+    // The graph's serial tail (TaskGraph::serialFrom) runs on the callback
+    // after the rest, with helpers released.
     void run(TaskGraph& graph, Fn fn, void* context) SUPPLE_RT;
 
   private:
@@ -78,6 +80,9 @@ class LiveWorkers {
     // graph.ready.popped() once every task of this job is claimed; published
     // with job_. A helper idle at that point has nothing left to run.
     std::size_t claimed_ = 0;
+    // Tasks the job's threads run together: graph.serialFrom, published with
+    // job_. The callback runs the rest alone, in order, once these finish.
+    std::uint32_t parallelEnd_ = 0;
     // The callback's bridge deadline for this job (ADR-0081), which helpers
     // take for their bridged calls; 0 for none.
     std::int64_t deadline_ = 0;

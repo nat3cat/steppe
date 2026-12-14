@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <random>
 #include <semaphore>
 #include <thread>
@@ -47,10 +48,26 @@ struct Run {
     std::unique_ptr<std::atomic<int>[]> done;  // times each task ran
     std::atomic<int> violations{0};
     int spin = 0;
+    std::thread::id caller = std::this_thread::get_id();
+    std::uint32_t serialFrom = UINT32_MAX;
 };
+
+// Brute force for graphs under 64 tasks. Each bit identifies a predecessor
+// reachable by any path. A gap ends the candidate serial chain.
+std::uint32_t expectedTail(const Run& r) {
+    REQUIRE(r.deps.size() < 64);
+    std::uint64_t before[64]{};
+    std::uint32_t cut = 0;
+    for (std::uint32_t i = 0; i < r.deps.size(); ++i) {
+        for (auto dep : r.deps[i]) before[i] |= before[dep] | (std::uint64_t{1} << dep);
+        if (before[i] != (std::uint64_t{1} << i) - 1) cut = i + 1;
+    }
+    return cut;
+}
 
 void task(void* ctx, std::uint32_t t) SUPPLE_RT {
     auto* r = static_cast<Run*>(ctx);
+    if (t >= r->serialFrom && std::this_thread::get_id() != r->caller) ++r->violations;
     for (std::uint32_t d : r->deps[t])
         if (r->done[d].load(std::memory_order_acquire) != 1) r->violations.fetch_add(1);
     // Unsigned, so the sum wraps: a long spin overflows an int (UBSan).
@@ -66,19 +83,29 @@ TEST_CASE("live pool: runs every task once, after its dependencies") {
     for (unsigned helpers : {0u, 1u, 3u, 7u}) {
         LiveWorkers workers(helpers);
         CHECK(workers.helpers() == helpers);
-        for (int graph = 0; graph < 40; ++graph) {
+        for (int graph = 0; graph < 125; ++graph) {
             Run r;
-            const std::uint32_t n = 1 + rng() % 60;
+            const std::uint32_t n = 1 + rng() % 58;
             r.deps.resize(n);
             for (std::uint32_t i = 1; i < n; ++i)
                 for (std::uint32_t k = rng() % 4; k > 0; --k) r.deps[i].push_back(rng() % i);
+            if (graph % 2 != 0) {  // join every branch, then a chain with extra edges
+                r.deps.emplace_back();
+                for (std::uint32_t i = 0; i < n; ++i) r.deps.back().push_back(i);
+                for (unsigned j = rng() % 5; j > 0; --j) {
+                    r.deps.push_back({static_cast<std::uint32_t>(r.deps.size() - 1),
+                                      static_cast<std::uint32_t>(rng() % n)});
+                }
+            }
+            r.serialFrom = expectedTail(r);
             r.spin = static_cast<int>(rng() % 2000);
             TaskGraph g;
             g.build(r.deps);
+            REQUIRE(g.serialFrom == r.serialFrom);
             for (int rep = 0; rep < 5; ++rep) {  // a graph is reused block after block
-                r.done = std::make_unique<std::atomic<int>[]>(n);
+                r.done = std::make_unique<std::atomic<int>[]>(g.size());
                 workers.run(g, &task, &r);
-                for (std::uint32_t i = 0; i < n; ++i) REQUIRE(r.done[i].load() == 1);
+                for (std::uint32_t i = 0; i < g.size(); ++i) REQUIRE(r.done[i].load() == 1);
             }
             CHECK(r.violations.load() == 0);
         }
@@ -465,4 +492,55 @@ TEST_CASE("live pool: each helper registers as a numbered audio thread and relea
         CHECK(registered(role) == std::vector<unsigned>{1, 2, 3});
     }
     CHECK(registered(role).empty());  // the pool joined its threads, so their slots are free
+}
+
+TEST_CASE("live pool: the serial tail runs on the callback once helpers are released") {
+    // Tasks 2 and 3 end unordered branches, so they must still run at once:
+    // each waits for the other to start. Tail task 4 (and 5, 6) waits for
+    // the helper to leave: a helper must not stay in the job for the tail.
+    struct Ctx {
+        Run run;
+        std::atomic<bool> entered{false}, left{false};
+        std::atomic<bool> started[2]{};
+        std::atomic<bool> met{true}, released{true};
+    } ctx;
+    LiveWorkers pool(1, {[](void* p, LiveWorkers::Event e) {
+                             auto& x = *static_cast<Ctx*>(p);
+                             if (e == LiveWorkers::Event::Entered) x.entered = true;
+                             if (e == LiveWorkers::Event::Leave) x.left = true;
+                             // The helper is in the job before any task runs.
+                             if (e == LiveWorkers::Event::Published)
+                                 while (!x.entered.load()) supple::rt::relax();
+                         },
+                         &ctx});
+    ctx.run.deps = {{}, {}, {0}, {1}, {2, 3}, {4}, {5, 0}};
+    TaskGraph g;
+    g.build(ctx.run.deps);
+    REQUIRE(g.serialFrom == 4);
+    ctx.run.serialFrom = g.serialFrom;
+    for (int rep = 0; rep < 8; ++rep) {
+        ctx.run.done = std::make_unique<std::atomic<int>[]>(7);
+        ctx.entered = ctx.left = false;
+        ctx.started[0] = ctx.started[1] = false;
+        pool.run(
+            g,
+            [](void* p, std::uint32_t t) SUPPLE_RT {
+                auto& x = *static_cast<Ctx*>(p);
+                auto waitFor = [](const std::atomic<bool>& flag) SUPPLE_RT {
+                    for (long i = 0; i < 100'000'000 && !flag.load(); ++i) supple::rt::relax();
+                    return flag.load();
+                };
+                if (t == 2 || t == 3) {
+                    x.started[t - 2] = true;
+                    if (!waitFor(x.started[3 - t])) x.met = false;
+                }
+                if (t == 4 && !waitFor(x.left)) x.released = false;
+                task(&x.run, t);
+            },
+            &ctx);
+        for (std::uint32_t i = 0; i < 7; ++i) REQUIRE(ctx.run.done[i].load() == 1);
+    }
+    CHECK(ctx.met.load());
+    CHECK(ctx.released.load());
+    CHECK(ctx.run.violations.load() == 0);
 }

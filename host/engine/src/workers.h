@@ -60,6 +60,11 @@ struct TaskGraph {
     // Size of a disjoint dependency-chain cover: a conservative upper bound
     // on simultaneous tasks, computed once when the graph is built.
     unsigned parallelism = 0;
+    // Tasks [serialFrom, size()) run one after another, each only after every
+    // earlier task has finished: every task before each of them reaches it
+    // (a successor no later than it), and each reaches the next. size() when
+    // no such suffix exists; 0 for a chain. Only the live pool uses it.
+    std::uint32_t serialFrom = 0;
 
     // `deps[i]` lists the tasks task i reads from; every one must be < i.
     void build(const std::vector<std::vector<std::uint32_t>>& deps);

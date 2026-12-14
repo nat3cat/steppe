@@ -92,11 +92,13 @@ void LiveWorkers::help(TaskGraph& g, Fn fn, void* context, int self) SUPPLE_RT {
         }
         fn(context, task);
         int pushed = 0;
-        for (std::uint32_t next : g.succ[task])
+        for (std::uint32_t next : g.succ[task]) {
+            if (next >= parallelEnd_) break;  // ascending; the callback runs the tail
             if (g.pending[next].fetch_sub(1, std::memory_order_acq_rel) == 1) {
                 g.ready.push(next);
                 ++pushed;
             }
+        }
         // Best effort: a push may miss a helper parking at that moment, which
         // then runs no later than the blocked wait's end (bridgeWaitEnded),
         // while this thread runs what it pushed. In-process, parked_ is never
@@ -152,12 +154,17 @@ void LiveWorkers::run(TaskGraph& g, Fn fn, void* context) SUPPLE_RT {
         for (std::uint32_t i = 0; i < n; ++i) fn(context, i);
         return;
     }
-    for (std::uint32_t i = 0; i < n; ++i) g.pending[i].store(g.preds[i], std::memory_order_relaxed);
-    g.remaining.store(n, std::memory_order_relaxed);
+    // Helpers share tasks [0, end); every root is among them (each tail task
+    // waits for all of them). The tail's counters are never touched.
+    const std::uint32_t end = std::min(g.serialFrom, n);
+    for (std::uint32_t i = 0; i < end; ++i)
+        g.pending[i].store(g.preds[i], std::memory_order_relaxed);
+    g.remaining.store(end, std::memory_order_relaxed);
     // Every earlier run of this graph (either pool) drained its queue and was
-    // joined, so only this job moves the head: once per task, n in all.
-    claimed_ = g.ready.popped() + n;  // wraps with the head (unsigned)
-    for (std::uint32_t i = 0; i < n; ++i)
+    // joined, so only this job moves the head: once per shared task.
+    claimed_ = g.ready.popped() + end;  // wraps with the head (unsigned)
+    parallelEnd_ = end;
+    for (std::uint32_t i = 0; i < end; ++i)
         if (g.preds[i] == 0) g.ready.push(i);
     job_ = &g;
     fn_ = fn;
@@ -179,6 +186,11 @@ void LiveWorkers::run(TaskGraph& g, Fn fn, void* context) SUPPLE_RT {
     // handshake: either we see its claim, or it sees closed. Acquire/release
     // alone would let both sides miss each other and retire a job still read.
     open_.store(false, std::memory_order_seq_cst);
+    // The tail, while helpers acknowledge. Its inputs were acquired with
+    // remaining == 0 above. A helper still in the job only sees remaining
+    // == 0 (or a drained queue) and leaves: nothing it reads changes until
+    // the join below, and no job is published before it.
+    for (std::uint32_t i = end; i < n; ++i) fn(context, i);
     while (active_.load(std::memory_order_seq_cst) != 0) {
         event(Event::JoinWait);
         rt::relax();

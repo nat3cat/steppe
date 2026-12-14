@@ -743,6 +743,7 @@ void dumpGraph(Dump& d, std::string_view a, const TaskGraph* g) {
     d.put(a, "preds", g->preds);
     for (std::size_t i = 0; i < g->succ.size(); ++i) d.put(at(a, "succ", i), "tasks", g->succ[i]);
     d.put(a, "parallelism", g->parallelism);
+    d.put(a, "serialFrom", g->serialFrom);
 }
 
 void dumpStripSlot(Dump& d, std::string_view a, const MixSlots::StripValue& v) {
