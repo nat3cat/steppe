@@ -40,6 +40,55 @@ TEST_CASE("under a pitch-keeping rate a track's audio items come back after a MI
     }
 }
 
+TEST_CASE("a plan compiled at 1.0 after a pitch-keeping knob move reads tape: held items return" *
+          doctest::description("rt")) {
+    // Keeping the pitch at 0.94, the knob goes back to 1.0 (a live scalar
+    // edit), and once it rests there an edit compiles the project at 1.0: a
+    // plan that reads tape, switching from the stretch converters at a
+    // crossfade. It once carried them on as unchanged, a tape plan's items
+    // reading by stretch that nothing ran while a MIDI clip held tr_2 (bar 2
+    // to bar 3): the converter fell behind the song and refused the jump
+    // when the arrangement came back, failing every block after.
+    Project p;
+    twoTracks(p);
+    p.run("scene.add", "{}");  // sc_2
+    const std::string midi = p.run("clip.add", R"({"track": "tr_2", "scene": "sc_2", )"
+                                               R"("notation": "voice v; 1: C4:w"})")["clip"]
+                                 .asString();
+    p.run("transport.playrate.set", R"({"rate": 0.94, "preserve_pitch": true})");
+    const model::Session kept = p.app->head();
+    p.run("transport.playrate.set", R"({"rate": 1, "preserve_pitch": true})");
+    const model::Session unity = p.app->head();
+    const model::Session compiled = engine_fixture::recompiled(unity);
+    Engine::LaunchRequest notes = request("tr_2", "cl_2");
+    notes.clip = id(midi.c_str());
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        INFO("anticipative " << options.anticipative);
+        constexpr std::uint32_t block = 128;
+        // The knob at 0.1 s (services, as the app's tick, place the clip's
+        // launch again on the glide); the edit at 1.9 s, the glide (some
+        // 1.7 s) at rest by then or nearly, before the clip takes tr_2 at
+        // bar 2 (96000 song samples).
+        const std::vector<Step> steps{{20, {notes}},
+                                      {40, {}, {}, &unity},
+                                      {48, {}},
+                                      {200, {}},
+                                      {400, {}},
+                                      {600, {}},
+                                      {720, {}, {}, &compiled},
+                                      {(128000 + 4000) / block, {backTo("tr_2")}}};
+        const Live live = playLive(kept, p.app->projectDir(), options, block, 230000, steps);
+        REQUIRE_MESSAGE(live.log.size() == 2, describe(live.log) << live.report);
+        // The item plays on after the return (its 5 s run to song 240000,
+        // bar 3 at 192000); processErrors() == 0 in playLive.
+        const auto at = static_cast<std::size_t>(live.log[1].runningFrame + live.latency + 4800);
+        float peak = 0;
+        for (std::size_t i = at; i < at + 4800 && i < live.left.size(); ++i)
+            peak = std::max(peak, std::abs(live.left[i]));
+        CHECK(peak > 0.01f);
+    }
+}
+
 TEST_CASE("after a switch to tape a held track's items come back through the crossfade" *
           doctest::description("rt")) {
     // Preserve pitch turned off at 0.75: the new plan reads by tape, and its

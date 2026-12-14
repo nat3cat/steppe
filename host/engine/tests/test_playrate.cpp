@@ -18,6 +18,12 @@
 #include "supple/engine/app.h"
 #include "supple/model/schemas.h"
 
+namespace supple::engine {
+// test_launch_access.cpp: the newest prepared trajectory change's switch S, a
+// stream frame (INT64_MIN: none, or a seek).
+std::int64_t preparedSwitchForTests(const Engine& e);
+}  // namespace supple::engine
+
 using namespace supple;
 using namespace supple::engine;
 using namespace engine_fixture;
@@ -1536,8 +1542,10 @@ TEST_CASE("master playrate scalar control: a knob glides through and away from 1
                 // Back to rest at 1.0, where an unrelated edit compiles the plan;
                 // a preserve-pitch plan compiled at 1.0 reads tape and must
                 // prepare the stretch converter to leave it, still gliding.
-                // Several edits carry the drag's running converter on, one
-                // prepared while the last is still pending.
+                // Several edits: the first switches the drag's stretch
+                // converter to tape at rest (preserving), the rest carry the
+                // running converter on, one prepared while the last is still
+                // pending.
                 rate(1);
                 run(384);
                 CHECK(engine.effectivePlayrate() == 1);
@@ -1575,6 +1583,114 @@ TEST_CASE("master playrate scalar control: a knob glides through and away from 1
                 CHECK(clicks == 0);
                 CHECK(gaps == 0);
             }
+}
+
+TEST_CASE("master playrate scalar control: a tape plan compiled while a knob glides to 1.0") {
+    // Keeping the pitch at 0.94, a knob back to 1.0 glides on the stretch
+    // converters, and an edit compiled meanwhile at 1.0 reads tape: a switch
+    // of converters on the same trajectory. The glide still ahead plays on,
+    // once, and tape takes over only once the rate rests at 1.0, so it never
+    // shifts the pitch. (The plan once carried the stretch converters on as
+    // if nothing had changed: a tape plan reading by stretch.)
+    constexpr double fs = 8000;
+    for (bool anticipative : {false, true}) {
+        CAPTURE(anticipative);
+        PlayrateHost h;
+        h.run("track.add");
+        audio::AudioData tone;
+        tone.sampleRate = fs;
+        tone.channels.assign(1, std::vector<float>(200000));
+        for (std::size_t i = 0; i < tone.frames(); ++i)
+            tone.channels[0][i] =
+                static_cast<float>(.2 * std::sin(double(i) * 2 * 3.141592653589793 * 55 / fs));
+        REQUIRE(audio::writeWav(h.root / "glide.wav", tone));
+        auto args = json::Value::object(
+            {{"track", "tr_1"}, {"audio_file", (h.root / "glide.wav").string()}});
+        h.run("item.add", json::writeCompact(args));
+        model::EditTxn edit(h.app->head(), 100);
+        auto project = edit.project();
+        project.setConsole9(false);
+        project.playrate = {.94, true};
+        edit.setProject(project);
+        auto session = edit.commit().value();
+        auto pool = playrateFixturePool();
+        MediaCache media;
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 40000});
+        Engine engine(pool, media,
+                      {.anticipative = anticipative, .renderBlock = 256, .workers = 0});
+        REQUIRE(engine.start(backend, {.sampleRate = fs, .blockSize = 64}));
+        REQUIRE(engine.load(session));
+        engine.play();
+        std::vector<std::pair<std::int64_t, double>> heard;  // stream heard, rate there
+        auto run = [&](int cycles) {
+            for (int i = 0; i < cycles; ++i) {
+                if (anticipative) REQUIRE(engine.awaitRendered(1024));
+                backend.run(1);
+                engine.service();
+                heard.emplace_back(engine.meterClock().heardStream, engine.effectivePlayrate());
+            }
+        };
+        run(64);
+        const auto epoch = engine.meterClock().epoch;
+        const auto generation = engine.planGeneration();
+        const std::size_t mark = heard.size();
+        project.playrate.rate = 1;
+        model::EditTxn knob(session, session.version + 1);
+        knob.setProject(project);
+        session = knob.commit().value();
+        REQUIRE(engine.load(session));
+        run(8);
+        CHECK(engine.planGeneration() == generation);  // a live scalar edit
+        CHECK(heard.back().second < 1);                // still gliding
+        session = recompiled(session);
+        REQUIRE(engine.load(session));
+        const std::int64_t S = preparedSwitchForTests(engine);
+        run(448);
+        CHECK(engine.planGeneration() != generation);
+        REQUIRE(S != INT64_MIN);  // the converters switch
+        // Tape takes over where the rate comes to rest: after it was last
+        // heard off 1.0, within a quantum of first heard at rest (each heard
+        // a frame behind, at no latency).
+        std::int64_t moving = INT64_MIN, rested = INT64_MAX;
+        for (const auto& [stream, rate] : heard)
+            if (rate != 1) {
+                moving = stream;
+                rested = INT64_MAX;
+            } else if (rested == INT64_MAX) {
+                rested = stream;
+            }
+        REQUIRE(rested != INT64_MAX);  // at rest by the end
+        const auto latency = static_cast<std::int64_t>(engine.outputLatency());
+        CHECK(S >= moving - 1 - latency);
+        CHECK(S < rested + 64 + latency);
+        // One glide, smooth and never back: none dropped or played twice.
+        double steepest = 0, corner = 0;
+        bool back = false;
+        for (std::size_t i = mark + 2; i < heard.size(); ++i) {
+            const double slope = heard[i].second - heard[i - 1].second;
+            const double before = heard[i - 1].second - heard[i - 2].second;
+            back |= slope < 0;
+            steepest = std::max(steepest, std::abs(slope));
+            corner = std::max(corner, std::abs(slope - before));
+        }
+        CHECK_FALSE(back);
+        CHECK(corner < .2 * steepest);
+        CHECK(engine.meterClock().epoch == epoch);  // no recovery seek
+        CHECK(engine.processErrors() == 0);
+        CHECK(engine.warnings().empty());
+        engine.stop();
+        const auto& x = backend.capture().channels[0];
+        std::size_t clicks = 0, gaps = 0, zeros = 0;
+        for (std::size_t i = 2048; i < std::min<std::size_t>(heard.size() * 64, x.size()); ++i) {
+            if (std::abs(x[i] - 2 * x[i - 1] + x[i - 2]) > .02f) ++clicks;
+            if (x[i] == 0) {
+                if (++zeros == 64) ++gaps;
+            } else
+                zeros = 0;
+        }
+        CHECK(clicks == 0);
+        CHECK(gaps == 0);
+    }
 }
 
 TEST_CASE("master playrate scalar control: transport changes retain later edits") {

@@ -216,6 +216,27 @@ RateAdoption rateAdoption(const Plan& p, const Plan* previous, std::int64_t stre
     return stream == p.handAt ? RateAdoption::Ready : RateAdoption::Wait;
 }
 
+namespace {
+// The first quantum from `from` where `old` rests at `rate`: the previous
+// plan's scalar edits applied and no ramp, hold or glide under way. It looks
+// at most half the ring past `device`, which keeps the hand's history.
+std::int64_t restingFrom(const Plan& p, const Plan& previous, PlayrateTimeline& old,
+                         std::int64_t device, std::int64_t from) {
+    for (const auto& edit : previous.scalarHistory)
+        from = std::max(from, quantumAt(p, edit.device + kRateQuantum));
+    const auto limit = device + static_cast<std::int64_t>(old.capacity() / 2);
+    const double rate = p.masterPlayrate.rate;
+    for (auto q = from; q < limit; q += kRateQuantum) {
+        old.ensure(q);
+        const auto clock = old.snapshot(q).clock;
+        if (clock.scalar == rate && clock.target == rate && clock.rampAt >= clock.rampFrames &&
+            clock.waitFrames == 0 && old.rate(q) == rate)
+            return q;
+    }
+    return std::max(from, quantumAt(p, limit));
+}
+}  // namespace
+
 Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
                                std::int64_t device) {
     if (previous && previous->rateEnabled &&
@@ -251,13 +272,25 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
                     break;
                 }
     }
-    const bool changed = !previous || !previous->rateEnabled ||
-                         p.masterPlayrate.rate != previous->requestedScalar ||
-                         p.masterPlayrate.preservePitch != previous->masterPlayrate.preservePitch ||
-                         p.timelines[0]->points() != old.points();
+    // A changed trajectory, or the same one read by other converters (stretch
+    // or tape, Plan::rateStretch), switches sources: this plan's own take
+    // over at rateSwitchDevice, crossfaded from the previous plan's
+    // (carryRateSources). Other converters alone keep the trajectory: its
+    // clock and the scalar edits still ahead play on, once.
+    const bool controls =
+        !previous || !previous->rateEnabled || p.masterPlayrate.rate != previous->requestedScalar ||
+        p.masterPlayrate.preservePitch != previous->masterPlayrate.preservePitch ||
+        p.timelines[0]->points() != old.points();
+    const bool changed = controls || p.rateStretch != previous->rateStretch;
     p.rateControlsChanged = changed;
     const auto ahead = std::max(p.rateSourceAhead, previous ? previous->rateSourceAhead : 0);
     p.rateSwitchDevice = changed ? quantumAt(p, device + ahead + 63) : previous->rateSwitchDevice;
+    // Keeping the pitch, tape reads only at rest at 1.0, where this plan was
+    // compiled (leaving 1.0 prepares stretch: Engine::applyScalarRate). A
+    // knob's glide to 1.0 still under way ends on the previous plan's
+    // stretch converters, and tape takes over once the rate rests.
+    if (changed && !controls && !p.rateStretch)
+        p.rateSwitchDevice = restingFrom(p, *previous, old, device, p.rateSwitchDevice);
     // Launched audio under stretch on either side (S3 step D4, round 145 A1):
     // an outgoing reading may still read the old trajectory through its
     // switch crossfade, 240 song samples, at the slowest rate.
@@ -274,21 +307,25 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
             keep = std::max<std::int64_t>(
                 keep, static_cast<std::int64_t>(
                           std::ceil(double(node.launchFadeFrames) / model::kMinPlayrate)));
-    p.rateSafeDevice =
-        changed ? p.rateSwitchDevice + keep + p.rateSourceBehind + 64 : previous->rateSafeDevice;
+    // An unchanged trajectory keeps its switch (none after a seek). The
+    // previous trajectory is read until this plan's latest source has played
+    // the crossfade: later than the previous plan's, when this one delays a
+    // source more.
+    const auto safe = p.rateSwitchDevice == INT64_MIN
+                          ? INT64_MIN
+                          : p.rateSwitchDevice + keep + p.rateSourceBehind + 64;
+    p.rateSafeDevice = changed ? safe : std::max(previous->rateSafeDevice, safe);
     // Prepared fallbacks for newly added/replaced sources, while the previous
     // trajectory is still read (playRateClip: through the switch's crossfade,
-    // from the earliest source frame this plan plays). Existing sources
-    // transfer their running converters at the executor's adoption boundary.
-    const bool mode =
-        previous && previous->masterPlayrate.preservePitch &&
-        (previous->masterPlayrate.rate != 1 || !old.points().empty() || previous->syncRate);
+    // from the earliest source frame this plan plays), by the previous plan's
+    // converters (a plan's are its own kind from its switch on). Existing
+    // sources transfer their running converters at the executor's adoption
+    // boundary.
+    const bool mode = previous && previous->rateStretch;
     const bool read = changed || device - p.rateSourceBehind < p.rateSwitchDevice + p.smoothFrames;
     std::int64_t fallbacks = 0;
-    bool sources = false;
     for (auto& node : p.nodes)
         for (auto& clip : node.clips) {
-            sources = true;
             auto& fallback = clip.rateState->previous;
             fallback.reset();
             if (!read) continue;
@@ -297,11 +334,12 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
                 fallbacks = std::max<std::int64_t>(fallbacks, fallback->stretch->lookahead());
         }
     // Inherited converters read as far ahead as in the plan that prepared
-    // them (rateReserve). Unchanged controls carry the previous plan's running
-    // ones on for as long as they play (carryRateSources, carryLaunchReaders:
-    // a retiring launch's too), and until the safe frame its outgoing ones
-    // and the fallbacks read on as well.
-    if (!changed && (sources || stretchedAudio(*previous)))
+    // them (rateReserve). Unchanged controls and converters carry the
+    // previous plan's running ones on (carryRateSources, carryLaunchReaders):
+    // its items' are of this plan's kind, in its own horizon, but a retiring
+    // launch has no reader of its own here (addRetiring). Until the safe
+    // frame its outgoing ones and the fallbacks read on as well.
+    if (!changed && stretchedAudio(*previous))
         p.rateHorizon = std::max(p.rateHorizon, previous->rateHorizon);
     const auto outgoing = !previous ? 0
                           : changed ? previous->rateHorizon
@@ -337,7 +375,7 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
     // history still ahead is queued once, from here.
     p.scalarPublication->latest = ScalarPublication::kUnresolved;
     for (std::size_t c = 0; c < 2; ++c) {
-        p.timelines[c]->adopt(old, device, ramp, wait, changed, smoothing);
+        p.timelines[c]->adopt(old, device, ramp, wait, controls, smoothing);
         const auto& prior = old;
         p.previousTimelines[c] = std::make_unique<PlayrateTimeline>(
             old.capacity(), prior.snapshot(device).clock.target, prior.points());
@@ -347,12 +385,12 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
         for (auto edit : p.scalarHistory) {
             edit.sequence = 0;
             p.previousTimelines[c]->scalarEdits.push(edit);
-            if (changed) continue;
+            if (controls) continue;
             p.timelines[c]->scalarEdits.push(edit);
             p.scalarPublication->latest = std::max(p.scalarPublication->latest, edit.device);
         }
     }
-    if (changed) p.scalarHistory.clear();
+    if (controls) p.scalarHistory.clear();
     return primeRateSources(p, device);
 }
 
