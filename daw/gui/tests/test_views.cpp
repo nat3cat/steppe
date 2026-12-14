@@ -2626,6 +2626,9 @@ TEST_CASE("unrelated FX edits in 200 tracks and 2000 items have bounded invalida
     }
     model::Id source, take, takeEnvelope;
     {
+        // Prime the take index before adding the first take. Neither the
+        // layout nor the time index needs rebuilding for the edit.
+        CHECK_FALSE(arrange->trackLayout().activeItem({model::Kind::Take, 1}));
         model::EditTxn txn(current, version++);
         model::MidiSource midi;
         midi.sequence.notes.push_back({0, 960, 0, 60, 100});
@@ -2638,6 +2641,7 @@ TEST_CASE("unrelated FX edits in 200 tracks and 2000 items have bounded invalida
             item.activeTake = take;
         });
         apply(txn, false, false, true);
+        CHECK(arrange->trackLayout().activeItem(take) == current.items.find(items[1]));
     }
     {
         model::EditTxn txn(current, version++);

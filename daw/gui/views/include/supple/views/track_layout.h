@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "supple/model/session.h"
+#include "supple/model/take_owner.h"
 #include "supple/views/envelope_lane.h"
 #include "supple/views/tcp_geometry.h"
 
@@ -130,6 +131,8 @@ class TrackLayout {
     // The item and take whose chain holds `fx`, when it is an item's take
     // effect: its lanes play only over that item, while that take is active.
     std::optional<std::pair<model::Id, model::Id>> takeFxOwner(model::Id fx) const;
+    // A take envelope is drawn on its item only while that take is active.
+    const model::Item* activeItem(model::Id take) const;
     float envHeight() const;  // an automation lane's height (follows the global height)
 
     float globalHeight() const { return globalHeight_; }
@@ -190,6 +193,7 @@ class TrackLayout {
     std::vector<TrackRow> rows_;
     std::map<model::Id, std::size_t> trackRows_, envRows_;
     std::map<model::Id, std::pair<model::Id, model::Id>> takeFx_;  // fx: item, take
+    mutable std::optional<model::TakeOwners> takeOwners_;
     std::set<model::Id> scaledEnvs_;
     // The targets a modulation route asks a lane for (compared on a change).
     std::set<std::pair<model::Id, std::string>> modLanes_;

@@ -1429,6 +1429,10 @@ drawn on items included; with the add modifier (`lane.drag`) it adds to
 what is selected. After a marquee that took items and points, Delete
 removes both (one undo step) and Ctrl+C, Ctrl+X and Ctrl+V take the items;
 after one that took points only, the keys take the points.
+The marquee searches each intersected row's time index and appends hits in
+row order, then item id order. With the add modifier, the original selection
+stays first. Take envelopes use the current snapshot's take owners, so changing
+the active take redirects the gesture even when no lane moves.
 
 **Automation lanes.** A lane is a row of the track layout keyed by the
 parameter it shows (`views::TrackRow::target`, the envelope's addressing),

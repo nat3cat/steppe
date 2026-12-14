@@ -181,12 +181,13 @@ bool TrackLayout::show(const model::Session& session, const std::vector<model::C
                      before->record.armed != after->record.armed);
     }
     // A master's lane comes and goes with its items (ADR-0057).
+    const auto changedItems = changedObjects(session_.items, session.items, changes);
     if (!geometry) {
         auto onMaster = [](const model::Session& in, const model::Item* it) {
             const model::Track* t = it ? in.tracks.find(it->track) : nullptr;
             return t && t->type == model::StripType::Master;
         };
-        for (auto id : changedObjects(session_.items, session.items, changes))
+        for (auto id : changedItems)
             if (onMaster(session_, session_.items.find(id)) ||
                 onMaster(session, session.items.find(id))) {
                 geometry |= masterLanes(session) != masterLanes_;
@@ -244,7 +245,7 @@ bool TrackLayout::show(const model::Session& session, const std::vector<model::C
             if (const model::Take* tk = in.takes.find(take); tk && !tk->chain.empty()) return true;
         return false;
     };
-    for (auto id : changedObjects(session_.items, session.items, changes)) {
+    for (auto id : changedItems) {
         const auto* before = session_.items.find(id);
         const auto* after = session.items.find(id);
         if (before && after && before->track == after->track && before->takes == after->takes)
@@ -254,8 +255,9 @@ bool TrackLayout::show(const model::Session& session, const std::vector<model::C
     // An expanded item that changed may hold another number of takes now.
     bool heights = false;
     if (!expanded_.empty())
-        for (auto id : changedObjects(session_.items, session.items, changes))
-            heights |= expanded_.contains(id);
+        for (auto id : changedItems) heights |= expanded_.contains(id);
+    if (!session_.items.sameStorage(session.items) || !session_.clips.sameStorage(session.clips))
+        takeOwners_.reset();
     session_ = session;
     indexed_ = session.version;
     if (!geometry) {
@@ -416,6 +418,13 @@ std::optional<std::pair<model::Id, model::Id>> TrackLayout::takeFxOwner(model::I
     const auto found = takeFx_.find(fx);
     if (found == takeFx_.end()) return std::nullopt;
     return found->second;
+}
+
+const model::Item* TrackLayout::activeItem(model::Id take) const {
+    if (!takeOwners_) takeOwners_.emplace(session_);
+    const auto owner = takeOwners_->of(take);
+    const auto* item = owner ? session_.items.find(*owner) : nullptr;
+    return item && item->activeTake == take ? item : nullptr;
 }
 
 std::optional<std::size_t> TrackLayout::indexOfEnv(model::Id env) const {

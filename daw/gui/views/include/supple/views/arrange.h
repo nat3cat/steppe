@@ -172,6 +172,7 @@ class ArrangeView : public ui::Node {
     void setModulationOffsets(std::map<model::Id, double> offsets);
 
     Lanes& lanes() { return *lanes_; }
+    const Lanes& lanes() const { return *lanes_; }
     ItemGestures& gestures() { return *gestures_; }  // P5.6: editing gestures
     ui::Node& tcp();
     ui::Node& ruler();

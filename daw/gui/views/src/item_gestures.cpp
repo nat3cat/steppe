@@ -1,7 +1,5 @@
-#include <supple/model/groups.h>
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-#include "supple/model/audio_warp.h"
 #include "supple/views/item_gestures.h"
 
 #include <algorithm>
@@ -12,8 +10,10 @@
 #include <set>
 #include <tuple>
 
+#include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"
 #include "supple/model/freeze.h"
+#include "supple/model/groups.h"
 #include "supple/model/item_edits.h"
 #include "supple/ui/canvas.h"
 #include "supple/ui/popup.h"
@@ -71,15 +71,12 @@ std::optional<EnvFrame> envFrame(const ArrangeView& v, model::Id id, const model
     if (env.target.object.kind == model::Kind::Take) {
         const auto scale = envScale(env);
         if (!scale) return std::nullopt;
-        for (const auto& e : s.items) {
-            if (e.value->activeTake != env.target.object) continue;
-            const auto row = v.trackLayout().indexOf(e.value->track);
-            if (!row) return std::nullopt;
-            const ui::Rect item = const_cast<ArrangeView&>(v).lanes().itemRect(*row, *e.value);
-            return EnvFrame{Lanes::takeEnvArea(item), model::itemSpan(s, *e.value).startBeat,
-                            *scale};
-        }
-        return std::nullopt;
+        const auto* item = v.trackLayout().activeItem(env.target.object);
+        if (!item) return std::nullopt;
+        const auto row = v.trackLayout().indexOf(item->track);
+        if (!row) return std::nullopt;
+        return EnvFrame{Lanes::takeEnvArea(v.lanes().itemRect(*row, *item)), startBeat(s, *item),
+                        *scale};
     }
     const auto row = v.trackLayout().indexOfEnv(id);
     const auto scale = v.trackLayout().scaleOf(env);
@@ -183,19 +180,25 @@ std::optional<SeamAt> seamAtBeat(const model::Session& s, model::Id item, double
 // overlap (seconds). An item inside another is left alone.
 void addCrossfades(const model::Session& s, const std::vector<Placed>& placed,
                    std::vector<EditStep>& steps) {
+    if (placed.empty()) return;
+    std::map<model::Id, std::vector<const Placed*>> byTrack;
+    std::set<model::Id> moving;
+    for (const auto& p : placed) {
+        byTrack[p.track].push_back(&p);
+        if (p.id) moving.insert(*p.id);  // a copy can crossfade with its original
+    }
     std::map<std::string, std::pair<std::optional<double>, std::optional<double>>> fades;
-    auto moving = [&](model::Id id) {
-        return std::any_of(placed.begin(), placed.end(),
-                           [&](const Placed& p) { return p.id == id; });
-    };
     auto seconds = [&](double a, double b) {
         return s.timeMap->secondsAt(b) - s.timeMap->secondsAt(a);
     };
-    for (const Placed& p : placed)
-        for (const auto& e : s.items) {
-            const model::Item& o = *e.value;
-            if (o.track != p.track || moving(e.id)) continue;
-            const double os = startBeat(s, o), oe = startBeat(s, o) + lengthBeats(s, o);
+    // A stationary edge sees placements in gesture order. A placed edge
+    // sees stationary items in id order. The last overlap on each edge wins.
+    for (const auto& e : s.items) {
+        const auto track = byTrack.find(e.value->track);
+        if (track == byTrack.end() || moving.contains(e.id)) continue;
+        const double os = startBeat(s, *e.value), oe = os + lengthBeats(s, *e.value);
+        for (const Placed* placement : track->second) {
+            const auto& p = *placement;
             if (os < p.start && p.start < oe && oe < p.end) {  // o, then p
                 const double len = seconds(p.start, oe);
                 fades[e.id.str()].second = len;
@@ -206,6 +209,7 @@ void addCrossfades(const model::Session& s, const std::vector<Placed>& placed,
                 fades[e.id.str()].first = len;
             }
         }
+    }
     for (const auto& [ref, fade] : fades) {
         auto args = json::Value::object({{"item", ref}});
         if (fade.first) args["fade_in"] = *fade.first;
@@ -464,8 +468,7 @@ class Ghost : public ui::Node {
             case ItemGestures::Drag::Seam:
                 if (anchor)
                     if (const auto row = v.trackLayout().indexOf(anchor->track)) {
-                        const ui::Rect ir =
-                            const_cast<ArrangeView&>(v).lanes().itemRect(*row, *anchor);
+                        const ui::Rect ir = v.lanes().itemRect(*row, *anchor);
                         const float x = v.xAt(s.timeMap->secondsAt(st.seamBeat + st.deltaBeats));
                         c.fillRect({x - 1, ir.y, 2, ir.h}, t.color("focus"));
                     }
@@ -475,8 +478,7 @@ class Ghost : public ui::Node {
                     if (const auto row = v.trackLayout().indexOf(anchor->track)) {
                         // The crossfade's extent about its seam, and its length
                         // while it is dragged (as a stretch shows its rate).
-                        const ui::Rect ir =
-                            const_cast<ArrangeView&>(v).lanes().itemRect(*row, *anchor);
+                        const ui::Rect ir = v.lanes().itemRect(*row, *anchor);
                         const double seam = s.timeMap->secondsAt(st.seamBeat);
                         const float x0 = v.xAt(seam - st.fadeSeconds / 2),
                                     x1 = v.xAt(seam + st.fadeSeconds / 2);
@@ -497,7 +499,7 @@ class Ghost : public ui::Node {
                 if (anchor && st.compTo > st.compFrom) {
                     const auto row = v.trackLayout().indexOf(anchor->track);
                     if (!row) break;
-                    const ui::Rect ir = const_cast<ArrangeView&>(v).lanes().itemRect(*row, *anchor);
+                    const ui::Rect ir = v.lanes().itemRect(*row, *anchor);
                     const ui::Rect lane =
                         Lanes::takeLaneRect(ir, anchor->takes.size(), st.takeLane);
                     const float x0 = v.xAt(s.timeMap->secondsAt(st.compFrom));
@@ -567,10 +569,14 @@ std::vector<model::Id> ItemGestures::trimmedItems() const {
 }
 
 void ItemGestures::changed() {
-    const auto seeds = selection_;
-    for (auto id : seeds)
-        for (auto peer : model::linkedItems(view_.session(), id))
-            if (!isSelected(peer)) selection_.push_back(peer);
+    const auto& s = view_.session();
+    if (!s.groups.empty()) {
+        const auto seeds = selection_.size();
+        std::set<model::Id> seen(selection_.begin(), selection_.end());
+        for (std::size_t i = 0; i < seeds; ++i)
+            for (auto peer : model::linkedItems(s, selection_[i]))
+                if (seen.insert(peer).second) selection_.push_back(peer);
+    }
     if (root_) root_->requestAnimationFrame();
     if (onSelection) onSelection(selection_);
 }
@@ -763,7 +769,7 @@ std::optional<ItemGestures::Hit> ItemGestures::hit(ui::Point p) const {
         // The left piece's take badge, which a long crossfade can bring
         // within reach of the seam, keeps its press.
         if (const model::Item* left = itemOf(s, seam.left)) {
-            const ui::Rect lr = const_cast<ArrangeView&>(view_).lanes().itemRect(*row, *left);
+            const ui::Rect lr = view_.lanes().itemRect(*row, *left);
             if (left->takes.size() > 1 && p.x >= lr.right() - 24 && p.x < lr.right() - kHandle &&
                 p.y >= lr.y && p.y < lr.y + 16) {
                 Hit h;
@@ -780,7 +786,7 @@ std::optional<ItemGestures::Hit> ItemGestures::hit(ui::Point p) const {
         Hit h;
         h.item = seam.right;
         h.row = *row;
-        h.rect = const_cast<ArrangeView&>(view_).lanes().itemRect(*row, *right);
+        h.rect = view_.lanes().itemRect(*row, *right);
         if (p.y < h.rect.y || p.y >= h.rect.bottom()) continue;
         h.zone = p.y < h.rect.y + kHandle ? Drag::CompFade : Drag::Seam;
         h.seamLeft = seam.left;
@@ -794,7 +800,7 @@ std::optional<ItemGestures::Hit> ItemGestures::hit(ui::Point p) const {
         Hit h;
         h.item = e.id;
         h.row = *row;
-        h.rect = const_cast<ArrangeView&>(view_).lanes().itemRect(*row, it);
+        h.rect = view_.lanes().itemRect(*row, it);
         if (!h.rect.contains(p) || startBeat(s, it) < bestStart) continue;
         bestStart = startBeat(s, it);
         const ui::Rect& r = h.rect;
@@ -1202,17 +1208,24 @@ bool ItemGestures::pointer(const ui::PointerEvent& e) {
                 if (!moved_) break;  // a click: the selection stays (a right-click opens a menu)
                 marqueePoints();
                 selection_ = state_.marqueeBase;
-                for (std::size_t r = 0; r < view_.trackLayout().rowCount(); ++r) {
-                    if (view_.trackLayout().rows()[r].lane()) continue;
-                    const model::Id track = view_.trackLayout().rows()[r].track;
-                    for (const auto& item : s.items) {
-                        if (item.value->track != track) continue;
-                        const ui::Rect ir = view_.lanes().itemRect(r, *item.value);
-                        const ui::Rect& m = state_.marquee;
-                        if (ir.x < m.right() && ir.right() > m.x && ir.y < m.bottom() &&
-                            ir.bottom() > m.y && !isSelected(item.id))
-                            selection_.push_back(item.id);
+                const std::set<model::Id> base(selection_.begin(), selection_.end());
+                const auto& lanes = view_.lanes();
+                const auto& m = state_.marquee;
+                for (std::size_t r = 0; r < lanes.rowCount(); ++r) {
+                    const auto row = lanes.rowRect(r);
+                    if (row.y >= m.bottom()) break;
+                    if (row.bottom() <= m.y) continue;
+                    const auto first = selection_.size();
+                    for (auto id : lanes.itemsInRow(r)) {
+                        const auto ir = lanes.itemRect(r, *s.items.find(id));
+                        if (ir.x >= m.right()) break;  // the row is in time order
+                        if (ir.right() > m.x && ir.y < m.bottom() && ir.bottom() > m.y &&
+                            !base.contains(id))
+                            selection_.push_back(id);
                     }
+                    // Keep the gesture's row, then item-id order for later edits.
+                    std::sort(selection_.begin() + static_cast<std::ptrdiff_t>(first),
+                              selection_.end());
                 }
                 // Published as it grows: the app re-applies its selection every
                 // frame, which would otherwise undo the marquee before release.
@@ -2159,8 +2172,7 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
             if (state_.deltaBeats == 0 && state_.deltaRows == 0) return;
             // The anchor joins the set even if it was not selected (a press
             // whose modifiers copy, toggle or extend does not select it).
-            std::vector<model::Id> items = selection_;
-            if (!isSelected(state_.anchor)) items.push_back(state_.anchor);
+            const auto items = dragItems();
             std::vector<EditStep> steps;
             std::vector<Placed> placed;
             for (model::Id id : items) {

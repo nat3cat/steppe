@@ -353,6 +353,13 @@ TEST_CASE("arrange gestures: a marquee survives the app re-applying the selectio
     f.pointer(T::Up, to, 3);
     CHECK(published.size() >= 2);
     CHECK(g.selection() == published);
+    // The time index accelerates the search. Commands still receive the
+    // selection in row order and then id order within the row.
+    auto key = [&](model::Id id) {
+        return std::pair{f.view->trackLayout().indexOf(f.item(id).track), id};
+    };
+    CHECK(std::is_sorted(published.begin(), published.end(),
+                         [&](model::Id a, model::Id b) { return key(a) < key(b); }));
 }
 
 TEST_CASE("arrange gestures: marquee, click to seek, take badge, double-click MIDI, file drop") {
