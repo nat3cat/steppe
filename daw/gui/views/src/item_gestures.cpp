@@ -2404,7 +2404,7 @@ bool ItemGestures::envPress(model::Id envId, const ui::PointerEvent& e,
             // all, in every lane.
             const model::EnvPoint& pt = state_.envDraft[*nearest];
             std::vector<model::EnvPoint> picked = selectedPoints(envId);
-            if (selectedIndices(picked, {pt}).empty()) {
+            if (!containsPoint(picked, pt)) {
                 picked = {pt};
                 selectPoints(envId, picked);
             }
@@ -2734,12 +2734,19 @@ void ItemGestures::marqueePoints() {
         if (!frame) continue;
         const bool onItem = env->target.object.kind == model::Kind::Take;
         std::vector<model::EnvPoint>& picked = pointSel_[id];
+        // The previous selection and the new hits each form a sorted run.
+        // Keep them separate while appending, even on a leftward drag.
+        std::ranges::sort(picked, {}, &model::EnvPoint::pos);
+        const auto kept = picked.size();
         for (const model::EnvPoint& pt : env->points) {
             const ui::Point at{view_.xAt(s.timeMap->secondsAt(frame->offsetBeats + pt.pos)),
                                frame->y(pt.value)};
             // A take envelope's points beyond its item are not drawn.
             if (onItem && (at.x < frame->area.x || at.x > frame->area.right())) continue;
-            if (m.contains(at) && selectedIndices(picked, {pt}).empty()) picked.push_back(pt);
+            if (!m.contains(at)) continue;
+            const std::span<const model::EnvPoint> hits(picked);
+            if (!containsPoint(hits.first(kept), pt) && !containsPoint(hits.subspan(kept), pt))
+                picked.push_back(pt);
         }
         if (picked.empty())
             pointSel_.erase(id);

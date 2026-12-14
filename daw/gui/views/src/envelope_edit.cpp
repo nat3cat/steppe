@@ -10,9 +10,27 @@ namespace {
 
 bool near(double a, double b) { return std::abs(a - b) <= 1e-9 * std::max(1.0, std::abs(a)); }
 
-bool isSelected(const model::EnvPoint& p, const std::vector<model::EnvPoint>& selected) {
-    return std::any_of(selected.begin(), selected.end(),
-                       [&](const model::EnvPoint& s) { return samePoint(p, s); });
+using Points = std::span<const model::EnvPoint>;
+
+// Keep exactly the tolerance of samePoint, including at large beat numbers.
+Points atTime(Points points, double pos) {
+    const auto first = std::partition_point(points.begin(), points.end(), [&](const auto& p) {
+        return p.pos < pos && !near(p.pos, pos);
+    });
+    const auto last =
+        std::find_if_not(first, points.end(), [&](const auto& p) { return near(p.pos, pos); });
+    return {first, last};
+}
+
+// Selections can be in click order, overlap or name points that went away.
+// Mark each matching point once and let the caller keep the envelope's order.
+std::vector<bool> selectionMask(Points points, Points selected) {
+    std::vector<bool> mask(points.size());
+    const bool sorted = std::ranges::is_sorted(points, {}, &model::EnvPoint::pos);
+    for (const auto& s : selected)
+        for (const auto& p : sorted ? atTime(points, s.pos) : points)
+            if (samePoint(p, s)) mask[static_cast<std::size_t>(&p - points.data())] = true;
+    return mask;
 }
 
 void sortByTime(std::vector<model::EnvPoint>& points) {
@@ -27,11 +45,17 @@ bool samePoint(const model::EnvPoint& a, const model::EnvPoint& b) {
     return near(a.pos, b.pos) && near(a.value, b.value);
 }
 
+bool containsPoint(Points points, const model::EnvPoint& point) {
+    return std::ranges::any_of(atTime(points, point.pos),
+                               [&](const auto& p) { return samePoint(p, point); });
+}
+
 std::vector<std::size_t> selectedIndices(const std::vector<model::EnvPoint>& points,
                                          const std::vector<model::EnvPoint>& selected) {
     std::vector<std::size_t> out;
+    const auto mask = selectionMask(points, selected);
     for (std::size_t i = 0; i < points.size(); ++i)
-        if (isSelected(points[i], selected)) out.push_back(i);
+        if (mask[i]) out.push_back(i);
     return out;
 }
 
@@ -72,8 +96,9 @@ EnvClip copyPoints(const std::vector<model::EnvPoint>& points,
 EnvEdit deletePoints(const std::vector<model::EnvPoint>& points,
                      const std::vector<model::EnvPoint>& selected) {
     EnvEdit out;
-    for (const model::EnvPoint& p : points)
-        if (!isSelected(p, selected)) out.points.push_back(p);
+    const auto mask = selectionMask(points, selected);
+    for (std::size_t i = 0; i < points.size(); ++i)
+        if (!mask[i]) out.points.push_back(points[i]);
     return out;
 }
 

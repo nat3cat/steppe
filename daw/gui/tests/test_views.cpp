@@ -3207,6 +3207,14 @@ TEST_CASE("envelope point edits: move stops at the start and keeps time order; p
     CHECK(volume.toNorm(moved.points[2].value) == doctest::Approx(1.0));
     // A stale selection entry names nothing.
     CHECK(views::selectedIndices(pts, {EnvPoint{5, 0}}).empty());
+    // A step can have coincident points. Pick in reverse, repeat a click,
+    // and match a large beat within the same relative tolerance as samePoint.
+    const std::vector<EnvPoint> step = {{1, -6}, {1, -12}, {1, -6}, {100000, 0}};
+    const std::vector<EnvPoint> picks = {{100000.00005, 0}, step[0], step[0]};
+    CHECK(views::selectedIndices(step, picks) == std::vector<std::size_t>{0, 2, 3});
+    CHECK(views::deletePoints(step, picks).points == std::vector<EnvPoint>{step[1]});
+    CHECK(views::containsPoint(step, step[1]));
+    CHECK_FALSE(views::containsPoint(step, {1, -2}));
     // Paste over beats 1..3: the points in that span are replaced.
     const auto clip = views::copyPoints(pts, {pts[2], pts[3]}, volume, "volume");
     REQUIRE(clip.points.size() == 2);

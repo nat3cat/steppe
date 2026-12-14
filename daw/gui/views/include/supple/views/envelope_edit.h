@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstddef>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,8 @@ struct EnvEdit {
 
 // The same point (a selection entry still names it).
 bool samePoint(const model::EnvPoint& a, const model::EnvPoint& b);
+// The points are in envelope time order. A step can have several at one time.
+bool containsPoint(std::span<const model::EnvPoint> points, const model::EnvPoint& point);
 // Indices of `points` that `selected` names.
 std::vector<std::size_t> selectedIndices(const std::vector<model::EnvPoint>& points,
                                          const std::vector<model::EnvPoint>& selected);
