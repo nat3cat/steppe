@@ -69,7 +69,7 @@ struct HarmonicReport {
     double f0Hz = 0.0, stabilityCents = 0.0, inharmonicity = 0.0, hnrDb = 0.0;
     std::string note;                 // "A3+4c"
     std::vector<double> harmonicsDb;  // k = 1..16, relative to k = 1
-    std::vector<double> f0Track;      // Hz per 10 ms hop, 0 = unvoiced (full detail)
+    std::vector<double> f0Track;      // Hz per analyzed hop, 0 = unvoiced (full detail)
 };
 
 struct EnvelopeReport {

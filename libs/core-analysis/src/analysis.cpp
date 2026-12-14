@@ -348,17 +348,14 @@ HarmonicReport harmonicOf(const std::vector<double>& x, double fs, std::pair<dou
     std::vector<double> voicedF0, hnr, periods;
     std::vector<std::size_t> voicedStarts;
     std::size_t nonSilent = 0;
-    // With a frame budget, step over whole hops so frame positions stay on the
-    // 10 ms grid (the track keeps its hop; skipped frames read as unvoiced).
+    // A budget subsamples whole hops on the same 10 ms grid.
     std::size_t stride = hop;
     if (maxFrames > 0 && x.size() > w) {
         const std::size_t frames = (x.size() - w) / hop + 1;
         stride = hop * std::max<std::size_t>(1, (frames + static_cast<std::size_t>(maxFrames) - 1) /
                                                     static_cast<std::size_t>(maxFrames));
     }
-    for (std::size_t start = 0; start + w <= x.size() || (start == 0 && !x.empty());
-         start += stride) {
-        if (start + w > x.size()) break;
+    for (std::size_t start = 0; start + w <= x.size(); start += stride) {
         const double* f = x.data() + start;
         r.f0Track.push_back(0.0);
         const double level = rms(f, w);
@@ -441,8 +438,9 @@ HarmonicReport harmonicOf(const std::vector<double>& x, double fs, std::pair<dou
     // Harmonics on up to 64 evenly spaced voiced frames.
     std::vector<std::vector<double>> amps(16);
     std::vector<double> inharm, window;
-    const std::size_t step = std::max<std::size_t>(1, voicedStarts.size() / 64);
-    for (std::size_t v = 0; v < voicedStarts.size(); v += step) {
+    const auto count = std::min<std::size_t>(64, voicedStarts.size());
+    for (std::size_t slot = 0; slot < count; ++slot) {
+        const auto v = count == 1 ? 0 : slot * (voicedStarts.size() - 1) / (count - 1);
         const double f0 = voicedF0[v];
         const auto len = std::max<std::size_t>(2048, static_cast<std::size_t>(4.0 * periods[v]));
         const std::size_t start = voicedStarts[v];

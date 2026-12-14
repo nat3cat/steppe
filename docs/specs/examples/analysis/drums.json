@@ -118,8 +118,8 @@
     "f0_hz": 50.0,
     "note": "G1+34c",
     "stability_cents": 104.2,
-    "harmonics_db": [0.0, -40.7, -63.0, -74.5, -84.5, -90.2, -96.1, -100.7],
-    "inharmonicity": 0.08,
+    "harmonics_db": [0.0, -40.6, -62.7, -74.5, -84.5, -90.2, -96.1, -100.2],
+    "inharmonicity": 0.078,
     "hnr_db": 41.9
   },
   "envelope": {

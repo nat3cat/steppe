@@ -421,8 +421,9 @@ simple synthesis code) committed to `docs/specs/examples/analysis/`.
   partials (pads) produced false onsets.
 - **YIN** computes the difference function through an FFT cross-correlation
   and running energies (same values as the direct sum).
-- **Harmonics** use up to 64 evenly spaced voiced frames; a partial counts
-  towards inharmonicity when it is within 60 dB of the fundamental.
+- **Harmonics** use up to 64 evenly spaced voiced frames, including the first
+  and last. A partial counts towards inharmonicity when it is within 60 dB of
+  the fundamental.
 - **Rounding:** values are rounded by scaling with a power of ten, so JSON
   prints the decimal value ("-9.2"); non-finite values are `null` (e.g. LRA
   of a render shorter than 3 s).

@@ -117,6 +117,27 @@ TEST_CASE("YIN at the longest lag includes the last sample of the frame") {
     CHECK(r.harmonic->hnrDb == doctest::Approx(10.0 * std::log10(rho / (1.0 - rho))));
 }
 
+TEST_CASE("the harmonic spectrum samples at most 64 voiced hops, keeping both ends") {
+    // For 127 voiced hops, the 64 spectra must use hops 0, 2, ..., 126.
+    // A moving overtone makes the median change if the odd hops slip in.
+    Audio a = make(1.4, [](double t, std::size_t) {
+        const double phase = 2 * kPi * 375.0 * t;
+        return std::pair{0.5 * std::sin(phase) + 0.1 * t * t * std::sin(2 * phase), 0.0};
+    });
+    a.l.resize(4096 + 126 * 480);
+    Options o;
+    o.loudness = o.spectral = o.stereo = o.envelope = false;
+    const auto all = run(a, false, o).harmonic;
+    o.pitchFrames = 64;
+    const auto even = run(a, false, o).harmonic;
+    REQUIRE(all);
+    REQUIRE(even);
+    REQUIRE(all->f0Track.size() == 127);
+    REQUIRE(even->f0Track.size() == 64);
+    CHECK(all->harmonicsDb == even->harmonicsDb);
+    CHECK(all->inharmonicity == even->inharmonicity);
+}
+
 TEST_CASE("sawtooth: harmonic ladder, f0, low inharmonicity") {
     Audio a = saw(220.0, 0.5);
     const Report r = run(a);
