@@ -3462,25 +3462,22 @@ void walkExpr(Expr* e, const std::function<bool(Expr*)>& visit) {
     }
 }
 
-// The member of `owner` an expression designates, or is part of: gain, for
-// gain, voices[2].env or this->gain. Null for anything else.
+// A direct reference to a field of the plugin, including explicit this->.
+FieldDecl* pluginField(Expr* e, const StructDecl* owner) {
+    FieldDecl* field = nullptr;
+    if (e->kind == ExprKind::Name) field = static_cast<NameExpr*>(e)->field;
+    if (e->kind == ExprKind::Member) field = static_cast<MemberExpr*>(e)->field;
+    return field && field->owner == owner ? field : nullptr;
+}
+
+// The field an expression designates or is part of, e.g. voices in voices[2].env.
 FieldDecl* rootField(Expr* e, const StructDecl* owner) {
     while (e) {
+        if (auto* field = pluginField(e, owner)) return field;
         switch (e->kind) {
-            case ExprKind::Name: {
-                auto* n = static_cast<NameExpr*>(e);
-                return n->ref == RefKind::Field && n->field && n->field->owner == owner ? n->field
-                                                                                        : nullptr;
-            }
-            case ExprKind::Member: {
-                auto* m = static_cast<MemberExpr*>(e);
-                if (m->object && m->object->kind == ExprKind::This)
-                    return m->ref == RefKind::Field && m->field && m->field->owner == owner
-                               ? m->field
-                               : nullptr;
-                e = m->object;
+            case ExprKind::Member:
+                e = static_cast<MemberExpr*>(e)->object;
                 continue;
-            }
             case ExprKind::Index:
                 e = static_cast<IndexExpr*>(e)->object;
                 continue;
@@ -3620,10 +3617,7 @@ void Sema::memberRules() {
             switch (e->kind) {
                 case ExprKind::Name:
                 case ExprKind::Member:
-                    if (FieldDecl* field = rootField(e, plugin);
-                        field && !field->isStatic &&
-                        (e->kind == ExprKind::Name ||
-                         static_cast<MemberExpr*>(e)->object->kind == ExprKind::This)) {
+                    if (FieldDecl* field = pluginField(e, plugin); field && !field->isStatic) {
                         uses[field].push_back(Use{f, e->loc});
                         if (f->contexts & kAudio) named.insert(field);
                     }
@@ -3689,8 +3683,10 @@ void Sema::memberRules() {
                         changes(c->object, c->loc);
                     if (!c->builtinMethod && !c->builtin && !c->function && c->object &&
                         c->callee->kind == ExprKind::Member) {
-                        const std::string& m = static_cast<MemberExpr*>(c->callee)->member;
-                        if (m == "fill" || m == "resize") changes(c->object, c->loc);
+                        // Container intrinsics have no signature. Only size()
+                        // is known to leave the underlying storage alone.
+                        if (static_cast<MemberExpr*>(c->callee)->member != "size")
+                            changes(c->object, c->loc);
                     }
                     if (c->function) {
                         if (c->object && !c->function->isConst) changes(c->object, c->loc);

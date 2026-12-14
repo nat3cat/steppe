@@ -107,6 +107,24 @@ TEST_CASE("optional MIR listings contain a complete module with binary newlines"
     CHECK(compileOk(kGain).program->listing().empty());
 }
 
+TEST_CASE("audio state cannot escape through a mutable result or a reference to the plugin") {
+    auto source = [](const std::string& operation) {
+        return R"(#include <supple/script.h>
+struct Test : Effect {
+    static constexpr Info info = {.name = "Test", .id = "com.example.test"};
+    Buffer<double> data;
+    void prepare() { data.resize(4); }
+    void process(Block& io) {}
+    )" + operation +
+               "\n};";
+    };
+    CHECK(firstError(source("double& ref() { return data[0]; } void update() { ref() = 1; }")) ==
+          "script.function.result_reference");
+    CHECK(firstError(
+              source("void poke(Test& p) { p.data[0] = 1; } void update() { poke(*this); }")) ==
+          "script.unsupported.pointer");
+}
+
 TEST_CASE("script reset copies mutable buffers, including writes through aliases, but not tables") {
     const char* source = R"cpp(#include <supple/script.h>
                                struct Reset : Effect {
@@ -130,7 +148,7 @@ TEST_CASE("script reset copies mutable buffers, including writes through aliases
                                        x += 2;
                                        for (double& y : range) y += 4;
                                        change(argument[0]);
-                                       direct[0] += 1;
+                                       this->direct[0] += 1;
                                        bulk.fill(16 * ++steps);
                                    }
                                    void process(Block& io) {
