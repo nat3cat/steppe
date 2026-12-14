@@ -52,7 +52,7 @@ double blackmanHarris(std::size_t i, std::size_t n);
 double kaiser(std::size_t i, std::size_t n, double beta);
 
 // Streaming linear-phase interpolator: 32 input taps per phase, Kaiser beta 8.6,
-// sinc cutoff 0.94 of input Nyquist. Latency is 16 input samples. Zero padded at start.
+// sinc cutoff 0.94 of input Nyquist. Group delay is 15.5 input samples. Zero padded at start.
 class PolyphaseUpsampler {
   public:
     void prepare(int factor);
@@ -64,7 +64,7 @@ class PolyphaseUpsampler {
     int factor_ = 1;
     std::vector<double> coefficients_;
     std::array<double, 32> delay_{};
-    int head_ = 0;
+    std::size_t head_ = 0;
 };
 
 // Offline arbitrary-ratio, windowed-sinc polyphase resampling. At least 64 taps,

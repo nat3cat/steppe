@@ -96,17 +96,18 @@ double kaiser(std::size_t i, std::size_t n, double beta) {
 }
 void PolyphaseUpsampler::prepare(int factor) {
     factor_ = std::max(1, factor);
-    coefficients_.resize(static_cast<std::size_t>(factor_) * 32);
-    for (int phase = 0; phase < factor_; ++phase) {
+    const auto phases = static_cast<std::size_t>(factor_);
+    coefficients_.resize(phases * delay_.size());
+    for (std::size_t phase = 0; phase < phases; ++phase) {
         double sum = 0;
-        for (int tap = 0; tap < 32; ++tap) {
+        for (std::size_t tap = 0; tap < delay_.size(); ++tap) {
             const double x = tap - 15.5 + static_cast<double>(phase) / factor_;
-            const double h = 0.94 * sinc(0.94 * x) * kaiser(tap, 32, 8.6);
-            coefficients_[static_cast<std::size_t>(phase) * 32 + tap] = h;
+            const double h = 0.94 * sinc(0.94 * x) * kaiser(tap, delay_.size(), 8.6);
+            coefficients_[tap * phases + phase] = h;
             sum += h;
         }
-        for (int tap = 0; tap < 32; ++tap)
-            coefficients_[static_cast<std::size_t>(phase) * 32 + tap] /= sum;
+        for (std::size_t tap = 0; tap < delay_.size(); ++tap)
+            coefficients_[tap * phases + phase] /= sum;
     }
     reset();
 }
@@ -115,18 +116,25 @@ void PolyphaseUpsampler::reset() SUPPLE_RT {
     head_ = 0;
 }
 void PolyphaseUpsampler::process(float input, std::span<double> output) SUPPLE_RT {
-    if (coefficients_.empty() || output.size() < static_cast<std::size_t>(factor_)) return;
-    delay_[static_cast<std::size_t>(head_)] = static_cast<double>(input);
-    for (int p = 0; p < factor_; ++p) {
-        double y = 0;
-        for (int t = 0; t < 32; ++t) {
-            const int index = (head_ - t + 32) % 32;
-            y += coefficients_[static_cast<std::size_t>(p) * 32 + t] *
-                 delay_[static_cast<std::size_t>(index)];
+    const auto phases = static_cast<std::size_t>(factor_);
+    if (coefficients_.empty() || output.size() < phases) return;
+    delay_[head_] = static_cast<double>(input);
+    // The 4x and 2x true-peak filters read each sample once. Adjacent
+    // phases vectorize together, with the same tap order in every lane.
+    std::size_t phase = 0;
+    auto interpolate = [&](auto sum) SUPPLE_RT {
+        for (std::size_t tap = 0; tap < delay_.size(); ++tap) {
+            const double x = delay_[(head_ + delay_.size() - tap) % delay_.size()];
+            const double* h = coefficients_.data() + tap * phases + phase;
+            for (std::size_t i = 0; i < sum.size(); ++i) sum[i] += h[i] * x;
         }
-        output[static_cast<std::size_t>(p)] = y;
-    }
-    head_ = (head_ + 1) % 32;
+        std::copy(sum.begin(), sum.end(), output.data() + phase);
+        phase += sum.size();
+    };
+    while (phases - phase >= 4) interpolate(std::array<double, 4>{});
+    if (phases - phase >= 2) interpolate(std::array<double, 2>{});
+    if (phase < phases) interpolate(std::array<double, 1>{});
+    head_ = (head_ + 1) % delay_.size();
 }
 std::vector<float> resample(std::span<const float> input, double sourceRate, double targetRate) {
     if (!std::isfinite(sourceRate) || !std::isfinite(targetRate) || sourceRate <= 0 ||

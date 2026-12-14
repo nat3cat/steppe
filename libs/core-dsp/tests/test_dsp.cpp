@@ -133,6 +133,21 @@ TEST_CASE("polyphase upsampler ignores short output spans without advancing hist
     CHECK(actual == expected);
 }
 
+TEST_CASE("polyphase interpolation agrees at shared phases across ring wraps") {
+    PolyphaseUpsampler coarse, fine;
+    // Seven phases exercise a group of four, a pair and a single tail.
+    coarse.prepare(7);
+    fine.prepare(14);
+    std::array<double, 7> a{};
+    std::array<double, 14> b{};
+    for (int i = 0; i < 96; ++i) {
+        const float x = static_cast<float>(std::sin(0.123 * i));
+        coarse.process(x, a);
+        fine.process(x, b);
+        for (std::size_t p = 0; p < a.size(); ++p) REQUIRE(a[p] == b[2 * p]);
+    }
+}
+
 #if defined(__aarch64__)
 namespace {
 std::uint64_t fpcr() {

@@ -384,10 +384,12 @@ simple synthesis code) committed to `docs/specs/examples/analysis/`.
   offset-file cases 10/11 and 13/14: a 400 ms tone starting 20 ms after a
   100 ms reporting tick otherwise occupies at most 380 ms of any reported
   400 ms window, producing about −0.22 LU below the stated maximum.
-- True-peak interpolation uses a 32-input-tap Kaiser FIR (β = 8.6) per phase,
-  sinc cutoff at 0.94 of input Nyquist. It is causal with 15.5 samples of
-  input-rate group delay; the meter takes the maximum across all phases and
-  channels. For fs ≤ 48 kHz the factor is 4, ≤ 96 kHz is 2, above is 1.
+- The true-peak filter has 32 Kaiser-windowed sinc taps per phase (β = 8.6),
+  a cutoff of 0.94 times input Nyquist and a group delay of 15.5 input samples.
+  `PolyphaseUpsampler` stores adjacent phases together for each tap. Computing
+  four or two phases together preserves the summation order within each phase.
+  The meter takes the maximum over channels and phases at 4× up to 48 kHz,
+  2× up to 96 kHz and 1× above that.
 - Arbitrary-rate resampling uses at least 64 input taps, scaling inversely
   with the downsampling ratio (capped at 4096), 2048 fractional phases, Kaiser
   β = 10.5, and a sinc cutoff of 0.90 times the lower Nyquist. At 48 → 24 kHz,
