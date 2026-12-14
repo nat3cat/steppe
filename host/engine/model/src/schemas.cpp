@@ -2,9 +2,11 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/model/schemas.h"
 #include "migration.h"
+#include "project_codec.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"
 #include "supple/model/launcher.h"
+#include "supple/model/project_file.h"
 #include "supple/model/render_settings.h"
 #include "supple/model/take_owner.h"
 #include "supple/schema/document.h"
@@ -1560,24 +1562,43 @@ const Schema<ContextPoint>& schemaOf<ContextPoint>() {
 
 namespace {
 
-template <class T>
-json::Value mapToJson(const IdMap<T>& m) {
-    json::Value v = json::Value::object();
-    for (const auto& e : m) v[e.id.str()] = schemaOf<T>().encode(*e.value);
-    return v;
+// An envelope's file representation includes the IDs of its automation items.
+auto envelopeItems(const Session& s) {
+    std::map<std::string, json::Value> items;
+    for (const auto& item : s.autoItems) items[item.value->envelope.str()].push_back(item.id.str());
+    return items;
 }
 
-// Decodes {id: object} of one kind into the builder, collecting errors.
+// The project and its ID-keyed objects each have a schema rooted at "".
+// Keep paths relative to the file, including nested errors and warnings.
 template <class T>
-void mapFromJson(const json::Value* v, const std::string& path, Kind kind,
-                 typename IdMap<T>::Builder& out, std::vector<Error>& errors,
-                 const schema::DecodeOptions& options, std::vector<schema::Warning>* warnings) {
-    if (!v) return;
-    if (!v->isObject()) {
+std::shared_ptr<const T> readObject(const json::Value& value, const std::string& path,
+                                    std::vector<Error>& errors,
+                                    std::vector<schema::Warning>* warnings) {
+    std::vector<schema::Warning> local;
+    auto decoded = schemaOf<T>().decode(value, {.unknownMembers = schema::UnknownMembers::Ignore},
+                                        warnings ? &local : nullptr);
+    for (auto& w : local) {
+        w.path = path + w.path;
+        warnings->push_back(std::move(w));
+    }
+    if (decoded) return std::make_shared<const T>(std::move(*decoded));
+    auto& error = errors.emplace_back(std::move(decoded).error());
+    error.path = path + error.path;
+    for (auto& d : error.details) d.path = path + d.path;
+    return {};
+}
+
+template <class T>
+void mapFromJson(IdMap<T>& map, const json::Value& value, const std::string& path,
+                 std::vector<Error>& errors, std::vector<schema::Warning>* warnings) {
+    constexpr auto kind = Traits<T>::kind;
+    if (!value.isObject()) {
         errors.emplace_back("schema.type", "expected an object keyed by id", path);
         return;
     }
-    for (const auto& m : v->asObject()) {
+    typename IdMap<T>::Builder out(map);
+    for (const auto& m : value.asObject()) {
         const std::string at = json::pointerJoin(path, m.key);
         auto id = Id::parse(m.key);
         if (!id || id->kind != kind) {
@@ -1586,23 +1607,10 @@ void mapFromJson(const json::Value* v, const std::string& path, Kind kind,
                                 at, "keys here look like " + std::string(prefix(kind)) + "_1");
             continue;
         }
-        std::vector<schema::Warning> localWarnings;
-        auto obj = schemaOf<T>().decode(m.value, options, &localWarnings);
-        if (warnings)
-            for (auto& warning : localWarnings) {
-                warning.path = at + warning.path;
-                warnings->push_back(std::move(warning));
-            }
-        if (!obj) {
-            Error e = std::move(obj).error();
-            auto fix = [&](Error& x) { x.path = at + x.path; };
-            fix(e);
-            for (auto& d : e.details) fix(d);
-            errors.push_back(std::move(e));
-            continue;
-        }
-        out.put(*id, 0, std::make_shared<const T>(std::move(*obj)));
+        if (auto obj = readObject<T>(m.value, at, errors, warnings))
+            out.put(*id, 0, std::move(obj));
     }
+    map = out.build();
 }
 
 // The context points as loaded, made fit to open (ADR-0095, amendment G-c): of two
@@ -1642,66 +1650,89 @@ void repairContext(Session& s, IdMap<ContextPoint>::Builder& points,
 
 }  // namespace
 
-json::Value projectToJson(const Session& s) {
+json::Value detail::projectDocument(const Session& s, const Session* shared) {
     json::Value doc = json::Value::object();
-    doc["schema"] = std::string(kProjectSchema);
-    json::Value project = schemaOf<Project>().encode(*s.project);
-    json::Value next = json::Value::object();
-    for (std::size_t k = 0; k < kKindCount; ++k) {
-        const auto kind = static_cast<Kind>(k);
-        // The rack kinds (2.7), modulation routes (2.16), context points (2.17,
-        // ADR-0095) and scenes and clips (2.18, ADR-0097) are written once used:
-        // older projects stay byte-identical but for the schema.
-        const bool once = kind == Kind::Rack || kind == Kind::Module || kind == Kind::Cable ||
-                          kind == Kind::Modulation || kind == Kind::Context ||
-                          kind == Kind::Scene || kind == Kind::Clip;
-        if (once && s.next.next[k] <= 1) continue;
-        next[std::string(prefix(kind))] = s.next.next[k];
+    if (!shared) doc["schema"] = std::string(kProjectSchema);
+    if (!shared || s.project != shared->project || s.next != shared->next) {
+        json::Value project = schemaOf<Project>().encode(*s.project);
+        json::Value next = json::Value::object();
+        for (std::size_t k = 0; k < kKindCount; ++k) {
+            const auto kind = static_cast<Kind>(k);
+            // The rack kinds (2.7), modulation routes (2.16), context points (2.17,
+            // ADR-0095) and scenes and clips (2.18, ADR-0097) are written once used:
+            // older projects stay byte-identical but for the schema.
+            const bool once = kind == Kind::Rack || kind == Kind::Module || kind == Kind::Cable ||
+                              kind == Kind::Modulation || kind == Kind::Context ||
+                              kind == Kind::Scene || kind == Kind::Clip;
+            if (once && s.next.next[k] <= 1) continue;
+            next[std::string(prefix(kind))] = s.next.next[k];
+        }
+        project["next_ids"] = std::move(next);
+        doc["project"] = std::move(project);
     }
-    project["next_ids"] = std::move(next);
-    doc["project"] = std::move(project);
-    doc["tempo"]["points"] = mapToJson(s.tempo);
-    doc["tempo"]["meters"] = mapToJson(s.meters);
-    doc["rulers"]["markers"] = mapToJson(s.markers);
-    doc["rulers"]["regions"] = mapToJson(s.regions);
-    // Written only when there are points: projects without them stay byte-identical.
-    if (!s.context.empty()) doc["context"]["points"] = mapToJson(s.context);
-    doc["tracks"] = mapToJson(s.tracks);
-    doc["items"] = mapToJson(s.items);
-    doc["takes"] = mapToJson(s.takes);
-    doc["fx"] = mapToJson(s.fx);
-    doc["sources"]["media"] = mapToJson(s.media);
-    doc["sources"]["midi"] = mapToJson(s.midi);
-    doc["routes"] = mapToJson(s.routes);
-    doc["envelopes"] = mapToJson(s.envelopes);
-    for (const auto& e : s.envelopes) {
-        auto list = json::Value::array();
-        for (const auto& item : s.autoItems)
-            if (item.value->envelope == e.id) list.push_back(item.id.str());
-        doc["envelopes"][e.id.str()]["items"] = std::move(list);
+
+    // Keep empty containers when only the other side has added entries:
+    // the delta must address those IDs, not replace their whole section.
+    auto write = [&]<class T>(const IdMap<T>& entries, std::string_view section,
+                              std::string_view child = {}) {
+        const auto* other = shared ? &Traits<T>::map(*shared) : nullptr;
+        if constexpr (std::is_same_v<T, Envelope>)
+            if (shared && !s.autoItems.sameStorage(shared->autoItems)) other = nullptr;
+        if (other && other->sameStorage(entries)) return;
+        auto& table = child.empty() ? doc[section] : doc[section][child];
+        table = json::Value::object();
+        for (const auto& e : entries) {
+            if (other && other->find(e.id) == e.value.get()) continue;
+            table[e.id.str()] = schemaOf<T>().encode(*e.value);
+        }
+    };
+    write(s.tempo, "tempo", "points");
+    write(s.meters, "tempo", "meters");
+    write(s.markers, "rulers", "markers");
+    write(s.regions, "rulers", "regions");
+    if (!s.context.empty()) write(s.context, "context", "points");
+    write(s.tracks, "tracks");
+    write(s.items, "items");
+    write(s.takes, "takes");
+    write(s.fx, "fx");
+    write(s.media, "sources", "media");
+    write(s.midi, "sources", "midi");
+    write(s.routes, "routes");
+    write(s.envelopes, "envelopes");
+    if (auto* envelopes = doc.asObject().find("envelopes"); envelopes && envelopes->size()) {
+        auto items = envelopeItems(s);
+        for (auto& e : envelopes->asObject()) {
+            const auto it = items.find(e.key);
+            e.value["items"] = it == items.end() ? json::Value::array() : std::move(it->second);
+        }
     }
-    // Written only when there are some: projects without them stay byte-identical.
-    if (!s.autoItems.empty()) doc["automation_items"] = mapToJson(s.autoItems);
-    if (!s.groups.empty()) doc["groups"] = mapToJson(s.groups);
-    if (!s.racks.empty()) doc["racks"] = mapToJson(s.racks);
-    if (!s.modules.empty()) doc["modules"] = mapToJson(s.modules);
-    if (!s.cables.empty()) doc["cables"] = mapToJson(s.cables);
-    if (!s.modulations.empty()) doc["modulations"] = mapToJson(s.modulations);
-    if (!s.scenes.empty()) doc["scenes"] = mapToJson(s.scenes);
-    if (!s.clips.empty()) doc["clips"] = mapToJson(s.clips);
-    json::Value blobs = json::Value::object();
-    for (const auto& [hash, blob] : s.blobs) {
-        json::Value b = json::Value::object();
-        b["size"] = blob->data.size();
-        b["encoding"] = "base64";
-        b["data"] = base64Encode(blob->data);
-        blobs[hash] = std::move(b);
+    // Optional collections stay absent until first used.
+    if (!s.autoItems.empty()) write(s.autoItems, "automation_items");
+    if (!s.groups.empty()) write(s.groups, "groups");
+    if (!s.racks.empty()) write(s.racks, "racks");
+    if (!s.modules.empty()) write(s.modules, "modules");
+    if (!s.cables.empty()) write(s.cables, "cables");
+    if (!s.modulations.empty()) write(s.modulations, "modulations");
+    if (!s.scenes.empty()) write(s.scenes, "scenes");
+    if (!s.clips.empty()) write(s.clips, "clips");
+    if (!shared || !(s.blobs == shared->blobs)) {
+        json::Value blobs = json::Value::object();
+        for (const auto& [hash, blob] : s.blobs) {
+            if (shared && shared->blobs.contains(hash) && shared->blobs.at(hash) == blob) continue;
+            json::Value b = json::Value::object();
+            b["size"] = blob->data.size();
+            b["encoding"] = "base64";
+            b["data"] = base64Encode(blob->data);
+            blobs[hash] = std::move(b);
+        }
+        doc["blobs"] = std::move(blobs);
     }
-    doc["blobs"] = std::move(blobs);
-    if (s.extraSections)
+    if (s.extraSections && (!shared || s.extraSections != shared->extraSections))
         for (const auto& section : s.extraSections->asObject()) doc[section.key] = section.value;
     return doc;
 }
+
+json::Value projectToJson(const Session& s) { return detail::projectDocument(s); }
 
 std::string serializeProject(const Session& s) {
     return json::writeCanonical(projectToJson(s)) + "\n";
@@ -1751,16 +1782,16 @@ void migrateChainMidi(json::Value& doc) {
 }  // namespace
 
 bool isKnownProjectSection(std::string_view section) {
-    static const std::set<std::string_view> known{
-        "schema",   "project", "tempo",   "rulers",  "tracks",    "items",
-        "takes",    "fx",      "sources", "routes",  "envelopes", "automation_items",
-        "blobs",    "groups",  "racks",   "modules", "cables",    "modulations",
-        "branches", "context", "scenes",  "clips"};
-    return known.contains(section);
+    return section == "schema" || section == "project" || section == "branches" ||
+           objectDepth(section) != 0;
 }
 
 Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Warning>* warnings) {
-    json::Value doc = input;
+    return detail::ProjectReader(input).decode(warnings);
+}
+
+Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warnings,
+                                              Session* raw) {
     if (!doc.isObject()) return Error("project.type", "a project is a JSON object");
     std::map<std::string, json::Value> derivedItems;
     if (auto* envs = doc.asObject().find("envelopes"); envs && envs->isObject())
@@ -1773,7 +1804,7 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
                         if (!items->at(i).isString())
                             return Error("schema.type", "expected an item id string",
                                          path + "/" + std::to_string(i));
-                    derivedItems.emplace(entry.key, *items);
+                    if (warnings) derivedItems.emplace(entry.key, *items);
                     entry.value.asObject().erase("items");
                 }
     const json::Value* schemaId = doc.find("schema");
@@ -1786,7 +1817,6 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
         return Error("project.version", "unsupported project format " + schemaId->asString(),
                      "/schema",
                      "this build reads supple.project/1.x and " + std::string(kProjectSchema));
-    schema::DecodeOptions options;
     if (version->major == 1) {
         auto migrated = migrateProject1(std::move(doc), warnings);
         if (!migrated) return std::move(migrated).error();
@@ -1869,7 +1899,6 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
                                  "preserved inactive legacy groups in extensions." + key,
                                  "/groups"});
     }
-    options.unknownMembers = schema::UnknownMembers::Ignore;
     std::vector<Error> errors;
     Session s;
     auto extra = json::Value::object();
@@ -1884,12 +1913,8 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
         } else if (!isKnownProjectSection(section.key)) {
             if (section.key == "extensions" && !section.value.isObject())
                 errors.emplace_back("schema.type", "expected an extensions object", path);
-            else {
+            else
                 extra[section.key] = section.value;
-                if (section.key == "groups")
-                    warn("project.groups_unsupported", "track groups are not yet implemented",
-                         path);
-            }
         }
     }
     if (extra.size()) s.extraSections = std::make_shared<const json::Value>(std::move(extra));
@@ -1913,25 +1938,14 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
             else
                 unknown(*value, fields, "/" + std::string(name));
         }
-    if (const json::Value* p = doc.find("project")) {
+    if (inherited.contains("project")) {
+        s.project = base->project;
+        s.next = base->next;
+    } else if (const json::Value* p = doc.find("project")) {
         json::Value copy = *p;
         const json::Value* next = p->find("next_ids");
         if (copy.isObject()) copy.asObject().erase("next_ids");
-        std::vector<schema::Warning> localWarnings;
-        auto project = schemaOf<Project>().decode(copy, options, &localWarnings);
-        if (warnings)
-            for (auto& warning : localWarnings) {
-                warning.path = "/project" + warning.path;
-                warnings->push_back(std::move(warning));
-            }
-        if (!project) {
-            Error e = std::move(project).error();
-            e.path = "/project" + e.path;
-            for (auto& d : e.details) d.path = "/project" + d.path;
-            errors.push_back(std::move(e));
-        } else {
-            s.project = std::make_shared<const Project>(std::move(*project));
-        }
+        s.project = readObject<Project>(copy, "/project", errors, warnings);
         if (next) {
             if (!next->isObject())
                 errors.emplace_back("schema.type", "expected next_ids object", "/project/next_ids");
@@ -1959,74 +1973,42 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
     for (Kind k : {Kind::Rack, Kind::Module, Kind::Cable, Kind::Modulation, Kind::Context,
                    Kind::Scene, Kind::Clip})
         if (s.next[k] == 0) s.next[k] = 1;
-    auto sub = [&](const char* a, const char* b) -> const json::Value* {
-        const json::Value* x = doc.find(a);
-        return x && b ? x->find(b) : x;
+    auto read = [&]<class T>(IdMap<T>& map, std::string_view section, std::string_view child = {}) {
+        if (inherited.contains(section)) {
+            map = Traits<T>::map(*base);
+            return;
+        }
+        const auto* data = doc.find(section);
+        if (data && !child.empty()) data = data->find(child);
+        if (!data) return;
+        auto path = json::pointerJoin("", section);
+        if (!child.empty()) path = json::pointerJoin(path, child);
+        mapFromJson(map, *data, path, errors, warnings);
     };
-    IdMap<TempoPointObj>::Builder tempo(s.tempo);
-    IdMap<MeterObj>::Builder meters(s.meters);
-    IdMap<Marker>::Builder markers(s.markers);
-    IdMap<Region>::Builder regions(s.regions);
-    IdMap<Track>::Builder tracks(s.tracks);
-    IdMap<TrackGroup>::Builder groups(s.groups);
-    IdMap<Item>::Builder items(s.items);
-    IdMap<Take>::Builder takes(s.takes);
-    IdMap<MediaSource>::Builder media(s.media);
-    IdMap<MidiSource>::Builder midis(s.midi);
-    IdMap<Route>::Builder routes(s.routes);
-    IdMap<Envelope>::Builder envelopes(s.envelopes);
-    IdMap<AutomationItem>::Builder autoItems(s.autoItems);
-    IdMap<Rack>::Builder racks(s.racks);
-    IdMap<RackModule>::Builder modules(s.modules);
-    IdMap<Cable>::Builder cables(s.cables);
-    IdMap<Modulation>::Builder modulations(s.modulations);
-    IdMap<ContextPoint>::Builder context(s.context);
-    IdMap<Scene>::Builder scenes(s.scenes);
-    IdMap<Clip>::Builder clips(s.clips);
-    mapFromJson<TempoPointObj>(sub("tempo", "points"), "/tempo/points", Kind::TempoPoint, tempo,
-                               errors, options, warnings);
-    mapFromJson<MeterObj>(sub("tempo", "meters"), "/tempo/meters", Kind::Meter, meters, errors,
-                          options, warnings);
-    mapFromJson<Marker>(sub("rulers", "markers"), "/rulers/markers", Kind::Marker, markers, errors,
-                        options, warnings);
-    mapFromJson<Region>(sub("rulers", "regions"), "/rulers/regions", Kind::Region, regions, errors,
-                        options, warnings);
-    mapFromJson<Track>(sub("tracks", nullptr), "/tracks", Kind::Track, tracks, errors, options,
-                       warnings);
-    mapFromJson<TrackGroup>(sub("groups", nullptr), "/groups", Kind::Group, groups, errors, options,
-                            warnings);
-    mapFromJson<Item>(sub("items", nullptr), "/items", Kind::Item, items, errors, options,
-                      warnings);
-    mapFromJson<Take>(sub("takes", nullptr), "/takes", Kind::Take, takes, errors, options,
-                      warnings);
-    mapFromJson<MediaSource>(sub("sources", "media"), "/sources/media", Kind::Media, media, errors,
-                             options, warnings);
-    mapFromJson<MidiSource>(sub("sources", "midi"), "/sources/midi", Kind::Midi, midis, errors,
-                            options, warnings);
-    mapFromJson<Route>(sub("routes", nullptr), "/routes", Kind::Route, routes, errors, options,
-                       warnings);
-    mapFromJson<Envelope>(sub("envelopes", nullptr), "/envelopes", Kind::Envelope, envelopes,
-                          errors, options, warnings);
-    mapFromJson<AutomationItem>(sub("automation_items", nullptr), "/automation_items",
-                                Kind::AutoItem, autoItems, errors, options, warnings);
-    mapFromJson<Rack>(sub("racks", nullptr), "/racks", Kind::Rack, racks, errors, options,
-                      warnings);
-    mapFromJson<RackModule>(sub("modules", nullptr), "/modules", Kind::Module, modules, errors,
-                            options, warnings);
-    mapFromJson<Cable>(sub("cables", nullptr), "/cables", Kind::Cable, cables, errors, options,
-                       warnings);
-    mapFromJson<Modulation>(sub("modulations", nullptr), "/modulations", Kind::Modulation,
-                            modulations, errors, options, warnings);
-    mapFromJson<ContextPoint>(sub("context", "points"), "/context/points", Kind::Context, context,
-                              errors, options, warnings);
-    mapFromJson<Scene>(sub("scenes", nullptr), "/scenes", Kind::Scene, scenes, errors, options,
-                       warnings);
-    mapFromJson<Clip>(sub("clips", nullptr), "/clips", Kind::Clip, clips, errors, options,
-                      warnings);
-    // fx live under "fx" (a top-level collection keyed by fx id).
-    IdMap<FxInstance>::Builder fx(s.fx);
-    mapFromJson<FxInstance>(sub("fx", nullptr), "/fx", Kind::Fx, fx, errors, options, warnings);
-    if (const json::Value* blobs = doc.find("blobs"); blobs && blobs->isObject()) {
+    read(s.tempo, "tempo", "points");
+    read(s.meters, "tempo", "meters");
+    read(s.markers, "rulers", "markers");
+    read(s.regions, "rulers", "regions");
+    read(s.tracks, "tracks");
+    read(s.groups, "groups");
+    read(s.items, "items");
+    read(s.takes, "takes");
+    read(s.media, "sources", "media");
+    read(s.midi, "sources", "midi");
+    read(s.routes, "routes");
+    read(s.envelopes, "envelopes");
+    read(s.autoItems, "automation_items");
+    read(s.racks, "racks");
+    read(s.modules, "modules");
+    read(s.cables, "cables");
+    read(s.modulations, "modulations");
+    read(s.context, "context", "points");
+    read(s.scenes, "scenes");
+    read(s.clips, "clips");
+    read(s.fx, "fx");
+    if (inherited.contains("blobs")) {
+        s.blobs = base->blobs;
+    } else if (const json::Value* blobs = doc.find("blobs"); blobs && blobs->isObject()) {
         for (const auto& m : blobs->asObject()) {
             const auto path = json::pointerJoin("/blobs", m.key);
             if (!m.value.isObject()) {
@@ -2070,26 +2052,7 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
         e.details = std::move(errors);
         return e;
     }
-    s.tempo = tempo.build();
-    s.meters = meters.build();
-    s.markers = markers.build();
-    s.regions = regions.build();
-    s.tracks = tracks.build();
-    s.groups = groups.build();
-    s.items = items.build();
-    s.takes = takes.build();
-    s.media = media.build();
-    s.midi = midis.build();
-    s.fx = fx.build();
-    s.routes = routes.build();
-    s.envelopes = envelopes.build();
-    s.autoItems = autoItems.build();
-    s.racks = racks.build();
-    s.modules = modules.build();
-    s.cables = cables.build();
-    s.modulations = modulations.build();
-    s.scenes = scenes.build();
-    s.clips = clips.build();
+    if (raw) *raw = s;
     // A file that went through an older build (amendment G-c): it kept the
     // routes as an unknown section but not their counter, and may have
     // deleted what they point at. Never fail the open for that.
@@ -2106,6 +2069,7 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
     for (const auto& [id, why] : dropUnplayableModulations(s))
         warn("project.modulation_dropped", "dropped modulation " + id.str() + ": " + why,
              "/modulations/" + id.str());
+    IdMap<ContextPoint>::Builder context(s.context);
     repairContext(s, context, warnings);
     // Scenes and clips likewise (ADR-0097, G-c): counters past the highest
     // id, and clips whose track, scene or takes went are dropped.
@@ -2170,16 +2134,16 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
         }
         if (changed) s.takes = fitted.build();
     }
-    if (warnings)
+    if (warnings && !derivedItems.empty()) {
+        const auto items = envelopeItems(s);
         for (const auto& [envelope, given] : derivedItems) {
-            auto expected = json::Value::array();
-            for (const auto& item : s.autoItems)
-                if (item.value->envelope.str() == envelope) expected.push_back(item.id.str());
-            if (given != expected)
+            const auto it = items.find(envelope);
+            if (it == items.end() ? given.size() != 0 : given != it->second)
                 warnings->push_back({"project.derived_items",
                                      "ignored stale envelope items; derived from automation_items",
                                      json::pointerJoin("/envelopes", envelope) + "/items"});
         }
+    }
     for (const auto& e : s.items)
         if (e.value->group && e.value->group->kind == Kind::Group) {
             if (e.value->group->n == UINT32_MAX)
@@ -2369,7 +2333,7 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
 Result<Session> parseProject(std::string_view text, std::vector<schema::Warning>* warnings) {
     auto doc = json::parse(text);
     if (!doc) return std::move(doc).error();
-    return projectFromJson(*doc, warnings);
+    return detail::ProjectReader(std::move(*doc)).decode(warnings);
 }
 
 }  // namespace supple::model

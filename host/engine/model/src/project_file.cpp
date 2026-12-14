@@ -8,6 +8,7 @@
 #include <new>
 #include <set>
 
+#include "project_codec.h"
 #include "supple/base/sha256.h"
 #include "supple/model/schemas.h"
 
@@ -53,7 +54,8 @@ json::Value stateDelta(const json::Value& main, const json::Value& doc) {
     return out;
 }
 
-Result<json::Value> applyDelta(json::Value doc, const json::Value& delta, const std::string& path) {
+Result<detail::ProjectReader> applyDelta(const json::Value& main, const Session& raw,
+                                         const json::Value& delta, const std::string& path) {
     auto bad = [&](std::string message, std::string where) {
         return Error("history.saved", std::move(message), path + where,
                      "the branches section is damaged; main still opens without it");
@@ -61,11 +63,29 @@ Result<json::Value> applyDelta(json::Value doc, const json::Value& delta, const 
     if (!delta.isObject()) return bad("expected a state object", "");
     for (const auto& m : delta.asObject())
         if (m.key != "set" && m.key != "remove") return bad("unknown member", "/" + m.key);
+    // Only current-format documents can reuse decoded sections. Older versions
+    // migrate as a whole, because a migration can edit more than one section.
+    detail::ProjectReader reader(json::Value::object());
+    auto& doc = reader.doc;
+    const auto* schema = main.find("schema");
+    if (schema && *schema == kProjectSchema) {
+        reader.base = &raw;
+        for (const auto& m : main.asObject()) {
+            if (m.key == "project" || objectDepth(m.key))
+                reader.inherited.insert(m.key);
+            else
+                doc[m.key] = m.value;
+        }
+    } else
+        doc = main;
     auto walk = [&](std::string_view pointer,
                     bool create) -> Result<std::pair<json::Value*, std::string>> {
         auto tokens = json::pointerSplit(pointer);
         if (!tokens || tokens->empty() || tokens->size() > 3)
             return Error("history.saved", "not an object pointer: " + std::string(pointer));
+        // Materialise a section at its first edit, including a top-level removal.
+        const auto& key = tokens->front();
+        if (reader.inherited.erase(key)) doc[key] = *main.find(key);
         json::Value* at = &doc;
         for (std::size_t i = 0; i + 1 < tokens->size(); ++i) {
             if (!at->isObject())
@@ -100,7 +120,11 @@ Result<json::Value> applyDelta(json::Value doc, const json::Value& delta, const 
             (*at->first)[at->second] = m.value;
         }
     }
-    return doc;
+    if (reader.base && (!doc.find("schema") || *doc.find("schema") != kProjectSchema)) {
+        for (auto key : reader.inherited) doc[key] = *main.find(key);
+        reader.inherited.clear();
+    }
+    return reader;
 }
 
 json::Value countersJson(const Counters& c) {
@@ -128,7 +152,7 @@ json::Value idList(const std::vector<Id>& ids) {
     return out;
 }
 
-json::Value versionJson(const Version& v, std::uint64_t mainHead, const json::Value& mainDoc) {
+json::Value versionJson(const Version& v, const Session& main) {
     json::Value e = json::Value::object();
     json::Value parents = json::Value::array();
     for (auto p : v.parents) parents.push_back(p);
@@ -173,7 +197,9 @@ json::Value versionJson(const Version& v, std::uint64_t mainHead, const json::Va
         for (const auto& [from, to] : v.mergeRemap) remap[from.str()] = to.str();
         e["merge_remap"] = std::move(remap);
     }
-    if (v.id != mainHead) e["state"] = stateDelta(mainDoc, projectToJson(*v.session));
+    if (v.id != main.version)
+        e["state"] = stateDelta(detail::projectDocument(main, v.session.get()),
+                                detail::projectDocument(*v.session, &main));
     return e;
 }
 
@@ -241,11 +267,12 @@ Result<Counters> countersAt(const json::Value* v, const std::string& path) {
 // untouched object from a changed one, and files do not store them.
 template <class T>
 void shareRevisions(IdMap<T>& map, const IdMap<T>* parent, std::uint64_t rev) {
+    if (parent && parent->sameStorage(map)) return;
     typename IdMap<T>::Builder b(map);
     bool same = parent && parent->size() == map.size();
     for (const auto& e : map) {
         const auto* p = parent ? parent->entry(e.id) : nullptr;
-        if (p && toJson(*p->value) == toJson(*e.value)) {
+        if (p && (p->value == e.value || toJson(*p->value) == toJson(*e.value))) {
             b.put(e.id, p->rev, p->value);
         } else {
             b.put(e.id, rev, e.value);
@@ -261,11 +288,16 @@ void shareRevisions(Session& s, const Session* p) {
         shareRevisions(map, p ? &Traits<T>::map(*p) : nullptr, rev);
     });
     if (!p) return;
-    if (toJson(*s.project) == toJson(*p->project)) s.project = p->project;
+    if (s.project != p->project && toJson(*s.project) == toJson(*p->project))
+        s.project = p->project;
     if (s.tempo.sameStorage(p->tempo) && s.meters.sameStorage(p->meters)) s.timeMap = p->timeMap;
     if (s.context.sameStorage(p->context)) s.contextView = p->contextView;
     if (s.extraSections && p->extraSections && json::identical(*s.extraSections, *p->extraSections))
         s.extraSections = p->extraSections;
+    if (s.blobs == p->blobs) {
+        s.blobs = p->blobs;
+        return;
+    }
     for (const auto& [hash, blob] : s.blobs)
         if (const auto found = p->blobs.find(hash); found != p->blobs.end())
             s.blobs.put(hash, found->second);
@@ -381,7 +413,8 @@ Result<Version> versionFrom(const json::Value& e, std::uint64_t id, const Reader
 }
 
 Result<VersionStore> restoreBranches(const json::Value& mainDoc, const json::Value& section,
-                                     const Session& main, const InvocationCheck& check) {
+                                     const Session& main, const Session& raw,
+                                     const InvocationCheck& check) {
     const Reader r{"/branches"};
     if (!section.isObject()) return r.fail("expected an object");
     static const std::set<std::string_view> members{"current", "next_version", "main_hash", "refs",
@@ -475,9 +508,9 @@ Result<VersionStore> restoreBranches(const json::Value& mainDoc, const json::Val
         if (id == mainHead) {
             session = main;
         } else {
-            auto doc = applyDelta(mainDoc, *states.at(id), at.base + "/state");
+            auto doc = applyDelta(mainDoc, raw, *states.at(id), at.base + "/state");
             if (!doc) return std::move(doc).error();
-            auto decoded = projectFromJson(*doc);
+            auto decoded = doc->decode();
             if (!decoded) {
                 Error e = std::move(decoded).error();
                 return at.fail("its state does not load: " + e.toString(), "/state");
@@ -529,7 +562,8 @@ json::Value projectFileToJson(const VersionStore& store, bool history,
 namespace {
 json::Value projectFileToJsonImpl(const VersionStore& store, bool history) {
     const SavedHistory saved = store.saved(history);
-    json::Value doc = projectToJson(*store.head("main"));
+    const auto head = store.head("main");
+    json::Value doc = projectToJson(*head);
     const SavedBranch& main = saved.branches.front();
     if (saved.branches.size() == 1 && saved.versions.size() == 1 && main.redo.empty()) return doc;
     json::Value section = json::Value::object();
@@ -551,8 +585,7 @@ json::Value projectFileToJsonImpl(const VersionStore& store, bool history) {
     }
     section["refs"] = std::move(refs);
     json::Value versions = json::Value::object();
-    for (const auto& [id, v] : saved.versions)
-        versions[std::to_string(id)] = versionJson(v, main.head, doc);
+    for (const auto& [id, v] : saved.versions) versions[std::to_string(id)] = versionJson(v, *head);
     section["versions"] = std::move(versions);
     doc[kSection] = std::move(section);
     return doc;
@@ -564,11 +597,10 @@ std::string serializeProjectFile(const VersionStore& store, bool history,
     return json::writeCanonical(projectFileToJson(store, history, autosavedThrough)) + "\n";
 }
 
-Result<OpenedProject> projectFileFromJson(const json::Value& input,
-                                          std::vector<schema::Warning>* warnings,
-                                          const InvocationCheck& check) {
-    if (!input.isObject()) return Error("project.type", "a project is a JSON object");
-    json::Value doc = input;
+namespace {
+Result<OpenedProject> readProjectFile(json::Value doc, std::vector<schema::Warning>* warnings,
+                                      const InvocationCheck& check) {
+    if (!doc.isObject()) return Error("project.type", "a project is a JSON object");
     std::optional<json::Value> section;
     if (auto* found = doc.asObject().find(kSection)) {
         section = std::move(*found);
@@ -585,12 +617,14 @@ Result<OpenedProject> projectFileFromJson(const json::Value& input,
                                  "/autosaved_through"});
         doc.asObject().erase(std::string(kAutosavedThrough));
     }
-    auto main = projectFromJson(doc, warnings);
+    Session raw;
+    auto main = section ? detail::ProjectReader(doc).decode(warnings, &raw)
+                        : detail::ProjectReader(std::move(doc)).decode(warnings);
     if (!main) return std::move(main).error();
     if (!section) return OpenedProject{VersionStore(std::move(*main)), through, std::nullopt};
     Result<VersionStore> restored = Error("history.saved", "not restored");
     try {
-        restored = restoreBranches(doc, *section, *main, check);
+        restored = restoreBranches(doc, *section, *main, raw, check);
     } catch (const std::bad_alloc&) {
         // Main loaded; the rest does not fit in memory: it is damage too.
         restored = Error("history.saved", "the saved branches do not fit in memory", "/branches",
@@ -601,13 +635,21 @@ Result<OpenedProject> projectFileFromJson(const json::Value& input,
     return OpenedProject{std::move(*restored), through, std::nullopt};
 }
 
+}  // namespace
+
+Result<OpenedProject> projectFileFromJson(const json::Value& input,
+                                          std::vector<schema::Warning>* warnings,
+                                          const InvocationCheck& check) {
+    return readProjectFile(input, warnings, check);
+}
+
 Result<OpenedProject> parseProjectFile(std::string_view text,
                                        std::vector<schema::Warning>* warnings,
                                        const InvocationCheck& check) {
     try {
         auto doc = json::parse(text);
         if (!doc) return std::move(doc).error();
-        return projectFileFromJson(*doc, warnings, check);
+        return readProjectFile(std::move(*doc), warnings, check);
     } catch (const std::bad_alloc&) {
         return Error("project.memory", "the project does not fit in memory", {},
                      "close other programs, or open it on a machine with more memory");

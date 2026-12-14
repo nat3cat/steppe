@@ -991,6 +991,42 @@ TEST_CASE("history: true keeps undo and redo; the default keeps neither on main"
     CHECK(serializeProjectFile(reopen(vs, true), true) == serializeProjectFile(vs, true));
 }
 
+TEST_CASE("history saves an envelope's derived item list even when only the items changed") {
+    EditTxn init(Session::create(), 1);
+    Envelope envelope;
+    envelope.target = {kMaster, "volume"};
+    envelope.points = {{0.0, 0.0}, {8.0, -1.0}};
+    const Id lane = init.create(envelope);
+    auto initial = init.commit();
+    REQUIRE(initial);
+    VersionStore vs(std::move(*initial));
+    EditTxn edit(*vs.head(), vs.nextVersion());
+    AutomationItem item;
+    item.envelope = lane;
+    item.position = 2;
+    item.length = item.sourceLength = 1;
+    const Id id = edit.create(item);
+    auto changed = edit.commit();
+    REQUIRE(changed);
+    REQUIRE(vs.commit(std::move(*changed), {.label = "add item"}, edit.changes(), edit.created()));
+
+    auto doc = projectFileToJson(vs, true);
+    auto& state = doc["branches"]["versions"]["1"]["state"];
+    CHECK(state["set"]["/envelopes/" + lane.str()]["items"] == json::Value::array());
+    REQUIRE(state["remove"].size() == 1);
+    CHECK(state["remove"].at(0) == "/automation_items");
+    VersionStore back = reopen(vs, true);
+    CHECK(serializeProjectFile(back, true) == serializeProjectFile(vs, true));
+    REQUIRE(back.undo());
+    CHECK(back.head()->autoItems.empty());
+    // Saving with the item undone also persists its allocated ID.
+    back = reopen(back, true);
+    CHECK(back.head()->next[Kind::AutoItem] > id.n);
+    REQUIRE(back.redo());
+    CHECK(back.head()->autoItems.contains(id));
+    CHECK(headText(back, "main") == headText(vs, "main"));
+}
+
 TEST_CASE("a damaged or stale branches section opens main alone") {
     const VersionStore vs = diverged();
     auto doc = json::parse(serializeProjectFile(vs)).value();
