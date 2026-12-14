@@ -74,10 +74,6 @@ def dependency_license_ok(dependency, allowed):
 
 
 FETCH_RE = re.compile(r"(?:FetchContent_Declare|ExternalProject_Add)\s*\(\s*([A-Za-z0-9_.+-]+)", re.IGNORECASE)
-# What may follow "ExternalProject_Add(plugin-" in plugins/CMakeLists.txt: a
-# variable name and a SOURCE_DIR that is a folder of plugins/ (no "..").
-LOCAL_PLUGIN_RE = re.compile(r'\$\{\w+\}\s+SOURCE_DIR\s+"\$\{CMAKE_CURRENT_SOURCE_DIR\}'
-                             r'(?:/(?:[\w-]+|\$\{\w+\}))+"')
 SKIP_PARTS = {"build", "_deps", ".git", "third_party", "node_modules"}
 # Files that name a GPL licence without being under it. The plugin template's
 # product generator offers GPL-3.0-or-later as a licence for the product it
@@ -160,10 +156,10 @@ def first_party_files(root: pathlib.Path):
             yield p
 
 
-def main() -> int:
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=str(pathlib.Path(__file__).resolve().parents[2]))
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     root = pathlib.Path(args.root).resolve()
     errors = []
 
@@ -229,13 +225,6 @@ def main() -> int:
             if p.name == "CMakeLists.txt" or p.suffix == ".cmake":
                 for m in FETCH_RE.finditer(text):
                     dep = m.group(1).lower()
-                    # Template-derived plugins are local first-party sources
-                    # (a plugin's folder, or the template's tree for a
-                    # product kept elsewhere in plugins/), built in isolation
-                    # to avoid CMake target collisions.
-                    if (dep == "plugin-" and rel == pathlib.Path("plugins/CMakeLists.txt")
-                            and LOCAL_PLUGIN_RE.match(text, m.end())):
-                        continue
                     if dep not in names:
                         errors.append(f"{rel}: fetches '{m.group(1)}', which is not in third_party/manifest.json")
 

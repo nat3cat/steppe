@@ -7,10 +7,8 @@ import io
 import json
 import re
 from pathlib import Path, PureWindowsPath
-import sys
 import tempfile
 import unittest
-from unittest import mock
 
 spec = importlib.util.spec_from_file_location("license_gate", Path(__file__).with_name("check.py"))
 gate = importlib.util.module_from_spec(spec)
@@ -26,19 +24,10 @@ class BuildFiles(unittest.TestCase):
             source.write_text(contents)
             (root / "THIRD_PARTY.md").write_text("Test fixture: no dependencies.\n")
             manifest = json.dumps({"allowed_licenses": ["MIT"], "dependencies": []})
-            original_read = Path.read_text
-
-            def read(path, *args, **kwargs):
-                if path == root / "third_party/manifest.json":
-                    return manifest
-                return original_read(path, *args, **kwargs)
-
-            # The fixture never creates or changes a third_party directory.
-            with mock.patch.object(Path, "read_text", read), \
-                    mock.patch.object(Path, "iterdir", return_value=iter(())), \
-                    mock.patch.object(sys, "argv", ["check.py", "--root", str(root)]), \
-                    contextlib.redirect_stderr(io.StringIO()) as errors:
-                result = gate.main()
+            (root / "third_party").mkdir()
+            (root / "third_party/manifest.json").write_text(manifest)
+            with contextlib.redirect_stderr(io.StringIO()) as errors, contextlib.redirect_stdout(io.StringIO()):
+                result = gate.main(["--root", str(root)])
             return result, errors.getvalue()
 
     def test_undeclared_fetch_in_root_and_cmake_directory(self):
@@ -72,21 +61,13 @@ class BuildFiles(unittest.TestCase):
         self.assertEqual(result, 1)
         self.assertIn("SPDX identifier", errors)
 
-    def test_local_plugin_projects_are_first_party(self):
-        local = ('ExternalProject_Add(plugin-${dir}\n  SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/${dir}"\n)\n',
-                 'ExternalProject_Add(plugin-${name}\n  SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/template"\n)\n')
-        for text in local:
-            with self.subTest(text=text):
-                result, errors = self.check_fixture("plugins/CMakeLists.txt", text)
-                self.assertEqual(result, 0, errors)
-                result, errors = self.check_fixture("libs/test/CMakeLists.txt", text)
-                self.assertEqual(result, 1)
-        for text in ('ExternalProject_Add(plugin-${name}\n  SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../x"\n)\n',
-                     'ExternalProject_Add(plugin-${name}\n  URL https://example.com/x.tar.gz\n)\n'):
-            with self.subTest(text=text):
-                result, errors = self.check_fixture("plugins/CMakeLists.txt", text)
-                self.assertEqual(result, 1)
-                self.assertIn("fetches 'plugin-'", errors)
+    def test_plugin_target_cannot_hide_an_undeclared_fetch(self):
+        text = ('ExternalProject_Add(plugin-${name}\n'
+                '  SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/template"\n'
+                '  URL https://example.com/x.tar.gz)\n')
+        result, errors = self.check_fixture("plugins/CMakeLists.txt", text)
+        self.assertEqual(result, 1)
+        self.assertIn("fetches 'plugin-'", errors)
 
     def test_cmake_commands_are_case_insensitive(self):
         for command in ("fetchcontent_declare", "externalproject_add"):
@@ -112,62 +93,32 @@ class BuildFiles(unittest.TestCase):
                 result, errors = self.check_fixture(filename, "// SPDX-License-" + "Identifier: " + identifier + "\n")
                 self.assertEqual(result, expected, errors)
 
-
-class GplOnlyLibraries(BuildFiles):
-    """The execution table's library is GPL-only (ADR-0083): the permissive tree never names it."""
-
-    def test_permissive_files_cannot_include_or_link_it(self):
-        for filename, text in (
-            ("libs/core-base/src/thread.cpp", '#include "supple/diagctx/table.h"\n'),
-            ("libs/core-base/src/thread.cpp", "supple::diagctx::registerThread(x);\n"),
-            ("libs/core-base/CMakeLists.txt", "supple_add_library(core-base DEPS supple::diagnostics-context)\n"),
-            ("plugins/common/example.cpp", '#include <supple/diagctx/table.h>\n'),
-            ("modules/rack/example.cpp", '#include "supple/diagctx/table.h"\n'),
+    def test_gpl_only_dependencies(self):
+        for library, header in (
+            ("diagnostics-context", "diagctx/table.h"),
+            ("diagnostics-capture", "diagcap/trace.h"),
+            ("image-identity", "imageid/image.h"),
         ):
-            with self.subTest(filename=filename):
-                result, errors = self.check_fixture(filename, text)
-                self.assertEqual(result, 1, errors)
-                self.assertIn("GPL-only library diagnostics-context", errors)
+            include = f'#include "supple/{header}"\n'
+            for name, text in (
+                ("libs/core-base/src/thread.cpp", include),
+                ("plugins/common/example.cpp", f"#include <supple/{header}>\n"),
+                ("modules/rack/example.cpp", include),
+                ("libs/core-json/CMakeLists.txt", f"supple_add_library(core-json DEPS supple::{library})\n"),
+            ):
+                with self.subTest(library=library, path=name):
+                    result, errors = self.check_fixture(name, text)
+                    self.assertEqual(result, 1, errors)
+                    self.assertIn(f"GPL-only library {library}", errors)
+            for name in ("host/engine/src/realtime.cpp", "host/diagnostics/resolver/src/image.cpp",
+                         "libs/command-bus/src/bus.cpp", f"libs/{library}/src/impl.cpp", "daw/example.cpp"):
+                with self.subTest(library=library, path=name):
+                    result, errors = self.check_fixture(name, include)
+                    self.assertEqual(result, 0, errors)
 
-    def test_the_capture_library_is_just_as_closed(self):
-        for filename, text in (
-            ("libs/core-base/src/thread.cpp", '#include "supple/diagcap/capsule.h"\n'),
-            ("libs/core-json/CMakeLists.txt", "supple_add_library(core-json DEPS supple::diagnostics-capture)\n"),
-            ("plugins/common/example.cpp", '#include <supple/diagcap/trace.h>\n'),
-            ("modules/rack/example.cpp", '#include "supple/diagcap/native.h"\n'),
-        ):
-            with self.subTest(filename=filename):
-                result, errors = self.check_fixture(filename, text)
-                self.assertEqual(result, 1, errors)
-                self.assertIn("GPL-only library diagnostics-capture", errors)
-        for filename in ("host/diagnostics/src/terminal.cpp", "libs/diagnostics-capture/src/trace.cpp"):
-            with self.subTest(filename=filename):
-                result, errors = self.check_fixture(filename, '#include "supple/diagcap/trace.h"\n')
-                self.assertEqual(result, 0, errors)
-
-    def test_the_image_identity_library_is_closed_too(self):
-        for filename, text in (
-            ("libs/core-base/src/thread.cpp", '#include "supple/imageid/image.h"\n'),
-            ("libs/core-json/CMakeLists.txt", "supple_add_library(core-json DEPS supple::image-identity)\n"),
-            ("plugins/common/example.cpp", '#include <supple/imageid/parse.h>\n'),
-            ("modules/rack/example.cpp", '#include "supple/imageid/image.h"\n'),
-        ):
-            with self.subTest(filename=filename):
-                result, errors = self.check_fixture(filename, text)
-                self.assertEqual(result, 1, errors)
-                self.assertIn("GPL-only library image-identity", errors)
-        for filename in ("host/engine/src/app.cpp", "libs/image-identity/src/image.cpp",
-                         "host/diagnostics/resolver/src/image.cpp"):
-            with self.subTest(filename=filename):
-                result, errors = self.check_fixture(filename, '#include "supple/imageid/image.h"\n')
-                self.assertEqual(result, 0, errors)
-
-    def test_gpl_code_may_use_it(self):
-        for filename in ("host/engine/src/realtime.cpp", "libs/command-bus/src/bus.cpp",
-                         "libs/diagnostics-context/src/table.cpp", "daw/example.cpp"):
-            with self.subTest(filename=filename):
-                result, errors = self.check_fixture(filename, '#include "supple/diagctx/table.h"\n')
-                self.assertEqual(result, 0, errors)
+        result, errors = self.check_fixture("libs/core-base/src/thread.cpp", "supple::diagctx::registerThread(x);\n")
+        self.assertEqual(result, 1, errors)
+        self.assertIn("GPL-only library diagnostics-context", errors)
 
     def test_the_configure_time_check_names_the_same_libraries(self):
         cmake = (Path(__file__).resolve().parents[2] / "cmake" / "LicenseIsolation.cmake").read_text()
