@@ -88,39 +88,37 @@ if(SUPPLE_BUILD_TESTS)
             -P ${PROJECT_SOURCE_DIR}/tools/gen/dsp_examples.cmake)
 endif()
 
-# What dsp.export's source exports are made of (host/commands), staged
-# beside the stock plugins as the player is: the template's framework and
-# root files, the suite without its compiler, and the files an export's own
-# part starts from (export/). Copied afresh at every build, so nothing
-# removed here lingers there.
-set(kit ${CMAKE_BINARY_DIR}/plugins/script-export)
-set(kit_template ${CMAKE_SOURCE_DIR}/plugins/template)
-add_custom_target(script-export-kit ALL
-  COMMAND ${CMAKE_COMMAND} -E rm -rf ${kit}
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${kit}/template ${kit}/suite
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${kit_template}/framework ${kit}/template/framework
-  COMMAND ${CMAKE_COMMAND} -E copy ${kit_template}/CMakeLists.txt ${kit_template}/CMakePresets.json
-          ${kit_template}/.gitignore ${kit}/template
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/runtime ${kit}/suite/runtime
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/semantic/include
-          ${kit}/suite/semantic/include
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/semantic/src
-          ${kit}/suite/semantic/src
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${kit}/suite/base/include/supple/base ${kit}/suite/base/src
-  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/libs/core-base/include/supple/base/chars.h
-          ${CMAKE_SOURCE_DIR}/libs/core-base/include/supple/base/result.h
-          ${kit}/suite/base/include/supple/base
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/libs/core-json/include ${kit}/suite/json/include
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/libs/core-json/src ${kit}/suite/json/src
-  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/libs/core-base/src/chars.cpp ${kit}/suite/base/src
-  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/libs/core-base/LICENSE ${kit}/suite/base
-  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/libs/core-json/LICENSE ${kit}/suite/json
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/third_party/fast_float
-          ${kit}/suite/third_party/fast_float
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/glue ${kit}/suite/glue
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/tools ${kit}/suite/tools
-  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/suite.cmake
-          ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE ${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt ${kit}/suite
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/export ${kit}/files
-  COMMENT "Staging the script export kit"
-  VERBATIM)
+# One staging command for the standalone source kit. Track each input and
+# output so incremental builds can skip it and a deleted file rebuilds it.
+set(kit "${CMAKE_BINARY_DIR}/plugins/script-export")
+set(stage "${CMAKE_CURRENT_BINARY_DIR}/stage-kit.cmake")
+set(copy "file(REMOVE_RECURSE [[${kit}]])\n")
+macro(kit_files root dest)
+  foreach(entry ${ARGN})
+    if(IS_DIRECTORY "${root}/${entry}")
+      file(GLOB_RECURSE files CONFIGURE_DEPENDS RELATIVE "${root}" "${root}/${entry}/*")
+    else()
+      set(files "${entry}")
+    endif()
+    foreach(path IN LISTS files)
+      list(APPEND kit_inputs "${root}/${path}")
+      list(APPEND kit_outputs "${kit}/${dest}/${path}")
+      get_filename_component(folder "${kit}/${dest}/${path}" DIRECTORY)
+      string(APPEND copy "file(COPY [[${root}/${path}]] DESTINATION [[${folder}]])\n")
+    endforeach()
+  endforeach()
+endmacro()
+kit_files("${CMAKE_SOURCE_DIR}/plugins/template" template framework CMakeLists.txt CMakePresets.json .gitignore)
+kit_files("${CMAKE_CURRENT_SOURCE_DIR}" suite runtime semantic/include semantic/src
+          glue tools suite.cmake LICENSE VERSION.txt)
+kit_files("${CMAKE_CURRENT_SOURCE_DIR}/export" files .)
+kit_files("${CMAKE_SOURCE_DIR}/libs/core-base" suite/base
+          include/supple/base/chars.h include/supple/base/result.h src/chars.cpp LICENSE)
+kit_files("${CMAKE_SOURCE_DIR}/libs/core-json" suite/json include src LICENSE)
+kit_files("${CMAKE_SOURCE_DIR}/third_party" suite/third_party fast_float)
+file(GENERATE OUTPUT "${stage}" CONTENT "${copy}")
+add_custom_command(OUTPUT kit.stamp BYPRODUCTS ${kit_outputs}
+  COMMAND "${CMAKE_COMMAND}" -P "${stage}"
+  COMMAND "${CMAKE_COMMAND}" -E touch kit.stamp
+  DEPENDS ${kit_inputs} "${stage}" COMMENT "Staging the script export kit" VERBATIM)
+add_custom_target(script-export-kit ALL DEPENDS kit.stamp)
