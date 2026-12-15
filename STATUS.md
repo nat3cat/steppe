@@ -12,9 +12,10 @@ Cocoa/OpenGL, plus Metal for stock plug-in editors and headless DSP preview),
 and **Windows** (x86_64, Windows 10 1903+, UTF-8 process code page,
 WASAPI/ASIO/WinMM, Win32).
 
-- Full 6-preset local Linux CI (`tools/ci/run-all.sh`) and full native CI
-  (`build.yml` across Linux, macOS arm64, and Windows clang-cl) are pending on
-  the current branch.
+- All six local Linux presets passed, along with the license and format checks.
+  A disconnected build from a fresh clone of `63a6c3327` passed, as did
+  [native CI](https://github.com/nat3cat/steppe/actions/runs/49435202330)
+  on Linux (605 checks), macOS arm64 (547) and Windows clang-cl (544).
 - Local CI covers license, format, `dev`, `release` (with `SUPPLE_TESTS_FULL=1`
   running all standalone `plugin.export.source` builds, extended clip-rate
   sets, and full seeded engine sets), `gcc`, `asan`, `tsan`, and `rtsan`.
@@ -130,17 +131,20 @@ WASAPI/ASIO/WinMM, Win32).
   is no direct PipeWire or ALSA backend, and WinMM cannot distinguish two
   identical MIDI devices until Windows MIDI Services ships.
 - **Capacity, RT priority, device changes & bridge.** On one Linux workstation
-  using a private JACK virtual test driver at 48 kHz and 64 frames for 300 s,
-  the Marram B1 session sustained 128 playback strips plus 1 monitored strip
-  with zero xruns and zero anticipation misses, and 132 strips missed renderer
-  deadlines. On the same machine and driver, the B2 reference session also ran
-  128 strips clean for 300 s. That check covers one virtual Linux setup and
-  leaves physical audio-interface capacity on Linux, macOS, and Windows open.
+  with a private virtual JACK driver at 48 kHz and 64 frames, the Marram B1
+  session ran 128 playback strips plus one monitored strip for five minutes
+  without xruns, render-ahead misses or over-budget callbacks. Two five-minute
+  runs at 132 playback strips had zero xruns and misses, with one over-budget
+  callback between them. At 136 the renderer fell behind despite zero xruns.
+  The B2 reference ran 128 strips clean for five minutes on the same setup.
+  Physical audio-interface capacity remains unmeasured in this comparison.
   On Linux, real-time background threads require `RLIMIT_RTPRIO` at least 1,
   unlimited `RLIMIT_RTTIME`, and at least two free CPUs (otherwise they run at
-  normal priority with a warning). A live device period exceeding the fixed
-  start-time ring room (sized for up to 192 kHz and 8192-frame blocks) warns
-  for a restart and keeps audio running. Bridged plug-ins isolate ordinary
+  normal priority with a warning). In separate tests, some callbacks stalled
+  during Linux memory compaction even with memory locking enabled.
+  The ring buffers allocated at startup cover up to 192 kHz and 8192-frame
+  blocks. If the device period outgrows them, audio keeps running and the
+  engine warns that it needs a restart. Bridged plug-ins isolate ordinary
   crashes and provide no security sandbox against hostile code running with the
   user's privileges. On live-monitored tracks they pay one IPC round-trip per
   block with no pipelined bridge mode, and macOS bridges do not join the device
