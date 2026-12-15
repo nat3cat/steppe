@@ -11,9 +11,8 @@ file), commands in `host/engine/src/*commands.cpp`.
 
 This is the data the whole DAW is made of. Every object here is reachable by a
 stable ID, editable only through commands, versioned, diffable and savable as
-canonical JSON. The REAPER research (`docs/research/reaper-ux.md`) is the
-workflow reference; where REAPER encodes structure implicitly (folder depth
-by track order, receives by track index), Steppe makes it explicit.
+canonical JSON. Track parents and routing endpoints use stable IDs. Changing
+the display order alone leaves these relationships intact.
 
 ---
 

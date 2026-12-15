@@ -5,8 +5,7 @@ builds on:
 ADR-0005 (SDL3 windows, GL3 + NanoVG, own retained toolkit, performance
 gates), ADR-0039 (native windowing, scaling and keys), ADR-0007 (command bus), ADR-0008 (versions, branches, undo),
 ADR-0019 (typed strips), ADR-0030 (main-thread notifications/deadlines),
-`ARCHITECTURE.md` §3 (threads, event delivery) and §10, and the workflow research in `docs/research/reaper-ux.md` (the top-40
-list in §16 is the priority order for workflow coverage).
+and `ARCHITECTURE.md` §3 (threads, event delivery) and §10.
 
 Goal: a complete track can be produced in Steppe without falling back to
 another DAW for core tasks. Performance gates (ADR-0005 §5): p95 frame
@@ -518,7 +517,7 @@ only what the DAW needs, designed for virtualized, data-heavy views.
 A per-media **peak pyramid**: min/max (and RMS) per channel at block sizes
 64, 256, 1024, 4096, 16384 samples, built by an I/O worker on import or
 first display, cached on disk under the user cache directory keyed by media
-content hash (never in the project, `reaper-ux.md` §5). The arrange view
+content hash (never in the project). The arrange view
 picks the coarsest level with ≥ 1 bucket per pixel column, uploads one
 vertex pair per column per visible item into a persistent buffer, and draws
 the visible span; scroll shifts the buffer window, zoom rebuilds only
@@ -1118,9 +1117,10 @@ focus colour's hue, the line keeps the outline apart from the body. All
 three are drawn on the overlay with the drag ghosts, so selecting repaints
 no lane.
 
-Gestures (P0, `reaper-ux.md` 8–13): drop files onto tracks/timeline, move,
-trim edges, split (S), duplicate, slip (Alt-drag), stretch (with the rate
-and pitch-preservation mode visible), fade/crossfade handles, take switch.
+The core arrange gestures (P0) let you drop files onto tracks or the timeline,
+move items, trim edges, split (S), duplicate, slip (Alt-drag), stretch, drag
+fade and crossfade handles, and switch takes. Stretching shows the rate and
+pitch-preservation mode.
 Each gesture previews locally (a ghost) and commits **one** command or batch
 on release, so a drag is one undo step and never floods versions;
 continuous controls (faders) send coalesced `*.set` edits during the drag
@@ -1836,12 +1836,10 @@ that too; the browser also opens on its own from a
 strip's "+", titled with the track and with its own Close), reorder by
 dragging a row (an insertion bar; Escape cancels; Alt+Up/Down, the
 `fx` section's `ui.fx.move_up/down`, move the selected effect; no arrow
-buttons), bypass vs offline
-(distinct, `reaper-ux.md` addendum), a double click on a row opens that
-effect's own GUI; a left double click on empty chain space (below the last
-row, or under the section's heading when the chain is empty, which says
-nothing more) opens Add plugin, as in the mixer. The input section's empty
-area adds input FX; a take adds take FX.
+buttons), and separate controls for bypass and offline. A double click on a
+row opens that effect's own GUI. A left double click below the last row or
+under an empty section's heading opens Add plugin, as in the mixer. The
+input section adds input FX and a take section adds take FX.
 Single and right clicks on empty space do not open the browser. Ctrl+click adds a row to the selection (or takes it out)
 including the active row; effects moved out of the displayed track/take chains
 leave the selection. Shift+click selects the rows from the last one clicked; on a row of a
@@ -1945,8 +1943,8 @@ The header switches **Audio | MIDI | Hardware MIDI | Hardware Audio** (ADR-0067/
 active mode lit in the accent colour. A mode change reloads the model once;
 clicking the active tab keeps its selection. The mode persists in the
 `windows.routing.mode` UI sidecar field. Audio mode is the existing grid; MIDI
-routes do not appear in it. In Audio mode (`reaper-ux.md` addendum 2), sources (strips in hierarchy, hardware
-inputs, MIDI inputs) × destinations (parent, strips, plugin keys, racks' In
+routes do not appear in it. The Audio grid pairs sources (strips in hierarchy, hardware
+inputs, MIDI inputs) with destinations (parent, strips, plugin keys, racks' In
 modules, hardware outputs). A click selects a cell, Ctrl+click toggles one, Shift+click takes
 the rectangle from the anchor (the last cell clicked); a click on a row's or
 column's name selects all of it (Ctrl adds it, or removes it when it is all
@@ -4089,11 +4087,8 @@ Cmd-Q and application-menu Quit use the normal clean shutdown path. Linux and
 Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
 
 - **Actions** = a command plus bound arguments (and optional argument
-  prompts), named and searchable (`reaper-ux.md` addendum: ~4,400 REAPER
-  actions collapse to ~2,000 shapes; parameterized commands cover them with
-  far fewer entries). The registry's commands generate the base set;
-  context-dependent arguments resolve from the selection ("selected
-  tracks") at invocation.
+  prompts), named and searchable. The registry's commands generate the base set.
+  Context-dependent arguments such as "selected tracks" resolve at invocation.
 - **Actions list** (`?`): fuzzy search over names, descriptions and
   commands; shows every key bound to an action (menus show only the
   first); runs, binds (Ctrl+B, then the chord), adds to

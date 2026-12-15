@@ -163,9 +163,10 @@ Target envelope is saved and reloaded and its audio transparency is measured;
 
 ## Parameter addressing and saved state: observed in REAPER
 
-Tested locally with **7.81/linux-x86_64**. The earlier research route used 7.80:
-[reaper-ux.md](../../docs/research/reaper-ux.md) and
-[methods.md](../../docs/research/reaper/methods.md). Setup uses the installed CLI, public
+The parameter and state observations below date to **7.81/linux-x86_64**.
+The full 25-product check also passed on **7.86/linux-x86_64**.
+The [earlier research notes](../../docs/research/reaper/methods.md) cover 7.80.
+The check uses the installed CLI, public
 [ReaScript APIs](https://www.reaper.fm/sdk/reascript/reascripthelp.html) and
 REAPER-saved projects. No proprietary implementation or assets are inspected
 or copied.
