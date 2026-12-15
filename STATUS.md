@@ -12,10 +12,14 @@ Cocoa/OpenGL, plus Metal for stock plug-in editors and headless DSP preview),
 and **Windows** (x86_64, Windows 10 1903+, UTF-8 process code page,
 WASAPI/ASIO/WinMM, Win32).
 
-- All six local Linux presets passed, along with the license and format checks.
-  A disconnected build from a fresh clone of `63a6c3327` passed, as did
-  [native CI](https://github.com/nat3cat/steppe/actions/runs/49435202330)
-  on Linux (605 checks), macOS arm64 (547) and Windows clang-cl (544).
+- `c32789b79` passed all six local Linux presets, license and format checks,
+  and a disconnected build from a fresh clone. Native CI passed on
+  [Linux](https://github.com/nat3cat/steppe/actions/runs/49512294024/job/152430037609)
+  (606 checks),
+  [Windows clang-cl](https://github.com/nat3cat/steppe/actions/runs/49512294024/job/152430037785)
+  (544) and
+  [macOS arm64](https://github.com/nat3cat/steppe/actions/runs/49515267127/job/152440329440)
+  (547). GitHub had no macOS runner available on the first attempt.
 - Local CI covers license, format, `dev`, `release` (with `SUPPLE_TESTS_FULL=1`
   running all standalone `plugin.export.source` builds, extended clip-rate
   sets, and full seeded engine sets), `gcc`, `asan`, `tsan`, and `rtsan`.
@@ -134,6 +138,14 @@ WASAPI/ASIO/WinMM, Win32).
   hermetic and fake-device CI with physical hardware trials still open. There
   is no direct PipeWire or ALSA backend, and WinMM cannot distinguish two
   identical MIDI devices until Windows MIDI Services ships.
+- **Hybrid scheduling** (ADR-0120). On one Linux Core Ultra 5 225F (6P+4E,
+  no SMT) with a private PipeWire JACK test driver at 48 kHz, six live synths
+  played repeated chords at 32 frames. Across two three-minute runs per
+  setting, Automatic reduced callback p99 from 243 to 160 µs with no extra
+  load. With six competing jobs, p99 went from 134 to 136 µs. At 48 live
+  synths and 32 frames, the first callback exceeded its budget in every
+  cold-start trial. Physical audio latency and performance on SMT hybrids,
+  Apple Silicon and Windows hybrids remain unmeasured.
 - **Capacity, RT priority, device changes & bridge.** On one Linux workstation
   with a private virtual JACK driver at 48 kHz and 64 frames, the Marram B1
   session ran 128 playback strips plus one monitored strip for five minutes
@@ -142,10 +154,6 @@ WASAPI/ASIO/WinMM, Win32).
   callback between them. At 136 the renderer fell behind despite zero xruns.
   The B2 reference ran 128 strips clean for five minutes on the same setup.
   Physical audio-interface capacity remains unmeasured in this comparison.
-  Hybrid CPU scheduling (ADR-0120) was prototyped on one non-SMT Linux hybrid
-  workstation with a virtual PipeWire JACK driver, so physical audio interface
-  latency, SMT hybrid CPUs, Apple Silicon macOS hardware and Windows hybrid
-  hardware remain unverified outside hermetic tests.
   On Linux, real-time background threads require `RLIMIT_RTPRIO` at least 1,
   unlimited `RLIMIT_RTTIME`, and at least two free CPUs (otherwise they run at
   normal priority with a warning). In separate tests, some callbacks stalled
