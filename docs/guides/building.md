@@ -160,8 +160,10 @@ with memory nothing points to any more.
 
 In non-sanitized Debug builds (`dev`, `gcc`, `macos`, `windows`),
 `cmake/Defaults.cmake` (`supple_hot_sources` and `_supple_kernel_flags`)
-compiles measured hot sources and native script targets at `-O2` (`/clang:-O2`
-on `clang-cl`): `core-base` `sha256.cpp`, `core-dsp`, `core-analysis`,
+compiles measured hot sources and native script targets at `-O2`. On Windows,
+`clang-cl` also needs an explicit frontend inlining flag for these files
+because CMake's Debug `/Ob0` otherwise keeps inlining off even at `/clang:-O2`.
+The optimized sources include `core-base` `sha256.cpp`, `core-dsp`, `core-analysis`,
 `console9`, `everyconsole`, `modules/rack` (`instance.cpp`, `schedule.cpp`),
 `rack-stock`, engine `playrate_dsp.cpp`/`stretch.cpp`/`plan_process.cpp`,
 `plugins/suite/runtime/src/runtime.cpp`, stock `product-core`

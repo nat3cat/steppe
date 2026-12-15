@@ -45,13 +45,19 @@ endfunction()
 # flags alone, and keep unity builds together with a target-level option.
 set(_supple_kernel_flags "")
 if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
-  set(_supple_kernel_flags "-O2")
+  if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    # clang-cl translates CMake's Debug /Ob0 to -fno-inline even with /clang:-O2
+    # or /Ob2. Restore inlining at the frontend only for the optimized kernels.
+    set(_supple_kernel_flags /clang:-O2 /clang:-Xclang /clang:-finline-functions)
+  else()
+    set(_supple_kernel_flags -O2)
+  endif()
 endif()
 
 function(supple_hot_sources)
   if(_supple_kernel_flags)
     set_source_files_properties(${ARGN} PROPERTIES SKIP_PRECOMPILE_HEADERS ON
-      COMPILE_OPTIONS "$<$<BOOL:${MSVC}>:/clang:>${_supple_kernel_flags}")
+      COMPILE_OPTIONS "${_supple_kernel_flags}")
   endif()
 endfunction()
 
