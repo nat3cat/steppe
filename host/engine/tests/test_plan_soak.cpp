@@ -78,6 +78,7 @@ struct EngineTestAccess {
 namespace {
 constexpr std::uint32_t kBlock = 128;
 constexpr std::size_t kSteps = 64;
+constexpr std::size_t kMaxFx = 8;    // Includes both synths and the rack plug-in.
 constexpr float kOutputBound = 8.f;  // bounded graph, attenuating gains, no feedback
 
 struct SoakRandom {
@@ -480,7 +481,7 @@ struct Soak {
         REQUIRE(app->instances().size() <= app->head().fx.size());
         REQUIRE(app->instances().racks().size() <= app->head().modules.size());
         REQUIRE(app->head().tracks.size() <= 8);
-        REQUIRE(app->head().fx.size() <= 8);
+        REQUIRE(app->head().fx.size() <= kMaxFx);
         REQUIRE(app->head().items.size() <= 9);
         REQUIRE(app->head().routes.size() <= 7);
         REQUIRE(app->head().modules.size() <= 7);
@@ -628,7 +629,7 @@ struct Soak {
                 step("track.move", a);
                 break;
             case 3:
-                if (gains.size() < 6) {
+                if (s.fx.size() < kMaxFx) {
                     addFx();
                     break;
                 }
