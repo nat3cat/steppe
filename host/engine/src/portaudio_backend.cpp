@@ -517,6 +517,22 @@ std::uint64_t PortAudioBackend::midiOutAsyncDropped(std::size_t port) const {
     return impl_->sender ? impl_->sender->dropped(port) : 0;
 }
 bool PortAudioBackend::nativeThreadPolicy() const { return impl_->api && impl_->api->native; }
+Result<CpuPlacement> PortAudioBackend::placeLiveThreads(const LiveThreads& threads) {
+    if (!nativeThreadPolicy() || threads.helpers.empty()) return CpuPlacement{};
+    // The HAL callback is already in the device's workgroup. Count it as
+    // one of the parallel threads. The renderer works to a different deadline.
+    if (threads.automatic && impl_->workgroup) {
+        const auto width = impl_->workgroup->maxParallelThreads();
+        if (width > 0)
+            return CpuPlacement{CpuPlacement::Method::Workgroup,
+                                std::min(width - 1, static_cast<int>(threads.helpers.size()))};
+    }
+    // Hints keep every helper available, so an explicit count gets them too.
+    if (impl_->api->hintLiveThreads)
+        if (const auto hinted = impl_->api->hintLiveThreads(threads.helpers))
+            return CpuPlacement{CpuPlacement::Method::Ideal, static_cast<std::int64_t>(hinted)};
+    return CpuPlacement{};
+}
 Status PortAudioBackend::prepareCurrentThread(bool live) {
     if (!nativeThreadPolicy()) return okStatus();
     auto& self = *impl_;

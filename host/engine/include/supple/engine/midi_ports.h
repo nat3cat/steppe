@@ -9,7 +9,7 @@
 #include "supple/json/value.h"
 namespace supple::engine {
 // Shared current machine-preferences schema for engine and GUI writers.
-inline constexpr char kPreferencesSchema[] = "supple.preferences/1.11";
+inline constexpr char kPreferencesSchema[] = "supple.preferences/1.12";
 // Whether `label` names a preferences schema newer than kPreferencesSchema: a
 // higher minor of 1, or a major above 1. An absent or malformed label is not.
 bool preferencesSchemaNewer(std::string_view label);

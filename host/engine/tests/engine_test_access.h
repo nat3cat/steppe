@@ -45,6 +45,10 @@ struct EngineTestAccess {
         e.start_.liveWorkers_ = std::make_unique<detail::LiveWorkers>(3, hooks);
         e.shared_.handoff.liveWorkersReady_.store(e.start_.liveWorkers_.get());
     }
+    // For a stepped backend only, between callbacks.
+    static unsigned liveDemand(const Engine& e) {
+        return e.start_.liveWorkers_ ? e.start_.liveWorkers_->demand().level() : 0;
+    }
     static std::size_t plans(const Engine& e) { return e.control_.plans_.size(); }
     static void secondCompile(Engine& e, void (*change)(detail::Plan&)) {
         e.control_.secondCompileForTests_ = change;

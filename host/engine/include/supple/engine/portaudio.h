@@ -58,6 +58,7 @@ class PortAudioBackend final : public Backend {
     Status prepareCurrentThread(bool live) override;
     void releaseCurrentThread() override;
     WorkgroupStatus workgroup() const override;
+    Result<CpuPlacement> placeLiveThreads(const LiveThreads& threads) override;
     Status prepareLiveThread(std::thread::native_handle_type) override;
     ThreadPolicy callbackPolicy() override;
     static Result<std::vector<AudioDevice>> devices();

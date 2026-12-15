@@ -2196,6 +2196,75 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     CHECK_FALSE(f.app->stackRecordedTakes());  // what record.set {stack_takes} sets
 }
 
+TEST_CASE("preferences: hybrid CPU scheduling is saved for the next engine start") {
+    engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
+    Fixture f;
+    if (!f.ok) return;
+    views::MouseMap map;
+    gui::MouseDialog mouse(*f.root, map, {});
+    const auto file = f.dir / "preferences.json";
+    // A current file without the field keeps its settings and gets the default.
+    REQUIRE(
+        writeFileAtomic(file, std::string(R"({"audio_threads":0,"copy_imported_media":false,)") +
+                                  R"("schema":")" + engine::kPreferencesSchema + "\"}"));
+    const auto stored = requireValue(gui::Preferences::load(file));
+    CHECK(stored.hybridScheduling);
+    CHECK_FALSE(stored.copyImports);
+    gui::PreferencesDialog prefs(*f.root, *f.app, mouse, stored, file);
+    CHECK(f.app->hybridScheduling());
+    prefs.open();
+    f.root->frame(false);
+    CHECK_FALSE(f.node("prefs.advanced")->visible);  // the default opens nothing
+    REQUIRE(f.root->click("prefs.advanced.toggle"));
+    f.root->frame(false);
+    // Under the thread limit, on the same columns, above the note they share.
+    const auto threads = f.node("prefs.threads.set")->bounds();
+    const auto hybrid = f.node("prefs.hybrid.set")->bounds();
+    CHECK(hybrid.x == threads.x);
+    CHECK(hybrid.w == threads.w);
+    CHECK(hybrid.y >= threads.bottom());
+    CHECK(f.node("prefs.threads.note")->bounds().y >= hybrid.bottom());
+    CHECK(f.node("prefs.hybrid.set")->valueText() == "Automatic (where supported)");
+    CHECK(f.node("prefs.threads.note")->valueText().find("next time") != std::string::npos);
+    // A choice made while the engine runs leaves that engine alone.
+    gui::test::EngineStop stop{*f.app};
+    REQUIRE(f.app->startEngine(backend, {}, {.anticipative = false, .workers = 0}));
+    const auto* running = f.app->engine();
+    prefs.refresh();
+    CHECK(f.node("prefs.threads.note")->valueText().find("operating system") != std::string::npos);
+    REQUIRE(f.root->click("prefs.hybrid.set"));
+    f.snapshot("preferences-hybrid-cpu-menu.png");
+    auto* menu = dynamic_cast<ui::List*>(f.root->find("prefs.hybrid.menu"));
+    REQUIRE(menu);
+    REQUIRE(menu->count() == 2);
+    auto choose = menu->onActivate;  // activation closes/destroys the menu
+    choose(1);                       // Leave to the operating system
+    CHECK_FALSE(f.app->hybridScheduling());
+    CHECK(f.app->engine() == running);
+    CHECK(f.node("prefs.hybrid.set")->valueText() == "Leave to the operating system");
+    const auto saved = requireValue(gui::Preferences::load(file));
+    CHECK_FALSE(saved.hybridScheduling);
+    CHECK_FALSE(saved.copyImports);
+    // A failed save changes neither the shown nor the effective setting.
+    std::filesystem::remove(file);
+    std::filesystem::create_directory(file);
+    CHECK_FALSE(prefs.setHybridScheduling(true));
+    CHECK_FALSE(prefs.preferences().hybridScheduling);
+    CHECK_FALSE(f.app->hybridScheduling());
+    CHECK(f.node("prefs.hybrid.set")->valueText() == "Leave to the operating system");
+    REQUIRE(f.root->click("prefs.close"));
+    // A saved choice reaches the app as the dialog is made, and shows at once.
+    f.app->setHybridScheduling(true);
+    gui::PreferencesDialog again(*f.root, *f.app, mouse, saved, {});
+    CHECK_FALSE(f.app->hybridScheduling());
+    again.open();
+    f.root->frame(false);
+    CHECK(f.node("prefs.advanced")->visible);
+    CHECK(f.node("prefs.hybrid.set")->visibleInTree());
+    f.snapshot("preferences-hybrid-cpu.png");
+    REQUIRE(f.root->click("prefs.close"));
+}
+
 // Round 134 G2: a newer version's preferences file is not read (its settings may mean something
 // this version does not know), and it is not destroyed either: before this version first writes
 // over it, the original is kept beside it, once, and the dialog and status line say so.
@@ -2204,14 +2273,14 @@ TEST_CASE("preferences: a newer version's file is kept before the first save, an
     if (!f.ok) return;
     const auto file = f.dir / "config" / "preferences.json";
     const std::string newer =
-        R"({"copy_imported_media":false,"future":{"a":1},"schema":"supple.preferences/1.12"})";
+        R"({"copy_imported_media":false,"future":{"a":1},"schema":"supple.preferences/1.13"})";
     REQUIRE(writeFileAtomic(file, newer));
     auto loaded = requireError(gui::Preferences::load(file));
     CHECK(loaded.code == "preferences.newer");
     CHECK(loaded.path == "/schema");
-    CHECK(loaded.message.find("newer version (supple.preferences/1.12)") != std::string::npos);
+    CHECK(loaded.message.find("newer version (supple.preferences/1.13)") != std::string::npos);
     CHECK(loaded.message.find("defaults") != std::string::npos);
-    const auto backup = f.dir / "config" / "preferences.json.supple.preferences-1.12.bak";
+    const auto backup = f.dir / "config" / "preferences.json.supple.preferences-1.13.bak";
     CHECK(loaded.hint.find(backup.filename().string()) != std::string::npos);
     // The newer version reads preferences.json only: the hint says to rename the backup back.
     CHECK(loaded.hint.find("rename that file back to preferences.json") != std::string::npos);
@@ -2237,18 +2306,18 @@ TEST_CASE("preferences: a newer version's file is kept before the first save, an
     CHECK(text(file).find(engine::kPreferencesSchema) != std::string::npos);
     // Never over a backup: newer, older, newer again (other settings), older: the second round
     // goes beside the first, numbered; the first is untouched.
-    const std::string second = R"({"schema":"supple.preferences/1.12"})";
+    const std::string second = R"({"schema":"supple.preferences/1.13"})";
     REQUIRE(writeFileAtomic(file, second));
     REQUIRE(prefs.setCopyImports(true));
     CHECK(text(backup) == newer);
-    const auto backup2 = f.dir / "config" / "preferences.json.supple.preferences-1.12.2.bak";
+    const auto backup2 = f.dir / "config" / "preferences.json.supple.preferences-1.13.2.bak";
     REQUIRE(std::filesystem::exists(backup2));
     CHECK(text(backup2) == second);
     // A newer file already kept (the same bytes as a backup) is not copied again.
     REQUIRE(writeFileAtomic(file, newer));
     REQUIRE(prefs.setCopyImports(false));
     CHECK_FALSE(std::filesystem::exists(f.dir / "config" /
-                                        "preferences.json.supple.preferences-1.12.3.bak"));
+                                        "preferences.json.supple.preferences-1.13.3.bak"));
     REQUIRE(f.root->click("prefs.close"));
     // Without a notice the dialog has no such line.
     gui::PreferencesDialog plain(*f.root, *f.app, mouse, gui::Preferences{}, {});
@@ -2265,6 +2334,7 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
     gui::Preferences values;
     values.defaultMonitor = model::Monitor::Auto;
     values.audioThreads = 3;
+    values.hybridScheduling = false;
     values.lockMemory = true;
     values.preventDeepIdle = true;
     values.renderDirectory = scratch.path / "renders";
@@ -2293,6 +2363,7 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
     auto loaded = requireValue(gui::Preferences::load(file));
     CHECK(loaded.defaultMonitor == model::Monitor::Auto);
     CHECK(loaded.audioThreads == 3);
+    CHECK_FALSE(loaded.hybridScheduling);
     CHECK(loaded.lockMemory);
     CHECK(loaded.preventDeepIdle);
     CHECK(loaded.renderDirectory == scratch.path / "renders");
@@ -2305,17 +2376,18 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
     CHECK(loaded.rememberedLoads == values.rememberedLoads);  // 1.10, topic 7d
     CHECK(loaded.midiOutputs.empty());  // the engine writes these records, not the GUI
     const auto bytes = readFile(file).value();
-    CHECK(std::string(bytes.begin(), bytes.end()).find("supple.preferences/1.11") !=
+    CHECK(std::string(bytes.begin(), bytes.end()).find("supple.preferences/1.12") !=
           std::string::npos);
     REQUIRE(loaded.save(file));
     CHECK(readFile(file).value() == bytes);
     // Older schemas load, with defaults for what they lack.
     for (const char* version :
-         {"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10"}) {
+         {"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10", "1.11"}) {
         REQUIRE(writeFileAtomic(
             file, std::string("{\"schema\":\"supple.preferences/") + version + "\"}"));
         auto old = requireValue(gui::Preferences::load(file));
         CHECK(old.audioThreads == 0);
+        CHECK(old.hybridScheduling);
         CHECK_FALSE(old.lockMemory);
         CHECK_FALSE(old.preventDeepIdle);
         CHECK(old.renderDirectory.empty());
@@ -2347,6 +2419,8 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
     // A wrong value names its field.
     for (auto [field, bad] : {std::pair{"audio_threads", "65"},
                               {"audio_threads", "1.5"},
+                              {"hybrid_scheduling", "1"},
+                              {"hybrid_scheduling", "\"auto\""},
                               {"lock_memory", "1"},
                               {"prevent_deep_idle", "\"true\""},
                               {"render_directory", "\"relative\""},
@@ -3129,9 +3203,9 @@ TEST_CASE(
     REQUIRE(f.root->click("prefs.advanced.toggle"));  // the low-level settings
     f.root->frame(false);
     const float offHeight = f.node("prefs")->bounds().h;
-    // No space reserved for empty notes (eight would add ~190); 800 with the
-    // Record over an item row (ADR-0103).
-    CHECK(offHeight < 800);
+    // No space reserved for empty notes (eight would add ~190); 832 with the
+    // Hybrid CPU scheduling row.
+    CHECK(offHeight < 832);
     CHECK_FALSE(f.node("prefs.memory.note.0")->visible);
     CHECK_FALSE(f.node("prefs.latency.note.0")->visible);
     for (const char* id : {"prefs.memory.set", "prefs.latency.set"}) {

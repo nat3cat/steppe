@@ -609,6 +609,94 @@ TEST_CASE("live demand: a graph's static cost seeds its helpers, within its caps
 // a weight per stage, 28 more for the instrument.
 constexpr std::uint32_t kSynthStrip = 3 + 28;
 
+TEST_CASE("live demand waits for sustained pressure before adding a slower helper") {
+    using Method = supple::engine::CpuPlacement::Method;
+    TaskGraph g;
+    strips(g, 7, kSynthStrip);
+    for (bool elevated : {false, true}) {
+        LiveDemand d;
+        d.enable(elevated, {Method::Hybrid, 5});
+        CHECK(d.select(g, 6) == 1);
+        const int threshold = elevated ? 28 : 40;
+        REQUIRE(callbacks(d, g, 6, threshold + 1, 4 * LiveDemand::kGrowAfter) == 5);
+        // Neither two stalls nor scattered note attacks carry into a later window.
+        CHECK(callbacks(d, g, 6, 120, 2) == 5);
+        CHECK(callbacks(d, g, 6, threshold, LiveDemand::kWindow - 2) == 5);
+        for (unsigned i = 0; i < 16; ++i) {
+            CHECK(callbacks(d, g, 6, 70, 1) == 5);
+            CHECK(callbacks(d, g, 6, 20, 7) == 5);
+        }
+        CHECK(callbacks(d, g, 6, threshold + 1, 16) == 5);
+        CHECK(callbacks(d, g, 6, threshold + 1, 1) == 6);
+    }
+
+    // An ideal processor is only a hint. The OS can still move any helper.
+    LiveDemand hinted;
+    hinted.enable(true, {Method::Ideal, 5});
+    CHECK(callbacks(hinted, g, 6, 35, LiveDemand::kWindow) == 6);
+
+    // Heavy cold starts and parallel bridge calls can use all the helpers.
+    // If few tracks sound, retire only the extra helpers at moderate load.
+    for (bool bridged : {false, true}) {
+        LiveDemand initial;
+        initial.enable(true, {Method::Hybrid, 5});
+        strips(g, bridged ? 8 : 40, bridged ? 1 : kSynthStrip, bridged ? 8 : 0);
+        CHECK(initial.select(g, 7) == 7);
+        constexpr auto quiet = LiveDemand::kWindow * LiveDemand::kHold;
+        CHECK(callbacks(initial, g, 7, 29, 17) == 7);  // one busy window at capacity
+        CHECK(callbacks(initial, g, 7, 28, quiet) == (bridged ? 7 : 6));
+        CHECK(callbacks(initial, g, 7, 20, 2 * quiet) == (bridged ? 7 : 5));
+        if (!bridged) {
+            // Adding one instrument to a mostly silent session keeps the
+            // measured width. Doubling the load still scales it back up.
+            strips(g, 41, kSynthStrip);
+            CHECK(initial.select(g, 7) == 5);
+            strips(g, 82, kSynthStrip);
+            CHECK(initial.select(g, 7) == 7);
+            strips(g, 40, kSynthStrip);
+            CHECK(initial.select(g, 7) == 7);  // previously saturated
+        }
+    }
+}
+
+TEST_CASE("live demand recruits extra helpers for periodic deadline overruns") {
+    LiveDemand d;
+    d.enable(true, {supple::engine::CpuPlacement::Method::Hybrid, 5});
+    TaskGraph g;
+    strips(g, 25, kSynthStrip);
+    REQUIRE(d.select(g, 7) == 5);
+    // Processing one hop in eight callbacks. Two stalls don't trigger a
+    // spill, and a callback exactly at budget isn't an overrun.
+    for (int peak : {120, 120, 100}) {
+        CHECK(callbacks(d, g, 7, peak, 1) == 5);
+        CHECK(callbacks(d, g, 7, 10, 7) == 5);
+    }
+    CHECK(callbacks(d, g, 7, 120, 1) == 6);
+    // Each new level starts with a clean window.
+    CHECK(callbacks(d, g, 7, 120, 2) == 6);
+    CHECK(callbacks(d, g, 7, 10, LiveDemand::kWindow - 2) == 6);
+    CHECK(callbacks(d, g, 7, 120, LiveDemand::kGrowAfter - 1) == 6);
+    CHECK(callbacks(d, g, 7, 120, 1) == 7);
+}
+
+TEST_CASE("the workgroup recommendation bounds automatic CPU work and preserves bridge width") {
+    TaskGraph g;
+    for (unsigned preferred : {0u, 2u, 8u}) {
+        CAPTURE(preferred);
+        LiveDemand d;
+        d.enable(true, {supple::engine::CpuPlacement::Method::Workgroup, preferred});
+        strips(g, 64, kSynthStrip);
+        const unsigned limit = std::min(preferred, 7u);
+        CHECK(d.select(g, 7) == limit);
+        strips(g, 16, 1, 5);
+        CHECK(d.select(g, 7) == 4);
+        CHECK(callbacks(d, g, 7, 90, 5 * LiveDemand::kGrowAfter) == std::max(4u, limit));
+        CHECK(d.select(g, 1) == 1);
+        strips(g, 16);
+        CHECK(callbacks(d, g, 7, 90, 10 * LiveDemand::kGrowAfter) == limit);
+    }
+}
+
 TEST_CASE("live demand: instruments seed helpers from the first callback; effects do not") {
     TaskGraph g;
     for (std::uint32_t tracks : {8u, 24u, 32u}) {  // effects alone stay serial

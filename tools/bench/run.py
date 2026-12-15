@@ -353,6 +353,8 @@ def main(argv=None):
     parser.add_argument("--live", choices=("on", "off"), default="off")
     parser.add_argument("--fx-per-track", type=int, default=1)
     parser.add_argument("--workers", type=int, default=-1)
+    parser.add_argument("--hybrid-scheduling", choices=("on", "off"), default="on",
+                        help="B1 JACK only: prefer fast cores automatically or leave placement to the OS")
     parser.add_argument("--metrics", choices=("on", "off"), default="on")
     parser.add_argument("--sample-capacity", type=int, default=500000)
     parser.add_argument("--background", choices=("auto", "normal", "fifo"), default="auto",
@@ -433,6 +435,7 @@ def main(argv=None):
                                "--tracks", str(n), "--seconds", str(args.seconds), "--anticipative", "on" if mode else "off",
                                "--output", str(output), "--recipe", str(args.recipe), "--block", str(args.block),
                                "--workers", str(args.workers), "--metrics", args.metrics,
+                               "--hybrid-scheduling", args.hybrid_scheduling,
                                "--sample-capacity", str(args.sample_capacity),
                                "--background", args.background,
                                "--background-priority", str(args.background_priority),

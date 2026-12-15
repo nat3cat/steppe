@@ -1389,7 +1389,7 @@ TEST_CASE("midi outputs: the engine writes the clock members and raises an older
     const auto bytes = readFile(options.midiPreferencesFile).value();
     const auto doc = json::parse(std::string(bytes.begin(), bytes.end())).value();
     CHECK(doc.find("schema")->asString() == kPreferencesSchema);
-    CHECK(std::string(kPreferencesSchema) == "supple.preferences/1.11");
+    CHECK(std::string(kPreferencesSchema) == "supple.preferences/1.12");
     CHECK(doc.find("lock_memory")->asBool());  // the GUI's members are kept
     const auto* synth = doc.find("midi_outputs")->find("Synth");
     REQUIRE(synth);
@@ -1397,42 +1397,42 @@ TEST_CASE("midi outputs: the engine writes the clock members and raises an older
     CHECK(synth->find("offset_ms")->asDouble() == 2);
     // A newer label (a later version's file) is kept.
     REQUIRE(
-        writeFileAtomic(options.midiPreferencesFile, R"({"schema":"supple.preferences/1.12"})"));
+        writeFileAtomic(options.midiPreferencesFile, R"({"schema":"supple.preferences/1.13"})"));
     REQUIRE(bus->execute(
         {"midi.outputs.set", json::parse(R"({"port": "Synth", "mtc": true})").value(), kOrigin}));
     const auto later = readFile(options.midiPreferencesFile).value();
-    CHECK(std::string(later.begin(), later.end()).find("supple.preferences/1.12") !=
+    CHECK(std::string(later.begin(), later.end()).find("supple.preferences/1.13") !=
           std::string::npos);
     // Round 134 G2: and the newer version's file is kept beside it, once, before the first write
     // over it: the backup holds what that version wrote, not this write's result.
-    const auto backup = dir / "preferences.json.supple.preferences-1.12.bak";
-    CHECK(newerPreferencesBackup(options.midiPreferencesFile, "supple.preferences/1.12") == backup);
+    const auto backup = dir / "preferences.json.supple.preferences-1.13.bak";
+    CHECK(newerPreferencesBackup(options.midiPreferencesFile, "supple.preferences/1.13") == backup);
     REQUIRE(fs::exists(backup));
     auto text = [](const fs::path& file) {
         const auto read = readFile(file).value();
         return std::string(read.begin(), read.end());
     };
-    CHECK(text(backup) == R"({"schema":"supple.preferences/1.12"})");
+    CHECK(text(backup) == R"({"schema":"supple.preferences/1.13"})");
     // The engine keeps the newer label, so its own write still reads as newer: it is not taken for
     // the newer version's next round and copied again.
     REQUIRE(bus->execute(
         {"midi.outputs.set", json::parse(R"({"port": "Synth", "spp": true})").value(), kOrigin}));
-    CHECK(text(backup) == R"({"schema":"supple.preferences/1.12"})");  // the first copy stays
-    const auto backup2 = dir / "preferences.json.supple.preferences-1.12.2.bak";
+    CHECK(text(backup) == R"({"schema":"supple.preferences/1.13"})");  // the first copy stays
+    const auto backup2 = dir / "preferences.json.supple.preferences-1.13.2.bak";
     CHECK_FALSE(fs::exists(backup2));
     // The newer version writes again: that round gets the next name, never over the first.
-    const std::string again = R"({"future":true,"schema":"supple.preferences/1.12"})";
+    const std::string again = R"({"future":true,"schema":"supple.preferences/1.13"})";
     REQUIRE(writeFileAtomic(options.midiPreferencesFile, again));
     REQUIRE(bus->execute(
         {"midi.outputs.set", json::parse(R"({"port": "Synth", "mtc": false})").value(), kOrigin}));
-    CHECK(text(backup) == R"({"schema":"supple.preferences/1.12"})");
+    CHECK(text(backup) == R"({"schema":"supple.preferences/1.13"})");
     REQUIRE(fs::exists(backup2));
     CHECK(text(backup2) == again);
-    CHECK(newerPreferencesBackup(options.midiPreferencesFile, "supple.preferences/1.12", 2) ==
+    CHECK(newerPreferencesBackup(options.midiPreferencesFile, "supple.preferences/1.13", 2) ==
           backup2);
     // What counts as newer: a higher minor of 1, or a higher major; not this one, an older one or
     // a label that is not a preferences schema.
-    CHECK(preferencesSchemaNewer("supple.preferences/1.12"));
+    CHECK(preferencesSchemaNewer("supple.preferences/1.13"));
     CHECK(preferencesSchemaNewer("supple.preferences/2.0"));
     CHECK_FALSE(preferencesSchemaNewer(kPreferencesSchema));
     CHECK_FALSE(preferencesSchemaNewer("supple.preferences/1.9"));

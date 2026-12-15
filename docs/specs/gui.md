@@ -4305,8 +4305,8 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   and import** (Input monitoring on new tracks, Record over an item, Copy
   imported audio),
   **Plug-ins** (Third-party plug-ins run), **Editing** (Mouse modifiers) and
-  **Advanced** (Audio processing threads, Lock memory, Keep CPUs out of deep
-  idle). Advanced (`prefs.advanced`) is closed until its **Show** is clicked
+  **Advanced** (Audio processing threads, Hybrid CPU scheduling, Lock memory, Keep
+  CPUs out of deep idle). Advanced (`prefs.advanced`) is closed until its **Show** is clicked
   (`prefs.advanced.toggle`, then **Hide**); the dialog grows to hold it,
   up to what the window leaves a popup (its height less 16 units): past
   that the settings scroll under the heading and its Close, which stay in
@@ -4315,7 +4315,7 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   given; the wheel or its bar). A window resized while the dialog is open
   is followed. It
   stays as it was left while the app runs, and opens by itself when one of
-  its three settings is not at its default, so that a setting in force is
+  its four settings is not at its default, so that a setting in force is
   never out of sight. Whether it is open is not saved. Lock memory and
   Keep CPUs out of deep idle act on Linux only: there their notes give the
   caution and how to allow each. On macOS and Windows each row is hidden
@@ -4329,13 +4329,29 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   offers 1, 2, 4, 8, 16, 32 and 64; `audio_threads` accepts any integer 1..64,
   with 0 meaning Automatic. Automatic uses the capacity derived from the CPUs
   the process may run on, graph-aware participation and adaptive live-helper
-  sizing (engine.md §2.2, ADR-0023, ADR-0024, ADR-0114). A note says it applies
-  on the next engine start; changing it never restarts playback immediately.
+  sizing (engine.md §2.2, ADR-0023, ADR-0024, ADR-0114). A note, shared with the
+  row under it, says it applies on the next engine start; changing it never restarts playback immediately.
   The limit applies independently to each pool, not total process threads;
   offline export keeps its separate thread setting. Version 1.0 files remain readable; missing `audio_threads`
-  means 0, and saves write canonical 1.4. Invalid types/ranges return
+  means 0. Saves use the current preferences schema. Invalid types/ranges return
   `preferences.audio_threads` at `/audio_threads` with a corrective hint;
   a failed save leaves the effective and displayed thread setting unchanged.
+  **Hybrid CPU scheduling** (`prefs.hybrid.set`) sits directly under it, with a
+  menu (`prefs.hybrid.menu`) of **Automatic (where supported)**, the default,
+  and **Leave to the operating system**. Automatic prefers performance cores
+  for live work on supported Linux and Windows hybrids. On macOS, it uses
+  the device workgroup's recommended width for automatic live processing.
+  Both choices preserve the audio thread priority policy and the user's
+  explicit thread limit. The row shows the saved choice on every platform.
+  While audio runs, the note
+  below the row identifies which policy is active. It also explains when
+  changes to the two thread settings take effect. The optional boolean
+  `hybrid_scheduling` in `supple.preferences/1.12` (engine.md §2.2, ADR-0120)
+  defaults to true for older files. The dialog calls `EngineApp::setHybridScheduling` at
+  start-up and on each choice. It takes effect on the next engine start and
+  never restarts playback. Other types return `preferences.hybrid_scheduling`
+  at `/hybrid_scheduling` with a corrective hint, and a failed save leaves the
+  effective and displayed choice unchanged.
   **Lock memory (mlockall)** is off by default, saved as the boolean
   `lock_memory`. Both 1.0 and 1.1 files remain readable; an absent field means
   false. Other types return `preferences.lock_memory`, `/lock_memory`, and

@@ -261,6 +261,9 @@ class BenchBackend final : public Backend {
     unsigned liveThreadCapacity() const override {
         return jack_ ? jack_->liveThreadCapacity() : Backend::liveThreadCapacity();
     }
+    Result<CpuPlacement> placeLiveThreads(const LiveThreads& threads) override {
+        return jack_ ? jack_->placeLiveThreads(threads) : Backend::placeLiveThreads(threads);
+    }
     Status prepareLiveThread(std::thread::native_handle_type thread) override {
         if (jack_) return jack_->prepareLiveThread(thread);
         return callbackPriority_ > 0 ? setThreadPolicy(thread, fifo()) : okStatus();
@@ -377,7 +380,7 @@ int main(int argc, char** argv) {
     std::string background = "auto", isolation = "in_process";
     int block = 64, workers = -1, fxPerTrack = 1, capacity = 500000;
     int backgroundPriority = 0, callbackPriority = 0;
-    bool live = false, metrics = true;
+    bool live = false, metrics = true, hybridScheduling = true;
     int tracks = 2;
     double seconds = 300;
     bool anticipative = true;
@@ -388,7 +391,8 @@ int main(int argc, char** argv) {
                 std::puts(
                     "engine-bench [--device paced|jack] [--tracks N] [--seconds 300] "
                     "[--anticipative on|off] [--plugins DIR] [--output JSON] "
-                    "[--block 16..4096] [--workers -1] [--metrics on|off] "
+                    "[--block 16..4096] [--workers -1] [--hybrid-scheduling on|off] "
+                    "[--metrics on|off] "
                     "[--sample-capacity 500000] [--plugin-file PATH --plugin-id ID --input WAV "
                     "--live on|off --fx-per-track N] [--background auto|normal|fifo] "
                     "[--background-priority 0] [--callback-priority 0] "
@@ -433,10 +437,12 @@ int main(int argc, char** argv) {
                     callbackPriority = number;
                 else
                     capacity = number;
-            } else if ((arg == "--live" || arg == "--metrics") &&
+            } else if ((arg == "--live" || arg == "--metrics" || arg == "--hybrid-scheduling") &&
                        (value == "on" || value == "off")) {
                 if (arg == "--live")
                     live = value == "on";
+                else if (arg == "--hybrid-scheduling")
+                    hybridScheduling = value == "on";
                 else
                     metrics = value == "on";
             } else if (arg == "--recipe")
@@ -511,7 +517,8 @@ int main(int argc, char** argv) {
          .background = background == "normal" ? Background::Normal
                        : background == "fifo" ? Background::Fifo
                                               : Background::Auto,
-         .backgroundPriority = backgroundPriority});
+         .backgroundPriority = backgroundPriority,
+         .hybridScheduling = hybridScheduling});
     if (!started) {
         (*app)->stopEngine();
         return fail(started.error());
@@ -566,7 +573,7 @@ int main(int argc, char** argv) {
     const auto idle = (*app)->engineStatus().cpuIdleLatency;
     const auto after = backend.status();
     const double rate = backend.config().sampleRate;
-    auto result = json::Value::object({{"schema", "supple.capacity-run/2.5"},
+    auto result = json::Value::object({{"schema", "supple.capacity-run/2.6"},
                                        {"tracks", tracks},
                                        {"workload", pluginFile.empty() ? "stock" : "effect"},
                                        {"plugin_file", pluginFile},
@@ -576,6 +583,7 @@ int main(int argc, char** argv) {
                                        {"fx_per_track", pluginFile.empty() ? 3 : fxPerTrack},
                                        {"fx_count", (*app)->head().fx.size()},
                                        {"workers", workers},
+                                       {"hybrid_scheduling", hybridScheduling},
                                        {"live_helpers", engine->liveHelpers()},
                                        {"isolation", isolation},
                                        {"background", background},
@@ -583,6 +591,10 @@ int main(int argc, char** argv) {
                                        {"callback_priority", callbackPriority}});
     auto scheduling = json::Value::object();
     const Engine::Scheduling& applied = engine->scheduling();
+    // The Linux benchmark uses JACK or a paced thread.
+    result["cpu_placement"] = json::Value::object(
+        {{"method", applied.placement.method == CpuPlacement::Method::Hybrid ? "hybrid" : "system"},
+         {"preferred_live_helpers", applied.placement.preferredLiveHelpers}});
     for (const auto& [name, policy] :
          {std::pair{"callback", applied.callback}, std::pair{"live", applied.live},
           std::pair{"renderer", applied.renderer}, std::pair{"background", applied.background}}) {

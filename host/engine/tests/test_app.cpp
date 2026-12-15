@@ -3930,6 +3930,9 @@ TEST_CASE("audio thread preference applies at next start and explicit options wi
     REQUIRE(app->setAudioThreadLimit(2));
     REQUIRE(app->startEngine(backend, {}));
     CHECK(app->engine()->options().workers == 1);
+    CHECK(app->engine()->options().hybridScheduling);
+    app->setHybridScheduling(false);
+    CHECK(app->engine()->options().hybridScheduling);
     REQUIRE(app->setAudioThreadLimit(8));
     CHECK(app->engine()->options().workers == 1);  // no mid-job resize
     auto invalid = app->setAudioThreadLimit(65);
@@ -3939,16 +3942,21 @@ TEST_CASE("audio thread preference applies at next start and explicit options wi
     CHECK(app->audioThreadLimit() == 8);
     REQUIRE(app->newProject(model::Project::linear()));  // this restarts the engine too
     CHECK(app->engine()->options().workers == 7);
+    CHECK_FALSE(app->engine()->options().hybridScheduling);
+    app->setHybridScheduling(true);
     app->stopEngine();
     REQUIRE(app->startEngine(backend, {}));
     CHECK(app->engine()->options().workers == 7);
+    CHECK(app->engine()->options().hybridScheduling);
     app->stopEngine();
-    REQUIRE(app->startEngine(backend, {}, {.workers = 0}));
+    REQUIRE(app->startEngine(backend, {}, {.workers = 0, .hybridScheduling = false}));
     CHECK(app->engine()->options().workers == 0);
+    CHECK_FALSE(app->engine()->options().hybridScheduling);
     CHECK(app->engineStatus().liveHelpers == 0);
     REQUIRE(app->newProject(model::Project::linear()));
     CHECK(app->engine()->options().workers == 0);
     CHECK(app->engineStatus().liveHelpers == 0);  // explicit stays explicit
+    CHECK_FALSE(app->engine()->options().hybridScheduling);
     app->stopEngine();
     REQUIRE(app->setAudioThreadLimit(0));
     REQUIRE(app->startEngine(backend, {}));
@@ -3961,6 +3969,22 @@ TEST_CASE("audio thread preference applies at next start and explicit options wi
     REQUIRE(bus.execute({"engine.start", j(R"({"backend":"dummy"})"), kTest}));
     CHECK(app->engine()->options().workers == 0);
     CHECK(app->engineStatus().liveHelpers == 0);
+    REQUIRE(bus.execute({"engine.stop", j("{}"), kTest}));
+    // A headless caller can opt out for one start, including automatic
+    // device recovery. A command cannot override a user's opt-out.
+    REQUIRE(bus.execute(
+        {"engine.start", j(R"({"backend":"dummy","hybrid_scheduling":false})"), kTest}));
+    CHECK_FALSE(app->engine()->options().hybridScheduling);
+    REQUIRE(app->newProject(model::Project::linear()));
+    CHECK_FALSE(app->engine()->options().hybridScheduling);
+    REQUIRE(bus.execute({"engine.stop", j("{}"), kTest}));
+    REQUIRE(bus.execute({"engine.start", j(R"({"backend":"dummy"})"), kTest}));
+    CHECK(app->engine()->options().hybridScheduling);
+    REQUIRE(bus.execute({"engine.stop", j("{}"), kTest}));
+    app->setHybridScheduling(false);
+    REQUIRE(
+        bus.execute({"engine.start", j(R"({"backend":"dummy","hybrid_scheduling":true})"), kTest}));
+    CHECK_FALSE(app->engine()->options().hybridScheduling);
     REQUIRE(bus.execute({"engine.stop", j("{}"), kTest}));
 }
 

@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-14. Present capabilities, active limits, and open items for
+Updated 2026-12-15. Present capabilities, active limits, and open items for
 Steppe **0.7.3**. History lives in git, and contracts live in `docs/specs/`
 and `docs/decisions/`.
 
@@ -49,7 +49,7 @@ WASAPI/ASIO/WinMM, Win32).
   `include_audio` attachments, `render.audition`, and bar or marker time maps.
 - **Engine, mixing & real-time execution** (`docs/specs/engine.md`, ADR-0019,
   ADR-0052, ADR-0054, ADR-0106, ADR-0110, ADR-0111, ADR-0114, ADR-0115,
-  ADR-0116). Deterministic offline renders match both real-time executors and
+  ADR-0116, ADR-0120). Deterministic offline renders match both real-time executors and
   the bridge. Includes PDC, Console 9 and EveryConsole summing, typed
   channel, buss, and master strips up to 128
   channels, sidechains, groups and VCAs, track freeze, take FX, automation,
@@ -61,7 +61,11 @@ WASAPI/ASIO/WinMM, Win32).
   per-port validation and drop counters. The device callback reports load
   (`engine.status.deadline`), rejects oversize blocks, and scrubs non-finite
   output. Render-ahead and sync follow device period and latency changes.
-  Automatic multiprocessing adapts to graph cost and measured headroom.
+  Automatic multiprocessing adapts to graph cost and measured headroom, and
+  Automatic hybrid CPU scheduling prefers performance cores for live audio on
+  supported Linux and Windows hybrids and honors Core Audio workgroup width on
+  macOS (`engine.status.cpu_placement`, with application and per-start
+  opt-out).
   Monitoring stays live during pending seeks or pauses.
 - **Clip launcher, warp & playrate** (`docs/specs/engine.md` §1.4.2, ADR-0045,
   ADR-0046, ADR-0053, ADR-0097, ADR-0117, ADR-0118, ADR-0119). Quantized
@@ -138,6 +142,10 @@ WASAPI/ASIO/WinMM, Win32).
   callback between them. At 136 the renderer fell behind despite zero xruns.
   The B2 reference ran 128 strips clean for five minutes on the same setup.
   Physical audio-interface capacity remains unmeasured in this comparison.
+  Hybrid CPU scheduling (ADR-0120) was prototyped on one non-SMT Linux hybrid
+  workstation with a virtual PipeWire JACK driver, so physical audio interface
+  latency, SMT hybrid CPUs, Apple Silicon macOS hardware and Windows hybrid
+  hardware remain unverified outside hermetic tests.
   On Linux, real-time background threads require `RLIMIT_RTPRIO` at least 1,
   unlimited `RLIMIT_RTTIME`, and at least two free CPUs (otherwise they run at
   normal priority with a warning). In separate tests, some callbacks stalled

@@ -39,7 +39,7 @@ if(APPLE OR WIN32)
 endif()
 
 if(SUPPLE_PLATFORM_LINUX)
-  target_sources(engine PRIVATE src/jack_backend.cpp)
+  target_sources(engine PRIVATE src/jack_backend.cpp src/jack_placement.cpp)
 endif()
 
 # engine.tests: one source list for every platform, and a Linux addition for
@@ -93,7 +93,7 @@ set(_engine_test_sources
   tests/test_midi_bus.cpp)
 if(_engine_linux_tests)
   list(APPEND _engine_test_sources
-    tests/test_jack.cpp tests/test_runtime_protection.cpp)
+    tests/test_jack.cpp tests/test_jack_placement.cpp tests/test_runtime_protection.cpp)
 endif()
 
 if(SUPPLE_BUILD_TESTS)

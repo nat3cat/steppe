@@ -29,7 +29,7 @@ struct EngineStartArgs {
     std::optional<double> rate;
     std::optional<std::int64_t> inputs, outputs;
     std::optional<std::int64_t> block;
-    std::optional<bool> anticipative, forceGraph;
+    std::optional<bool> anticipative, forceGraph, hybridScheduling;
 };
 
 schema::Schema<MeterDrops> meterDropsSchema() {
@@ -155,6 +155,19 @@ schema::Schema<DeadlineReport> deadlineSchema() {
         .build();
 }
 
+schema::Schema<CpuPlacement> cpuPlacementSchema() {
+    using Method = CpuPlacement::Method;
+    return schema::object<CpuPlacement>("cpu_placement")
+        .field("method", &CpuPlacement::method,
+               schema::enumeration<Method>({{Method::System, "system"},
+                                            {Method::Hybrid, "hybrid"},
+                                            {Method::Ideal, "ideal"},
+                                            {Method::Workgroup, "workgroup"}}))
+        .field("preferred_live_helpers", &CpuPlacement::preferredLiveHelpers,
+               schema::integer().min(0).doc("helpers given preference, excluding the callback"))
+        .build();
+}
+
 schema::Schema<EngineWorkgroup> engineWorkgroupSchema() {
     return schema::object<EngineWorkgroup>("engine_workgroup")
         .field("state", &EngineWorkgroup::state)
@@ -211,6 +224,7 @@ schema::Schema<EngineStatus> engineStatusSchema() {
         .field("anticipation_misses", &EngineStatus::anticipationMisses)
         .field("live_helpers", &EngineStatus::liveHelpers)
         .field("scheduling", &EngineStatus::scheduling, engineSchedulingSchema())
+        .field("cpu_placement", &EngineStatus::cpuPlacement, cpuPlacementSchema())
         .field("workgroup", &EngineStatus::workgroup, engineWorkgroupSchema())
         .field("warnings", &EngineStatus::warnings)
         .field("memory_lock", &EngineStatus::memoryLock, runtimeProtectionSchema())
@@ -307,8 +321,11 @@ void registerDeviceCommands(cmd::Registry& registry) {
             "everything in the audio callback. The engine runs at the device's rate (media "
             "is resampled; renders stay at the project's rate). Background and live thread "
             "capacities "
-            "follows the app's Audio processing threads preference (Automatic by default); "
-            "live helpers join each callback with no added latency. memory_lock reports the "
+            "follow the app's Audio processing threads preference (Automatic by default). "
+            "hybrid_scheduling defaults to the app preference (Automatic). Set false to leave "
+            "CPU placement to the OS for this start. True respects a disabled preference. "
+            "cpu_placement reports the applied policy. "
+            "Live helpers join each callback with no added latency. memory_lock reports the "
             "default-off host-process memory policy: requested, active, and a structured OS "
             "error on failure. cpu_idle_latency reports the 20 microsecond PM QoS request: "
             "requested by the default-off option, or automatic, held on Linux while a bridged "
@@ -332,6 +349,7 @@ void registerDeviceCommands(cmd::Registry& registry) {
                      .field("block", &EngineStartArgs::block, schema::integer().range(16, 4096))
                      .field("anticipative", &EngineStartArgs::anticipative)
                      .field("force_graph", &EngineStartArgs::forceGraph)
+                     .field("hybrid_scheduling", &EngineStartArgs::hybridScheduling)
                      .build();
         c.result = engineStatusSchema();
         c.errors = {
@@ -372,6 +390,7 @@ void registerDeviceCommands(cmd::Registry& registry) {
                                     "live": "<any>",
                                     "renderer": {"policy": "normal", "priority": 0},
                                     "background": "<any>"},
+                     "cpu_placement": {"method": "system", "preferred_live_helpers": 0},
                      "workgroup": {"state": "none", "joined": 0, "failed": 0, "os_error": 0,
                                    "message": "", "hint": ""},
                      "warnings": [],
@@ -398,6 +417,7 @@ void registerDeviceCommands(cmd::Registry& registry) {
             device.inputs = static_cast<std::uint32_t>(a.inputs.value_or(0));
             device.outputs = static_cast<std::uint32_t>(a.outputs.value_or(0));
             device.forceGraph = a.forceGraph.value_or(false);
+            device.hybridScheduling = a.hybridScheduling.value_or(true);
             SUPPLE_TRY(app.startEngine(backend == BackendArg::Dummy  ? "dummy"
                                        : backend == BackendArg::Jack ? "jack"
                                                                      : "portaudio",
@@ -529,7 +549,9 @@ void registerDeviceCommands(cmd::Registry& registry) {
             "(Linux), process the whole process's (macOS, Windows, where major is omitted), none "
             "while stopped; saturated: the platform's counter stopped at its limit (macOS 32-bit "
             "counts), so minor is 0 and major omitted, not counts. "
-            "live_helpers is the enabled live helper capacity. scheduling: each thread class's "
+            "live_helpers is the enabled live helper capacity. cpu_placement reports system "
+            "placement, hybrid CPU masks on Linux, ideal processor hints on Windows or the macOS "
+            "workgroup recommendation. scheduling: each thread class's "
             "policy (none, normal, fifo, rr, high) and priority as applied at start: the device "
             "callback, live helpers, renderer and background helpers (real-time below a "
             "real-time callback when permitted). workgroup: whether the live helpers joined the "
@@ -562,6 +584,7 @@ void registerDeviceCommands(cmd::Registry& registry) {
                                     "live": {"policy": "none", "priority": 0},
                                     "renderer": {"policy": "none", "priority": 0},
                                     "background": {"policy": "none", "priority": 0}},
+                     "cpu_placement": {"method": "system", "preferred_live_helpers": 0},
                      "workgroup": {"state": "none", "joined": 0, "failed": 0, "os_error": 0,
                                    "message": "", "hint": ""},
                      "warnings": [],

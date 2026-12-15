@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Preferences (Edit > Preferences…): app-wide settings, never project state.
-// The monitoring mode, audio thread limit, opt-in process controls, render
+// The monitoring mode, audio thread limit, hybrid CPU scheduling, opt-in process controls, render
 // folder, import copying, the audio device and external sync are saved to
-// <config>/<slug>/preferences.json (supple.preferences/1.11). Buttons open the
+// <config>/<slug>/preferences.json (supple.preferences/1.12). Buttons open the
 // audio device and mouse modifiers dialogs.
 #pragma once
 
@@ -35,6 +35,8 @@ struct RememberedLoad {
 struct Preferences {
     model::Monitor defaultMonitor = model::Monitor::On;
     unsigned audioThreads = 0;  // Automatic; otherwise limit 1..64, including each executor
+    // Fit live and background work to hybrid CPUs where supported; off, the system places it.
+    bool hybridScheduling = true;
     bool lockMemory = false;
     bool preventDeepIdle = false;
     std::filesystem::path renderDirectory{};  // empty: the app's default (mediaHome())
@@ -97,6 +99,7 @@ class PreferencesDialog {
     Status setRememberedLoads(std::vector<RememberedLoad> loads);
     void refresh();  // open dialog only; also called by the existing GUI tick
     Status setAudioThreads(unsigned limit);  // saved; next engine start
+    Status setHybridScheduling(bool on);     // saved; next engine start
     // The render dialog's folder choice: saved, and renders go there at once.
     Status setRenderDirectory(const std::filesystem::path& dir);
     // The render dialog's "Open folder when done": saved.
@@ -120,6 +123,8 @@ class PreferencesDialog {
     std::filesystem::path file_;
     ui::Button* monitor_ = nullptr;
     ui::Button* threads_ = nullptr;
+    ui::Button* hybrid_ = nullptr;
+    ui::Label* threadsNote_ = nullptr;
     ui::Button* memory_ = nullptr;
     std::array<ui::Label*, 4> memoryNote_{};
     ui::Button* latency_ = nullptr;

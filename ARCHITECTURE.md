@@ -112,7 +112,12 @@ probes and conformance tests also link host libraries.
   their first job (ADR-0025). On Linux, under a real-time callback the live helpers
   share its priority, while the renderer, the background helpers and bridge
   audio threads run SCHED_FIFO 10, below the kernel's interrupt threads
-  (ADR-0026). The renderer waits until the next stopped block is due or
+  (ADR-0026). When Automatic hybrid scheduling is active under a real-time
+  Linux JACK callback with unrestricted CPU masks on a hybrid CPU, the callback
+  and the first P−1 live helpers share one logical sibling per fast physical
+  core and extra live helpers share the remaining CPUs, restoring the callback
+  mask on stop, while the GUI, renderer, background pool, offline renders,
+  drivers and bridge processes remain under OS placement (ADR-0120). The renderer waits until the next stopped block is due or
   the callback has consumed enough buffered audio for another block.
   Early plug-in requests wait at least 1 ms after the last stopped block.
   Plan/transport changes and ownership releases also wake it. Safety waits
@@ -137,9 +142,14 @@ On arm64 the per-node guard sets FPCR FZ and restores the complete register.
 Platform directory roots come from `supple::paths`. Native device audio uses PortAudio CoreAudio/WASAPI/ASIO (ADR-0038); its
 control-side monitor wakes the owner for device recovery. Device callbacks keep
 the same chunked, allocation-free engine contract as JACK. Owned helpers apply
-MMCSS Pro Audio or device-derived Mach time constraints on themselves before
-work, through a startup barrier; on macOS the live helpers then join the
-device's CoreAudio workgroup (ADR-0038). Native GUI embedding is implemented
+MMCSS Pro Audio (live helpers critical, render-ahead threads low, with WASAPI
+requesting the Pro Audio task and ASIO keeping driver callback priority) or
+device-derived Mach time constraints on themselves before work, through a
+startup barrier. On macOS the live helpers then join the device's CoreAudio
+workgroup (ADR-0038), and Automatic hybrid scheduling bounds automatic live
+growth by the workgroup's recommended parallel width less one while on Windows
+it applies advisory ideal-processor hints for live helpers on unrestricted
+single-group hybrids, leaving one fast core unhinted (ADR-0120). Native GUI embedding is implemented
 (ADR-0040); real-device validation remains opt-in.
 Native in-process hosting and supervised scanning are separate from that bridge
 (ADR-0036). clap-host owns a reusable ChildProcess tree/capture helper and
@@ -207,7 +217,9 @@ departure with the callback's serial tail before the final join (ADR-0114).
 Every helper that claimed the job must depart before plan state is reused.
 Unclaimed late helpers and stale wakes outside the job's chosen width cannot
 access retired or narrower jobs. In Automatic mode, `LiveDemand` chooses the
-helper count from prefix cost, bridged width and measured callback load. On callback
+helper count from prefix cost, bridged width and measured callback load,
+applying Linux fast-core growth and retirement thresholds and macOS workgroup
+width bounds when active (ADR-0114, ADR-0120). On callback
 transport resets with 16 or more owned instances, the live pool shares
 in-process `reset()` calls under the same graph and helper policy and keeps
 bridged resets sequential on the callback. A late in-flight node makes the

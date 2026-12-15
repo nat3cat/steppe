@@ -152,7 +152,7 @@ Result:
 
 Start playback through JACK, native PortAudio, or a device-free dummy.
 
-backend: jack (Linux default), portaudio (macOS/Windows native device), or dummy (default elsewhere, no device). For portaudio, host_api, input_device and output_device select exact names from engine.devices. inputs defaults to 0 (playback only); outputs (the device channels masters can play to, track.set hw_output) defaults to one per physical playback port with JACK (2 to 64) and 2 otherwise. rate defaults to the project rate; a rate given is asked of the device (CoreAudio switches the device's rate when it can, WASAPI converts) or, with JACK on PipeWire, suggested to the graph (node.rate: applied only while the devices are idle and the rate is allowed). force_graph (JACK on PipeWire, default false) instead forces block as the graph's quantum, and rate if given, while the engine runs. PortAudio opens up to 16 native MIDI inputs and outputs; engine.inputs lists their names. Dummy is paced like a device. block: the device block in frames (default 256); the device's period may differ and is reported. anticipative (default true): render ahead of the playhead on worker threads (edits are heard up to 200 ms later); false renders everything in the audio callback. The engine runs at the device's rate (media is resampled; renders stay at the project's rate). Background and live thread capacities follows the app's Audio processing threads preference (Automatic by default); live helpers join each callback with no added latency. memory_lock reports the default-off host-process memory policy: requested, active, and a structured OS error on failure. cpu_idle_latency reports the 20 microsecond PM QoS request: requested by the default-off option, or automatic, held on Linux while a bridged plug-in plays live; released on engine stop. thp_opt_out: on Linux the process is kept out of transparent huge pages while the engine runs (advised_only: regions a plug-in advised keep them). A protection failure does not prevent audio startup. MIDI output refusals are in midi_output_warnings; midi_output_latency reports signed audio-minus-MIDI frames per output. MIDI inputs that refuse to open are skipped: midi_warnings reports each device, numeric os_error, message and corrective hint; audio continues.
+backend: jack (Linux default), portaudio (macOS/Windows native device), or dummy (default elsewhere, no device). For portaudio, host_api, input_device and output_device select exact names from engine.devices. inputs defaults to 0 (playback only); outputs (the device channels masters can play to, track.set hw_output) defaults to one per physical playback port with JACK (2 to 64) and 2 otherwise. rate defaults to the project rate; a rate given is asked of the device (CoreAudio switches the device's rate when it can, WASAPI converts) or, with JACK on PipeWire, suggested to the graph (node.rate: applied only while the devices are idle and the rate is allowed). force_graph (JACK on PipeWire, default false) instead forces block as the graph's quantum, and rate if given, while the engine runs. PortAudio opens up to 16 native MIDI inputs and outputs; engine.inputs lists their names. Dummy is paced like a device. block: the device block in frames (default 256); the device's period may differ and is reported. anticipative (default true): render ahead of the playhead on worker threads (edits are heard up to 200 ms later); false renders everything in the audio callback. The engine runs at the device's rate (media is resampled; renders stay at the project's rate). Background and live thread capacities follow the app's Audio processing threads preference (Automatic by default). hybrid_scheduling defaults to the app preference (Automatic). Set false to leave CPU placement to the OS for this start. True respects a disabled preference. cpu_placement reports the applied policy. Live helpers join each callback with no added latency. memory_lock reports the default-off host-process memory policy: requested, active, and a structured OS error on failure. cpu_idle_latency reports the 20 microsecond PM QoS request: requested by the default-off option, or automatic, held on Linux while a bridged plug-in plays live; released on engine stop. thp_opt_out: on Linux the process is kept out of transparent huge pages while the engine runs (advised_only: regions a plug-in advised keep them). A protection failure does not prevent audio startup. MIDI output refusals are in midi_output_warnings; midi_output_latency reports signed audio-minus-MIDI frames per output. MIDI inputs that refuse to open are skipped: midi_warnings reports each device, numeric os_error, message and corrective hint; audio continues.
 
 Kind: `action`. Exposure: `mcp-tool`.
 
@@ -170,6 +170,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `block` | integer |  | 16.0..4096.0 |  |  |
 | `anticipative` | boolean |  |  |  |  |
 | `force_graph` | boolean |  |  |  |  |
+| `hybrid_scheduling` | boolean |  |  |  |  |
 
 ### Result
 
@@ -504,6 +505,23 @@ Kind: `action`. Exposure: `mcp-tool`.
       "required": ["callback", "live", "renderer", "background"],
       "additionalProperties": false
     },
+    "cpu_placement": {
+      "type": "object",
+      "title": "cpu_placement",
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": ["system", "hybrid", "ideal", "workgroup"]
+        },
+        "preferred_live_helpers": {
+          "type": "integer",
+          "minimum": 0.0,
+          "description": "helpers given preference, excluding the callback"
+        }
+      },
+      "required": ["method", "preferred_live_helpers"],
+      "additionalProperties": false
+    },
     "workgroup": {
       "type": "object",
       "title": "engine_workgroup",
@@ -830,6 +848,7 @@ Kind: `action`. Exposure: `mcp-tool`.
     "anticipation_misses",
     "live_helpers",
     "scheduling",
+    "cpu_placement",
     "workgroup",
     "warnings",
     "memory_lock",
@@ -948,6 +967,10 @@ Result:
     },
     "background": "<any>"
   },
+  "cpu_placement": {
+    "method": "system",
+    "preferred_live_helpers": 0
+  },
   "workgroup": {
     "state": "none",
     "joined": 0,
@@ -988,7 +1011,7 @@ Result:
 
 Engine state: backend, rate, block, device period, latency, xruns.
 
-preparing_audio: source preparation is pending; the previous ready plan stays audible. prepared_version is the last compiled version, preparation_version the pending target (zero when idle); preparation_error explains a failed preparation. plan_latency: plugin delay plus prepared MIDI audio lead in frames; midi_lead_frames reports the latter. midi_inputs/midi_outputs give per-port enabled/timing/loss/warnings, and for outputs what each sends (clock, transport, spp, mtc), as midi.inputs.get/midi.outputs.get. device_latency: frames from the engine's outputs to the device. restart_needed: the device changed rate or went away; engine.stop and engine.start again. midi_devices_changed is advisory: MIDI topology changed but audio keeps running. midi_devices_message asks for an explicit engine restart to pick up the new set; existing port names stay fixed. midi_out_dropped counts hardware output rejections, queue/device loss and pending events discarded at shutdown. midi_output_warnings lists outputs skipped at start; midi_output_latency is signed audio-minus-MIDI latency per output, in frames. deadline compares each callback with its frame budget since start. quanta counts callbacks with frames, over_budget counts overruns, p99_load is the 99th percentile of elapsed time divided by budget (2 means 200% or more), max_us the longest callback. oversize counts blocks silenced, nonfinite_samples counts invalid samples zeroed before the device. sync: external sync (sync.get has the same status with the settings). midi_dropped: MIDI input messages/packets rejected or lost to bounded queues (JACK, native and dummy). midi_warnings lists inputs skipped at start, with device, numeric os_error, message and corrective hint. meter_drops: entries a full ring dropped (the renderer's, the audio callback's) — a track's peak/RMS missed a block, never audio. dropped/voice_dropped count lost plug-in output/voice records. memory_lock reports requested/active and an optional OS error with errno and a corrective hint, including while stopped. Bridges are excluded. cpu_idle_latency reports the owned 20 microsecond request with the same status/error fields, and automatic: held without the option because a bridged plug-in plays live (Linux; an automatic failure is no warning). It affects system idle while held and leaves CPU frequency policy unchanged. thp_opt_out: active, advised_only, inherited (the process was already kept out when the engine started; left as it was, not undone at stop) and an optional error, Linux only (khugepaged collapsing memory would stall audio threads). audio_page_faults: page faults since the engine started; scope audio_threads counts the callback's and live helpers' (Linux), process the whole process's (macOS, Windows, where major is omitted), none while stopped; saturated: the platform's counter stopped at its limit (macOS 32-bit counts), so minor is 0 and major omitted, not counts. live_helpers is the enabled live helper capacity. scheduling: each thread class's policy (none, normal, fifo, rr, high) and priority as applied at start: the device callback, live helpers, renderer and background helpers (real-time below a real-time callback when permitted). workgroup: whether the live helpers joined the device's audio workgroup (macOS CoreAudio; state none, ready, joined, partial or failed, with the helper counts and the last refusal's OS error, message and hint). warnings includes scheduling fallbacks and plan warnings with corrective actions. failed_errors adds structured code, message, path and hint to each failure, and `incident`, the id of the local crash report the bridge's death may have caused (crash.read; the report may not exist), when it died of a signal or an exception. failed_fx lists failed instances, including processing errors, non-finite output and bridge failures. Use fx.restart to recreate an instance. bridge_late counts callback cycles with a missed bridge deadline (the larger of one period and 2 ms). xruns includes these cycles. Late or failed effects pass latency-compensated dry audio and instruments contribute no wet signal. bridge_threads_refused: isolated plugins whose bridge audio thread was refused the scheduling it asked for (it runs at what it had and can fall behind under load; grant real-time scheduling to the user and restart the engine).
+preparing_audio: source preparation is pending; the previous ready plan stays audible. prepared_version is the last compiled version, preparation_version the pending target (zero when idle); preparation_error explains a failed preparation. plan_latency: plugin delay plus prepared MIDI audio lead in frames; midi_lead_frames reports the latter. midi_inputs/midi_outputs give per-port enabled/timing/loss/warnings, and for outputs what each sends (clock, transport, spp, mtc), as midi.inputs.get/midi.outputs.get. device_latency: frames from the engine's outputs to the device. restart_needed: the device changed rate or went away; engine.stop and engine.start again. midi_devices_changed is advisory: MIDI topology changed but audio keeps running. midi_devices_message asks for an explicit engine restart to pick up the new set; existing port names stay fixed. midi_out_dropped counts hardware output rejections, queue/device loss and pending events discarded at shutdown. midi_output_warnings lists outputs skipped at start; midi_output_latency is signed audio-minus-MIDI latency per output, in frames. deadline compares each callback with its frame budget since start. quanta counts callbacks with frames, over_budget counts overruns, p99_load is the 99th percentile of elapsed time divided by budget (2 means 200% or more), max_us the longest callback. oversize counts blocks silenced, nonfinite_samples counts invalid samples zeroed before the device. sync: external sync (sync.get has the same status with the settings). midi_dropped: MIDI input messages/packets rejected or lost to bounded queues (JACK, native and dummy). midi_warnings lists inputs skipped at start, with device, numeric os_error, message and corrective hint. meter_drops: entries a full ring dropped (the renderer's, the audio callback's) — a track's peak/RMS missed a block, never audio. dropped/voice_dropped count lost plug-in output/voice records. memory_lock reports requested/active and an optional OS error with errno and a corrective hint, including while stopped. Bridges are excluded. cpu_idle_latency reports the owned 20 microsecond request with the same status/error fields, and automatic: held without the option because a bridged plug-in plays live (Linux; an automatic failure is no warning). It affects system idle while held and leaves CPU frequency policy unchanged. thp_opt_out: active, advised_only, inherited (the process was already kept out when the engine started; left as it was, not undone at stop) and an optional error, Linux only (khugepaged collapsing memory would stall audio threads). audio_page_faults: page faults since the engine started; scope audio_threads counts the callback's and live helpers' (Linux), process the whole process's (macOS, Windows, where major is omitted), none while stopped; saturated: the platform's counter stopped at its limit (macOS 32-bit counts), so minor is 0 and major omitted, not counts. live_helpers is the enabled live helper capacity. cpu_placement reports system placement, hybrid CPU masks on Linux, ideal processor hints on Windows or the macOS workgroup recommendation. scheduling: each thread class's policy (none, normal, fifo, rr, high) and priority as applied at start: the device callback, live helpers, renderer and background helpers (real-time below a real-time callback when permitted). workgroup: whether the live helpers joined the device's audio workgroup (macOS CoreAudio; state none, ready, joined, partial or failed, with the helper counts and the last refusal's OS error, message and hint). warnings includes scheduling fallbacks and plan warnings with corrective actions. failed_errors adds structured code, message, path and hint to each failure, and `incident`, the id of the local crash report the bridge's death may have caused (crash.read; the report may not exist), when it died of a signal or an exception. failed_fx lists failed instances, including processing errors, non-finite output and bridge failures. Use fx.restart to recreate an instance. bridge_late counts callback cycles with a missed bridge deadline (the larger of one period and 2 ms). xruns includes these cycles. Late or failed effects pass latency-compensated dry audio and instruments contribute no wet signal. bridge_threads_refused: isolated plugins whose bridge audio thread was refused the scheduling it asked for (it runs at what it had and can fall behind under load; grant real-time scheduling to the user and restart the engine).
 
 Kind: `query`. Exposure: `mcp-exec`.
 
@@ -1330,6 +1353,23 @@ Kind: `query`. Exposure: `mcp-exec`.
       "required": ["callback", "live", "renderer", "background"],
       "additionalProperties": false
     },
+    "cpu_placement": {
+      "type": "object",
+      "title": "cpu_placement",
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": ["system", "hybrid", "ideal", "workgroup"]
+        },
+        "preferred_live_helpers": {
+          "type": "integer",
+          "minimum": 0.0,
+          "description": "helpers given preference, excluding the callback"
+        }
+      },
+      "required": ["method", "preferred_live_helpers"],
+      "additionalProperties": false
+    },
     "workgroup": {
       "type": "object",
       "title": "engine_workgroup",
@@ -1656,6 +1696,7 @@ Kind: `query`. Exposure: `mcp-exec`.
     "anticipation_misses",
     "live_helpers",
     "scheduling",
+    "cpu_placement",
     "workgroup",
     "warnings",
     "memory_lock",
@@ -1766,6 +1807,10 @@ Result:
       "policy": "none",
       "priority": 0
     }
+  },
+  "cpu_placement": {
+    "method": "system",
+    "preferred_live_helpers": 0
   },
   "workgroup": {
     "state": "none",

@@ -4,22 +4,23 @@
 // parks within jobs and must never be called from the device callback.
 #pragma once
 
+#include <climits>
+
 #include "supple/base/result.h"
+#include "supple/engine/realtime.h"
 #include "supple/host/clap_host.h"
 #include "thread_startup.h"
 #include "workers.h"
 
-namespace supple::engine {
-class Backend;
-namespace detail {
+namespace supple::engine::detail {
 
 // The Auto helper count: how many helpers a job wakes, from its graph's
 // static cost (TaskGraph::prefixWeight, prefixBridged) and the measured time
 // of callbacks that have ended. Plain state the callback owns (enable() runs
 // on main before the pool is published): no clock, atomics, loops or graph
 // references. It seeds a graph serial unless it is heavy, adds one helper
-// when a callback's p99 passes a share of its period and removes one only
-// after sustained low use, never below the jobs' blocking bridged width.
+// under pressure (sustained before expanding beyond the fast cores), and
+// removes one after quiet windows, never below the blocking bridged width.
 class LiveDemand {
   public:
     static constexpr std::uint32_t kWindow = 128;    // callbacks per p99 estimate
@@ -27,8 +28,9 @@ class LiveDemand {
     static constexpr unsigned kHold = 4;             // quiet windows before removing one
 
     // Main thread, before publication. `elevated`: real-time helpers, which
-    // join sooner, so less pressure adds one.
-    void enable(bool elevated);
+    // join sooner, so less pressure adds one. A workgroup limits CPU width,
+    // while the Linux fast-core count guides growth and retirement.
+    void enable(bool elevated, CpuPlacement placement = {});
     bool enabled() const { return enabled_; }
     // Callback: the helpers for a job on `g`, of `cap` (> 0) it could use.
     unsigned select(const TaskGraph& g, unsigned cap) SUPPLE_RT;
@@ -47,9 +49,11 @@ class LiveDemand {
     bool measured_ = false;  // this callback ran a job with a choice
     bool rebound_ = false;   // a helper was removed and no window has passed since
     std::int64_t upPercent_ = 0;
-    unsigned level_ = 0, floor_ = 0;
-    unsigned hold_ = kHold, quiet_ = 0;             // quiet windows needed, and in a row
-    std::uint32_t seen_ = 0, high_ = 0, busy_ = 0;  // this window's callbacks
+    unsigned level_ = 0, floor_ = 0, ceiling_ = 0;
+    unsigned workgroupLimit_ = UINT_MAX, fastHelpers_ = UINT_MAX;
+    unsigned hold_ = kHold, quiet_ = 0;                        // quiet windows needed, and in a row
+    std::uint32_t seen_ = 0, high_ = 0, busy_ = 0, late_ = 0;  // this window's callbacks
+    void clearWindow() SUPPLE_RT { seen_ = high_ = busy_ = late_ = 0; }
 };
 
 // A job whose tasks share one list (Engine::resetOwned): each task a thread
@@ -98,7 +102,7 @@ class LiveWorkers {
     // Main thread, after configure() and before publication: Auto chooses
     // each job's helpers (LiveDemand). Without it a job takes every helper
     // it can use, as an explicit helper count asks.
-    void enableAuto();
+    void enableAuto(CpuPlacement placement = {});
     const LiveDemand& demand() const { return demand_; }  // the callback's (or a test's)
     // One callback at a time. No helper can access this job after return.
     // The graph's serial tail (TaskGraph::serialFrom) runs on the callback
@@ -159,5 +163,4 @@ class LiveWorkers {
     std::atomic<std::uint64_t> parked_{0};  // a bit per parked helper
 };
 
-}  // namespace detail
-}  // namespace supple::engine
+}  // namespace supple::engine::detail

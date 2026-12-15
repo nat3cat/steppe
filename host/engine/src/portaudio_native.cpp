@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstring>
 #include <mutex>
+#include "hybrid_cpus.h"
 #include "portaudio_api.h"
 #if defined(__APPLE__)
 #include <CoreAudio/CoreAudio.h>
@@ -65,6 +66,9 @@ class MacWorkgroup final : public AudioWorkgroup {
     ~MacWorkgroup() override {
         if (owned_) os_release(group_);
     }
+    int maxParallelThreads() const override {
+        return os_workgroup_max_parallel_threads(group_, nullptr);
+    }
     Status join() override {
         if (joinedGroup)
             return Error("workgroup.join", "the thread already joined an audio workgroup",
@@ -123,15 +127,76 @@ double deviceRate(PaStream*, PaDeviceIndex device) {
 void* streamInfo(PaHostApiTypeId type, bool) {
     if (type != paWASAPI) return nullptr;
     // Shared mode runs at the mix format's rate: let Windows convert any other.
+    // PortAudio would run its callback as an MMCSS "Audio" task, below the
+    // engine's own "Pro Audio" threads: ask for the same task.
     static PaWasapiStreamInfo info = [] {
         PaWasapiStreamInfo setup{};
         setup.size = sizeof(setup);
         setup.hostApiType = paWASAPI;
         setup.version = 1;
-        setup.flags = paWinWasapiAutoConvert;
+        setup.flags = paWinWasapiAutoConvert | paWinWasapiThreadPriority;
+        setup.threadPriority = eThreadPriorityProAudio;
         return setup;
     }();
     return &info;
+}
+// The logical processors by core and efficiency class, or none when the layout
+// is incomplete, unexpected or partly reserved for exclusive use. `system`: the
+// active processors of the only group. Parked processors count: parking
+// follows the load of the moment.
+std::vector<HybridCpu> hybridCpus(DWORD_PTR system) {
+    ULONG length = 0;
+    (void)GetSystemCpuSetInformation(nullptr, 0, &length, nullptr, 0);
+    std::vector<std::byte> buffer(length);
+    if (!length ||
+        !GetSystemCpuSetInformation(reinterpret_cast<PSYSTEM_CPU_SET_INFORMATION>(buffer.data()),
+                                    length, &length, nullptr, 0))
+        return {};
+    std::vector<HybridCpu> cpus;
+    DWORD_PTR listed = 0;
+    for (ULONG at = 0; at < length;) {
+        // The entries are variable-sized, and unknown types are skipped.
+        SYSTEM_CPU_SET_INFORMATION entry{};
+        if (length - at < sizeof(entry)) return {};
+        std::memcpy(&entry, buffer.data() + at, sizeof(entry));
+        if (entry.Size < sizeof(entry) || entry.Size > length - at) return {};
+        at += entry.Size;
+        if (entry.Type != CpuSetInformation) continue;
+        const auto& cpu = entry.CpuSet;
+        if (cpu.Group != 0 || cpu.LogicalProcessorIndex >= sizeof(system) * 8 || cpu.Allocated)
+            return {};
+        listed |= DWORD_PTR{1} << cpu.LogicalProcessorIndex;
+        cpus.push_back({cpu.LogicalProcessorIndex, cpu.CoreIndex, cpu.EfficiencyClass});
+    }
+    if (listed != system) return {};
+    return cpus;
+}
+// Ideal processors are hints: the scheduler still moves a thread when its own
+// is busy. Anyone who narrowed this process or its helpers, by affinity or by
+// CPU Sets, already chose where they run, so nothing is hinted then.
+std::size_t hintLiveThreads(std::span<const std::thread::native_handle_type> live) {
+    DWORD_PTR process = 0, system = 0;
+    ULONG sets = 0;
+    if (live.empty() || GetActiveProcessorGroupCount() != 1 ||
+        !GetProcessAffinityMask(GetCurrentProcess(), &process, &system) || process != system ||
+        !GetProcessDefaultCpuSets(GetCurrentProcess(), nullptr, 0, &sets) || sets != 0)
+        return 0;
+    for (const auto thread : live) {
+        GROUP_AFFINITY affinity{};
+        if (!GetThreadGroupAffinity(thread, &affinity) || affinity.Group != 0 ||
+            affinity.Mask != system || !GetThreadSelectedCpuSets(thread, nullptr, 0, &sets) ||
+            sets != 0)
+            return 0;
+    }
+    return hintAllOrNone(preferredHelperCpus(hybridCpus(system), live.size()),
+                         [&](std::size_t helper, unsigned cpu, unsigned& previous) {
+                             PROCESSOR_NUMBER ideal{}, before{};
+                             ideal.Number = static_cast<BYTE>(cpu);
+                             if (!SetThreadIdealProcessorEx(live[helper], &ideal, &before))
+                                 return false;
+                             previous = before.Number;
+                             return true;
+                         });
 }
 #endif
 const PortAudioApi api{initialize,
@@ -159,7 +224,12 @@ const PortAudioApi api{initialize,
                        nullptr,
 #endif
                        true,
-                       streamInfo};
+                       streamInfo,
+#if defined(_WIN32)
+                       hintLiveThreads};
+#else
+                       nullptr};
+#endif
 #if defined(_WIN32)
 thread_local HANDLE mmcss = nullptr;
 #endif
@@ -181,10 +251,12 @@ Status prepareDeviceThread(double rate, std::uint32_t block, bool live) {
 #if defined(_WIN32)
     (void)rate;
     (void)block;
+    // When WASAPI gets its Pro Audio task, PortAudio leaves the callback at
+    // normal, between live helpers and render-ahead work. ASIO sets its own.
     DWORD index = 0;
     mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &index);
     if (!mmcss ||
-        !AvSetMmThreadPriority(mmcss, live ? AVRT_PRIORITY_CRITICAL : AVRT_PRIORITY_HIGH)) {
+        !AvSetMmThreadPriority(mmcss, live ? AVRT_PRIORITY_CRITICAL : AVRT_PRIORITY_LOW)) {
         const auto code = GetLastError();
         if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
         mmcss = nullptr;

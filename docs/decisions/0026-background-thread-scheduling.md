@@ -19,6 +19,10 @@ themselves as they start, through one all-or-none startup barrier, and every
 one of them goes back to normal if any refuses (`specs/engine.md`, "How it is
 applied"). The rule's outcome is unchanged.
 
+**Amendment, 2026-12-15:** [ADR-0120](0120-hybrid-cpu-scheduling.md) adds
+Automatic hybrid CPU placement for live threads only while keeping the
+renderer, background pool and bridge processes under OS placement.
+
 ## Context
 
 The renderer renders up to 200 ms ahead of the device callback. It works

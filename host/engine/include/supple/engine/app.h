@@ -241,6 +241,7 @@ struct EngineStatus : DeviceReadout {
     bool anticipative = false;  // rendering ahead on the worker pool (ADR-0012)
     std::int64_t liveHelpers = 0;
     EngineScheduling scheduling;  // recorded at start; "none" while stopped
+    CpuPlacement cpuPlacement;
     EngineWorkgroup workgroup;
     std::vector<std::string> warnings;
     RuntimeProtectionStatus memoryLock;
@@ -373,7 +374,8 @@ struct EngineDeviceOptions {
     double rate = 0;  // zero: project rate; otherwise asked of the device or graph
     // outputs 0: JACK opens one per physical playback port (2-64), others 2.
     std::uint32_t inputs = 0, outputs = 0;
-    bool forceGraph = false;  // JACK on PipeWire: force the block and rate while running
+    bool forceGraph = false;       // JACK on PipeWire: force the block and rate while running
+    bool hybridScheduling = true;  // allow the app preference for this device start
 };
 
 class EngineApp : public cmd::Host {
@@ -803,6 +805,10 @@ class EngineApp : public cmd::Host {
     // when EngineOptions::workers is -1; explicit helper counts take precedence.
     unsigned audioThreadLimit() const { return audioThreadLimit_; }
     Status setAudioThreadLimit(unsigned limit);
+    // Like the thread limit, this applies on the next start. Either the app
+    // preference or the per-start EngineOptions can opt out.
+    bool hybridScheduling() const { return hybridScheduling_; }
+    void setHybridScheduling(bool enabled) { hybridScheduling_ = enabled; }
     // Saved intent; applies now if running, otherwise on successful start.
     Status setMemoryLock(bool requested);
     const RuntimeProtectionStatus& memoryLockStatus() const;
@@ -1132,6 +1138,7 @@ class EngineApp : public cmd::Host {
     std::shared_ptr<const RackClip> rackClipboard_;
     model::Monitor defaultMonitor_ = model::Monitor::On;
     unsigned audioThreadLimit_ = 0;
+    bool hybridScheduling_ = true;
     std::unique_ptr<detail::RuntimeProtection> protections_;
     // Page faults of the engine's deadline threads, from when each was first
     // seen (Linux), or of the process from the engine's start.

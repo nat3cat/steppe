@@ -72,6 +72,7 @@ class JackBackend : public Backend {
     std::string name() const override { return "jack"; }
     bool ownsThread() const override { return true; }
     unsigned liveThreadCapacity() const override;
+    Result<CpuPlacement> placeLiveThreads(const LiveThreads&) override;
     Status prepareLiveThread(std::thread::native_handle_type thread) override;
     ThreadPolicy callbackPolicy() override;  // the client thread's (jack_client_thread_id)
     Stats stats() const;

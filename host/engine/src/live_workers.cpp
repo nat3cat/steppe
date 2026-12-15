@@ -26,8 +26,11 @@ constexpr std::int64_t kUpElevated = 28, kUpNormal = 40, kBusyPercent = 15;
 constexpr unsigned kMaxHold = 64;
 }  // namespace
 
-void LiveDemand::enable(bool elevated) {
+void LiveDemand::enable(bool elevated, CpuPlacement placement) {
     enabled_ = true;
+    const auto preferred = static_cast<unsigned>(placement.preferredLiveHelpers);
+    workgroupLimit_ = placement.method == CpuPlacement::Method::Workgroup ? preferred : UINT_MAX;
+    fastHelpers_ = placement.method == CpuPlacement::Method::Hybrid ? preferred : UINT_MAX;
     upPercent_ = elevated ? kUpElevated : kUpNormal;
 }
 
@@ -41,16 +44,25 @@ unsigned LiveDemand::select(const TaskGraph& g, unsigned cap) SUPPLE_RT {
         const std::uint64_t was = std::uint64_t{shape_.tasks} + shape_.weight;
         const std::uint64_t weight = std::uint64_t{shape.tasks} + shape.weight;
         const std::uint64_t carried = was == 0 ? 0 : (level_ * weight + was / 2) / was;
+        auto seed = weight / kWeightPerHelper;
+        // A wide graph can settle below its initial estimate when only a
+        // few instruments sound. Preserve that saving across small edits.
+        // Large increases in cost can still bring extra helpers back via
+        // the proportional carry. A fresh or saturated graph seeds in full.
+        if (level_ < ceiling_ && was / kWeightPerHelper > fastHelpers_)
+            seed = std::min<std::uint64_t>(seed, fastHelpers_);
         const unsigned width = std::min(shape.parallelism, shape.bridged);
         floor_ = std::min(cap, width > 0 ? width - 1 : 0u);
+        ceiling_ = std::clamp(workgroupLimit_, floor_, cap);
         level_ = static_cast<unsigned>(
-            std::clamp<std::uint64_t>(std::max(weight / kWeightPerHelper, carried), floor_, cap));
+            std::clamp<std::uint64_t>(std::max(seed, carried), floor_, ceiling_));
         shape_ = shape;
         hold_ = kHold;
-        quiet_ = seen_ = high_ = busy_ = 0;
+        quiet_ = 0;
+        clearWindow();
         rebound_ = false;
     }
-    measured_ = measured_ || cap > floor_;
+    measured_ = measured_ || ceiling_ > floor_;
     return level_;
 }
 
@@ -59,20 +71,30 @@ void LiveDemand::endCallback(std::int64_t elapsedNs, std::int64_t budgetNs) SUPP
     measured_ = false;
     if (budgetNs <= 0) return;
     ++seen_;
+    if (elapsedNs > budgetNs) ++late_;
     if (elapsedNs * 100 > budgetNs * upPercent_) ++high_;
-    if (elapsedNs * 100 > budgetNs * kBusyPercent) ++busy_;
-    // More than one high callback of a window: its p99 is high, whether the
-    // window has ended or not (kGrowAfter at the least). A spike is one.
-    if (high_ > 1 && seen_ >= kGrowAfter) {
+    // A wide graph may have few sounding instruments. Let the extra helpers
+    // retire once the p99 stays below the real-time growth threshold. The
+    // fast group still needs much quieter windows before it shrinks.
+    const auto busy = level_ > fastHelpers_ ? kUpElevated : kBusyPercent;
+    if (elapsedNs * 100 > budgetNs * busy) ++busy_;
+    // Two high callbacks put the window's p99 over the threshold. Beyond
+    // the fast cores a new helper can become the last finisher on every
+    // note attack. Require sustained pressure (> 1/8 of a window) there.
+    // Repeated overruns also count, even when a plug-in only has heavy
+    // work once per hop. Two isolated stalls alone never trigger a spill.
+    const auto tolerated = level_ >= fastHelpers_ ? kWindow / 8 : 1u;
+    if ((high_ > tolerated || late_ > 2) && seen_ >= kGrowAfter) {
         if (rebound_) hold_ = std::min(hold_ * 2, kMaxHold);  // the last removal was one too many
-        level_ = std::min(level_ + 1, shape_.cap);
+        level_ = std::min(level_ + 1, ceiling_);
         rebound_ = false;
-        quiet_ = seen_ = high_ = busy_ = 0;
+        quiet_ = 0;
+        clearWindow();
         return;
     }
     if (seen_ < kWindow) return;
     // A window without pressure. Remove a helper after hold_ in a row whose
-    // p99 was under kBusyPercent.
+    // p99 was at or below the busy threshold.
     quiet_ = busy_ > 1 ? 0 : quiet_ + 1;
     rebound_ = false;
     if (quiet_ >= hold_ && level_ > floor_) {
@@ -80,7 +102,7 @@ void LiveDemand::endCallback(std::int64_t elapsedNs, std::int64_t budgetNs) SUPP
         quiet_ = 0;
         rebound_ = true;
     }
-    seen_ = high_ = busy_ = 0;
+    clearWindow();
 }
 
 LiveWorkers::LiveWorkers(unsigned helpers) : LiveWorkers(helpers, Hooks{}) {}
@@ -139,9 +161,9 @@ ThreadPolicy LiveWorkers::policy() {
                                               : threadPolicy(threads_.front().native_handle());
 }
 
-void LiveWorkers::enableAuto() {
+void LiveWorkers::enableAuto(CpuPlacement placement) {
     const ThreadPolicy helper = policy();
-    demand_.enable(helper.realtime() || helper.kind == ThreadPolicy::Kind::High);
+    demand_.enable(helper.realtime() || helper.kind == ThreadPolicy::Kind::High, placement);
 }
 
 void LiveWorkers::help(TaskGraph& g, Fn fn, void* context, int self) SUPPLE_RT {

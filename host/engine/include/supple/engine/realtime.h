@@ -451,6 +451,24 @@ struct WorkgroupStatus {
     std::string message, hint;
 };
 
+// Main-thread view at startup. The helper handles are borrowed in wake order
+// for placeLiveThreads only. Linux also supplies the thread observed in the
+// device's own callback.
+struct LiveThreads {
+    using Handle = std::thread::native_handle_type;
+    Handle callback{};
+    std::span<const Handle> helpers{};
+    bool automatic = true;
+};
+
+// Applied CPU placement, independent of the scheduling priority. The preferred
+// live helpers exclude the callback and can be fewer than the available pool.
+struct CpuPlacement {
+    enum class Method { System, Hybrid, Ideal, Workgroup };
+    Method method = Method::System;
+    std::int64_t preferredLiveHelpers = 0;
+};
+
 // An audio device driver. The callback runs on the backend's audio thread.
 // Contract for stop(): after the last audio cycle and before stop() returns,
 // the backend calls the callback once more with frames == 0 on its audio
@@ -482,6 +500,10 @@ class Backend {
     // Normal/dummy backends keep normal scheduling. RT backends MUST override
     // this and refuse unsafe scheduling/capacity (engine then runs serially).
     virtual unsigned liveThreadCapacity() const { return 64; }
+    // Once per start after setting live priorities and before publishing any job.
+    // Unsupported placement leaves the system policy intact. An error means
+    // the live pool is no longer safe to publish and must be discarded.
+    virtual Result<CpuPlacement> placeLiveThreads(const LiveThreads&) { return CpuPlacement{}; }
     virtual Status prepareLiveThread(std::thread::native_handle_type) {
         return Error("engine.live_threads", "backend does not support live helper scheduling", {},
                      "use Audio processing threads Limit 1 or a backend supporting live helpers");
@@ -701,6 +723,9 @@ struct EngineOptions {
     // path reaches are left alone. Off: the device gets the program as is
     // (tests comparing raw captures across such cuts).
     bool smoothTransport = true;
+    // Use the backend's hybrid CPU policy where available. Off keeps the
+    // system's CPU placement and the usual audio thread priorities.
+    bool hybridScheduling = true;
 };
 
 // Output values remain in the host event domain (VST3 normalized). Main-thread
@@ -977,6 +1002,7 @@ class Engine {
     // for a class without threads, and for all while stopped. Main thread.
     struct Scheduling {
         ThreadPolicy callback, live, renderer, background;
+        CpuPlacement placement;
     };
     const Scheduling& scheduling() const { return control().scheduling_; }
 
@@ -1324,6 +1350,7 @@ class Engine {
     static constexpr int kRendererTransportTries = 64;
     void rendererLoop(std::uint64_t firstEpoch);
     void scheduleBackground();  // main thread, start(): renderer and pool policy
+    void publishLiveWorkers(Backend& backend);
     // The background policy start() asks for under the callback's (ADR-0026),
     // or why none: for the renderer and `helpers` pool threads.
     struct BackgroundRequest {
@@ -2139,7 +2166,7 @@ class Engine {
             std::atomic<std::uint64_t> rateClockSequence_{0};
             std::atomic<std::int64_t> rtStream_{0};     // (frames played in the epoch)
             std::atomic<std::uint64_t> rtPosEpoch_{0};  // ...in this epoch
-            // The thread the last cycle ran on (Linux), for deadlineThreads().
+            // Linux only, for start-time CPU placement and deadlineThreads().
             std::atomic<std::thread::native_handle_type> callbackThread_{};
         };
         Played played;

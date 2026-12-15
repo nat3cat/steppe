@@ -4,6 +4,8 @@
 #include <portaudio.h>
 #include <cstdint>
 #include <memory>
+#include <span>
+#include <thread>
 #include "supple/base/result.h"
 namespace supple::engine::detail {
 // Setup/teardown belong to the owner; stream info/state may also be read by
@@ -14,6 +16,8 @@ namespace supple::engine::detail {
 class AudioWorkgroup {
   public:
     virtual ~AudioWorkgroup() = default;
+    // Recommended parallel width for the device deadline. Zero if unknown.
+    virtual int maxParallelThreads() const = 0;
     // Joins the calling thread (which must already have its real-time policy).
     // An error's code is "workgroup.join" and its path the OS error number.
     virtual Status join() = 0;
@@ -50,6 +54,10 @@ struct PortAudioApi {
     // shared mode converts any rate; CoreAudio switches the device's nominal
     // rate when `changeRate` (and converts what the device cannot run).
     void* (*streamInfo)(PaHostApiTypeId type, bool changeRate) = nullptr;
+    // Optional: advisory hints towards the fast cores of a hybrid CPU, for the
+    // first live helpers in wake order. Returns how many got one. On a
+    // refusal, try to restore earlier hints and report zero.
+    std::size_t (*hintLiveThreads)(std::span<const std::thread::native_handle_type>) = nullptr;
 };
 const PortAudioApi* nativePortAudioApi();
 #if defined(__APPLE__)

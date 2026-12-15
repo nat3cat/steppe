@@ -7,6 +7,11 @@
 [engine contract](../specs/engine.md) §1.6, §2.1–§2.3, §4 and plug-in
 notifications.
 
+**Amendment, 2026-12-15:** [ADR-0120](0120-hybrid-cpu-scheduling.md) refines
+Automatic `LiveDemand` expansion, retirement and edit carryover around Linux
+fast-core width and bounds Automatic width on macOS by the device workgroup
+recommendation.
+
 ## Context
 
 Device callbacks lacked deadline telemetry, oversize block guards on both

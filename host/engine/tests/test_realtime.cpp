@@ -1136,6 +1136,9 @@ TEST_CASE("the engine plays through the JACK backend (a stand-in libjack)" *
     JackBackend backend(o);
     Engine engine(pool, media);
     REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    // The stand-in client runs at normal priority, even on a hybrid machine.
+    CHECK_FALSE(engine.scheduling().callback.realtime());
+    CHECK(engine.scheduling().placement.method == CpuPlacement::Method::System);
     REQUIRE(engine.load(synthSession(0.0)));
     engine.play();
     for (int i = 0; i < 5000 && fake.outputPeak("supple:out_1") <= 0.01f; ++i)
@@ -6398,6 +6401,84 @@ ThreadPolicy elevated(int) { return {Kind::High, 0}; }
     return false;
 }
 }  // namespace
+
+TEST_CASE("the automatic live pool honours the device workgroup width on the first job") {
+    struct Device : DummyBackend {
+        Device() : DummyBackend({}) {}
+        // Step this device between checks so the callback's demand is safe to inspect.
+        bool ownsThread() const override { return true; }
+        CpuPlacement recommendation{};
+        Result<CpuPlacement> placeLiveThreads(const LiveThreads& threads) override {
+            CHECK(threads.automatic);
+            return recommendation;
+        }
+    } backend;
+    auto pool = makePool();
+    MediaCache media;
+    Engine engine(pool, media, {.anticipative = false});
+    const auto session = synthSession(-30, nullptr, 16);
+    auto firstJob = [&](CpuPlacement placement) {
+        backend.recommendation = placement;
+        REQUIRE(engine.start(backend, {.blockSize = 64}));
+        REQUIRE(engine.load(session));
+        engine.play();
+        backend.run(1);
+        const auto helpers = EngineTestAccess::liveDemand(engine);
+        if (engine.liveHelpers() && placement.method == CpuPlacement::Method::System)
+            CHECK(helpers > 0);
+        engine.stop();
+        return helpers;
+    };
+    const auto ordinary = firstJob({});
+    CHECK(firstJob({CpuPlacement::Method::Workgroup, 0}) == 0);
+    CHECK(firstJob({CpuPlacement::Method::Workgroup, 1}) == std::min(ordinary, 1u));
+    CHECK(firstJob({CpuPlacement::Method::Ideal, 1}) == ordinary);
+}
+
+TEST_CASE("CPU placement runs once before publication, respects opt-out and fails safely") {
+    struct BackendProbe : ReportingBackend {
+        BackendProbe() : ReportingBackend(kNormal) {}
+        unsigned calls = 0, configured = 0;
+        bool fail = false;
+        Status prepareLiveThread(std::thread::native_handle_type) override {
+            ++configured;
+            return okStatus();
+        }
+        Result<CpuPlacement> placeLiveThreads(const LiveThreads& threads) override {
+            ++calls;
+            CHECK_FALSE(threads.automatic);
+            CHECK(threads.helpers.size() == configured);
+            if (fail)
+                return Error("engine.cpu_placement", "test rollback failure", {}, "check affinity");
+            return CpuPlacement{CpuPlacement::Method::Hybrid, configured};
+        }
+    };
+    for (bool enabled : {false, true}) {
+        auto pool = makePool();
+        MediaCache media;
+        BackendProbe backend;
+        Engine engine(pool, media, {.workers = 1, .hybridScheduling = enabled});
+        for (bool fail : {false, true}) {
+            backend.fail = fail;
+            backend.configured = 0;
+            REQUIRE(engine.start(backend, {.blockSize = 128}));
+            CHECK(backend.calls == (enabled ? (fail ? 2 : 1) : 0));
+            const auto placement = engine.scheduling().placement;
+            const bool applied = enabled && !fail;
+            CHECK(placement.method ==
+                  (applied ? CpuPlacement::Method::Hybrid : CpuPlacement::Method::System));
+            CHECK(placement.preferredLiveHelpers == (applied ? backend.configured : 0));
+            CHECK(engine.liveHelpers() == (enabled && fail ? 0 : backend.configured));
+            REQUIRE(engine.load(parallelLive(2)));
+            if (enabled && fail)
+                CHECK(std::ranges::any_of(engine.warnings(), [](const auto& warning) {
+                    return warning.find("test rollback failure") != std::string::npos;
+                }));
+            engine.stop();
+            CHECK(engine.scheduling().placement.method == CpuPlacement::Method::System);
+        }
+    }
+}
 
 TEST_CASE("background threads run real-time below a real-time callback (ADR-0026)") {
     auto pool = makePool();

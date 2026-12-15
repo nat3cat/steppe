@@ -12,8 +12,9 @@ float polynomial curves and double-precision dither), ADR-0116 (device
 transport smoothing, gap re-priming and interim monitoring), ADR-0117 (playrate
 scalar edit agreement, converter-dependent lookahead and unity glide
 continuity), ADR-0118 (priming launched clips), ADR-0119 (streaming stretch and
-rate bounds), ARCHITECTURE §3 (threads, channels, RT rules, main-thread
-budget), §6 (bridging, latency changes).
+rate bounds), ADR-0120 (hybrid CPU scheduling for live audio), ARCHITECTURE
+§3 (threads, channels, RT rules, main-thread budget), §6 (bridging, latency
+changes).
 **Code:** `host/engine` (`supple::engine`), with plugin hosting and the
 bridge process in `host/clap-host`.
 
@@ -2242,6 +2243,15 @@ total process thread limit. Already running pools and offline export's
 graph-aware
 participation; an explicit limit is also graph-bounded.
 
+`EngineApp::setHybridScheduling` sets the application preference for hybrid CPU
+placement (default `true`, Automatic where supported). The GUI persists this as
+`hybrid_scheduling` in `supple.preferences/1.12` (gui.md). Like the thread
+limit, changes apply on the next engine start. `EngineOptions::hybridScheduling`
+and `EngineDeviceOptions::hybridScheduling` default to `true`, so an
+`engine.start` call with `hybrid_scheduling: false` opts out for that start and
+for its automatic device recovery, while passing `true` or omitting it still
+honors an application-level opt-out (ADR-0120).
+
 DSP tasks are RT-safe; ADR-0013 separately permits synchronous bridge futex
 wake/wait with a failure deadline on background threads, never in the device
 callback.
@@ -2285,19 +2295,24 @@ classes from it, all process-local:
   all or none through one startup barrier (as with a device's own policy):
   if any of them refuses, every one goes back to normal, and the start waits
   for that before it reads back what each holds.
-- **Lifetime.** Threads end at `stop()`, so nothing is restored. CPU affinity
-  is never changed: threads keep the inherited mask.
+- **Lifetime.** Threads end at `stop()`, so nothing is restored for owned
+  threads. The renderer, background pool, offline renders and bridge processes
+  keep inherited OS CPU placement. Live callback and live helper CPU placement
+  follows **Hybrid CPU scheduling** below (ADR-0120).
 - **Bridges.** `host::setBridgeAudioPolicy` carries the applied background
   policy to bridged instances while the engine runs (normal otherwise), and
   `host::setLiveBridgeAudioPolicy` the callback's policy for live calls
   (ADR-0081): each bridge audio thread takes the class each command asks
   for (§5). `engine.status.bridge_threads_refused` lists the isolated FX
   whose bridge thread was refused it.
-- **Reporting.** `Engine::scheduling()` records each class's applied policy
-  at start (None for a class without threads, and for all while stopped).
-  `engine.start` and `engine.status` report it as `scheduling`: `callback`,
-  `live`, `renderer` and `background` objects, each with `policy` (`none`,
-  `normal`, `fifo`, `rr`, `high`) and `priority` (0..99).
+- **Reporting.** `Engine::scheduling()` records each class's applied policy and
+  `CpuPlacement` (`placement`) at start (`None` for a class without threads,
+  and for all while stopped, with `placement` at `System` and zero).
+  `engine.start` and `engine.status` report `scheduling` (`callback`, `live`,
+  `renderer` and `background` objects, each with `policy`: `none`, `normal`,
+  `fifo`, `rr`, `high` and `priority`: 0..99) and `cpu_placement` (`method`:
+  `system`, `hybrid`, `ideal` or `workgroup`, and `preferred_live_helpers`,
+  excluding the callback).
 
 **Thread names.** Every audio thread the host creates names itself when it
 starts (`nameThread`, core-base `supple/base/thread.h`; Linux keeps 15 bytes),
@@ -2363,7 +2378,19 @@ counters. Over 128-callback windows (growing after at least 16 callbacks), more
 than one callback above 28% of period (elevated helpers) or 40% (normal helpers)
 adds one helper up to cap, doubling quiet hold up to 64 windows on immediate
 rebound. After `hold` (initially 4) consecutive windows with at most one
-callback above 15% of period, one helper is removed down to the floor.
+callback above 15% of period, one helper is removed down to the floor. With
+Linux `hybrid` placement (`fastHelpers_ = preferred_live_helpers`, ADR-0120),
+growing past `fastHelpers_` requires sustained pressure: 17 high callbacks
+above 28% in 128 (`high_ > 128 / 8`) or 3 full budget overruns
+(`elapsedNs > budgetNs`), earliest after 16 callbacks. Retirement above
+`fastHelpers_` uses the 28% elevated threshold across `hold` quiet windows.
+When a wide graph settles below its initial estimate, learned reductions
+survive small edits by capping the fresh seed at `fastHelpers_`, while
+proportional weight carry scales up on large cost increases and cold heavy or
+saturated graphs seed in full. With macOS `workgroup` placement, the automatic
+ceiling is clamped to `clamp(preferred_live_helpers, floor, cap)`, so the
+blocking bridged floor takes precedence. Explicit worker counts retain full
+capped concurrency on all platforms.
 
 On transport resets (`Engine::resetOwned`), when a callback executor (`Callback`
 or `Live`) owns 16 or more instances, its graph has `parallelism > 1` and the
@@ -2381,12 +2408,45 @@ capacity to common CPUs minus one. `SCHED_FIFO`/`RR` callbacks require
 `SCHED_FIFO` helpers at the same priority (trying
 `jack_acquire_real_time_scheduling`, then pthread scheduling within
 `RLIMIT_RTPRIO`, and verifying the result). Non-RT JACK uses normal helpers.
-Failed setup disables the pool and warns. Affinity and system config stay
-untouched, and external affinity changes need an engine restart. The backend
+Failed setup disables the pool and warns. System config stays untouched, and
+external affinity changes need an engine restart. The backend
 stops before helpers are destroyed. `engine.start` and `engine.status` report
-enabled capacity (`live_helpers`) and `warnings` (zero and empty when stopped,
-with optional process-control failures still reported). Automatic enables
-adaptive live processing, and Limit 1 disables helpers on next start.
+enabled capacity (`live_helpers`), `cpu_placement` and `warnings` (zero,
+`system` and empty when stopped, with optional process-control failures still
+reported). Automatic enables adaptive live processing, and Limit 1 disables
+helpers on next start.
+
+**Hybrid CPU scheduling (ADR-0120).** After setting live helper priorities and
+before publishing `LiveWorkers` to callbacks, `Engine::publishLiveWorkers`
+calls `Backend::placeLiveThreads(const LiveThreads&)` on the control thread
+when `hybridScheduling` is enabled and `backend.ownsThread()` is true. GUI
+threads, the anticipative renderer and background pool, offline renders,
+device drivers and bridge processes always remain under OS placement, and no
+system configuration is modified.
+
+On Linux JACK (`JackPlacement`), placement runs only when the callback runs
+real-time (`SCHED_FIFO` or `SCHED_RR`), the thread observed in the first
+callback matches `jack_client_thread_id`, the control thread, callback thread
+and every live helper have unrestricted affinity masks matching
+`/sys/devices/system/cpu/online`, and helper count is strictly below the online
+CPU count. Sysfs discovery requires symmetric `topology/core_cpus_list` groups,
+uniform class per physical core and at least two fast physical cores
+(`P >= 2`), read from disjoint `cpu_core` and `cpu_atom` PMU lists covering
+all online CPUs or from `cpu_capacity` with exactly two well-separated levels
+(`low * 8 <= high * 7`). One logical sibling per fast core forms `first`,
+shared by the callback and the first `min(helpers, P - 1)` live helpers in
+wake order (`method: "hybrid"`, `preferred_live_helpers = min(helpers, P - 1)`).
+Extra live helpers share `extra` (the remaining online CPUs, including
+efficient cores and unused SMT siblings). Helper masks are written first and
+the borrowed callback mask last, with every `pthread_setaffinity_np` write
+verified by `pthread_getaffinity_np` readback. Any refusal or mismatch rolls
+back all written masks to `online` with readback verification. Clean rollback
+leaves `system` placement. Failed rollback returns `engine.cpu_placement`,
+records a start warning and discards the unpublished live pool so callbacks run
+serially. On `JackBackend::stop()`, `JackPlacement::restore` restores the
+borrowed callback thread's saved mask only when `jack_client_thread_id` still
+matches that thread and its current mask equals the applied mask. macOS and
+Windows placement are defined under **Native device backend** below.
 
 ### 2.3 The RT cycle
 
@@ -3878,13 +3938,14 @@ decimal integers. Command schemas still validate the device/transport ranges.
 The engine registers the session-model §7 command catalogue on the command
 bus and exposes it through the control protocol (Unix socket), Lua and MCP (proxy
 or in-process). Engine-specific commands are `engine.start {backend, device,
-rate, block}`, `engine.stop`, `engine.status` and `engine.settings.set
+rate, block, hybrid_scheduling}`, `engine.stop`, `engine.status` and `engine.settings.set
 {render_ahead_ms, worker_threads, …}`. `engine.status` (`EngineApp::engineStatus()`)
 returns the full engine snapshot, including backend, rate, block, period,
 latencies, xruns (device xruns plus `bridge_late`, the callback cycles a
 bridged plug-in made late, ADR-0081), `bridge_timing` (live bridged call waits
 and overrun causes, §5), callback deadlines (§2.3), anticipation misses, process
-errors, meter drops, MIDI state, scheduling, warnings, sync and `failed_fx` /
+errors, meter drops, MIDI state, scheduling, `cpu_placement` (`method`,
+`preferred_live_helpers`, ADR-0120), `workgroup`, warnings, sync and `failed_fx` /
 `failed_errors`. For frequent GUI updates, `EngineApp::deviceReadout()` returns
 the `DeviceReadout` base fields from one `Backend::status()` read (`running`,
 `backend`, `sampleRate`, `block`, `period`, `deviceLatency`, `xruns`,
@@ -4058,12 +4119,14 @@ snapshot of every frontier ring or an assertion about minimum wake latency.
 It is null when there is no sampled anticipative boundary (including an
 all-live graph); observations and anticipation misses are reported separately.
 
-`tools/bench` accepts 64/128-frame requests. Run JSON is
-`supple.capacity-run/2.5` (`tools/bench/README.md` lists what 2.2 to 2.5
-add: scheduling, `bridge_timing`, on Linux per-thread `threads`, and page
-faults per thread and as `engine.status` counts them, and the idle-latency
-hold and huge-page setting in effect): `xruns` is a JACK server counter delta or null for
-paced runs; `live_helpers` reports enabled live capacity (0: serial);
+`tools/bench` accepts 16 to 4096 frames per block and `--hybrid-scheduling
+on|off` (default `on`, B1 JACK). B1 run JSON uses `supple.capacity-run/2.6`. It
+records the `hybrid_scheduling` request and the actual `cpu_placement` so a
+comparison can detect OS fallback. `preferred_live_helpers` excludes the
+callback, and paced or non-RT JACK runs always report `system` placement.
+`tools/bench/README.md` lists the fields added in each version.
+`xruns` is a JACK server counter delta or null for paced runs.
+`live_helpers` reports enabled live capacity (zero means serial).
 `synthetic_over_budget` and `synthetic_late_wakes` are paced-only
 counters (null for JACK). Callback `over_budget` is a duration test, never a
 hardware xrun count. Requested block, granted quantum/rate and
@@ -4798,8 +4861,8 @@ measured interval, and each thread's on Linux (`tools/bench/README.md`). On macO
 
 `EngineApp::serviceWaitable()` borrows its relay's typed source; `serviceFd()`
 remains POSIX compatibility (-1 on Windows). Headless loops/MCP wait on the typed
-source. Dummy/offline scheduling stays normal. Linux FIFO/affinity/rlimit behavior
-is unchanged. Windows High is a verified thread priority, macOS High a self-applied
+source. Dummy/offline scheduling stays normal. Linux live affinity follows
+§2.2 (ADR-0120). Windows High is a verified thread priority, macOS High a self-applied
 QoS class; neither promises real-time callback scheduling. Backend helper setup
 remains mandatory for real-time live multiprocessing. Process memory locking with
 future/on-fault semantics and the CPU latency-device preference report unsupported
@@ -4869,8 +4932,9 @@ The Linux build compiles the driver-independent wrapper for fake-driver tests,
 but never builds or initializes the PortAudio library.
 
 `engine.start` accepts backend `jack|portaudio|dummy` and optional `host_api`,
-`input_device`, `output_device`, `rate` (1..768000), `inputs` (0..64) and `outputs`
-(2..64). Native stream audio inputs default to zero, outputs to two (the
+`input_device`, `output_device`, `rate` (1..768000), `inputs` (0..64), `outputs`
+(2..64) and `hybrid_scheduling` (boolean, defaulting to the application
+preference, ADR-0120). Native stream audio inputs default to zero, outputs to two (the
 GUI asks for every output of the chosen device, up to 64); JACK registers one
 output per physical playback port, 2 to 64, unless `outputs` is given. The
 engine writes every opened output channel (Device outputs, §2.3). Both
@@ -4883,11 +4947,15 @@ dummy (the GUI starts the saved device instead, ADR-0050); Linux's existing
 default stays JACK. An explicit `rate` sets `PortAudioOptions::changeDeviceRate`:
 CoreAudio switches the device's nominal rate (`paMacCoreChangeDeviceParameters`,
 converting what it cannot run). WASAPI shared mode always requests Windows'
-rate conversion (`paWinWasapiAutoConvert`). These go through the optional
+rate conversion (`paWinWasapiAutoConvert`) and the MMCSS `Pro Audio` task
+(`paWinWasapiThreadPriority` with `eThreadPriorityProAudio`, leaving the WASAPI
+callback at normal priority when MMCSS applies, while ASIO callback priority
+remains the driver's choice, ADR-0120). These go through the optional
 `PortAudioApi::streamInfo` hook (null in the fake driver), for both stream
 directions. The CLI play command forwards these
 fields through --host-api, --input-device, --output-device, --rate, --inputs and
---outputs. Device recovery retains them alongside block/anticipative settings.
+--outputs. Device recovery retains them alongside block, anticipative and
+`hybrid_scheduling` settings.
 
 `engine.devices {backend: portaudio}` (the default) returns `devices` containing
 `host_api`, `name`, `inputs`, `outputs`, `default_rate`, `default_input` and
@@ -4939,19 +5007,42 @@ Native prepareLiveThread refuses cross-thread setup rather than silently
 accepting normal-priority helpers; injected normal drivers retain normal setup.
 Each helper class's non-RT startup barrier verifies all results before enabling
 it, rolling back the class on refusal. Live setup failure disables that pool;
-background/renderer failures warn and report the actual fallback class. Windows
-uses MMCSS Pro Audio, macOS device-derived Mach time constraints (ADR-0038),
-reported as high/priority 0. On macOS the live helpers (not the renderer or the
-background pool, which work ahead of the device cycle) also join the opened
-device's CoreAudio IO workgroup (`kAudioDevicePropertyIOThreadOSWorkgroup` of
-the stream's output device) from their own thread, after the time-constraint
-policy and before receiving jobs, and leave when they exit (stop, restart or
-device change all end the helpers). A refused lookup or join never fails the
-start: the helper keeps its time-constraint policy and `engine.status.workgroup`
-reports `state` (`none`, `ready`, `joined`, `partial`, `failed`), the `joined`
-and `failed` helper counts and the last refusal's `os_error`, `message` and
-`hint`; `partial` and `failed` also add a start warning. The per-block path
-makes no workgroup call. The native callback reports none because PortAudio
+background/renderer failures warn and report the actual fallback class. Windows uses MMCSS `Pro Audio` (`AVRT_PRIORITY_CRITICAL` for live helpers and
+`AVRT_PRIORITY_LOW` for render-ahead threads, independent of
+`hybrid_scheduling`, ADR-0120), macOS device-derived Mach time constraints
+(ADR-0038), reported as high/priority 0. On macOS the live helpers (excluding
+the renderer and the background pool, which work ahead of the device cycle)
+also join the opened device's CoreAudio IO workgroup
+(`kAudioDevicePropertyIOThreadOSWorkgroup` of the stream's output device) from
+their own thread, after the time-constraint policy and before receiving jobs,
+and leave when they exit (stop, restart or device change all end the helpers).
+A refused lookup or join never fails the start: the helper keeps its
+time-constraint policy and `engine.status.workgroup` reports `state` (`none`,
+`ready`, `joined`, `partial`, `failed`), the `joined` and `failed` helper
+counts and the last refusal's `os_error`, `message` and `hint`. `partial` and
+`failed` also add a start warning. The per-block path makes no workgroup call.
+
+When `hybrid_scheduling` is active, `PortAudioBackend::placeLiveThreads`
+applies platform hybrid placement before publishing the live pool (ADR-0120):
+- **macOS (`method: "workgroup"`).** Under Automatic workers (`workers < 0`),
+  reads `os_workgroup_max_parallel_threads` from the device workgroup. A
+  positive width `W` reports `preferred_live_helpers = min(W - 1, helpers)`
+  (counting the HAL callback as one thread) to bound automatic `LiveDemand`
+  growth while preserving the blocking bridged floor. An unknown width (`<= 0`)
+  or an explicit worker limit falls back to `system`. `cpu_placement` reports
+  this width guidance while `engine.status.workgroup` separately reports actual
+  helper joins.
+- **Windows (`method: "ideal"`).** When a single active processor group exists,
+  the process and every live helper thread have unrestricted group-0 affinity
+  and no CPU Sets, and `GetSystemCpuSetInformation` exposes an unallocated
+  hybrid layout with uniform efficiency class per core and at least two fast
+  physical cores, applies advisory `SetThreadIdealProcessorEx` hints to the
+  first `min(helpers, P - 1)` live helpers in wake order (one logical processor
+  per fast core, leaving one fast core unhinted for the driver callback).
+  This applies to both Automatic and explicit worker counts. On refusal the
+  backend tries to restore earlier hints and reports `system`.
+
+The native callback reports none because PortAudio
 does not expose its thread policy; the OS/host API owns it. These are distinct from core-base's generic High
 QoS/priority helper. Offline and dummy threads stay normal; background Normal opts out. Native
 background elevation also requires leaving two usable CPUs free, as on Linux;
@@ -6288,7 +6379,7 @@ label is not). Before every write over the file, the engine's MIDI records
 writer and the GUI's `Preferences::save` call `engine::keepNewerPreferences`:
 a file whose schema is newer is first copied, as it is, to the first free
 name of `<file>.<label, '/' as '-'>.bak`, `….2.bak`, `….3.bak`
-(`preferences.json.supple.preferences-1.12.bak`, `newerPreferencesBackup`).
+(`preferences.json.supple.preferences-1.13.bak`, `newerPreferencesBackup`).
 A backup is never overwritten, so going newer, older, newer, older keeps
 each round the newer version left. No copy is made when a backup of that
 label already holds the same bytes, or when the file holds what this writer

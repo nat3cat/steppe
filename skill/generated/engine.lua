@@ -468,6 +468,7 @@ q = nil
 ---@field block? integer
 ---@field anticipative? boolean
 ---@field force_graph? boolean
+---@field hybrid_scheduling? boolean
 
 ---@class Steppe.engine_start_result
 ---@field running boolean
@@ -502,6 +503,7 @@ q = nil
 ---@field anticipation_misses integer
 ---@field live_helpers integer
 ---@field scheduling table
+---@field cpu_placement table
 ---@field workgroup table
 ---@field warnings (string|table)[]
 ---@field memory_lock table
@@ -551,6 +553,7 @@ q = nil
 ---@field anticipation_misses integer
 ---@field live_helpers integer
 ---@field scheduling table
+---@field cpu_placement table
 ---@field workgroup table
 ---@field warnings (string|table)[]
 ---@field memory_lock table

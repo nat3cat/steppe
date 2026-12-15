@@ -98,6 +98,7 @@ Status EngineApp::startEngine(Backend& backend, const BackendConfig& config,
     auto effective = options;
     if (effective.workers < 0 && audioThreadLimit_ > 0)
         effective.workers = static_cast<int>(audioThreadLimit_ - 1);
+    effective.hybridScheduling = effective.hybridScheduling && hybridScheduling_;
     engine_ = std::make_unique<Engine>(*pool_, media_, effective);
     engine_->setMainThreadWake(mainWake_);
     backend.setMainThreadWake(&mainWake_);
@@ -215,7 +216,9 @@ Status EngineApp::startEngine(std::string_view backend, std::uint32_t block, boo
         return Error("engine.backend", "unknown backend " + std::string(backend), {},
                      "select jack, portaudio or dummy");
     }
-    auto st = startEngine(*ownedBackend_, config, EngineOptions{.anticipative = anticipative});
+    auto st = startEngine(
+        *ownedBackend_, config,
+        EngineOptions{.anticipative = anticipative, .hybridScheduling = device.hybridScheduling});
     if (!st) {
         haltEngine();  // e.g. the project's rate is not the device's
         return st;
@@ -891,6 +894,7 @@ EngineStatus EngineApp::engineStatus() {
     const Engine::Scheduling& sched = engine_->scheduling();
     st.scheduling = {threadClass(sched.callback), threadClass(sched.live),
                      threadClass(sched.renderer), threadClass(sched.background)};
+    st.cpuPlacement = sched.placement;
     const WorkgroupStatus group = backend_->workgroup();
     st.workgroup = {group.state,   group.joined,  group.failed,
                     group.osError, group.message, group.hint};

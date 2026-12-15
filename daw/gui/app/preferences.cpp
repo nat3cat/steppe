@@ -52,6 +52,28 @@ std::string threadLabel(unsigned limit) {
     return limit == 0 ? "Automatic" : "Limit: " + std::to_string(limit);
 }
 
+// Where processing threads run on a CPU with fast and efficient cores.
+const char* hybridLabel(bool on) {
+    return on ? "Automatic (where supported)" : "Leave to the operating system";
+}
+
+// The saved choice may differ from the policy the running device could use.
+const char* threadNote(const engine::Engine* running) {
+    using Method = engine::CpuPlacement::Method;
+    if (!running) return "Both settings apply the next time the audio engine starts.";
+    switch (running->scheduling().placement.method) {
+        case Method::Hybrid:
+            return "Live audio uses performance cores first. Changes apply on audio restart.";
+        case Method::Ideal:
+            return "Live helpers prefer performance cores. Changes apply on audio restart.";
+        case Method::Workgroup:
+            return "Core Audio guides the live thread count. Changes apply on audio restart.";
+        case Method::System:
+            return "The operating system places audio threads. Changes apply on audio restart.";
+    }
+    return "";
+}
+
 const char* monitorName(model::Monitor m) {
     return m == model::Monitor::Off ? "off" : m == model::Monitor::On ? "on" : "auto";
 }
@@ -188,7 +210,8 @@ Result<Preferences> Preferences::load(const std::filesystem::path& file) {
          schema->asString() != "supple.preferences/1.7" &&
          schema->asString() != "supple.preferences/1.8" &&
          schema->asString() != "supple.preferences/1.9" &&
-         schema->asString() != "supple.preferences/1.10"))
+         schema->asString() != "supple.preferences/1.10" &&
+         schema->asString() != "supple.preferences/1.11"))
         return Error("preferences.schema", file.string() + " is not a " + kSchema + " document",
                      "/schema");
     if (const json::Value* m = doc->find("default_monitor")) {
@@ -206,6 +229,14 @@ Result<Preferences> Preferences::load(const std::filesystem::path& file) {
     if (const auto* v = doc->find("audio_threads")) {
         if (!v->isInt() || v->asInt() < 0 || v->asInt() > 64) return threadLimitError();
         out.audioThreads = static_cast<unsigned>(v->asInt());
+    }
+    if (const auto* v = doc->find("hybrid_scheduling")) {
+        if (!v->isBool())
+            return Error("preferences.hybrid_scheduling", "hybrid_scheduling must be a boolean",
+                         "/hybrid_scheduling",
+                         "use true (automatic where supported) or false (leave placement to the "
+                         "operating system)");
+        out.hybridScheduling = v->asBool();
     }
     if (const auto* v = doc->find("lock_memory")) {
         if (!v->isBool())
@@ -326,6 +357,7 @@ Status Preferences::save(const std::filesystem::path& file) const {
                                     {"prevent_deep_idle", preventDeepIdle},
                                     {"audio_threads", static_cast<std::int64_t>(audioThreads)}});
     if (!renderDirectory.empty()) doc["render_directory"] = renderDirectory.string();
+    doc["hybrid_scheduling"] = hybridScheduling;
     doc["copy_imported_media"] = copyImports;
     doc["stack_recorded_takes"] = stackRecordedTakes;
     doc["plugin_isolation"] = isolationName(pluginIsolation);
@@ -371,6 +403,7 @@ PreferencesDialog::PreferencesDialog(ui::Root& root, engine::EngineApp& app, Mou
     // still cannot pass an invalid engine setting.
     if (!app_.setAudioThreadLimit(prefs_.audioThreads))
         prefs_.audioThreads = app_.audioThreadLimit();
+    app_.setHybridScheduling(prefs_.hybridScheduling);
     (void)app_.setMemoryLock(prefs_.lockMemory);
     (void)app_.setPreventDeepIdle(prefs_.preventDeepIdle);
     if (!prefs_.renderDirectory.empty()) app_.setRendersDir(prefs_.renderDirectory);
@@ -545,6 +578,7 @@ void PreferencesDialog::open() {
     // from the start when one of its settings is not at its default: a
     // setting in force is never out of sight.
     advancedOpen_ = advancedOpen_ || prefs_.audioThreads != Preferences{}.audioThreads ||
+                    prefs_.hybridScheduling != Preferences{}.hybridScheduling ||
                     prefs_.lockMemory || prefs_.preventDeepIdle;
     auto& fold = section(*body, "prefs.section.advanced", "Advanced");
     advancedToggle_ = &fold.emplace<ui::Button>("prefs.advanced.toggle", "", [this] {
@@ -577,12 +611,30 @@ void PreferencesDialog::open() {
             ui::makeMenu("prefs.threads.menu", std::move(items), [this] { root_.closePopup(); }),
             threads_->bounds());
     };
-    advanced
-        .emplace<ui::Label>(
-            "prefs.threads.note",
-            "For playback and background rendering. Applies the next time the engine starts.",
-            ui::Font::Ui, "small", "ink-quiet")
-        .layout.height = ui::SizeRule::fixed(20);
+    auto& hybrid = row(advanced, "prefs.hybrid", "Hybrid CPU scheduling");
+    hybrid_ = &hybrid.emplace<ui::Button>("prefs.hybrid.set", "");
+    hybrid_->layout.width = ui::SizeRule::fraction();
+    hybrid_->layout.height = ui::SizeRule::fixed(26);
+    hybrid_->onClick = [this] {
+        std::vector<ui::MenuItem> items;
+        for (bool on : {true, false}) {
+            ui::MenuItem item;
+            item.label = hybridLabel(on);
+            item.checked = prefs_.hybridScheduling == on;
+            item.run = [this, on] {
+                if (auto result = setHybridScheduling(on); !result && onError)
+                    onError("preferences: " + result.error().toString());
+            };
+            items.push_back(std::move(item));
+        }
+        root_.openPopup(
+            ui::makeMenu("prefs.hybrid.menu", std::move(items), [this] { root_.closePopup(); }),
+            hybrid_->bounds());
+    };
+    // One note for the two rows above it.
+    threadsNote_ =
+        &advanced.emplace<ui::Label>("prefs.threads.note", "", ui::Font::Ui, "small", "ink-quiet");
+    threadsNote_->layout.height = ui::SizeRule::fixed(20);
 
     // Both act on Linux only. Elsewhere a row shows only while its setting
     // is on, so that it can be turned off.
@@ -637,6 +689,8 @@ void PreferencesDialog::open() {
         remembered_ = nullptr;
         monitor_ = nullptr;
         threads_ = nullptr;
+        hybrid_ = nullptr;
+        threadsNote_ = nullptr;
         memory_ = nullptr;
         memoryNote_.fill(nullptr);
         latency_ = nullptr;
@@ -787,6 +841,8 @@ void PreferencesDialog::refresh() {
     if (memory_) memory_->setText(prefs_.lockMemory ? "On" : "Off");
     protectionNote(memoryNote_, app_.memoryLockStatus(), "Locked");
     if (threads_) threads_->setText(threadLabel(prefs_.audioThreads));
+    if (hybrid_) hybrid_->setText(hybridLabel(prefs_.hybridScheduling));
+    if (threadsNote_) threadsNote_->setText(threadNote(app_.engine()));
     if (monitor_) monitor_->setText(monitorLabel(prefs_.defaultMonitor));
     if (audio_)
         audio_->setText((audioSummary ? audioSummary() : std::string("Audio device")) + "…");
@@ -809,6 +865,17 @@ Status PreferencesDialog::setAudioThreads(unsigned limit) {
     if (!file_.empty()) SUPPLE_TRY(save(next));
     SUPPLE_TRY(app_.setAudioThreadLimit(limit));
     prefs_ = next;
+    refresh();
+    return {};
+}
+
+Status PreferencesDialog::setHybridScheduling(bool on) {
+    auto next = prefs_;
+    next.hybridScheduling = on;
+    // A failed save leaves both the displayed and effective preference intact.
+    if (!file_.empty()) SUPPLE_TRY(save(next));
+    prefs_ = next;
+    app_.setHybridScheduling(on);
     refresh();
     return {};
 }

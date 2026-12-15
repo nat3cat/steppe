@@ -138,3 +138,4 @@ current state.
 | [0117](0117-playrate-edit-agreement-and-converter-lookahead.md) | Playrate edit agreement, converter lookahead and continuity at unity | Accepted |
 | [0118](0118-priming-launched-audio.md) | Prepare stretched launches before a change of trajectory | Accepted |
 | [0119](0119-streaming-stretch.md) | Scheduling pitch-preserving playback across audio blocks | Accepted |
+| [0120](0120-hybrid-cpu-scheduling.md) | Hybrid CPU scheduling for live audio | Accepted |

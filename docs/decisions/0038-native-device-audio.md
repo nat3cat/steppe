@@ -19,6 +19,12 @@ asks CoreAudio for an explicit rate and lets WASAPI shared mode convert rates.
 adds the hardware MIDI output device contract; routing and clock generation
 remain separate work. Native output validation is pending.
 
+**2026-12-15 amendment:** [ADR-0120](0120-hybrid-cpu-scheduling.md) requests
+the MMCSS `Pro Audio` task for Windows WASAPI, lowers Windows render-ahead
+threads to `Pro Audio` low priority, adds Windows ideal-processor hints for
+live helpers on unrestricted single-group hybrids, and bounds macOS Automatic
+live helper width by the device workgroup's recommended parallel threads.
+
 ## Decision
 
 - Vendor the latest eligible stable PortAudio release, v19.7.0 (2021-04-06,

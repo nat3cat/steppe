@@ -96,10 +96,21 @@ Scheduling and isolation (B1 only, engine.md §2.2, ADR-0026):
   `RLIMIT_RTPRIO`.
 - `--isolation in_process|shared_bridge|dedicated` sets every FX's isolation
   before the engine starts.
+- `--hybrid-scheduling on|off` controls B1's automatic CPU placement on
+  JACK. The default is on. Use off for an OS-managed comparison with the
+  same worker limit and audio priorities. A paced callback and JACK
+  without real-time priority always use system placement.
 
 A background scheduling fallback is a warning, so it invalidates the run.
 
-B1 run schema **`supple.capacity-run/2.5`** adds `cpu_idle_latency`, the
+B1 run schema **`supple.capacity-run/2.6`** records the requested
+`hybrid_scheduling` boolean and the applied `cpu_placement` from
+`engine.status`. Check `method` before comparing two runs. An unsupported
+machine or a pre-existing CPU restriction can yield `system` in both.
+`preferred_live_helpers` excludes the callback. Check `live_helpers`
+for the full capacity, which can be higher.
+
+Schema 2.5 added `cpu_idle_latency`, the
 20 µs idle-latency request at the interval's end (`active`, `requested`,
 `automatic`: held because a bridged plug-in plays live, ADR-0086, and
 `errno`, null unless refused), and on Linux `thp_inherited` (the process

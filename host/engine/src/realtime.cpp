@@ -211,6 +211,7 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
     shared_.outputs.meters_ = std::make_shared<MeterBank>();
     if (start_.mainWake_) shared_.outputs.meters_->setMainThreadWake(*start_.mainWake_);
     callback().xport_ = transportSnapshot();
+    shared_.played.callbackThread_.store({}, std::memory_order_relaxed);
     if (start_.options_.anticipative) {
         // Allocated before the backend starts: its callbacks read the ring at
         // once. Every ring (this one, and each plan's frontier, record and
@@ -310,19 +311,14 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
                                                    configured.error().hint);
                 start_.liveWorkers_.reset();
             }
-        // Auto (no explicit count): LiveDemand picks each job's helpers. Before
-        // publication, which orders it for every callback that acquires the pool.
-        if (start_.liveWorkers_ && start_.options_.workers < 0) start_.liveWorkers_->enableAuto();
     } else if (requested > 0) {
         control().startWarnings_.push_back(
             "live multiprocessing unavailable: fewer than two usable CPUs or "
             "backend scheduling information unavailable; using serial processing; "
             "check the backend and process CPU allowance, then restart the engine");
     }
-    // Callbacks already exist, but cannot see a partially configured pool.
-    shared_.handoff.liveWorkersReady_.store(start_.liveWorkers_.get(), std::memory_order_release);
     control().scheduling_.callback = backend.callbackPolicy();
-    if (start_.liveWorkers_) control().scheduling_.live = start_.liveWorkers_->policy();
+    publishLiveWorkers(backend);
     // A bridged plug-in on a live node runs in the callback's class (ADR-0081).
     host::setLiveBridgeAudioPolicy(control().scheduling_.callback.kind == ThreadPolicy::Kind::None
                                        ? ThreadPolicy{ThreadPolicy::Kind::Normal, 0}
@@ -412,6 +408,31 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
                                            "; " + group.hint);
     control().warnings_ = control().startWarnings_;
     return okStatus();
+}
+
+void Engine::publishLiveWorkers(Backend& backend) {
+    auto& pool = start_.liveWorkers_;
+    auto& scheduling = control().scheduling_;
+    const bool automatic = start_.options_.workers < 0;
+    if (start_.options_.hybridScheduling && backend.ownsThread()) {
+        std::vector<LiveThreads::Handle> live;
+        if (pool) live = pool->handles();
+        const auto callback = shared_.played.callbackThread_.load(std::memory_order_relaxed);
+        if (auto placed = backend.placeLiveThreads({callback, live, automatic})) {
+            scheduling.placement = *placed;
+        } else {
+            // A partial change could leave equal-priority spinners competing
+            // for one CPU. No callback has seen these helpers yet.
+            control().startWarnings_.push_back(placed.error().toString());
+            pool.reset();
+        }
+    }
+    if (pool) {
+        scheduling.live = pool->policy();
+        if (automatic) pool->enableAuto(scheduling.placement);
+    }
+    // Callbacks already exist, but cannot see a partially configured pool.
+    shared_.handoff.liveWorkersReady_.store(pool.get(), std::memory_order_release);
 }
 
 Engine::BackgroundRequest Engine::backgroundRequest(unsigned helpers) const {
@@ -2045,7 +2066,7 @@ void Engine::cycle(const float* const* in, float* const* out, std::uint32_t fram
         }
     };
 #if defined(__linux__)
-    // The thread the device calls on, so its page faults can be counted
+    // Record the device thread for CPU placement and page fault accounting
     // (deadlineThreads()). pthread_self() only reads thread-local storage.
     if (const auto self = currentThreadHandle();
         shared_.played.callbackThread_.load(std::memory_order_relaxed) != self)

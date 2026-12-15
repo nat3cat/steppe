@@ -6,9 +6,11 @@
 #include <array>
 #include <cstdlib>
 #include <mutex>
+#include <utility>
 #include "../../../tests/file_platform.h"
 #include "../../../tests/precise_sleep.h"
 #include "engine_fixture.h"
+#include "hybrid_cpus.h"
 #include "midi_input.h"
 #include "midi_output.h"
 #include "playback_fixture.h"
@@ -19,6 +21,8 @@
 #include "thread_startup.h"
 #if defined(__APPLE__)
 #include <os/workgroup.h>
+#elif defined(_WIN32)
+#include <pa_win_wasapi.h>
 #endif
 using namespace supple;
 using namespace supple::engine;
@@ -475,6 +479,8 @@ struct FakeWorkgroup : detail::AudioWorkgroup {
     static inline FakeWorkgroup* current = nullptr;
     std::mutex mutex;
     std::vector<std::thread::id> joined, left;
+    int width = 0;
+    int maxParallelThreads() const override { return width; }
     bool refuse = false;
     Status join() override {
         std::lock_guard lock(mutex);
@@ -526,6 +532,104 @@ void runHelpers(PortAudioBackend& backend, unsigned live, unsigned background,
     for (auto& helper : helpers) helper.join();
 }
 }  // namespace
+TEST_CASE("the device workgroup supplies a fresh automatic live width at each start") {
+    Driver driver;
+    FakeWorkgroup group;
+    FakeWorkgroup::current = &group;
+    const auto api = workgroupApi();
+    PortAudioBackend backend({}, api);
+    const std::array<LiveThreads::Handle, 5> helpers{};
+    using Method = CpuPlacement::Method;
+    for (int width : {4, 1, 0, -1, 8}) {
+        CAPTURE(width);
+        group.width = width;
+        REQUIRE(backend.start({}, [](auto, auto, auto) {}));
+        const auto placed = backend.placeLiveThreads({.helpers = helpers});
+        REQUIRE(placed);
+        CHECK(placed->method == (width > 0 ? Method::Workgroup : Method::System));
+        CHECK(placed->preferredLiveHelpers == std::clamp(width - 1, 0, 5));
+        CHECK(backend.placeLiveThreads({.helpers = helpers, .automatic = false})->method ==
+              Method::System);
+        CHECK(backend.placeLiveThreads({})->method == Method::System);
+        backend.stop();
+    }
+    FakeWorkgroup::current = nullptr;
+}
+TEST_CASE("helpers prefer one processor on each fast core but the driver's, on hybrid CPUs only") {
+    using Cpus = std::vector<unsigned>;
+    using detail::HybridCpu, detail::preferredHelperCpus;
+    // Four fast cores with two threads each, then four efficient ones. Listed
+    // backwards: the order of the list does not matter.
+    std::vector<HybridCpu> cpus;
+    for (unsigned cpu = 12; cpu-- > 0;)
+        cpus.push_back({cpu, cpu < 8 ? cpu / 2 * 2 : cpu, cpu < 8 ? 1u : 0u});
+    CHECK(preferredHelperCpus(cpus, 0).empty());
+    CHECK(preferredHelperCpus(cpus, 2) == Cpus{2, 4});
+    CHECK(preferredHelperCpus(cpus, 3) == Cpus{2, 4, 6});
+    CHECK(preferredHelperCpus(cpus, 64) == Cpus{2, 4, 6});  // the rest stay with the system
+
+    auto conflicting = cpus;  // a core in two classes
+    conflicting.back().efficiency = 0;
+    CHECK(preferredHelperCpus(conflicting, 4).empty());
+    auto repeated = cpus;
+    repeated.push_back(cpus.front());
+    CHECK(preferredHelperCpus(repeated, 4).empty());
+    auto uniform = cpus;
+    for (auto& cpu : uniform) cpu.efficiency = 1;
+    CHECK(preferredHelperCpus(uniform, 4).empty());
+    CHECK(preferredHelperCpus({}, 4).empty());
+    // A single fast core is the driver's. Efficient cores may come first, and
+    // only the fastest of three classes counts.
+    CHECK(preferredHelperCpus({{0, 0, 0}, {1, 1, 0}, {2, 2, 1}, {3, 2, 1}}, 4).empty());
+    CHECK(preferredHelperCpus({{0, 0, 0}, {1, 1, 1}, {2, 2, 1}, {3, 3, 2}, {4, 4, 2}}, 4) ==
+          Cpus{4});
+}
+TEST_CASE("a refused processor hint gives every earlier helper its previous one back") {
+    for (std::size_t refused : {0u, 1u, 2u, 3u}) {
+        CAPTURE(refused);
+        const std::array<unsigned, 3> before{7, 8, 9};
+        auto hints = before;
+        const auto hinted = detail::hintAllOrNone(
+            {2, 4, 6}, [&](std::size_t helper, unsigned cpu, unsigned& previous) {
+                if (helper == refused) return false;
+                previous = std::exchange(hints[helper], cpu);
+                return true;
+            });
+        CHECK(hinted == (refused < 3 ? 0 : 3));
+        CHECK(hints == (refused < 3 ? before : std::array<unsigned, 3>{2, 4, 6}));
+    }
+}
+TEST_CASE("hinted live helpers are reported as ideal placement, and no hint as the system's") {
+    static std::size_t fastCores, offered;
+    auto api = Driver::api;
+    api.hintLiveThreads = [](std::span<const LiveThreads::Handle> live) {
+        offered = live.size();
+        return std::min(fastCores, live.size());
+    };
+    using Method = CpuPlacement::Method;
+    const std::array<LiveThreads::Handle, 5> live{};
+    for (const bool native : {false, true})
+        for (const bool automatic : {false, true})
+            for (std::size_t cores : {0u, 3u, 8u}) {
+                CAPTURE(native);
+                CAPTURE(automatic);
+                CAPTURE(cores);
+                api.native = native;
+                fastCores = cores;
+                offered = 0;
+                PortAudioBackend backend({}, api);
+                const auto placed =
+                    backend.placeLiveThreads({.helpers = live, .automatic = automatic});
+                REQUIRE(placed);
+                CHECK(offered == (native ? 5 : 0));  // never the renderer or its pool
+                const std::int64_t hinted = native ? std::min<std::int64_t>(fastCores, 5) : 0;
+                CHECK(placed->method == (hinted ? Method::Ideal : Method::System));
+                CHECK(placed->preferredLiveHelpers == hinted);
+                offered = 0;
+                CHECK(backend.placeLiveThreads({})->method == Method::System);
+                CHECK(offered == 0);
+            }
+}
 TEST_CASE("live helpers join the device audio workgroup on their own threads and leave") {
     Driver driver;
     FakeWorkgroup group;
@@ -635,11 +739,46 @@ TEST_CASE("engine start and status report a refused workgroup") {
     app.stopEngine();
 }
 
+#if defined(_WIN32)
+TEST_CASE("WASAPI streams convert rates and run their callback as a Pro Audio task") {
+    const auto* api = detail::nativePortAudioApi();
+    const auto* info = static_cast<const PaWasapiStreamInfo*>(api->streamInfo(paWASAPI, false));
+    REQUIRE(info != nullptr);
+    CHECK(info->size == sizeof(PaWasapiStreamInfo));
+    CHECK(info->hostApiType == paWASAPI);
+    CHECK(info->version == 1);
+    CHECK(info->flags ==
+          static_cast<unsigned long>(paWinWasapiAutoConvert | paWinWasapiThreadPriority));
+    CHECK(info->threadPriority == eThreadPriorityProAudio);
+    CHECK(api->streamInfo(paASIO, false) == nullptr);
+}
+TEST_CASE("Windows processor hints take only valid helpers and repeat") {
+    const auto hint = detail::nativePortAudioApi()->hintLiveThreads;
+    REQUIRE(hint != nullptr);
+    std::atomic<unsigned> release{0};
+    std::array<std::thread, 2> helpers;
+    for (auto& helper : helpers) helper = std::thread([&] { release.wait(0); });
+    const std::array handles{helpers[0].native_handle(), helpers[1].native_handle()};
+    const std::array invalid{helpers[0].native_handle(), LiveThreads::Handle{}};
+    const auto hinted = hint(handles);  // zero unless this machine is hybrid
+    const auto again = hint(handles);
+    const auto none = hint({}), refused = hint(invalid);
+    release.store(1);
+    release.notify_all();
+    for (auto& helper : helpers) helper.join();
+    MESSAGE("live helpers hinted: " << hinted);
+    CHECK(hinted <= handles.size());
+    CHECK(again == hinted);
+    CHECK(none == 0);
+    CHECK(refused == 0);
+}
+#endif
 #if defined(__APPLE__)
 TEST_CASE("macOS workgroup wrapper joins once per thread, leaves and rejoins") {
     os_workgroup_t group = os_workgroup_parallel_create("supple-test", nullptr);
     REQUIRE(group != nullptr);
     auto wrapped = detail::wrapOsWorkgroup(group, true);
+    CHECK(wrapped->maxParallelThreads() == os_workgroup_max_parallel_threads(group, nullptr));
     Status first, second, third;
     bool policy = false;
     std::thread helper([&] {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include "jack_placement.h"
 #include "midi_input.h"
 #include "supple/base/main_thread_wake.h"
 #include "supple/engine/bench_probe.h"
@@ -205,6 +206,7 @@ struct JackBackend::Impl {
     Callback callback;
     MainThreadWake* mainWake = nullptr;
     BenchProbe* benchProbe = nullptr;
+    detail::JackPlacement placement;
 
     std::atomic<int> state{kRunning};
     std::atomic<std::uint32_t> period{0};
@@ -261,7 +263,8 @@ struct JackBackend::Impl {
                 midiOut.drop();
                 midiAsyncDrops[event.port].fetch_add(1, std::memory_order_relaxed);
             }
-        cycles.fetch_add(1, std::memory_order_relaxed);
+        // Publish the first callback's observed thread to start() for placement.
+        cycles.fetch_add(1, std::memory_order_release);
         return 0;
     }
 
@@ -544,7 +547,7 @@ Status JackBackend::start(const BackendConfig& config, Callback callback) {
     // The rate is settled once the client has run a cycle (a few ms); a server
     // that does not run us within a second is asked anyway.
     const auto settle = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-    while (impl->cycles.load(std::memory_order_relaxed) == 0 &&
+    while (impl->cycles.load(std::memory_order_acquire) == 0 &&
            !impl->serverGone.load(std::memory_order_acquire) &&
            std::chrono::steady_clock::now() < settle)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -606,7 +609,10 @@ void JackBackend::stop() {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     // After deactivate() the process callback never runs again; without the
     // final callback, the engine stops its plugins on this thread.
-    if (!m.serverGone.load()) m.api->deactivate(m.client);
+    if (!m.serverGone.load()) {
+        if (m.api->clientThreadId) m.placement.restore(m.api->clientThreadId(m.client));
+        m.api->deactivate(m.client);
+    }
     m.close();
     active_.store(nullptr, std::memory_order_release);
     stoppedMidiOutDropped_ = m.midiOut.dropped();
@@ -712,6 +718,18 @@ unsigned JackBackend::liveThreadCapacity() const {
     CPU_AND(&common, &callback, &caller);
     const int count = CPU_COUNT(&common);
     return count > 1 ? static_cast<unsigned>(count - 1) : 0;
+}
+
+Result<CpuPlacement> JackBackend::placeLiveThreads(const LiveThreads& threads) {
+    // Both observations must identify the same active client thread. In
+    // particular a server can activate a client without ever running it.
+    if (!impl_ || !impl_->api->clientThreadId || impl_->serverGone.load() || !threads.callback ||
+        threads.callback != impl_->api->clientThreadId(impl_->client))
+        return CpuPlacement{};
+    // At normal priority, other applications can keep all the fast cores
+    // busy. Leave the callback and its helpers free to use any idle CPU.
+    if (!threadPolicy(threads.callback).realtime()) return CpuPlacement{};
+    return impl_->placement.apply(threads);
 }
 
 ThreadPolicy JackBackend::callbackPolicy() {

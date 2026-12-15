@@ -81,12 +81,19 @@ launcher's Capture is on or still holds a performance.
 **Edit > Preferences…** holds the settings that apply to every project, in
 sections: **Audio**, **Recording and import**, **Plug-ins** and **Editing**.
 Each takes effect when you change it. The low-level tuning (how many threads
-process audio, locking memory, keeping CPUs out of deep idle) is under
-**Advanced**: click **Show** beside it. You do not need those to get started.
+process audio, hybrid CPU scheduling, locking memory, keeping CPUs out of deep
+idle) is under **Advanced**: click **Show** beside it. You do not need those to
+get started.
 Under **Audio processing threads**, **Automatic** adjusts the number of
 helpers to the workload. A fixed **Limit** caps each pool. A limit of 1
-runs audio processing on one thread per pool. Changes apply on the next
-engine start.
+runs audio processing on one thread per pool.
+Under **Hybrid CPU scheduling**, **Automatic (where supported)** (the default)
+prefers performance cores for live audio on supported Linux and Windows hybrid
+CPUs and uses Core Audio's workgroup width on macOS. **Leave to the operating
+system** lets the OS place audio threads while preserving audio thread
+priorities and any fixed thread limit. While audio runs, the note under those
+two rows shows which placement policy is active. Changes to either setting
+apply on the next engine start.
 Locking memory and the CPU idle setting work on Linux only, and are listed
 only there.
 In a low window the settings scroll under the dialog's heading.

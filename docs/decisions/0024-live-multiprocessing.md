@@ -36,6 +36,11 @@ amends §1, §2, §3 and §7 for serial-tail release, early helper exit once tas
 are claimed, adaptive Automatic helper sizing and parallel in-process transport
 resets.
 
+**Amendment, 2026-12-15:** [ADR-0120](0120-hybrid-cpu-scheduling.md) adds
+Automatic hybrid CPU placement for live audio on supported platforms (with
+application and per-start opt-out), amending §5's no-affinity rule on Linux
+JACK hybrids.
+
 ## Context
 
 Four independent live Ferric instances exhaust one callback core at 64 and
