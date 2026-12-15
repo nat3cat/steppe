@@ -4364,8 +4364,8 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   caution lines explain RAM pressure, sample-library/stack failure, host-only
   scope and that turning it off also drops plug-in locks (engine.md, Optional
   host-process controls); a third says how to grant the permission it needs
-  (an unlimited memlock limit for the audio group in
-  `/etc/security/limits.d/`, and membership of that group). The status note appears only for pending intent
+  (unlimited memlock for the user or group in `/etc/security/limits.d/*.conf`).
+  The status note appears only for pending intent
   ("Applies when the engine starts"), effective locking ("Locked") or failure;
   Off has no duplicate note or reserved space. Notes refresh on opening/toggling
   and model/service notifications; the dialog height follows visible
@@ -4383,8 +4383,8 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   label/button columns as the others. Its single small caution line says the
   request affects system idle while the engine runs and may increase power,
   heat and fan noise; a second says how to grant write access to
-  `/dev/cpu_dma_latency` (a udev rule giving the audio group read/write, and
-  membership of that group). Disable or
+  `/dev/cpu_dma_latency` (a udev rule granting read/write access to the
+  user or the audio group). Disable or
   engine stop releases only the owned request; transport stop retains it.
   Notes refresh through the existing GUI service flow. No preference test
   opens the actual latency device for writing.

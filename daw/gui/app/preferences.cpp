@@ -433,9 +433,10 @@ bool PreferencesDialog::isOpen() const { return root_.find("prefs") != nullptr; 
 // says so): the notes there say that instead of naming Linux's files.
 std::vector<std::string> PreferencesDialog::memoryNotes(bool onLinux) {
     if (!onLinux) return {"Linux only: on this system it has no effect."};
-    return {"Uses RAM; large sample libraries or stack growth can fail.",
-            "Host process only; turning it off also unlocks plug-in locks.",
-            "To allow: add \"@audio - memlock unlimited\" to /etc/security/limits.d/, join audio."};
+    return {
+        "Uses RAM; large sample libraries or stack growth can fail.",
+        "Host process only; turning it off also unlocks plug-in locks.",
+        "To allow: set unlimited memlock for your user or group in /etc/security/limits.d/*.conf"};
 }
 
 bool PreferencesDialog::showsLinuxOnly(bool onLinux, bool on) { return onLinux || on; }
@@ -443,7 +444,7 @@ bool PreferencesDialog::showsLinuxOnly(bool onLinux, bool on) { return onLinux |
 std::vector<std::string> PreferencesDialog::idleNotes(bool onLinux) {
     if (!onLinux) return {"Linux only: on this system it has no effect."};
     return {"While the engine runs, affects system idle; may increase power, heat and fan noise.",
-            "To allow: a udev rule giving group audio rw on /dev/cpu_dma_latency; join audio."};
+            "To allow: a udev rule giving your user or group audio rw on /dev/cpu_dma_latency."};
 }
 
 void PreferencesDialog::open() {
