@@ -6,6 +6,7 @@
 #include <cmath>
 #include "music_automation.h"
 #include "music_library.h"
+#include "music_list.h"
 #include "music_mix.h"
 #include "music_patch.h"
 #include "music_publish.h"
@@ -1136,6 +1137,7 @@ void registerMusicCommands(cmd::Registry& registry) {
     const auto voiceCache = music_code::makeVoiceCache();
     music_code::registerExamples(registry);
     music_code::registerLibrary(registry);
+    music_code::registerList(registry);
     music_code::registerCommit(registry);
     music_code::registerRevision(registry);
     music_code::registerCurveCommit(registry);
@@ -1341,31 +1343,10 @@ void registerMusicCommands(cmd::Registry& registry) {
         get.run = [](const ItemRef& a, Context& ctx) -> Result<Value> {
             const auto s = app(ctx).view();
             SUPPLE_TRY(oneRef(a));
-            if (a.automation) return music_code::readCurve(s, *a.automation);
-            auto id = musicItem(s, *a.item);
+            auto id =
+                a.automation ? music_code::generatedCurve(s, *a.automation) : musicItem(s, *a.item);
             if (!id) return id.error();
-            const auto& it = *s.items.find(*id);
-            const auto& take = *s.takes.find(*it.activeTake);
-            const auto* midi = s.midi.find(*take.source);
-            const auto* audio = s.media.find(*take.source);
-            const auto hash = midi ? music_code::midiHash(*midi) : audio ? audio->hash : "";
-            auto result = Value::object({{"item", id->str()},
-                                         {"take", it.activeTake->str()},
-                                         {"track", it.track.str()},
-                                         {"name", take.name},
-                                         {"kind", midi ? "midi" : "audio"},
-                                         {"position", model::itemSpan(s, it).startBeat},
-                                         {"length", model::itemLengthBeats(s, it)},
-                                         {"recipe", model::toJson(*take.music)},
-                                         {"recipe_hash", music_code::recipeHash(*take.music)},
-                                         {"modified", hash != take.music->outputHash}});
-            if (take.music->part) result["part"] = music_code::describePart(s, *take.music->part);
-            if (midi) {
-                result["midi_hash"] = hash;
-                result["can_keep_edits"] =
-                    music_code::originalMidi(*midi, *take.music, hash) != nullptr;
-            }
-            return result;
+            return music_code::readScore(s, *id);
         };
         registry.add(std::move(get));
     }

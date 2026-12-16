@@ -1584,6 +1584,13 @@ q = nil
 ---@field uses_part? boolean Default to the selected MIDI part’s length. No notes are saved.
 ---@field expect_hash? string
 
+---@class Steppe.music_list_args
+---@field track? string Take scores and automation directly on this track. id, e.g. "tr_1".
+---@field part? string Scores holding a copy of this MIDI item, even if it is gone. id, e.g. "it_1".
+---@field kind? string
+---@field first? integer Row to start at, counting from 1. Pass next to continue. (default: 1)
+---@field limit? integer (default: 32)
+
 ---@class Steppe.music_preview_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
@@ -3216,6 +3223,7 @@ q = nil
 ---@field examples fun(): table Read the editor’s playable examples as complete music programs.
 ---@field get fun(args?: Steppe.music_get_args): table Read the source of a take or automation item without running it.
 ---@field instrument fun(args?: Steppe.music_instrument_args): table Turn one named voice into a playable, polyphonic DSP instrument.
+---@field list fun(args?: Steppe.music_list_args): table Find scores on active takes and automation items without running them.
 ---@field preview fun(args?: Steppe.music_preview_args): table Hear a Lua music score before editing, with inline audio.
 ---@field trace fun(args?: Steppe.music_trace_args): table Inspect the sound path, source lines and levels inside one note.
 ---@field write fun(args?: Steppe.music_write_args): table Generate an audio or MIDI item, or another take on a music item.

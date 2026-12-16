@@ -112,6 +112,8 @@ const auto& headerSchema() {
             .build();
     return result;
 }
+}  // namespace
+
 // Stop only at a standalone line comment. A marker in a long string or
 // disabled example must not turn an insert into an unterminated comment.
 std::size_t functionsEnd(std::string_view s) {
@@ -129,6 +131,7 @@ std::size_t functionsEnd(std::string_view s) {
     }
     return 0;
 }
+namespace {
 struct Document {
     LibraryScore score;
     Value header = Value::object();

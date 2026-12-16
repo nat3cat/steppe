@@ -12,8 +12,11 @@
 #include <cmath>
 
 namespace supple::engine::music_code {
-std::string recipeHash(const model::MusicRecipe& recipe) {
-    return "sha256:" + sha256Hex(json::writeCompact(model::toJson(recipe)));
+std::string recipeHash(const model::MusicRecipe& recipe, json::Value* encoded) {
+    auto value = model::toJson(recipe);
+    auto hash = "sha256:" + sha256Hex(json::writeCompact(value));
+    if (encoded) *encoded = std::move(value);
+    return hash;
 }
 
 namespace {

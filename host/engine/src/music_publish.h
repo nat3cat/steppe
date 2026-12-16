@@ -44,7 +44,7 @@ struct Request {
     std::map<std::string, double> controls, defaults;
 };
 
-std::string recipeHash(const model::MusicRecipe& recipe);
+std::string recipeHash(const model::MusicRecipe& recipe, json::Value* encoded = nullptr);
 std::shared_ptr<InputCache> makeInputCache();
 Status bindInput(Request& work, const std::optional<std::string>& selector);
 bool inputCurrent(const Request& work, const model::Session& now);
@@ -57,8 +57,11 @@ Status bindPart(Request& work, const std::optional<std::string>& selector, bool 
                 bool useLength);
 Status readPart(Request& work, const std::optional<std::string>& expected);
 bool partCurrent(const Request& work, const model::Session& now);
+// A song listing can have many scores listening to the same performance.
+// Cache the digest only for the lifetime of that immutable view.
+using PartHashes = std::map<Id, std::optional<std::string>>;
 json::Value describePart(const model::Session& s, const model::MusicPart& part,
-                         bool justCaptured = false);
+                         bool justCaptured = false, PartHashes* currentParts = nullptr);
 
 // Source timing shared by event traces and the audition cursor.
 std::int64_t sourceFrame(const Request& work, const music::Score& score, double beat);

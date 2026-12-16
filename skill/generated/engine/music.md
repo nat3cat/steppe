@@ -662,6 +662,47 @@ Result:
 
 ```
 
+## `music.list@1`
+
+Find scores on active takes and automation items without running them.
+
+Read scores in arrangement order. Each row includes the music.get guards and modified flag, current controls, adjusted names and source_hash. Equal functions_hash means identical text before -- @example. For a saved part, status compares it with the source item and current_hash identifies the performance available now. Use music.get for the whole recipe.
+
+Kind: `query`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `track` | string |  |  |  | Take scores and automation directly on this track. id, e.g. "tr_1". |
+| `part` | string |  |  |  | Scores holding a copy of this MIDI item, even if it is gone. id, e.g. "it_1". |
+| `kind` | string |  |  |  |  |
+| `first` | integer |  | 1.0.. | 1 | Row to start at, counting from 1. Pass next to continue. |
+| `limit` | integer |  | 1.0..128.0 | 32 |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Examples
+
+**Find the scores in this song** (`song_with_music`)
+
+```json
+{}
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
 ## `music.preview@1`
 
 Hear a Lua music score before editing, with inline audio.

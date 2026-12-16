@@ -15,7 +15,7 @@ struct CurveCommit {
 
 Id putCurve(model::EditTxn& txn, const CurveCommit& edit);
 Result<Id> generatedCurve(const model::Session& s, const std::string& item);
-Result<json::Value> readCurve(const model::Session& s, const std::string& item);
+bool curveModified(const model::AutomationItem& item);
 Status detachCurve(EngineApp& host, const std::string& item);
 Status bindLane(Request& work, Id env, std::optional<Id> existing, bool writing, bool cover);
 std::optional<music::Automation> laneContext(const Request& work);

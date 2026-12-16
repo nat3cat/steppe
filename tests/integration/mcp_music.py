@@ -96,8 +96,19 @@ def main():
                 return [n["beat"] for n in result["outline"] if n["instrument"] == "Whistle"]
 
             early = whistles()
+            reply = mirrored(run("write", new_track=True, source=echo, part=ask))["item"]
+
+            def answers():
+                rows = mirrored(mcp.tool("query", {"command": "music.list", "args": {"part": ask}}))
+                assert rows["total"] == 1 and rows["scores"][0]["item"] == reply
+                assert rows["scores"][0]["recipe_hash"] == saved(reply)["recipe_hash"]
+                return rows["scores"][0]["part"]
+
+            assert answers()["status"] == "current"
             mirrored(run("write", item=ask, controls={"Lift": .72}))
             assert early and min(early) < 2.88 and not whistles()
+            changed = answers()
+            assert changed["status"] == "changed" and changed["current_hash"] != changed["hash"]
 
             # Opening or inserting a score copies text. Agent and editor can
             # agree on the exact revision even when another writer is active.

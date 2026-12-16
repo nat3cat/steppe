@@ -97,7 +97,7 @@ Status writable(const Session& s, const Lane& lane, double position, double leng
             return Error("music.pooled", "this automation item shares points with a pool",
                          "/automation_item",
                          "unpool it before regenerating, or draw on a free span");
-        if (ai.sourceLength != ai.music->length || hash(ai) != ai.music->outputHash)
+        if (curveModified(ai))
             return Error("music.modified", "the automation points have been edited",
                          "/automation_item", "keep the edits and draw another item on a free span");
     }
@@ -236,23 +236,8 @@ Result<Id> generatedCurve(const Session& s, const std::string& item) {
     return *id;
 }
 
-Result<Value> readCurve(const Session& s, const std::string& item) {
-    auto id = generatedCurve(s, item);
-    if (!id) return id.error();
-    const auto& ai = *s.autoItems.find(*id);
-    auto result = Value::object(
-        {{"kind", "automation"},
-         {"automation_item", id->str()},
-         {"env", ai.envelope.str()},
-         {"name", ai.name},
-         {"position", ai.position},
-         {"length", ai.length},
-         {"source_length", ai.sourceLength},
-         {"recipe", model::toJson(*ai.music)},
-         {"recipe_hash", recipeHash(*ai.music)},
-         {"modified", ai.sourceLength != ai.music->length || hash(ai) != ai.music->outputHash}});
-    if (ai.music->part) result["part"] = describePart(s, *ai.music->part);
-    return result;
+bool curveModified(const model::AutomationItem& item) {
+    return item.sourceLength != item.music->length || hash(item) != item.music->outputHash;
 }
 
 Status detachCurve(EngineApp& host, const std::string& item) {

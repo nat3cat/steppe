@@ -18,6 +18,21 @@ float WAV. Read the peak before you raise the level. Use `query` for
 `music.examples` to find longer starters and for `music.get` with the
 returned `item` ID to recover the exact source.
 
+### Find the scores in a song
+
+Send `query {"command":"music.list","args":{}}` to see the active scores
+and automation drawings in beat order. Pass `next` as `first` for another
+page. Filter by `track`, by `kind` (audio, midi or automation) or by
+`part` (the id of a MIDI item).
+
+In Glasshouse, ask for the Tines track. Nine scores have the same
+`functions_hash`, so the instrument code ahead of `-- @example` agrees
+even though their phrases differ. Look at `adjusted` before deciding
+which settings to change. After moving a kick on the Foot item, use
+that item's id as `part` to find the drum and two volume curves. Each
+keeps the old performance until refreshed. Look for `part.status` equal
+to `changed` and guard a fresh reading with `part.current_hash`.
+
 ### Change just one thing
 
 Try the first drop a fourth higher. Substitute your own item ID.

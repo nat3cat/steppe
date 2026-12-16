@@ -375,7 +375,7 @@ different platform can give small differences in floating point results.
 `music.examples` returns `examples` for audio and MIDI and `gestures` for
 mixer envelopes. `music.get` reads the active take or an `automation_item`
 and compares the current material with its recorded output hash.
-Both are queries. `music.detach` is an undoable edit that removes the recipe
+These are queries. `music.detach` is an undoable edit that removes the recipe
 and keeps the performance. Details of the saved fields are in the
 [session model](session-model.md#take-music-recipes-schema-225).
 
@@ -402,6 +402,40 @@ A posted completion publishes on the model thread after open transactions
 close. A background preview returns a file path or starts playback. Inline
 audio is for synchronous file previews. The editor owns transient jobs for
 checks and listens. Writes and installations use public jobs.
+
+### Finding scores in a song
+
+`music.list` reads the arrangement, including every active generated
+take and every generated automation item. It never runs a program or
+opens a media file. A launcher clip, a track instrument and an inactive
+take have no row. The optional filters combine.
+
+- `track` selects that track's items and drawings on its own envelopes.
+  A send or group envelope is addressed to the route or group directly.
+- `kind` selects `audio`, `midi` or `automation`.
+- `part` selects recipes that saved a copy of that MIDI item. Its id
+  can still be searched after the item is deleted.
+
+The response gives `total`, `first` and `scores`, in order of visible
+start beat then model id. `first` starts at 1. `limit` defaults to 32
+and accepts 1–128. Pass `next`, when present, as the next `first`.
+Each query reads a fresh view of the project.
+
+Each row carries the fields of `music.get` except `recipe`, plus
+`seed`, a `controls` object mapping every name to its written value,
+the names `adjusted` away from their defaults, and any `input` range.
+Track rows include `track_name`. A drawing gives its `target` id and
+`param`, and a track target also gives `track`. For a part that can
+still be captured, the row adds `part.current_hash` to the summary.
+Compare that with the saved `part.hash` before asking for a refresh.
+
+`source_hash` is the SHA-256 of the exact source bytes. A program with
+a reusable prefix also gives `functions_hash`, the same digest over
+the bytes returned by the library's functions-only selection. The
+standalone `-- @example` line belongs to neither the prefix nor its
+hash. Matching text helps find related instruments. Each performance
+can still have its own settings, material and musical context. Use
+`recipe_hash` as the guard when editing.
 
 ### Revising part of the source
 

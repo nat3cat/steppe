@@ -18,6 +18,8 @@ struct LibraryScore {
     std::size_t functions = 0;
 };
 
+// Prefix available to "insert functions" and to song-wide comparisons.
+std::size_t functionsEnd(std::string_view source);
 Result<LibraryScore> readLibraryScore(const EngineApp& host, const std::string& name);
 void registerLibrary(cmd::Registry& registry);
 

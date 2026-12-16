@@ -85,8 +85,17 @@ Result<Part> capture(const model::Session& s, Id id) {
     return result;
 }
 
-const char* state(const model::Session& s, const Part& part) {
+const char* state(const model::Session& s, const Part& part, PartHashes* cache, json::Value& out) {
     if (!s.items.find(part.item)) return "missing";
+    if (cache) {
+        auto [it, first] = cache->try_emplace(part.item);
+        if (first) {
+            if (auto live = capture(s, part.item)) it->second = midiHash(live->sequence);
+        }
+        if (!it->second) return "unavailable";
+        out["current_hash"] = *it->second;
+        return *it->second == out["hash"].asString() ? "current" : "changed";
+    }
     auto current = capture(s, part.item);
     if (!current) return "unavailable";
     // Compare what a program can read. The ignored counts describe the
@@ -95,14 +104,15 @@ const char* state(const model::Session& s, const Part& part) {
 }
 }  // namespace
 
-json::Value describePart(const model::Session& s, const Part& part, bool justCaptured) {
+json::Value describePart(const model::Session& s, const Part& part, bool justCaptured,
+                         PartHashes* cache) {
     const auto& seq = part.sequence;
     auto out = json::Value::object({{"item", part.item.str()},
                                     {"hash", midiHash(seq)},
                                     {"length", static_cast<double>(seq.length) / seq.ppq},
                                     {"notes", static_cast<std::int64_t>(seq.notes.size())},
-                                    {"controls", static_cast<std::int64_t>(seq.controls.size())},
-                                    {"status", justCaptured ? "current" : state(s, part)}});
+                                    {"controls", static_cast<std::int64_t>(seq.controls.size())}});
+    out["status"] = justCaptured ? "current" : state(s, part, cache, out);
     if (part.ignoredSysex) out["ignored_sysex"] = part.ignoredSysex;
     if (part.ignoredTurns) out["ignored_turns"] = part.ignoredTurns;
     return out;
