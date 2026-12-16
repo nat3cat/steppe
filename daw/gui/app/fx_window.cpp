@@ -3,7 +3,7 @@
 #include "fx_window.h"
 
 #include <SDL3/SDL_keycode.h>
-#include <supple/product.h>
+#include <supple/engine/music.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1371,8 +1371,7 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
         l1.emplace<ui::Button>(prefix + "editor." + id, "UI", [this, fx] {
               openEditor(fx);
           }).enabled = !isDisabled;
-        if (hooks_.editVoice && !input && !take_ && inst->plugin.format == "clap" &&
-            inst->plugin.id.starts_with(std::string(product::kVendorId) + ".music.")) {
+        if (hooks_.editVoice && !input && !take_ && engine::isMusicInstrument(inst->plugin)) {
             auto& code = l1.emplace<ui::Button>(prefix + "code." + id, "Code…", [this, fx] {
                 if (auto opened = hooks_.editVoice(fx); !opened) setStatus(opened.error().message);
             });

@@ -170,7 +170,7 @@ std::shared_ptr<InputCache> makeInputCache() { return std::make_shared<InputCach
 
 Result<Sound> loadInput(const Request& work, const std::function<bool()>& cancelled) {
     if (!work.recipe.input) return Sound{};
-    if (!work.inputMedia && work.voiceFile) return work.voiceFile->sound;
+    if (work.recording) return work.recording->sound;
     const auto& binding = *work.recipe.input;
     const auto& media = *work.snapshot.media.find(*work.inputMedia);
     std::error_code ec;

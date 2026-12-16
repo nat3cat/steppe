@@ -323,7 +323,7 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
     SUPPLE_TRY(current(host, work));
     if (!work.newTrack)
         SUPPLE_TRY(destination(host.view(), result.track, result.item, result.previous));
-    const bool sampling = work.voiceFile && !work.inputMedia && work.recipe.input;
+    const bool sampling = work.recording != nullptr;
     if ((result.audio || sampling) && !work.projectDir.empty())
         SUPPLE_TRY(host.replayMayWriteMedia());
     std::vector<fs::path> created;
@@ -340,8 +340,8 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
     auto record = [&]() -> Result<json::Value> {
         if (result.audio) SUPPLE_TRY(store(*result.audio, bytes));
         if (sampling) {
-            auto material = work.voiceFile->media;
-            SUPPLE_TRY(store(material, work.voiceFile->wav));
+            auto material = work.recording->media;
+            SUPPLE_TRY(store(material, work.recording->wav));
             // Reuse an already imported copy when available. A recording
             // with the same hash outside the project may disappear later.
             bool known = result.audio && result.audio->hash == material.hash;

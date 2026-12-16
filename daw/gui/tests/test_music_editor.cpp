@@ -2948,12 +2948,20 @@ TEST_CASE("music editor: installed voice guards a changed recording in the local
     f.r().focus(&f.code());
     f.r().key(SDLK_Z, ui::kCtrl);
     f.settle();
-    CHECK(f.text("music.material") == "None…");
+    REQUIRE(f.text("music.material") == "Track sample…");
+    REQUIRE(f.node("music.write").enabled);
     CHECK(f.read(fx)["input"]["hash"] == bell);
+    f.click("music.write");
+    f.settle();
+    CHECK(f.read(fx)["input"]["hash"] == material);
+    f.r().focus(&f.code());
     f.r().key(SDLK_Z, ui::kCtrl | ui::kShift);
     f.settle();
     CHECK(f.text("music.material") == "Track sample…");
-    CHECK(f.node("music.write").enabled);
+    REQUIRE(f.node("music.write").enabled);
+    f.click("music.write");
+    f.settle();
+    CHECK(f.read(fx)["input"]["hash"] == bell);
 }
 
 TEST_CASE("music editor: installed track and a portable instrument have separate destinations") {
@@ -3023,4 +3031,164 @@ TEST_CASE("music editor: installed voice opens only on the intended draft and br
         CHECK(f.read(fx)["source"].asString() != mine);
     }
 }
+
+TEST_CASE("music editor: installed player needs a choice after an ambiguous rename") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f;
+    if (!f.music) return;
+    const auto fx = f.addVoice()["fx"];
+    f.openVoice(fx);
+    auto original = f.read(fx);
+    const auto first = "local bass=instrument('Bass',saw(pitch)*decay(.2))\n";
+    const auto before = f.code().text();
+    SUBCASE("the original name is present until it changes") {
+        f.type(first + before);
+        f.settle();
+        CHECK(f.text("music.voice").starts_with("Glass "));
+        f.change("Glass", "Crystal");
+    }
+    SUBCASE("one instrument was missing briefly while typing") {
+        f.type(first);
+        f.settle();
+        CHECK(f.text("music.voice").starts_with("Bass "));
+        auto next = first + before;
+        next.replace(next.find("Glass"), 5, "Crystal");
+        f.type(next);
+        f.settle();
+    }
+    INFO(f.text("music.status"));
+    CHECK(f.text("music.voice") == "Choose instrument…");
+    CHECK_FALSE(f.node("music.write").enabled);
+    CHECK(f.read(fx)["fx_hash"] == original["fx_hash"]);
+    f.click("music.voice");
+    f.choose("Crystal");
+    REQUIRE(f.node("music.write").enabled);
+    f.click("music.write");
+    f.settle();
+    CHECK(f.read(fx)["instruments"].at(0) == "Crystal");
+    CHECK(f.text("music.voice").starts_with("Crystal "));
+}
+
+TEST_CASE("music editor: installed sample can become a take after its first player changes") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f;
+    if (!f.music) return;
+    const auto fx = f.addVoice(true)["fx"];
+    auto hash = f.read(fx)["input"]["hash"];
+    f.exec("item.remove", Value::object({{"item", "it_1"}}));
+    f.openVoice(fx);
+    f.change("0.23", "0.37");
+    SUBCASE("the player changes the level before copying") {
+        f.exec("fx.param.set",
+               Value::object({{"fx", fx}, {"values", Value::object({{"output_gain", .31}})}}));
+        f.settle();
+        CHECK_FALSE(f.node("music.write").enabled);
+    }
+    SUBCASE("the player undoes a revision") {
+        f.click("music.write");
+        f.settle();
+        f.exec("history.undo", Value::object());
+        f.settle();
+        CHECK_FALSE(f.node("music.write").enabled);
+    }
+    SUBCASE("the player keeps the code on another branch") {
+        f.exec("branch.create", Value::object({{"name", "second"}}));
+        f.settle();
+    }
+    SUBCASE("only the copy changes") {}
+    f.click("music.draft");
+    f.choose("Keep code on a new track");
+    f.settle();
+    INFO(f.text("music.status"));
+    REQUIRE(f.text("music.material") == "Track sample…");
+    REQUIRE(f.text("music.voice").starts_with("Ceramic "));
+    f.type(f.code().text() + "\nplay(voice,0,60,1)");
+    f.settle();
+    f.exec("fx.remove", Value::object({{"fx", fx}}));
+    f.settle();
+    REQUIRE(f.node("music.write").enabled);
+    f.click("music.write");
+    f.settle();
+    CHECK(f.text("music.material") == "Saved recording…");
+    auto recipe = f.exec("music.get", Value::object({{"item", "it_2"}}))["recipe"];
+    CHECK(recipe["input"]["hash"] == hash);
+    CHECK(recipe["source"].asString().find("0.37") != std::string::npos);
+}
+
+TEST_CASE("music editor: installed sampler keeps its recording when a plain voice is chosen") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f;
+    if (!f.music) return;
+    const auto fx = f.addVoice(true)["fx"];
+    auto original = f.read(fx);
+    f.openVoice(fx);
+    const auto before = f.code().text();
+    const std::string synth = "instrument('Plain',sine(pitch)*decay(.2))";
+    bool both = false;
+    SUBCASE("Only the new voice uses no recording") { both = true; }
+    SUBCASE("Undoing a source change needs the old sample") {}
+    f.type(both ? before + "\n" + synth : synth);
+    f.settle();
+    if (both) {
+        f.click("music.voice");
+        f.choose("Plain");
+    }
+    REQUIRE(f.node("music.write").enabled);
+    f.click("music.write");
+    f.settle();
+    auto plain = f.read(fx);
+    REQUIRE(plain["instruments"].at(0) == "Plain");
+    CHECK_FALSE(plain.find("input"));
+    if (both) {
+        REQUIRE(f.node("music.voice").enabled);
+        f.click("music.voice");
+        f.choose("Ceramic");
+    } else {
+        f.r().focus(&f.code());
+        f.r().key(SDLK_Z, ui::kCtrl);
+        f.settle();
+        CHECK(f.code().text() == before);
+    }
+    INFO(f.text("music.status"));
+    CHECK(f.text("music.material") == "Track sample…");
+    REQUIRE(f.node("music.write").enabled);
+    f.click("music.write");
+    f.settle();
+    CHECK(f.read(fx)["input"]["hash"] == original["input"]["hash"]);
+}
+
+TEST_CASE("music editor: installed voice recovers when the current settings match again") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f;
+    if (!f.music) return;
+    const auto fx = f.addVoice()["fx"];
+    f.openVoice(fx);
+    f.change("sine(pitch)", "triangle(pitch)");
+    auto edited = f.code().text();
+    SUBCASE("freezing and unfreezing can make the default patch explicit") {
+        auto track = model::trackOfFx(f.app->head(), *model::Id::parse(fx.asString()));
+        REQUIRE(track);
+        f.exec("music.write", Value::object({{"track", track->str()}, {"source", "note(0,60,1)"}}));
+        f.exec("track.freeze", Value::object({{"track", track->str()}}));
+        f.settle();
+        f.exec("track.unfreeze", Value::object({{"track", track->str()}}));
+    }
+    SUBCASE("materialising a default is harmless") { f.setRing(fx, .25); }
+    SUBCASE("a refused update recovers when the player undoes a simultaneous knob change") {
+        f.click("music.write");
+        REQUIRE_FALSE(f.music->jobId().empty());
+        f.setRing(fx, .53);
+        f.settle();
+        CHECK_FALSE(f.node("music.write").enabled);
+        f.exec("history.undo", Value::object());
+    }
+    f.settle();
+    INFO(f.text("music.status"));
+    CHECK(f.code().text() == edited);
+    REQUIRE(f.node("music.write").enabled);
+    f.click("music.write");
+    f.settle();
+    CHECK(f.read(fx)["source"].asString().find("triangle(pitch)") != std::string::npos);
+}
+
 }  // namespace

@@ -45,6 +45,12 @@ std::shared_ptr<const VoiceFile> rememberVoice(VoiceCache& cache, VoiceFile&& fi
 Result<std::shared_ptr<const VoiceFile>> readInstrument(VoiceCache& cache,
                                                         const Installed& installed,
                                                         const std::function<bool()>& cancelled);
+// An installed sample outlives revisions and the effect that installed it.
+// Its selector names just the script directory and the immutable WAV.
+std::string sampleSelector(const std::string& script, std::string_view digest);
+Result<std::shared_ptr<const VoiceFile>> readSample(VoiceCache& cache, const fs::path& library,
+                                                    std::string_view selector,
+                                                    const std::function<bool()>& cancelled);
 Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<bool()>& cancelled,
                                         const music::Instrument* original = nullptr);
 Status loadVoiceAudio(VoiceFile& file, std::vector<std::uint8_t> wav,

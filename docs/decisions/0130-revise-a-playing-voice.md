@@ -38,7 +38,9 @@ concurrent sound edit. Replaying a revision needs no instrument file.
 In the other direction, when the revision is already on the destination,
 check the two plug-in descriptions before accepting a new connection.
 It must still address the same knob with the same range. A change to
-the starting value alone can merge either way.
+the starting value alone can merge either way. Built-in keyboard controls
+have reserved keys and keep their identity when the display needs an extra
+word to distinguish a musician's knob with the same name.
 
 ## Consequences
 
@@ -48,6 +50,9 @@ parameter gestures and reattaches the native editor where possible.
 An open editor cannot send changes from its old knobs to the new sound.
 
 A revision leaves its files in the local library even after an undo.
+A draft can therefore keep the exact sample by its installation and
+recording digests. Editing a knob, updating to a different sample or
+undoing a project edit cannot retarget a local code edit.
 Rendering the project on a different computer still requires installation
 of its instruments. The portable instrument file remains the way to take
 one voice to another studio.

@@ -74,7 +74,8 @@ WASAPI/ASIO/WinMM, Win32).
   brings the recording into the project. Open a generated instrument
   with its current settings through **Code…** in the FX window or MCP.
   Revise that instance in place with undo, preserving the track's MIDI,
-  mix and connected controls. Other instances keep their sound.
+  mix and connected controls. Other instances keep their sound. A new
+  score can borrow the installed sample independently of that player.
   Set how touch changes tone and level, then try a key without a phrase.
   A voice can use stereo signals, pads with
   individual slices and tails, or grains with independent starting times.

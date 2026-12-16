@@ -199,7 +199,7 @@ void MusicEditor::material(Material kind) {
         choice.shortcut = std::move(where);
     };
     add("none", "None");
-    if (!midi && draft_.sampleFx) add("installed", "Track sample", draft_.sampleFx->str());
+    if (!midi && !draft_.sampleInput.empty()) add("installed", "Track sample");
     if (!midi && !draft_.voicePath.empty()) {
         add("file", "Instrument file");
         if (chooseInstrument) {
@@ -250,8 +250,7 @@ void MusicEditor::keepSources(Draft& next) const {
         }
         dest = source;
     };
-    next.sampleFx = draft_.sampleFx;
-    next.sampleGuard = draft_.sampleGuard;
+    next.sampleInput = draft_.sampleInput;
     next.voicePath = draft_.voicePath;
     next.voiceHash = draft_.voiceHash;
     keep(draft_.input, next.input);
@@ -262,14 +261,11 @@ void MusicEditor::keepSources(Draft& next) const {
 // reconnect that draft to a piano roll that may have changed since the write.
 void MusicEditor::pinSources(const Sources& written, const Sources& saved) {
     auto pin = [&](Sources& x) {
-        if (x.input == written.input &&
-            (written.input != "file" ||
-             (x.voicePath == written.voicePath && x.voiceHash == written.voiceHash))) {
+        if (x.sameInput(written)) {
             x.input = saved.input;
             x.voicePath.clear();
             x.voiceHash.clear();
-            x.sampleFx.reset();
-            x.sampleGuard.clear();
+            x.sampleInput.clear();
         }
         if (x.part == written.part) x.part = saved.part;
     };

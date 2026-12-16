@@ -1904,4 +1904,107 @@ instrument("Confetti",sine(pitch)*velocity*x*y,{gain=.17,voices=12})
                       Value::object({{"target", "fx"}, {"fx", fx}, {"fx_hash", voice["fx_hash"]}}));
     CHECK_FALSE(same["changed"].asBool());
 }
+
+TEST_CASE("music instruments: a new score borrows the installed recording alone") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto tapped = k.run("music.write",
+                        Value::object({{"source", "emit(saw(210),0,1)"}, {"new_track", true}}));
+    auto instrument = Value::object({{"source", "instrument('Tap',sample(t)*decay(.4))"},
+                                     {"target", "track"},
+                                     {"input", tapped["item"]}});
+    auto made = k.run("music.instrument", instrument);
+    const auto fx = made["fx"];
+    auto opened = readVoice(k, fx);
+    const auto selector = made["sample_input"];
+    REQUIRE(selector == opened["input"]["selector"]);
+    const auto input = opened["input"]["hash"];
+    auto code = Value::object({{"source", "emit(sample(t)*.5,0,1)"}, {"input", selector}});
+    CHECK(k.run("music.check", code)["input"]["hash"] == input);
+    k.run("fx.param.set",
+          Value::object({{"fx", fx}, {"values", Value::object({{"output_gain", .37}})}}));
+    CHECK(readVoice(k, fx)["input"]["selector"] == selector);
+    CHECK(readVoice(k, fx)["fx_hash"] != opened["fx_hash"]);
+    k.run("fx.remove", Value::object({{"fx", fx}}));
+    k.run("item.remove", Value::object({{"item", tapped["item"]}}));
+    SUBCASE("a published take has its own audio") {
+        auto preview = code;
+        preview["new_track"] = true;
+        preview["mix"] = true;
+        preview["preview"] = false;
+        preview["include_audio"] = false;
+        CHECK(k.run("music.preview", preview)["input"]["hash"] == input);
+        code["new_track"] = true;
+        auto item = k.run("music.write", code)["item"];
+        auto recipe = k.run("music.get", Value::object({{"item", item}}))["recipe"];
+        CHECK(recipe["input"]["hash"] == input);
+        CHECK(json::writeCanonical(recipe).find("sample:") == std::string::npos);
+        REQUIRE(fs::remove(made["properties"]["material"].asString()));
+        CHECK(requireError(
+                  k.call("music.check",
+                         Value::object({{"input", selector}, {"source", "emit(sample(t),0,1)"}})))
+                  .code == "music.input");
+        k.run("music.write", Value::object({{"item", item}}));
+        auto again = k.run("music.get", Value::object({{"item", item}}))["recipe"];
+        CHECK(again["output_hash"] == recipe["output_hash"]);
+    }
+    SUBCASE("the reference accepts no paths, split names or substitute WAVs") {
+        const auto version = k.app->head().version;
+        const auto ref = selector.asString();
+        REQUIRE(ref.size() == 104);
+        for (auto bad : {ref.substr(0, 103), std::string(ref).replace(7, 3, "../"),
+                         std::string(ref).replace(39, 1, "/"), std::string(ref).replace(40, 1, "A"),
+                         std::string(ref).replace(40, 64, std::string(64, '0'))}) {
+            code["input"] = bad;
+            auto error = requireError(k.call("music.check", code));
+            CHECK(error.code == "music.input");
+            CHECK(error.path == "/args/input");
+        }
+        CHECK(k.app->head().version == version);
+        const fs::path wav = made["properties"]["material"].asString();
+        auto alternate = k.run(
+            "music.write", Value::object({{"source", "emit(sine(280),0,1)"}, {"new_track", true}}));
+        auto replacement =
+            k.run("music.get", Value::object({{"item", alternate["item"]}}))["recipe"];
+        REQUIRE(
+            fs::copy_file(k.app->mediaDir() /
+                              ("music-" + replacement["output_hash"].asString().substr(7) + ".wav"),
+                          wav, fs::copy_options::overwrite_existing));
+        code["input"] = selector;
+        CHECK(requireError(k.call("music.check", code)).code == "music.input");
+    }
+}
+
+TEST_CASE("music instruments: a keyboard control survives a relabel in either merge direction") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto made = k.run("music.instrument", k.keys());
+    auto fx = made["fx"];
+    const auto connect = [&] {
+        k.run(
+            "env.add",
+            Value::object({{"fx", fx},
+                           {"param", "output_gain"},
+                           {"points", json::Array{Value::object({{"beat", 0}, {"value", .14}})}}}));
+    };
+    const auto change = [&] {
+        k.run("music.instrument", revision(k, fx, {replaceText("\"Ring\"", "\"Output gain\"")}));
+    };
+    k.run("branch.create", Value::object({{"name", "other"}}));
+    SUBCASE("revision on main") {
+        connect();
+        k.run("branch.switch", Value::object({{"name", "main"}}));
+        change();
+    }
+    SUBCASE("revision on the branch") {
+        change();
+        k.run("branch.switch", Value::object({{"name", "main"}}));
+        connect();
+    }
+    k.run("branch.merge", Value::object({{"from", "other"}}));
+    REQUIRE(k.app->head().envelopes.size() == 1);
+    CHECK(k.app->head().envelopes.begin()->value->target.param == "output_gain");
+    CHECK(currentSettings(k, fx)["params"]["output_gain_2"].asDouble() == doctest::Approx(.25));
+}
+
 }  // namespace

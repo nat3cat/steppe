@@ -1452,7 +1452,7 @@ q = nil
 ---@field name? string Name for a new drawing.
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
 ---@field expect_part_hash? string
----@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
+---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument.
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
 ---@field length? number Quarter beats including tails, default 4.
@@ -1486,7 +1486,7 @@ q = nil
 ---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
 ---@field expect_part_hash? string
----@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
+---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument.
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
 ---@field length? number Quarter beats including tails, default 4.
@@ -1538,7 +1538,7 @@ q = nil
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
 ---@field expect_part_hash? string
----@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
+---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument.
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field target? string (default: "source")
 ---@field path? string With target=file, create this new absolute .instrument path. A sampling voice includes the complete selected recording interval.
@@ -1598,7 +1598,7 @@ q = nil
 ---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
 ---@field expect_part_hash? string
----@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
+---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument.
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field new_track? boolean Use a new channel for this performance. (default: false)
 ---@field track? string a channel for a new performance id, e.g. "tr_1".
@@ -1634,7 +1634,7 @@ q = nil
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
 ---@field expect_part_hash? string
----@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
+---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument.
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
@@ -1669,7 +1669,7 @@ q = nil
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
 ---@field expect_part_hash? string
----@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
+---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument.
 ---@field new_track? boolean Use a new channel for this performance. (default: false)
 ---@field track? string a channel for a new performance id, e.g. "tr_1".
 ---@field name? string

@@ -29,7 +29,8 @@ struct Request {
     std::string inputNotice, libraryHash, recipeHash;
     std::shared_ptr<InputCache> inputCache;
     std::shared_ptr<VoiceCache> voiceCache;
-    std::shared_ptr<const VoiceFile> voiceFile;
+    std::shared_ptr<const VoiceFile> voiceFile, recording;
+    std::string sampleInput;
     std::optional<Installed> installed;
     std::shared_ptr<Mix> mix;
     std::optional<model::Take> playback;

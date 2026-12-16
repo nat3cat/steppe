@@ -9,6 +9,7 @@
 
 #include <supple/base/files.h>
 #include <supple/base/sha256.h>
+#include <supple/engine/music.h>
 #include <supple/product.h>
 #include <algorithm>
 #include <charconv>
@@ -78,6 +79,16 @@ Error moved() {
                  "/fx",
                  "relink its original library sample or supply the new recording from a score");
 }
+Result<Recording> recordingAt(const fs::path& folder, const std::string& digest) {
+    const auto audioFile = folder / ("material-" + digest + ".wav");
+    if (!ordinary(audioFile)) return moved();
+    std::error_code ec;
+    const auto size = fs::file_size(audioFile, ec);
+    if (ec || size > 12000000u * 8 + 4096) return moved();
+    const auto time = fs::last_write_time(audioFile, ec);
+    if (ec) return moved();
+    return Recording{audioFile, digest, size, time};
+}
 Result<Recording> libraryRecording(const fs::path& folder, const Value& patch) {
     if (!patch.isObject()) return Recording{};
     const auto* props = patch.find("properties");
@@ -89,18 +100,13 @@ Result<Recording> libraryRecording(const fs::path& folder, const Value& patch) {
     if (path.size() < 64 + extension.size()) return moved();
     const auto digest = path.substr(path.size() - extension.size() - 64, 64);
     if (!hexDigest(digest, 64)) return moved();
-    const auto audioFile = folder / ("material-" + digest + ".wav");
-    if (!ordinary(audioFile) || path.find('\0') != path.npos) return moved();
+    if (path.find('\0') != path.npos) return moved();
     const fs::path claimed = std::u8string(path.begin(), path.end());
     std::error_code ec;
-    if (!claimed.is_absolute() || claimed.filename() != audioFile.filename() ||
+    if (!claimed.is_absolute() || claimed.filename() != ("material-" + digest + ".wav") ||
         (claimed.parent_path() != folder && !fs::equivalent(claimed.parent_path(), folder, ec)))
         return moved();
-    const auto size = fs::file_size(audioFile, ec);
-    if (ec || size > 12000000u * 8 + 4096) return moved();
-    const auto time = fs::last_write_time(audioFile, ec);
-    if (ec) return moved();
-    return Recording{audioFile, digest, size, time};
+    return recordingAt(folder, digest);
 }
 Status readRecording(VoiceFile& file, const Recording& sample,
                      const std::function<bool()>& cancelled) {
@@ -234,8 +240,7 @@ Result<Installed> captureInstrument(EngineApp& app, Id fx) {
     const auto s = app.view();
     const auto* present = s.fx.find(fx);
     const auto prefix = std::string(product::kVendorId) + ".music.";
-    if (!present || present->plugin.format != "clap" || !present->plugin.id.starts_with(prefix) ||
-        !hexDigest(std::string_view(present->plugin.id).substr(prefix.size()), 32))
+    if (!present || !isMusicInstrument(present->plugin))
         return Error("music.instrument", "this effect is not a generated music instrument", "/fx",
                      "choose the fx returned by music.instrument with target track");
     auto effect = *present;
@@ -292,6 +297,37 @@ Status storeOrigin(const fs::path& library, const music::Instrument& voice,
     return {};
 }
 
+std::string sampleSelector(const std::string& script, std::string_view digest) {
+    return "sample:" + script.substr(6) + ":" + std::string(digest);
+}
+
+Result<std::shared_ptr<const VoiceFile>> readSample(VoiceCache& cache, const fs::path& library,
+                                                    std::string_view selector,
+                                                    const std::function<bool()>& cancelled) {
+    if (selector.size() != 104 || !selector.starts_with("sample:") ||
+        !hexDigest(selector.substr(7, 32), 32) || selector[39] != ':' ||
+        !hexDigest(selector.substr(40), 64))
+        return Error("music.input", "invalid installed sample reference", "/input",
+                     "use input.selector from music.check or sample_input from music.instrument");
+    const auto folder = library / ("music_" + std::string(selector.substr(7, 32)));
+    const auto missing = [] {
+        return Error("music.input", "the installed sample has moved or changed", "/input",
+                     "restore its original WAV in the script library or select another recording");
+    };
+    if (!scriptDirectory(library, folder)) return missing();
+    auto sample = recordingAt(folder, std::string(selector.substr(40)));
+    if (!sample) return missing();
+    VoiceFile file;
+    file.hash = std::string(selector) + ":" + std::to_string(sample->size) + ":" +
+                std::to_string(sample->time.time_since_epoch().count());
+    if (auto saved = cachedVoice(cache, file.hash)) return saved;
+    if (auto read = readRecording(file, *sample, cancelled); !read) {
+        if (read.error().code == "job.cancelled") return read.error();
+        return missing();
+    }
+    return rememberVoice(cache, std::move(file));
+}
+
 Result<std::shared_ptr<const VoiceFile>> readInstrument(VoiceCache& cache,
                                                         const Installed& installed,
                                                         const std::function<bool()>& cancelled) {
@@ -341,3 +377,16 @@ Result<std::shared_ptr<const VoiceFile>> readInstrument(VoiceCache& cache,
 }
 
 }  // namespace supple::engine::music_code
+
+namespace supple::engine {
+bool isMusicInstrument(const model::PluginRef& plugin) {
+    const auto prefix = std::string(product::kVendorId) + ".music.";
+    return plugin.format == "clap" && plugin.id.starts_with(prefix) &&
+           plugin.id.size() == prefix.size() + 32 &&
+           plugin.id.find_first_not_of("0123456789abcdef", prefix.size()) == std::string::npos;
+}
+bool sameInstrument(EngineApp& app, model::Id fx, std::string_view hash) {
+    auto captured = music_code::captureInstrument(app, fx);
+    return captured && captured->hash == hash;
+}
+}  // namespace supple::engine

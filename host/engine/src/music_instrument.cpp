@@ -188,6 +188,7 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
         auto file = saveMaterial(live, host.scriptDir());
         if (!file) return file.error();
         out["properties"] = Value::object({{"material", file->string()}});
+        out["sample_input"] = sampleSelector(voice.script, live.materialHash);
     }
     bool editable = false;
     if (!live.origin.empty()) {

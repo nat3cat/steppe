@@ -2657,16 +2657,22 @@ draft alone. **Add phrase** writes five strikes as a single local edit.
 **Make a copy…** can put the voice on a separate channel or save it.
 **Update voice** submits the selected instrument with `target:"fx"` and
 the guarded instance hash. A write uses the checked voice and current
-field values. Retain the returned hash across local undo and redo.
+field values. Follow a rename when only one voice remains. If there are
+several and the selected name disappears, require an explicit choice
+before updating. Retain the returned hash across local undo and redo.
 Treat a change to the sound, including project undo, as a conflict.
-An unrelated wet mix or label change is safe.
+An unrelated wet mix or label change is safe, as is making an implicit
+default explicit. Returning to the same sound clears a conflict, even
+after a refused job.
 
 A running update can finish after another edit. Keep the later text.
-After changing the sample, local undo cannot substitute the new recording
-for an old selection. A phrase or other text outside the extracted voice
-stays in the unsaved draft. **Reload track instrument** reads the stored
-voice. **Keep code on a new track** releases the target and can still use
-the installed sample in the same project and branch. See
+Each local undo entry keeps its own recording. Selecting a voice that
+uses no sample leaves the other voices' material in the draft. A phrase
+or other text outside the extracted voice stays in the unsaved draft.
+**Reload track instrument** reads the stored voice. **Keep code on a new
+track** releases the target. The installed recording can follow the draft
+to a new branch or project, even after the original effect changes or
+is removed. A take gets a project copy when written. See
 [Revise the instrument on its track](music-code.md#revise-the-instrument-on-its-track).
 
 **Library… → Open instrument…** is available on a valid score draft.

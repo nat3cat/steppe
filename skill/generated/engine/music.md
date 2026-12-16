@@ -35,7 +35,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `name` | string |  |  |  | Name for a new drawing. |
 | `part` | string |  |  |  | MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse. |
 | `expect_part_hash` | string |  |  |  |  |
-| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
 | `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
 | `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
@@ -146,7 +146,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `cover` | boolean |  |  | false | Allow an item to mask a varying envelope. Underlying points remain intact. |
 | `part` | string |  |  |  | MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse. |
 | `expect_part_hash` | string |  |  |  |  |
-| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
 | `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
 | `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
@@ -431,7 +431,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
 | `part` | string |  |  |  | MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse. |
 | `expect_part_hash` | string |  |  |  |  |
-| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument. |
 | `instrument` | string |  |  |  | The voice name. Omit for a single named instrument. |
 | `target` | string |  |  | "source" |  |
 | `path` | string |  |  |  | With target=file, create this new absolute .instrument path. A sampling voice includes the complete selected recording interval. |
@@ -691,7 +691,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `cover` | boolean |  |  | false | Allow an item to mask a varying envelope. Underlying points remain intact. |
 | `part` | string |  |  |  | MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse. |
 | `expect_part_hash` | string |  |  |  |  |
-| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument. |
 | `instrument` | string |  |  |  | The voice name. Omit for a single named instrument. |
 | `new_track` | boolean |  |  | false | Use a new channel for this performance. |
 | `track` | string |  |  |  | a channel for a new performance id, e.g. "tr_1". |
@@ -792,7 +792,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
 | `part` | string |  |  |  | MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse. |
 | `expect_part_hash` | string |  |  |  |  |
-| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument. |
 | `instrument` | string |  |  |  | The voice name. Omit for a single named instrument. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
 | `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
@@ -874,7 +874,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
 | `part` | string |  |  |  | MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse. |
 | `expect_part_hash` | string |  |  |  |  |
-| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument. |
 | `new_track` | boolean |  |  | false | Use a new channel for this performance. |
 | `track` | string |  |  |  | a channel for a new performance id, e.g. "tr_1". |
 | `name` | string |  |  |  |  |

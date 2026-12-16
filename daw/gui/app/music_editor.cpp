@@ -167,9 +167,7 @@ void MusicEditor::moveToProject(Draft& draft) const {
     // A reused it_1 or tk_1 may refer to entirely different sound here.
     if (draft.project != generation || draft.branch != branch) {
         draft.part = "none";
-        if (draft.input != "file") draft.input = "none";
-        draft.sampleFx.reset();
-        draft.sampleGuard.clear();
+        if (draft.input != "file" && draft.input != "installed") draft.input = "none";
     }
     draft.project = generation;
     draft.branch = branch;
@@ -448,7 +446,8 @@ Status MusicEditor::show() {
         if (!number) return {};
         // An ordinary edit drops the previous selection. A tuning gesture
         // can replay the inspected strike once the revised score checks.
-        tuning_ = (mix_ || loop_ || draft_.env) ? Request{Action::Preview} : strike_;
+        tuning_ = ((mix_ && !draft_.instrument) || loop_ || draft_.env) ? Request{Action::Preview}
+                                                                        : strike_;
         if (tuning_.event && !tuning_.eventLine) tuning_.eventLine = eventLine(tuning_.event);
         return ui::TextArea::Adjustment{
             number->begin(), number->end(),
@@ -781,9 +780,6 @@ void MusicEditor::refresh() {
                       : gesture        ? "Draw item"
                       : draft_.item    ? "New take"
                                        : "Create item");
-    w_.write->hint.name =
-        revising ? "Change this instrument only. The track keeps its notes, effects and routing."
-                 : "";
     enable(*w_.write, ready && !analysis && !draft_.source.empty() && writable &&
                           (revising ? !voice_.empty() && draft_.source == checkedSource_
                                     : !onlyKeys && (!gesture || checked_)));
@@ -797,14 +793,17 @@ void MusicEditor::refresh() {
     enable(*w_.length, (revising || !draft_.pinned()) && !busy);
     enable(*w_.seed, !busy);
     const bool instrument = checked_ && !voice_.empty();
+    const bool chooseVoice =
+        revising && checked_ && !instrument && result_.find("instruments")->size() > 1;
     const auto count = instrument ? result_.find("instrument_nodes")->find(voice_)->asInt() : 0;
     const auto maxNodes = instrument ? result_.find("live_node_limit")->asInt() : 0;
-    w_.voice->setText(instrument ? voice_ + "   ·   " + std::to_string(count) + " / " +
-                                       std::to_string(maxNodes)
-                                 : "No named instrument");
+    w_.voice->setText(instrument    ? voice_ + "   ·   " + std::to_string(count) + " / " +
+                                          std::to_string(maxNodes)
+                      : chooseVoice ? "Choose instrument…"
+                                    : "No named instrument");
     w_.voice->hint.name = "Choose a named voice. The numbers show its nodes and the live limit.";
     w_.voice->setTextColor(count > maxNodes ? "meter-hot" : "");
-    enable(*w_.voice, ready && instrument);
+    enable(*w_.voice, ready && (instrument || chooseVoice));
     // A click can commit a numeric field on blur. Keep the last map
     // interactive until its replacement arrives, and validate before sound.
     enable(*w_.keys, ready && !voice_.empty() && draft_.source == checkedSource_);
@@ -820,6 +819,8 @@ void MusicEditor::refresh() {
             : gesture
                 ? "The project, branch or drawing changed. Keep your code with Draft or Library."
                 : "The project, branch or active take changed. Use Draft to keep a copy or reload.";
+    else if (chooseVoice)
+        line = "Choose the instrument you want to put on this track.";
     else if (blocked && !writable && alert_.empty() && !playing)
         line = varying ? "This span contains a curve. Preview first, then choose Cover original "
                          "curve to draw over it."
@@ -1132,7 +1133,10 @@ void MusicEditor::menu() {
             next->values = draft_.values;
             if (draft_.branch == app_.versions().branch())
                 keepSources(*next);
-            else if (draft_.input == "file") {
+            else if (draft_.input == "installed") {
+                next->input = "installed";
+                next->sampleInput = draft_.sampleInput;
+            } else if (draft_.input == "file") {
                 next->input = "file";
                 next->voicePath = draft_.voicePath;
                 next->voiceHash = draft_.voiceHash;
@@ -1152,6 +1156,7 @@ void MusicEditor::voices() {
     for (const auto& name : result_.find("instruments")->asArray()) {
         auto option = entry(name.asString(), [this, text = name.asString()] {
             voice_ = text;
+            if (draft_.instrument) draft_.instrument->preferred = text;
             refresh();
             strike_ = {Action::Preview, 0, w_.keys->selected()};
             if (inspecting()) inspect(strike_);
@@ -1268,7 +1273,7 @@ int MusicEditor::eventLine(int event) const {
 }
 
 void MusicEditor::replayTune(Request r) {
-    if (mix_ || loop_ || draft_.env) r = {Action::Preview};
+    if ((mix_ && !draft_.instrument) || loop_ || draft_.env) r = {Action::Preview};
     strike_ = r;
     if (!app_.engine()) return;
     r.tuning = true;
@@ -1399,6 +1404,11 @@ void MusicEditor::request(Request r) {
     }
     // A write owns its own revision immediately, even if a check was in
     // flight. A later edit schedules a new check, never cancels a write.
+    if (draft_.instrument && checked_ && voice_.empty() &&
+        result_.find("instruments")->size() > 1 &&
+        (r.action == Action::Revise ||
+         (r.action == Action::Preview && !result_.find("events")->asInt())))
+        return refresh();
     if (instrumentOnly()) {
         if (r.action == Action::Write) return;
         if (r.action == Action::Preview && r.key < 0) r.key = w_.keys->selected();
@@ -1444,16 +1454,7 @@ std::optional<MusicEditor::Value> MusicEditor::arguments() {
         args["fx_hash"] = draft_.instrument->hash;
     }
     if (draft_.input == "installed") {
-        if (!draft_.sampleFx || draft_.sampleGuard.empty() ||
-            (draft_.instrument && (draft_.instrument->fx != draft_.sampleFx ||
-                                   draft_.instrument->hash != draft_.sampleGuard))) {
-            status("This track sample has changed. Choose Material or reload the instrument.");
-            return {};
-        }
-        if (!draft_.instrument) {
-            args["fx"] = draft_.sampleFx->str();
-            args["fx_hash"] = draft_.sampleGuard;
-        }
+        args["input"] = draft_.sampleInput;
     } else if (draft_.input == "file") {
         args["voice_file"] = draft_.voicePath;
         args["voice_hash"] = draft_.voiceHash;
@@ -1596,9 +1597,14 @@ void MusicEditor::checked(const Value& report) {
     checked_ = true;
     controls(list);
     const auto& names = report.find("instruments")->asArray();
+    // A temporary single-voice result while typing may be a rename.
+    // Never let that fallback decide which of several voices replaces an FX.
+    if (draft_.instrument) voice_ = draft_.instrument->preferred;
     if (std::none_of(names.begin(), names.end(),
                      [this](const auto& s) { return s.asString() == voice_; }))
-        voice_ = names.empty() ? "" : names.front().asString();
+        voice_ = names.empty() || (draft_.instrument && names.size() != 1)
+                     ? ""
+                     : names.front().asString();
     w_.phrase->setScore(report, tempo_);
     midiSelect();
     w_.code->setMarks({});

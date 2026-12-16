@@ -674,6 +674,17 @@ A successful sampler export reports `includes_recording:true`. Reinstall from th
 to recover a missing source. Project playback is independent of the
 presence of `voice.lua`. See [ADR-0129](../decisions/0129-instrument-revisions.md).
 
+A sampler installed in the local library returns `sample_input`.
+Reading the instance with `music.check` returns the same string as
+`input.selector`. A score can use that value as `input` without an
+`fx` or `fx_hash`. This borrows just the recording. The selector is
+`sample:<script digest>:<WAV digest>`, with 32 and 64 lowercase hex
+digits. Look up that script directory and hash-named WAV under the
+local script library. Reject links, missing files and mismatched content.
+Neither the FX nor its original source item needs to remain in the song.
+A written take has its own project copy, just as for an instrument file.
+A drawing requires project media, so use the take's saved input there.
+
 ### Revise the instrument on its track
 
 `music.instrument` with `target:"fx"` requires `fx` and `fx_hash`
@@ -686,8 +697,10 @@ supplies its own defaults. An explicit `input` replaces the recording.
 Check the revised voice against the original, then check again against
 the current session at publication. Each parameter used by an envelope,
 modulation route or MIDI learn binding must keep its key, display name
-and range, even with the connection disabled. Otherwise return
-`music.connected` naming the connection and parameter. Warn about a
+and range, even with the connection disabled. The four built-in keyboard
+controls have reserved keys. Their display labels can gain or lose a
+qualifier when a user knob shares the name. For an incompatible change
+return `music.connected` naming the connection and parameter. Warn about a
 reduced keyboard. A missing sidecar or an unreadable or uneditable
 replacement stops the edit.
 

@@ -4,7 +4,7 @@
 // change can never turn the same draft into an edit of a different player.
 #include "music_editor.h"
 
-#include <supple/product.h>
+#include <supple/engine/music.h>
 #include <supple/ui/root.h>
 #include <supple/ui/text_area.h>
 #include "music_widgets.h"
@@ -13,39 +13,44 @@ namespace supple::gui {
 using namespace music_ui;
 
 void MusicEditor::instrumentAction() {
-    actions_.addUiFor(
-        "ui.music.instrument", "FX: edit instrument in music code", "fx",
-        [this](const Value& value) -> Status {
-            if (value.isString()) {
-                if (auto id = model::Id::parse(value.asString())) return fromInstrument(*id);
-            } else if (auto track = selectedTrack()) {
-                const auto& s = app_.head();
-                std::optional<model::Id> match;
-                for (const auto id : s.tracks.find(*track)->chain) {
-                    const auto* fx = s.fx.find(id);
-                    if (!fx || fx->plugin.format != "clap" ||
-                        !fx->plugin.id.starts_with(std::string(product::kVendorId) + ".music."))
-                        continue;
-                    if (match) {
-                        match.reset();
-                        break;
-                    }
-                    match = id;
-                }
-                if (match) return fromInstrument(*match);
-            }
-            return Error("gui.music", "Choose Code on the instrument's row in the FX window.");
-        });
+    actions_.addUiFor("ui.music.instrument", "FX: edit instrument in music code", "fx",
+                      [this](const Value& value) -> Status {
+                          if (value.isString()) {
+                              if (auto id = model::Id::parse(value.asString()))
+                                  return fromInstrument(*id);
+                          } else if (auto track = selectedTrack()) {
+                              const auto& s = app_.head();
+                              std::optional<model::Id> match;
+                              for (const auto id : s.tracks.find(*track)->chain) {
+                                  const auto* fx = s.fx.find(id);
+                                  if (!fx || !engine::isMusicInstrument(fx->plugin)) continue;
+                                  if (match) {
+                                      match.reset();
+                                      break;
+                                  }
+                                  match = id;
+                              }
+                              if (match) return fromInstrument(*match);
+                          }
+                          return Error("gui.music",
+                                       "Choose Code on the instrument's row in the FX window.");
+                      });
 }
 
 bool MusicEditor::matches(const Instrument& target) const {
     const auto& s = app_.head();
-    const auto* current = s.fx.find(target.fx);
-    if (!target.base || !current || !model::trackOfFx(s, target.fx)) return false;
-    const auto& was = *target.base;
-    return current == target.base.get() ||
-           (current->plugin == was.plugin && current->patch == was.patch &&
-            current->state == was.state);
+    const auto* entry = s.fx.entry(target.fx);
+    if (!entry || !model::trackOfFx(s, target.fx)) return false;
+    const auto& current = entry->value;
+    if (current == target.base) return true;
+    // Setting an untouched knob to its default or unfreezing can write
+    // out a formerly implicit patch without changing the player's sound.
+    if (target.base && current->plugin == target.base->plugin &&
+        current->patch == target.base->patch && current->state == target.base->state)
+        return true;
+    if (!engine::sameInstrument(app_, target.fx, target.hash)) return false;
+    target.base = current;
+    return true;
 }
 
 Status MusicEditor::fromInstrument(model::Id fx) {
@@ -96,10 +101,12 @@ void MusicEditor::openedInstrument(const Job& job, const Value& result) {
     const auto& names = result.find("instruments")->asArray();
     if (names.size() != 1 || opening.target.hash.empty())
         return status("Choose an instrument with its own editable voice.");
+    opening.target.preferred = names.front().asString();
+    const auto* input = result.find("input");
     status({});
     replace([this, opening = std::move(opening), source = str(result, "source"),
              name = names.front().asString(), seed = result.find("seed")->asInt(),
-             sample = result.find("input") != nullptr] {
+             sample = input ? str(*input, "selector") : std::string()] {
         if (!w_.code || publishing()) return;
         if (opening.project != app_.projectGeneration() ||
             opening.branch != app_.versions().branch() || !matches(opening.target))
@@ -117,10 +124,9 @@ void MusicEditor::openedInstrument(const Job& job, const Value& result) {
             next.position = std::max(0., position);
             next.length = number(length);
         }
-        if (sample) {
+        if (!sample.empty()) {
             next.input = "installed";
-            next.sampleFx = opening.target.fx;
-            next.sampleGuard = opening.target.hash;
+            next.sampleInput = sample;
         }
         load(std::move(next));
         file_->voiceProgram = source;
@@ -132,35 +138,33 @@ void MusicEditor::revised(const Job& job, const Value& result) {
         draft_.branch != app_.versions().branch())
         return follow();
     auto& target = *draft_.instrument;
-    const auto* entry = app_.head().fx.entry(target.fx);
+    // Even if another client edited this instrument between publication
+    // and our poll, undoing that edit can bring our own revision back.
     const auto guard = str(result, "fx_hash");
-    if (!entry || entry->value->plugin.id != str(result, "plugin") || guard.empty() ||
-        str(result, "previous_fx_hash") != target.hash) {
-        target.base.reset();
+    target.base.reset();
+    if (!guard.empty() && str(result, "previous_fx_hash") == target.hash) {
+        target.hash = guard;
+        target.preferred = str(result, "instrument");
+    }
+    if (!matches(target)) {
         clean_.reset();
         draft_.dirty = true;
         ++revision_;
         return follow();
     }
-    // Retain the guard returned by our own job. A later edit, even one
-    // between publication and this poll, has to pass a fresh check.
-    target.base = entry->value;
-    target.hash = guard;
     draft_.track = model::trackOfFx(app_.head(), target.fx);
-    const bool sample = result.find("requires_material") != nullptr;
-    const auto pin = [&](Sources& s) {
-        // Undoing a code edit must not substitute a new recording for a
-        // different sample that used to occupy this instrument slot.
-        if (sample && s.input == job.sources.input)
+    // Pin only uses of the recording we actually installed. Other
+    // voices and local undo entries keep their own independent sample.
+    if (const auto* sample = result.find("sample_input")) {
+        const auto pin = [&](Sources& s) {
+            if (!s.sameInput(job.sources)) return;
             s.input = "installed";
-        else if (s.input == "installed")
-            s.input = "none";
-        s.sampleFx = sample ? std::optional(target.fx) : std::nullopt;
-        s.sampleGuard = sample ? guard : "";
-    };
-    pin(draft_);
-    for (auto& e : undo_) pin(e.content);
-    for (auto& e : redo_) pin(e.content);
+            s.sampleInput = sample->asString();
+        };
+        pin(draft_);
+        for (auto& e : undo_) pin(e.content);
+        for (auto& e : redo_) pin(e.content);
+    }
     const bool newer = revision_ != job.revision;
     const bool whole = result.find("standalone")->asBool();
     if (!newer && whole) {

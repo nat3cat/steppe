@@ -5,8 +5,8 @@
 #include "music_publish.h"
 
 #include <supple/base/sha256.h>
+#include <supple/engine/music.h>
 #include <supple/model/schemas.h>
-#include <supple/product.h>
 #include <algorithm>
 
 namespace supple::engine::music_code {
@@ -52,13 +52,7 @@ Result<Value> attachRevision(const Revision& change, Context& ctx) {
     const auto song = host.view();
     const auto* old = song.fx.find(change.fx);
     if (!old || basis(*old) != change.basisHash) return staleInstrument();
-    const auto prefix = std::string(product::kVendorId) + ".music.";
-    const auto generated = [&](const model::PluginRef& plugin) {
-        return plugin.format == "clap" && plugin.id.starts_with(prefix) &&
-               plugin.id.size() == prefix.size() + 32 &&
-               plugin.id.find_first_not_of("0123456789abcdef", prefix.size()) == std::string::npos;
-    };
-    if (!generated(old->plugin) || !generated(change.sound.plugin) || old->state ||
+    if (!isMusicInstrument(old->plugin) || !isMusicInstrument(change.sound.plugin) || old->state ||
         change.sound.state || !change.sound.patch || !change.sound.patch->isObject())
         return Error("music.instrument", "invalid recorded instrument revision", "/sound",
                      "recover the project from a previous save");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // EngineApp's project files: save, open, templates, crash safe-load and branches.
+#include <supple/engine/music.h>
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
@@ -867,6 +868,13 @@ Status checkConnections(EngineApp& app, const model::Version& source,
         if (!a || !b || !a->find("name") || !a->find("type")) return conflict();
         // A new default is fine. Reinterpreting a physical value isn't.
         for (const auto* key : {"name", "type", "min", "max", "curve", "keys", "choices", "unit"}) {
+            // The generator reserves the keyboard keys. A user's knob can
+            // displace their display labels, never the controls themselves.
+            if (std::string_view(key) == "name" && isMusicInstrument(before->plugin) &&
+                isMusicInstrument(after->plugin) &&
+                (target.param == "output_gain" || target.param == "voice_limit" ||
+                 target.param == "key_dynamics" || target.param == "articulation"))
+                continue;
             const auto *x = a->find(key), *y = b->find(key);
             if (x ? !y || *x != *y : y != nullptr) return conflict();
         }

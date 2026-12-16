@@ -60,8 +60,13 @@ class MusicEditor {
         // The "file" selector is draft-local. The take gets a project recording.
         std::string voicePath = {}, voiceHash = {};
         // An installed recording can also be borrowed by a new score.
-        std::optional<model::Id> sampleFx = {};
-        std::string sampleGuard = {};
+        std::string sampleInput = {};
+        bool sameInput(const Sources& other) const {
+            return input == other.input &&
+                   (input != "installed" || sampleInput == other.sampleInput) &&
+                   (input != "file" ||
+                    (voicePath == other.voicePath && voiceHash == other.voiceHash));
+        }
         bool operator==(const Sources&) const = default;
     };
     struct Content : Sources {
@@ -78,8 +83,9 @@ class MusicEditor {
     };
     struct Instrument {
         model::Id fx;
-        std::shared_ptr<const model::FxInstance> base;
-        std::string hash;
+        // Cache the model representation last verified against hash.
+        mutable std::shared_ptr<const model::FxInstance> base;
+        std::string hash, preferred = {};
     };
     struct Opening {
         Instrument target;

@@ -813,7 +813,11 @@ The other player keeps their original piano.
 
 Only the selected instrument goes into the effect. A test phrase stays
 in the draft. Save the full program in **Library…**, or use **Draft… →
-Keep code on a new track** to write it as a separate item.
+Keep code on a new track** to write it as a separate item. Your copy can
+still play the original **Track sample** if the first player changes
+sounds. Local Undo brings back the recording that belonged to each edit.
+When a score has several voices, check the name above **Make a copy…**
+before updating. If the selected name disappears, choose the voice again.
 
 If Steppe says a control is connected, keep its name and range. Try
 **Make a copy… → New instrument track** to change it freely. If somebody

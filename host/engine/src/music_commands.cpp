@@ -145,10 +145,12 @@ schema::Schema<Args> argsSchema(Operation operation) {
         schema::string().pattern("^sha256:[a-f0-9]{64}$",
                                  "part.hash from music.check to guard the selected performance"));
     builder.field("input", &Args::input,
-                  schema::string().minLength(1).maxLength(32).doc(
+                  schema::string().minLength(1).maxLength(104).doc(
                       "Audio item for sampling, hits, levels, partials and pitches. Omit to keep "
                       "the saved input. "
-                      "Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input."));
+                      "Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. "
+                      "A score or instrument can borrow an installed sample with input.selector "
+                      "from music.check or sample_input from music.instrument."));
     if (operation == Operation::Instrument || operation == Operation::Preview ||
         operation == Operation::Trace)
         builder.field("instrument", &Args::instrument,
@@ -496,7 +498,13 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
             music_code::bindLane(work, *envelope, automation, op == Operation::Automate, a.cover));
     // An embedded recording can replace a missing take input. Resolve
     // the old one only once the file has been read on the worker.
-    if (!voice || a.input) SUPPLE_TRY(music_code::bindInput(work, a.input));
+    if (a.input && a.input->starts_with("sample:")) {
+        if (drawing || op == Operation::Automate)
+            return Error("music.input", "a drawing needs project audio", "/input",
+                         "write a take with the sample first, then choose its saved input");
+        work.sampleInput = *a.input;
+    } else if (!voice || a.input)
+        SUPPLE_TRY(music_code::bindInput(work, a.input));
     if (a.source) work.recipe.source = *a.source;
     if (a.patch && !voice) {
         auto edited = music_code::patch(work.recipe.source, *a.patch);
@@ -590,13 +598,14 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
     if (work.recipe.input) {
         const auto& range = *work.recipe.input;
         const auto& media =
-            work.inputMedia ? *work.snapshot.media.find(*work.inputMedia) : work.voiceFile->media;
+            work.inputMedia ? *work.snapshot.media.find(*work.inputMedia) : work.recording->media;
         out["input"] = Value::object({{"hash", range.hash},
                                       {"first_frame", range.firstFrame},
                                       {"frames", range.frames},
                                       {"sample_rate", media.sampleRate},
                                       {"channels", media.channels},
                                       {"seconds", range.frames / media.sampleRate}});
+        if (!work.sampleInput.empty()) out["input"]["selector"] = work.sampleInput;
         if (!work.inputNotice.empty()) out["input"]["notice"] = work.inputNotice;
         if (range.firstFrame + range.frames > media.frames) out["input"]["wrap"] = true;
         if (score.hitCount) out["input"]["hits"] = *score.hitCount;
@@ -715,9 +724,16 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         work.voiceFile = *file;
         if (!args.source) work.recipe.source = (*file)->source;
         if (!args.seed && (!args.item || !args.source)) work.recipe.seed = (*file)->seed;
+        if ((*file)->sound && work.installed) {
+            const auto selector = music_code::sampleSelector(
+                work.installed->script, std::string_view((*file)->media.hash).substr(7));
+            if (!args.input || work.sampleInput == selector) {
+                work.sampleInput = selector;
+                work.recording = *file;
+            }
+        }
         if (!args.input && (*file)->sound)
-            work.recipe.input =
-                model::MusicInput{(*file)->media.hash, 0, static_cast<int>((*file)->media.frames)};
+            work.recording = *file;
         else if (!args.input)
             SUPPLE_TRY(music_code::bindInput(work, std::nullopt));
         if (args.patch) {
@@ -725,6 +741,16 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
             if (!edited) return edited.error();
             work.recipe.source = std::move(*edited);
         }
+    }
+    if (!work.sampleInput.empty() && !work.recording) {
+        auto sample =
+            music_code::readSample(*work.voiceCache, work.scriptDir, work.sampleInput, cancelled);
+        if (!sample) return sample.error();
+        work.recording = *sample;
+    }
+    if (work.recording) {
+        const auto& media = work.recording->media;
+        work.recipe.input = model::MusicInput{media.hash, 0, static_cast<int>(media.frames)};
     }
     SUPPLE_TRY(music_code::readPart(work, args.expectPartHash));
     std::optional<music::EditedMidi> edits;

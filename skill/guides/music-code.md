@@ -695,6 +695,11 @@ Get the `fx` of that instance. Run `music.check` with
 `fx_hash` with `fx` on each subsequent call. A change to the instrument
 then stops the operation so you can check again.
 
+To borrow just a sampler's recording, pass the returned `input.selector`
+as `input` with your own `source`. Omit `fx` and `fx_hash`. The sound
+stays available in this studio even if the original track is deleted.
+Writing the take copies the recording into the project.
+
 Try `music.preview` with `fx` and `key`. Append `play(voice,0,57,2)`
 to the returned source to make a new take with `music.write`, `fx`
 and `new_track:true`. Or call `music.instrument` with `fx`, `target:"file"`
