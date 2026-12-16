@@ -5,6 +5,7 @@
 // before Lua sees the notes and before a take goes into project history.
 #include "heard_midi.h"
 #include "music_publish.h"
+#include "supple/engine/music.h"
 #include "supple/model/follow.h"
 
 #include <algorithm>
@@ -103,6 +104,25 @@ const char* state(const model::Session& s, const Part& part, PartHashes* cache, 
     return current->sequence == part.sequence ? "current" : "changed";
 }
 }  // namespace
+
+PartReaders readers(const model::Session& song, Id item) {
+    PartReaders result;
+    std::optional<Part> reading;
+    auto count = [&](const std::optional<model::MusicRecipe>& recipe) {
+        if (!recipe || !recipe->part || recipe->part->item != item) return;
+        if (result.total++ == 0) {
+            if (auto current = capture(song, item)) {
+                reading = std::move(*current);
+                result.available = true;
+            }
+        }
+        if (reading && reading->sequence != recipe->part->sequence) ++result.changed;
+    };
+    for (const auto& entry : song.items)
+        if (const auto take = entry.value->activeTake) count(song.takes.find(*take)->music);
+    for (const auto& entry : song.autoItems) count(entry.value->music);
+    return result;
+}
 
 json::Value describePart(const model::Session& s, const Part& part, bool justCaptured,
                          PartHashes* cache) {

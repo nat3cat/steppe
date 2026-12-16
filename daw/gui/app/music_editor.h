@@ -27,6 +27,7 @@ namespace supple::gui {
 class MusicPhrase;
 class MusicKeyboard;
 class MusicInside;
+class MusicScores;
 
 // One pinned draft. It outlives the panel's widget tree. A project, branch or
 // active-take change never silently retargets a draft, even if ids are reused.
@@ -35,7 +36,7 @@ class MusicEditor {
     MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& bus,
                 engine::EngineApp& app, UiState& state);
     ~MusicEditor();
-    Status open(const std::string& item);
+    Status open(const std::string& item, std::optional<double> at = {});
     Status fromInstrument(model::Id fx);
     Status fromAudio(model::Id item);
     Status fromPart(model::Id item);
@@ -50,9 +51,11 @@ class MusicEditor {
     std::function<void(std::string name, InstrumentPath)> chooseInstrument;
     // The playhead (or loop start), in quarter beats, and the length of the loop or bar.
     std::function<std::pair<double, double>()> range;
+    std::function<double()> playhead;
     std::string jobId() const;
 
   private:
+    friend class MusicScores;
     using Clock = std::chrono::steady_clock;
     using Value = json::Value;
     struct Sources {
@@ -184,6 +187,7 @@ class MusicEditor {
     bool auditioning(bool phraseOnly = false) const;
     void controls(const Value& list);
     void jump(int line);
+    void markPlayhead(const Value& report);
     void popup(ui::Node& anchor, std::vector<ui::MenuItem> items);
     void destination();
     enum class Material { Recording, Part };
@@ -258,6 +262,7 @@ class MusicEditor {
     cmd::Dispatcher& bus_;
     engine::EngineApp& app_;
     UiState& state_;
+    std::unique_ptr<MusicScores> scores_;
     Draft draft_;
     std::shared_ptr<LibraryFile> file_ = std::make_shared<LibraryFile>();
     std::optional<Content> clean_;
@@ -283,6 +288,7 @@ class MusicEditor {
     std::shared_ptr<const model::SessionTimeMap> tempo_;
     std::shared_ptr<const model::ContextView> harmony_;
     std::uint64_t version_ = 0;
+    std::optional<double> locate_;
     double sampleRate_ = 0;
     Value examples_, gestures_, result_, knobs_;
     std::string status_, voice_, playing_, midiLane_;

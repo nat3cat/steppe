@@ -38,7 +38,9 @@ The file contains the whole first hook, including the echoes.
 
 ## Change a note, a part or the mix
 
-1. Double-click **Mouth · 13** in *First breath*. Click a note in the
+1. Double-click **Mouth · 13** in *First breath*. Or stop in the hook,
+   select the Mouth track and choose **View → Music scores… → At
+   playhead**. Open the score under the playhead. Click a note in the
    strip below the code. Right-click it to look inside and hear one
    vowel band. Find the first `{1.52,78,1.14,-2}` in the hook. Hold Ctrl
    (Cmd on a Mac) and drag the last number towards zero. Listen to that
@@ -52,10 +54,14 @@ The file contains the whole first hook, including the echoes.
 3. Double-click **Tines · 29** in *Under glass*. Bring **Tone** down.
    Preview in the mix and keep it as a **New take**. Sections overlap
    by six beats to let the old chord ring under the next attack.
+   Right-click **Tone** and choose **Set in other scores…**. Enter 1.25.
+   Check that the bridge stays unticked. Update the other eight scores
+   together, listen to the transition and try **Undo update**.
 4. The muted **Foot** is a piano roll. Move one kick. The drum and the
    two drawings called **Room for the kick** still use their saved
-   readings. Open **Kick** and each drawing, update the MIDI part, and
-   write each change to bring the three back together. **Depth** sets
+   readings. Click **3 scores…** in the roll. Look for **Kick** and the
+   volume drawings on **Glass** and **Sub**. Choose **Update 3 scores**.
+   **Undo update** lets you hear the old timing again. **Depth** sets
    the dip in dB. The bass gives way more than the chords do.
 5. **Shards** reads a recording. To cut up a different hook, pick one
    of the full Mouth sections as **Material** and listen to the reply.

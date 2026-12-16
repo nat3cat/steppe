@@ -364,7 +364,7 @@ void MusicPhrase::paint(ui::Canvas& c) {
         if ((n.line && line_ == n.line) || !n.line || i == hover_) c.strokeRound(r, 2, color);
     }
     // Outside the bar and over its neighbours: a line's highlight is on the edge.
-    if (audio_ && selected_ > 0)
+    if (selected_ > 0)
         for (const auto& n : notes_) {
             if (n.number != selected_) continue;
             const auto r = bar(n);

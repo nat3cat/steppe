@@ -141,9 +141,10 @@ ChromeLayout ChromeLayout::defaults() {
          {"history.undo", "history.redo", "-", "ui.actions", "ui.mouse", "-", "ui.preferences",
           "ui.audio.device"}},
         {"View",
-         {"ui.actions", "ui.mixer", "ui.routing", "ui.rack", "ui.inspector", "ui.browser",
-          "ui.history", "ui.sidebar", "-", "ui.view.chords", "ui.clips", "-", "ui.theme.mode",
-          "ui.theme.accent", "-", "ui.screenset.save", "ui.screenset.load", "ui.screenset.delete"}},
+         {"ui.actions", "ui.mixer", "ui.routing", "ui.rack", "ui.music.scores", "ui.inspector",
+          "ui.browser", "ui.history", "ui.sidebar", "-", "ui.view.chords", "ui.clips", "-",
+          "ui.theme.mode", "ui.theme.accent", "-", "ui.screenset.save", "ui.screenset.load",
+          "ui.screenset.delete"}},
         // Adding strips and templates only: a track's own edits are in its
         // right-click menu (track_menu.cpp), and no entry is in both.
         {"Track",
@@ -184,6 +185,7 @@ namespace {
 // a file gains it in View only.
 const std::set<std::string, std::less<>>& addedSinceKnown() {
     static const std::set<std::string, std::less<>> ids = {"ui.rack",
+                                                           "ui.music.scores",
                                                            "project.pan_law:0",
                                                            "project.pan_law:-2.5",
                                                            "project.pan_law:-3",

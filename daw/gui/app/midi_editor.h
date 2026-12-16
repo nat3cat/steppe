@@ -526,6 +526,7 @@ class MidiEditor {
     // places the roll's labels read (RollState::writtenPlace).
     std::optional<std::string> modelText(bool named = false) const;
     void refreshTitle();
+    void refreshScores();
     float maxHeight() const;
     void applyHeight();
     void showDiagnostics(const std::vector<ui::TextArea::Mark>& marks, const std::string& summary);
@@ -592,6 +593,7 @@ class MidiEditor {
     void refreshKeyButton();
     ui::Node* notationPane_ = nullptr;
     ui::Label* title_ = nullptr;
+    ui::Button* scores_ = nullptr;
     ui::Label* notationTitle_ = nullptr;  // "Notation", "· written" while the take follows
     ui::TextArea* text_ = nullptr;
     ui::TextBlock* diagnostics_ = nullptr;

@@ -458,6 +458,9 @@ int frontendMain(int argc, char** argv) {
     // Before the chrome: the toolbar and menus list the actions it adds.
     gui::RackWindow racks(rackPanel, appActions, dispatcher, **app, uiState);
     gui::MusicEditor musicEditor(musicPanel, appActions, dispatcher, **app, uiState);
+    musicEditor.playhead = [&] {
+        return std::max(0., (*app)->head().timeMap->beatAt(shell.arrange()->playhead()));
+    };
     musicEditor.range = [&] {
         const auto& arrange = *shell.arrange();
         const auto& map = *(*app)->head().timeMap;

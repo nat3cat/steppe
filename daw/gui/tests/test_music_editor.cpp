@@ -14,9 +14,11 @@
 
 #include "gui_fixture.h"
 #include "image_checks.h"
+#include "midi_editor.h"
 #include "music_editor.h"
 #include "product_fixture.h"
 #include "supple/ui/controls.h"
+#include "supple/ui/list.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/text_area.h"
 #include "supple/ui/text_field.h"
@@ -3293,6 +3295,429 @@ TEST_CASE(
     f.type(source(".6"));
     f.settle();
     CHECK(f.text("music.ctrl.1.value") == (reset ? "0.6" : "0.8"));
+}
+
+struct Song : Studio {
+    using Studio::Studio;
+    void tines() {
+        const std::string source = "local tone = control('Tone',.4,0,1)\n-- @example\n";
+        for (int i = 0; i < 4; ++i) {
+            Value args = Value::object(
+                {{"name", std::string("Tines · ") + std::to_string(i + 1)},
+                 {"source", (i == 3 ? "-- An unrelated score\n" + source : source) + "note(0," +
+                                std::to_string(60 + i) + ",.5,{velocity=math.floor(tone*100)})"},
+                 {"length", 6},
+                 {"position", 4 * i}});
+            if (i == 0)
+                args["new_track"] = true;
+            else
+                args["track"] = "tr_1";
+            if (i == 2) args["controls"] = Value::object({{"Tone", .25}});
+            exec("music.write", args);
+        }
+    }
+    void kick() {
+        exec("music.write", Value::object({{"new_track", true},
+                                           {"name", "Foot"},
+                                           {"source", "note(0,60,.25) note(1,62,.5)"}}));
+        exec("music.write", Value::object({{"new_track", true},
+                                           {"name", "Kick"},
+                                           {"part", "it_1"},
+                                           {"source", "play(sine(pitch)*decay(.1),part())"}}));
+        for (const auto& track : {"tr_1", "tr_2"}) {
+            auto lane =
+                requireValue(json::parse(R"({"param":"volume","points":[{"beat":0,"value":-3}]})"));
+            lane["track"] = track;
+            exec("music.automate",
+                 Value::object(
+                     {{"env", exec("env.add", lane)["env"]},
+                      {"part", "it_1"},
+                      {"source", "for _, n in ipairs(part()) do curve(n.beat,(n.key-72)*.5) end"},
+                      {"name", "Room for the kick"}}));
+        }
+        exec("midi.edit",
+             requireValue(json::parse(
+                 R"({"item":"it_1","ops":[{"op":"move","notes":[0],"semitones":-2}]})")));
+    }
+    ui::List& scores() { return dynamic_cast<ui::List&>(node("music.scores.list")); }
+    void showTone() {
+        REQUIRE(r().click("music.ctrl.1", 3));
+        choose("Set in other scores…");
+        settle();
+    }
+    void showKick() {
+        state.selectedItems = {"it_1"};
+        actions->invoke("ui.music.update");
+        settle();
+    }
+    Value facts() { return exec("music.list")["scores"]; }
+    double tone(int i) { return facts().at(i).find("controls")->find("Tone")->asDouble(); }
+    std::string partState(int i) { return facts().at(i).find("part")->find("status")->asString(); }
+};
+
+TEST_CASE("music scores: find the right overlapping score and keep an unwritten draft") {
+    Song f;
+    if (!f.music) return;
+    f.tines();
+    auto start = f.app->head().version;
+    f.state.selectedTracks = {"tr_1"};
+    f.actions->invoke("ui.music.at_playhead");
+    f.settle();
+    REQUIRE(f.scores().count() == 2);
+    CHECK(f.text("music.scores.detail").find("Tines · 2") != std::string::npos);
+    f.r().key(SDLK_DOWN);
+    CHECK(f.text("music.scores.detail").find("Tines · 3") != std::string::npos);
+    f.r().key(SDLK_RETURN);
+    f.settle();
+    CHECK(f.text("music.title") == "Tines · 3");
+    f.type("note(0,79,.1)");
+    f.settle();
+    const auto key = f.music->draftKey();
+    f.click("music.scores");
+    f.settle();
+    REQUIRE(f.scores().count() == 4);
+    f.fill("music.scores.search", "tines · 4");
+    f.frame();
+    CHECK(f.scores().count() == 1);
+    f.click("music.scores.edit");
+    f.frame();
+    f.click("music.keep");
+    f.settle();
+    CHECK(f.code().text() == "note(0,79,.1)");
+    CHECK(f.music->draftKey() == key);
+    CHECK(f.app->head().version == start);
+}
+
+TEST_CASE("music scores: tone goes to the related sections only, with one guarded undo") {
+    Song f;
+    if (!f.music) return;
+    f.tines();
+    const auto before = f.facts();
+    REQUIRE(f.music->open("it_1"));
+    f.settle();
+    const auto start = f.app->head().version;
+    f.showTone();
+    REQUIRE(f.scores().count() == 4);
+    f.fill("music.scores.amount", "0.76");
+    f.settle();
+    INFO(f.text("music.scores.notice"));
+    INFO(f.text("music.scores.detail"));
+    CHECK(f.app->head().version == start);
+    REQUIRE(f.text("music.scores.write") == "Update 2 scores");
+    REQUIRE(f.node("music.scores.write").enabled);
+    gui::test::snapshot(f.r(), "music-scores-ready.png");
+    f.click("music.scores.write");
+    CHECK_FALSE(f.music->draftKey().empty());
+    f.settle();
+    INFO(f.text("music.scores.notice"));
+    CHECK(f.tone(0) == .76);
+    CHECK(f.tone(1) == .76);
+    CHECK(f.facts().at(2) == before.at(2));
+    CHECK(f.facts().at(3) == before.at(3));
+    CHECK(f.music->draftKey().empty());
+    REQUIRE(f.node("music.scores.undo").enabled);
+    gui::test::snapshot(f.r(), "music-scores-applied.png");
+    SUBCASE("clean draft follows the new take") {
+        f.click("music.scores.back");
+        f.settle();
+        CHECK(f.text("music.ctrl.1.value") == "0.76");
+        CHECK(f.node("music.write").enabled);
+    }
+    SUBCASE("undo the revision and reload the clean take") {
+        f.click("music.scores.undo");
+        f.settle();
+        CHECK(f.facts() == before);
+        f.click("music.scores.back");
+        f.settle();
+        CHECK(f.text("music.ctrl.1.value") == "0.4");
+        CHECK(f.node("music.write").enabled);
+    }
+    SUBCASE("an intervening edit disables only this undo") {
+        f.exec("track.set", Value::object({{"track", "tr_1"}, {"name", "Someone else's edit"}}));
+        f.click("music.scores.undo");
+        f.frame();
+        CHECK_FALSE(f.node("music.scores.undo").enabled);
+        CHECK(f.facts().at(0).find("track_name")->asString() == "Someone else's edit");
+        CHECK(f.tone(0) == .76);
+    }
+}
+
+TEST_CASE("music scores: a stale or hand-edited drawing cannot slip into a group update") {
+    Song f(false, true);
+    if (!f.music) return;
+    f.kick();
+    bool blocked = false;
+    SUBCASE("both drawings and audio") {}
+    SUBCASE("untick a drawing that the player changed") {
+        auto points = Value::array();
+        points.push_back(Value::object({{"beat", 0}, {"value", -8}}));
+        f.exec("autoitem.set", Value::object({{"item", "ai_1"}, {"points", points}}));
+        blocked = true;
+    }
+    const auto before = f.facts();
+    f.showKick();
+    REQUIRE(f.scores().count() == 3);
+    REQUIRE(f.text("music.scores.write") == "Update 3 scores");
+    INFO(f.text("music.scores.notice"));
+    if (blocked) {
+        REQUIRE_FALSE(f.node("music.scores.write").enabled);
+        f.r().key(SDLK_DOWN);
+        f.frame();
+        gui::test::snapshot(f.r(), "music-scores-blocked.png");
+        f.r().key(SDLK_RETURN);
+        f.settle();
+        CHECK(f.text("music.scores.write") == "Update 2 scores");
+    }
+    REQUIRE(f.node("music.scores.write").enabled);
+    f.click("music.scores.write");
+    f.settle();
+    CHECK(f.facts().at(0) == before.at(0));
+    CHECK(f.partState(1) == "current");
+    CHECK(f.partState(2) == (blocked ? "changed" : "current"));
+    CHECK(f.partState(3) == "current");
+    f.click("music.scores.undo");
+    f.settle();
+    CHECK(f.facts() == before);
+    CHECK(f.partState(1) == "changed");
+}
+
+TEST_CASE("music scores: from the roll one update brings two ducks and a kick to the edited foot") {
+    Song f;
+    if (!f.music) return;
+    f.kick();
+    gui::MidiEditor roll(*f.root, *f.actions, *f.dispatcher, *f.app, f.state);
+    auto frame = std::make_unique<ui::Node>("window");
+    frame->layout.dir = ui::Layout::Dir::Column;
+    frame->emplace<ui::Node>("arrange").layout.height = ui::SizeRule::fraction();
+    frame->add(roll.build());
+    f.root->setContent(std::move(frame));
+    f.state.selectedItems = {"it_2"};  // the wrong item is selected outside the roll
+    REQUIRE(roll.open("it_1"));
+    f.root->frame(false);
+    auto* button = f.root->find("midi.scores");
+    REQUIRE(button);
+    CHECK(button->valueText() == "3 scores…");
+    CHECK(button->hint.name.starts_with("3 scores use"));
+    gui::test::snapshot(*f.root, "music-scores-roll.png");
+    REQUIRE(f.root->click("midi.scores"));
+    f.settle();
+    CHECK(f.text("music.scores.write") == "Update 3 scores");
+    f.click("music.scores.write");
+    f.settle();
+    roll.sync(Song::Clock::now());
+    CHECK(button->hint.name.starts_with("Show"));
+    f.click("music.scores.undo");
+    f.settle();
+    roll.sync(Song::Clock::now());
+    CHECK(button->hint.name.starts_with("3 scores use"));
+}
+
+TEST_CASE("music scores: edit at playhead goes to the written line through a trim, rate and loop") {
+    Song f;
+    if (!f.music) return;
+    bool midi = false;
+    SUBCASE("audio") {}
+    SUBCASE("piano roll") { midi = true; }
+    f.exec("music.write",
+           Value::object({{"name", "Three strikes"},
+                          {"new_track", true},
+                          {"position", 4},
+                          {"length", 4},
+                          {"source", midi ? "note(0,60,.5)\nnote(1,65,.5)\nnote(2,69,.5)"
+                                          : "local "
+                                            "v=instrument('Rod',sine(pitch)*decay(.1))\nplay(v,0,"
+                                            "60,.5)\nplay(v,1,65,.5)\nplay(v,2,69,.5)"}}));
+    f.exec("take.set", Value::object({{"take", "tk_1"},
+                                      {"start_offset", midi ? 1. : .5},
+                                      {"playrate", 2.},
+                                      {"preserve_pitch", false}}));
+    f.exec("item.set", Value::object({{"item", "it_1"}, {"length", 8}, {"loop", true}}));
+    f.music->playhead = [] { return 6.60; };  // source beat 2.2 on the second pass
+    f.actions->invoke("ui.music.at_playhead");
+    f.settle();
+    REQUIRE(f.scores().count() == 1);
+    f.click("music.scores.edit");
+    f.settle();
+    INFO(f.text("music.status"));
+    CHECK(f.code().caretLineColumn().first == (midi ? 3 : 4));
+    CHECK(f.app->auditionStatus().path.empty());
+    gui::test::snapshot(f.r(), midi ? "music-scores-seek-midi.png" : "music-scores-seek-audio.png");
+}
+
+TEST_CASE(
+    "music scores: leave an unwritten score alone through a revision, cancellation or refusal") {
+    Song f;
+    if (!f.music) return;
+    f.tines();
+    REQUIRE(f.music->open("it_1"));
+    f.settle();
+    const std::string draft = "-- Remember this pickup\n" + f.code().text();
+    f.type(draft);
+    f.settle();
+    auto key = f.music->draftKey();
+    REQUIRE_FALSE(key.empty());
+    const auto first = f.facts().at(0);
+    f.showTone();
+    f.fill("music.scores.amount", "0.67");
+    f.settle();
+    CHECK(f.text("music.scores.write") == "Update 1 score");
+    f.r().focus(&f.scores());
+    f.r().key(SDLK_RETURN);
+    f.settle();
+    CHECK(f.text("music.scores.write") == "Update 1 score");
+    SUBCASE("write and undo") {
+        f.click("music.scores.write");
+        f.settle();
+        REQUIRE(f.tone(1) == .67);
+        f.click("music.scores.undo");
+        f.settle();
+        CHECK(f.tone(1) == .4);
+    }
+    SUBCASE("cancel before publication") {
+        f.click("music.scores.write");
+        f.r().frame(false);
+        f.click("music.scores.cancel");
+        f.settle();
+        CHECK(f.tone(1) == .4);
+        CHECK(f.text("music.scores.notice").find("cancelled") != std::string::npos);
+    }
+    SUBCASE("another editor changes the target and refresh gives a new check") {
+        f.exec("music.write",
+               Value::object({{"item", "it_2"}, {"controls", Value::object({{"Tone", .9}})}}));
+        f.click("music.scores.write");
+        f.frame();
+        CHECK_FALSE(f.node("music.scores.write").enabled);
+        f.click("music.scores.refresh");
+        f.settle();
+        CHECK(f.text("music.scores.write") == "Update 0 scores");
+        CHECK(f.tone(1) == .9);
+    }
+    f.click("music.scores.back");
+    f.settle();
+    CHECK(f.code().text() == draft);
+    CHECK(f.music->draftKey() == key);
+    CHECK(f.facts().at(0) == first);
+}
+
+TEST_CASE("music scores: a late result must not undo the next edit, even before the first poll") {
+    Song f;
+    if (!f.music) return;
+    f.kick();
+    f.showKick();
+    f.click("music.scores.write");
+    REQUIRE_FALSE(f.music->jobId().empty());
+    f.exec("job.wait", Value::object({{"job", f.music->jobId()}}));
+    f.exec("track.set", Value::object({{"track", "tr_2"}, {"name", "New label"}}));
+    f.settle();
+    CHECK(f.partState(1) == "current");
+    CHECK_FALSE(f.node("music.scores.undo").enabled);
+    CHECK_FALSE(f.r().click("music.scores.undo"));
+    f.settle();
+    CHECK(*f.facts().at(1).find("track_name") == "New label");
+}
+
+TEST_CASE("music scores: a background update follows its closed panel, a check does not") {
+    Song f;
+    if (!f.music) return;
+    f.tines();
+    REQUIRE(f.music->open("it_1"));
+    f.settle();
+    f.showTone();
+    f.fill("music.scores.amount", ".67");
+    bool write = false, reopen = false;
+    SUBCASE("hide during check") {}
+    SUBCASE("finish publishing hidden") { write = true; }
+    SUBCASE("reopen while writing") {
+        write = true;
+        reopen = true;
+    }
+    if (write) {
+        f.settle();
+        f.click("music.scores.write");
+        REQUIRE_FALSE(f.music->draftKey().empty());
+    }
+    REQUIRE_FALSE(f.music->jobId().empty());
+    f.panel->close();
+    CHECK(f.music->jobId().empty() == !write);
+    if (reopen) {
+        f.actions->invoke("ui.music.scores");
+        REQUIRE(f.panel->isOpen());
+        CHECK(f.scores().count() == 4);
+        CHECK(f.text("music.scores.amount") == "0.67");
+    }
+    f.settle();
+    CHECK(f.tone(0) == (write ? .67 : .4));
+    CHECK(f.tone(1) == (write ? .67 : .4));
+    CHECK(f.music->draftKey().empty());
+    if (reopen) {
+        REQUIRE(f.node("music.scores.undo").enabled);
+        f.click("music.scores.back");
+        f.settle();
+        CHECK(f.text("music.ctrl.1.value") == "0.67");
+    }
+}
+
+TEST_CASE("music scores: a new project or branch with the same ids needs a new choice") {
+    Song f;
+    if (!f.music) return;
+    f.kick();
+    f.showKick();
+    SUBCASE("branch") { f.exec("branch.create", Value::object({{"name", "other"}})); }
+    SUBCASE("same item ids and version in a fresh project") {
+        f.exec("project.new");
+        f.kick();
+    }
+    // The press can arrive before the next display refresh.
+    f.click("music.scores.write");
+    f.settle();
+    CHECK(f.partState(1) == "changed");
+    CHECK_FALSE(f.node("music.scores.write").enabled);
+    CHECK(f.text("music.scores.notice").find("branch") != std::string::npos);
+    f.click("music.scores.refresh");
+    f.settle();
+    CHECK(f.text("music.scores.title") == "Scores");
+    CHECK(f.scores().count() == 4);
+}
+
+TEST_CASE("music scores: browse every page and refuse to split a large selection") {
+    Song f;
+    if (!f.music) return;
+    for (int i = 1; i <= 131; ++i) {
+        auto args =
+            Value::object({{"name", "Section " + std::to_string(i)},
+                           {"position", 4 * i},
+                           {"source", "note(0,60,.5,{velocity=control('Hit',100,1,127)})"}});
+        if (i == 1)
+            args["new_track"] = true;
+        else
+            args["track"] = "tr_1";
+        f.exec("music.write", args);
+    }
+    f.actions->invoke("ui.music.scores");
+    f.settle();
+    CHECK(f.scores().count() == 131);
+    f.r().key(SDLK_END);
+    f.r().key(SDLK_RETURN);
+    f.settle();
+    CHECK(f.text("music.title") == "Section 131");
+    f.r().focus(&f.node("music.ctrl.1"));
+    f.r().key(SDLK_F10, ui::kShift);
+    f.choose("Set in other scores…");
+    f.settle();
+    CHECK(f.scores().count() == 131);
+    CHECK(f.text("music.scores.notice").find("32") != std::string::npos);
+    CHECK_FALSE(f.node("music.scores.write").enabled);
+    f.click("music.scores.clear");
+    f.frame();
+    auto& list = f.scores();
+    const auto b = list.bounds();
+    const ui::Point p{b.x + 18, b.y + list.rowHeight / 2};
+    f.r().pointer({ui::PointerEvent::Type::Down, p, 1});
+    f.r().pointer({ui::PointerEvent::Type::Up, p, 1});
+    f.fill("music.scores.amount", "77");
+    f.settle();
+    CHECK(f.text("music.scores.write") == "Update 1 score");
+    CHECK(f.node("music.scores.write").enabled);
 }
 
 }  // namespace

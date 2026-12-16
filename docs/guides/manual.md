@@ -781,6 +781,34 @@ you can open separately. Start with **Mouth** at bar 13.
   shared effects stay on the original recording. Save the generated script
   along with the project when taking a live instrument to another machine.
 
+### Find a moment in the song
+
+Choose **View → Music scores…**, or **Scores…** beside the controls in
+the Music window. Type a track, section or score name. If you can hear
+the note you want, stop there, select its track and choose **At playhead**.
+You might see two scores where one phrase rings over the next. Open one.
+The line in the strip shows where you stopped, even on a repeat. The
+ring marks a nearby strike. Click it to listen.
+
+**Change several sections.** Open a written score. Right-click a slider
+(or focus it and press Shift+F10) and choose **Set in other scores…**.
+Enter the value. Check the old and new values beside each section. Similar
+sections on the track start ticked. A section with its own setting stays
+unticked until you include it. Click the box or use the arrow keys and
+Enter. A score with an unwritten draft stays out of the update.
+
+**Bring an answer up to date.** When you move a note or lift the pedal
+later, the scores that read this performance keep their old copies.
+Click the score count in the piano-roll header. Choose which voices and
+drawings should take the new performance. You can also select an answer
+in **Music scores…** and choose **Update from part…**.
+
+The check runs as you choose. If a drawing has been edited by hand,
+untick it to leave those points alone. Update up to 32 scores together.
+Press Space to listen in the song. **Undo update** puts the earlier
+takes and drawings back, leaving your piano-roll edit in place. Once
+you make a later edit, use project history instead.
+
 ### Take an instrument with you
 
 To give somebody the sound you have under your fingers, select its name

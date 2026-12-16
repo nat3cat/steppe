@@ -680,8 +680,9 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
         "toolbar":["history.undo","track.add:channel","ui.actions"]})"));
     auto layout = gui::ChromeLayout::load(old);
     REQUIRE(layout);
-    CHECK(layout->menus.front().items ==
-          std::vector<std::string>{"ui.mixer", "ui.routing", "ui.rack", "ui.history"});
+    CHECK(layout->menus.front().items == std::vector<std::string>{"ui.mixer", "ui.routing",
+                                                                  "ui.rack", "ui.music.scores",
+                                                                  "ui.history"});
     CHECK(layout->toolbar ==
           std::vector<std::string>{"history.undo", "track.add:channel", "ui.actions"});
     // Saving records every default as known.
@@ -759,6 +760,7 @@ TEST_CASE("the toolbar and menus are edited in the app and saved (gap log #37)")
           std::vector<std::string>{"history.undo", "history.redo", "ui.actions"});
     CHECK(chrome.inMenu("Track", "track.add:channel"));
     CHECK(chrome.inMenu("View", "ui.rack"));
+    CHECK(chrome.inMenu("View", "ui.music.scores"));
     // Ctrl+T in the actions list puts the action on the toolbar.
     gui::openActionsList(*a.root, *a.actions, &chrome);
     a.type("add buss");

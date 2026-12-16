@@ -2577,6 +2577,47 @@ playhead. The empty-lane command uses the clicked channel and beat.
 Double-click opens code on generated audio and still opens the roll on MIDI.
 The panel persists its layout and participates in snapshots as `music`.
 
+**Scores.** **View → Music scores…** (`ui.music.scores`) and **Scores…**
+beside the draft's controls open a second page in this panel.
+Read all pages of `music.list` without running the scores. The list
+shows start bar, section, channel or lane, kind, name and part status.
+Filter by typing. **At playhead** (`ui.music.at_playhead`) takes a
+snapshot of the arrange playhead, independent of the loop selection,
+and restricts the list to overlapping scores on the selected channel,
+or all channels without a selection. Include tails. Open the chosen
+score with the usual draft guard. For a clean score, check at the
+item-relative beat and show the mapped source beat. Jump to a sounding
+strike or the nearest attack in a rest, or to the line that sets the
+curve. Do not audition until asked. If a strike lies beyond the first
+1,024 in the strip, say so.
+
+The piano roll counts active takes and drawings that read the open
+MIDI item. `engine::music_code::readers` captures the sounding sequence
+at most once, comparing the same content as `music.list`. Show the count
+only when positive, highlighted if any reading differs or is unavailable.
+Clicking it opens **Update from part…** (`ui.music.update`) on that item,
+even if the arrangement selection has moved. Preselect changed readings.
+**Update from part…** is also available on a score that reads a part.
+
+Right-click or Shift+F10 on a written score's slider offers **Set in
+other scores…** on the same track or automation target. Preselect the
+unadjusted rows with the same source or the same functions before
+`-- @example`. Show the current and proposed values. Allow explicit
+selection of any other row with that control. In either update, keep
+a dirty draft and exclude its destination. Enter toggles a row. Leave
+Space to transport.
+
+Use a transient `music.revise` job to check the whole selection after
+each change. Never split a selection over 32. Show row errors. Submit
+only a ready selection with the same guards, in a cancellable write
+job. Changing the project, branch or head invalidates a check. Require
+a new choice. Once submitted, the engine's own stale checks apply to
+the write. Closing the window drops the check and lets a write finish.
+Count the write as pending work on quit. A clean open score follows a
+successful update or its undo. **Undo update** must still be on the
+same project and branch at the exact version returned by the write,
+including when a newer edit arrived before the result was polled.
+
 For edited generated MIDI, **Keep piano-roll edits** starts on when
 `music.get` can verify the original notes. Show the number removed and
 added, and any controller count. Mark the player's notes in orange.

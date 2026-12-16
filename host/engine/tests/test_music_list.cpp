@@ -12,6 +12,7 @@
 
 #include "music_fixture.h"
 #include "supple/base/sha256.h"
+#include "supple/engine/music.h"
 #include "supple/model/schemas.h"
 
 namespace {
@@ -363,6 +364,10 @@ TEST_CASE_FIXTURE(ListRig, "music list: every score that heard an item is found,
     const auto heard = [&](const char* filter = R"({"part":"it_1"})") { return list(filter); };
     const auto check = [&](const char* status, const std::string& current) {
         const auto found = heard();
+        const auto readers = engine::music_code::readers(app->head(), id(source));
+        CHECK(readers.total == 3);
+        CHECK(readers.changed == (std::string_view(status) == "changed" ? 3 : 0));
+        CHECK(readers.available == !current.empty());
         CHECK(found.find("total")->asInt() == 3);
         CHECK(names(found) == Ids{reply, follow, borrowed});
         for (const auto& target : {reply, follow, borrowed}) {

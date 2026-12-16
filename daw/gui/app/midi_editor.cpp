@@ -8,6 +8,7 @@
 #include "panel_height.h"
 #include "param_menu.h"
 #include "plugin_scales.h"
+#include "supple/engine/music.h"
 #include "supple/harmony/harmony.h"
 #include "supple/ui/shortcut.h"
 #include "take_follow.h"
@@ -334,6 +335,14 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     header.layout.align = ui::Layout::Align::Center;
     title_ = &header.emplace<ui::Label>("midi.title", "MIDI", ui::Font::UiBold, "small");
     title_->layout.width = ui::SizeRule::fraction();
+    scores_ = &header.emplace<ui::Button>("midi.scores", "Scores…", [this] {
+        if (state_.clip || app_.projectGeneration() != projectGeneration_) return;
+        if (const auto* action = actions_.registry().find("ui.music.update")) {
+            auto status = actions_.run(*action, json::Value::object({{"item", state_.item}}));
+            if (!status && actions_.onError) actions_.onError(status.error().message);
+        }
+    });
+    scores_->visible = false;
     for (auto [label, grid] : {std::pair{"1/4", 1.0},
                                {"1/8", 0.5},
                                {"1/16", 0.25},
@@ -1392,6 +1401,7 @@ Status MidiEditor::reload() {
     }
     projectGeneration_ = app_.projectGeneration();
     version_ = app_.head().version;
+    refreshScores();
     if (title_) {
         // The track, then the item or clip as the arrangement names it;
         // an unnamed one by views::objectName's words, which say its track.
@@ -1506,6 +1516,7 @@ Status MidiEditor::reloadAudio() {
     }
     projectGeneration_ = app_.projectGeneration();
     version_ = head.version;
+    refreshScores();
     if (title_) {
         char seconds[32];
         std::snprintf(seconds, sizeof seconds, "%.2f s", owner->clip->length);
@@ -1524,6 +1535,33 @@ Status MidiEditor::reloadAudio() {
 
 void MidiEditor::peaksReady() {
     if (state_.audio && roll_) roll_->invalidate();
+}
+
+void MidiEditor::refreshScores() {
+    if (!scores_) return;
+    bool show = false;
+    const auto item = model::Id::parse(state_.item);
+    if (item && item->kind == model::Kind::Item && actions_.registry().find("ui.music.update")) {
+        const auto readers = engine::music_code::readers(app_.head(), *item);
+        if (readers.total) {
+            const auto count =
+                std::to_string(readers.total) + (readers.total == 1 ? " score" : " scores");
+            scores_->setText(count + "…");
+            scores_->setTextColor(readers.changed || !readers.available ? "accent" : "");
+            scores_->hint.name =
+                !readers.available
+                    ? "The scores cannot read this MIDI item. Check its length and contents."
+                : readers.changed ? std::to_string(readers.changed) +
+                                        (readers.changed == 1 ? " score uses" : " scores use") +
+                                        " an earlier performance. Choose which to update."
+                                  : "Show the scores that use this MIDI performance";
+            show = true;
+        }
+    }
+    if (scores_->visible != show) {
+        scores_->visible = show;
+        root_.relayout();
+    }
 }
 
 void MidiEditor::refreshTitle() {

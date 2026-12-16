@@ -54,7 +54,10 @@ WASAPI/ASIO/WinMM, Win32).
   notation becomes a list of notes that a score can reshape and play.
   `music.list` finds related scores, adjusted controls and stale copies
   of a performance across the arrangement. `music.revise` checks and
-  updates chosen scores and drawings in one undo step.
+  updates chosen scores and drawings in one undo step. **Music scores**
+  finds a passage at the playhead, sets a control across sections or
+  updates answers from the piano roll. New takes of the same kind keep
+  their effects and automation.
   A score can read the notes, controller changes and pedal timing of a
   MIDI item alongside a recording. A saved answer keeps its own copy.
   Programs can write pedals, controller ramps and MIDI expression.

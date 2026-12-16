@@ -14,6 +14,7 @@
 #include "music_keyboard.h"
 #include "music_phrase.h"
 #include "music_report.h"
+#include "music_scores.h"
 #include "music_widgets.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/popup.h"
@@ -45,8 +46,23 @@ class ScoreSettings final : public ui::Node {
 class ScoreSlider final : public ui::Slider {
   public:
     using Slider::Slider;
+    std::function<void()> menu;
     bool retained = false;
+    bool onKey(const ui::KeyEvent& e) override {
+        if (menu && !e.repeat &&
+            (e.key == SDLK_APPLICATION || (e.key == SDLK_F10 && e.mods == ui::kShift))) {
+            auto context = menu;
+            context();
+            return true;
+        }
+        return Slider::onKey(e);
+    }
     bool onPointer(const ui::PointerEvent& e) override {
+        if (menu && e.type == ui::PointerEvent::Type::Down && e.button == 3) {
+            auto context = menu;
+            context();
+            return true;
+        }
         if (retained && e.type == ui::PointerEvent::Type::Down && e.button == 1 && e.clicks >= 2 &&
             value() == defaultValue()) {
             auto reset = onChange;
@@ -68,7 +84,12 @@ ui::MenuItem entry(std::string text, std::function<void()> callback, bool enable
 
 MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& bus,
                          engine::EngineApp& app, UiState& state)
-    : panel_(panel), actions_(actions), bus_(bus), app_(app), state_(state) {
+    : panel_(panel),
+      actions_(actions),
+      bus_(bus),
+      app_(app),
+      state_(state),
+      scores_(std::make_unique<MusicScores>(*this)) {
     actions.addUi("ui.music.new", "Item: new music code", [this, &actions] {
         const auto [position, length] = range ? range() : std::pair{0., 4.};
         if (auto done = create(selectedTrack(), position, length); !done && actions.onError)
@@ -242,7 +263,7 @@ Status MusicEditor::create(std::optional<model::Id> track, double position, doub
     return show();
 }
 
-Status MusicEditor::open(const std::string& item) {
+Status MusicEditor::open(const std::string& item, std::optional<double> at) {
     auto d = read(item);
     if (!d) return d.error();
     if (publishing() ||
@@ -250,14 +271,20 @@ Status MusicEditor::open(const std::string& item) {
         return show();
     if (draft_.dirty) {
         SUPPLE_TRY(show());
-        replace([this, item] {
+        const auto project = d->project;
+        const auto branch = d->branch;
+        replace([this, item, project, branch, at] {
+            if (app_.projectGeneration() != project || app_.versions().branch() != branch)
+                return status("The song changed. Choose the score again.");
             auto now = read(item);
             if (!now) return status(now.error().message);
             load(std::move(*now));
+            locate_ = at;
         });
         return {};
     }
     load(std::move(*d));
+    locate_ = at;
     return show();
 }
 
@@ -267,6 +294,7 @@ void MusicEditor::load(Draft draft, bool keepFile) {
     strike_ = {Action::Preview};
     ++revision_;
     draft_ = std::move(draft);
+    locate_.reset();
     midiLane_.clear();
     cover_ = false;
     lane_.reset();
@@ -374,12 +402,17 @@ void MusicEditor::follow() {
 }
 
 std::string MusicEditor::draftKey() const {
+    if (scores_->writing()) return "writing:" + scores_->jobId() + ":" + std::to_string(revision_);
     if (publishing()) return "writing:" + job_->id + ":" + std::to_string(revision_);
     return draft_.dirty ? (draft_.env ? "drawing-" : "music-") + std::to_string(revision_)
                         : std::string();
 }
-std::string MusicEditor::jobId() const { return job_ ? job_->id : traceJob_; }
+std::string MusicEditor::jobId() const {
+    if (!scores_->jobId().empty()) return scores_->jobId();
+    return job_ ? job_->id : traceJob_;
+}
 bool MusicEditor::publishing() const {
+    if (scores_->writing()) return true;
     return job_ && job_->request.action != Action::Check &&
            job_->request.action != Action::Preview && job_->request.action != Action::OpenFile &&
            job_->request.action != Action::OpenFx;
@@ -393,6 +426,8 @@ void MusicEditor::status(std::string message) {
 Status MusicEditor::show() {
     if (panel_.isOpen()) {
         panel_.raise();
+        if (scores_->writing()) return {};
+        if (scores_->visible()) scores_->showEditor();
         follow();
         return {};
     }
@@ -580,7 +615,12 @@ Status MusicEditor::show() {
     auto& part = row(right, "music.part.row", 26);
     label(part, "music.part.label", "MIDI part", true).layout.width = SizeRule::fraction();
     w_.part = &button(part, "music.part", "", [this] { material(Material::Part); }, 158);
-    label(right, "music.controls.label", "Controls", true).layout.height = SizeRule::fixed(20);
+    auto& heading = row(right, "music.controls.header", 22);
+    label(heading, "music.controls.label", "Controls", true).layout.width = SizeRule::fraction();
+    auto& scores = button(heading, "music.scores", "Scores…", [this] { scores_->browse(); }, 84);
+    scores.hint.action = "ui.music.scores";
+    scores.hint.name =
+        "Find a written score in this song or update scores that use the same MIDI part";
     w_.controls = &right.emplace<ui::ScrollView>("music.controls");
     w_.controls->content().layout.gap = 5;
     w_.keep = &right.emplace<ui::Toggle>("music.keep-edits", "Keep piano-roll edits",
@@ -625,8 +665,12 @@ Status MusicEditor::show() {
     w_.status = &label(*page, "music.status", "");
     w_.status->layout.height = SizeRule::fixed(20);
     panel_.root().onShortcut = [this](const ui::KeyEvent& e) { return shortcut(e); };
-    panel_.open(std::move(page), [this] { closed(); });
-    panel_.root().focus(w_.code);
+    auto pages = std::make_unique<ui::Node>("music.pages");
+    pages->layout.dir = Dir::Column;
+    auto& draft = pages->add(std::move(page));
+    scores_->mount(*pages, draft);
+    panel_.open(std::move(pages), [this] { closed(); });
+    if (!scores_->visible()) panel_.root().focus(w_.code);
     follow();
     if (!publishing()) schedule(Clock::now());
     refresh();
@@ -634,6 +678,7 @@ Status MusicEditor::show() {
 }
 
 void MusicEditor::closed() {
+    scores_->closed();
     ++instrumentDialog_;
     cancelTrace();
     panel_.root().onShortcut = {};
@@ -929,6 +974,13 @@ void MusicEditor::controls(const Value& list) {
             auto& knob = group.emplace<ScoreSlider>(id);
             knob.layout.height = SizeRule::fixed(22);
             knob.wheel = false;
+            knob.menu = [this, &knob, name, initial] {
+                if (publishing() || !valid() || (!draft_.item && !draft_.drawing)) return;
+                popup(knob, {entry("Set in other scores…", [this, name, initial] {
+                          const auto it = draft_.values.find(name);
+                          scores_->control(name, it == draft_.values.end() ? initial : it->second);
+                      })});
+            };
             knob.setDefault(normalized(initial));
             auto set = [this, name, initial](double v) {
                 if (initial == v)
@@ -987,6 +1039,8 @@ void MusicEditor::controls(const Value& list) {
         knob.hint.name = name + "    " + number(low) + " to " + number(high);
         if (knob.retained)
             knob.hint.name += "    •    Kept at the default. Double-click to follow the code.";
+        if (draft_.item || draft_.drawing)
+            knob.hint.name += "    •    Right-click to set in other scores";
         if (!knob.dragging()) knob.setValue(normalized(value));
         if (panel_.root().focused() != &field) field.setText(number(value, 5));
     }
@@ -1268,6 +1322,7 @@ void MusicEditor::stop() {
 }
 
 bool MusicEditor::shortcut(const ui::KeyEvent& e) {
+    if (scores_->visible()) return scores_->key(e);
     if (w_.code && w_.code->adjusting()) return false;  // the area owns Escape and editing keys
     if (panel_.root().focused() == w_.readings && (e.key == SDLK_Z || e.key == SDLK_Y))
         return false;
@@ -1334,6 +1389,7 @@ void MusicEditor::restore(bool redo) {
 }
 
 void MusicEditor::changed() {
+    locate_.reset();
     ++revision_;
     emptyWrite_ = false;
     alert_.clear();
@@ -1532,6 +1588,16 @@ void MusicEditor::run(Request r) {
         case Action::Check:
             command = "music.check";
             args["outline"] = true;
+            if (locate_) {
+                const auto& song = app_.head();
+                const auto beat = *locate_ - draft_.position;
+                const auto length =
+                    draft_.item      ? model::itemLengthBeats(song, *song.items.find(*draft_.item))
+                    : draft_.drawing ? song.autoItems.find(*draft_.drawing)->length
+                                     : 0.;
+                if (beat >= 0 && beat < length) args["at"] = beat;
+                locate_.reset();
+            }
             break;
         case Action::Preview:
             command = "music.preview";
@@ -1703,6 +1769,8 @@ void MusicEditor::completed(const Job& job, const Value& result) {
         case Action::Check:
             if (!w_.code) break;
             checked(result);
+            if (!job.preview && !inspecting() && !draft_.dirty && !w_.code->adjusting())
+                markPlayhead(result);
             if (job.preview && job.revision == revision_ && app_.auditionCurrent(job.ticket))
                 request(*job.preview);
             break;
@@ -1836,6 +1904,8 @@ void MusicEditor::poll() {
 }
 
 void MusicEditor::sync(Clock::time_point now) {
+    scores_->sync();
+    if (scores_->visible()) return;
     poll();
     if (!w_.code) return;
     follow();
@@ -1875,7 +1945,8 @@ void MusicEditor::sync(Clock::time_point now) {
     animation_ = now + std::chrono::milliseconds(25);
 }
 std::optional<MusicEditor::Clock::time_point> MusicEditor::nextDeadline() const {
-    if (!w_.code) return {};
+    if (!scores_->jobId().empty()) return Clock::now() + std::chrono::milliseconds(30);
+    if (!w_.code || scores_->visible()) return {};
     return job_ ? animation_ : due_ ? due_ : animation_;
 }
 }  // namespace supple::gui
