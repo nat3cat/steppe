@@ -12,6 +12,10 @@
 #include <cmath>
 
 namespace supple::engine::music_code {
+std::string recipeHash(const model::MusicRecipe& recipe) {
+    return "sha256:" + sha256Hex(json::writeCompact(model::toJson(recipe)));
+}
+
 namespace {
 auto commitSchema() {
     return schema::object<Commit>("music_commit")

@@ -23,7 +23,7 @@ struct Request {
     std::optional<Id> track, item, previous;
     std::optional<Lane> lane;
     std::optional<Id> inputRef, inputMedia;
-    std::string inputNotice, libraryHash;
+    std::string inputNotice, libraryHash, recipeHash;
     std::shared_ptr<InputCache> inputCache;
     std::shared_ptr<Mix> mix;
     std::optional<model::Take> playback;
@@ -37,6 +37,7 @@ struct Request {
     std::map<std::string, double> controls, defaults;
 };
 
+std::string recipeHash(const model::MusicRecipe& recipe);
 std::shared_ptr<InputCache> makeInputCache();
 Status bindInput(Request& work, const std::optional<std::string>& selector);
 bool inputCurrent(const Request& work, const model::Session& now);

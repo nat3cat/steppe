@@ -7,6 +7,7 @@
 #include "music_automation.h"
 #include "music_library.h"
 #include "music_mix.h"
+#include "music_patch.h"
 #include "music_publish.h"
 #include "music_trace.h"
 #include "supple/base/files.h"
@@ -26,7 +27,8 @@ enum class Operation { Check, Trace, Preview, Write, Instrument, Automate };
 struct Args {
     std::optional<std::string> source, name, track, item, input, library, libraryHash;
     std::optional<std::string> env, automation, expectHash;
-    bool cover = false, mix = false;
+    std::optional<std::vector<music_code::Replacement>> patch;
+    bool cover = false, mix = false, includeSource = false;
     std::optional<double> position, length, at;
     std::optional<int> bar, seed, event, key;
     std::optional<double> hold, velocity;
@@ -47,6 +49,31 @@ schema::Schema<Args> argsSchema(Operation operation) {
     builder.field("source", &Args::source,
                   schema::string().minLength(1).maxLength(65536).doc(
                       "Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)"));
+    using music_code::Replacement;
+    auto replacement =
+        schema::object<Replacement>("music_replacement")
+            .field("old", &Replacement::before,
+                   schema::string().minLength(1).maxLength(65536).doc(
+                       "Exact text to find once in the original source."))
+            .field(
+                "new", &Replacement::after,
+                schema::string().maxLength(65536).doc("Text to put in its place, empty to delete."))
+            .field("line", &Replacement::line,
+                   schema::integerOf<int>().min(1).doc("Limit the start to this line, from 1."))
+            .field("column", &Replacement::column,
+                   schema::integerOf<int>().min(1).doc(
+                       "With line, pin the start to this byte column, from 1."))
+            .build();
+    builder.field("patch", &Args::patch,
+                  schema::arrayOf(replacement)
+                      .minItems(1)
+                      .maxItems(32)
+                      .doc("Non-overlapping changes to the original program. Preserve compatible "
+                           "control settings."));
+    builder.field("expect_hash", &Args::expectHash,
+                  schema::string().pattern(
+                      "^sha256:[a-f0-9]{64}$",
+                      "The recipe_hash from music.get. Refuse if the saved recipe changed."));
     builder.field("library", &Args::library,
                   schema::string().minLength(1).maxLength(96).doc(
                       "A saved program name instead of source. Choose material with input."));
@@ -68,11 +95,6 @@ schema::Schema<Args> argsSchema(Operation operation) {
             .defaultValue(false);
     }
     if (operation == Operation::Automate) {
-        builder.field(
-            "expect_hash", &Args::expectHash,
-            schema::string().pattern(
-                "^sha256:[a-f0-9]{64}$",
-                "The recipe_hash from music.get. Refuse if another author changed the drawing."));
         builder.field("name", &Args::name,
                       schema::string().maxLength(256).doc("Name for a new drawing."));
     }
@@ -122,6 +144,10 @@ schema::Schema<Args> argsSchema(Operation operation) {
                    "Useful while editing a score with renamed or conditional controls."))
         .defaultValue(false);
     if (operation == Operation::Check) {
+        builder
+            .field("include_source", &Args::includeSource,
+                   schema::boolean().doc("Return the complete program after any patch."))
+            .defaultValue(false);
         builder
             .field("outline", &Args::outline,
                    schema::boolean().doc(
@@ -250,9 +276,9 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
         (!drawing && (a.cover || op == Operation::Automate)))
         return Error("music.destination", "choose one lane or automation item", "/env",
                      "give env for a new drawing or automation_item to revisit one");
-    if (a.expectHash && !a.automation)
-        return Error("music.destination", "expect_hash needs an existing drawing", "/expect_hash",
-                     "give automation_item or omit expect_hash");
+    if (a.expectHash && !a.automation && !a.item)
+        return Error("music.destination", "expect_hash needs an existing recipe", "/expect_hash",
+                     "give item or automation_item, or use library_hash with a library program");
     if (a.automation && (a.length || a.position || a.bar || a.name))
         return Error("music.destination", "the automation item owns its name, start and length",
                      "/automation_item", "move or rename the drawing with autoitem.set");
@@ -291,9 +317,6 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
         automation = *id;
         const auto& ai = *s.autoItems.find(*id);
         prior = &*ai.music;
-        if (a.expectHash && music_code::recipeHash(*prior) != *a.expectHash)
-            return Error("music.stale", "the drawing's music code has changed", "/expect_hash",
-                         "read the current program with music.get before revising it");
         envelope = ai.envelope;
         work.name = ai.name;
         work.position = ai.position;
@@ -339,6 +362,10 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
         }
     }
     if (prior) {
+        work.recipeHash = music_code::recipeHash(*prior);
+        if (a.expectHash && *a.expectHash != work.recipeHash)
+            return Error("music.stale", "the saved recipe has changed", "/expect_hash",
+                         "read the current program with music.get before revising it");
         if (prior->language != music::kLanguage)
             return Error("music.language", "cannot run " + prior->language + " in this build",
                          a.automation ? "/automation_item" : "/item",
@@ -346,8 +373,14 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
         work.recipe.seed = prior->seed;
         work.recipe.input = prior->input;
         work.recipe.source = prior->source;
-        if (!a.library && !a.recall && (!a.source || *a.source == prior->source))
-            for (const auto& c : prior->controls) work.controls.emplace(c.name, c.value);
+        if (!a.library && !a.recall && (!a.source || *a.source == prior->source)) {
+            for (const auto& c : prior->controls) {
+                if (!a.patch)
+                    work.controls.emplace(c.name, c.value);
+                else if (c.value != c.initial)
+                    work.defaults.emplace(c.name, c.value);
+            }
+        }
     }
     if (placing && !a.newTrack)
         SUPPLE_TRY(music_code::destination(s, *work.track, work.item, work.previous));
@@ -364,6 +397,11 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
             music_code::bindLane(work, *envelope, automation, op == Operation::Automate, a.cover));
     SUPPLE_TRY(music_code::bindInput(work, a.input));
     if (a.source) work.recipe.source = *a.source;
+    if (a.patch) {
+        auto edited = music_code::patch(work.recipe.source, *a.patch);
+        if (!edited) return edited.error();
+        work.recipe.source = std::move(*edited);
+    }
     if (a.seed) work.recipe.seed = *a.seed;
     if (a.name) work.name = *a.name;
     if (a.controls) {
@@ -436,6 +474,7 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
                                                  {"signal", c.signal}}));
     for (const auto& label : score.instruments) out["instruments"].push_back(label);
     if (!work.libraryHash.empty()) out["library_hash"] = work.libraryHash;
+    if (!work.recipeHash.empty()) out["recipe_hash"] = work.recipeHash;
     if (work.item) {
         const auto& it = *work.snapshot.items.find(*work.item);
         out["item_position"] = model::itemSpan(work.snapshot, it).startBeat;
@@ -572,6 +611,7 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
     if (op == Operation::Check) {
         output.result = describe(work, score, args.at, args.outline);
         auto& report = output.result;
+        if (args.includeSource) report["source"] = recipe.source;
         if (score.report.size()) {
             report["report"] = score.report;
             if (score.curve.empty() && score.events.empty() && score.instruments.empty())
@@ -623,6 +663,9 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
         if (!path) return path.error();
         auto& report = output.result;
         report = music_code::describePath(*path, args.detail, args.first, args.limit);
+        music_code::explainLines(report, recipe.source);
+        if (!work.recipeHash.empty()) report["recipe_hash"] = work.recipeHash;
+        if (!work.libraryHash.empty()) report["library_hash"] = work.libraryHash;
         if (args.key)
             describeKey(report);
         else
@@ -854,7 +897,8 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.description +=
                 "Choose one dry event by its 1-based outline number, or a test key on a named "
                 "instrument. Give seconds from note-on for sample readings and bins for waveforms. "
-                "Stages run from inputs to output. Set detail true for every operation. "
+                "Stages run from inputs to output. Read the corresponding code in lines. "
+                "Set detail true for every operation. "
                 "Level readings precede the note gain and pan. To compare with music.preview "
                 "on the same strike, give tap the id of a stage with listen true. Or give "
                 "without the id of a stage with bypass true or an input's mute address. "
@@ -908,6 +952,11 @@ void registerMusicCommands(cmd::Registry& registry) {
                  j(R"json({"source":"note(phrase('1: C4:q D4:q G4:h'))","outline":true})json"),
                  Value("<any>"), "empty"}};
         }
+        command.description +=
+            " For small revisions use patch, an array of {old,new} replacements against the "
+            "original text. Give line and optional byte column to disambiguate a match. "
+            "An item patch keeps compatible settings the player changed. Guard it with "
+            "expect_hash from music.get's recipe_hash.";
         command.run = [op, inputCache](const Args& args, Context& ctx) {
             return perform(op, args, ctx, inputCache);
         };
@@ -920,7 +969,8 @@ void registerMusicCommands(cmd::Registry& registry) {
             "recipe holds the original generated length, seed and controls. length "
             "is the item's current span. Give item for a take or automation_item for a curve. "
             "modified compares the points and period, stored media identity or current MIDI "
-            "against the original output hash. It ignores take FX and playback settings.";
+            "against the original output hash. It ignores take FX and playback settings. "
+            "Pass recipe_hash as expect_hash when changing a program.";
         get.args = refSchema();
         get.errors = {
             {"music.missing", "the active take has no generator", "activate a music take"}};
@@ -945,6 +995,7 @@ void registerMusicCommands(cmd::Registry& registry) {
                                   {"position", model::itemSpan(s, it).startBeat},
                                   {"length", model::itemLengthBeats(s, it)},
                                   {"recipe", model::toJson(*take.music)},
+                                  {"recipe_hash", music_code::recipeHash(*take.music)},
                                   {"modified", hash != take.music->outputHash}});
         };
         registry.add(std::move(get));

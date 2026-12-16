@@ -16,9 +16,32 @@ Ask MCP for `describe {"group":"music"}`. Send the following requests to
 The preview comes back as inline MP3 audio. Set `preview:false` for a
 float WAV. Read the peak before you raise the level. Use `query` for
 `music.examples` to find longer starters and for `music.get` with the
-returned `item` ID to recover the exact source. Try the second pitch with
-`music.preview` on that item and a new `source`. Pass the same arguments to
-`music.write` to keep it as a second take. The original stays selectable.
+returned `item` ID to recover the exact source.
+
+### Change just one thing
+
+Try the first drop a fourth higher. Substitute your own item ID.
+
+```jsonl
+{"command":"music.preview","args":{"item":"it_1","patch":[{"old":"'Bb4'","new":"'Eb5'"}]}}
+```
+
+Send the same arguments to `music.write` to keep the result as a second
+take. Add `expect_hash` with the `recipe_hash` from the preview to make
+sure you are revising the version you just heard. The first take stays
+selectable. A patch keeps the musician's adjusted controls where they
+still fit. A value left at its default follows a change in the code.
+
+- Use up to 32 replacements. Each `old` must match once. For a repeated
+  passage, give `line` and optionally `column` (a byte position, from 1).
+  Use the original locations for every entry. You can swap two pitches
+  in one call. Empty `new` deletes the matched text.
+- Use the same `patch` on `music.check` with `include_source:true` to see
+  the full revised program. For library programs use `library_hash`.
+  Writing a take keeps the library file untouched.
+- After `music.trace`, look up a stage's line in `lines`. Copy the
+  expression from there into `old`. If a long line was omitted, read it
+  with `music.get`. Try the edit on just that event before playing the mix.
 
 ### Hear it with the band
 

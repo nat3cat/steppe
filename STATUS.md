@@ -54,7 +54,8 @@ WASAPI/ASIO/WinMM, Win32).
   notation becomes a list of notes that a score can reshape and play.
   Right-click a note or call `music.trace` to follow a strike from its
   source to the output. Compare taps, bypass a filter or mute one input
-  to a sum. The code stays intact while you listen.
+  to a sum. The code stays intact while you listen. A source patch can
+  revise one or more expressions and keep tuned controls.
   [A House on the Water](docs/demos/house-on-the-water/) builds a complete
   example session with both a mix and a one-program arrangement. Named voices
   become Script Player instruments with keyboard and piano-roll control.

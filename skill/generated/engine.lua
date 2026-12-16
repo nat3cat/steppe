@@ -1442,12 +1442,13 @@ q = nil
 
 ---@class Steppe.music_automate_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
+---@field expect_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field env? string An existing lane for a new drawing. id, e.g. "en_1".
 ---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
 ---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
----@field expect_hash? string
 ---@field name? string Name for a new drawing.
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
 ---@field position? number Start in quarter beats.
@@ -1466,6 +1467,8 @@ q = nil
 
 ---@class Steppe.music_check_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
+---@field expect_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
@@ -1479,6 +1482,7 @@ q = nil
 ---@field seed? integer Default 1.
 ---@field controls? table<string, number> Values by control name.
 ---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
+---@field include_source? boolean Return the complete program after any patch. (default: false)
 ---@field outline? boolean List the first 1024 events or sample the underlying lane at 257 beats. (default: false)
 ---@field at? number Trace notes or inspect a curve at this item-relative beat.
 ---@field job? boolean (default: false)
@@ -1509,6 +1513,8 @@ q = nil
 
 ---@class Steppe.music_instrument_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
+---@field expect_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
@@ -1547,6 +1553,8 @@ q = nil
 
 ---@class Steppe.music_preview_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
+---@field expect_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
@@ -1578,6 +1586,8 @@ q = nil
 
 ---@class Steppe.music_trace_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
+---@field expect_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
@@ -1602,6 +1612,8 @@ q = nil
 
 ---@class Steppe.music_write_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
+---@field expect_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".

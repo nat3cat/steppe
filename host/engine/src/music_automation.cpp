@@ -227,10 +227,6 @@ Id putCurve(model::EditTxn& txn, const CurveCommit& edit) {
     return *edit.existing;
 }
 
-std::string recipeHash(const model::MusicRecipe& recipe) {
-    return "sha256:" + sha256Hex(json::writeCompact(model::toJson(recipe)));
-}
-
 Result<Id> generatedCurve(const Session& s, const std::string& item) {
     auto id = existing<AutomationItem>(s, item, "/automation_item");
     if (!id) return id.error();

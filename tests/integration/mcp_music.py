@@ -186,6 +186,22 @@ def main():
             refused = mcp.tool("exec", {"command": "music.preview",
                                         "args": dict(bell, tap=pitch["id"])}, refused=True)
             assert refused["structuredContent"]["code"] == "music.trace.control"
+            # Try a tiny change against the exact source seen in the trace.
+            assert path_info["lines"]["1"] == bell["source"]
+            item = mirrored(run("write", new_track=True, source=bell["source"]))["item"]
+            before = saved(item)
+            path_info = mirrored(run("trace", item=item, event=1))
+            draft = dict(item=item, expect_hash=path_info["recipe_hash"],
+                         patch=[dict(old="500", new="880", line=filtered["line"])])
+            checked = mirrored(run("check", include_source=True, **draft))
+            assert checked["source"] == bell["source"].replace("500", "880")
+            changed = run("preview", **draft)
+            assert changed["content"][1]["mimeType"] == "audio/mpeg"
+            assert saved(item) == before
+            mirrored(run("write", **draft))
+            assert saved(item)["recipe"]["source"] == checked["source"]
+            refused = mcp.tool("exec", {"command": "music.write", "args": draft}, refused=True)
+            assert refused["structuredContent"]["code"] == "music.stale"
 
             # The two players trade the same notes at different speeds. Both
             # the reveal and the stolen phrase come from the written bars.

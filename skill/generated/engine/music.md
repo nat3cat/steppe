@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Draw or regenerate an editable automation item from a music program.
 
-Give env for an active mixer lane with an underlying point, source or library, position or bar and length in beats. Or give automation_item to regenerate that drawing. Pass its recipe_hash from music.get as expect_hash to guard against another author's edits. Use curve(beat,value,shape) in the lane's units, base(beat) for the underlying value, and control for adjustable settings. Use music.check with the same target to see the points and any write restrictions. An item masks the lane over its span. A varying lane needs cover true. Never overwrites hand edits, a pool or another drawing. One undo step.
+Give env for an active mixer lane with an underlying point, source or library, position or bar and length in beats. Or give automation_item to regenerate that drawing. Pass its recipe_hash from music.get as expect_hash to guard against another author's edits. Use curve(beat,value,shape) in the lane's units, base(beat) for the underlying value, and control for adjustable settings. Use music.check with the same target to see the points and any write restrictions. An item masks the lane over its span. A varying lane needs cover true. Never overwrites hand edits, a pool or another drawing. One undo step. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -21,12 +21,17 @@ Kind: `action`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
+| `patch` | array |  |  |  | Non-overlapping changes to the original program. Preserve compatible control settings. |
+| `patch[].old` | string |  |  |  | Exact text to find once in the original source. |
+| `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
+| `patch[].line` | integer |  | 1.0.. |  | Limit the start to this line, from 1. |
+| `patch[].column` | integer |  | 1.0.. |  | With line, pin the start to this byte column, from 1. |
+| `expect_hash` | string |  |  |  |  |
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
 | `library_hash` | string |  |  |  |  |
 | `env` | string |  |  |  | An existing lane for a new drawing. id, e.g. "en_1". |
 | `automation_item` | string |  |  |  | Regenerate this automation item. id, e.g. "ai_1". |
 | `cover` | boolean |  |  | false | Allow an item to mask a varying envelope. Underlying points remain intact. |
-| `expect_hash` | string |  |  |  |  |
 | `name` | string |  |  |  | Name for a new drawing. |
 | `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
@@ -109,7 +114,7 @@ Kind: `edit`. Exposure: `internal`.
 
 Compile a music score, list controls and trace notes at a beat.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. No audio render. at is a relative beat. active lists up to 64 sounding events, including release but excluding shared echo and room tails. Line numbers start at 1. Use phrase('1: C4:q D4:q G4:h') with play or note to read a bar of piano-roll notation. instrument_keys lists playable MIDI keys for voices with sparse by_key maps. Try one with music.preview and key. report(name, value) adds results under report, even with no notes. With input, try report('Chord', pitches(0)) or report('Attacks', hits(.5, .1)). Give env or automation_item to check a drawing and inspect points, lane, blocked and the value at an optional beat.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. No audio render. at is a relative beat. active lists up to 64 sounding events, including release but excluding shared echo and room tails. Line numbers start at 1. Use phrase('1: C4:q D4:q G4:h') with play or note to read a bar of piano-roll notation. instrument_keys lists playable MIDI keys for voices with sparse by_key maps. Try one with music.preview and key. report(name, value) adds results under report, even with no notes. With input, try report('Chord', pitches(0)) or report('Attacks', hits(.5, .1)). Give env or automation_item to check a drawing and inspect points, lane, blocked and the value at an optional beat. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -118,6 +123,12 @@ Kind: `action`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
+| `patch` | array |  |  |  | Non-overlapping changes to the original program. Preserve compatible control settings. |
+| `patch[].old` | string |  |  |  | Exact text to find once in the original source. |
+| `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
+| `patch[].line` | integer |  | 1.0.. |  | Limit the start to this line, from 1. |
+| `patch[].column` | integer |  | 1.0.. |  | With line, pin the start to this byte column, from 1. |
+| `expect_hash` | string |  |  |  |  |
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
 | `library_hash` | string |  |  |  |  |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
@@ -131,6 +142,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `seed` | integer |  | 0.0.. |  | Default 1. |
 | `controls` | object |  |  |  | Values by control name. |
 | `recall` | boolean |  |  | false | Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. |
+| `include_source` | boolean |  |  | false | Return the complete program after any patch. |
 | `outline` | boolean |  |  | false | List the first 1024 events or sample the underlying lane at 257 beats. |
 | `at` | number |  | 0.0.. |  | Trace notes or inspect a curve at this item-relative beat. |
 | `job` | boolean |  |  | false |  |
@@ -329,7 +341,7 @@ Result:
 
 Read the source of a take or automation item without running it.
 
-recipe holds the original generated length, seed and controls. length is the item's current span. Give item for a take or automation_item for a curve. modified compares the points and period, stored media identity or current MIDI against the original output hash. It ignores take FX and playback settings.
+recipe holds the original generated length, seed and controls. length is the item's current span. Give item for a take or automation_item for a curve. modified compares the points and period, stored media identity or current MIDI against the original output hash. It ignores take FX and playback settings. Pass recipe_hash as expect_hash when changing a program.
 
 Kind: `query`. Exposure: `mcp-exec`.
 
@@ -373,7 +385,7 @@ Result:
 
 Turn one named voice into a playable, polyphonic DSP instrument.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. target source (default) returns checked DSP text. library installs a distinct script without replacing edits. track also adds a new channel with this instrument. copy_notes adds editable MIDI of the named voice, folding gain into velocity. The channel and notes undo together. The library script stays. Only connected knobs become parameters. by_key maps and stereo signals travel with the voice. Nonzero sample offsets cannot be copied as MIDI. Echo, room and event pans stay in the original score. Track creation requires Script Player. A voice reading sample() reports requires_material. Installation saves the selected interval beside the script and returns properties.material for the new instance.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. target source (default) returns checked DSP text. library installs a distinct script without replacing edits. track also adds a new channel with this instrument. copy_notes adds editable MIDI of the named voice, folding gain into velocity. The channel and notes undo together. The library script stays. Only connected knobs become parameters. by_key maps and stereo signals travel with the voice. Nonzero sample offsets cannot be copied as MIDI. Echo, room and event pans stay in the original score. Track creation requires Script Player. A voice reading sample() reports requires_material. Installation saves the selected interval beside the script and returns properties.material for the new instance. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -382,6 +394,12 @@ Kind: `action`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
+| `patch` | array |  |  |  | Non-overlapping changes to the original program. Preserve compatible control settings. |
+| `patch[].old` | string |  |  |  | Exact text to find once in the original source. |
+| `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
+| `patch[].line` | integer |  | 1.0.. |  | Limit the start to this line, from 1. |
+| `patch[].column` | integer |  | 1.0.. |  | With line, pin the start to this byte column, from 1. |
+| `expect_hash` | string |  |  |  |  |
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
 | `library_hash` | string |  |  |  |  |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
@@ -571,7 +589,7 @@ Result:
 
 Hear a Lua music score before editing, with inline audio.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. MP3 at 48 kHz by default. preview false gives project-rate float WAV. Dry by default, with a neutral voice for MIDI. Try one instrument with key and optional velocity and hold, without installing or scheduling it. For one event or key, use tap or without from music.trace to listen inside it. listen_gain_db and dc_removed describe the audition treatment. To hear the arrangement with the proposed take, set mix true and give item, track or new_track. MIDI then needs an instrument on the track. Give env or automation_item to hear a drawing in the mix. No project edits. peak is linear before encoding. include_audio defaults to true except for jobs or play. Preview files go in renders/auditions. With play true, audition the source on the running device instead. Stop with audition.stop or replace with another audition.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. MP3 at 48 kHz by default. preview false gives project-rate float WAV. Dry by default, with a neutral voice for MIDI. Try one instrument with key and optional velocity and hold, without installing or scheduling it. For one event or key, use tap or without from music.trace to listen inside it. listen_gain_db and dc_removed describe the audition treatment. To hear the arrangement with the proposed take, set mix true and give item, track or new_track. MIDI then needs an instrument on the track. Give env or automation_item to hear a drawing in the mix. No project edits. peak is linear before encoding. include_audio defaults to true except for jobs or play. Preview files go in renders/auditions. With play true, audition the source on the running device instead. Stop with audition.stop or replace with another audition. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -580,6 +598,12 @@ Kind: `action`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
+| `patch` | array |  |  |  | Non-overlapping changes to the original program. Preserve compatible control settings. |
+| `patch[].old` | string |  |  |  | Exact text to find once in the original source. |
+| `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
+| `patch[].line` | integer |  | 1.0.. |  | Limit the start to this line, from 1. |
+| `patch[].column` | integer |  | 1.0.. |  | With line, pin the start to this byte column, from 1. |
+| `expect_hash` | string |  |  |  |  |
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
 | `library_hash` | string |  |  |  |  |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
@@ -663,7 +687,7 @@ Result:
 
 Inspect the sound path, source lines and levels inside one note.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. Choose one dry event by its 1-based outline number, or a test key on a named instrument. Give seconds from note-on for sample readings and bins for waveforms. Stages run from inputs to output. Set detail true for every operation. Level readings precede the note gain and pan. To compare with music.preview on the same strike, give tap the id of a stage with listen true. Or give without the id of a stage with bypass true or an input's mute address. No project edit or audio file.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. Choose one dry event by its 1-based outline number, or a test key on a named instrument. Give seconds from note-on for sample readings and bins for waveforms. Stages run from inputs to output. Read the corresponding code in lines. Set detail true for every operation. Level readings precede the note gain and pan. To compare with music.preview on the same strike, give tap the id of a stage with listen true. Or give without the id of a stage with bypass true or an input's mute address. No project edit or audio file. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -672,6 +696,12 @@ Kind: `action`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
+| `patch` | array |  |  |  | Non-overlapping changes to the original program. Preserve compatible control settings. |
+| `patch[].old` | string |  |  |  | Exact text to find once in the original source. |
+| `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
+| `patch[].line` | integer |  | 1.0.. |  | Limit the start to this line, from 1. |
+| `patch[].column` | integer |  | 1.0.. |  | With line, pin the start to this byte column, from 1. |
+| `expect_hash` | string |  |  |  |  |
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
 | `library_hash` | string |  |  |  |  |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
@@ -730,7 +760,7 @@ Result:
 
 Generate an audio or MIDI item, or another take on a music item.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. Give track for a new item, new_track true to make its channel too, or item for another take. Earlier takes and their FX stay available. One undo step. Audio uses a stereo float WAV. note() creates editable MIDI and needs a track instrument for playback.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. Give track for a new item, new_track true to make its channel too, or item for another take. Earlier takes and their FX stay available. One undo step. Audio uses a stereo float WAV. note() creates editable MIDI and needs a track instrument for playback. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -739,6 +769,12 @@ Kind: `action`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
+| `patch` | array |  |  |  | Non-overlapping changes to the original program. Preserve compatible control settings. |
+| `patch[].old` | string |  |  |  | Exact text to find once in the original source. |
+| `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
+| `patch[].line` | integer |  | 1.0.. |  | Limit the start to this line, from 1. |
+| `patch[].column` | integer |  | 1.0.. |  | With line, pin the start to this byte column, from 1. |
+| `expect_hash` | string |  |  |  |  |
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
 | `library_hash` | string |  |  |  |  |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |

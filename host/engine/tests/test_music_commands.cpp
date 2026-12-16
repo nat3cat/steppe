@@ -1147,4 +1147,172 @@ TEST_CASE("music: a saved strike traces the source that actually played") {
     CHECK(r.run("music.get", kItem) == saved);
     CHECK(r.app->head().version == version);
 }
+
+TEST_CASE("music patch: try a change on the heard note and keep the player's settings") {
+    Rig r;
+    r.run("music.write", kBell);
+    r.run("music.write", R"({"item":"it_1","controls":{"Decay":0.61}})");
+    const auto version = r.app->head().version;
+    auto saved = r.run("music.get", kItem);
+    auto path = r.run("music.trace", R"({"item":"it_1","event":1})");
+    CHECK(path["recipe_hash"] == saved["recipe_hash"]);
+    CHECK(path["lines"]["2"] == "local g=instrument('Glass',sine(pitch)*decay(x))");
+    auto edits = requireValue(
+        json::parse(R"([{"old":"sine","new":"triangle","line":2},{"old":"'D5'","new":"'A4'"}])"));
+    auto change =
+        Value::object({{"item", "it_1"}, {"expect_hash", path["recipe_hash"]}, {"patch", edits}});
+    auto check = change;
+    check["include_source"] = true;
+    check["outline"] = true;
+    auto preview = change;
+    preview["preview"] = false;
+    auto proposed = r.run("music.check", json::writeCompact(check));
+    CHECK(proposed["controls"].at(0).find("value")->asDouble() == .61);
+    CHECK(proposed["outline"].at(0).find("pitch")->asInt() == 69);
+    CHECK(proposed["source"].asString().find("triangle(pitch)") != std::string::npos);
+    auto audio = r.run("music.preview", json::writeCompact(preview));
+    CHECK(audio["recipe_hash"] == saved["recipe_hash"]);
+    CHECK(r.app->head().version == version);
+    CHECK(r.run("music.get", kItem) == saved);
+    auto made = r.run("music.write", json::writeCompact(change));
+    CHECK(made["take"] == "tk_3");
+    auto now = r.run("music.get", kItem);
+    CHECK(now["recipe"]["source"] == proposed["source"]);
+    CHECK(now["recipe"]["seed"] == 71);
+    CHECK(now["recipe"]["output_hash"] == requireValue(sha256File(audio["path"].asString())));
+    CHECK(now["recipe_hash"] != saved["recipe_hash"]);
+    for (const auto* action : {"music.check", "music.preview", "music.instrument", "music.write"}) {
+        const auto stale = requireError(r.call(action, json::writeCompact(change)));
+        CHECK(stale.code == "music.stale");
+        CHECK(stale.path == "/args/expect_hash");
+    }
+    CHECK(r.app->head().version == version + 1);
+    r.run("history.undo");
+    CHECK(r.run("music.get", kItem) == saved);
+    r.run("history.redo");
+    CHECK(r.run("music.get", kItem) == now);
+}
+
+TEST_CASE("music patch: address a repeated token, including overlaps and paired newlines") {
+    Rig r;
+    const std::string before = "-- café\r\n-- ababa\n\rnote(0,60,1) note(2,60,1)\rnote(3,60,1)";
+    auto args = Value::object({{"source", before}, {"include_source", true}});
+    auto change = [&](const char* replacements) {
+        args["patch"] = requireValue(json::parse(replacements));
+        return r.call("music.check", json::writeCompact(args));
+    };
+    auto repeated = requireError(change(R"([{"old":"60","new":"65","line":3}])"));
+    CHECK(repeated.path == "/args/patch/0/old");
+    CHECK(repeated.message.find("line 3, column 8") != std::string::npos);
+    CHECK(repeated.message.find("line 3, column 21") != std::string::npos);
+    CHECK(requireError(change(R"([{"old":"aba","new":"t"}])")).code == "music.patch");
+    auto ok = requireValue(change(R"([{"old":"60","new":"68","line":4},
+        {"old":"60","new":"66","line":3,"column":21},{"old":"-- café\r\n","new":""}])"));
+    CHECK(ok["source"] == "-- ababa\n\rnote(0,60,1) note(2,66,1)\rnote(3,68,1)");
+    // All coordinates refer to the text the musician saw. Replacing one
+    // pitch cannot make a second search ambiguous.
+    args["source"] = "note(0,60,1) note(1,65,1)";
+    auto swapped = requireValue(change(R"([{"old":"60","new":"65"},{"old":"65","new":"60"}])"));
+    CHECK(swapped["source"] == "note(0,65,1) note(1,60,1)");
+    for (const auto* bad :
+         {R"([{"old":"60","new":"65"},{"old":"0,60","new":"0,24"}])",
+          R"([{"old":"65","new":"64","column":4}])", R"([{"old":"65","new":"64","line":44}])",
+          R"([{"old":"65","new":"64","line":1,"column":3}])",
+          R"([{"old":"60","new":"90"},{"old":"90","new":"80"}])"}) {
+        auto e = requireError(change(bad));
+        CHECK(e.code == "music.patch");
+        CHECK_FALSE(e.hint.empty());
+        CHECK(e.path.starts_with("/args/patch/"));
+    }
+}
+
+TEST_CASE(
+    "music patch: a changed default follows the text, a new range drops incompatible recall") {
+    Rig r;
+    r.run("music.write", kBell);
+    auto read = [&](std::string_view text) {
+        auto result = r.run("music.check", text);
+        return result["controls"].at(0).find("value")->asDouble();
+    };
+    CHECK(read(R"({"item":"it_1","patch":[{"old":".25,.1","new":".32,.1"}]})") == .32);
+    r.run("music.write", R"({"item":"it_1","controls":{"Decay":0.7}})");
+    CHECK(read(R"({"item":"it_1","patch":[{"old":".25,.1","new":".32,.1"}]})") == .7);
+    CHECK(read(R"({"item":"it_1","patch":[{"old":".8","new":".5"}]})") == .25);
+    CHECK(read(R"({"item":"it_1","patch":[{"old":"Decay","new":"Length"}]})") == .25);
+    CHECK(
+        read(
+            R"({"item":"it_1","patch":[{"old":"Decay","new":"Length"}],"controls":{"Length":0.44}})") ==
+        .44);
+    const auto bad = requireError(r.call(
+        "music.write",
+        R"({"item":"it_1","patch":[{"old":"Decay","new":"Length"}],"controls":{"Decay":0.2}})"));
+    CHECK(bad.code == "music.control");
+    CHECK(r.run("music.get", kItem)["take"] == "tk_2");
+}
+
+TEST_CASE("music patch: refuse a broken change or oversized result before any project edit") {
+    Rig r;
+    r.run("music.write", kBell);
+    const auto version = r.app->head().version;
+    const auto bad = requireError(
+        r.call("music.write", R"({"item":"it_1","patch":[{"old":"sine","new":"missing"}]})"));
+    REQUIRE(bad.loc);
+    CHECK(bad.loc->line == 2);
+    auto args = Value::object(
+        {{"item", "it_1"},
+         {"patch",
+          json::Array{Value::object({{"old", "sine"}, {"new", std::string(65536, ' ')}})}}});
+    CHECK(requireError(r.call("music.write", json::writeCompact(args))).code == "music.patch");
+    const auto source = "emit(sine(240),0,1) --" + std::string(9000, ' ');
+    auto path =
+        r.run("music.trace", json::writeCompact(Value::object({{"source", source}, {"event", 1}})));
+    CHECK(path["lines_omitted"] == true);
+    CHECK(path["lines"].size() == 0);
+    CHECK(r.app->head().version == version);
+}
+
+TEST_CASE("music patch: library programs stay independent of the instruments played from them") {
+    Rig r;
+    r.run("music.write", kBell);
+    r.run("music.library.save", R"({"name":"Bell","item":"it_1"})");
+    auto original = r.run("music.library.get", R"({"name":"Bell"})");
+    auto score = Value::object(
+        {{"library", "Bell"},
+         {"library_hash", original["hash"]},
+         {"patch", json::Array{Value::object({{"old", "sine"}, {"new", "triangle"}})}}});
+    auto modified = r.run("music.instrument", json::writeCompact(score));
+    auto clean = r.run("music.instrument", R"({"library":"Bell"})");
+    CHECK(modified["source"] != clean["source"]);
+    auto play = score;
+    play["new_track"] = true;
+    auto result = r.run("music.write", json::writeCompact(play));
+    CHECK(r.run("music.get",
+                json::writeCompact(Value::object({{"item", result["item"]}})))["recipe"]["source"]
+              .asString()
+              .find("triangle(pitch)") != std::string::npos);
+    CHECK(r.run("music.library.get", R"({"name":"Bell"})") == original);
+}
+
+TEST_CASE("music patch: audition a revised drawing off the model thread") {
+    Rig r;
+    r.run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":0}]})");
+    auto a = r.run("music.automate", R"lua({"env":"en_1","source":"curve(0,-3)"})lua");
+    auto changes =
+        Value::object({{"automation_item", "ai_1"},
+                       {"expect_hash", a["recipe_hash"]},
+                       {"patch", json::Array{Value::object({{"old", "-3"}, {"new", "-6"}})}}});
+    auto check = changes;
+    check["job"] = true;
+    auto job = r.run("music.check", json::writeCompact(check));
+    auto done = r.run("job.wait", json::writeCompact(job));
+    CHECK(done["status"] == "done");
+    CHECK(done["result"]["points"].at(0).find("value")->asDouble() == -6);
+    CHECK(done["result"]["recipe_hash"] == a["recipe_hash"]);
+    auto b = r.run("music.automate", json::writeCompact(changes));
+    CHECK(b["recipe_hash"] != a["recipe_hash"]);
+    CHECK(requireError(r.call("music.check", json::writeCompact(changes))).code == "music.stale");
+    auto current = r.run("music.get", R"({"automation_item":"ai_1"})");
+    CHECK(current["recipe"]["source"] == "curve(0,-6)");
+}
+
 }  // namespace

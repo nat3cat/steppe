@@ -209,6 +209,38 @@ close. A background preview returns a file path or starts playback. Inline
 audio is for synchronous file previews. The editor owns transient jobs for
 checks and listens. Writes and installations use public jobs.
 
+### Revising part of the source
+
+The six actions above accept `patch`, an array of 1–32 replacements.
+Each `old` string must be nonempty and match exactly once, including
+whitespace. A `line` can limit where the match starts, and a `column`
+with that line pins the first byte. Lines and byte columns start at 1.
+Either CR or LF ends a line and the two together count once. A match
+may span lines. Empty `new` deletes the match.
+
+All addresses use one original version. Sort the matched intervals,
+reject overlaps and apply them together. This lets two notes trade
+pitches or one edit insert a line above another. Any failed search,
+overlap or invalid result stops the call without a project change.
+Report the first two locations of an ambiguous match. For
+`music.check`, set `include_source:true` to return the resulting
+`source`. Diagnostics belong to this complete result.
+
+Patch the active recipe, the chosen library program or a supplied
+`source`, following the usual source selection rules. When patching
+a take or drawing, recall only nondefault settings that still fit
+the new declarations. Explicit controls take precedence. The
+`recall:true` rule for a draft still applies. A write stores the
+resulting text. Replay has no patch to resolve.
+
+For a saved recipe `music.get`, check, trace and preview return
+`recipe_hash`, the SHA-256 of the recipe's compact JSON including
+the output hash. Supply it as `expect_hash` with the same item or
+drawing to guard a subsequent action. This compares the original
+recipe before applying any changes. Moving the item or changing
+project tempo does not change the recipe. Library revisions have
+their own `library_hash`.
+
 ### Inside one note
 
 `music.trace` takes the same program, material and score context as a dry
@@ -239,6 +271,9 @@ preview file or inline audio is produced by tracing. See
   clamped at the last sample. Read `cursor` for the actual time. `value`
   is the left or mono sample, `right` the second sample when present.
   Input units follow the receiving operation.
+- `lines` maps the source line numbers on the current page to exact
+  lines without line endings. Include each once, up to a total of 8192
+  bytes. If a line does not fit, skip it and set `lines_omitted:true`.
 - `bins` (0–128) requests up to one interval per sample. Entries are
   `[minimum, maximum, first]` triples on a shared axis. Extrema include
   both channels and the first value uses the left channel. Keep only
