@@ -280,6 +280,7 @@ void MusicEditor::load(Draft draft) {
     ++revision_;
     draft_ = std::move(draft);
     clean_.reset();
+    checkedSource_.clear();
     if (!draft_.dirty) clean_ = draft_;
     undo_.clear();
     redo_.clear();
@@ -493,7 +494,8 @@ Status MusicEditor::show() {
             draft_.seed = std::to_string(n + 1);
             w_.seed->setText(draft_.seed);
             changed();
-            request({Action::Preview});
+            if (checkedSource_ != draft_.source || str(result_, "kind") != "analysis")
+                request({Action::Preview});
         },
         56);
     roll.hint.name = "Try the next seed and listen";
@@ -524,6 +526,7 @@ void MusicEditor::closed() {
     panel_.root().onShortcut = {};
     w_ = {};
     knobs_ = {};
+    checkedSource_.clear();
     pendingControls_ = dragging_ = checked_ = false;
     due_.reset();
     if (!publishing()) stop();
@@ -554,7 +557,10 @@ void MusicEditor::refresh() {
         "Read an audio item's source interval before effects. Choose Turning tape or Follow the "
         "hits to try it.";
     enable(*w_.material, ready);
-    const bool analysis = checked_ && str(result_, "kind") == "analysis";
+    const bool analysis =
+        (checked_ || (!draft_.source.empty() && checkedSource_ == draft_.source)) &&
+        str(result_, "kind") == "analysis";
+    enable(*w_.readings, checked_);
     const auto show = [](ui::Node& node, bool visible) {
         if (node.visible == visible) return;
         node.visible = visible;
@@ -572,7 +578,7 @@ void MusicEditor::refresh() {
     w_.write->setText(busy ? "Working…" : draft_.item ? "New take" : "Create item");
     enable(*w_.write, ready && !analysis && !draft_.source.empty());
     enable(*w_.loop, ready && !analysis);
-    enable(*w_.preview, (ready && !draft_.source.empty()) || playing);
+    enable(*w_.preview, (ready && !draft_.source.empty() && (!analysis || checked_)) || playing);
     enable(*w_.examples, !busy);
     enable(*w_.menu, !busy);
     enable(*w_.length, !draft_.item && !busy);
@@ -1042,6 +1048,7 @@ void MusicEditor::restore(bool redo) {
 
 void MusicEditor::changed() {
     ++revision_;
+    reportPending_ = false;
     alert_.clear();
     draft_.dirty = !clean_ || *clean_ != static_cast<const Content&>(draft_);
     schedule(Clock::now() + std::chrono::milliseconds(180));
@@ -1152,6 +1159,11 @@ void MusicEditor::run(Request r) {
 void MusicEditor::fail(const Value& error, Action action) {
     checkAlert_ = action == Action::Check;
     if (!checkAlert_) resumeCheck();
+    // The request may have beaten the first check. A measurements-only
+    // draft is valid even when a Preview or Write has no notes to play.
+    if (!checked_ && w_.code && (action == Action::Preview || action == Action::Write) &&
+        (str(error, "code") == "music.empty" || str(error, "code") == "engine.stopped"))
+        reportPending_ = true;
     if (!w_.code) {
         alert_ = str(error, "message");
         if (actions_.onError) actions_.onError("Music code: " + alert_);
@@ -1170,7 +1182,9 @@ void MusicEditor::fail(const Value& error, Action action) {
 }
 
 void MusicEditor::checked(const Value& report) {
-    if (checkAlert_) {
+    checkedSource_ = draft_.source;
+    const bool analysis = str(report, "kind") == "analysis";
+    if (checkAlert_ || (std::exchange(reportPending_, false) && analysis)) {
         checkAlert_ = false;
         alert_.clear();
         status_.clear();
@@ -1186,7 +1200,7 @@ void MusicEditor::checked(const Value& report) {
     origin_ = report.find("position")->asDouble();
     w_.phrase->setScore(report);
     w_.code->setMarks({});
-    if (str(report, "kind") == "analysis") {
+    if (analysis) {
         w_.summary->setText("Score report");
         w_.readings->setText(musicReport(*report.find("report")));
         return status("Add a note to hear a phrase, or open Report for all values.");

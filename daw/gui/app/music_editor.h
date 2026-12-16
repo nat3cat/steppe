@@ -136,6 +136,8 @@ class MusicEditor {
     std::vector<Change> undo_, redo_;
     std::string alert_;
     bool checkAlert_ = false, pendingControls_ = false;
+    bool reportPending_ = false;
+    std::string checkedSource_;
     std::uint64_t takeRev_ = 0, itemRev_ = 0, sourceRev_ = 0;
     std::uint64_t inputItemRev_ = 0, inputTakeRev_ = 0;
     std::uint64_t revision_ = 0;

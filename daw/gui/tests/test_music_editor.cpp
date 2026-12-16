@@ -463,6 +463,31 @@ TEST_CASE("music editor: new at another destination offers to move an unwritten 
     CHECK(f.item()["position"].asDouble() == 16.25);
     CHECK(f.item()["track"].asString() == other);
 }
+TEST_CASE("music editor: a report survives varying and submitting before its first check") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.type("report('R',rand())");
+    SUBCASE("Ctrl+Enter before check") { f.r().key(SDLK_RETURN, ui::kCtrl); }
+    SUBCASE("Write before check") { f.click("music.write"); }
+    SUBCASE("Vary after check") {
+        f.settle();
+        auto old = f.text("music.readings");
+        f.click("music.vary");
+        CHECK(f.node("music.readings").visible);
+        CHECK(f.text("music.readings") == old);
+        f.settle();
+        CHECK(f.text("music.readings") != old);
+    }
+    f.settle();
+    CHECK(f.node("music.readings").visible);
+    CHECK(f.text("music.preview") == "Report…");
+    CHECK(f.code().marks().empty());
+    CHECK(f.text("music.status").find("the engine") == std::string::npos);
+    CHECK(f.text("music.status").find("no events") == std::string::npos);
+    CHECK(f.app->head().items.empty());
+}
+
 TEST_CASE("music editor: inspect a recording without a score and keep the report with a phrase") {
     Studio f(false, true);
     if (!f.music) return;

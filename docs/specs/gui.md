@@ -2551,7 +2551,8 @@ An optional **Report** opens a read-only view of the score's measurements
 and a JSON toggle. Display detected attacks and spectral peaks in musical
 units. A check with measurements only shows the readings in place of the note
 strip. In this case the Preview action opens Report and writing a take is
-disabled. `TextArea::readOnly` preserves navigation, selection and copy.
+disabled. Keep the last readings visible while checking control edits.
+Vary updates a report without requiring an audio device. `TextArea::readOnly` preserves navigation, selection and copy.
 It blocks mutations, composition, undo and submission. Owner calls to
 `setText` still replace the contents.
 
