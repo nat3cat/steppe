@@ -3,6 +3,7 @@
 // Listening inside one note (ADR-0124). The score remains immutable.
 #pragma once
 #include <supple/music/music.h>
+#include <bitset>
 #include <variant>
 
 namespace supple::music {
@@ -13,6 +14,12 @@ using Strike = std::variant<std::size_t, KeyPress>;
 struct TraceBin {
     double low, high, value;  // extrema and first sample of the interval
 };
+struct TraceSource {
+    std::size_t stage = 0;
+    std::bitset<64> knobs;
+    enum class Channel { Both, Left, Right };
+    Channel channel = Channel::Both;
+};
 struct TraceInput {
     std::string name, id, unit;
     double value = 0;
@@ -20,6 +27,9 @@ struct TraceInput {
     std::optional<double> right;
     std::string mute;      // address of this use only, empty if not removable
     bool atStart = false;  // value and right were sampled at the onset, not the cursor
+    // Indices in Trace::stages. Keep both sides even if the display
+    // groups them together. They may use different knobs from Score::controls.
+    TraceSource source, rightSource;
 };
 struct TraceStage {
     std::string id, op, label, unit;

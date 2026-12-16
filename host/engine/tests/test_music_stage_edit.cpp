@@ -178,4 +178,99 @@ TEST_CASE("music stage edit: reject unrelated sounds, multiple comparisons and w
         (void)requireError(r.bus->execute({method, trial, origin}));
     CHECK(r.app->head().version == before);
 }
+TEST_CASE(
+    "music trace: follow a cutoff to its knobs and follow a shared input in both directions") {
+    Studio r;
+    auto args = Value::object({{"event", 1}, {"source", R"lua(local edge=knob("Bite",.35,0,1)
+local rub=knob("Stroke",.15,-1,1)
+local level=knob("Volume",.3,0,1)
+local f=300+2000*edge+200*sine(rub)
+local body=saw(pitch)
+for i=1,80 do body=body*.999 end
+local thin=lowpass(body+body,f,.7)
+play((thin+body)*level,0,60,.2))lua"}});
+    const auto before = r.app->head().version;
+    auto ask = [&] { return r.ask("music.trace", args); };
+    auto plain = ask();
+    CHECK_FALSE(plain["stages"].at(0).find("feeds"));
+    args["connections"] = true;
+    auto compact = ask();
+    CHECK(compact["total"] == plain["total"]);
+    auto filter = Value::object();
+    for (const auto& s : compact["stages"].asArray()) {
+        REQUIRE(s.find("step"));
+        REQUIRE(s.find("feeds"));
+        CHECK(s.find("feeds")->size() == static_cast<std::size_t>(s.find("uses")->asInt()));
+        if (*s.find("op") == "lowpass") filter = s;
+    }
+    REQUIRE(filter.find("inputs"));
+    const auto cutoff = filter["inputs"].at(1);
+    const auto& from = *cutoff.find("source");
+    CHECK(*from.find("op") == "add");
+    CHECK(*from.find("line") == 4);
+    CHECK(*from.find("knobs") == Value(json::Array{"Bite", "Stroke"}));
+    CHECK(filter["step"].asInt() > 128);
+    args["detail"] = true;
+    args["limit"] = 1;
+    const auto follow = [&](const Value& site) {
+        args["first"] = *site.find("step");
+        auto page = ask();
+        REQUIRE(page["stages"].size() == 1);
+        return page["stages"].at(0);
+    };
+    auto upstream = follow(from);
+    CHECK(upstream["id"] == *cutoff.find("id"));
+    CHECK(upstream["feeds"].size() == 1);
+    const auto& to = upstream["feeds"].at(0);
+    REQUIRE(*to.find("input") == "cutoff");
+    CHECK(follow(to) == filter);
+    auto sum = follow(*filter["inputs"].at(0).find("source"));
+    auto common = follow(*sum["inputs"].at(1).find("source"));
+    REQUIRE(common["feeds"].size() == 3);
+    CHECK(common["uses"] == 3);
+    CHECK(*common["feeds"].at(0).find("id") == sum["id"]);
+    CHECK(*common["feeds"].at(1).find("id") == sum["id"]);
+    CHECK(*common["feeds"].at(0).find("input") == "input");
+    CHECK(*common["feeds"].at(1).find("input") == "other");
+    CHECK(*common["feeds"].at(2).find("step") == *filter["feeds"].at(0).find("step"));
+    CHECK(r.app->head().version == before);
+}
+
+TEST_CASE("music trace: separate left and right control of a stereo operation") {
+    Studio r;
+    auto args = Value::object(
+        {{"event", 1}, {"connections", true}, {"source", R"lua(local a=knob("Bright",.6,0,1)
+local b=knob("Dull",.3,0,1)
+local pair=stereo(a,b)*400+500
+play(lowpass(saw(pitch),pair,1),0,60,.2))lua"}});
+    auto filter = r.stage(args, "lowpass");
+    const auto& cutoff = filter["inputs"].at(1);
+    auto left = *cutoff.find("source"), right = *cutoff.find("right_source");
+    CHECK(left["step"] == right["step"]);
+    CHECK(left["channel"] == "left");
+    CHECK(right["channel"] == "right");
+    CHECK(left["knobs"] == Value(json::Array{"Bright"}));
+    CHECK(right["knobs"] == Value(json::Array{"Dull"}));
+    auto add = r.stage(args, "add");
+    REQUIRE(add["feeds"].size() == 1);
+    CHECK_FALSE(add["feeds"].at(0).find("side"));
+    CHECK_FALSE(add["feeds"].at(0).find("channel"));
+    auto multiply = r.stage(args, "mul");
+    CHECK(*multiply["inputs"].at(0).find("id") != *multiply["inputs"].at(0).find("right_id"));
+    auto knob = r.stage(args, "knob");
+    CHECK(*knob["feeds"].at(0).find("side") == "left");
+    CHECK(*knob["feeds"].at(0).find("step") == multiply["step"]);
+
+    args["source"] = R"lua(local a=knob("Bright",.6,0,1)
+local b=knob("Dull",.3,0,1)
+local l,r=channels(stereo(a,b)*400+500)
+play(lowpass(saw(pitch),r,1)+sine(l),0,60,.2))lua";
+    auto split = r.stage(args, "add");
+    REQUIRE(split["feeds"].size() == 2);
+    CHECK(*split["feeds"].at(0).find("channel") == "right");
+    CHECK(*split["feeds"].at(1).find("channel") == "left");
+    auto port = r.stage(args, "lowpass")["inputs"].at(1);
+    CHECK(*port.find("source") == right);
+    CHECK(port.find("value")->asDouble() == 620.);
+}
 }  // namespace

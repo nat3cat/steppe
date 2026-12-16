@@ -59,14 +59,89 @@ Value describeStage(const music::TraceStage& s) {
     }
     return row;
 }
+
+// A page may start in the middle of the calculation. Index the entire
+// strike once, then describe only connections touching the requested rows.
+struct Connections {
+    using Channel = music::TraceSource::Channel;
+    static void channel(Value& site, Channel ch) {
+        if (ch != Channel::Both) site["channel"] = ch == Channel::Left ? "left" : "right";
+    }
+    const std::vector<music::TraceStage>& stages;
+    const music::Score& score;
+    struct Use {
+        std::size_t step;
+        const std::string& name;
+        const char* side;
+        Channel channel;
+    };
+    std::vector<std::vector<Use>> uses;
+
+    Connections(const music::Trace& path, const music::Score& context)
+        : stages(path.stages), score(context), uses(stages.size()) {
+        for (std::size_t j = 0; j < stages.size(); ++j) {
+            for (const auto& in : stages[j].inputs) {
+                const bool split = in.right && in.rightSource.stage != in.source.stage;
+                const auto ch = in.right && !split ? Channel::Both : in.source.channel;
+                uses[in.source.stage].push_back({j, in.name, split ? "left" : nullptr, ch});
+                if (split)
+                    uses[in.rightSource.stage].push_back(
+                        {j, in.name, "right", in.rightSource.channel});
+            }
+        }
+    }
+    Value site(std::size_t index) const {
+        const auto& s = stages[index];
+        return Value::object({{"step", static_cast<int>(index + 1)},
+                              {"op", s.op},
+                              {"label", s.label},
+                              {"line", s.line}});
+    }
+    Value from(const music::TraceSource& source) const {
+        auto result = site(source.stage);
+        channel(result, source.channel);
+        auto names = Value::array();
+        for (std::size_t i = 0; i < score.controls.size(); ++i)
+            if (source.knobs.test(i)) names.push_back(score.controls[i].name);
+        result["knobs"] = std::move(names);
+        return result;
+    }
+    void explain(std::size_t index, Value& row) const {
+        row["step"] = static_cast<int>(index + 1);
+        const auto& inputs = stages[index].inputs;
+        for (std::size_t i = 0; i < inputs.size(); ++i) {
+            const auto& link = inputs[i];
+            auto& in = row["inputs"].asArray()[i];
+            in["source"] = from(link.source);
+            if (link.right) in["right_source"] = from(link.rightSource);
+        }
+        auto feeds = Value::array();
+        for (const auto& use : uses[index]) {
+            auto target = site(use.step);
+            target["id"] = stages[use.step].id;
+            target["input"] = use.name;
+            channel(target, use.channel);
+            if (use.side) target["side"] = use.side;
+            feeds.push_back(std::move(target));
+        }
+        row["feeds"] = std::move(feeds);
+    }
+};
 }  // namespace
 
-Value describePath(const music::Trace& trace, bool detail, int first, int limit) {
+Value describePath(const music::Trace& trace, bool detail, int first, int limit,
+                   const music::Score* connections) {
     auto page = Value::array();
+    std::optional<Connections> wires;
+    if (connections) wires.emplace(trace, *connections);
     int count = 0;
-    for (const auto& s : trace.stages) {
+    for (std::size_t index = 0; index < trace.stages.size(); ++index) {
+        const auto& s = trace.stages[index];
         if (!s.compact && !detail) continue;
-        if (++count >= first && count - first < limit) page.push_back(describeStage(s));
+        if (++count < first || count - first >= limit) continue;
+        auto row = describeStage(s);
+        if (wires) wires->explain(index, row);
+        page.push_back(std::move(row));
     }
     const auto frames = trace.event.end - trace.event.start;
     auto result = Value::object({{"instrument", trace.event.instrument},

@@ -219,6 +219,12 @@ schema::Schema<Args> argsSchema(Operation operation) {
                 schema::boolean().doc("Show all operations, including constants and arithmetic."))
             .defaultValue(false);
         builder
+            .field("connections", &Args::connections,
+                   schema::boolean().doc(
+                       "Show the sources and knobs feeding each input and where the output goes. "
+                       "Follow a step with detail:true and first set to that step."))
+            .defaultValue(false);
+        builder
             .field("first", &Args::first,
                    schema::integerOf<int>().min(1).max(1024).doc("First row in the path, from 1."))
             .defaultValue(1);
@@ -583,7 +589,8 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
                                  args.windowSeconds);
         if (!path) return path.error();
         auto& report = output.result;
-        report = music_code::describePath(*path, args.detail, args.first, args.limit);
+        report = music_code::describePath(*path, args.detail, args.first, args.limit,
+                                          args.connections ? &score : nullptr);
         music_code::explainLines(report, recipe.source);
         if (!work.recipeHash.empty()) report["recipe_hash"] = work.recipeHash;
         if (!work.libraryHash.empty()) report["library_hash"] = work.libraryHash;
@@ -897,7 +904,7 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "Give seconds from note-on for sample readings and bins for waveforms. "
                 "Use window_seconds to see a few cycles near the cursor. "
                 "Stages run from inputs to output. Read the corresponding code in lines. "
-                "Set detail true for every operation. "
+                "Set detail true for every operation, connections true to follow the wiring. "
                 "Level readings precede the note gain and pan. A resonate stage measures "
                 "its strike at note-on and frequency and ring at the cursor. "
                 "To compare with music.preview "

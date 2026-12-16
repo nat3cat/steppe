@@ -757,6 +757,24 @@ preview file or inline audio is produced by tracing. See
   it. Reuse only with the same strike and draft. An incompatible address
   returns `music.trace.stale`. Two separately written operations keep
   distinct IDs even when the optimized evaluator shares their results.
+- With `connections:true` a row also has its one-based `step` in the
+  complete path. Read another step with `detail:true`, `first` set to
+  that step and the same strike. A step is a position for reading,
+  never an address for editing or auditioning. Read the new `id` after
+  a source change.
+- In this view each input's `source` gives the upstream `step`, `op`,
+  `label`, `line` and `knobs` in declaration order. The names cover
+  knobs wired to this input, however far upstream. A knob behind a
+  closed gate can be silent. A Lua `control` evaluated while constructing
+  a voice leaves a number in the graph and has no wire. When there is
+  a distinct `right` reading, follow `right_source` as well. The two
+  can share a step and still depend on different knobs.
+- `feeds` lists each downstream use, including uses outside this page,
+  with its `id`, `step`, `op`, `label`, `line` and `input` name. Feeding
+  two inlets on one operation counts twice. One stereo connection to
+  one inlet counts once. `side` identifies a receiving channel fed by a
+  separate step. On either end `channel` names a single channel taken
+  from a stereo source. Both fields take `left` or `right`.
 - Stage levels `peak`, `rms` and `mean` measure the raw signal before
   event scaling and taper. They include both channels. Request `seconds`
   from note-on for a reading at the first sample at or after that time,

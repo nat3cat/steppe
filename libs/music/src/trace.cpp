@@ -304,6 +304,16 @@ struct Path {
         }
         return result;
     }
+    TraceSource reference(int node) const {
+        const auto stage = static_cast<std::size_t>(owner[node]);
+        TraceSource result{stage, {}};
+        const auto& pair = members[stage];
+        if (pair.second >= 0) {
+            if (node == pair.first) result.channel = TraceSource::Channel::Left;
+            if (node == pair.second) result.channel = TraceSource::Channel::Right;
+        }
+        return result;
+    }
     void inputs(std::size_t i) {
         auto& stage = stages[i];
         const auto& n = view.nodes[members[i].operation];
@@ -325,12 +335,14 @@ struct Path {
             input.name = p.name;
             input.unit = p.unit;
             input.id = previous.id;
+            input.source = reference(child);
             if (n.partner >= 0) {
                 const auto& right = view.nodes[n.partner];
                 const auto other = right.inputs()[slot];
                 if (other != child) {
                     auto& otherStage = stages[owner[other]];
                     input.rightId = otherStage.id;
+                    input.rightSource = reference(other);
                     if (owner[child] != owner[other]) ++otherStage.uses;
                 }
             }
@@ -517,6 +529,15 @@ Result<Trace> trace(const Program& program, const Strike& strike, int bins, doub
     };
     SUPPLE_TRY(observe(plan, path.index, path.view, nullptr, cancelled));
     const auto moving = path.moving([&](int input) { return readings[input].peak; });
+    // Track the actual operands before stereo stages are folded into
+    // display rows. A control on the right need never reach the left.
+    std::vector<std::bitset<64>> knobs(path.view.nodes.size());
+    for (std::size_t i = 0; i < knobs.size(); ++i) {
+        const auto& n = path.view.nodes[i];
+        if (n.op == Op::Knob) knobs[i].set(static_cast<std::size_t>(n.x));
+        for (int child : n.inputs())
+            if (child >= 0) knobs[i] |= knobs[child];
+    }
     const auto length = static_cast<double>(path.frames);
     for (std::size_t i = 0; i < path.stages.size(); ++i) {
         auto& stage = path.stages[i];
@@ -549,10 +570,12 @@ Result<Trace> trace(const Program& program, const Strike& strike, int bins, doub
             auto& input = stage.inputs[slot];
             input.atStart = n.op == Op::Resonate && slot == 3;
             input.value = input.atStart ? readings[child].onset : readings[child].value;
+            input.source.knobs = knobs[child];
             if (!input.rightId.empty()) {
                 const auto& right = path.view.nodes[n.partner];
                 const auto other = right.inputs()[slot];
                 input.right = input.atStart ? readings[other].onset : readings[other].value;
+                input.rightSource.knobs = knobs[other];
             }
             ++slot;
         }

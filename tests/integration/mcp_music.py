@@ -297,6 +297,10 @@ def main():
             for wide, stage in zip(path_info["stages"], close["stages"]):
                 assert stage["id"] == wide["id"]
                 assert stage["bins"][24][2] == wide["value"]
+            graph = mirrored(run("trace", **bell, connections=True))
+            wire = next(row for row in graph["stages"] if row["id"] == saw["id"])["feeds"][0]
+            reached = mirrored(run("trace", **bell, first=wire["step"], limit=1, detail=True))
+            assert reached["stages"][0]["id"] == filtered["id"] == wire["id"]
             inside = run("preview", **bell, tap=saw["id"], preview=False)
             assert inside["content"][1]["mimeType"] == "audio/wav"
             raw = mirrored(run("preview", **bell, without=filtered["id"], preview=False))

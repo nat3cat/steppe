@@ -1342,6 +1342,11 @@ The change lasts for one preview. Your score stays intact.
    look at just 10 ms around that point. Each bin gives the minimum,
    maximum and first sample. `window.first_frame` counts from note-on.
    The levels and the stage IDs still cover the full performance.
+   For a moving cutoff, add `connections:true`. Read the `cutoff`
+   input's `source.knobs` to find which knobs can move it, then
+   pass `detail:true` and `first` set to `source.step` to see how.
+   A stereo filter can have a different `right_source`. Read the row's
+   `feeds` to find the next operation or a second use of this signal.
    On a resonator, `strike` has `at_start:true` because the value that set
    it ringing was sampled at the beginning of the note.
 3. Call `music.preview` with the same strike and `tap` set to a stage ID

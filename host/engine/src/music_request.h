@@ -26,7 +26,7 @@ struct ScoreArgs {
     std::optional<std::string> tap, without;
     std::optional<StageSwap> swap;
     music::Strike strike() const;  // after validating event or key
-    bool detail = false;
+    bool detail = false, connections = false;
     int first = 1, limit = 16, bins = 0;
     double seconds = 0, windowSeconds = 0;
     bool outline = false, newTrack = false, recall = false;

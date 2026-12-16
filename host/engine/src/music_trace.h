@@ -7,6 +7,8 @@ namespace supple::engine::music_code {
 json::Value describeTurn(const music::Turn& turn);
 
 // A page of stages with one shared time axis. The caller adds event or key
-// metadata in exactly the form used by the solo or key preview.
-json::Value describePath(const music::Trace& trace, bool detail, int first, int limit);
+// metadata in exactly the form used by the solo or key preview. Pass
+// the score for an annotated page with both ends of each connection.
+json::Value describePath(const music::Trace& trace, bool detail, int first, int limit,
+                         const music::Score* connections);
 }  // namespace supple::engine::music_code
