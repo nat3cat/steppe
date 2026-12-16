@@ -2389,6 +2389,21 @@ TEST_CASE("arrange item menu splits at the edit cursor and disables zero crossin
         ui::menuItems(*f.root->find("item.menu"))[menuIndex(f, "Export")].enabled);  // a MIDI file
 }
 
+TEST_CASE("arrange music code answers the MIDI item under the pointer or in the Item menu") {
+    Fixture f;
+    if (!f.ok) return;
+    const auto midi = f.itemOnRow(1, true);
+    std::optional<model::Id> selected;
+    f.view->gestures().onAnswerMusic = [&](model::Id item) { selected = item; };
+    rightClick(f, onItem(f, midi, f.rectOf(midi).y + f.rectOf(midi).h / 2));
+    pick(f, "Answer with music code");
+    CHECK(selected == midi);
+    selected.reset();
+    barMenu(f, midi);
+    pick(f, "Answer with music code");
+    CHECK(selected == midi);
+}
+
 TEST_CASE("the Item menu inserts a stretch marker at the cursor and skips MIDI") {
     Fixture f;
     if (!f.ok) return;

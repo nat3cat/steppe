@@ -184,15 +184,17 @@ class LibraryWindow final : public ui::Node {
                 selected_ = std::move(*result);
                 title_->setMark(number(selected_["length"].asDouble()) + " beats    Seed " +
                                     std::to_string(selected_["seed"].asInt()) +
-                                    (selected_["material"].asBool() ? "    Uses material" : ""),
+                                    (selected_["material"].asBool() ? "    Recording" : "") +
+                                    (selected_["uses_part"].asBool() ? "    MIDI part" : ""),
                                 "track-teal");
                 about_->setText(str(selected_, "about"));
-                status_->setText(!skipped_.empty() ? skipped_
-                                 : selected_["has_functions"].asBool()
-                                     ? "Insert copies the code above -- @example. Open keeps your "
-                                       "current destination and material."
-                                     : "Open keeps your current destination and material. Add -- "
-                                       "@example to share functions separately.");
+                status_->setText(
+                    !skipped_.empty() ? skipped_
+                    : selected_["has_functions"].asBool()
+                        ? "Insert copies the code above -- @example. Open keeps your "
+                          "current destination, recording and MIDI part."
+                        : "Open keeps your current destination, recording and MIDI part. Add -- "
+                          "@example to share functions separately.");
             } else
                 status_->setText(result.error().message);
         }
@@ -260,7 +262,8 @@ void MusicEditor::openProgram(Value program, bool keepLength) {
     draft_.name = str(program, "name");
     file_ = std::make_shared<LibraryFile>(
         LibraryFile{draft_.name, str(program, "hash"), str(program, "about"),
-                    number(program["length"].asDouble()), program["material"].asBool()});
+                    number(program["length"].asDouble()), program["material"].asBool(),
+                    program["uses_part"].asBool()});
     draft_.source = str(program, "source");
     draft_.seed = std::to_string(program["seed"].asInt());
     if (!draft_.pinned() && !keepLength) {
@@ -320,24 +323,26 @@ void MusicEditor::saveProgram() {
     // An opened program's demonstration and the take it is being tried on
     // can have different spans and inputs. Make the file settings explicit.
     auto& settings = row(*content, "music.save.settings", 30);
-    label(settings, "music.save.period", "Example length in beats").layout.width =
-        SizeRule::fixed(154);
+    label(settings, "music.save.period", "Example beats").layout.width = SizeRule::fixed(102);
     auto& period = settings.emplace<ui::TextField>(
         "music.save.length", file_->length.empty() ? draft_.length : file_->length);
-    period.layout.width = SizeRule::fixed(94);
+    period.layout.width = SizeRule::fixed(82);
     settings.emplace<ui::Node>().layout.width = SizeRule::fraction();
-    auto& material =
-        settings.emplace<ui::Toggle>("music.save.material", "Uses material", "playing");
-    material.layout.width = SizeRule::fixed(134);
+    auto& material = settings.emplace<ui::Toggle>("music.save.material", "Recording", "playing");
+    material.layout.width = SizeRule::fixed(112);
     material.layout.height = SizeRule::fixed(28);
     material.setOn(file_->hash.empty() ? draft_.input != "none" : file_->material);
+    auto& part = settings.emplace<ui::Toggle>("music.save.part", "MIDI part", "playing");
+    part.layout.width = SizeRule::fixed(108);
+    part.layout.height = SizeRule::fixed(28);
+    part.setOn(file_->hash.empty() ? draft_.part != "none" : file_->usesPart);
     label(*content, "music.save.note",
-          "Saves code and settings. Choose the recording again in each song.");
+          "Saves code and settings. Choose the recording and part in each song.");
     auto& note =
         label(*content, "music.save.status", "Project undo does not reverse a library save.");
     auto& buttons = row(*content, "music.save.buttons", 30);
     auto close = [this] { panel_.root().closePopup(); };
-    auto submit = [this, &name, &about, &note, &period, &material] {
+    auto submit = [this, &name, &about, &note, &period, &material, &part] {
         int seed = 0;
         double length = 0;
         if (!parse(draft_.seed, seed) || seed < 0)
@@ -349,6 +354,7 @@ void MusicEditor::saveProgram() {
                                    {"length", length},
                                    {"seed", seed},
                                    {"material", material.on()},
+                                   {"uses_part", part.on()},
                                    {"source", draft_.source},
                                    {"controls", Value::object()}});
         for (const auto& [key, value] : draft_.values) args["controls"][key] = value;
@@ -366,8 +372,8 @@ void MusicEditor::saveProgram() {
                     "Use a short filename without slashes, colons or a trailing dot.");
             return note.setText(error.message);
         }
-        *file_ = LibraryFile{name.text(), str(*saved, "hash"), about.text(), number(length),
-                             material.on()};
+        *file_ = LibraryFile{name.text(),    str(*saved, "hash"), about.text(),
+                             number(length), material.on(),       part.on()};
         panel_.root().closePopup();
         if (saved->find("warning")) return status(str(*saved, "warning"));
         status("Saved “" + file_->name + "” to the music library.");

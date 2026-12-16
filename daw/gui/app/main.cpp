@@ -993,6 +993,10 @@ int frontendMain(int argc, char** argv) {
             if (auto opened = musicEditor.fromAudio(item); !opened && appActions.onError)
                 appActions.onError(opened.error().message);
         };
+        g.onAnswerMusic = [&](model::Id item) {
+            if (auto opened = musicEditor.fromPart(item); !opened && appActions.onError)
+                appActions.onError(opened.error().message);
+        };
         g.onNewMusic = [&](std::optional<model::Id> track, double beat) {
             if (!track) return appActions.invoke("ui.music.new");
             const auto& map = *(*app)->head().timeMap;

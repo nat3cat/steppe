@@ -1986,4 +1986,152 @@ TEST_CASE("music editor: a conflicting piano-roll change can be left on the prev
     CHECK_FALSE(f.item()["modified"].asBool());
 }
 
+TEST_CASE("music editor: answer a played MIDI part, refresh it explicitly and keep the reply") {
+    Studio f(true);
+    if (!f.music) return;
+    f.exec("music.write",
+           Value::object({{"new_track", true},
+                          {"position", 8},
+                          {"length", 6},
+                          {"name", "Hands"},
+                          {"source", "note(0,60,.25) note(.5,67,.5) note(4,72,1)"}}));
+    f.state.selectedItems = {"it_1"};
+    f.actions->invoke("ui.music.part");
+    REQUIRE(f.panel->isOpen());
+    f.settle();
+    CHECK(f.text("music.place").starts_with("Bar 3"));
+    CHECK(f.text("music.target") == "New track…");
+    CHECK(f.text("music.length") == "6");
+    CHECK(f.text("music.part") == "Hands…");
+    CHECK(f.text("music.material") == "None…");
+    CHECK(f.code().text().find("n.ring") != std::string::npos);
+    INFO(f.text("music.status"));
+    f.click("music.preview");
+    f.settle();
+    REQUIRE(f.app->auditionStatus().playing);
+    f.click("music.write");
+    f.settle();
+    auto reply = [&] { return f.exec("music.get", Value::object({{"item", "it_2"}})); };
+    CHECK(f.text("music.part") == "Saved part…");
+    auto original = reply();
+    REQUIRE(original["part"]["status"] == "current");
+    CHECK(original["part"]["notes"] == 3);
+    CHECK(original["position"] == 8.);
+    f.exec("midi.edit", requireValue(json::parse(
+                            R"({"item":"it_1","ops":[{"op":"move","notes":[0],"semitones":5}]})")));
+    f.settle();
+    CHECK(f.text("music.part") == "Saved · changed…");
+    CHECK(f.music->draftKey().empty());
+    gui::test::snapshot(f.r(), "music-part-changed.png");
+    f.click("music.part");
+    f.frame();
+    gui::test::snapshot(f.r(), "music-part-menu.png");
+    f.choose("Update from Hands");
+    f.settle();
+    CHECK(f.text("music.part") == "Hands…");
+    CHECK_FALSE(f.music->draftKey().empty());
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    CHECK(f.text("music.part") == "Saved · changed…");
+    CHECK(f.music->draftKey().empty());
+    f.r().key(SDLK_Y, ui::kCtrl);
+    f.settle();
+    f.click("music.write");
+    f.settle();
+    auto revised = reply();
+    CHECK(revised["part"]["hash"] != original["part"]["hash"]);
+    CHECK(revised["part"]["status"] == "current");
+    CHECK(f.text("music.part") == "Saved part…");
+    f.exec("item.remove", Value::object({{"item", "it_1"}}));
+    f.settle();
+    CHECK(f.text("music.part") == "Saved · missing…");
+    REQUIRE(f.node("music.write").enabled);
+    f.click("music.write");
+    f.settle();
+    CHECK(reply()["recipe"]["output_hash"] == revised["recipe"]["output_hash"]);
+}
+
+TEST_CASE("music editor: undoing a source edit after publishing keeps the pinned part") {
+    Studio f;
+    if (!f.music) return;
+    f.exec("music.write",
+           Value::object({{"new_track", true}, {"source", "note(0,60,1)"}, {"name", "Player"}}));
+    REQUIRE(f.music->fromPart(*model::Id::parse("it_1")));
+    f.settle();
+    f.type("note(part(), {transpose=12})");
+    f.settle();
+    f.click("music.write");
+    f.type("note(part(), {transpose=7})");
+    f.settle();
+    CHECK(f.text("music.part") == "Saved part…");
+    f.exec("item.remove", Value::object({{"item", "it_1"}}));
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    CHECK(f.code().text() == "note(part(), {transpose=12})");
+    CHECK(f.text("music.part") == "Saved · missing…");
+    CHECK(f.music->draftKey().empty());
+    CHECK(f.node("music.write").enabled);
+}
+
+TEST_CASE("music editor: a draft and a library program can use both a recording and a MIDI part") {
+    Studio f(false, true);
+    if (!f.music) return;
+    f.exec(
+        "music.write",
+        Value::object({{"new_track", true}, {"name", "Tin"}, {"source", "emit(sine(110),0,1)"}}));
+    f.exec("music.write",
+           Value::object({{"new_track", true}, {"name", "Tap"}, {"source", "note(0,43,.2)"}}));
+    f.create();
+    f.click("music.part");
+    f.choose("Tap   ·   it_2");
+    f.click("music.material");
+    f.choose("Tin   ·   it_1");
+    f.type("play(sample(t), part())");
+    f.settle();
+    gui::test::snapshot(f.r(), "music-part-small.png");
+    f.beginSave();
+    f.fill("music.save.name", "Thimble");
+    CHECK(f.text("music.save.material") == "on");
+    CHECK(f.text("music.save.part") == "on");
+    gui::test::snapshot(f.r(), "music-part-save.png");
+    f.click("music.save.confirm");
+    f.frame();
+    auto saved = f.exec("music.library.get", Value::object({{"name", "Thimble"}}));
+    CHECK(saved["material"] == true);
+    CHECK(saved["uses_part"] == true);
+    CHECK_FALSE(saved.find("part"));
+    f.click("music.write");
+    f.settle();
+    auto result = f.exec("music.get", Value::object({{"item", "it_3"}}));
+    CHECK(result["part"]["item"] == "it_2");
+    CHECK(result["recipe"].find("input"));
+    CHECK(f.text("music.part") == "Saved part…");
+    CHECK(f.text("music.material") == "Saved recording…");
+    f.click("music.part");
+    f.choose("None");
+    f.settle();
+    CHECK(f.text("music.part") == "None…");
+    CHECK(f.text("music.material") == "Saved recording…");
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    CHECK(f.text("music.part") == "Saved part…");
+}
+
+TEST_CASE("music editor: keep code in a new project without binding a reused MIDI id") {
+    Studio f;
+    if (!f.music) return;
+    auto source =
+        Value::object({{"new_track", true}, {"source", "note(0,60,1)"}, {"name", "Piano"}});
+    f.exec("music.write", source);
+    REQUIRE(f.music->fromPart(*model::Id::parse("it_1")));
+    f.settle();
+    f.exec("project.new");
+    f.exec("music.write", source);
+    f.frame();
+    CHECK_FALSE(f.node("music.write").enabled);
+    f.click("music.draft");
+    f.choose("Keep code on a new track");
+    f.settle();
+    CHECK(f.text("music.part") == "None…");
+}
 }  // namespace

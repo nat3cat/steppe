@@ -1453,6 +1453,11 @@ void ItemGestures::addEditItems(std::vector<ui::MenuItem>& items, const MenuPlac
             onSampleMusic(*target);
             return Status{};
         });
+    if (onAnswerMusic && isMidi(heard))
+        add("Answer with music code…", "ui.music.part", true, [this, target] {
+            onAnswerMusic(*target);
+            return Status{};
+        });
     add("Edit MIDI", "ui.midi.edit", isMidi(heard) && onOpenMidi, [this, target] {
         onOpenMidi(*target);
         return Status{};
@@ -1580,7 +1585,15 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
     }
     // The clicked item's heard take, raw (item.export); greyed for an empty take.
     const model::Take* heard = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
-    if (onSampleMusic) {
+    if (onAnswerMusic && isMidi(heard)) {
+        ui::MenuItem music;
+        music.label = "Answer with music code…";
+        if (keysFor) music.shortcut = keysFor("ui.music.part");
+        music.run = [this, target] {
+            if (target) onAnswerMusic(*target);
+        };
+        items.push_back(std::move(music));
+    } else if (onSampleMusic) {
         ui::MenuItem music;
         music.label = "Make music from audio…";
         music.enabled = heard && heard->source && heard->source->kind == model::Kind::Media;

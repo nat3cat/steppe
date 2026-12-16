@@ -36,6 +36,7 @@ class MusicEditor {
     ~MusicEditor();
     Status open(const std::string& item);
     Status fromAudio(model::Id item);
+    Status fromPart(model::Id item);
     Status draw(model::Id target, double position, double length);
     Status create(std::optional<model::Id> track, double position, double length);
     void sync(std::chrono::steady_clock::time_point now);
@@ -49,8 +50,12 @@ class MusicEditor {
   private:
     using Clock = std::chrono::steady_clock;
     using Value = json::Value;
-    struct Content {
-        std::string source, length = "4", seed = "1", name, input = "none";
+    struct Sources {
+        std::string input = "none", part = "none";
+        bool operator==(const Sources&) const = default;
+    };
+    struct Content : Sources {
+        std::string source, length = "4", seed = "1", name;
         std::map<std::string, double> values;
         bool operator==(const Content&) const = default;
     };
@@ -58,7 +63,7 @@ class MusicEditor {
     // Opening another program starts a new association. No take depends on it.
     struct LibraryFile {
         std::string name, hash, about, length;
-        bool material = false;
+        bool material = false, usesPart = false;
     };
     enum class Action { Check, Preview, Write, Library, Keyboard, Phrase };
     struct Request {
@@ -92,7 +97,8 @@ class MusicEditor {
         ui::Label *title = nullptr, *info = nullptr, *status = nullptr, *summary = nullptr;
         ui::Button *target = nullptr, *preview = nullptr, *write = nullptr, *voice = nullptr,
                    *live = nullptr, *examples = nullptr, *library = nullptr, *menu = nullptr,
-                   *cost = nullptr, *material = nullptr, *report = nullptr, *inspect = nullptr;
+                   *cost = nullptr, *material = nullptr, *part = nullptr, *report = nullptr,
+                   *inspect = nullptr;
         ui::TextArea *code = nullptr, *readings = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
         ui::ScrollView* controls = nullptr;
@@ -108,6 +114,7 @@ class MusicEditor {
         Request request;
         std::uint64_t revision;
         std::optional<Request> preview;
+        Sources sources;
         std::uint64_t ticket = 0;
     };
 
@@ -134,7 +141,14 @@ class MusicEditor {
     void jump(int line);
     void popup(ui::Node& anchor, std::vector<ui::MenuItem> items);
     void destination();
-    void material();
+    enum class Material { Recording, Part };
+    void sourceActions();
+    Status fromItem(model::Id item, Material kind);
+    void material(Material kind);
+    bool followSources();
+    void sourceLabels(bool ready);
+    void keepSources(Draft& next) const;
+    void pinSources(const Sources& written, const Sources& saved);
     void moveToProject(Draft& draft) const;
     Status readExamples();
     void examples();
@@ -194,7 +208,10 @@ class MusicEditor {
     std::string traceJob_;
     std::string checkedSource_;
     std::uint64_t takeRev_ = 0, itemRev_ = 0, sourceRev_ = 0;
-    std::uint64_t inputItemRev_ = 0, inputTakeRev_ = 0;
+    struct SourceVersion {
+        std::uint64_t binding = 0, item = 0, take = 0, midi = 0;
+        bool operator==(const SourceVersion&) const = default;
+    } recordingRev_, partRev_;
     std::uint64_t revision_ = 0;
     bool conflict_ = false, checked_ = false, dragging_ = false, loop_ = false;
     bool mix_ = false, cover_ = false, laneLocked_ = false;

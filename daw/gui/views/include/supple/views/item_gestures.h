@@ -88,7 +88,7 @@ class ItemGestures {
     // Keep the copied version available to item.paste until the clipboard changes.
     std::function<std::shared_ptr<const model::Session>(std::uint64_t)> pinVersion;
     std::function<void(const std::vector<model::Id>&)> onSelection;  // after every change
-    std::function<void(model::Id item)> onOpenMusic, onSampleMusic;
+    std::function<void(model::Id item)> onOpenMusic, onSampleMusic, onAnswerMusic;
     std::function<void(model::Id target, double beat)> onDrawMusic;
     std::function<void(std::optional<model::Id> track, double beat)> onNewMusic;
     std::function<void(model::Id item)> onOpenMidi;  // double-click on a MIDI item

@@ -2541,6 +2541,23 @@ recording, a fresh source item and no recording are distinct choices in
 the draft history. Moving a draft across projects or branches clears an
 input reference that could otherwise point to unrelated media.
 
+`ui.music.part` opens **After the pedal** on a MIDI item's played span,
+rounded to ticks, with a new track as destination. The Item menu and
+context menu use the active take. The **MIDI part** menu is independent
+of **Material**. A fresh selection reads the current performance. After
+publication the editor uses the saved copy. A changed or missing original
+is indicated on the button. **Update from …** reads that item again.
+Watch the binding, item, take and MIDI source revisions to schedule
+checks, including edits through another pool member. Guard writes and
+previews against changes since a displayed check.
+
+Pin both selectors in draft history on publication. Typing during the
+write keeps that new source text on the saved take. Undoing a text edit
+cannot silently reconnect the draft to the live item. Changing a selector
+is its own undo step. Moving a draft to a different project or branch
+clears both selectors. Library Open keeps both. Save offers separate
+Recording and MIDI part flags and saves no binding.
+
 `ui.music.automate` opens a mixer lane or an existing drawing. On a
 volume, pan or width lane with underlying points, **Draw with music code…**
 starts one bar at the snapped pointer. With no explicit destination prefer

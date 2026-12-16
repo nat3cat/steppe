@@ -764,6 +764,22 @@ supplies the reed, drums, bass, bows and backwards swells.
   shared effects stay on the original recording. Save the generated script
   along with the project when taking a live instrument to another machine.
 
+### Answer the pianist
+
+Record a few notes with the damper pedal, then take your hands off
+the keys for a beat. Right-click the MIDI item and choose **Answer with
+music code…**. Press **Preview**. The echo in **After the pedal** waits
+until you lift your foot, then gives you the last few notes in reverse.
+Turn down **Player** to hear the whistle by itself. Turn on **In mix**
+to hear it beside your original instrument.
+
+Click **Create item**. Now move a note in the original piano roll and
+listen again. The answer still has its first set of notes. To try the
+change, choose **MIDI part → Update from …** and listen before writing
+a new take. The earlier answer stays available. You can also use the
+**MIDI part** menu with a **Material** recording, so the pianist plays
+an instrument made from a sound in the song.
+
 ### Follow a sound through an instrument
 
 Right-click a note in the strip. The code gives way to the sound of
