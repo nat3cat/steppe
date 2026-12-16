@@ -1013,6 +1013,11 @@ Result<json::Value> Dispatcher::dispatch(const Invocation& invocation) {
                 error.details.push_back(std::move(detail));
             }
         }
+        // Clients often show only the outer hint. Keep all the diagnostics
+        // in details, but make the first correction visible immediately.
+        const auto& first = error.details.front();
+        if (!first.hint.empty() && first.path.size() + first.hint.size() <= 300)
+            error.hint = first.path + " — " + first.hint;
         return finish(std::move(error));
     }
     if (inBatch && info->kind == Kind::Action && !host_.actionTransactional(name))
@@ -1236,16 +1241,25 @@ json::Value rowIndex(const json::Value& listResult) {
     return out;
 }
 Error unknownGroup(std::string_view group, const json::Value& groupsResult) {
-    std::string names;
+    // A musician can know the word (such as "send") without knowing
+    // which group owns it. Suggest a group without silently redirecting.
+    const auto needle = asciiLower(group);
+    std::string names, suggestion;
     if (const auto* groups = groupsResult.find("groups"); groups && groups->isArray())
         for (const auto& item : groups->asArray()) {
             if (!names.empty()) names += ", ";
-            names += stringField(item, "name");
+            const auto name = stringField(item, "name");
+            names += name;
+            const auto summary = stringField(item, "summary");
+            if (asciiLower(name) == needle ||
+                (suggestion.empty() && needle.size() >= 3 &&
+                 asciiLower(summary).find(needle) != std::string::npos))
+                suggestion = "Try describe {group: " + name + "}. " + summary + " ";
         }
-    return Error("command.unknown_group", "unknown command group \"" + std::string(group) + "\"",
-                 "/group",
-                 "a group is the part of a command name before its first '.'; one of: " + names +
-                     ". describe {} lists them with one line each.");
+    return Error(
+        "command.unknown_group", "unknown command group \"" + std::string(group) + "\"", "/group",
+        suggestion + "A group is the part of a command name before its first '.'. Choose from " +
+            names + ". describe {} lists them with one line each.");
 }
 json::Value mcpToolList(const Registry& registry, bool allTools) {
     json::Value tools = json::Value::array();

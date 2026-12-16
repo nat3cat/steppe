@@ -120,7 +120,9 @@ class McpTools(unittest.TestCase):
                   ("describe", {"text": "sidechain"}),
                   ("describe", {"group": "fx", "text": "sidechain"}),
                   ("describe", {"group": "tempo", "kind": "query"}),
-                  ("describe", {"text": "replayable"})]
+                  ("describe", {"text": "replayable"}),
+                  ("describe", {"group": "send"}), ("describe", {"group": "master"}),
+                  ("describe", {"group": "TRACK"})]
         for options in [(), ("--tools", "core"), ("--tools", "all")]:
             with self.subTest(options=options):
                 lines = self.exchange(extra, *options)
@@ -231,6 +233,11 @@ class McpTools(unittest.TestCase):
                 internal_only = replies[base + 11]["structuredContent"]
                 self.assertEqual(internal_only["namespaces"], {})
                 self.assertIn("text replayable", internal_only["hint"])
+                for i, group in enumerate(["route", "track", "track"], base + 12):
+                    unknown = replies[i]["structuredContent"]
+                    self.assertEqual(unknown["code"], "command.unknown_group")
+                    self.assertTrue(unknown["hint"].startswith("Try describe {group: " + group))
+                self.assertIn("tr_0", replies[base + 13]["structuredContent"]["hint"])
 
     def test_registry_groups_on_the_command_line(self):
         groups = json.loads(subprocess.run([BINARY, "registry", "--groups"], capture_output=True,

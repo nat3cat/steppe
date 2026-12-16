@@ -111,6 +111,8 @@ WASAPI/ASIO/WinMM, Win32).
   JSON-RPC socket, and MCP (live app or headless `steppe-engine`) with
   single-decode dispatch, bundled `skill/` guides, generated references,
   `include_audio` attachments, `render.audition`, and bar or marker time maps.
+  Agents can find plug-ins by feature and try a patch on a temporary
+  instance with `plugin.describe` before adding it to the project.
 - **Engine, mixing & real-time execution** (`docs/specs/engine.md`, ADR-0019,
   ADR-0052, ADR-0054, ADR-0106, ADR-0110, ADR-0111, ADR-0114, ADR-0115,
   ADR-0116, ADR-0120). Deterministic offline renders match both real-time executors and

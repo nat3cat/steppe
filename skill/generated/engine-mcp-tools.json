@@ -455,7 +455,7 @@
   {
     "name": "fx_add",
     "title": "Insert a plugin into a track's (or a take's) FX chain and return its id.",
-    "description": "plugin: id or name from plugin.list; patch: an initial (partial) patch for semantic plugins. chain: main (default; the track's effects) or input (the recorded-input chain). take instead of track: the take's own chain (take FX) — the item plays through it before the track's input, cut to the item; an instrument there plays a MIDI take on its own. An instrument with outputs past its main pair (a multi-out sampler's Kick, Snare...) gets that many more channels on the track, and its pins.out sends each output there; route.matrix lists them and route.add {channels: {from: [3, 4]}} sends one to a buss. Without index, a note effect (an arpeggiator) goes to the front of the track's chain, ahead of what it plays, and an instrument after the note effects there. See describe for errors and examples.",
+    "description": "Get an id or name from plugin.list. Try an initial patch in plugin.describe. For semantic plug-ins put knob values under patch.params. chain: main (default; the track's effects) or input (the recorded-input chain). take instead of track: the take's own chain (take FX) — the item plays through it before the track's input, cut to the item; an instrument there plays a MIDI take on its own. An instrument with outputs past its main pair (a multi-out sampler's Kick, Snare...) gets that many more channels on the track, and its pins.out sends each output there; route.matrix lists them and route.add {channels: {from: [3, 4]}} sends one to a buss. Without index, a note effect (an arpeggiator) goes to the front of the track's chain, ahead of what it plays, and an instrument after the note effects there. See describe for errors and examples.",
     "inputSchema": {
       "type": "object",
       "title": "fx_add_args",
@@ -478,7 +478,9 @@
           "type": "integer",
           "minimum": 0.0
         },
-        "patch": {},
+        "patch": {
+          "description": "Try plugin.describe first. Put knob values under params."
+        },
         "chain": {
           "type": "string",
           "pattern": "^(main|input)$"
@@ -495,8 +497,8 @@
   },
   {
     "name": "fx_describe",
-    "title": "Describe an instance, live problems and note names; full adds params and patch.",
-    "description": "Describe an instance, live problems and note names; full adds params and patch. See describe for errors and examples.",
+    "title": "Describe an FX and its live status. Set full:true for controls and patch.",
+    "description": "Describe an FX and its live status. Set full:true for controls and patch. See describe for errors and examples.",
     "inputSchema": {
       "type": "object",
       "title": "fx_describe_args",
@@ -945,14 +947,20 @@
   },
   {
     "name": "plugin_list",
-    "title": "List scanned plugins; filter matches id, name, or vendor.",
-    "description": "List scanned plugins; filter matches id, name, or vendor. See describe for errors and examples.",
+    "title": "Find plug-ins by feature, id, name or vendor. Inspect one with plugin.describe.",
+    "description": "Find plug-ins by feature, id, name or vendor. Inspect one with plugin.describe. See describe for errors and examples.",
     "inputSchema": {
       "type": "object",
       "title": "plugin_list_args",
       "properties": {
         "filter": {
-          "type": "string"
+          "type": "string",
+          "description": "Text in id, name or vendor."
+        },
+        "feature": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact feature, e.g. instrument, reverb or delay."
         }
       },
       "additionalProperties": false

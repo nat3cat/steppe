@@ -1,6 +1,6 @@
 # `plugin` commands
 
-Scanned plug-ins: list, scan and override their metadata.
+Find plug-ins by feature and inspect controls before adding one.
 
 Generated from the command registry; `index.md` lists the groups.
 
@@ -8,9 +8,130 @@ Successful replies may include `warnings`: command warnings followed by bus diag
 
 In an argument table, a member of an object argument is listed under it as `argument.member` (`argument[].member` for a list of objects).
 
+## `plugin.describe@1`
+
+Inspect controls and try an fx.add patch before adding a plug-in.
+
+Load a temporary instance with factory settings and this run's load override. The song, history and other instances stay untouched. For semantic plug-ins, pass the returned patch to fx.add or start with just the params you want to change. For plain plug-ins, set parameters with fx.param.set after adding.
+
+Kind: `query`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `plugin` | string |  |  |  | ID or name from plugin.list. |
+| `filter` | string |  |  |  | Match part of a parameter name, key or group, ignoring case. |
+| `patch` | value |  |  |  | Try a partial semantic patch, e.g. {"params":{"gain":-6}}. |
+
+### Result
+
+```json
+{
+  "type": "object",
+  "title": "plugin_description",
+  "properties": {
+    "plugin": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "format": {
+      "type": "string"
+    },
+    "semantic": {
+      "type": "boolean"
+    },
+    "instrument": {
+      "type": "boolean"
+    },
+    "accepts_notes": {
+      "type": "boolean"
+    },
+    "outputs_notes": {
+      "type": "boolean"
+    },
+    "sidechain_channels": {
+      "type": "integer"
+    },
+    "params_total": {
+      "type": "integer",
+      "description": "Matching parameters before the limit of 512."
+    },
+    "params": {
+      "description": "As in fx.describe with full:true. Semantic parameters by key, plain parameters as a list."
+    },
+    "patch": {
+      "description": "Complete semantic patch, including defaults. The filter only affects params."
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "required": [
+    "plugin",
+    "name",
+    "format",
+    "semantic",
+    "instrument",
+    "accepts_notes",
+    "outputs_notes",
+    "sidechain_channels",
+    "params_total",
+    "params"
+  ],
+  "additionalProperties": false
+}
+
+```
+
+### Errors
+
+- `plugin.unknown`: unknown plug-in Hint: get names and IDs from plugin.list
+- `fx.not_semantic`: no semantic patch Hint: inspect without patch and use fx.param.set once added
+
+### Examples
+
+**Try a quieter gain** (`empty`)
+
+```json
+{
+  "plugin": "Test Gain",
+  "patch": {
+    "params": {
+      "gain": -6
+    }
+  }
+}
+
+```
+
+Result:
+
+```json
+{
+  "plugin": "com.suppleaudio.test.gain",
+  "name": "Test Gain",
+  "format": "clap",
+  "semantic": true,
+  "instrument": false,
+  "accepts_notes": "<any>",
+  "outputs_notes": "<any>",
+  "sidechain_channels": "<any>",
+  "params_total": "<any>",
+  "params": "<any>",
+  "patch": "<any>"
+}
+
+```
+
 ## `plugin.list@1`
 
-List scanned plugins; filter matches id, name, or vendor.
+Find plug-ins by feature, id, name or vendor. Inspect one with plugin.describe.
 
 
 
@@ -20,7 +141,8 @@ Kind: `query`. Exposure: `mcp-tool`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `filter` | string |  |  |  |  |
+| `filter` | string |  |  |  | Text in id, name or vendor. |
+| `feature` | string |  |  |  | Exact feature, e.g. instrument, reverb or delay. |
 
 ### Result
 

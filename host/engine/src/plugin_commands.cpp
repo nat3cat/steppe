@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Plug-in catalogue commands: plugin.list and plugin.scan.
+// Plug-in catalogue commands.
+#include <algorithm>
 #include "command_helpers.h"
+#include "plugin_inspect.h"
 #include "supple/commands/scan.h"
 
 namespace supple::engine {
@@ -9,7 +11,7 @@ namespace supple::engine {
 namespace {
 
 struct PluginArgs {
-    std::optional<std::string> filter;
+    std::optional<std::string> filter, feature;
 };
 
 using plugin_commands::Listing;
@@ -66,12 +68,18 @@ std::vector<std::string> fxOf(EngineApp& app, const host::PluginInfo& info) {
 }  // namespace
 
 void registerPluginCommands(cmd::Registry& registry) {
+    registerPluginDescribe(registry);
     [&] {
         Command<PluginArgs, PluginList> c("plugin.list", Kind::Query, cmd::Exposure::McpTool);
-        c.summary = "List scanned plugins; filter matches id, name, or vendor.";
+        c.summary =
+            "Find plug-ins by feature, id, name or vendor. Inspect one with plugin.describe.";
         c.tags = {"plugin"};
         c.args = schema::object<PluginArgs>("plugin_list_args")
-                     .field("filter", &PluginArgs::filter)
+                     .field("filter", &PluginArgs::filter,
+                            schema::string().doc("Text in id, name or vendor."))
+                     .field("feature", &PluginArgs::feature,
+                            schema::string().minLength(1).doc(
+                                "Exact feature, e.g. instrument, reverb or delay."))
                      .build();
         c.result = plugin_commands::listSchema(Listing::Engine);
         c.examples = {{"Find a test synth", j(R"({"filter":"test.sine"})"),
@@ -79,8 +87,14 @@ void registerPluginCommands(cmd::Registry& registry) {
         c.run = [](const PluginArgs& a, Context& ctx) -> Result<PluginList> {
             auto found = app(ctx).plugins();
             if (!found) return std::move(found).error();
-            return pluginList(Listing::Engine, *found, app(ctx).pluginScanReport(),
-                              a.filter.value_or(""));
+            auto out = pluginList(Listing::Engine, *found, app(ctx).pluginScanReport(),
+                                  a.filter.value_or(""));
+            if (a.feature)
+                std::erase_if(out.plugins, [&](const auto& p) {
+                    return std::find(p.features.begin(), p.features.end(), *a.feature) ==
+                           p.features.end();
+                });
+            return out;
         };
         addChecked(registry, std::move(c));
     }();

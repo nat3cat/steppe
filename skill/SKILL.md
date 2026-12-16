@@ -25,11 +25,13 @@ Registry commands use dotted names (`fx.patch.list`); dedicated MCP tools use un
 | Render | `render_mix` / `render_audition` | `render` |
 | Analyze / compare | `analyze_render`, `analyze_track`, `analyze_compare` | `analyze`, `compare` |
 | Read / merge patch | `fx_patch_get`, `fx_patch_merge` | `patch_get`, `patch_merge` |
-| Describe plugin | `fx_describe` (or `plugin.describe`) | `plugin_describe` |
+| Inspect before adding | `query` with `plugin.describe` and `plugin` | Load a sandbox instance first |
+| Inspect a loaded instance | `fx_describe {"fx":"fx_1","full":true}` | `plugin_describe` with `instance` and `detail:"full"` |
 
 ## Practical mechanics
 
 - **Orient first.** `session_describe` summarizes tracks, FX chains, routes, and console settings; `gui_selection` shows what the user currently has selected in the app.
+- **Find a sound before editing.** Try `plugin_list {"feature":"instrument"}` or `{"feature":"reverb"}`. Use `query {"command":"plugin.describe","args":{"plugin":"Ghyll","filter":"width"}}` to find controls. Check a proposed `patch` in the same query. Put knob values under `patch.params`. Pass the resulting patch to `fx_add`.
 - **Inspect plugins and modules live.** `plugin_list` lists every available plugin (stock, third-party CLAP, and custom DSP scripts). On a loaded instance, `fx_describe {"fx": "fx_1", "full": true}` returns all parameter keys, physical units, ranges, choices, `active_when` conditions, descriptions, live problems, drum/key note names, and the patch schema. `fx_patch_get {"fx": "fx_1", "changed_only": true}` shows only non-default values. For modular racks, use `module.list`, `module.describe`, and `module.get` (which returns any built-in or library module's full source).
 - **Physical units and merge patches.** Semantic plugins accept physical units (`"-3 dB"`, `"1.2 kHz"`, `"5 ms"`, `"50%"`) or plain numbers in their canonical unit. Pass only the keys you want to change to `fx_patch_merge`; `null` removes a key. Plain (non-semantic) plugins use `fx.param.set`.
 - **Atomic batches and Lua scripting.** `batch` runs multiple commands as one atomic undo step; later steps can reference earlier results with `"${step_as.field}"` (for example, `"track": "${t.track}"`). For loops, conditionals, or math over the command bus, `script.run` executes sandboxed Lua 5.4 (`q.<group>.<cmd>{...}`, `q.batch(label, fn)`).
@@ -47,7 +49,7 @@ Registry commands use dotted names (`fx.patch.list`); dedicated MCP tools use un
 
 ## Language references
 
-Read these only when writing in one of Steppe's three DSLs (the parts `describe` cannot spell out in full):
+Use the relevant guide when writing code or notation in Steppe. Each covers details beyond `describe`.
 
 - **Compose and synthesize sound** with `guides/music-code.md`. Use `query` for `music.examples`, `music.list` or `music.get` and `exec` for `music.check`, `music.preview`, `music.write`, `music.automate` or `music.instrument`. Preview the score alone or in the mix. Keep the program on a take or a mixer automation item. Check and update several scores together with `music.revise`. Use `music.library` for reusable programs.
 - **MIDI notation:** `guides/notation.md` (and `generated/notation-reference.md` for complete duration, chord, drum, and CC tables)

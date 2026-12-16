@@ -2735,6 +2735,14 @@ loading, add `--tools all` to `steppe-mcp` or `steppe-engine --mcp` to expose
 every non-Internal command as a dedicated tool. `--tools core` explicitly
 selects the default. The plugin sandbox keeps its existing dedicated commands.
 
+An agent can look through the studio before making an edit.
+For example, `plugin_list {"feature":"reverb"}` finds reverbs.
+With Ghyll installed, `query {"command":"plugin.describe","args":{"plugin":"Ghyll","filter":"width"}}`
+lists both the width of the room in metres and the stereo width at
+the output. This opens a temporary instance. The agent can check a
+setting and see the resulting patch without putting anything on your
+track or adding a step to Undo.
+
 The proxy loads the command index once and fetches descriptions only for the
 selected dedicated tools. Use `describe` for other contracts when needed; `exec`
 validates through the running application. Use the proxy and application from

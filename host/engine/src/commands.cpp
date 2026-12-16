@@ -107,8 +107,10 @@ void registerEngineGroups(cmd::Registry& registry) {
                            "Modulate one parameter or mixer level with an LFO or follower.");
     registry.describeGroup("modulation", "Rack modulation routes: Mod Out to plug-in parameters.");
     registry.describeGroup("module", "Rack modules: add, edit, copy, fork, and their knobs.");
-    registry.describeGroup("music", "Write, audition and keep Lua scores as audio or MIDI takes.");
-    registry.describeGroup("plugin", "Scanned plug-ins: list, scan and override their metadata.");
+    registry.describeGroup("music",
+                           "Lua scores, playable instruments, MIDI, audio and automation.");
+    registry.describeGroup("plugin",
+                           "Find plug-ins by feature and inspect controls before adding one.");
     registry.describeGroup("project",
                            "The project: new, open, save, recover, templates and its settings.");
     registry.describeGroup("rack",
@@ -127,7 +129,7 @@ void registerEngineGroups(cmd::Registry& registry) {
     registry.describeGroup("time", "Convert seconds, beats and bars to one another.");
     registry.describeGroup("timesig", "Meter changes by bar: set or remove.");
     registry.describeGroup("track",
-                           "Tracks, channels, busses: add, set level/pan/arm, move, freeze.");
+                           "Channels, busses and the main master (tr_0). Add, mix, arm, freeze.");
     registry.describeGroup("transport",
                            "Transport: play, stop, seek, record, loop, punch, metronome, rate.");
     registry.describeGroup("vca", "VCA faders: add, members, learn.");

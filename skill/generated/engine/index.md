@@ -32,8 +32,8 @@ Generated from the command registry. Read this index, then the file of the group
 | [`modulate`](modulate.md) | 1 | Modulate one parameter or mixer level with an LFO or follower. |
 | [`modulation`](modulation.md) | 5 | Rack modulation routes: Mod Out to plug-in parameters. |
 | [`module`](module.md) | 16 | Rack modules: add, edit, copy, fork, and their knobs. |
-| [`music`](music.md) | 16 | Write, audition and keep Lua scores as audio or MIDI takes. |
-| [`plugin`](plugin.md) | 4 | Scanned plug-ins: list, scan and override their metadata. |
+| [`music`](music.md) | 16 | Lua scores, playable instruments, MIDI, audio and automation. |
+| [`plugin`](plugin.md) | 5 | Find plug-ins by feature and inspect controls before adding one. |
 | [`project`](project.md) | 13 | The project: new, open, save, recover, templates and its settings. |
 | [`rack`](rack.md) | 15 | Modular racks on channels: add, arrange, patch, levels, presets. |
 | [`record`](record.md) | 2 | How a recording pass over an item is kept (take or items). |
@@ -49,6 +49,6 @@ Generated from the command registry. Read this index, then the file of the group
 | [`tempo`](tempo.md) | 1 | The tempo map: replace its points. |
 | [`time`](time.md) | 1 | Convert seconds, beats and bars to one another. |
 | [`timesig`](timesig.md) | 2 | Meter changes by bar: set or remove. |
-| [`track`](track.md) | 16 | Tracks, channels, busses: add, set level/pan/arm, move, freeze. |
+| [`track`](track.md) | 16 | Channels, busses and the main master (tr_0). Add, mix, arm, freeze. |
 | [`transport`](transport.md) | 12 | Transport: play, stop, seek, record, loop, punch, metronome, rate. |
 | [`vca`](vca.md) | 7 | VCA faders: add, members, learn. |

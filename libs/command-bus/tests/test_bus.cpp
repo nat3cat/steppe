@@ -234,6 +234,11 @@ TEST_CASE("dispatch, versions, validation, results and log") {
     auto invalid = requireError(call(dispatcher, "toy.add", obj("{\"valeu\":2}")));
     CHECK(invalid.code == "command.invalid_args");
     CHECK(invalid.details.size() == 2);
+    CHECK(invalid.hint.find(invalid.details.front().hint) != std::string::npos);
+    const auto badField =
+        requireError(call(dispatcher, "toy.add", obj(R"({"value":3,"valeu":2})")));
+    CHECK(badField.hint.find("/args/valeu") != std::string::npos);
+    CHECK(badField.hint.find("value") != std::string::npos);
     auto added = requireValue(call(dispatcher, "toy.add@1", obj("{\"value\":3}")));
     CHECK(added.find("count")->asInt() == 3);
     CHECK(host.begins == 1);
@@ -367,6 +372,9 @@ TEST_CASE("the group index and the row index shape the registry's answers") {
     const auto error = unknownGroup("zz", *registry.groupsResult());
     CHECK(error.code == "command.unknown_group");
     CHECK(error.hint.find("toy") != std::string::npos);
+    const auto counter = unknownGroup("Counter", *registry.groupsResult());
+    CHECK(counter.hint.starts_with("Try describe {group: toy}"));
+    CHECK(counter.hint.find("registry") != std::string::npos);
 }
 TEST_CASE("the reference splits by group: an index, then one file per group") {
     auto registry = makeRegistry();

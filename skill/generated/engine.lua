@@ -594,7 +594,7 @@ q = nil
 ---@field warnings? table[]
 
 ---@class Steppe.env_list_args
----@field object? string
+---@field object? string ID of a track, route or plug-in instance.
 
 ---@class Steppe.env_list_result
 ---@field envelopes table[]
@@ -639,7 +639,7 @@ q = nil
 ---@field take? string Take id, e.g. "tk_1".
 ---@field plugin string
 ---@field index? integer
----@field patch? any
+---@field patch? any Try plugin.describe first. Put knob values under params.
 ---@field chain? string
 
 ---@class Steppe.fx_add_result
@@ -1721,8 +1721,28 @@ q = nil
 ---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
 ---@field job? boolean (default: false)
 
+---@class Steppe.plugin_describe_args
+---@field plugin string ID or name from plugin.list.
+---@field filter? string Match part of a parameter name, key or group, ignoring case.
+---@field patch? any Try a partial semantic patch, e.g. {"params":{"gain":-6}}.
+
+---@class Steppe.plugin_describe_result
+---@field plugin string
+---@field name string
+---@field format string
+---@field semantic boolean
+---@field instrument boolean
+---@field accepts_notes boolean
+---@field outputs_notes boolean
+---@field sidechain_channels integer
+---@field params_total integer Matching parameters before the limit of 512.
+---@field params any As in fx.describe with full:true. Semantic parameters by key, plain parameters as a list.
+---@field patch? any Complete semantic patch, including defaults. The filter only affects params.
+---@field warnings? table[]
+
 ---@class Steppe.plugin_list_args
----@field filter? string
+---@field filter? string Text in id, name or vendor.
+---@field feature? string Exact feature, e.g. instrument, reverb or delay.
 
 ---@class Steppe.plugin_list_result
 ---@field plugins table[]
@@ -3099,7 +3119,7 @@ q = nil
 ---@class Steppe.fx
 ---@field add fun(args: Steppe.fx_add_args): Steppe.fx_add_result Insert a plugin into a track's (or a take's) FX chain and return its id.
 ---@field copy fun(args: Steppe.fx_copy_args): Steppe.fx_copy_result Copy a plugin and its current settings into a track's FX chain.
----@field describe fun(args: Steppe.fx_describe_args): Steppe.fx_describe_result Describe an instance, live problems and note names; full adds params and patch.
+---@field describe fun(args: Steppe.fx_describe_args): Steppe.fx_describe_result Describe an FX and its live status. Set full:true for controls and patch.
 ---@field meters fun(args: Steppe.fx_meters_args): Steppe.fx_meters_result Read a plugin's meters and readouts, playing now or as a render ended.
 ---@field move fun(args: Steppe.fx_move_args): Steppe.fx_move_result Move a plugin within a track chain or to another track.
 ---@field remove fun(args: Steppe.fx_remove_args): Steppe.fx_remove_result Remove a plugin instance (and its envelopes).
@@ -3274,7 +3294,8 @@ q = nil
 ---@field save fun(args: Steppe.music_library_save_args): table Save a reusable Lua score or an active take’s program to the library.
 
 ---@class Steppe.plugin
----@field list fun(args?: Steppe.plugin_list_args): Steppe.plugin_list_result List scanned plugins; filter matches id, name, or vendor.
+---@field describe fun(args: Steppe.plugin_describe_args): Steppe.plugin_describe_result Inspect controls and try an fx.add patch before adding a plug-in.
+---@field list fun(args?: Steppe.plugin_list_args): Steppe.plugin_list_result Find plug-ins by feature, id, name or vendor. Inspect one with plugin.describe.
 ---@field override fun(args: Steppe.plugin_override_args): Steppe.plugin_override_result Load a plug-in normally, on a bridge, or not at all for this run.
 ---@field overrides fun(): Steppe.plugin_overrides_result List the plug-ins this run bridges or has disabled.
 ---@field scan fun(args?: Steppe.plugin_scan_args): Steppe.plugin_scan_result Rescan configured plugin paths and return the available plugins.

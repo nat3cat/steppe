@@ -240,7 +240,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `object` | string |  |  |  |  |
+| `object` | string |  |  |  | ID of a track, route or plug-in instance. |
 
 ### Result
 

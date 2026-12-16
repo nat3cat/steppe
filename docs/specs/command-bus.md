@@ -143,7 +143,10 @@ command, by name, `count` being those commands (a command with several versions 
 and every exposure as before. A `group`, `kind` (`query`, `edit` or `action`) or `tag` that does
 not exist is an error, never an empty list: `command.unknown_group` at `/args/group` (also from
 `registry.groups`) or `command.invalid_args` at `/args/kind` or `/args/tag`, the hint naming the
-valid values. A search that matches nothing public (internal commands, which the list still shows, do not count) carries `filters` (the ones given)
+valid values. When an unknown group matches a group's name ignoring
+ASCII case, or at least three characters match part of a group's summary,
+the hint first suggests a group to describe. The command still fails.
+A search that matches nothing public (internal commands, which the list still shows, do not count) carries `filters` (the ones given)
 and, for a `text`, `groups`: the groups other than the `group` searched whose line has the word,
 for the wrong group is what the pointer is for. `Registry::groupInfos()` and `Registry::groups()` let a test
 say which prefix has no line and which line has no commands (each binary's tests fail on both).
@@ -197,7 +200,7 @@ class Host {    // implemented by the application
 
 1. Run any active scoped admission checks installed via `Dispatcher::guarded` (these apply to nested batch and Lua calls as well).
 2. Resolve the command name and optional `@version` (`command.unknown` with up to three closest names in the hint, or `command.version` listing available versions).
-3. Decode and validate `args` once through `CommandInfo::prepare` before opening any transaction. Failure returns `command.invalid_args` with all schema errors in `details` and `/args`-prefixed paths. Success produces a synchronous `Prepared` call holding decode warnings and the decoded typed input (`CommandInfo::validate` and `CommandInfo::invoke` share this same path).
+3. Decode and validate `args` once through `CommandInfo::prepare` before opening any transaction. Failure returns `command.invalid_args` with all schema errors in `details` and `/args`-prefixed paths. Show the first detail’s path and hint in the outer hint when they fit in 300 bytes and it has a hint. Success produces a synchronous `Prepared` call holding decode warnings and the decoded typed input (`CommandInfo::validate` and `CommandInfo::invoke` share this same path).
 4. Reject non-transactional `Action` commands and nested `batch` calls inside an open transaction (`batch.not_transactional`).
 5. Wrap top-level `Edit` commands in a single-step transaction (`transact`). Inside an open transaction or batch, request a host `invocationSavepoint()` before running the command. Capture failure refuses the invocation.
 6. Run the prepared call inside `Context::InvocationScope`, emit its decode warnings, run optional `resolve`, run the handler, and encode the output through the result schema. Handler errors pass through with their own codes, with any leading-slash `path` that does not already start with `/args` prefixed by `/args` (a handler path may be a text locator such as `take.comp`'s `/members/<track id>[/items/<item id>]`, delivered as `/args/members/...`, which consumers read as text without resolving against the input).

@@ -18,6 +18,24 @@ float WAV. Read the peak before you raise the level. Use `query` for
 `music.examples` to find longer starters and for `music.get` with the
 returned `item` ID to recover the exact source.
 
+### Give a note a room
+
+Find a reverb with `plugin_list {"feature":"reverb"}`. In the DAW,
+try this with Ghyll installed. Send the first line to `query`. It
+checks the setting without touching the song. The filter finds
+both the physical width of the room and the stereo width of the output.
+Check units before turning a knob.
+
+```jsonl
+{"command":"plugin.describe","args":{"plugin":"Ghyll","filter":"width","patch":{"params":{"room_width":7}}}}
+{"command":"fx.add","args":{"track":"tr_1","plugin":"Ghyll","patch":{"params":{"room_width":7}}}}
+```
+
+For the second line use `exec` with your own track ID. A partial
+patch is enough. After adding, inspect the running instance with
+`fx_describe {"fx":"fx_1","full":true}`. Use `describe {"group":"route"}`
+for sends. The main master is track `tr_0`.
+
 ### Find the scores in a song
 
 Send `query {"command":"music.list","args":{}}` to see the active scores

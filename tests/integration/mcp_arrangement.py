@@ -101,17 +101,26 @@ class Client:
 
 
 def build(client):
+    # Find the instrument and check a proposed patch before touching the song.
+    found = client.call("plugin_list", {"feature": "instrument", "filter": "Marram"},
+                        "Find Marram among the instruments.")
+    synth = next(p["id"] for p in found["plugins"] if p["name"] == "Marram")
+    tried = client.call("query", {"command": "plugin.describe", "args": {
+        "plugin": synth, "filter": "Cutoff", "patch": PAD}},
+        "Check the pad's cutoff against the synth's controls.")
+    assert "filter1.cutoff" in tried["params"] and tried["instrument"], tried
+    assert tried["patch"]["params"]["filter1.cutoff"] == 1500, tried
     client.call("tempo_set", {"points": [{"beat": 0, "bpm": 100}]}, "Set the tempo.")
     steps = []
     for name, patch, notation, volume, pan in (
             ("Bass", BASS, BASS_LINE, -6, 0),
-            ("Pad", PAD, PAD_CHORDS, -12, -20),
+            ("Pad", tried["patch"], PAD_CHORDS, -12, -20),
             ("Lead", LEAD, LEAD_LINE, -9, 25)):
         key = name.lower()
         steps += [
             {"command": "track.add", "args": {"name": name}, "as": key},
             {"command": "fx.add", "args": {"track": "${%s.track}" % key,
-                                           "plugin": "com.suppleaudio.marram", "patch": patch}},
+                                           "plugin": synth, "patch": patch}},
             {"command": "item.add", "args": {"track": "${%s.track}" % key, "bar": 1,
                                              "notation": notation}},
             {"command": "track.set", "args": {"track": "${%s.track}" % key,

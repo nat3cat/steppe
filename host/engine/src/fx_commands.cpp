@@ -4,6 +4,7 @@
 #include "command_helpers.h"
 #include "env_domain.h"
 #include "param_ref.h"
+#include "plugin_inspect.h"
 #include "supple/json/merge.h"
 #include "supple/model/schemas.h"
 
@@ -76,8 +77,6 @@ struct FxDescription {
     std::optional<std::string> isolationEffective;  // where it runs (ADR-0081)
     std::optional<std::string> loadOverride;        // this run's override: bridge or disable
 };
-
-constexpr std::size_t kMaxListedParams = 512;
 
 struct FxMoveArgs {
     std::string fx;
@@ -180,8 +179,9 @@ void registerFxCommands(cmd::Registry& registry) {
         Command<FxAddArgs, FxAddResult> c("fx.add", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Insert a plugin into a track's (or a take's) FX chain and return its id.";
         c.description =
-            "plugin: id or name from plugin.list; patch: an initial (partial) patch for semantic "
-            "plugins. chain: main (default; the track's effects) or input (the recorded-input "
+            "Get an id or name from plugin.list. Try an initial patch in plugin.describe. "
+            "For semantic plug-ins put knob values under patch.params. "
+            "chain: main (default; the track's effects) or input (the recorded-input "
             "chain). take instead of track: the take's own chain (take FX) — the item plays "
             "through it before the track's input, cut to the item; an instrument there plays a "
             "MIDI take on its own. An instrument with outputs past its main pair (a multi-out "
@@ -191,15 +191,18 @@ void registerFxCommands(cmd::Registry& registry) {
             "(an arpeggiator) goes to the front of the track's chain, ahead of what it plays, and "
             "an instrument after the note effects there.";
         c.tags = {"fx"};
-        c.args = schema::object<FxAddArgs>("fx_add_args")
-                     .field("track", &FxAddArgs::track, idArg("tr", "Track"))
-                     .field("take", &FxAddArgs::take, idArg("tk", "Take"))
-                     .field("plugin", &FxAddArgs::plugin, schema::string().minLength(1))
-                     .field("index", &FxAddArgs::index, schema::integer().min(0))
-                     .field("patch", &FxAddArgs::patch)
-                     .field("chain", &FxAddArgs::chain,
-                            schema::string().pattern("^(main|input)$", "main or input"))
-                     .build();
+        c.args =
+            schema::object<FxAddArgs>("fx_add_args")
+                .field("track", &FxAddArgs::track, idArg("tr", "Track"))
+                .field("take", &FxAddArgs::take, idArg("tk", "Take"))
+                .field("plugin", &FxAddArgs::plugin, schema::string().minLength(1))
+                .field("index", &FxAddArgs::index, schema::integer().min(0))
+                .field(
+                    "patch", &FxAddArgs::patch,
+                    schema::any().doc("Try plugin.describe first. Put knob values under params."))
+                .field("chain", &FxAddArgs::chain,
+                       schema::string().pattern("^(main|input)$", "main or input"))
+                .build();
         c.result = schema::object<FxAddResult>("fx_add")
                        .field("fx", &FxAddResult::fx)
                        .field("name", &FxAddResult::name)
@@ -245,11 +248,7 @@ void registerFxCommands(cmd::Registry& registry) {
             fx.plugin = {info->format, info->id, info->name, info->vendor, info->version};
             if (a.patch) {
                 auto merged = app.mergedPatch(fx, *a.patch, false);
-                if (!merged) {
-                    Error e = std::move(merged).error();
-                    e.path = "/patch" + e.path;
-                    return e;
-                }
+                if (!merged) return patchError(std::move(merged).error());
                 fx.patch = std::move(*merged);
             }
             const bool input = a.chain && *a.chain == "input";
@@ -476,18 +475,7 @@ void registerFxCommands(cmd::Registry& registry) {
         if (!id) return std::move(id).error();
         const model::FxInstance& fx = *s.fx.find(*id);
         auto merged = app.mergedPatch(fx, patch, false);
-        if (!merged) {
-            Error e = std::move(merged).error();
-            auto fix = [&](Error& x) {
-                if (std::string_view(patchPath) == "/values" && x.path.rfind("/params", 0) == 0)
-                    x.path = "/values" + x.path.substr(7);
-                else if (!x.path.empty() || x.details.empty())
-                    x.path = std::string(patchPath) + x.path;
-            };
-            fix(e);
-            for (auto& d : e.details) fix(d);
-            return e;
-        }
+        if (!merged) return patchError(std::move(merged).error(), patchPath);
         MergeResult r;
         // What the instance holds before: its saved patch, or for one never
         // saved the defaults its schema gives (an empty patch merged), so a
@@ -606,10 +594,10 @@ void registerFxCommands(cmd::Registry& registry) {
     [&] {
         Command<FxDescribeArgs, FxDescription> c("fx.describe", Kind::Query,
                                                  cmd::Exposure::McpTool);
-        c.summary =
-            "Describe an instance, live problems and note names; full adds params and patch.";
+        c.summary = "Describe an FX and its live status. Set full:true for controls and patch.";
         c.tags = {"fx"};
         c.args = schema::object<FxDescribeArgs>("fx_describe_args")
+                     .elsewhere("detail", "use full:true for controls and patch")
                      .field("fx", &FxDescribeArgs::fx, idArg("fx", "Plugin instance"))
                      .field("full", &FxDescribeArgs::full)
                      .defaultValue(false)
@@ -748,70 +736,14 @@ void registerFxCommands(cmd::Registry& registry) {
             if (a.full) {
                 auto schema = app.fxSchema(fx);
                 if (!schema && live) schema = live->semanticSchema();
-                // modulatable: a modulation route can take it (ADR-0096): flagged
-                // modulatable, not read-only or a bypass, and not a VST3's.
-                const bool vst3 = fx.plugin.format == "vst3";
                 if (schema && schema->isObject() && schema->find("params")) {
-                    r.params = *schema->find("params");
-                    if (r.params->isObject() && !vst3)
-                        for (auto& entry : r.params->asObject()) {
-                            const json::Value* flags =
-                                entry.value.isObject() ? entry.value.find("flags") : nullptr;
-                            if (!flags || !flags->isArray()) continue;
-                            bool modulatable = false, automatable = false, excluded = false;
-                            for (const auto& f : flags->asArray()) {
-                                if (!f.isString()) continue;
-                                modulatable |= f.asString() == "modulatable";
-                                automatable |= f.asString() == "automatable";
-                                excluded |= f.asString() == "readonly" || f.asString() == "bypass";
-                            }
-                            const json::Value* type = entry.value.find("type");
-                            const bool continuous =
-                                type && type->isString() && type->asString() == "float";
-                            if (modulatable && !excluded) entry.value["modulatable"] = true;
-                            // Through its envelope (ADR-0096 step M4).
-                            if (!modulatable && automatable && continuous && !excluded)
-                                entry.value["modulatable_by_envelope"] = true;
-                        }
+                    const auto& params = *schema->find("params");
+                    r.params = semanticParams(params, fx.plugin.format == "vst3", {}, params.size())
+                                   .params;
                 } else if (auto list = app.fxParams(fx)) {
-                    // Not semantic (a plain CLAP or a VST3): its parameters as the
-                    // plugin declares them, for fx.param.set by id or name.
-                    auto lower = [](std::string t) {
-                        for (char& ch : t)
-                            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                        return t;
-                    };
-                    const std::string filter = lower(a.filter.value_or(""));
-                    json::Value ps = json::Value::array();
-                    std::int64_t total = 0;
-                    for (const host::ParamInfo& p : *list) {
-                        if (p.flags & CLAP_PARAM_IS_HIDDEN) continue;
-                        if (!filter.empty() && lower(p.name).find(filter) == std::string::npos)
-                            continue;
-                        if (static_cast<std::size_t>(total++) >= kMaxListedParams) continue;
-                        auto e = json::Value::object({{"id", static_cast<double>(p.id)},
-                                                      {"name", p.name},
-                                                      {"min", p.min},
-                                                      {"max", p.max},
-                                                      {"default", p.def}});
-                        if (auto saved = fx.params.find(p.id); saved != fx.params.end())
-                            e["value"] = saved->second;
-                        if (p.flags & (CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM))
-                            e["stepped"] = true;
-                        if (p.flags & CLAP_PARAM_IS_READONLY) e["read_only"] = true;
-                        const bool writable =
-                            !(p.flags & (CLAP_PARAM_IS_READONLY | CLAP_PARAM_IS_BYPASS));
-                        if (!vst3 && (p.flags & CLAP_PARAM_IS_MODULATABLE) && writable)
-                            e["modulatable"] = true;
-                        // Through its envelope (ADR-0096 step M4): automatable and
-                        // continuous, not modulatable (any VST3 parameter).
-                        else if (writable && (p.flags & CLAP_PARAM_IS_AUTOMATABLE) &&
-                                 !(p.flags & (CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM)))
-                            e["modulatable_by_envelope"] = true;
-                        ps.push_back(std::move(e));
-                    }
-                    r.params = std::move(ps);
-                    r.paramsTotal = total;
+                    auto out = plainParams(fx, *list, a.filter.value_or(""));
+                    r.params = std::move(out.params);
+                    r.paramsTotal = out.total;
                 }
                 if (fx.patch) r.patch = *fx.patch;
             }
@@ -1019,11 +951,7 @@ void registerFxCommands(cmd::Registry& registry) {
                                      : "choose a name from fx.patch.list: " + names);
             }
             auto patch = app(ctx).mergedPatch(*s.fx.find(*id), document, true);
-            if (!patch) {
-                Error e = std::move(patch).error();
-                e.path = "/patch" + e.path;
-                return e;
-            }
+            if (!patch) return patchError(std::move(patch).error());
             app(ctx).txn().modify<model::FxInstance>(
                 *id, [&](model::FxInstance& fx) { fx.patch = *patch; });
             return FxPatchResult{std::move(*patch)};

@@ -490,7 +490,10 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
         c.summary = "List envelopes (optionally of one track, route or plugin).";
         c.tags = {"automation"};
         c.args = schema::object<EnvListArgs>("env_list_args")
-                     .field("object", &EnvListArgs::object)
+                     .elsewhere("track", "pass the track id as object")
+                     .elsewhere("fx", "pass the effect id as object")
+                     .field("object", &EnvListArgs::object,
+                            schema::string().doc("ID of a track, route or plug-in instance."))
                      .build();
         auto entry = schema::object<EnvEntry>("env_entry")
                          .field("env", &EnvEntry::env)

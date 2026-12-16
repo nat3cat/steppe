@@ -4810,6 +4810,32 @@ Use the same rule in the MIDI send pool. For more than 64 simultaneous
 strikes at one address, carry only exact matches. A sorted index prepared
 off the audio thread keeps the search bounded.
 
+### Trying a plug-in before adding it
+
+In the DAW, `plugin.list` accepts an optional `feature`, a nonempty,
+exact match for one entry of `features`. It combines with `filter`,
+the existing case-sensitive substring of ID, name or vendor. Neither
+changes the scan report. Feature names come from the plug-in.
+
+`plugin.describe {plugin, filter?, patch?}` is a query. Resolve the ID
+or name as in `fx.add`. Create one temporary instance using this run's
+override, including bridge and disable. This loads plug-in code. Never
+insert the instance, touch a running player or borrow its state. Apply
+any proposed partial semantic patch to factory defaults as in `fx.add`,
+and dispose of the instance on both success and failure.
+
+Return `plugin` (ID), `name`, `format`, `instrument`, `semantic`,
+`accepts_notes`, `outputs_notes` and `sidechain_channels` even when false
+or zero. `params` has the same entries and modulation flags as
+`fx.describe {full:true}`. Semantic plug-ins return an object by key and
+a separate, complete `patch` suitable for `fx.add`. A plain plug-in
+returns an array of visible parameters, omits `patch` and rejects a
+patch request with `fx.not_semantic`. `filter` matches part of the
+parameter name, semantic key or group ignoring ASCII case. Return the
+first 512 matches and their total before the limit as `params_total`.
+Filtering leaves the complete patch intact. The sandbox's
+`plugin.describe` continues to describe an existing instance there.
+
 ### Plug-in catalogue scan reports (2026-10-04)
 
 `plugin.list` and `plugin.scan` return `scan` beside `plugins`, including an

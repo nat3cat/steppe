@@ -1,6 +1,6 @@
 # `music` commands
 
-Write, audition and keep Lua scores as audio or MIDI takes.
+Lua scores, playable instruments, MIDI, audio and automation.
 
 Generated from the command registry; `index.md` lists the groups.
 

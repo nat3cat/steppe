@@ -7,6 +7,7 @@
 #include <set>
 #include <string_view>
 #include "music_material.h"
+#include "plugin_inspect.h"
 #include "rack_runtime.h"
 #include "supple/base/closest.h"
 #include "supple/base/sha256.h"
@@ -541,32 +542,7 @@ Result<json::Value> EngineApp::mergedPatch(const model::FxInstance& fx, const js
                                            bool replace) {
     auto inr = scratch(fx);
     if (!inr) return std::move(inr).error();
-    host::Instance& in = **inr;
-    if (!in.info().semantic)
-        return Error("fx.not_semantic", fx.plugin.id + " has no semantic patch", {},
-                     "use fx.param.set with CLAP ids or names");
-    // An explicit replacement recording must work even if the original
-    // WAV has gone missing. Keep the rest of the saved values on merge.
-    const auto* sample = music_code::materialLocation(patch);
-    if (fx.patch && isMusicInstrument(fx.plugin) && (replace || sample)) {
-        if (!replace) {
-            auto base = *fx.patch;
-            base["properties"]["material"] = *sample;
-            SUPPLE_TRY(music_code::applyPlayerPatch(in, fx, base, CLAP_SUPPLE_SET_REPLACE));
-        }
-    } else if (fx.patch) {
-        SUPPLE_TRY(music_code::applyPlayerPatch(in, fx, *fx.patch, CLAP_SUPPLE_SET_REPLACE));
-    } else {
-        auto schema = in.semanticSchema();
-        if (!schema) return std::move(schema).error();
-        json::Value defaults = json::Value::object();
-        defaults["schema"] =
-            schema->find("patch_type") ? *schema->find("patch_type") : json::Value("");
-        SUPPLE_TRY(in.setPatch(json::writeCompact(defaults), CLAP_SUPPLE_SET_REPLACE));
-    }
-    SUPPLE_TRY(music_code::applyPlayerPatch(
-        in, fx, patch, replace ? CLAP_SUPPLE_SET_REPLACE : CLAP_SUPPLE_SET_MERGE));
-    return music_code::playerPatch(in, fx, &patch);
+    return checkedPatch(**inr, fx, patch, replace);
 }
 
 Result<std::string> EngineApp::describeFx(const model::FxInstance& fx, bool changedOnly) {
