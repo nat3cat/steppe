@@ -727,7 +727,11 @@ Trace again after editing the program.
   sounding 2¾ beats into the item. Read `instrument_keys` to see the valid
   MIDI keys for any sparse voice. Pass an event's one-based `event` to
   `music.preview` to hear it alone with its own random stream. The `line`
-  tells you where it was scheduled.
+  tells you where it was scheduled. For MIDI, `note_index` is the
+  zero-based index `midi.edit` can use after that exact version is
+  written. Event 1 can be in the middle of the piano roll when you
+  schedule the melody before the bass. After edits, read `midi.notes`
+  again to get the current positions.
 - The check returns `node_samples`, `render_budget` and `voice_costs`, even
   when a score exceeds the render budget. If the performance is too expensive,
   shorten note durations, releases, or `oneshot()` lengths, simplify the
@@ -741,7 +745,52 @@ Trace again after editing the program.
 - A write with `item` regenerates the complete original score, including
   its hidden start after a trim. To change the period, make a new item.
   `modified:true` from `music.get` means the take's material differs from
-  the generated version. Keep that take for the hand edits.
+  the generated version.
+
+## Keep the player's notes through a rewrite
+
+A pianist retimes an E, adds a pedal change and skips a downbeat. You
+want to change the bass underneath. Start with `music.get {item}`.
+If `modified` and `can_keep_edits` are true, try `music.check` with
+the following arguments. Substitute both hashes from that read and
+use the control names in the score.
+
+```json
+{
+  "item": "it_1",
+  "edits": "keep",
+  "controls": {"Swing": 0.07},
+  "expect_hash": "<recipe_hash>",
+  "expect_midi_hash": "<midi_hash>",
+  "outline": true
+}
+```
+
+The player's notes have `by_hand:true` and no code line. A changed
+note counts as one removed and one added. An absorbed note is one
+the score also picked up. The player keeps the attack, touch and
+release. If `edits.unchanged` is true, this edit sounds the same on
+the piano roll. Compare `edits.code_notes` with the addition count
+to see how much the program still plays.
+
+Remove `outline` and listen with `music.preview`. Add `mix:true`
+to hear the channel's instrument and the pedal. Send the same revision
+without `mix` to `music.write`. On `music.stale` read the item again.
+The default `edits:"leave"` gives you the score alone on its own take.
+The earlier take keeps all the edits either way.
+
+A match uses key, channel and time. The player keeps the complete note
+at the original position even when the score moves slightly. A bigger
+change, two plausible hits or a longer gate colliding with an added
+note can give `music.edits.conflict`. Check that line and listen before
+choosing a clean take. For large shifts such as a new intro, assume
+the edits will need to be moved by hand. Once the program itself drops
+a deleted note, a later version can bring it back.
+
+When `can_keep_edits` is false, the original sequence is unavailable.
+That can happen after rewriting a trimmed part from the beginning.
+The source library saves the program alone. Save the project to keep
+the performance.
 
 ## Common mistakes
 

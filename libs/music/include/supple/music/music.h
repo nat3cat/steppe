@@ -35,6 +35,13 @@ struct CurvePoint {
     int line = 0;
 };
 
+// Original, unedited code output and the subsequent piano-roll performance.
+// Borrowed for the duration of compile(). Never exposed to Lua.
+struct EditedMidi {
+    const midi::Sequence& generated;
+    const midi::Sequence& played;
+};
+
 struct Context {
     const time::TimeMap& tempo;
     std::function<harmony::Place(double)> placeAt;  // optional, absolute quarter beat
@@ -54,6 +61,7 @@ struct Context {
     // Trusted as data only. Ignore saved library settings that no longer fit.
     std::map<std::string, double> defaults = {};
     std::optional<Automation> automation = {};
+    std::optional<EditedMidi> edits = {};
 };
 
 struct Control {
@@ -72,6 +80,9 @@ struct Event {
     double cents = 0;         // fine tuning from the nearest MIDI key
     double send = 1;          // amount sent to the shared echo and room
     double offset = 0;        // per-hit time in seconds, available to the offset signal
+    int channel = 0;          // MIDI 1..16 only
+    bool byHand = false;      // player note, no source line
+    int noteIndex = -1;       // zero-based in the resulting piano roll, MIDI only
 };
 
 struct VoiceCost {
@@ -79,6 +90,11 @@ struct VoiceCost {
     int line = 0, events = 0;
     std::size_t nodes = 0;
     std::uint64_t samples = 0;
+};
+struct CarriedMidi {
+    midi::Sequence generated;  // the new pure output, before the player's changes
+    int removed = 0, added = 0, absorbed = 0, codeNotes = 0;
+    bool unchanged = false;  // the result matches the preceding performance
 };
 struct Score {
     double sampleRate = 0;
@@ -89,6 +105,7 @@ struct Score {
     std::map<std::string, std::size_t> instrumentNodes;
     std::map<std::string, std::vector<int>> instrumentKeys;  // sparse voices only
     std::optional<midi::Sequence> midi;
+    std::optional<CarriedMidi> edits;
     std::vector<CurvePoint> curve;  // local automation points, mutually exclusive with notes
     std::uint64_t work = 0;
     std::vector<VoiceCost> costs;  // descending node samples

@@ -243,6 +243,70 @@ recipe before applying any changes. Moving the item or changing
 project tempo does not change the recipe. Library revisions have
 their own `library_hash`.
 
+### Keeping piano-roll edits
+
+See [ADR-0125](../decisions/0125-keeping-a-performance.md). On a generated
+MIDI item, `music.get` returns the current `midi_hash`, whether it differs
+from the program's `output_hash` (`modified`), and whether a verifiable
+original is available (`can_keep_edits`). Guard a revision with both
+`expect_hash` for the recipe and `expect_midi_hash` for the performance.
+A mismatch gives `music.stale`. On a background write, a changed MIDI
+source invalidates the result even if the active take ID stayed the same.
+
+On `music.check`, `music.preview` and `music.write` choose `edits:"keep"`
+to carry the changes into the new performance. The default `"leave"` plays
+the new program alone. Either choice writes a separate take. Keeping
+requires an existing generated MIDI take, compatible sources at 960 PPQ
+and new MIDI output. Otherwise it fails with `music.edits`. Lua cannot
+read the comparison sequences.
+
+1. Compare complete canonical notes from the saved original and the
+   current performance, including note-off velocity. Changing any field
+   counts as removing one note and adding another.
+2. Match original notes to the new program before considering additions.
+   Protect identical notes first. Next match the same key, channel and
+   onset, then allow up to 120 ticks of movement. Each candidate must be
+   unique in both directions. If the order of the remaining attacks on a
+   key differs, require an isolated match within 240 ticks on both sides.
+3. Omit the new counterpart of each removed note. Keep the player's
+   additions at their own times. A new, still unclaimed strike that
+   matches an addition by the same rules and overlaps it is absorbed.
+   The player's complete note wins.
+4. For a removal without a match, refuse if an unclaimed new attack
+   overlaps on that channel or lies within 240 ticks on that key and
+   channel. Otherwise the removal is satisfied. A later revision can
+   bring that note back. Also refuse a new same-key overlap with a
+   played addition, including a moved or extended gate entering the
+   player's note. Existing overlaps may stay.
+5. Retain the played sequence's period, controls and system-exclusive
+   events at their original ticks. Refuse any remaining code note
+   outside that period. These refusals give `music.edits.conflict`
+   at the revised program's note. The session stays untouched.
+
+The program can still schedule up to 16,384 events. The edited sequence
+and result may hold up to 32,768 notes, 65,536 controls and 16,384
+system-exclusive messages totalling at most 4 MiB. The 4096-beat bound
+also applies to the played period and note ends.
+
+The `edits` result gives counts `removed`, `added`, `absorbed`,
+`code_notes`, `controls` and `sysex`, the played `period` in quarter
+beats and `unchanged` comparing the result to what plays now. The
+recipe's `length` still bounds the program. Trace and wrap the cursor
+using the played period. In an outline, active list or solo, a played
+addition has `by_hand:true` and `line:0`. A MIDI event's `note_index`
+is its zero-based position in the resulting `midi.notes` list. Identical
+duplicates share the same index. The one-based `event` follows scheduling
+order for a plain score and the final note order for `edits:"keep"`.
+The reference sound plays
+the resulting notes. Use `mix:true` for the track, controllers and
+item playback settings. A fully crossed-out phrase may be silent.
+
+The new take records the pure program hash and, where needed, its
+original notes as [a MIDI base](session-model.md#take-music-recipes-schema-225).
+The internal edit checks the previous performance's `basis_hash` and
+any distinct `played_hash` before attaching it. Branch replay reads
+the stored result and never evaluates the score or merges notes again.
+
 ### Inside one note
 
 `music.trace` takes the same program, material and score context as a dry

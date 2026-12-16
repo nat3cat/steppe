@@ -5,6 +5,7 @@
 #include "heard_midi.h"
 #include "midi_context.h"
 #include "midi_ticks.h"
+#include "music_midi.h"
 // Note-level MIDI editing (the piano roll's commands, and an agent's when
 // notation is the wrong tool): midi.notes reads an item's notes and CCs in
 // beats from the item's start, midi.edit applies ordered operations to them.
@@ -1080,6 +1081,7 @@ void registerMidiCommands(cmd::Registry& registry) {
             for (std::size_t i : seen) selected.push_back(static_cast<std::int64_t>(i));
             model::MidiSource src = *t->midi;
             src.sequence = std::move(seq);
+            music_code::preserveMidi(s, *s.takes.find(t->take), *t->midi, src);
             app.txn().put<model::MidiSource>(t->source, std::move(src));
             auto out = json::Value::object({{"notes", std::move(selected)}});
             // The pitch-reading ops act on the notes as written; on a following take, say so

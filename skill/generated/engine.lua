@@ -1469,6 +1469,8 @@ q = nil
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
 ---@field expect_hash? string
+---@field edits? string
+---@field expect_midi_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
@@ -1496,6 +1498,8 @@ q = nil
 ---@field recipe table
 ---@field audio? table
 ---@field midi? table
+---@field basis_hash? string
+---@field played_hash? string
 ---@field offset? number
 ---@field anchors? number[]
 ---@field notes_only? boolean (default: false)
@@ -1555,6 +1559,8 @@ q = nil
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
 ---@field expect_hash? string
+---@field edits? string
+---@field expect_midi_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
@@ -1614,6 +1620,8 @@ q = nil
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
 ---@field expect_hash? string
+---@field edits? string
+---@field expect_midi_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".

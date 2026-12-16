@@ -4,6 +4,7 @@
 // dispatcher. A manual device and job.wait keep timing out of the tests.
 #include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -1890,6 +1891,99 @@ TEST_CASE("music editor: changing precision while tuning preserves the last valu
     f.r().pointer({Type::Up, p, 1, 1, ui::kCtrl});
     f.settle();
     CHECK(f.code().text() == "note(0,60,2.151)");
+}
+
+TEST_CASE("music editor: hear the player's edits or just the code before writing another take") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.type("local touch=control('Touch',90,1,127)\nnote(0,48,1,touch)\nnote(2,60,1,touch)");
+    f.click("music.write");
+    f.settle();
+    CHECK_FALSE(f.node("music.keep-edits").visible);
+    f.exec(
+        "midi.edit",
+        requireValue(json::parse(
+            R"({"item":"it_1","ops":[{"op":"add","start":3,"length":0.5,"velocity":72,"pitch":72},{"op":"velocity","notes":[0],"velocity":51}]})")));
+    f.settle();
+    const auto version = f.app->head().version;
+    auto& keep = dynamic_cast<ui::Toggle&>(f.node("music.keep-edits"));
+    REQUIRE(keep.visible);
+    REQUIRE(keep.on());
+    CHECK(f.text("music.phrase") == "3");
+    CHECK(f.text("music.edits.info").find("2 added") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-keep.png");
+    const auto b = f.node("music.phrase").bounds();
+    const ui::Point p{b.x + b.w * .8f, b.y + 28};
+    CHECK(f.node("music.phrase").hintAt(p).name.find("Piano roll") != std::string::npos);
+    const auto caret = f.code().caret();
+    f.r().pointer({ui::PointerEvent::Type::Down, p, 1});
+    f.r().pointer({ui::PointerEvent::Type::Up, p, 1});
+    f.settle();
+    CHECK(f.code().caret() == caret);
+    CHECK(f.node("music.status").hint.name.starts_with("Piano-roll note"));
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.3));
+    f.click("music.keep-edits");
+    f.settle();
+    CHECK_FALSE(keep.on());
+    CHECK(f.text("music.phrase") == "2");
+    CHECK(f.app->head().version == version);
+    SUBCASE("clean take keeps the player's take as an alternative") {
+        f.click("music.write");
+        f.settle();
+        CHECK_FALSE(f.item()["modified"].asBool());
+        CHECK_FALSE(keep.visible);
+        CHECK(f.text("music.phrase") == "2");
+    }
+    SUBCASE("the switch remembers the choice across a control change") {
+        f.click("music.keep-edits");
+        f.settle();
+        f.fill("music.ctrl.1.value", "75");
+        f.r().focus(&f.code());
+        f.settle();
+        REQUIRE(keep.on());
+        f.click("music.write");
+        f.settle();
+        CHECK(f.item()["modified"].asBool());
+        CHECK(f.text("music.phrase") == "3");
+        REQUIRE(keep.on());
+        const auto& s = f.app->head();
+        const auto& seq =
+            s.midi.find(*s.takes.find(*model::Id::parse(f.item()["take"].asString()))->source)
+                ->sequence;
+        REQUIRE(seq.notes.size() == 3);
+        CHECK(seq.notes[0].velocity == 51);
+        CHECK(seq.notes[1].velocity == 75);
+    }
+}
+
+TEST_CASE("music editor: a conflicting piano-roll change can be left on the previous take") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.type("note(0,60,1)\nnote(2,67,1)");
+    f.click("music.write");
+    f.settle();
+    f.exec("midi.edit",
+           requireValue(json::parse(R"({"item":"it_1","ops":[{"op":"remove","notes":[1]}]})")));
+    f.settle();
+    REQUIRE(f.node("music.keep-edits").visible);
+    f.type("note(0,60,1)\nnote(2,69,1)");
+    f.settle();
+    CHECK(f.text("music.status").find("conflicts") != std::string::npos);
+    CHECK(f.node("music.keep-edits").enabled);
+    const auto version = f.app->head().version;
+    f.click("music.write");
+    f.settle();
+    CHECK(f.app->head().version == version);
+    f.click("music.keep-edits");
+    f.settle();
+    CHECK(f.text("music.phrase") == "2");
+    CHECK(f.text("music.status").find("conflicts") == std::string::npos);
+    f.click("music.write");
+    f.settle();
+    CHECK(f.item()["take"] == "tk_2");
+    CHECK_FALSE(f.item()["modified"].asBool());
 }
 
 }  // namespace

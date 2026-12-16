@@ -151,6 +151,11 @@ Result<MusicEditor::Draft> MusicEditor::read(const std::string& item) {
     d.seed = std::to_string(recipe["seed"].asInt());
     d.position = (*result)["position"].asDouble();
     d.modified = (*result)["modified"].asBool();
+    if (const auto* keep = result->find("can_keep_edits")) {
+        d.midiHash = str(*result, "midi_hash");
+        d.canKeep = keep->asBool();
+        d.keepEdits = d.modified && d.canKeep;
+    }
     if (const auto* list = recipe.find("controls"))
         for (const auto& c : list->asArray())
             if (c.find("initial")->asDouble() != c.find("value")->asDouble())
@@ -180,6 +185,8 @@ void MusicEditor::moveToProject(Draft& draft) const {
     draft.env.reset();
     draft.base.reset();
     draft.recipeHash.clear();
+    draft.midiHash.clear();
+    draft.canKeep = draft.keepEdits = false;
     draft.modified = false;
 }
 
@@ -356,6 +363,13 @@ void MusicEditor::follow() {
                 recheck |= draft_.position != info->position || (takeRev_ && takeRev_ != take.rev);
                 draft_.position = info->position;
                 draft_.track = info->track;
+                if (draft_.midiHash != info->midiHash) {
+                    recheck = true;
+                    if (!draft_.modified || !info->modified || !info->canKeep)
+                        draft_.keepEdits = info->keepEdits;
+                    draft_.canKeep = info->canKeep;
+                    draft_.midiHash = info->midiHash;
+                }
                 draft_.modified = info->modified;
             }
             itemRev_ = item.rev;
@@ -581,6 +595,20 @@ Status MusicEditor::show() {
     label(right, "music.controls.label", "Controls", true).layout.height = SizeRule::fixed(20);
     w_.controls = &right.emplace<ui::ScrollView>("music.controls");
     w_.controls->content().layout.gap = 5;
+    w_.keep = &right.emplace<ui::Toggle>("music.keep-edits", "Keep piano-roll edits",
+                                         "track-orange", [this](bool on) {
+                                             draft_.keepEdits = on;
+                                             alert_.clear();
+                                             schedule(Clock::now());
+                                             if (app_.engine()) request({Action::Preview});
+                                         });
+    w_.keep->layout.height = SizeRule::fixed(30);
+    w_.keep->layout.width = SizeRule::fraction();
+    w_.keep->offInk = "ink";
+    w_.keep->hint.name =
+        "Keep the notes and controllers you played. Switch off to hear just the code.";
+    w_.editInfo = &label(right, "music.edits.info", "");
+    w_.editInfo->layout.height = SizeRule::fixed(22);
     w_.liveLabel = &label(right, "music.live.label", "Playable instrument", true);
     w_.liveLabel->layout.height = SizeRule::fixed(20);
     w_.voice = &button(right, "music.voice", "", [this] { voices(); });
@@ -703,8 +731,27 @@ void MusicEditor::refresh() {
     show(*w_.mix, !gesture && !analysis);
     const bool onlyKeys = instrumentOnly();
     show(*w_.keys, !gesture && !voice_.empty());
-    show(*w_.voice, !gesture);
-    show(*w_.live, !gesture);
+    const bool edited = draft_.modified && !draft_.midiHash.empty();
+    const bool showInstrument = !gesture && (!edited || (checked_ && audio));
+    show(*w_.voice, showInstrument);
+    show(*w_.live, showInstrument);
+    show(*w_.liveLabel, !edited || showInstrument);
+    show(*w_.keep, edited);
+    enable(*w_.keep, ready && draft_.canKeep);
+    w_.keep->setOn(draft_.keepEdits);
+    show(*w_.editInfo, edited);
+    if (edited) {
+        std::string info = !draft_.canKeep     ? "Original notes unavailable"
+                           : !draft_.keepEdits ? "Edits stay on the earlier take"
+                                               : "Keep the player's notes";
+        if (const auto* e = result_.find("edits"); e && checked_ && draft_.keepEdits) {
+            info = std::to_string(e->find("removed")->asInt()) + " removed    ·    " +
+                   std::to_string(e->find("added")->asInt()) + " added";
+            if (const auto controls = e->find("controls")->asInt())
+                info += "    ·    " + std::to_string(controls) + " controls";
+        }
+        w_.editInfo->setText(info);
+    }
     show(*w_.laneInfo, gesture);
     show(*w_.cover, gesture && varying);
     show(*w_.copy,
@@ -798,8 +845,14 @@ void MusicEditor::refresh() {
             line =
                 "Ctrl+Enter to hear the mix    •    The "
                 "dotted line is the original curve";
-        else if (draft_.modified)
-            line = "This take has edits. A new take keeps them on the previous take.";
+        else if (edited && draft_.keepEdits) {
+            const auto* e = checked_ ? result_.find("edits") : nullptr;
+            line = e && e->find("unchanged")->asBool()
+                       ? "Same notes as the current take. Your piano-roll notes are orange."
+                       : "Your piano-roll notes are orange. Use In mix to hear the track and "
+                         "controllers.";
+        } else if (draft_.modified)
+            line = "A new take will leave the piano-roll edits on the previous take.";
         else if (mix)
             line = str(result_, "kind") == "midi" ? "In mix uses the instrument on this channel. "
                                                     "Turn it off to hear a reference voice."
@@ -1430,6 +1483,11 @@ void MusicEditor::run(Request r) {
     auto draft = arguments();
     if (!draft) return;
     auto& args = *draft;
+    if (!draft_.midiHash.empty() &&
+        (r.action == Action::Check || r.action == Action::Preview || r.action == Action::Write)) {
+        args["expect_midi_hash"] = draft_.midiHash;
+        if (draft_.keepEdits) args["edits"] = "keep";
+    }
     const bool mix = r.action == Action::Preview && !r.event && r.key < 0 && (mix_ || draft_.env);
     if (!draft_.env && !draft_.item && (r.action == Action::Write || mix)) {
         if (draft_.track)
@@ -1497,6 +1555,8 @@ void MusicEditor::fail(const Value& error, Action action) {
         if (action == Action::Check) w_.phrase->setScore({});
     }
     alert_ = text + (hint.empty() ? "" : "    " + hint);
+    if (draft_.keepEdits && str(error, "code").starts_with("music.edits"))
+        alert_ = text + "    Turn off Keep piano-roll edits to try the code alone.";
     status(alert_);
 }
 
@@ -1558,7 +1618,10 @@ void MusicEditor::checked(const Value& report) {
     w_.cost->setText(number(pct, 3) + "% of render budget");
     w_.cost->setTextColor(pct > 100 ? "meter-hot" : "");
     w_.cost->hint.name = "Cost by voice. Choose a voice to find its source.";
-    if (count == 0) {
+    if (midi && count == 0) {
+        w_.summary->setText("MIDI    ·    All notes removed");
+        status("This take has no notes. Turn off Keep piano-roll edits to hear the original code.");
+    } else if (count == 0) {
         w_.summary->setText("Instrument    ·    No phrase");
         status("Try a key or make an instrument track. Add play() to write a phrase.");
     } else if (!report.find("renderable")->asBool())
@@ -1587,6 +1650,7 @@ void MusicEditor::completed(const Job& job, const Value& result) {
                 job.request.key >= 0 ? str(result, "instrument") + "    " +
                                            MusicKeyboard::pitchName(job.request.key) +
                                            "    Velocity " + number(job.request.velocity, 2)
+                : solo && solo->find("by_hand") ? "Piano-roll note"
                 : solo ? "Dry note    Line " + std::to_string(solo->find("line")->asInt())
                 : result.find("mix")                       ? "In mix"
                 : result.find("reference_voice")->asBool() ? "MIDI reference voice"
@@ -1655,6 +1719,10 @@ void MusicEditor::completed(const Job& job, const Value& result) {
                 status("Previous revision written. Your newer edits are still in the draft.");
             else if (gesture)
                 status("Drawing saved. Drag its points by hand or update them here.");
+            else if (result.find("edits"))
+                status(
+                    "New take active with your piano-roll edits. The previous take is still "
+                    "available.");
             else if (str(result, "kind") == "midi" && !item)
                 status("MIDI item created. Add a track instrument to play the notes.");
             else

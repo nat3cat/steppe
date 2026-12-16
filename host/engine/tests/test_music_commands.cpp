@@ -1343,4 +1343,101 @@ TEST_CASE("music patch: flag the settings a replacement cannot carry") {
     CHECK_FALSE(explicitValue.find("controls_dropped"));
 }
 
+TEST_CASE("music edits: a piano-roll change wins against an outstanding write") {
+    for (const bool keep : {true, false}) {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool ready = false;
+        engine::AppOptions options;
+        options.jobFinishedHook = [&] {
+            std::lock_guard lock(mutex);
+            ready = true;
+            cv.notify_all();
+        };
+        Rig r(options);
+        r.run("music.write", R"json({"track":"tr_1","source":"note(0,60,1) note(2,67,1)"})json");
+        auto args =
+            Value::object({{"item", "it_1"}, {"job", true}, {"edits", keep ? "keep" : "leave"}});
+        const auto job = r.run("music.write", json::writeCompact(args))["job"].asString();
+        {
+            std::unique_lock lock(mutex);
+            cv.wait(lock, [&] { return ready; });
+        }
+        r.run("midi.edit",
+              R"({"item":"it_1","ops":[{"op":"velocity","notes":[0],"velocity":44}]})");
+        const auto version = r.app->head().version;
+        r.bus->flushJobEvents();
+        auto done = requireValue(r.bus->jobs().status(job));
+        CHECK(done["status"] == "failed");
+        CHECK(done["error"]["code"] == "music.stale");
+        CHECK(r.app->head().version == version);
+        CHECK(r.run("music.get", kItem)["take"] == "tk_1");
+    }
+}
+
+TEST_CASE("music edits: a loop with an edited pickup previews the written mix exactly") {
+    Rig r;
+    r.run("fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
+    r.run("music.write", R"json({"track":"tr_1","source":"note(0,60,.5) note(2,67,1)"})json");
+    r.run(
+        "midi.edit",
+        R"({"item":"it_1","ops":[{"op":"add","pitch":72,"velocity":86,"start":3.75,"length":0.25}]})");
+    r.run("item.set", R"({"item":"it_1","length":12,"loop":true})");
+    r.run("item.split", R"({"item":"it_1","at":3.5})");
+    const auto version = r.app->head().version;
+    auto edit = Value::object(
+        {{"item", "it_2"}, {"edits", "keep"}, {"source", "note(0,64,.5) note(2,67,1)"}});
+    auto check = edit;
+    check["at"] = .375;
+    auto traced = r.run("music.check", json::writeCompact(check));
+    REQUIRE(traced["active_count"].asInt() == 1);
+    REQUIRE(traced["active"].at(0).find("by_hand"));
+    CHECK(traced["active"].at(0).find("pitch")->asInt() == 72);
+    auto preview = edit;
+    preview["mix"] = true;
+    preview["preview"] = false;
+    preview["include_audio"] = false;
+    auto heard = r.run("music.preview", json::writeCompact(preview));
+    REQUIRE(heard["peak"].asDouble() > .001);
+    CHECK(heard["edits"] == traced["edits"]);
+    CHECK(r.app->head().version == version);
+    auto made = r.run("music.write", json::writeCompact(edit));
+    CHECK(made["edits"] == traced["edits"]);
+    auto actual = r.run("render.mix", R"({"name":"loop","start_beat":3.5,"end_beat":12})");
+    CHECK(requireValue(audio::readAudio(heard["path"].asString())).channels ==
+          requireValue(audio::readAudio(actual["path"].asString())).channels);
+    r.run("history.undo");
+    CHECK(r.app->head().version == version);
+}
+
+TEST_CASE("music edits: each scheduled event addresses its note in the resulting piano roll") {
+    Rig r;
+    auto a = Value::object(
+        {{"source", "note(2,72,.25,94,2) note(0,60,.35) note(0,60,.35) note(2,67,.25)"}});
+    a["outline"] = true;
+    auto before = r.run("music.check", json::writeCompact(a));
+    REQUIRE(before["outline"].size() == 4);
+    for (size_t i = 0; i < 4; ++i) {
+        auto expected = std::array{2, 0, 0, 1};
+        CHECK(before["outline"].at(i).find("note_index")->asInt() == expected[i]);
+    }
+    auto created =
+        r.run("music.write",
+              json::writeCompact(Value::object({{"source", a["source"]}, {"new_track", true}})));
+    auto item = created["item"];
+    auto op = Value::object({{"op", "velocity"},
+                             {"notes", json::Array{*before["outline"].at(0).find("note_index")}},
+                             {"velocity", 50}});
+    r.run("midi.edit",
+          json::writeCompact(Value::object({{"item", item}, {"ops", json::Array{op}}})));
+    auto after = r.run(
+        "music.check",
+        json::writeCompact(Value::object({{"item", item}, {"edits", "keep"}, {"outline", true}})));
+    REQUIRE(after["outline"].size() == 3);
+    const auto& note = after["outline"].at(2);
+    CHECK(note.find("note_index")->asInt() == 2);
+    CHECK(note.find("pitch")->asInt() == 72);
+    CHECK(note.find("by_hand")->asBool());
+    CHECK(note.find("velocity")->asDouble() == doctest::Approx(50. / 127));
+}
 }  // namespace

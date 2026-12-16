@@ -426,6 +426,10 @@ struct MediaSource {
 struct MidiSource {
     midi::Sequence sequence;
     bool pooled = false;
+    // The code's own notes when `sequence` has since been edited by hand (schema 2.25): the
+    // base for carrying those edits across a new performance. Provenance only: never played,
+    // not part of a recipe's `outputHash`, and the model does not match it to any owner.
+    std::optional<midi::Sequence> musicBase = std::nullopt;
 };
 
 enum class Isolation : std::uint8_t { Inherit, InProcess, SharedBridge, Dedicated };

@@ -82,7 +82,8 @@ class MusicEditor {
         std::optional<model::Id> track, item, take;
         std::optional<model::Id> env, drawing;
         std::shared_ptr<const model::AutomationItem> base;
-        std::string recipeHash;
+        std::string recipeHash, midiHash;
+        bool canKeep = false, keepEdits = false;
         bool pinned() const { return item || drawing; }
         double position = 0;
         bool dirty = false, modified = false;
@@ -95,8 +96,8 @@ class MusicEditor {
         ui::TextArea *code = nullptr, *readings = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
         ui::ScrollView* controls = nullptr;
-        ui::Toggle *loop = nullptr, *mix = nullptr, *cover = nullptr;
-        ui::Label *liveLabel = nullptr, *laneInfo = nullptr;
+        ui::Toggle *loop = nullptr, *mix = nullptr, *cover = nullptr, *keep = nullptr;
+        ui::Label *liveLabel = nullptr, *laneInfo = nullptr, *editInfo = nullptr;
         ui::Button* copy = nullptr;
         MusicPhrase* phrase = nullptr;
         MusicKeyboard* keys = nullptr;

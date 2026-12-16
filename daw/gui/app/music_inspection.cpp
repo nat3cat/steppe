@@ -35,7 +35,7 @@ void MusicEditor::wireInspector() {
             inspect({Action::Preview, event});
         } else {
             strike_ = {Action::Preview, event};
-            jump(line);
+            if (line > 0) jump(line);
         }
         if (event > 0) request(strike_);
     };

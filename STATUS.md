@@ -48,10 +48,12 @@ WASAPI/ASIO/WinMM, Win32).
   per-branch undo, diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches, and crash recovery of
   unsaved projects and recordings.
-- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0124). The editor
+- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0125). The editor
   and MCP compile Lua scores to stereo audio or editable MIDI, audition a
   phrase or an isolated event, and keep the program on a take. Piano-roll
   notation becomes a list of notes that a score can reshape and play.
+  A new MIDI take can keep piano-roll edits, pedal and overdubs. Check
+  the result in the mix and resolve any conflicting notes before writing.
   Right-click a note or call `music.trace` to follow a strike from its
   source to the output. Compare taps, bypass a filter or mute one input
   to a sum. The code stays intact while you listen. A source patch can

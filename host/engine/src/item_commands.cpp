@@ -11,6 +11,7 @@
 #include "heard_midi.h"
 #include "media_files.h"
 #include "midi_context.h"
+#include "music_midi.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -748,6 +749,8 @@ void registerItemCommands(cmd::Registry& registry) {
             if (!compiled) return std::move(compiled).error();
             const model::MidiSource* old = s.midi.find(*take->source);
             compiled->source.pooled = old && old->pooled;
+            if (old && (old->pooled || take->startOffset == 0))
+                music_code::preserveMidi(s, *take, *old, compiled->source);
             model::EditTxn& txn = app.txn();
             const auto symbols = std::move(compiled->chords);
             const int ppq = compiled->source.sequence.ppq;

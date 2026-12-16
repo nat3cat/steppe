@@ -564,13 +564,17 @@ std::uint64_t objectBytes(const T& v) {
         if (v.patch) bytes += jsonBytes(*v.patch);
     return bytes;
 }
-std::uint64_t objectBytes(const MidiSource& v) {
-    const auto& s = v.sequence;
-    std::uint64_t bytes = sizeof(v) + s.notes.size() * sizeof(midi::Note) +
+// What a sequence holds outside its own struct.
+std::uint64_t sequenceHeapBytes(const midi::Sequence& s) {
+    std::uint64_t bytes = s.notes.size() * sizeof(midi::Note) +
                           s.controls.size() * sizeof(midi::Control) +
                           s.sysex.size() * sizeof(midi::Sysex);
     for (const auto& event : s.sysex) bytes += event.bytes.size();
     return bytes;
+}
+std::uint64_t objectBytes(const MidiSource& v) {
+    return sizeof(v) + sequenceHeapBytes(v.sequence) +
+           (v.musicBase ? sequenceHeapBytes(*v.musicBase) : 0);
 }
 std::uint64_t objectBytes(const Project& v) {
     return sizeof(v) + v.name.size() + v.title.size() + v.author.size() + v.notes.size() +

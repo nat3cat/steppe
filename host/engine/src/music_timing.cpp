@@ -91,7 +91,8 @@ struct SourceClock {
         : map(work.snapshot.timeMap),
           origin(work.position),
           start(work.position),
-          length(work.recipe.length),
+          length(score.midi ? static_cast<double>(score.midi->length) / score.midi->ppq
+                            : work.recipe.length),
           rate(score.sampleRate),
           frames(score.frames) {
         if (work.mix) clock = work.mix->clock;
@@ -120,7 +121,7 @@ struct SourceClock {
 
     double beatAt(double beat) const {
         double pos = timing.startOffset + timing.playrate * beat;
-        if (loop) {
+        if (loop && length > 0) {
             pos = std::fmod(pos, length);
             if (pos < 0) pos += length;
         }

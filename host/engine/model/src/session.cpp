@@ -923,9 +923,7 @@ Status validateNumbers(const Session& s) {
             static_cast<long double>(md.frames) / static_cast<long double>(md.sampleRate),
             s.project->sampleRate, p + "/frames"));
     }
-    for (const auto& e : s.midi) {
-        const auto& seq = e.value->sequence;
-        const std::string p = "/sources/midi/" + e.id.str() + "/sequence";
+    const auto checkSequence = [](const midi::Sequence& seq, const std::string& p) -> Status {
         constexpr auto limit = std::numeric_limits<std::int64_t>::max() / 4;
         if (seq.ppq < 1 || seq.ppq > 32767 || seq.length < 0 || seq.length > limit)
             return numericError(p + "/length");
@@ -938,6 +936,12 @@ Status validateNumbers(const Session& s) {
             if (c.tick < 0 || c.tick > limit) return numericError(p + "/controls");
         for (const auto& x : seq.sysex)
             if (x.tick < 0 || x.tick > limit) return numericError(p + "/sysex");
+        return {};
+    };
+    for (const auto& e : s.midi) {
+        const std::string p = "/sources/midi/" + e.id.str();
+        SUPPLE_TRY(checkSequence(e.value->sequence, p + "/sequence"));
+        if (e.value->musicBase) SUPPLE_TRY(checkSequence(*e.value->musicBase, p + "/music_base"));
     }
     std::map<Id, long double> eventCounts;
     for (const auto& e : s.items) {

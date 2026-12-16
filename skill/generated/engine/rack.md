@@ -224,6 +224,7 @@ Kind: `edit`. Exposure: `internal`.
 | `source` | object |  |  |  |  |
 | `source.sequence` | object |  |  |  | MIDI item: ppq, length (ticks), notes [[start, length, channel, pitch, velocity, off_velocity]], controls [[tick, kind, channel, number, value]], sysex [[tick, "F0 .. F7"]] |
 | `source.pooled` | boolean |  |  | false |  |
+| `source.music_base` | object |  |  |  | MIDI item: ppq, length (ticks), notes [[start, length, channel, pitch, velocity, off_velocity]], controls [[tick, kind, channel, number, value]], sysex [[tick, "F0 .. F7"]] |
 | `name` | string |  |  |  |  |
 | `at` | number |  | 0.0.. |  |  |
 | `beats` | number |  | 0.25..1024.0 |  |  |

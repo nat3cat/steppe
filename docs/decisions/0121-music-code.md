@@ -57,3 +57,9 @@ human performance and generate a separate take. Automatic dependency tracking,
 reconciling individual edits with regeneration, and a visual graph editor are
 separate design problems. Cross-platform playback relies on the saved media.
 Floating point library differences can affect a fresh render.
+
+## Implementation, 2026-12-16
+
+[ADR-0125](0125-keeping-a-performance.md) defines how a new MIDI take can
+retain edits from the previous performance, and when Steppe must ask the
+writer to resolve a conflict.

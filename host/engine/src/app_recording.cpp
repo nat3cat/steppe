@@ -14,6 +14,7 @@
 #include <string_view>
 #include <tuple>
 #include "app_internal.h"
+#include "music_midi.h"
 #include "rack_runtime.h"
 #include "recording.h"
 #include "supple/audio/wav_stream.h"
@@ -602,7 +603,8 @@ Result<bool> overdubMidi(model::EditTxn& t, const model::Session& s, const Recor
             *kept = e.id;
             return false;
         }
-        midi::Sequence seq = s.midi.find(*old->source)->sequence;
+        const auto& previous = *s.midi.find(*old->source);
+        midi::Sequence seq = previous.sequence;
         const double ppq = seq.ppq;
         auto tick = [&](std::int64_t sample) {
             const double beat = s.timeMap->beatAt(static_cast<double>(sample) / rate);
@@ -615,9 +617,9 @@ Result<bool> overdubMidi(model::EditTxn& t, const model::Session& s, const Recor
         seq.canonicalize();
         model::MidiSource src;
         src.sequence = std::move(seq);
+        music_code::preserveMidi(s, *old, previous, src);
         const Id mi = t.create(std::move(src));
         model::Take take = *old;
-        take.music.reset();  // the original take retains its generator
         take.source = mi;
         take.name = (old->name.empty() ? std::string("MIDI") : old->name) + " overdub";
         auto copied = copyTake(s, t, *it.activeTake, std::move(take));

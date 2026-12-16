@@ -27,6 +27,10 @@ auto commitSchema() {
         .field("recipe", &Commit::recipe, model::schemaOf<model::MusicRecipe>())
         .field("audio", &Commit::audio, model::schemaOf<model::MediaSource>())
         .field("midi", &Commit::midi, model::schemaOf<model::MidiSource>())
+        .field("basis_hash", &Commit::basisHash,
+               schema::string().pattern("^sha256:[a-f0-9]{64}$", "hash of the previous MIDI"))
+        .field("played_hash", &Commit::playedHash,
+               schema::string().pattern("^sha256:[a-f0-9]{64}$", "hash of the combined MIDI"))
         .field("offset", &Commit::offset, schema::number())
         .field("anchors", &Commit::anchors,
                schema::arrayOf(schema::number()).maxItems(model::kMaxAudioMarkers))
@@ -107,6 +111,11 @@ Result<Performance> stageTake(const Request& work, const music::Program& program
     if (work.track) edit.track = *work.track;
     edit.item = work.item;
     edit.previous = work.previous;
+    if (work.previous) {
+        const auto& previous = *work.snapshot.takes.find(*work.previous);
+        if (const auto* source = work.snapshot.midi.find(*previous.source))
+            edit.basisHash = midiHash(*source);
+    }
     edit.name = work.name;
     if (edit.name.empty())
         edit.name = score.instruments.size() == 1 ? score.instruments.front() : "Music";
@@ -118,6 +127,11 @@ Result<Performance> stageTake(const Request& work, const music::Program& program
     if (score.midi) {
         edit.midi = model::MidiSource{*score.midi, false};
         edit.recipe.outputHash = midiHash(*edit.midi);
+        if (score.edits && *score.midi != score.edits->generated) {
+            edit.playedHash = edit.recipe.outputHash;
+            edit.midi->musicBase = score.edits->generated;
+            edit.recipe.outputHash = midiHash(score.edits->generated);
+        }
         return output;
     }
     SUPPLE_TRY(rememberTempo(edit.recipe, *work.snapshot.timeMap, work.position));
@@ -163,10 +177,21 @@ Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& re
     SUPPLE_TRY(model::checkedBeat(s, result.position, "/position"));
     SUPPLE_TRY(model::checkedBeat(s, result.position + result.recipe.length, "/length"));
     if (result.audio.has_value() == result.midi.has_value()) return invalid();
+    if (result.basisHash && !result.previous) return invalid();
+    if (result.playedHash && (!result.basisHash || !result.midi || !result.midi->musicBase))
+        return invalid();
     model::Take take;
     if (result.previous) {
         const auto* previous = s.takes.find(*result.previous);
         if (!previous || !previous->source) return invalid();
+        if (result.basisHash) {
+            // Updating a take changes the item. A piano-roll edit on
+            // another branch may only have changed its MIDI source.
+            const auto* heard = s.midi.find(*previous->source);
+            if (!heard || midiHash(*heard) != *result.basisHash)
+                return Error("music.stale", "the previous MIDI performance has changed", "/item",
+                             "compare the two performances before choosing the active take");
+        }
         if ((previous->source->kind == model::Kind::Media) == result.audio.has_value()) {
             // Preserve how the source is read. FX and envelopes belong to
             // the earlier take. Analysis and peer links are source specific.
@@ -193,9 +218,15 @@ Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& re
         take.source = tx.create(*result.audio);
     } else {
         const auto& midi = *result.midi;
-        if (midi.pooled || midi.sequence.ppq != 960 || midi.sequence.notes.empty() ||
-            midi.sequence.length != std::llround(result.recipe.length * 960) ||
-            midiHash(midi) != result.recipe.outputHash)
+        if (midi.pooled || midi.sequence.ppq != 960) return invalid();
+        if (midi.musicBase) {
+            if (!result.playedHash || midiHash(midi) != *result.playedHash ||
+                *result.playedHash == result.recipe.outputHash ||
+                !originalMidi(midi, result.recipe, *result.playedHash))
+                return invalid();
+        } else if (midi.sequence.notes.empty() ||
+                   midi.sequence.length != std::llround(result.recipe.length * 960) ||
+                   midiHash(midi) != result.recipe.outputHash)
             return invalid();
         take.source = tx.create(midi);
     }
@@ -216,12 +247,6 @@ Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& re
         item = tx.create(std::move(created));
     }
     return item;
-}
-
-std::string midiHash(const model::MidiSource& midi) {
-    auto copy = midi;
-    copy.pooled = false;
-    return "sha256:" + sha256Hex(json::writeCompact(model::toJson(copy)));
 }
 
 Status destination(const model::Session& s, Id track, std::optional<Id> item,
@@ -259,6 +284,8 @@ Status current(EngineApp& host, const Request& work) {
             after->loop != before->loop ||
             now.takes.find(*work.previous) != old.takes.find(*work.previous))
             return stale();
+        const auto source = old.takes.find(*work.previous)->source;
+        if (source && now.midi.find(*source) != old.midi.find(*source)) return stale();
         const auto a = model::itemSpan(old, *before), b = model::itemSpan(now, *after);
         if (a.startSec != b.startSec || a.endSec != b.endSec) return stale();
     }

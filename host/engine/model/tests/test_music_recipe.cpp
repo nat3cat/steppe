@@ -96,6 +96,23 @@ Result<Session> withMusic(const Session& s, Id owner, std::optional<MusicRecipe>
     return t.commit();
 }
 
+// The code's notes, unlike the rig's own: every kind of event a sequence holds.
+midi::Sequence originalNotes() {
+    midi::Sequence q;
+    q.ppq = 960;
+    q.length = 1920;
+    q.notes = {{0, 240, 0, 67, 90, 0}, {480, 240, 1, 72, 80, 12}};
+    q.controls = {{0, midi::ControlKind::CC, 0, 1, 64}};
+    q.sysex = {{960, {0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7}}};
+    return q;
+}
+
+Result<Session> withBase(const Session& s, Id source, std::optional<midi::Sequence> base) {
+    EditTxn t(s, s.version + 1);
+    t.modify<MidiSource>(source, [&](MidiSource& m) { m.musicBase = std::move(base); });
+    return t.commit();
+}
+
 // The error itself, or any of the problems it collects, at `path`.
 bool errorAt(const Error& e, const std::string& path) {
     return e.path == path || std::any_of(e.details.begin(), e.details.end(),
@@ -323,6 +340,90 @@ TEST_CASE("music recipe: editing the notes keeps the recipe and its hash") {
     CHECK(edited.takes.find(r.midiTake)->music == recipe());
     const Session again = requireValue(parseProject(serializeProject(edited)));
     CHECK(again.takes.find(r.midiTake)->music == recipe());
+}
+
+TEST_CASE("music base: a MIDI source without one writes no member, and opens without one") {
+    const Rig r = rig();
+    const std::string bytes = serializeProject(r.s);
+    CHECK(bytes.find("\"music_base\"") == std::string::npos);
+    CHECK_FALSE(toJson(MidiSource{}).find("music_base"));
+    for (const char* version : {"supple.project/2.24", "supple.project/2.25"}) {
+        CAPTURE(version);
+        auto doc = json::parse(bytes).value();
+        doc["schema"] = version;
+        std::vector<schema::Warning> warnings;
+        const Session old = requireValue(projectFromJson(doc, &warnings));
+        CHECK(warnings.empty());
+        for (const auto& e : old.midi) CHECK_FALSE(e.value->musicBase);
+        CHECK(serializeProject(old) == bytes);
+    }
+}
+
+TEST_CASE("music base: the code's notes save and reopen beside the edited ones") {
+    const Rig r = rig();
+    const midi::Sequence played = r.s.midi.find(r.midi)->sequence;
+    REQUIRE(played != originalNotes());
+    // With a recipe on the take or without: the model requires no owner to agree.
+    for (const Session& start : {r.s, requireValue(withMusic(r.s, r.midiTake, recipe()))}) {
+        const Session s = requireValue(withBase(start, r.midi, originalNotes()));
+        const std::string bytes = serializeProject(s);
+        std::vector<schema::Warning> warnings;
+        const Session again = requireValue(parseProject(bytes, &warnings));
+        CHECK(warnings.empty());
+        REQUIRE(again.midi.find(r.midi));
+        CHECK(again.midi.find(r.midi)->sequence == played);
+        CHECK(again.midi.find(r.midi)->musicBase == originalNotes());
+        CHECK(again.takes.find(r.midiTake)->music == start.takes.find(r.midiTake)->music);
+        CHECK(serializeProject(again) == bytes);
+
+        // It has the form of `sequence`, and taking it away restores the file.
+        MidiSource original;
+        original.sequence = originalNotes();
+        const auto expected = toJson(original);
+        const auto written = toJson(*s.midi.find(r.midi));
+        REQUIRE(written.find("music_base"));
+        CHECK(*written.find("music_base") == *expected.find("sequence"));
+        const Session cleared = requireValue(withBase(s, r.midi, std::nullopt));
+        CHECK(serializeProject(cleared) == serializeProject(start));
+    }
+}
+
+TEST_CASE("music base: a file refuses a malformed one at its member") {
+    const Rig r = rig();
+    const std::string at = "/sources/midi/" + r.midi.str() + "/music_base";
+    const auto open = [&](json::Value base) {
+        auto doc = projectToJson(r.s);
+        doc["sources"]["midi"][r.midi.str()]["music_base"] = std::move(base);
+        return parseProject(json::writeCanonical(doc));
+    };
+    struct Bad {
+        const char* text;
+        const char* path;
+    };
+    for (const Bad& c : {Bad{R"("notes")", ""}, Bad{R"([])", ""}, Bad{R"({"ppq": 0})", "/ppq"},
+                         Bad{R"({"length": -1})", "/length"}, Bad{R"({"notes": {}})", "/notes"},
+                         Bad{R"({"notes": [[0, 480, 1]]})", "/notes/0"},
+                         Bad{R"({"notes": [[0, 480, 1, 128, 100]]})", "/notes/0/3"},
+                         Bad{R"({"controls": [[0, "knob", 1, 1, 1]]})", "/controls/0/1"},
+                         Bad{R"({"sysex": [[0, "F0 01"]]})", "/sysex/0/1"}}) {
+        CAPTURE(c.text);
+        CHECK(errorAt(requireError(open(json::parse(c.text).value())), at + c.path));
+    }
+    CHECK(open(
+        json::parse(R"({"ppq": 960, "length": 480, "notes": [[0, 480, 1, 60, 100]]})").value()));
+}
+
+TEST_CASE("music base: history's budget counts its events") {
+    const Rig r = rig();
+    const midi::Sequence base = originalNotes();
+    const Session s = requireValue(withBase(r.s, r.midi, base));
+    const auto heap = base.notes.size() * sizeof(midi::Note) +
+                      base.controls.size() * sizeof(midi::Control) +
+                      base.sysex.size() * sizeof(midi::Sysex) + base.sysex[0].bytes.size();
+    CHECK(VersionStore(s).retainedBytes() == VersionStore(r.s).retainedBytes() + heap);
+    // An empty one is inside the source itself.
+    const Session empty = requireValue(withBase(r.s, r.midi, midi::Sequence{}));
+    CHECK(VersionStore(empty).retainedBytes() == VersionStore(r.s).retainedBytes());
 }
 
 TEST_CASE("music recipe: an automation item saves one, and keeps it through a hand edit") {

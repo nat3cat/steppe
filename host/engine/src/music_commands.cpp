@@ -26,7 +26,7 @@ using Value = json::Value;
 enum class Operation { Check, Trace, Preview, Write, Instrument, Automate };
 struct Args {
     std::optional<std::string> source, name, track, item, input, library, libraryHash;
-    std::optional<std::string> env, automation, expectHash;
+    std::optional<std::string> env, automation, expectHash, edits, expectMidiHash;
     std::optional<std::vector<music_code::Replacement>> patch;
     bool cover = false, mix = false, includeSource = false;
     std::optional<double> position, length, at;
@@ -74,6 +74,17 @@ schema::Schema<Args> argsSchema(Operation operation) {
                   schema::string().pattern(
                       "^sha256:[a-f0-9]{64}$",
                       "The recipe_hash from music.get. Refuse if the saved recipe changed."));
+    if (operation == Operation::Check || operation == Operation::Preview ||
+        operation == Operation::Write) {
+        builder.field("edits", &Args::edits,
+                      schema::string().pattern(
+                          "^(keep|leave)$",
+                          "keep piano-roll changes or leave them on the previous take (default)"));
+        builder.field(
+            "expect_midi_hash", &Args::expectMidiHash,
+            schema::string().pattern("^sha256:[a-f0-9]{64}$",
+                                     "midi_hash from music.get to guard the current performance"));
+    }
     builder.field("library", &Args::library,
                   schema::string().minLength(1).maxLength(96).doc(
                       "A saved program name instead of source. Choose material with input."));
@@ -437,20 +448,24 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
 }
 
 Value describeEvent(const music::Event& e, size_t index) {
-    return Value::object({{"event", static_cast<std::int64_t>(index + 1)},
-                          {"line", e.line},
-                          {"beat", e.beat},
-                          {"length", e.duration},
-                          {"pitch", e.pitch},
-                          {"cents", e.cents},
-                          {"offset", e.offset},
-                          {"send", e.send},
-                          {"gain", e.gain},
-                          {"pan", e.pan},
-                          {"velocity", e.velocity},
-                          {"instrument", e.instrument},
-                          {"start_frame", e.start},
-                          {"end_frame", e.end}});
+    auto out = Value::object({{"event", static_cast<std::int64_t>(index + 1)},
+                              {"line", e.line},
+                              {"beat", e.beat},
+                              {"length", e.duration},
+                              {"pitch", e.pitch},
+                              {"cents", e.cents},
+                              {"offset", e.offset},
+                              {"send", e.send},
+                              {"gain", e.gain},
+                              {"pan", e.pan},
+                              {"velocity", e.velocity},
+                              {"instrument", e.instrument},
+                              {"start_frame", e.start},
+                              {"end_frame", e.end}});
+    if (e.channel) out["channel"] = e.channel;
+    if (e.noteIndex >= 0) out["note_index"] = e.noteIndex;
+    if (e.byHand) out["by_hand"] = true;
+    return out;
 }
 
 Value describe(const Request& work, const music::Score& score, std::optional<double> at,
@@ -523,6 +538,7 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
 struct Output {
     Value result;
     Value dropped = Value::array();
+    std::optional<Value> edits;
     std::optional<music_code::Performance> performance;
     std::optional<music_code::CurveCommit> curve;
     std::optional<PreparedAudition> audition;
@@ -575,6 +591,26 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
                         const std::function<bool()>& cancelled = {}) {
     const auto& s = work.snapshot;
     const auto& recipe = work.recipe;
+    std::optional<music::EditedMidi> edits;
+    if (args.edits == "keep" || args.expectMidiHash) {
+        const auto* take = work.previous ? s.takes.find(*work.previous) : nullptr;
+        const auto* source = take && take->source ? s.midi.find(*take->source) : nullptr;
+        if (!source)
+            return Error("music.edits", "piano-roll edits need an existing generated MIDI take",
+                         args.edits ? "/edits" : "/expect_midi_hash",
+                         "give item for a MIDI take, or omit the MIDI options");
+        const auto hash = music_code::midiHash(*source);
+        if (args.expectMidiHash && *args.expectMidiHash != hash)
+            return Error("music.stale", "the piano roll has changed", "/expect_midi_hash",
+                         "read the current notes and midi_hash before trying again");
+        if (args.edits == "keep") {
+            const auto* original = music_code::originalMidi(*source, *take->music, hash);
+            if (!original)
+                return Error("music.edits", "the original generated notes are unavailable",
+                             "/edits", "choose leave to keep the edits on the previous take");
+            edits.emplace(*original, source->sequence);
+        }
+    }
     auto input = music_code::loadInput(work, cancelled);
     if (!input) return input.error();
     const music::Context c{
@@ -591,11 +627,24 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
         *input,
         detectTransients,
         work.defaults,
-        music_code::laneContext(work)};
+        music_code::laneContext(work),
+        edits};
     auto program = music::compile(recipe.source, c, cancelled);
     if (!program) return program.error();
     const auto& score = program->score();
     Output output;
+    if (score.edits) {
+        const auto& kept = *score.edits;
+        output.edits =
+            Value::object({{"removed", kept.removed},
+                           {"added", kept.added},
+                           {"absorbed", kept.absorbed},
+                           {"code_notes", kept.codeNotes},
+                           {"unchanged", kept.unchanged},
+                           {"period", static_cast<double>(score.midi->length) / score.midi->ppq},
+                           {"controls", static_cast<std::int64_t>(score.midi->controls.size())},
+                           {"sysex", static_cast<std::int64_t>(score.midi->sysex.size())}});
+    }
     if (args.patch) {
         // A patch can rename a knob, change its range or take a different
         // branch. Report any saved setting that the new score cannot use.
@@ -645,8 +694,8 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
         }
         report["node_samples"] = static_cast<std::int64_t>(score.work);
         report["render_budget"] = static_cast<std::int64_t>(music::kWorkLimit);
-        report["renderable"] =
-            score.work <= music::kWorkLimit && score.frames <= 12000000 && !score.events.empty();
+        report["renderable"] = score.work <= music::kWorkLimit && score.frames <= 12000000 &&
+                               (!score.events.empty() || score.midi);
         report["voice_costs"] = Value::array();
         for (const auto& cost : score.costs) {
             if (report["voice_costs"].size() == 32) break;
@@ -766,8 +815,10 @@ Result<Value> applyOutput(EngineApp& host, cmd::Dispatcher& dispatcher, const cm
 Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Origin& origin,
                      const Request& work, Output&& output) {
     auto dropped = std::move(output.dropped);
+    auto edits = std::move(output.edits);
     auto result = applyOutput(host, dispatcher, origin, work, std::move(output));
     if (result && dropped.size()) (*result)["controls_dropped"] = std::move(dropped);
+    if (result && edits) (*result)["edits"] = std::move(*edits);
     return result;
 }
 Result<Value> perform(Operation op, const Args& args, Context& ctx,
@@ -957,7 +1008,8 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.description +=
                 "No audio render. at is a relative beat. active lists up to 64 "
                 "sounding events, including release but excluding shared echo and room tails. "
-                "Line numbers start at 1. Use phrase('1: C4:q D4:q G4:h') with play or note "
+                "Line and event numbers start at 1. MIDI note_index is the zero-based position "
+                "in midi.notes after writing. Use phrase('1: C4:q D4:q G4:h') with play or note "
                 "to read a bar of piano-roll notation. instrument_keys lists playable MIDI keys "
                 "for voices "
                 "with sparse by_key maps. Try one with music.preview and key. "
@@ -977,6 +1029,11 @@ void registerMusicCommands(cmd::Registry& registry) {
             "original text. Give line and optional byte column to disambiguate a match. "
             "An item patch keeps compatible settings the player changed. Guard it with "
             "expect_hash from music.get's recipe_hash.";
+        if (op == Operation::Check || op == Operation::Write || op == Operation::Preview)
+            command.description +=
+                " For a generated MIDI item, edits=keep carries the player's "
+                "notes and controllers. A conflict stops the operation. The default, leave, "
+                "keeps edits on the earlier take. Pass its midi_hash as expect_midi_hash.";
         command.run = [op, inputCache](const Args& args, Context& ctx) {
             return perform(op, args, ctx, inputCache);
         };
@@ -990,7 +1047,9 @@ void registerMusicCommands(cmd::Registry& registry) {
             "is the item's current span. Give item for a take or automation_item for a curve. "
             "modified compares the points and period, stored media identity or current MIDI "
             "against the original output hash. It ignores take FX and playback settings. "
-            "Pass recipe_hash as expect_hash when changing a program.";
+            "Pass recipe_hash as expect_hash when changing a program. For MIDI, can_keep_edits "
+            "reports whether the original notes are available. Guard the performance with "
+            "midi_hash.";
         get.args = refSchema();
         get.errors = {
             {"music.missing", "the active take has no generator", "activate a music take"}};
@@ -1007,16 +1066,22 @@ void registerMusicCommands(cmd::Registry& registry) {
             const auto* midi = s.midi.find(*take.source);
             const auto* audio = s.media.find(*take.source);
             const auto hash = midi ? music_code::midiHash(*midi) : audio ? audio->hash : "";
-            return Value::object({{"item", id->str()},
-                                  {"take", it.activeTake->str()},
-                                  {"track", it.track.str()},
-                                  {"name", take.name},
-                                  {"kind", midi ? "midi" : "audio"},
-                                  {"position", model::itemSpan(s, it).startBeat},
-                                  {"length", model::itemLengthBeats(s, it)},
-                                  {"recipe", model::toJson(*take.music)},
-                                  {"recipe_hash", music_code::recipeHash(*take.music)},
-                                  {"modified", hash != take.music->outputHash}});
+            auto result = Value::object({{"item", id->str()},
+                                         {"take", it.activeTake->str()},
+                                         {"track", it.track.str()},
+                                         {"name", take.name},
+                                         {"kind", midi ? "midi" : "audio"},
+                                         {"position", model::itemSpan(s, it).startBeat},
+                                         {"length", model::itemLengthBeats(s, it)},
+                                         {"recipe", model::toJson(*take.music)},
+                                         {"recipe_hash", music_code::recipeHash(*take.music)},
+                                         {"modified", hash != take.music->outputHash}});
+            if (midi) {
+                result["midi_hash"] = hash;
+                result["can_keep_edits"] =
+                    music_code::originalMidi(*midi, *take.music, hash) != nullptr;
+            }
+            return result;
         };
         registry.add(std::move(get));
     }

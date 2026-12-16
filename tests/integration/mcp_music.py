@@ -203,6 +203,36 @@ def main():
             refused = mcp.tool("exec", {"command": "music.write", "args": draft}, refused=True)
             assert refused["structuredContent"]["code"] == "music.stale"
 
+            # The player changes an attack and plays a pickup. Vary the
+            # accompaniment around them, first through the reference voice.
+            text = ("local v=control('Touch',80,1,127)\n"
+                    "note(0,48,1,v) note(2,52,1,v)")
+            part = mirrored(run("write", new_track=True, source=text))["item"]
+            before = saved(part)
+            mcp.tool("exec", {"command": "midi.edit", "args": {
+                "item": part, "ops": [
+                    {"op": "velocity", "notes": [0], "velocity": 115},
+                    {"op": "add", "pitch": 65, "start": 3.75, "length": 0.25},
+                ]}})
+            player = saved(part)
+            assert player["modified"] and player["can_keep_edits"]
+            assert player["midi_hash"] != before["midi_hash"]
+            assert player["recipe_hash"] == before["recipe_hash"]
+            revision = dict(item=part, controls={"Touch": 65}, edits="keep",
+                            expect_hash=player["recipe_hash"], expect_midi_hash=player["midi_hash"])
+            heard = mirrored(run("check", outline=True, **revision))
+            assert [n.get("by_hand", False) for n in heard["outline"]] == [True, False, True]
+            assert [round(n["velocity"] * 127) for n in heard["outline"][:2]] == [115, 65]
+            assert [n["note_index"] for n in heard["outline"]] == [0, 1, 2]
+            assert heard["edits"]["period"] == 4
+            ref = mirrored(run("preview", preview=False, **revision))
+            assert ref["reference_voice"] and ref["edits"] == heard["edits"]
+            assert saved(part) == player
+            made = mirrored(run("write", **revision))
+            assert made["edits"] == heard["edits"]
+            assert saved(part)["modified"] and saved(part)["take"] != player["take"]
+            assert mirrored(run("check", item=part, edits="keep"))["edits"]["unchanged"]
+
             # The two players trade the same notes at different speeds. Both
             # the reveal and the stolen phrase come from the written bars.
             demo = Path(__file__).resolve().parents[2] / "docs/demos/stolen-eighth.lua"

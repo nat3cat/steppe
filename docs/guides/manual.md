@@ -742,7 +742,16 @@ supplies the reed, drums, bass, bows and backwards swells.
   generated MIDI opens the piano roll. Use **Edit music code…** on its
   item menu to return to the program. The solo MIDI preview uses a reference
   voice. In the mix you need an instrument on the channel.
-  A new take leaves piano-roll edits on the earlier take.
+- Try moving a note a little late in the piano roll. Return to the code.
+  **Keep piano-roll edits** is on, and your note is orange. Turn a score
+  control and listen. Your note keeps its timing, length and touch.
+  **In mix** also plays controller changes such as pedal. Try switching
+  Keep off to compare with the score alone. Click **New take** to keep
+  the version you like. The earlier take is always there to return to.
+- If two strikes could be the one you changed, Steppe stops and points
+  to the passage. Revise it or turn Keep off to make a clean take.
+  Keep is unavailable if the original notes are missing. Changes stay
+  at their played times, so check them after inserting an intro.
 - Try the little keyboard below **Playable instrument**. Click towards
   the bottom of a key for a harder strike. Drag across keys to hear them
   in turn. When the keyboard has focus, Left and Right try the next

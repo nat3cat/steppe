@@ -507,9 +507,10 @@ every refusal.
   and retain their versions. An undone/deleted take drops its completion.
   Missing files are reported, never fatal.
 - **MIDI** `mi_*`: `{ppq, length (ticks), notes, controls, sysex, pooled:
-  bool}` — a `midi::Sequence` (notation spec Part A). Several takes may
+  bool, music_base?}` — a `midi::Sequence` (notation spec Part A). Several takes may
   reference one pooled source (edits affect all); unpooled sources belong to
-  one take. The notation is a *view* of this data (`midi.get
+  one take. `music_base` is optional provenance and is never played ("Take
+  music recipes"). The notation is a *view* of this data (`midi.get
   {format: "notation"}` / `midi.write`), never the storage.
 
 ### 1.7 FX chains and instances
@@ -1053,7 +1054,8 @@ adds a clip's `context` and `follow` (ADR-0098); 2.21 adds a MIDI take's
 follow"); 2.22 adds an audio clip's `fade_in` and `fade_out` ("Clip fades"); 2.23 lets a modulation route target a take FX ("Modulation", step M5); 2.24
 adds `project.console_encode` and `console_decode` (ADR-0106), replacing
 `console9` as written (older files' `console9` maps to both); 2.25 adds a take's
-and an automation item's `music` ("Take music recipes").
+and an automation item's `music`, and a MIDI source's `music_base` ("Take music
+recipes").
 
 The loader accepts 1.x and 2.x documents and saves the current schema (2.25,
 §5). Migration allocates child channel IDs in track-ID order, inserts each
@@ -3206,7 +3208,8 @@ project that uses none differs from a 2.24 file only in its `schema`. Earlier
 files load unchanged and nothing migrates; a 2.24 build drops the member with
 its newer-minor and unknown-field warnings, and the take sounds the same there.
 An automation item (§1.9) gains the same optional member, under the same rules
-("Automation items" below).
+("Automation items" below), and a MIDI source an optional `music_base` ("MIDI
+base" below).
 
 ```json
 "music": {
@@ -3231,7 +3234,7 @@ An automation item (§1.9) gains the same optional member, under the same rules
 | `input` | Optional recording range `{hash,first_frame,frames}`. The media hash uses the same format as `output_hash`. `first_frame` is 0 through 2⁵³−1 and `frames` is 1 through 12,000,000. The range spans at most one turn. If it passes the end of the recording, it resumes at frame zero. The take stays playable if the input is missing. |
 | `origin` | Audio source origin in absolute quarter beats, 0 to 10⁹. Defaults to 0. |
 | `tempo` | Up to 4096 tempo points `{beat,bpm,ramp}` on the original timeline. The first beat is 0. Points observe the tempo map minimum spacing and 1 to 1000 BPM. Omitted when empty. |
-| `output_hash` | Required. `sha256:` followed by 64 lower-case hex digits. Hash the entire WAV file for audio. For MIDI hash the compact JSON of the generated MIDI source with `pooled` set to false. |
+| `output_hash` | Required. `sha256:` followed by 64 lower-case hex digits. Hash the entire WAV file for audio. For MIDI hash the compact JSON of the generated MIDI source with `pooled` set to false and no `music_base`. |
 
 The writer omits a zero origin. Stored text must be valid UTF-8 and size
 limits count encoded bytes. Audio carries the map across the original period,
@@ -3241,8 +3244,12 @@ transfer cuts through beats after a tempo change. See [music code](music-code.md
 - **Provenance only.** The take's `source` is what plays. The model, the open and
   playback never run the code and need no interpreter for it.
 - The model permits edited notes to differ from `output_hash`. `music.get`
-  reports the difference. Glue and overdub create composite performances
-  and drop the recipe on the new take.
+  reports the difference. Glue combines separate sources and drops the
+  recipe. An overdub on a generated MIDI take retains the recipe and
+  preserves the original notes for [a later rewrite](music-code.md#keeping-piano-roll-edits).
+  A piano-roll edit or a notation rewrite in the same tick coordinates
+  does the same. Replacing a trimmed source from tick zero or flattening
+  the item into new coordinates can leave the recipe without a usable base.
 - **Any take may hold one:** audio or MIDI, an item's or a clip's. It is part of
   the take, so a copy of the take carries it. Pieces whose recipes differ do not
   heal or join, as with any other take property.
@@ -3258,7 +3265,16 @@ transfer cuts through beats after a tempo change. See [music code](music-code.md
   that they differ. The recipe is the item's own: the model does not require
   items of one `pool` to hold the same one. Its errors are the same, under
   `/automation_items/<id>/music`, and the schema code there is `take.music` too.
-- History's memory budget counts the recipe's text.
+- **MIDI base:** a MIDI source may hold `music_base`, the code's original output,
+  in the same form as its `sequence`
+  (`{"sequence": {...}, "pooled": false, "music_base": {...}}`). It is the base for
+  carrying hand edits across a new performance, so it is present only when an
+  edited source needs it, and omitted otherwise. `sequence` is what plays;
+  `music_base` never does, and `output_hash` excludes it. The model checks only its
+  form, with errors under `/sources/midi/<id>/music_base`, and does not require it
+  to agree with any take that uses the source. Before using it, the engine checks
+  that it holds only notes, at 960 PPQ, and hashes to the recipe's `output_hash`.
+- History's memory budget counts the recipe's text and the events of `music_base`.
 
 ### Take context and follow (schema 2.21, ADR-0098 amended; the contract for X4b and X4d)
 

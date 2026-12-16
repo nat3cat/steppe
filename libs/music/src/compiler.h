@@ -66,6 +66,8 @@ struct Builder {
     int voice(lua_State* L, int root);
 };
 
+Status finishMidi(Builder& builder);
+
 inline Builder& builder(lua_State* L) { return **static_cast<Builder**>(lua_getextraspace(L)); }
 int line(lua_State* L);
 std::size_t tableSlots(lua_State* state, int index);

@@ -2524,6 +2524,16 @@ playhead. The empty-lane command uses the clicked channel and beat.
 Double-click opens code on generated audio and still opens the roll on MIDI.
 The panel persists its layout and participates in snapshots as `music`.
 
+For edited generated MIDI, **Keep piano-roll edits** starts on when
+`music.get` can verify the original notes. Show the number removed and
+added, and any controller count. Mark the player's notes in orange.
+Clicking one plays it without jumping to a line of code. The toggle
+applies to the check, the reference sound, the in-mix preview and
+the next take. A comparison conflict points to the revised program.
+Turning Keep off leaves the changes on the earlier take. Always use
+the current MIDI hash when submitting a revision. Undo in the code
+field must never reinstate an earlier piano-roll snapshot.
+
 `ui.music.sample` starts the Turning tape program at the clicked audio
 item's start and targets a new channel. The Material menu puts selected
 audio items first. A write captures the original interval. The saved

@@ -143,3 +143,4 @@ current state.
 | [0122](0122-music-source-library.md) | A personal library of music programs | Accepted |
 | [0123](0123-gesture-audition.md) | Draw automation and hear a draft in the mix | Accepted |
 | [0124](0124-inside-a-note.md) | Listen inside a note | Accepted |
+| [0125](0125-keeping-a-performance.md) | Keep a player's edits when the score changes | Accepted |

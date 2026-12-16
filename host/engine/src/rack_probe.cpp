@@ -500,6 +500,7 @@ void registerRackCapture(cmd::Registry& registry) {
             model::EditTxn& t = e.txn();
             model::MidiSource src;
             src = a.source;
+            src.musicBase.reset();  // a rack capture has no music recipe
             const Id mi = t.create(std::move(src));
             model::Take take;
             take.name = a.name;

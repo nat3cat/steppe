@@ -450,12 +450,15 @@ Result<Program> compile(std::string_view source, const Context& c,
         !(c.inspectOnly && score.report.size()))
         return Error("music.empty", "the score schedules no events", "/source",
                      "call play(signal,0,'C4',1), emit(signal,0,1) or note(0,'C4',1)");
+    if (c.edits && !score.midi)
+        return Error("music.edits", "the revised score no longer produces MIDI", "/edits",
+                     "choose leave to keep edits on the previous take");
     if (score.midi) {
         if (sound)
             return Error("music.output",
                          "a MIDI item cannot keep an audio effect, knob or instrument", "/source",
                          "use a score control and add instruments or effects on the track");
-        score.midi->canonicalize();
+        SUPPLE_TRY(finishMidi(b));
     } else if (!score.events.empty() && (score.frames < 1 || score.frames > 12000000)) {
         return Error("music.length", "a performance needs 1..12000000 audio frames", "/length",
                      "split long performances into shorter items");

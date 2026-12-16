@@ -21,6 +21,7 @@
 #include "file_platform.h"
 #include "heard_midi.h"
 #include "media_files.h"
+#include "music_midi.h"
 #include "recording.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/sha256.h"
@@ -761,6 +762,7 @@ void registerTakeCommands(cmd::Registry& registry) {
                         if (keep[i] && m.sequence.notes[i].channel != 9)
                             m.sequence.notes[i].pitch = static_cast<std::uint8_t>(*keep[i]);
                     m.sequence.canonicalize();
+                    music_code::preserveMidi(s, *tk, *source, m);
                 });
             } else {
                 // A pass or a fragment sounds differently from another: the item is written out
@@ -772,8 +774,10 @@ void registerTakeCommands(cmd::Registry& registry) {
                 detail::heardMidi(s, item, *tk, seq, 0.0, out);  // controls and sysex, placed
                 out.notes = model::soundingNoteList(s, *owner, seq.ppq, &sounded);
                 out.canonicalize();
-                txn.modify<model::MidiSource>(
-                    sourceId, [&](model::MidiSource& m) { m.sequence = std::move(out); });
+                txn.modify<model::MidiSource>(sourceId, [&](model::MidiSource& m) {
+                    m.sequence = std::move(out);
+                    m.musicBase.reset();
+                });
                 // The other takes are laid out alike, by plain repetition, so every take keeps
                 // the item's length and loop state.
                 for (const Id other : item.takes) {
@@ -797,8 +801,10 @@ void registerTakeCommands(cmd::Registry& registry) {
                         txn.modify<model::Take>(other, [&](model::Take& k) { k.source = target; });
                         replaced.push_back(*ot->source);
                     }
-                    txn.modify<model::MidiSource>(
-                        target, [&](model::MidiSource& m) { m.sequence = std::move(plain); });
+                    txn.modify<model::MidiSource>(target, [&](model::MidiSource& m) {
+                        m.sequence = std::move(plain);
+                        m.musicBase.reset();
+                    });
                 }
                 // Each take's offset and rate go back to 0 and 1 with the context rescaled to
                 // match, so every written note keeps its context beat (display, and any follow

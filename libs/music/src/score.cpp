@@ -407,6 +407,7 @@ int addEvent(lua_State* L, Event event, int root, int channel, bool pitched) {
         score.midi->notes.push_back({startTick, noteTicks, static_cast<std::uint8_t>(channel - 1),
                                      static_cast<std::uint8_t>(key),
                                      static_cast<std::uint8_t>(velocity), 0});
+        event.channel = channel;
         event.gain = .17 * event.velocity;
         voice = b.midiVoice;
     } else {

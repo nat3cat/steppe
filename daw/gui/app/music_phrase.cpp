@@ -67,6 +67,8 @@ void MusicPhrase::setScore(const json::Value& check,
     }
     if (!check.find("outline")) return;
     beats_ = check.find("length")->asDouble();
+    if (const auto* edits = check.find("edits"); edits && edits->find("period"))
+        beats_ = std::max(1. / 960, edits->find("period")->asDouble());
     std::map<std::string, int> voices;
     low_ = 127;
     high_ = 0;
@@ -78,6 +80,7 @@ void MusicPhrase::setScore(const json::Value& check,
         const float gain = static_cast<float>(e.find("gain")->asDouble());
         low_ = std::min(low_, pitch);
         high_ = std::max(high_, pitch);
+        if (e.find("by_hand")) beats_ = std::max(beats_, at + e.find("length")->asDouble());
         notes_.push_back({static_cast<int>(e.find("event")->asInt()),
                           static_cast<int>(e.find("line")->asInt()), pitch, voice, at,
                           at + e.find("length")->asDouble(), name, std::min(1.f, gain * 3)});
@@ -170,7 +173,8 @@ std::string MusicPhrase::caption(int note) const {
     constexpr const char* names[] = {"C",  "C#", "D",  "D#", "E",  "F",
                                      "F#", "G",  "G#", "A",  "A#", "B"};
     return (n.name.empty() ? std::string() : n.name + "    ") + names[n.pitch % 12] +
-           std::to_string(n.pitch / 12 - 1) + "    Line " + std::to_string(n.line);
+           std::to_string(n.pitch / 12 - 1) +
+           (n.line ? "    Line " + std::to_string(n.line) : "    Piano roll");
 }
 
 std::string MusicPhrase::reading(double v) const {
@@ -265,6 +269,7 @@ void MusicPhrase::paint(ui::Canvas& c) {
         const auto& n = notes_[i];
         const auto r = bar(n);
         auto color = theme.color(kVoices[static_cast<std::size_t>(n.voice) % std::size(kVoices)]);
+        if (!n.line) color = theme.color("track-orange");
         const bool active = head_ >= n.start && head_ < n.end;
         if (i == hover_)
             color = theme.color("ink");
@@ -272,7 +277,7 @@ void MusicPhrase::paint(ui::Canvas& c) {
             color = theme.color("accent");
         c.fillRound(r, 2, color.withAlpha(.40f + .4f * n.level));
         c.fillRound({r.x, r.y, std::min(5.f, r.w), r.h}, 2, color);
-        if (line_ == n.line || i == hover_) c.strokeRound(r, 2, color);
+        if ((n.line && line_ == n.line) || !n.line || i == hover_) c.strokeRound(r, 2, color);
     }
     // Outside the bar and over its neighbours: a line's highlight is on the edge.
     if (audio_ && selected_ > 0)
