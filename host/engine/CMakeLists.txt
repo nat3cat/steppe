@@ -235,6 +235,13 @@ if(SUPPLE_BUILD_TESTS)
   add_test(NAME engine.mcp-proxy
     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_proxy.py
             $<TARGET_FILE:${PRODUCT_SLUG}-engine> $<TARGET_FILE:${PRODUCT_SLUG}-mcp> --engine)
+  # Compose, reopen, play each instrument and render the portable music session.
+  if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
+    add_test(NAME engine.mcp-music-demo
+      COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/docs/demos/house-on-the-water/make_session.py
+              $<TARGET_FILE:${PRODUCT_SLUG}-engine>)
+    set_tests_properties(engine.mcp-music-demo PROPERTIES LABELS "engine;slow" TIMEOUT 300)
+  endif()
   # Phase 4 acceptance: an arrangement built and rendered over MCP with the
   # stock synth (dev and GCC debug presets only: a full synth render).
   if(SUPPLE_BUILD_PLUGINS AND CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)

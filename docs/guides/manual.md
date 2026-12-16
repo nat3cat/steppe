@@ -713,6 +713,9 @@ Try **Item → New music code…**. Start with **Rain glass** and press
 listen for the notes starting to overlap. Bring up **Edge** to hear the
 brighter partials in the first instant of each strike. Double-click a slider
 to return to its starting value. **Vary** gives the same rules a new seed.
+For a full session to take apart, try
+[A House on the Water](../demos/house-on-the-water/). One piano recording
+supplies the reed, drums, bass, bows and backwards swells.
 
 - The window starts with the current loop, or one bar at the playhead.
   Right-click empty space on a channel to start at that point instead. Set

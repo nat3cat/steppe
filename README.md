@@ -35,6 +35,11 @@ machine, but file formats and commands can still change.
   units, MIDI notation and DSP language. Built-in analysis measures loudness
   (BS.1770/R128), spectrum, pitch, envelope and stereo image, and compares
   renders against a reference.
+- **Music code.** Write a score, invent a playable instrument or turn a
+  recording into a kit. Hear changes in the mix, then keep the result as
+  a take or an editable automation item. The [music editor](docs/guides/manual.md#music-code)
+  and MCP share the same commands. In [A House on the Water](docs/demos/house-on-the-water/),
+  one piano recording becomes a five-piece band.
 - **Clip launcher & performance capture.** Organize scenes and clips beside the
   arrange view, launch quantized clips or whole scenes (including audio clips
   with take FX and per-pass fades, even under a pitch-keeping master playrate),
