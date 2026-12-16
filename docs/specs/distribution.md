@@ -21,6 +21,11 @@ stock directory already contains the player. In packages it scans
 under the same supervision as other non-stock modules. Stock-only
 copies for external hosts never include it.
 
+The build and the installed application ship the same self-contained
+skill. Its music guide links to copies of the example scores and Water
+Piano instrument in `skill/examples/`. Keep the originals with their
+session builders in `docs/demos/`.
+
 Fonts are a sibling `fonts/` directory to the installed skill. Installed
 paths take precedence over build-tree fallback; CMake's macOS GUI bundle
 also resolves resources and bridge/scanner helpers from its containing build tree. `engine exec` uses

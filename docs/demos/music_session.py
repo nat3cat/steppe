@@ -28,7 +28,7 @@ def temporary(parent=None):
 
 
 @contextmanager
-def session(engine: Path, path: Path, *, create: bool, plugin_path: Path | None = None):
+def session(engine: Path, path: Path, *, create: bool):
     with temporary() as folder:
         env = os.environ.copy()
         for key in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME",
@@ -36,10 +36,10 @@ def session(engine: Path, path: Path, *, create: bool, plugin_path: Path | None 
             directory = folder / key
             directory.mkdir(mode=0o700)
             env[key] = str(directory)
-        args = [engine, "--mcp", "--workdir", folder]
-        if plugin_path is not None:
-            args.extend(["--plugin-path", plugin_path])
-        server = spawn(args, env=env)
+        # Find the player exactly as an empty studio does. In particular, the
+        # developer's own library must not supply a missing song instrument.
+        env.update(SUPPLE_SCRIPT_LIBRARY="", CLAP_PATH="", VST3_PATH="")
+        server = spawn([engine, "--mcp", "--workdir", folder], env=env)
         try:
             client = Connection(server, 240)
             client.initialize(path.stem)
@@ -54,15 +54,6 @@ def session(engine: Path, path: Path, *, create: bool, plugin_path: Path | None 
             client.close()
         finally:
             stop(server, timeout=5, graceful=False)
-
-
-def script_player(engine: Path) -> Path:
-    """Keep plug-in discovery in the demo engine's own build tree."""
-    for parent in engine.parents:
-        player = parent / "plugins/clap/Script Player.clap"
-        if player.exists():
-            return player
-    raise FileNotFoundError("Build Script Player alongside the engine first")
 
 
 def build_demo(slug, write_and_check, description):

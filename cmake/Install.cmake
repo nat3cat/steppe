@@ -85,7 +85,7 @@ if(WIN32)
     set(runtime_inventory \"${package_dir}/windows-runtime.txt\")
     include(\"${PROJECT_SOURCE_DIR}/cmake/package/WindowsRuntime.cmake\")" COMPONENT Runtime)
 endif()
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/skill/" DESTINATION "${data_dest}/skill" COMPONENT Runtime)
+install(DIRECTORY "${CMAKE_BINARY_DIR}/skill/" DESTINATION "${data_dest}/skill" COMPONENT Runtime)
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/assets/fonts/" DESTINATION "${data_dest}/fonts" COMPONENT Runtime)
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY.md"
   DESTINATION "${doc_dest}" COMPONENT Runtime)

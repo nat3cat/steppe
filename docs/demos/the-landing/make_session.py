@@ -12,7 +12,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from music_session import build_demo, script_player, session, temporary
+from music_session import build_demo, session, temporary
 
 BOUNDS = dict(bounds="custom", start_beat=0, end_beat=48, tail_s=0)
 PARTS = (
@@ -201,10 +201,9 @@ def check_endings(run):
 
 
 def build(engine: Path, path: Path):
-    player = script_player(engine)
-    with session(engine, path, create=True, plugin_path=player) as run:
+    with session(engine, path, create=True) as run:
         third = write(run)
-    with session(engine, path, create=False, plugin_path=player) as run:
+    with session(engine, path, create=False) as run:
         instruments(run, "music.bring")
         before = mix(run, "earlier", path.with_name("earlier-answers.wav"))
         refresh(run, third)
@@ -212,7 +211,7 @@ def build(engine: Path, path: Path):
         band = players(run, third, path.parent / "Players")
         if before == after:
             raise AssertionError("The answers didn't change")
-    with session(engine, path, create=False, plugin_path=player) as run:
+    with session(engine, path, create=False) as run:
         instruments(run, "music.bring")
         for command, status, digest in ((None, "current", after), ("history.undo", "changed", before),
                                         ("history.redo", "current", after)):
@@ -223,8 +222,7 @@ def build(engine: Path, path: Path):
                 raise AssertionError(f"Different mix after {command or 'reopening'}")
         check_stairwell(run, third["hall"])
     print("Reopen, Undo and Redo reproduced both mixes exactly.")
-    with temporary() as studio, session(engine, studio / "empty.json", create=True,
-                                        plugin_path=player) as run:
+    with temporary() as studio, session(engine, studio / "empty.json", create=True) as run:
         for voice, key, expected in band:
             if strike(run, key, **voice) != expected:
                 raise AssertionError(f"A key changed on {voice['voice_file']}")

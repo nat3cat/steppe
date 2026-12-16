@@ -366,10 +366,11 @@ if the contents themselves include two closing brackets.
   the MIDI editor. Split a long part into sections before it reaches
   the 4 KiB Lua string limit.
 
-In **The Stolen Eighth**, the little whistle takes the last eighth note
-from each of six bars, then sings them back as a tune. In the source tree, open
-`docs/demos/stolen-eighth.lua` and try changing the last note of bar 4. Set the project to 7/8 at 126 BPM from bar 1, paste the
-code into a **56 beat** draft and press **Preview**.
+In [The Stolen Eighth](../../docs/demos/stolen-eighth.lua), the little
+whistle takes the last eighth note from each of six bars, then sings them
+back as a tune. Set the project to 7/8 at 126 BPM from bar 1, paste the
+code into a **56 beat** draft and press **Preview**. Change the last
+note of bar 4 and hear what happens to the reply.
 
 ### Give two lines the same lilt
 
@@ -1084,7 +1085,8 @@ comments behind. A table of pitches or sample starts can still reflect
 the performance.
 
 Try the [Water Piano](../../docs/demos/house-on-the-water/water-piano.instrument)
-in a new project.
+in a new project. The [original score](../../docs/demos/house-on-the-water/water-piano.lua)
+shows how the string, hammer and water fit together.
 
 1. Run `music.check` with `voice_file` set to the absolute filename and
    `include_source:true`. Save the returned `voice_hash` and pass it with

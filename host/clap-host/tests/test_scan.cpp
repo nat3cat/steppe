@@ -168,6 +168,10 @@ TEST_CASE("the agent skill ships beside the binary") {
     const auto skill = skillDir();
     REQUIRE(skill);
     CHECK(fs::is_regular_file(*skill / "SKILL.md"));
+    for (const auto* name :
+         {"stolen-eighth.lua", "glasshouse/mouth.lua", "house-on-the-water/skater.lua",
+          "house-on-the-water/water-piano.lua", "house-on-the-water/water-piano.instrument"})
+        CHECK(fs::is_regular_file(*skill / "examples" / name));
 }
 
 TEST_CASE("the stock folder's modules are scanned afresh, never from the cache") {

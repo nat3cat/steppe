@@ -12,7 +12,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from music_session import build_demo, script_player, session
+from music_session import build_demo, session
 
 LENGTH = 52
 BOUNDS = dict(bounds="custom", start_beat=0, end_beat=LENGTH, tail_s=0)
@@ -100,10 +100,9 @@ def change_one_note(run, item):
 
 
 def build(engine: Path, path: Path):
-    player = script_player(engine)
-    with session(engine, path, create=True, plugin_path=player) as run:
+    with session(engine, path, create=True) as run:
         score, roll, first = write(run)
-    with session(engine, path, create=False, plugin_path=player) as run:
+    with session(engine, path, create=False) as run:
         mix(run, "Score", path.with_name("as-written.wav"))
         for key in (33, 76, 93):
             trace = run("music.trace", item=score, key=key, hold=5, bins=12, limit=64)

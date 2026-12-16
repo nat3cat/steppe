@@ -54,7 +54,7 @@ add_subdirectory(daw)
 # The build's copy of the agent skill, where host::skillDir() looks in a build tree.
 add_custom_target(skill-tree ALL
   COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/skill
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/skill ${CMAKE_BINARY_DIR}/skill
+  COMMAND ${CMAKE_COMMAND} -Ddest=${CMAKE_BINARY_DIR}/skill -P ${PROJECT_SOURCE_DIR}/cmake/StageSkill.cmake
   COMMENT "Copying the agent skill into the build tree"
   VERBATIM)
 add_subdirectory(tests)

@@ -96,7 +96,12 @@ def main():
         assert "running" in result.stderr
         for suffix in ("-bridge", "-scanner"):
             assert (binary_dir / f"{slug}{suffix}{ext}").is_file()
-        assert (data / "skill/SKILL.md").is_file()
+        skill = data / "skill"
+        assert (skill / "SKILL.md").is_file()
+        example = "../examples/house-on-the-water/water-piano.instrument"
+        assert example in (skill / "guides/music-code.md").read_text(encoding="utf-8")
+        water = in_song("music.check", voice_file=str((skill / "guides" / example).resolve()))
+        assert water["instruments"] == ["Water Piano"], water
         assert (data / "fonts/Inter-Regular.ttf").is_file()
     print(f"Packaged smoke: GUI help/snapshot, {product['stock_plugins']} plugins, MCP failure, "
           "helpers, skill, fonts, playable MIDI and exported instrument passed")
