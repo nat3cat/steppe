@@ -2134,4 +2134,133 @@ TEST_CASE("music editor: keep code in a new project without binding a reused MID
     f.settle();
     CHECK(f.text("music.part") == "None…");
 }
+TEST_CASE("music editor: try the program's pedal with the player's expression and notes") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.type(R"(-- The hand lets go before the foot.
+local reach = control("Reach", 3, 1, 4)
+note(0, 48, .5)
+note(.5, 64, .5)
+note(1, 67, .5)
+note(1.5, 72, .5)
+note(3, 60, .5)
+
+pedal(0, reach)
+cc("expression", {{0, 38}, {2, 94, "slow"}, {3.5, 64, "lin"}}))");
+    f.settle();
+    REQUIRE(f.node("music.midi.lane").visible);
+    CHECK(f.text("music.midi.lane").starts_with("Damper pedal"));
+    CHECK(f.text("music.midi.info").starts_with("Code"));
+    CHECK_FALSE(f.node("music.midi.code").visible);
+    const auto b = f.node("music.phrase").bounds();
+    const auto value = [&] {
+        return f.node("music.phrase").hintAt({b.x + b.w * .55f, b.bottom() - 15}).name;
+    };
+    CHECK(value().starts_with("Value 127"));
+    CHECK(f.node("music.phrase").hintAt({b.x + 13, b.bottom() - 46}).name.find("Pedal") !=
+          std::string::npos);
+    f.click("music.write");
+    f.settle();
+    f.exec("midi.edit", requireValue(json::parse(R"({"item":"it_1","ops":[
+        {"op":"cc.set","number":64,"points":[{"beat":1.25,"value":50}]},
+        {"op":"cc.set","number":11,"points":[{"beat":1,"value":21}]},
+        {"op":"velocity","notes":[0],"velocity":44}]})")));
+    f.settle();
+    const auto version = f.app->head().version;
+    CHECK(f.text("music.midi.info").starts_with("Played"));
+    CHECK(value().starts_with("Value 50"));
+    auto& code = dynamic_cast<ui::Toggle&>(f.node("music.midi.code"));
+    REQUIRE(code.visible);
+    CHECK_FALSE(code.on());
+    // The same press commits the numeric edit and selects the code pedal.
+    f.fill("music.ctrl.1.value", "2.5");
+    f.click("music.midi.code");
+    f.settle();
+    REQUIRE(code.on());
+    f.click("music.midi.code");
+    f.settle();
+    CHECK(f.text("music.midi.info").find("Code changed") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-controllers.png");
+    f.fill("music.ctrl.1.value", "2.75");
+    f.click("music.midi.lane");
+    f.choose("Expression   ·   Ch 1");
+    f.settle();
+    REQUIRE(f.text("music.midi.lane").starts_with("Expression"));
+    f.click("music.midi.lane");
+    f.choose("Damper pedal   ·   Ch 1");
+    f.click("music.midi.code");
+    f.settle();
+    CHECK(code.on());
+    CHECK(value().starts_with("Value 127"));
+    CHECK(f.app->head().version == version);
+    SUBCASE("a new edit supersedes an earlier choice") {
+        f.exec("midi.edit", requireValue(json::parse(R"({"item":"it_1","ops":[
+            {"op":"cc.set","number":64,"points":[{"beat":1.5,"value":38}]}]})")));
+        f.settle();
+        REQUIRE(code.visible);
+        CHECK_FALSE(code.on());
+        CHECK(value().starts_with("Value 38"));
+    }
+    SUBCASE("listen both ways, write, then update lane ownership") {
+        f.click("music.keep-edits");
+        f.settle();
+        CHECK_FALSE(code.visible);
+        f.click("music.keep-edits");
+        f.settle();
+        CHECK(code.visible);
+        CHECK(code.on());
+        f.click("music.midi.lane");
+        f.choose("Expression   ·   Ch 1");
+        REQUIRE(code.visible);
+        CHECK_FALSE(code.on());
+        CHECK(f.text("music.midi.info").starts_with("Played"));
+        gui::test::snapshot(f.r(), "music-expression.png");
+        f.click("music.write");
+        f.settle();
+        REQUIRE(f.item()["take"].asString() == "tk_2");
+        const auto& s = f.app->head();
+        const auto& seq = s.midi.find(*s.takes.find(*model::Id::parse("tk_2"))->source)->sequence;
+        CHECK(seq.notes.front().velocity == 44);
+        const auto present = [&](int cc, int tick, int at) {
+            return std::any_of(seq.controls.begin(), seq.controls.end(), [&](const auto& p) {
+                return p.number == cc && p.tick == tick && p.value == at;
+            });
+        };
+        CHECK(present(11, 960, 21));
+        CHECK_FALSE(present(64, 1200, 50));
+        CHECK(present(64, 2640, 0));
+        f.click("music.midi.lane");
+        f.choose("Damper pedal   ·   Ch 1");
+        CHECK_FALSE(code.visible);
+        CHECK(f.text("music.midi.info").starts_with("Code"));
+    }
+}
+
+TEST_CASE("music editor: an erased pedal stays empty until the player chooses the written one") {
+    Studio f(false, true);
+    if (!f.music) return;
+    f.create();
+    f.type("note(0,60,.5)\npedal(0,control('Lift',3,1,4))");
+    f.click("music.write");
+    f.settle();
+    f.exec("midi.edit", requireValue(json::parse(R"({"item":"it_1","ops":[
+        {"op":"cc.clear","number":64}]})")));
+    f.settle();
+    REQUIRE(f.node("music.midi.code").visible);
+    CHECK(f.text("music.midi.info") == "Cleared by hand");
+    CHECK(f.node("music.controls").bounds().h >= 50);
+    gui::test::snapshot(f.r(), "music-controllers-small.png");
+    f.click("music.midi.code");
+    f.settle();
+    CHECK(f.text("music.midi.info").starts_with("Code"));
+    f.click("music.write");
+    f.settle();
+    CHECK_FALSE(f.item()["modified"].asBool());
+    CHECK_FALSE(f.node("music.midi.code").visible);
+    CHECK_FALSE(f.node("music.keep-edits").visible);
+    f.type("note(0,60,1)");
+    f.settle();
+    CHECK_FALSE(f.node("music.midi.lane").visible);
+}
 }  // namespace

@@ -1,7 +1,8 @@
 # ADR-0125. Keep a player's edits when the score changes
 
 **Status** Accepted for development on 2026-12-16. Extends
-[ADR-0121](0121-music-code.md).
+[ADR-0121](0121-music-code.md). [ADR-0127](0127-controller-lanes.md)
+extends the controller rule to scores that also write controllers.
 
 ## The question
 

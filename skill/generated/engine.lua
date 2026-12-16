@@ -1472,6 +1472,7 @@ q = nil
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
 ---@field expect_hash? string
 ---@field edits? string
+---@field code_lanes? string[] With edits=keep, use the program's version of these MIDI lanes. Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal.
 ---@field expect_midi_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
@@ -1489,7 +1490,7 @@ q = nil
 ---@field controls? table<string, number> Values by control name.
 ---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
 ---@field include_source? boolean Return the complete program after any patch. (default: false)
----@field outline? boolean List the first 1024 events or sample the underlying lane at 257 beats. (default: false)
+---@field outline? boolean List the first 1024 strikes and first 1024 MIDI controls separately, or sample the underlying automation lane at 257 beats. (default: false)
 ---@field at? number Trace notes or inspect a curve at this item-relative beat.
 ---@field job? boolean (default: false)
 
@@ -1567,6 +1568,7 @@ q = nil
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
 ---@field expect_hash? string
 ---@field edits? string
+---@field code_lanes? string[] With edits=keep, use the program's version of these MIDI lanes. Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal.
 ---@field expect_midi_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
@@ -1632,6 +1634,7 @@ q = nil
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
 ---@field expect_hash? string
 ---@field edits? string
+---@field code_lanes? string[] With edits=keep, use the program's version of these MIDI lanes. Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal.
 ---@field expect_midi_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string

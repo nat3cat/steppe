@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 #include "app_actions.h"
@@ -88,6 +89,7 @@ class MusicEditor {
         std::optional<model::Id> env, drawing;
         std::shared_ptr<const model::AutomationItem> base;
         std::string recipeHash, midiHash;
+        std::set<std::string> codeLanes;
         bool canKeep = false, keepEdits = false;
         bool pinned() const { return item || drawing; }
         double position = 0;
@@ -98,13 +100,15 @@ class MusicEditor {
         ui::Button *target = nullptr, *preview = nullptr, *write = nullptr, *voice = nullptr,
                    *live = nullptr, *examples = nullptr, *library = nullptr, *menu = nullptr,
                    *cost = nullptr, *material = nullptr, *part = nullptr, *report = nullptr,
-                   *inspect = nullptr;
+                   *inspect = nullptr, *midiLane = nullptr;
         ui::TextArea *code = nullptr, *readings = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
         ui::ScrollView* controls = nullptr;
         ui::Toggle *loop = nullptr, *mix = nullptr, *cover = nullptr, *keep = nullptr;
         ui::Label *liveLabel = nullptr, *laneInfo = nullptr, *editInfo = nullptr;
         ui::Button* copy = nullptr;
+        ui::Toggle* codeLane = nullptr;
+        ui::Label* midiInfo = nullptr;
         MusicPhrase* phrase = nullptr;
         MusicKeyboard* keys = nullptr;
         MusicInside* inside = nullptr;
@@ -142,6 +146,10 @@ class MusicEditor {
     void popup(ui::Node& anchor, std::vector<ui::MenuItem> items);
     void destination();
     enum class Material { Recording, Part };
+    void midiMenu();
+    void midiSelect();
+    void midiWidgets(ui::Node& right);
+    void midiDisplay(bool ready);
     void sourceActions();
     Status fromItem(model::Id item, Material kind);
     void material(Material kind);
@@ -224,6 +232,7 @@ class MusicEditor {
     std::uint64_t version_ = 0;
     double sampleRate_ = 0;
     Value examples_, gestures_, result_, knobs_;
-    std::string status_, voice_, playing_;
+    std::string status_, voice_, playing_, midiLane_;
+    bool canResetLane_ = false;
 };
 }  // namespace supple::gui

@@ -21,6 +21,7 @@ class MusicPhrase final : public ui::Node {
     std::function<void(int event, int line)> onInspect;
     void setScore(const json::Value& check,
                   std::shared_ptr<const model::SessionTimeMap> tempo = {});
+    void setMidiLane(const json::Value& report, const json::Value* lane);
     void setPending(bool waiting);
     void setPlayhead(double beat);
     void setLine(int line);
@@ -36,7 +37,7 @@ class MusicPhrase final : public ui::Node {
   private:
     struct Note {
         int number, line, pitch, voice;
-        double start, end;
+        double start, end, heldUntil;
         std::string name;
         float level;
     };
@@ -53,6 +54,13 @@ class MusicPhrase final : public ui::Node {
     std::string caption(int note) const;
     std::vector<Note> notes_;
     std::vector<Point> points_;
+    struct ControlPoint {
+        double beat;
+        int value;
+    };
+    std::vector<ControlPoint> controller_;
+    bool byHand_ = false, bend_ = false, cropped_ = false;
+    void drawController(ui::Canvas& c) const;
     std::vector<double> profile_;
     std::string unit_;
     std::shared_ptr<const model::SessionTimeMap> tempo_;

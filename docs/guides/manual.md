@@ -745,9 +745,15 @@ supplies the reed, drums, bass, bows and backwards swells.
 - Try moving a note a little late in the piano roll. Return to the code.
   **Keep piano-roll edits** is on, and your note is orange. Turn a score
   control and listen. Your note keeps its timing, length and touch.
-  **In mix** also plays controller changes such as pedal. Try switching
-  Keep off to compare with the score alone. Click **New take** to keep
-  the version you like. The earlier take is always there to return to.
+  Try switching Keep off to compare with the score alone. Click **New
+  take** to keep the version you like. The earlier take is always there.
+- Add `pedal(0, 3)` to a four-beat MIDI score. The thin tails in the
+  preview show which notes ring after the keys come up. Try moving
+  the lift in the piano roll. The pedal under the notes turns orange.
+  **Use code for this lane** lets you hear the original pedal while
+  keeping your other edits. Choose another controller by name to see
+  its curve. The reference voice follows the damper. Use **In mix** to
+  hear the channel's instrument respond to expression or pitch bends.
 - If two strikes could be the one you changed, Steppe stops and points
   to the passage. Revise it or turn Keep off to make a clean take.
   Keep is unavailable if the original notes are missing. Changes stay
@@ -765,6 +771,12 @@ supplies the reed, drums, bass, bows and backwards swells.
   along with the project when taking a live instrument to another machine.
 
 ### Answer the pianist
+
+For a quick example, write **Held question** to a new track. Open the
+item menu and choose **Answer with music code…**. Listen to the answer.
+Return to the MIDI item's code, turn **Lift** down and write another
+take. Update the answer from that MIDI item. The whistle can come in
+earlier because the pedal comes up sooner.
 
 Record a few notes with the damper pedal, then take your hands off
 the keys for a beat. Right-click the MIDI item and choose **Answer with

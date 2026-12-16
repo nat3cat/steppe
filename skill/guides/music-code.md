@@ -390,6 +390,52 @@ Accepted scale names are `major`, `minor`, `harmonic_minor`, `melodic_minor`, `d
 | Sample rate | `8,000..384,000` Hz |
 | Voice sample magnitude | Finite and `<= 1e6` before gain and pan |
 
+## Write a pedal and a swell
+
+Try this in a four-beat item. The fingers leave the first three keys
+before the foot comes up. Move **Lift** across the last note to hear
+how the chord clears.
+
+```lua
+local lift = control("Lift", 2.8, 1.5, 4)
+note(0,   "A2", .5, 75)
+note(.5,  "E4", .5, 64)
+note(1,   "B4", .5, 67)
+note(2.5, "C5", .5, 83)
+pedal(0, lift)
+cc("expression", {{0, 48}, {2, 112, "slow"}, {3.9, 54, "lin"}})
+```
+
+The reference sound follows the pedal. Use `mix:true` on a channel
+with an instrument that responds to expression to hear the swell.
+On a check, `outline:true` gives the finger `length` and, for a held
+note, its longer `ring` in beats. `midi_outline` shows up to 1024
+controller changes. Compare its size with `midi_controls`.
+
+- `pedal(beat, duration, {channel=1, depth=127})` presses and lifts.
+  Depth can be 64–127. Touching spans lift before the next press.
+  Leave a tick for the lift, which falls on the last tick if the
+  span reaches the end of the score. For half-pedalling write CC64
+  directly. Use only one method on each channel.
+- `cc(64, .5, 42)` sends a single change. For a sequence give pairs
+  of beat and value (0–127) in time order. A third field shapes the
+  approach to that point. Use `step` for a jump, `lin` for a straight
+  ramp, `slow` to ease in or `fast` to ease out. Ramps take up to 16
+  steps per beat. Use a CC number or a [piano-roll name](notation.md)
+  such as `sustain`, `expression`, `breath` or `cutoff`.
+- `midi_control(part_controls())` copies every controller from a MIDI
+  part. It also accepts one entry, such as
+  `midi_control({kind="bend", beat=2, value=-1024})`. Both `cc` and
+  `midi_control` accept a final settings table, for example
+  `{at=.5, channel=2}` to delay by half a beat and move to channel 2.
+  Give different controller numbers separate ticks if order matters.
+  For example, send a parameter number first and give its value at
+  least `1/960` beat later. Steppe refuses a change that would put
+  data entry before the selection.
+- Stay inside the item. Include at least one note. At most 4096
+  controller changes fit, counting both ends of each pedal and the
+  steps in every swell. For a dense passage split the performance.
+
 ## Answer a MIDI performance
 
 Select a MIDI item and choose **Answer with music code…**. In **After
@@ -423,6 +469,11 @@ report("First pedal or controller", part_controls()[1] or "none")
   or the end of the part. The pedal is per channel. A release on the same
   tick as a pedal change goes first. A long ring costs real rendering
   time. Try `duration=math.min(n.ring, 3)` for a sound that dies away.
+- `part_pedals()` gives each press in order with `beat`, `duration`,
+  initial `depth` and `channel`. When `lifted` is true you can have
+  another voice enter at `p.beat + p.duration`. A press held to the cut
+  ends there with `lifted=false`. A press on the final tick leaves
+  no room for `pedal()` to lift. Copy it with `midi_control` instead.
 - `part_controls()` returns events with `beat`, `channel`, `kind`,
   `number` and `value`. For the damper, look for `kind == "cc"` and
   `number == 64`. A value of 64 or more holds notes. Other kinds are
@@ -831,8 +882,17 @@ release. If `edits.unchanged` is true, this edit sounds the same on
 the piano roll. Compare `edits.code_notes` with the addition count
 to see how much the program still plays.
 
+Look at `midi_lanes` too. Editing one pedal lift puts the whole
+pedal lane in the player's hands. Its `owner` is `played` or, if the
+player erased the lane, `cleared`. An untouched lane follows the
+program. When `code_changed` and `player_changed` are both true, listen
+to both alternatives. Add `"code_lanes":["ch1:cc64"]` to try just the
+program's pedal on channel 1 with the player's other edits. Use the IDs
+from the check. Coarse and fine messages share a lane, as do bank and
+program changes.
+
 Remove `outline` and listen with `music.preview`. Add `mix:true`
-to hear the channel's instrument and the pedal. Send the same revision
+to hear how the channel's instrument responds to the controllers. Send the same revision
 without `mix` to `music.write`. On `music.stale` read the item again.
 The default `edits:"leave"` gives you the score alone on its own take.
 The earlier take keeps all the edits either way.

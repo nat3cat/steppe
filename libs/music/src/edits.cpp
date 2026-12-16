@@ -166,7 +166,7 @@ Status merge(const EditedMidi& edits, const Lines& lines, CarriedMidi& stats, mi
     const auto& played = edits.played;
     const auto& fresh = stats.generated;
     if (!bounded(base) || !bounded(played) || base.length != fresh.length || base.notes.empty() ||
-        !base.controls.empty() || !base.sysex.empty())
+        base.controls.size() > kPartLimit || !base.sysex.empty())
         return Error("music.edits", "the original and edited notes need compatible 960 PPQ sources",
                      "/edits",
                      "keep the previous take and request a new one with edits set to leave");
@@ -277,7 +277,6 @@ Status merge(const EditedMidi& edits, const Lines& lines, CarriedMidi& stats, mi
         return Error("music.edits", "too many notes for one merged take", "/edits",
                      "keep at most 32768 notes, or leave the edits on the previous take");
     stats.codeNotes = static_cast<int>(dest.notes.size() - added.size());
-    stats.unchanged = dest == played;
     return {};
 }
 }  // namespace

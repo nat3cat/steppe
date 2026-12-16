@@ -26,6 +26,20 @@
 namespace supple::gui {
 namespace {
 using namespace music_ui;
+// Leave one complete knob row at the minimum window size, even with
+// both a piano-roll edit and a changed controller lane.
+class ScoreSettings final : public ui::Node {
+  public:
+    ScoreSettings() : Node("music.settings") {
+        layout.dir = Dir::Column;
+        layout.width = SizeRule::fixed(248);
+    }
+    void arrange(const ui::Canvas& c, const ui::Rect& r) override {
+        layout.gap = std::clamp(4.f + (r.h - 384.f) / 12.f, 4.f, 8.f);
+        Node::arrange(c, r);
+    }
+};
+
 ui::MenuItem entry(std::string text, std::function<void()> callback, bool enabled = true) {
     ui::MenuItem result;
     result.label = std::move(text);
@@ -160,6 +174,7 @@ void MusicEditor::moveToProject(Draft& draft) const {
     draft.base.reset();
     draft.recipeHash.clear();
     draft.midiHash.clear();
+    draft.codeLanes.clear();
     draft.canKeep = draft.keepEdits = false;
     draft.modified = false;
 }
@@ -229,6 +244,7 @@ void MusicEditor::load(Draft draft, bool keepFile) {
     strike_ = {Action::Preview};
     ++revision_;
     draft_ = std::move(draft);
+    midiLane_.clear();
     cover_ = false;
     lane_.reset();
     drawings_ = {};
@@ -315,6 +331,10 @@ void MusicEditor::follow() {
                         draft_.keepEdits = info->keepEdits;
                     draft_.canKeep = info->canKeep;
                     draft_.midiHash = info->midiHash;
+                    // A new edit in the piano roll gets heard before we ever
+                    // offer to replace it with this program's controller lane.
+                    draft_.codeLanes.clear();
+                    canResetLane_ = false;
                 }
                 draft_.modified = info->modified;
             }
@@ -483,10 +503,7 @@ Status MusicEditor::show() {
     w_.readings->onCancel = [this] { panel_.root().focus(w_.code); };
     w_.readings->visible = false;
 
-    auto& right = body.emplace<ui::Node>("music.settings");
-    right.layout.dir = Dir::Column;
-    right.layout.width = SizeRule::fixed(248);
-    right.layout.gap = 8;
+    auto& right = body.emplace<ScoreSettings>();
     auto& target = row(right, "music.target.row", 26);
     w_.info = &label(target, "music.place", "");
     w_.info->layout.width = SizeRule::fraction();
@@ -549,6 +566,7 @@ Status MusicEditor::show() {
         "Keep the notes and controllers you played. Switch off to hear just the code.";
     w_.editInfo = &label(right, "music.edits.info", "");
     w_.editInfo->layout.height = SizeRule::fixed(22);
+    midiWidgets(right);
     w_.liveLabel = &label(right, "music.live.label", "Playable instrument", true);
     w_.liveLabel->layout.height = SizeRule::fixed(20);
     w_.voice = &button(right, "music.voice", "", [this] { voices(); });
@@ -667,10 +685,13 @@ void MusicEditor::refresh() {
     const bool onlyKeys = instrumentOnly();
     show(*w_.keys, !gesture && !voice_.empty());
     const bool edited = draft_.modified && !draft_.midiHash.empty();
-    const bool showInstrument = !gesture && (!edited || (checked_ && audio));
+    const bool midi = !gesture && !checkedSource_.empty() && !draft_.source.empty() &&
+                      str(result_, "kind") == "midi";
+    const bool showInstrument = !midi && !gesture && (!edited || (checked_ && audio));
+    midiDisplay(ready);
     show(*w_.voice, showInstrument);
     show(*w_.live, showInstrument);
-    show(*w_.liveLabel, !edited || showInstrument);
+    show(*w_.liveLabel, gesture || showInstrument);
     show(*w_.keep, edited);
     enable(*w_.keep, ready && draft_.canKeep);
     w_.keep->setOn(draft_.keepEdits);
@@ -680,8 +701,10 @@ void MusicEditor::refresh() {
                            : !draft_.keepEdits ? "Edits stay on the earlier take"
                                                : "Keep the player's notes";
         if (const auto* e = result_.find("edits"); e && checked_ && draft_.keepEdits) {
-            info = std::to_string(e->find("removed")->asInt()) + " removed    ·    " +
-                   std::to_string(e->find("added")->asInt()) + " added";
+            const auto removed = e->find("removed")->asInt(), added = e->find("added")->asInt();
+            info = removed || added ? std::to_string(removed) + " removed   ·   " +
+                                          std::to_string(added) + " added"
+                                    : "No note edits";
             if (const auto controls = e->find("controls")->asInt())
                 info += "    ·    " + std::to_string(controls) + " controls";
         }
@@ -783,7 +806,7 @@ void MusicEditor::refresh() {
         else if (edited && draft_.keepEdits) {
             const auto* e = checked_ ? result_.find("edits") : nullptr;
             line = e && e->find("unchanged")->asBool()
-                       ? "Same notes as the current take. Your piano-roll notes are orange."
+                       ? "Same performance as the current take. The player’s edits are orange."
                        : "Your piano-roll notes are orange. Use In mix to hear the track and "
                          "controllers.";
         } else if (draft_.modified)
@@ -794,7 +817,8 @@ void MusicEditor::refresh() {
                                                   : "Ctrl+Enter to hear the mix    •    Includes "
                                                     "effects, sends and master processing";
         else if (str(result_, "kind") == "midi")
-            line = "MIDI preview uses a reference voice. The written notes play through the track.";
+            line =
+                "The reference voice follows the pedal. Use In mix to hear the track instrument.";
         else
             line =
                 "Ctrl+Enter to preview    •    Ctrl+drag a digit to tune    •    Double-click a "
@@ -1373,7 +1397,14 @@ void MusicEditor::run(Request r) {
     if (!draft_.midiHash.empty() &&
         (r.action == Action::Check || r.action == Action::Preview || r.action == Action::Write)) {
         args["expect_midi_hash"] = draft_.midiHash;
-        if (draft_.keepEdits) args["edits"] = "keep";
+        if (draft_.keepEdits) {
+            args["edits"] = "keep";
+            if (!draft_.codeLanes.empty()) {
+                auto lanes = Value::array();
+                for (const auto& lane : draft_.codeLanes) lanes.push_back(lane);
+                args["code_lanes"] = std::move(lanes);
+            }
+        }
     }
     const bool mix = r.action == Action::Preview && !r.event && r.key < 0 && (mix_ || draft_.env);
     if (!draft_.env && !draft_.item && (r.action == Action::Write || mix)) {
@@ -1467,6 +1498,7 @@ void MusicEditor::checked(const Value& report) {
                      [this](const auto& s) { return s.asString() == voice_; }))
         voice_ = names.empty() ? "" : names.front().asString();
     w_.phrase->setScore(report, tempo_);
+    midiSelect();
     w_.code->setMarks({});
     if (str(report, "kind") != "audio" || draft_.env) showCode();
     if (analysis) {
@@ -1591,8 +1623,10 @@ void MusicEditor::completed(const Job& job, const Value& result) {
             }
             draft_ = std::move(*next);
             cover_ = false;
-            if (gesture) {
-                drawings_ = app_.head().autoItems;
+            if (gesture) drawings_ = app_.head().autoItems;
+            if (gesture || !draft_.midiHash.empty()) {
+                // Recompute lane ownership against this take, even when the
+                // notes we wrote sound identical to the previous check.
                 checked_ = false;
                 if (w_.code) due_ = Clock::now();
             }

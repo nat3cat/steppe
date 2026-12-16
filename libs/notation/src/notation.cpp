@@ -1193,28 +1193,10 @@ class Compiler {
                                                      static_cast<std::uint8_t>(lane.channel),
                                                      static_cast<std::uint8_t>(lane.number), v});
             };
-            if (havePrevious && tick > previousTick && shape != "step") {
-                const auto interval = std::max(1, result_.sequence.ppq / 16);
-                int lastValue = previousValue;
-                // Check the remaining distance before advancing: a pickup
-                // can put this segment within one interval of INT64_MAX.
-                for (auto when = previousTick; tick - when > interval;) {
-                    when += interval;
-                    double phase = double(when - previousTick) / double(tick - previousTick);
-                    if (shape == "slow")
-                        phase *= phase;
-                    else if (shape == "fast")
-                        phase = 1 - (1 - phase) * (1 - phase);
-                    const int v = static_cast<int>(
-                        std::lround(previousValue + (value - previousValue) * phase));
-                    if (v != lastValue) {
-                        emit(when, v);
-                        lastValue = v;
-                    }
-                }
-                emit(tick, value);
-            } else
-                emit(tick, value);
+            if (havePrevious)
+                interpolateLane(previousTick, previousValue, tick, value, result_.sequence.ppq,
+                                shape, emit);
+            emit(tick, value);
             previousTick = tick;
             previousValue = value;
             havePrevious = true;

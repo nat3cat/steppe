@@ -7,12 +7,9 @@
 #include <algorithm>
 #include <array>
 
-namespace supple::music::detail {
-namespace {
-using Tick = std::int64_t;
-using Kind = midi::ControlKind;
-
-const char* kindName(Kind kind) {
+namespace supple::music {
+const char* controlKindName(midi::ControlKind kind) {
+    using Kind = midi::ControlKind;
     switch (kind) {
         case Kind::CC:
             return "cc";
@@ -28,12 +25,44 @@ const char* kindName(Kind kind) {
     return nullptr;
 }
 
+namespace detail {
+namespace {
+using Tick = std::int64_t;
+using Kind = midi::ControlKind;
+
 void charge(lua_State* L, std::size_t count) {
     auto& b = builder(L);
     if (++b.partReads > 256 || count > 65536 - b.partEntries)
         fail(L, "music.limit",
              "read at most 65536 part entries in 256 calls. Keep the list and reuse it");
     b.partEntries += count;
+}
+
+struct Span {
+    Tick start, stop;
+    int channel, depth;
+    bool lifted = false;
+};
+// Preserve the depth of the press. Depth changes above the threshold
+// belong to one span and are still available through part_controls().
+std::vector<Span> pedalSpans(const midi::Sequence& seq) {
+    std::vector<Span> spans;
+    std::array<std::size_t, 16> down{};  // one-based span, 0 for pedal up
+    for (const auto& c : seq.controls) {
+        if (c.kind != Kind::CC || c.number != 64) continue;
+        auto& index = down[c.channel];
+        if (c.value >= 64 && !index) {
+            spans.push_back({c.tick, seq.length, c.channel, c.value});
+            index = spans.size();
+        } else if (c.value < 64 && index) {
+            auto& span = spans[index - 1];
+            span.stop = c.tick;
+            span.lifted = true;
+            index = 0;
+        }
+    }
+    std::erase_if(spans, [](const auto& span) { return span.stop <= span.start; });
+    return spans;
 }
 
 int missing(lua_State* L) {
@@ -44,16 +73,18 @@ int missing(lua_State* L) {
     return fail(L, "music.part", "this score needs a MIDI part");
 }
 
+}  // namespace
+
 // Each pair of edges is an interval with CC64 down. The last change at a
 // tick wins for subsequent releases. As in the plan, a note-off precedes
 // control changes on its own tick. A restrike damps a sustained key, but never shortens the
 // player's original finger gate. Channels have their own dampers.
 std::vector<Tick> rings(const midi::Sequence& seq) {
     std::array<std::vector<Tick>, 16> pedals;
-    for (const auto& c : seq.controls) {
-        if (c.kind != Kind::CC || c.number != 64) continue;
-        auto& edges = pedals[c.channel];
-        if ((edges.size() % 2 == 1) != (c.value >= 64)) edges.push_back(c.tick);
+    for (const auto& span : pedalSpans(seq)) {
+        auto& edges = pedals[span.channel];
+        edges.push_back(span.start);
+        edges.push_back(span.stop);
     }
     std::array<Tick, 16 * 128> next;
     next.fill(seq.length);
@@ -73,6 +104,7 @@ std::vector<Tick> rings(const midi::Sequence& seq) {
     return result;
 }
 
+namespace {
 int part(lua_State* L) {
     arity(L, 0, 1, "use part() or part(fallback_notes)");
     auto& b = builder(L);
@@ -98,6 +130,31 @@ int part(lua_State* L) {
     return 1;
 }
 
+int partPedals(lua_State* L) {
+    arity(L, 0, 0, "use part_pedals()");
+    const auto* seq = builder(L).context.part;
+    if (!seq) return missing(L);
+    const auto spans = pedalSpans(*seq);
+    charge(L, spans.size());
+    lua_createtable(L, static_cast<int>(spans.size()), 0);
+    for (std::size_t i = 0; i < spans.size(); ++i) {
+        const auto& span = spans[i];
+        lua_createtable(L, 0, 5);
+        lua_pushnumber(L, static_cast<double>(span.start) / 960.);
+        lua_setfield(L, -2, "beat");
+        lua_pushnumber(L, static_cast<double>(span.stop - span.start) / 960.);
+        lua_setfield(L, -2, "duration");
+        lua_pushinteger(L, span.channel + 1);
+        lua_setfield(L, -2, "channel");
+        lua_pushinteger(L, span.depth);
+        lua_setfield(L, -2, "depth");
+        lua_pushboolean(L, span.lifted);
+        lua_setfield(L, -2, "lifted");
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    return 1;
+}
+
 int partControls(lua_State* L) {
     arity(L, 0, 0, "use part_controls()");
     auto& b = builder(L);
@@ -112,7 +169,7 @@ int partControls(lua_State* L) {
         lua_createtable(L, 0, 5);
         lua_pushnumber(L, static_cast<double>(c.tick) / 960.);
         lua_setfield(L, -2, "beat");
-        lua_pushstring(L, kindName(c.kind));
+        lua_pushstring(L, controlKindName(c.kind));
         lua_setfield(L, -2, "kind");
         lua_pushinteger(L, c.channel + 1);
         lua_setfield(L, -2, "channel");
@@ -148,7 +205,7 @@ Status validatePart(const midi::Sequence& seq) {
     last = 0;
     for (const auto& c : seq.controls) {
         const bool bend = c.kind == Kind::PitchBend;
-        if (c.tick < last || c.tick >= seq.length || !kindName(c.kind) || c.channel >= 16 ||
+        if (c.tick < last || c.tick >= seq.length || !controlKindName(c.kind) || c.channel >= 16 ||
             c.number > 127 ||
             (c.kind != Kind::CC && c.kind != Kind::PolyPressure && c.number != 0) ||
             c.value < (bend ? -8192 : 0) || c.value > (bend ? 8191 : 127))
@@ -162,7 +219,9 @@ void bindPart(lua_State* L) {
     const auto* seq = builder(L).context.part;
     lua_register(L, "part", part);
     lua_register(L, "part_controls", partControls);
+    lua_register(L, "part_pedals", partPedals);
     lua_pushnumber(L, seq ? static_cast<double>(seq->length) / 960. : 0.);
     lua_setglobal(L, "part_beats");
 }
-}  // namespace supple::music::detail
+}  // namespace detail
+}  // namespace supple::music

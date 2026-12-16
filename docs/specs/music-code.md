@@ -90,6 +90,66 @@ Visit at most 65,536 entries across scheduling calls, including voices
 skipped by name. Limit empty-list calls to 256 since an emptied Lua table
 can still contain many allocated slots.
 
+### MIDI expression
+
+[ADR-0127](../decisions/0127-controller-lanes.md) covers the controller
+ownership rules. Write controllers with at least one `note()`. Times
+are source beats, rounded to 960 PPQ, at or after tick zero and strictly
+before the end of the sequence. The channel defaults to 1.
+
+- `pedal(beat, duration [, {channel, depth}])` writes CC64 at depth
+  64–127 (default 127) and then zero. A lift at the score's end moves
+  left to the final playable tick. Both ticks must fit and be distinct.
+  Spans can touch, in which case lift precedes press even if the
+  calls were reversed. Refuse overlapping spans or a mixture of spans
+  and explicit CC64 messages on one channel.
+- `cc(name_or_number, beat, value [, settings])` writes a value in 0–127.
+  `cc(name_or_number, points [, settings])` accepts a dense list of
+  `{beat, value [, shape]}` in chronological order. Use controller
+  numbers 0–127 or the names from [notation B.8](notation.md#b8-lanes-controllers-bend-pressure).
+  `step` is the default. `lin`, `slow` and `fast` lead **into** their point.
+  The common interpolator visits each interior 60-tick step and skips
+  repeated intermediate values.
+- `midi_control(entry_or_list [, settings])` accepts one or more
+  `part_controls()` entries. Omitted channels default to 1. `number`
+  is required on `cc` and `poly` and otherwise absent or zero.
+  `settings` for this function and `cc` can specify a shift `at`
+  in quarter beats and a replacement `channel` in 1–16.
+
+The same canonical MIDI order applies as in the piano roll. Changes to
+one controller at one tick retain their order, with identical neighbours
+coalesced. Different numbers can be reordered at a tick. Use separate
+ticks where order matters. With one channel and tick, refuse a parameter
+selection followed by data entry, a registered parameter selection
+followed by a non-registered one, or Reset All Controllers followed by
+a lower-numbered control. Sorting would reverse the instruction. A
+canonical `part_controls()` copy already has the stored order.
+A program can schedule at most 4096 control messages,
+including lifts and ramp points, before coalescing. Also bound the sum of
+ramp spans in 60-tick steps to 262144. Invalid points, fields and
+conflicts between spans fail at the call.
+
+The reference voice follows sustain with the same rules as `part()`.
+The event's `length` remains its finger duration. An extended gate
+adds `ring` in quarter beats, includes that time in `end_frame`,
+active-event queries and the reference render cost. A reference
+preview reports `reference_controllers:["sustain"]`. Use `mix:true`
+to hear the track's actual controller response.
+
+For MIDI, `music.check`, `music.preview` and `music.write` give the
+total `midi_controls` and a `midi_lanes` list. Each lane gives its
+`id`, `events` and `owner` (`code`, `played` or `cleared`). With
+`edits:"keep"`, `code_changed` and `player_changed` compare each
+candidate with the preceding program's lane. `code_events` and
+`played_events` count the two versions even if one is empty. Without a
+comparison both flags are false and the played count is zero. Include
+a lane the new program drops in the comparison even if it now has
+zero events. Return all lane IDs even for a dense poly-pressure
+performance, so any lane can be returned to the score. `outline:true` on a check adds `midi_outline`, the first
+1024 resulting controls in the form returned by `part_controls()`,
+plus their lane id in `lane`. `music::controllerLane` and
+`music::controlKindName` give the same identifiers to C++ callers.
+
 ### Keys, time and stereo placement
 
 `by_key(table [, fallback])` freezes a table of finite numbers indexed
@@ -282,10 +342,22 @@ read the comparison sequences.
    bring that note back. Also refuse a new same-key overlap with a
    played addition, including a moved or extended gate entering the
    player's note. Existing overlaps may stay.
-5. Retain the played sequence's period, controls and system-exclusive
-   events at their original ticks. Refuse any remaining code note
-   outside that period. These refusals give `music.edits.conflict`
-   at the revised program's note. The session stays untouched.
+5. Retain the played sequence's period and system-exclusive events.
+   For each controller lane take the new program's entire lane if the
+   player left it alone. Otherwise keep every played point at its
+   original time, including an empty lane if the player cleared it.
+   An optional nonempty `code_lanes` list restores specific lanes to
+   the program while keeping all the other edits. Unknown or duplicate
+   identifiers and using the list without `keep` give `music.edits`.
+   Refuse a new code note or control outside the played period with
+   `music.edits.conflict`. The session stays untouched.
+
+Lane IDs group messages by channel and function. For channel 1 the
+damper is `ch1:cc64`. Controllers 1–31 share an ID with their fine
+controls 33–63. Two groups take precedence over that pairing.
+`ch1:program` includes bank selection (0, 32) and program changes.
+`ch1:parameters` includes 6, 38 and 96–101. The remaining kinds use
+`ch1:bend`, `ch1:pressure` and, for poly pressure on key 60, `ch1:poly60`.
 
 The program can still schedule up to 16,384 events. The edited sequence
 and result may hold up to 32,768 notes, 65,536 controls and 16,384
@@ -301,12 +373,11 @@ addition has `by_hand:true` and `line:0`. A MIDI event's `note_index`
 is its zero-based position in the resulting `midi.notes` list. Identical
 duplicates share the same index. The one-based `event` follows scheduling
 order for a plain score and the final note order for `edits:"keep"`.
-The reference sound plays
-the resulting notes. Use `mix:true` for the track, controllers and
-item playback settings. A fully crossed-out phrase may be silent.
+The reference sound plays the resulting notes and damper. Use `mix:true`
+for the track, all controllers and item playback settings. A fully crossed-out phrase may be silent.
 
 The new take records the pure program hash and, where needed, its
-original notes as [a MIDI base](session-model.md#take-music-recipes-schema-225).
+original sequence as [a MIDI base](session-model.md#take-music-recipes-schema-225).
 The internal edit checks the previous performance's `basis_hash` and
 any distinct `played_hash` before attaching it. Branch replay reads
 the stored result and never evaluates the score or merges notes again.
@@ -537,7 +608,12 @@ part without a fallback gives `music.part`. `part_controls()` reads a
 fresh list of `{beat, channel, kind, number, value}` with one-based
 channels. Kinds are `cc`, `program`, `pressure`, `poly` and `bend`.
 Only CC and poly pressure use `number`. Pitch bend ranges from −8192 to 8191.
-The two readers together can return 65,536 entries in up to 256 reads.
+`part_pedals()` returns positive-length spans in press order, with
+`beat`, `duration`, `channel`, the initial `depth` and a boolean
+`lifted`. A pedal still down at the end has `lifted=false` and runs
+to the edge. Repeated depth changes above the threshold belong to one
+span. Use `part_controls()` for all the values. The three part readers
+together can return 65,536 entries in up to 256 reads.
 
 `duration` measures the finger gate. `ring` includes a damper held at
 note-off (CC64 at least 64, same channel). End the extension at pedal-up,

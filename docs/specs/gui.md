@@ -2534,6 +2534,21 @@ Turning Keep off leaves the changes on the earlier take. Always use
 the current MIDI hash when submitting a revision. Undo in the code
 field must never reinstate an earlier piano-roll snapshot.
 
+A thin tail shows a note held by the damper after key release. A MIDI
+score with controller changes offers a lane selector in the instrument
+area. Draw the chosen lane under the notes, orange for the player's
+version and teal for the score. A raw pitch bend has a centre line.
+Show its value and time on hover. Use the check's first 1024 controls
+and stop at the last known point of a truncated lane. Keep a count
+for grouped lanes with different message types or numbers and omit
+the curve rather than joining unrelated values.
+
+**Use code for this lane** applies to a changed or cleared lane
+when Keep is on. Apply each choice to checks, audition and the next
+take. The choices survive comparing with Keep off and on. Reset
+them on a new take, a different target or a fresh piano-roll edit.
+Like Keep they are performance choices outside the source undo stack.
+
 `ui.music.sample` starts the Turning tape program at the clicked audio
 item's start and targets a new channel. The Material menu puts selected
 audio items first. A write captures the original interval. The saved

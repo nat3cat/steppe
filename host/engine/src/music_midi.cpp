@@ -24,7 +24,8 @@ const midi::Sequence* originalMidi(const model::MidiSource& source,
                                               : nullptr;
     if (!original || original->ppq != 960 ||
         original->length != std::llround(recipe.length * 960) || original->notes.empty() ||
-        original->notes.size() > 16384 || !original->controls.empty() || !original->sysex.empty())
+        original->notes.size() > 16384 || original->controls.size() > 4096 ||
+        !original->sysex.empty())
         return nullptr;
     if (!unchanged && midiHash(*original) != recipe.outputHash) return nullptr;
     return original;

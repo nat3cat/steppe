@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 
+#include <supple/notation/lanes.h>
 #include <supple/notation/notation.h>
 #include "supple/base/chars.h"
 
@@ -29,14 +30,7 @@ inline const std::map<std::string, int>& dynamics() {
     return values;
 }
 
-inline const std::map<std::string, int>& ccNames() {
-    static const std::map<std::string, int> names = {
-        {"mod", 1},        {"breath", 2},     {"foot", 4},        {"porta_time", 5},
-        {"volume", 7},     {"pan", 10},       {"expression", 11}, {"sustain", 64},
-        {"porta", 65},     {"sostenuto", 66}, {"soft", 67},       {"legato", 68},
-        {"resonance", 71}, {"release", 72},   {"attack", 73},     {"cutoff", 74}};
-    return names;
-}
+using ::supple::notation::ccNames;
 
 inline std::optional<std::int64_t> integer(std::string_view text) {
     std::int64_t value = 0;

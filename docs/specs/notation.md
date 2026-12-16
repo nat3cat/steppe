@@ -359,6 +359,11 @@ voice drums ch 10 grid s len t vel 100 accent 127 ghost 40
 
 ### B.8 Lanes (controllers, bend, pressure)
 
+The public `supple/notation/lanes.h` provides `ccNames()` and
+`interpolateLane()` for both notation and [music code](music-code.md#midi-expression).
+The callback receives just the interior points. Each caller supplies
+the endpoints and preserves simultaneous changes on one controller.
+
 ```
 lane cc NUMBER|NAME [ch 1..16]
 lane bend [ch 1..16] [range SEMITONES]      # default range 2

@@ -435,6 +435,7 @@ Result<Program> compile(std::string_view source, const Context& c,
                              json::pointerJoin("/controls", key),
                              "use the names returned by music.check");
         }
+    SUPPLE_TRY(finishControllers(b));
     const bool sound = b.plan.masterSet || b.plan.echoTime || b.plan.roomTime ||
                        !score.instruments.empty() ||
                        std::any_of(score.controls.begin(), score.controls.end(),
@@ -461,6 +462,7 @@ Result<Program> compile(std::string_view source, const Context& c,
                          "a MIDI item cannot keep an audio effect, knob or instrument", "/source",
                          "use a score control and add instruments or effects on the track");
         SUPPLE_TRY(finishMidi(b));
+        SUPPLE_TRY(resolveLanes(b));
     } else if (!score.events.empty() && (score.frames < 1 || score.frames > 12000000)) {
         return Error("music.length", "a performance needs 1..12000000 audio frames", "/length",
                      "split long performances into shorter items");

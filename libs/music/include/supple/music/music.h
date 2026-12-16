@@ -42,6 +42,8 @@ struct EditedMidi {
     const midi::Sequence& generated;
     const midi::Sequence& played;
     bool loop = false;  // apply the ambiguity check across the played seam
+    // Selected controller lanes the writer explicitly returns to the score.
+    std::vector<std::string> codeLanes = {};
 };
 
 struct Context {
@@ -88,6 +90,7 @@ struct Event {
     bool byHand = false;      // player note, no source line
     int releaseVelocity = 0;  // MIDI 0..127
     int noteIndex = -1;       // zero-based in the resulting piano roll, MIDI only
+    double ring = 0;          // extended MIDI gate in quarter beats, zero unless sustained
 };
 
 struct VoiceCost {
@@ -95,6 +98,16 @@ struct VoiceCost {
     int line = 0, events = 0;
     std::size_t nodes = 0;
     std::uint64_t samples = 0;
+};
+// The controller names and grouped lane ids used by part_controls() and the editor.
+const char* controlKindName(midi::ControlKind kind);
+std::string controllerLane(const midi::Control& point);
+struct MidiLane {
+    std::string id;  // ch1:cc64, ch2:bend etc. Paired controllers share a lane.
+    std::size_t events = 0;
+    bool byHand = false, codeChanged = false;
+    bool playerChanged = false;  // stays true when explicitly returning this lane to code
+    std::size_t playedEvents = 0, codeEvents = 0;
 };
 struct CarriedMidi {
     midi::Sequence generated;  // the new pure output, before the player's changes
@@ -111,6 +124,7 @@ struct Score {
     std::map<std::string, std::vector<int>> instrumentKeys;  // sparse voices only
     std::optional<midi::Sequence> midi;
     std::optional<CarriedMidi> edits;
+    std::vector<MidiLane> midiLanes;
     std::vector<CurvePoint> curve;  // local automation points, mutually exclusive with notes
     std::uint64_t work = 0;
     std::vector<VoiceCost> costs;  // descending node samples

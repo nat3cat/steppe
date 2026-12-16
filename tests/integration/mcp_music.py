@@ -66,6 +66,20 @@ def main():
                 if not index:
                     original = item
                     original_track = track
+            # A matched pair of editor examples. Keep the fingers and move
+            # the pedal across the pause. The far player loses a chance to enter.
+            question = next(s["source"] for s in starters if s["name"] == "Held question")
+            echo = next(s["source"] for s in starters if s["name"] == "After the pedal")
+            ask = mirrored(run("write", new_track=True, source=question,
+                               controls={"Lift": .31}))["item"]
+            def whistles():
+                result = mirrored(run("check", source=echo, part=ask, outline=True))
+                return [n["beat"] for n in result["outline"] if n["instrument"] == "Whistle"]
+
+            early = whistles()
+            mirrored(run("write", item=ask, controls={"Lift": .72}))
+            assert early and min(early) < 2.88 and not whistles()
+
             # Opening or inserting a score copies text. Agent and editor can
             # agree on the exact revision even when another writer is active.
             rain = next(s for s in starters if s["name"] == "Rain glass")
@@ -252,6 +266,33 @@ def main():
                 assert saved(response["item"])["part"] == read["part"]
                 entry = mirrored(run("library.save", name="Bellows", item=response["item"]))
                 assert entry["material"] and entry["uses_part"] and "part" not in entry
+
+            # One column of the performance at a time. A new pedal would
+            # change the reply. Give only the pedal back to the score.
+            proposed = dict(item=part, edits="keep", source=text + (
+                "\npedal(0,3) cc('expression', {{0,20},{2,108,'lin'}})"))
+            kept = mirrored(run("check", outline=True, **proposed))
+            lanes = {v["id"]: v for v in kept["midi_lanes"]}
+            assert lanes["ch1:cc64"]["owner"] == "played"
+            assert lanes["ch1:cc64"]["code_changed"]
+            assert lanes["ch1:cc11"]["owner"] == "code"
+            assert kept["outline"][0]["ring"] == 1.85
+            assert kept["midi_controls"] == len(kept["midi_outline"]) == 35
+            assert [v["beat"] for v in kept["midi_outline"] if v["number"] == 64] == [.2, 1.85]
+            proposed["code_lanes"] = ["ch1:cc64"]
+            renewed = mirrored(run("check", outline=True, **proposed))
+            assert renewed["outline"][0]["ring"] == 3
+            assert renewed["outline"][0]["by_hand"]
+            assert all(lane["owner"] == "code" for lane in renewed["midi_lanes"])
+            heard = mirrored(run("preview", preview=False, include_audio=False, **proposed))
+            assert heard["reference_controllers"] == ["sustain"]
+            assert heard["midi_lanes"] == renewed["midi_lanes"]
+            wrote = mirrored(run("write", **proposed))
+            assert wrote["midi_lanes"] == heard["midi_lanes"]
+            copied = mirrored(run("check", part=part, outline=True, source=(
+                "local p=part_pedals() assert(#p==1 and p[1].duration==3 and p[1].lifted) "
+                "note(part()) midi_control(part_controls())")))
+            assert copied["midi_outline"] == renewed["midi_outline"]
 
             # The two players trade the same notes at different speeds. Both
             # the reveal and the stolen phrase come from the written bars.

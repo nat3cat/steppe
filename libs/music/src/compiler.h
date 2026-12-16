@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <supple/notation/notation.h>
+#include <array>
 #include <initializer_list>
 #include "plan.h"
 
@@ -37,6 +38,20 @@ struct Builder {
     std::size_t reportEntries = 0, reportBytes = 0;
     int instructions = 0;
     int midiVoice = -1;
+    struct Pedal {
+        std::int64_t end;
+        int depth;
+    };
+    std::array<std::map<std::int64_t, Pedal>, 16> pedals;
+    std::array<bool, 16> rawDamper{};
+    std::vector<midi::Control> controllers;
+    // A channel reset or parameter choice can be reversed by the
+    // piano roll's canonical ordering by controller number.
+    struct ControllerOrder {
+        bool selected = false, rpn = false, reset = false;
+    };
+    std::map<std::pair<std::int64_t, int>, ControllerOrder> ccOrder;
+    std::size_t controlCount = 0, rampSteps = 0;
     std::string errorCode, errorPath = "/source", errorHint;
     bool stringLimit = false;
     Builder(const Context& c, std::string_view text, const std::function<bool()>& stop)
@@ -67,7 +82,11 @@ struct Builder {
     int voice(lua_State* L, int root);
 };
 
+void bindControllers(lua_State* L);
+Status finishControllers(Builder& b);
 Status finishMidi(Builder& builder);
+Status resolveLanes(Builder& b);
+std::vector<std::int64_t> rings(const midi::Sequence& seq);
 
 inline Builder& builder(lua_State* L) { return **static_cast<Builder**>(lua_getextraspace(L)); }
 int line(lua_State* L);

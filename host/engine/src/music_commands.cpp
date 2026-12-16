@@ -29,6 +29,7 @@ struct Args {
     std::optional<std::string> env, automation, expectHash, edits, expectMidiHash;
     std::optional<std::string> part, expectPartHash;
     std::optional<std::vector<music_code::Replacement>> patch;
+    std::optional<std::vector<std::string>> codeLanes;
     bool cover = false, mix = false, includeSource = false;
     std::optional<double> position, length, at;
     std::optional<int> bar, seed, event, key;
@@ -81,6 +82,12 @@ schema::Schema<Args> argsSchema(Operation operation) {
                       schema::string().pattern(
                           "^(keep|leave)$",
                           "keep piano-roll changes or leave them on the previous take (default)"));
+        builder.field("code_lanes", &Args::codeLanes,
+                      schema::arrayOf(schema::string().minLength(1).maxLength(32))
+                          .minItems(1)
+                          .maxItems(4096)
+                          .doc("With edits=keep, use the program's version of these MIDI lanes. "
+                               "Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal."));
         builder.field(
             "expect_midi_hash", &Args::expectMidiHash,
             schema::string().pattern("^sha256:[a-f0-9]{64}$",
@@ -173,7 +180,8 @@ schema::Schema<Args> argsSchema(Operation operation) {
         builder
             .field("outline", &Args::outline,
                    schema::boolean().doc(
-                       "List the first 1024 events or sample the underlying lane at 257 beats."))
+                       "List the first 1024 strikes and first 1024 MIDI controls separately, "
+                       "or sample the underlying automation lane at 257 beats."))
             .defaultValue(false);
         builder.field("at", &Args::at,
                       schema::number().min(0).doc(
@@ -480,6 +488,7 @@ Value describeEvent(const music::Event& e, size_t index) {
                               {"instrument", e.instrument},
                               {"start_frame", e.start},
                               {"end_frame", e.end}});
+    if (e.ring > 0) out["ring"] = e.ring;
     if (e.channel) out["channel"] = e.channel;
     if (e.noteIndex >= 0) out["note_index"] = e.noteIndex;
     if (e.releaseVelocity) out["release_velocity"] = e.releaseVelocity;
@@ -536,6 +545,20 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
         for (size_t i = 0; i < score.events.size() && i < 1024; ++i)
             list.push_back(describeEvent(score.events[i], i));
         out["outline"] = std::move(list);
+        if (score.midi) {
+            auto points = Value::array();
+            for (const auto& c : score.midi->controls) {
+                if (points.size() >= 1024) break;
+                points.push_back(
+                    Value::object({{"lane", music::controllerLane(c)},
+                                   {"beat", static_cast<double>(c.tick) / score.midi->ppq},
+                                   {"channel", c.channel + 1},
+                                   {"kind", music::controlKindName(c.kind)},
+                                   {"number", static_cast<int>(c.number)},
+                                   {"value", c.value}}));
+            }
+            out["midi_outline"] = std::move(points);
+        }
     }
     if (at) {
         const auto frame = music_code::sourceFrame(work, score, *at);
@@ -558,6 +581,8 @@ struct Output {
     Value result;
     Value dropped = Value::array();
     std::optional<Value> edits;
+    Value midiLanes = Value::array();
+    std::optional<std::int64_t> midiControls;
     std::optional<music_code::Performance> performance;
     std::optional<music_code::CurveCommit> curve;
     std::optional<PreparedAudition> audition;
@@ -569,7 +594,13 @@ void levels(Value& report, const audio::AudioData& sound) {
     for (const auto& channel : sound.channels)
         for (float x : channel) peak = std::max(peak, std::abs(static_cast<double>(x)));
     report["peak"] = peak;
-    report["reference_voice"] = !report.find("mix") && report.find("kind")->asString() == "midi";
+    const bool reference = !report.find("mix") && report.find("kind")->asString() == "midi";
+    report["reference_voice"] = reference;
+    if (reference) {
+        auto heard = Value::array();
+        heard.push_back("sustain");
+        report["reference_controllers"] = std::move(heard);
+    }
 }
 
 Result<Value> preview(const Request& work, Value report, const audio::AudioData& sound, bool mp3,
@@ -629,6 +660,7 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
                 return Error("music.edits", "the original generated notes are unavailable",
                              "/edits", "choose leave to keep the edits on the previous take");
             edits.emplace(*original, source->sequence, s.items.find(*work.item)->loop);
+            if (args.codeLanes) edits->codeLanes = *args.codeLanes;
         }
     }
     auto input = music_code::loadInput(work, cancelled);
@@ -654,6 +686,20 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
     if (!program) return program.error();
     const auto& score = program->score();
     Output output;
+    if (score.midi) {
+        output.midiControls = static_cast<std::int64_t>(score.midi->controls.size());
+        for (const auto& lane : score.midiLanes)
+            output.midiLanes.push_back(
+                Value::object({{"id", lane.id},
+                               {"owner", !lane.byHand  ? "code"
+                                         : lane.events ? "played"
+                                                       : "cleared"},
+                               {"events", static_cast<std::int64_t>(lane.events)},
+                               {"code_changed", lane.codeChanged},
+                               {"player_changed", lane.playerChanged},
+                               {"played_events", static_cast<std::int64_t>(lane.playedEvents)},
+                               {"code_events", static_cast<std::int64_t>(lane.codeEvents)}}));
+    }
     if (score.edits) {
         const auto& kept = *score.edits;
         output.edits =
@@ -837,8 +883,14 @@ Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Or
                      const Request& work, Output&& output) {
     auto dropped = std::move(output.dropped);
     auto edits = std::move(output.edits);
+    auto lanes = std::move(output.midiLanes);
+    const auto count = output.midiControls;
     auto result = applyOutput(host, dispatcher, origin, work, std::move(output));
     if (result && dropped.size()) (*result)["controls_dropped"] = std::move(dropped);
+    if (result && count) {
+        (*result)["midi_lanes"] = std::move(lanes);
+        (*result)["midi_controls"] = *count;
+    }
     if (result && edits) (*result)["edits"] = std::move(*edits);
     if (result && work.partInfo) (*result)["part"] = *work.partInfo;
     return result;
@@ -847,6 +899,9 @@ Result<Value> perform(Operation op, const Args& args, Context& ctx,
                       const std::shared_ptr<music_code::InputCache>& inputCache) {
     auto& host = app(ctx);
     auto& dispatcher = ctx.service<cmd::Dispatcher>();
+    if (args.codeLanes && args.edits != "keep")
+        return Error("music.edits", "choosing MIDI lanes needs edits=keep", "/code_lanes",
+                     "choose keep or omit code_lanes for a clean take");
     if (args.job && args.includeAudio.value_or(false))
         return Error("music.job", "inline audio is available only for a synchronous preview",
                      "/job", "omit job or set include_audio to false");
@@ -1057,7 +1112,9 @@ void registerMusicCommands(cmd::Registry& registry) {
         if (op == Operation::Check || op == Operation::Write || op == Operation::Preview)
             command.description +=
                 " For a generated MIDI item, edits=keep carries the player's "
-                "notes and controllers. A conflict stops the operation. The default, leave, "
+                "notes and entire changed controller lanes. midi_lanes shows the owner "
+                "of each lane. Return individual lanes to the program with code_lanes. "
+                "A conflict stops the operation. The default, leave, "
                 "keeps edits on the earlier take. Pass its midi_hash as expect_midi_hash.";
         command.run = [op, inputCache](const Args& args, Context& ctx) {
             return perform(op, args, ctx, inputCache);

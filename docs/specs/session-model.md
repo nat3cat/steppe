@@ -3274,7 +3274,8 @@ transfer cuts through beats after a tempo change. See [music code](music-code.md
   `music_base` never does, and `output_hash` excludes it. The model checks only its
   form, with errors under `/sources/midi/<id>/music_base`, and does not require it
   to agree with any take that uses the source. Before using it, the engine checks
-  that it holds only notes, at 960 PPQ, and hashes to the recipe's `output_hash`.
+  that it holds notes and up to 4096 controllers at 960 PPQ, with no system-exclusive
+  events, and hashes to the recipe's `output_hash`.
 - **MIDI part**. A take or automation item can hold a MIDI performance
   for the program to read. The optional `part` field stores the copy
   alongside the program.

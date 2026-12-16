@@ -24,6 +24,7 @@ MusicPhrase::MusicPhrase() : Node("music.phrase", ui::Role::Custom) {
 void MusicPhrase::setScore(const json::Value& check,
                            std::shared_ptr<const model::SessionTimeMap> tempo) {
     notes_.clear();
+    controller_.clear();
     points_.clear();
     profile_.clear();
     tempo_ = std::move(tempo);
@@ -81,12 +82,76 @@ void MusicPhrase::setScore(const json::Value& check,
         low_ = std::min(low_, pitch);
         high_ = std::max(high_, pitch);
         if (e.find("by_hand")) beats_ = std::max(beats_, at + e.find("length")->asDouble());
-        notes_.push_back({static_cast<int>(e.find("event")->asInt()),
-                          static_cast<int>(e.find("line")->asInt()), pitch, voice, at,
-                          at + e.find("length")->asDouble(), name, std::min(1.f, gain * 3)});
+        notes_.push_back(
+            {static_cast<int>(e.find("event")->asInt()), static_cast<int>(e.find("line")->asInt()),
+             pitch, voice, at, at + e.find("length")->asDouble(),
+             at + (e.find("ring") ? e.find("ring")->asDouble() : e.find("length")->asDouble()),
+             name, std::min(1.f, gain * 3)});
     }
     voices_ = static_cast<int>(voices.size());
     more_ = check.find("events")->asInt() > static_cast<std::int64_t>(notes_.size());
+}
+
+void MusicPhrase::setMidiLane(const json::Value& report, const json::Value* lane) {
+    controller_.clear();
+    hover_ = -1;
+    invalidate();
+    const auto* points = report.find("midi_outline");
+    if (!lane || !points) return;
+    const auto id = music_ui::str(*lane, "id");
+    byHand_ = music_ui::str(*lane, "owner") == "played";
+    bend_ = id.ends_with(":bend");
+    std::size_t count = 0;
+    std::string kind;
+    std::int64_t number = -1;
+    for (const auto& c : points->asArray()) {
+        if (music_ui::str(c, "lane") != id) continue;
+        const auto tag = music_ui::str(c, "kind");
+        const auto n = c.find("number")->asInt();
+        if (kind.empty()) {
+            kind = tag;
+            number = n;
+        }
+        // A bank plus a program or a fine pair is one edit but not one
+        // seven-bit curve. Never join different messages with a line.
+        if (tag != kind || n != number) {
+            controller_.clear();
+            return;
+        }
+        ++count;
+        const auto beat = c.find("beat")->asDouble();
+        if (beat >= 0 && beat < beats_)
+            controller_.push_back({beat, static_cast<int>(c.find("value")->asInt())});
+    }
+    cropped_ = count < static_cast<std::size_t>(lane->find("events")->asInt());
+}
+
+void MusicPhrase::drawController(ui::Canvas& c) const {
+    const auto b = bounds();
+    const float left = b.x + kInset, width = b.w - 2 * kInset;
+    const float bottom = b.bottom() - 7, top = bottom - 19;
+    const auto& theme = c.theme();
+    const auto color = theme.color(byHand_ ? "track-orange" : "track-teal");
+    c.fillRound({left, top - 3, width, bottom - top + 6}, 2, theme.color("rule").withAlpha(.35f));
+    if (bend_) c.line({left, top + 9.5f}, {left + width, top + 9.5f}, theme.color("ink-faint"));
+    auto x = [&](double beat) { return left + width * static_cast<float>(beat / beats_); };
+    auto y = [&](int v) {
+        const float value =
+            bend_ ? static_cast<float>(v + 8192) / 16383.f : static_cast<float>(v) / 127.f;
+        return bottom - (bottom - top) * std::clamp(value, 0.f, 1.f);
+    };
+    for (std::size_t i = 0; i < controller_.size(); ++i) {
+        const auto& v = controller_[i];
+        const float a = x(v.beat), level = y(v.value);
+        const bool last = i + 1 == controller_.size();
+        const float end = last ? (cropped_ ? a : left + width) : x(controller_[i + 1].beat);
+        if (end > a) {
+            c.fillRect({a, level, end - a, bottom - level}, color.withAlpha(.18f));
+            c.line({a, level}, {end, level}, color, 1.6f);
+        }
+        if (!last) c.line({end, level}, {end, y(controller_[i + 1].value)}, color, 1.4f);
+        if (controller_.size() < 48 || !i || last) c.fillCircle({a, level}, 2.4f, color);
+    }
 }
 
 void MusicPhrase::setPending(bool waiting) {
@@ -117,7 +182,7 @@ void MusicPhrase::setSelectedEvent(int event) {
 ui::Rect MusicPhrase::bar(const Note& note) const {
     const auto b = bounds();
     const float width = b.w - 2 * kInset;
-    const float height = b.h - kTop - kBottom;
+    const float height = b.h - kTop - kBottom - (controller_.empty() ? 0.f : 29.f);
     // Percussion often shares one nominal pitch. Give each voice a row.
     const int span = high_ == low_ ? voices_ - 1 : high_ - low_;
     const int row = high_ == low_ ? note.voice : high_ - note.pitch;
@@ -174,7 +239,8 @@ std::string MusicPhrase::caption(int note) const {
                                      "F#", "G",  "G#", "A",  "A#", "B"};
     return (n.name.empty() ? std::string() : n.name + "    ") + names[n.pitch % 12] +
            std::to_string(n.pitch / 12 - 1) +
-           (n.line ? "    Line " + std::to_string(n.line) : "    Piano roll");
+           (n.line ? "    Line " + std::to_string(n.line) : "    Piano roll") +
+           (n.heldUntil > n.end ? "    Pedal to beat " + music_ui::number(n.heldUntil, 4) : "");
 }
 
 std::string MusicPhrase::reading(double v) const {
@@ -265,16 +331,22 @@ void MusicPhrase::paint(ui::Canvas& c) {
     c.text({x0, b.y + 2, width, 18}, caption(hover_), ui::Font::Ui, 12,
            hover_ >= 0 ? theme.color("ink") : quiet, ui::kRight | ui::kMiddle);
     if (!points_.empty()) drawCurve(c);
+    if (!controller_.empty()) drawController(c);
     for (int i = 0; i < static_cast<int>(notes_.size()); ++i) {
         const auto& n = notes_[i];
         const auto r = bar(n);
         auto color = theme.color(kVoices[static_cast<std::size_t>(n.voice) % std::size(kVoices)]);
         if (!n.line) color = theme.color("track-orange");
-        const bool active = head_ >= n.start && head_ < n.end;
+        const bool active = head_ >= n.start && head_ < n.heldUntil;
         if (i == hover_)
             color = theme.color("ink");
         else if (active)
             color = theme.color("accent");
+        if (n.heldUntil > n.end) {
+            const auto end = x0 + width * static_cast<float>(std::min(1., n.heldUntil / beats_));
+            const auto mid = r.y + r.h / 2;
+            if (end > r.right()) c.line({r.right(), mid}, {end, mid}, color.withAlpha(.8f), 2.f);
+        }
         c.fillRound(r, 2, color.withAlpha(.40f + .4f * n.level));
         c.fillRound({r.x, r.y, std::min(5.f, r.w), r.h}, 2, color);
         if ((n.line && line_ == n.line) || !n.line || i == hover_) c.strokeRound(r, 2, color);
@@ -322,6 +394,21 @@ bool MusicPhrase::onPointer(const ui::PointerEvent& e) {
 }
 
 ui::Hint MusicPhrase::hintAt(ui::Point point) const {
+    if (!waiting_ && !controller_.empty() && point.y >= bounds().bottom() - 29) {
+        const auto b = bounds();
+        const auto at = beats_ * static_cast<double>((point.x - b.x - kInset) /
+                                                     std::max(1.f, b.w - 2 * kInset));
+        const auto next =
+            std::upper_bound(controller_.begin(), controller_.end(), at,
+                             [](double beat, const ControlPoint& c) { return beat < c.beat; });
+        if (next == controller_.begin()) return {"No controller value yet", {}};
+        if (cropped_ && next == controller_.end())
+            return {"Only the first 1024 MIDI changes are shown", {}};
+        const auto& value = *std::prev(next);
+        return {"Value " + std::to_string(value.value) + "    From beat " +
+                    music_ui::number(value.beat, 6),
+                {}};
+    }
     const int note = hit(point);
     auto text = caption(note);
     if (note >= 0 && audio_ && points_.empty() && onInspect)

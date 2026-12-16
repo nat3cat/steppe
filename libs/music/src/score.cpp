@@ -374,7 +374,7 @@ int addEvent(lua_State* L, Event event, int root, int channel, bool pitched) {
     const bool midi = channel != 0;
     auto& b = builder(L);
     auto& score = b.plan.score;
-    if (!score.events.empty() && midi != score.midi.has_value())
+    if ((!midi && b.controlCount) || (!score.events.empty() && midi != score.midi.has_value()))
         return fail(L, "music.output", "use a separate program for MIDI notes and audio signals");
     if (score.events.size() >= 16384)
         return fail(L, "music.limit", "use at most 16384 events per item");
@@ -474,6 +474,7 @@ int room(lua_State* L) {
 }  // namespace
 
 void bindScore(lua_State* L) {
+    bindControllers(L);
     lua_register(L, "midi", midiPitch);
     lua_register(L, "hz", hz);
     lua_register(L, "rand", random);

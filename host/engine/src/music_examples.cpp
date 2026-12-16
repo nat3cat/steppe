@@ -123,6 +123,26 @@ end
 play(keys, tune, {gain=.29, pan=-.32})
 play(keys, tune, {at=after*beats/4, transpose=-12, gain=.19, pan=.32})
 room(1.3, .2))lua"},
+    {"Held question", "A MIDI phrase with a pedal lift that changes the answer",
+     R"lua(-- Write the item. Choose Answer with music code on its item menu.
+-- Turn Lift down to let the whistle in between the two phrases.
+local lift = control("Lift", .54, .31, .72)
+local touch = control("Touch", .85, .35, 1)
+
+local function ask(start, length, keys)
+    for i, key in ipairs(keys) do
+        local weight = i == #keys and 104 or 90 - 6*i
+        note((start + (i-1)*length)*beats, key, length*beats*.88,
+             math.floor(weight*touch))
+    end
+end
+
+ask(0, .08, {"D3", "A3", "E4", "B4"})
+ask(.72, .075, {"E4", "A4", "F#4"})
+pedal(0, lift*beats)
+pedal(.73*beats, .25*beats, {depth=96})
+cc("expression", {{0,64}, {.28*beats,103,"slow"},
+                  {.70*beats,56}, {.91*beats,95,"lin"}}))lua"},
     {"After the pedal", "Play a MIDI part and answer in the gaps after pedal-up",
      R"lua(-- Choose a MIDI part. The echo waits for the player's foot to lift.
 local function felt(hard)
