@@ -2315,6 +2315,27 @@ TEST_CASE("visible source passes preserve offset and rate with a bounded iterati
     CHECK(map.visibleOrigins(20, true, 8, 10).empty());
 }
 
+TEST_CASE("mixer curves retain their anchors in elapsed time on either side of a drawing") {
+    model::EditTxn t(model::Session::create(), 1);
+    t.create(model::TempoPointObj{4, 60, false});
+    model::Envelope env;
+    env.target = {model::kMaster, "volume"};
+    env.points = {{0, 0, model::PointShape::Slow}, {8, -18}};
+    auto id = t.create(env);
+    model::AutomationItem ai;
+    ai.envelope = id;
+    ai.position = 1;
+    ai.length = ai.sourceLength = 2;
+    ai.points = {{0, -14}, {2, -6}};
+    t.create(ai);
+    const auto s = requireValue(t.commit());
+    views::EnvelopeCurve curve(s, id, views::EnvScale{}, 0, 8);
+    CHECK(curve.valueAt(4, 0) == doctest::Approx(-18. * 7. / 27.));  // 2 s of 6 s
+    CHECK(curve.valueAt(2, 0) == doctest::Approx(-10.));
+    CHECK(curve.valueAt(3, 0) == doctest::Approx(-18. * .15625));
+    CHECK(curve.valueAt(0.5, 0) == doctest::Approx(-18. * (3. - 2. / 24.) / (24. * 24.)));
+}
+
 TEST_CASE("automation drawing samples playback boundaries without expanding loops") {
     model::EditTxn txn(model::Session::create(), 1);
     model::Envelope env;
@@ -2355,7 +2376,10 @@ TEST_CASE("automation drawing samples playback boundaries without expanding loop
     for (int i = 0; i <= 160; ++i) {
         const double beat = i * 0.125;
         INFO(beat);
-        const double value = model::pointsValueAt(expanded, beat, normalized ? scale.toNorm(0) : 0);
+        // The unmasked mixer keeps the original segment's anchors.
+        const bool original = !normalized && !env.points.empty() && (beat < 4 || beat >= 13.5);
+        const double value = model::pointsValueAt(original ? env.points : expanded, beat,
+                                                  normalized ? scale.toNorm(0) : 0);
         CHECK(curve.valueAt(beat, 0) ==
               doctest::Approx(normalized ? scale.fromNorm(value) : value));
     }

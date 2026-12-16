@@ -764,7 +764,12 @@ overlaps, and the envelope steps at each edge (gap log #28). Item positions,
 lengths and source points are beats even when the parent is a time envelope.
 Expansion places those beat points through the tempo map into the parent's
 seconds domain, retaining the underlying envelope's native interpolation.
-Expanded points interpolate in the parent envelope's domain. Take envelopes
+The domain controls point placement. A mixer segment interpolates between
+the resulting sample positions, so halfway through its time can differ from
+halfway through its beats. A mixer item masks only its half-open span.
+Playback retains the original pair of anchors for each exposed part of an
+interrupted segment, including a gap between two items on that segment.
+The anchors are derived during expansion and never persisted. Take envelopes
 (`{take: id, param}`) use item-relative beats and move with the item; they
 take no automation items. Expansion is bounded to 100,000 repetitions/points
 per envelope; over-budget edits and files refuse with `automation.budget`.

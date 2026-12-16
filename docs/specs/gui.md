@@ -1457,6 +1457,10 @@ lane takes the group's colour when it has one): the line, its points, the
 automation items' boxes and a modulated-only lane's value line. An envelope
 that is off draws it at 35 %. The modulation band and live value keep
 `signal-cv`, and a take's envelopes over its item keep their own colours.
+The mixer lane draws each segment in elapsed project time between its
+sample positions. Where a block cuts a ramp or a hold, the exposed parts
+still follow the original anchors. Visible loop passes are sampled from
+their source, without expanding the whole project for drawing.
 **The lane's header** in the track panel, indented under its strip, says
 the parameter first and then what owns it, "Filter 1 Cutoff · Marram",
 "Volume · Send → Verb" (`views::laneTitle`, `LaneTitle::headerText`; the

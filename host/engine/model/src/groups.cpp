@@ -160,9 +160,23 @@ double groupParameterAt(const Session& s, Id object, std::string_view param, dou
                         double fallback) {
     for (const auto& e : s.envelopes)
         if (e.value->active && e.value->target.object == object && e.value->target.param == param) {
-            const double at =
-                e.value->timebase == Timebase::Time ? seconds : s.timeMap->beatAt(seconds);
-            fallback = pointsValueAt(effectivePoints(s, e.id), at, fallback);
+            // Outside the last item to start here, a mixer lane continues
+            // on its original anchors even if a mask interrupted the curve.
+            const double beat = s.timeMap->beatAt(seconds);
+            const AutomationItem* last = nullptr;
+            for (const auto& candidate : s.autoItems) {
+                const auto& ai = *candidate.value;
+                if (ai.envelope == e.id && ai.position <= beat &&
+                    (!last || ai.position >= last->position))
+                    last = &ai;
+            }
+            const bool original =
+                !e.value->points.empty() && (!last || beat >= last->position + last->length);
+            const auto at = [&](const auto& points) {
+                return mixerValueAt(points, *s.timeMap, e.value->timebase, s.project->sampleRate,
+                                    beat, fallback);
+            };
+            fallback = original ? at(e.value->points) : at(effectivePoints(s, e.id));
         }
     return fallback;
 }

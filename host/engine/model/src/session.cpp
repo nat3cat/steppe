@@ -1734,7 +1734,32 @@ double pointsValueAt(const std::vector<EnvPoint>& pts, double pos, double fallba
            (b.value - a.value) * shapeCurve(a.shape, a.tension, (pos - a.pos) / (b.pos - a.pos));
 }
 
-std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope) {
+bool mixerEnvelope(const EnvTarget& target) {
+    const auto kind = target.object.kind;
+    return (kind == Kind::Track || kind == Kind::Route || kind == Kind::Group) &&
+           target.param != "playrate";
+}
+
+double mixerValueAt(const std::vector<EnvPoint>& pts, const time::TimeMap& map, Timebase timebase,
+                    double rate, double beat, double fallback) {
+    if (pts.empty()) return fallback;
+    const auto sample = time::samplesAt(map.secondsAt(beat), rate);
+    auto frame = [&](const EnvPoint& p) {
+        return time::samplesAt(timebase == Timebase::Time ? p.pos : map.secondsAt(p.pos), rate);
+    };
+    auto next = std::upper_bound(pts.begin(), pts.end(), sample,
+                                 [&](auto x, const EnvPoint& p) { return x < frame(p); });
+    if (next == pts.begin()) return pts.front().value;
+    const auto& a = *std::prev(next);
+    if (next == pts.end()) return a.value;
+    const auto from = frame(a);
+    const double t = double(sample - from) / double(frame(*next) - from);
+    return a.value + (next->value - a.value) * shapeCurve(a.shape, a.tension, t);
+}
+
+std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope,
+                                      std::vector<EnvelopeCut>* cuts) {
+    if (cuts) cuts->clear();
     if (!automationExpansionBudget(s)) return {};
     const Envelope* env = s.envelopes.find(envelope);
     if (!env) return {};
@@ -1755,6 +1780,39 @@ std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope) {
     };
     auto add = [&](double pos, double value, PointShape shape = PointShape::Linear,
                    double tension = 0.0) { out.push_back({position(pos), value, shape, tension}); };
+    // Index the original anchors of a clipped segment. An item ending
+    // inside a curve and a later one starting in it can expose just its
+    // middle. An exact cut needs both anchors, even for a linear ramp
+    // crossing a tempo change.
+    const bool mixer = mixerEnvelope(env->target);
+    auto exposed = [&](std::size_t left) {
+        if (!mixer || left + 1 >= out.size() || under.empty()) return;
+        auto& a = out[left];
+        const auto& b = out[left + 1];
+        if (a.pos >= b.pos) return;
+        const auto next =
+            std::upper_bound(under.begin(), under.end(), a.pos,
+                             [](double pos, const EnvPoint& p) { return pos < p.pos; });
+        if (next == under.begin() || next == under.end()) return;
+        const auto& first = *std::prev(next);
+        if (a.pos == first.pos) {
+            a.shape = first.shape;
+            a.tension = first.tension;
+            if (b.pos == next->pos && b.value == next->value) return;
+        } else if (first.shape == PointShape::Square) {
+            a.shape = PointShape::Square;
+        }
+        if (cuts) cuts->push_back({left, static_cast<std::size_t>(next - under.begin() - 1)});
+    };
+    auto outside = [&](double after, double before) {
+        const auto first = std::upper_bound(under.begin(), under.end(), after,
+                                            [](double pos, const auto& p) { return pos < p.pos; });
+        auto last = std::lower_bound(first, under.end(), before,
+                                     [](const auto& p, double pos) { return p.pos < pos; });
+        const auto start = out.size();
+        out.insert(out.end(), first, last);
+        if (start && out.size() > start) exposed(start - 1);
+    };
     double prevEnd = -1e300;
     for (std::size_t k = 0; k < items.size(); ++k) {
         const AutomationItem& ai = *items[k];
@@ -1765,9 +1823,11 @@ std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope) {
         const double fromUnder =
             prevEnd == -1e300 ? -std::numeric_limits<double>::infinity() : position(prevEnd);
         const double nativeStart = position(start), nativeEnd = position(end);
-        for (const EnvPoint& p : under)  // the envelope between items
-            if (p.pos > fromUnder && p.pos < nativeStart) out.push_back(p);
-        if (!under.empty()) add(start, pointsValueAt(under, nativeStart, 0.0));
+        outside(fromUnder, nativeStart);
+        if (!under.empty()) {
+            add(start, pointsValueAt(under, nativeStart, 0.0));
+            if (out.size() >= 2) exposed(out.size() - 2);
+        }
         const double src = ai.sourceLength;
         auto mapped = [&](double v) { return ai.baseline + ai.amplitude * (v - ai.baseline); };
         auto local = [&](double x) {
@@ -1795,8 +1855,7 @@ std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope) {
         if (!under.empty()) add(end, pointsValueAt(under, nativeEnd, 0.0));  // back to the envelope
         prevEnd = end;
     }
-    for (const EnvPoint& p : under)
-        if (p.pos > position(prevEnd)) out.push_back(p);
+    outside(position(prevEnd), std::numeric_limits<double>::infinity());
     return out;
 }
 

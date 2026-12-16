@@ -185,9 +185,18 @@ struct Automation {
         std::int64_t sample;
         double value;
         model::PointShape shape;
+        std::uint32_t original = 0;
         double tension;
+        Pt(std::int64_t at, double v, model::PointShape curve, double amount)
+            : sample(at), value(v), shape(curve), tension(amount) {}
     };
     std::vector<Pt> points;
+    // Only segments cut short by a mixer automation item need an original
+    // pair. One-based indices fit in the point's padding.
+    struct Anchors {
+        Pt from, to;
+    };
+    std::vector<Anchors> originals;
     std::size_t cursor = 0;
     PlayrateTimeline* timeline = nullptr;
     std::int64_t deviceShift = 0;
@@ -195,19 +204,24 @@ struct Automation {
     void shift(std::int64_t by) {
         deviceShift += by;
         for (auto& pt : points) pt.sample += by;
+        for (auto& a : originals) {
+            a.from.sample += by;
+            a.to.sample += by;
+        }
     }
     double at(std::int64_t device) SUPPLE_RT {
         const double s =
             timeline ? timeline->absolutePosition(device - deviceShift) + double(deviceShift)
                      : double(device);
         const double origin = timeline ? timeline->origin() : 0;
-        if (s <= double(points.front().sample) + origin) return points.front().value;
+        if (s < double(points.front().sample) + origin) return points.front().value;
         if (s < double(points[cursor].sample) + origin) cursor = 0;
         while (cursor + 1 < points.size() && double(points[cursor + 1].sample) + origin <= s)
             ++cursor;
         if (cursor + 1 >= points.size()) return points.back().value;
-        const Pt& a = points[cursor];
-        const Pt& b = points[cursor + 1];
+        const auto index = points[cursor].original;
+        const Pt& a = index ? originals[index - 1].from : points[cursor];
+        const Pt& b = index ? originals[index - 1].to : points[cursor + 1];
         const double t =
             (s - (double(a.sample) + origin)) / static_cast<double>(b.sample - a.sample);
         return a.value + (b.value - a.value) * shapeCurve(a.shape, a.tension, t);

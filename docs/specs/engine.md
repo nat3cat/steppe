@@ -302,7 +302,12 @@ at compile time). Per block, each automated target evaluates its segments:
   effective law's boost while its envelope is active and nonempty. PanCache
   recomputes only on a setting change. Following sends, keys and rack inputs
   use private copies with their own cursors, timeline shifts and write holds;
-  positioned sends also inherit automated compensation under the source law;
+  positioned sends also inherit automated compensation under the source law.
+  Mixer and VCA curves keep a pair of original, latency-shifted sample
+  anchors for each segment clipped by an automation item. Outside the item
+  the evaluator looks up that pair in constant time. It applies the original
+  shape over its original duration. A step exactly on the first sample takes
+  the last value at that sample, as at any later boundary;
 - plugin parameters receive CLAP param-value events at each envelope point
   and at every point of the absolute 32-sample timeline grid
   (`kAutomationStep`) inside curved/linear segments, when the value changed

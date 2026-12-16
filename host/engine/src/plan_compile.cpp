@@ -706,21 +706,39 @@ void compilePlayrate(Plan& p, const Session& s, const SyncOverrides* sync) {
 }
 
 // Envelopes on mixer targets and plugin parameters.
+Automation compileEnvelope(const Session& s, Id id, const model::Envelope& env, double rate,
+                           std::int64_t origin) {
+    const auto anchor = [&](const model::EnvPoint& pt) {
+        const double sec =
+            env.timebase == model::Timebase::Time ? pt.pos : s.timeMap->secondsAt(pt.pos);
+        return Automation::Pt{time::samplesAt(sec, rate) - origin, pt.value, pt.shape, pt.tension};
+    };
+    std::vector<model::EnvelopeCut> cuts;
+    const auto played =
+        env.target.object.kind == Kind::Take
+            ? env.points
+            : model::effectivePoints(s, id, model::mixerEnvelope(env.target) ? &cuts : nullptr);
+    Automation curve;
+    curve.points.reserve(played.size());
+    for (const auto& pt : played) curve.points.push_back(anchor(pt));
+    curve.originals.reserve(cuts.size());
+    for (const auto& cut : cuts) {
+        const auto a = anchor(env.points[cut.original]);
+        const auto b = anchor(env.points[cut.original + 1]);
+        if (a.sample >= b.sample) continue;
+        curve.originals.push_back({a, b});
+        curve.points[cut.segment].original = static_cast<std::uint32_t>(curve.originals.size());
+    }
+    return curve;
+}
+
 void compileEnvelopes(Plan& p, const Session& s, const std::map<Id, std::size_t>& index,
                       std::int64_t origin) {
     for (const auto& e : s.envelopes) {
         const model::Envelope& env = *e.value;
-        // What plays: the envelope with its automation items (gap log #28).
-        const std::vector<model::EnvPoint> played =
-            env.target.object.kind == Kind::Take ? env.points : model::effectivePoints(s, e.id);
-        if (!env.active || played.empty()) continue;
-        Automation a;
-        for (const model::EnvPoint& pt : played) {
-            const double sec =
-                env.timebase == model::Timebase::Time ? pt.pos : s.timeMap->secondsAt(pt.pos);
-            a.points.push_back(
-                {time::samplesAt(sec, p.rate) - origin, pt.value, pt.shape, pt.tension});
-        }
+        if (!env.active) continue;
+        auto a = compileEnvelope(s, e.id, env, p.rate, origin);
+        if (!a.active()) continue;
         const Id o = env.target.object;
         const std::string& param = env.target.param;
         Automation* slot = nullptr;
@@ -953,17 +971,8 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
         p.mix->vcaIds.push_back(e.id);
         for (const auto& lane : s.envelopes) {
             if (lane.value->target.object != e.id || !lane.value->active) continue;
-            const auto points = model::effectivePoints(s, lane.id);
-            if (points.empty()) continue;
             Automation& curve = lane.value->target.param == "volume" ? v.volume : v.gate;
-            curve.points.clear();
-            for (const auto& pt : points) {
-                const double sec = lane.value->timebase == model::Timebase::Time
-                                       ? pt.pos
-                                       : s.timeMap->secondsAt(pt.pos);
-                curve.points.push_back(
-                    {time::samplesAt(sec, p.rate) - origin, pt.value, pt.shape, pt.tension});
-            }
+            curve = compileEnvelope(s, lane.id, *lane.value, p.rate, origin);
         }
         controls.emplace(e.id, std::move(v));
     }

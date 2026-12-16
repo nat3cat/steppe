@@ -463,7 +463,18 @@ std::optional<Id> mediaSourceWithHash(const Session& s, std::string_view hash);
 // an earlier one it overlaps), a step at each edge. Absolute beats.
 // Refuses expansions beyond 100k repetitions/points per envelope.
 Status automationExpansionBudget(const Session& s);
-std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope);
+// At a mask boundary the visible part of the original segment keeps both
+// its anchors. Retiming a whole cubic into the exposed interval changes it.
+struct EnvelopeCut {
+    std::size_t segment, original;  // left indices in expanded and authored points
+};
+std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope,
+                                      std::vector<EnvelopeCut>* cuts = nullptr);
+// Mixer points follow the project clock. Their anchors are in the lane's
+// units and segment interpolation runs between the rendered sample positions.
+double mixerValueAt(const std::vector<EnvPoint>& points, const time::TimeMap& map,
+                    Timebase timebase, double rate, double beat, double fallback);
+bool mixerEnvelope(const EnvTarget& target);
 // An envelope's value at `pos` from sorted points with their segment shapes
 // (`fallback` without points).
 double pointsValueAt(const std::vector<EnvPoint>& points, double pos, double fallback);
