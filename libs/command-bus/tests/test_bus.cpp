@@ -630,7 +630,9 @@ TEST_CASE("job lifecycle, cancellation, timeout and event throttling") {
           "job.unknown");
     CHECK(call(dispatcher, "job.list"));
     auto third = dispatcher.jobs().create();
-    CHECK(dispatcher.jobs().fail(third, Error("toy.failed", "oops")));
+    CHECK(dispatcher.jobs().fail(third, Error("toy.failed", "oops").withLoc({3, 4})));
+    CHECK(dispatcher.jobs().status(third)->find("error")->find("line")->asInt() == 3);
+    CHECK(dispatcher.jobs().status(third)->find("error")->find("column")->asInt() == 4);
     CHECK(dispatcher.jobs().status(third)->find("error")->find("code")->asString() == "toy.failed");
     auto fourth = dispatcher.jobs().create();
     CHECK(dispatcher.jobs().completeWith(fourth, json::Value::object(), [&] { published = true; }));
@@ -832,6 +834,33 @@ TEST_CASE("R13 batch aggregates closed-object structural errors before execution
         CHECK_FALSE(call(dispatcher, "batch", obj(input)));
     }
     CHECK(host.toy.count == 0);
+}
+
+TEST_CASE("transient jobs wake their owner and leave public job history alone") {
+    JobManager jobs;
+    int wakes = 0;
+    jobs.setWaker([&] { ++wakes; });
+    const auto first = jobs.create();
+    REQUIRE(jobs.complete(first, json::Value(1)));
+    jobs.release(first);  // retained results belong to every client
+    CHECK(jobs.drainEvents().size() == 1);
+    for (int i = 0; i < 120; ++i) {
+        auto id = jobs.create(JobManager::Retention::Transient);
+        REQUIRE(jobs.progress(id, .2, "Checking"));
+        REQUIRE(jobs.complete(id, json::Value(2)));
+        REQUIRE(requireValue(jobs.status(id))["result"].asInt() == 2);
+        jobs.release(id);
+        CHECK_FALSE(jobs.status(id));
+    }
+    CHECK(wakes == 121);
+    CHECK(jobs.drainEvents().empty());
+    CHECK(jobs.list()["jobs"].size() == 1);
+    CHECK(requireValue(jobs.status(first))["result"].asInt() == 1);
+    auto id = jobs.create(JobManager::Retention::Transient);
+    auto token = jobs.cancellationFlag(id);
+    jobs.release(id);
+    CHECK(token->load());
+    CHECK(jobs.cancelled(id));
 }
 
 TEST_CASE("job publication wakes outside the store lock") {

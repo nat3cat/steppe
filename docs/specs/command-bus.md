@@ -350,9 +350,9 @@ outputs are checked against committed goldens under `libs/command-bus/tests/gold
 (`supple/cmd/bus.h`, `src/bus.cpp`) recursively encodes `code`, `message` and
 nested `details` in one place:
 
-- `ErrorFormat::Command` (default — command results, job snapshots, scan-report
+- `ErrorFormat::Command` (default — command results, scan-report
   details and events): always emits `path` and `hint`; omits `line`/`column`.
-- `ErrorFormat::Rpc` (`libs/control-protocol`): always emits `path` and `hint`;
+- `ErrorFormat::Rpc` (`libs/control-protocol` and job snapshots): always emits `path` and `hint`;
   includes `line` and `column` when `error.loc` is set.
 - `ErrorFormat::Cli` (`cmd::cli::print(const Error&)`): includes `line` and
   `column` when `error.loc` is set; omits empty `path` and `hint`.
@@ -381,6 +381,11 @@ the job ID while host-owned workers run off the model thread. `~Dispatcher` call
   `JobManager::fail` and `cancel` accept an optional partial `result` (such as
   files already written by a render job) so failed or cancelled snapshots can
   carry both `error` and `result`.
+- `JobManager::Retention::Transient` is for work with an in-process owner,
+  such as a debounced editor check. The owner calls `release(id)` after reading
+  the result or abandoning the work. Release also signals cancellation. These
+  jobs emit no progress or completion events and consume none of the public
+  history budget. Releasing a public job has no effect.
 - `Dispatcher::post(label, work, PostKind)` queues model-thread follow-up work
   and wakes the host via `Host::workQueued()` outside the queue lock.
   `Dispatcher::flushJobEvents()` drains posted work and pending job events after

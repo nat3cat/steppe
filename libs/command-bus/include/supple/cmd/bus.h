@@ -306,7 +306,12 @@ class JobManager {
     // Install before starting workers; outlives workers. Called after releasing
     // the store lock, only when an event was queued. Never dispatch inline.
     void setWaker(std::function<void()> wake) { wake_ = std::move(wake); }
-    std::string create();
+    // A transient job has one local consumer. Its completion still wakes
+    // the model thread but isn't broadcast or kept in the public history.
+    // The owner calls release after consuming the result or cancelling.
+    enum class Retention { Public, Transient };
+    std::string create(Retention retention = Retention::Public);
+    void release(std::string_view id);
     bool cancelled(std::string_view id) const;
     std::shared_ptr<const std::atomic<bool>> cancellationFlag(std::string_view id) const;
     std::shared_ptr<std::atomic<double>> progressFlag(std::string_view id) const;
@@ -335,6 +340,7 @@ class JobManager {
         json::Value progress = json::Value::object();
         json::Value result;
         Error error;
+        bool transient = false;
         bool cancelRequested = false;
         std::shared_ptr<std::atomic<bool>> cancelFlag = std::make_shared<std::atomic<bool>>(false);
         std::shared_ptr<std::atomic<double>> fraction = std::make_shared<std::atomic<double>>(0.0);

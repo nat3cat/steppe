@@ -11,20 +11,29 @@ json::Value JobManager::snapshot(const Job& job) {
         json::Value::object({{"job", job.id}, {"status", job.status}, {"progress", job.progress}});
     value["progress"]["fraction"] = job.fraction->load(std::memory_order_relaxed);
     if (job.status == "done" || !job.result.isNull()) value["result"] = job.result;
-    if (job.status == "failed") value["error"] = encodeError(job.error);
+    if (job.status == "failed") value["error"] = encodeError(job.error, ErrorFormat::Rpc);
     return value;
 }
-std::string JobManager::create() {
+std::string JobManager::create(Retention retention) {
     std::lock_guard lock(mutex_);
     std::string id = "jb_" + std::to_string(next_++);
     Job job;
     job.id = id;
+    job.transient = retention == Retention::Transient;
     job.progress["fraction"] = 0.0;
     job.progress["message"] = "";
     jobs_.emplace(id, std::move(job));
-    order_.push_back(id);
+    if (retention == Retention::Public) order_.push_back(id);
     prune();
     return id;
+}
+void JobManager::release(std::string_view id) {
+    std::lock_guard lock(mutex_);
+    auto it = jobs_.find(std::string(id));
+    if (it == jobs_.end() || !it->second.transient) return;
+    it->second.cancelFlag->store(true, std::memory_order_release);
+    jobs_.erase(it);
+    cv_.notify_all();
 }
 bool JobManager::cancelled(std::string_view id) const {
     std::lock_guard lock(mutex_);
@@ -56,8 +65,8 @@ Status JobManager::progress(std::string_view id, double fraction, std::string me
     job.progress["message"] = std::move(message);
     bool queued = false;
     auto now = std::chrono::steady_clock::now();
-    if (job.lastProgressEvent.time_since_epoch().count() == 0 ||
-        now - job.lastProgressEvent >= std::chrono::milliseconds(500)) {
+    if (!job.transient && (job.lastProgressEvent.time_since_epoch().count() == 0 ||
+                           now - job.lastProgressEvent >= std::chrono::milliseconds(500))) {
         events_.emplace_back("job.progress", snapshot(job));
         job.lastProgressEvent = now;
         queued = true;
@@ -91,7 +100,7 @@ Status JobManager::completeWith(std::string_view id, json::Value result,
     it->second.fraction->store(1.0, std::memory_order_relaxed);
     it->second.progress["fraction"] = 1.0;
     it->second.result = std::move(result);
-    events_.emplace_back("job.done", snapshot(it->second));
+    if (!it->second.transient) events_.emplace_back("job.done", snapshot(it->second));
     cv_.notify_all();
     prune();
     lock.unlock();
@@ -107,7 +116,7 @@ Status JobManager::fail(std::string_view id, Error error, std::optional<json::Va
     it->second.status = it->second.cancelRequested ? "cancelled" : "failed";
     it->second.error = std::move(error);
     if (result) it->second.result = std::move(*result);
-    events_.emplace_back("job.done", snapshot(it->second));
+    if (!it->second.transient) events_.emplace_back("job.done", snapshot(it->second));
     cv_.notify_all();
     prune();
     lock.unlock();
@@ -126,7 +135,7 @@ Status JobManager::cancel(std::string_view id, std::optional<json::Value> result
         return {};
     }
     if (result) it->second.result = std::move(*result);
-    events_.emplace_back("job.done", snapshot(it->second));
+    if (!it->second.transient) events_.emplace_back("job.done", snapshot(it->second));
     cv_.notify_all();
     prune();
     lock.unlock();
