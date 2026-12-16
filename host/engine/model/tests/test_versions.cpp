@@ -860,6 +860,29 @@ VersionStore diverged() {
 
 }  // namespace
 
+TEST_CASE("reopening history keeps the source maps of tempo and harmony views in sync") {
+    Session session = Session::create();
+    EditTxn song(session, 0);
+    song.create(ContextPoint{4., ContextType::Chord, {}, {}, "Dm"});
+    song.create(TempoPointObj{8., 90., false});
+    VersionStore vs(requireValue(song.commit()));
+    run(vs, {inv("track.add", R"({"name":"Kit"})")});
+    auto restored = reopen(vs, true);
+    const auto initial = restored.head();
+    do {
+        const auto here = restored.head();
+        CHECK(here->timeMap == initial->timeMap);
+        CHECK(here->contextView == initial->contextView);
+        CHECK(here->tempo.sameStorage(here->timeMap->sourceTempo));
+        CHECK(here->meters.sameStorage(here->timeMap->sourceMeters));
+        CHECK(here->context.sameStorage(here->contextView->source));
+        const auto next = EditTxn(*here, here->version + 1).preview();
+        CHECK(here->timeMap == next.timeMap);
+        CHECK(here->contextView == next.contextView);
+    } while (restored.undo());
+    CHECK(restored.head() != initial);
+}
+
 TEST_CASE("a project file keeps every branch head, its unmerged steps and the current branch") {
     VersionStore vs = diverged();
     REQUIRE(vs.switchBranch("agent/claude/bass"));

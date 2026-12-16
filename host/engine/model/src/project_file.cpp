@@ -284,11 +284,23 @@ void shareRevisions(Session& s, const Session* p) {
     forEachCollection(s, [&]<class T>(IdMap<T>& map) {
         shareRevisions(map, p ? &Traits<T>::map(*p) : nullptr, rev);
     });
+    // Sharing object revisions above can replace the storage used to build a
+    // view, even on the root. Keep its source in sync or the first unrelated
+    // edit will look like a new tempo map or a harmony change to readers.
+    if (p && s.tempo.sameStorage(p->tempo) && s.meters.sameStorage(p->meters))
+        s.timeMap = p->timeMap;
+    else if (!s.tempo.sameStorage(s.timeMap->sourceTempo) ||
+             !s.meters.sameStorage(s.timeMap->sourceMeters))
+        s.timeMap =
+            std::make_shared<const SessionTimeMap>(SessionTimeMap{*s.timeMap, s.tempo, s.meters});
+    if (p && s.context.sameStorage(p->context))
+        s.contextView = p->contextView;
+    else if (!s.context.sameStorage(s.contextView->source))
+        s.contextView = std::make_shared<const ContextView>(
+            ContextView{s.context, s.contextView->keys, s.contextView->chords});
     if (!p) return;
     if (s.project != p->project && toJson(*s.project) == toJson(*p->project))
         s.project = p->project;
-    if (s.tempo.sameStorage(p->tempo) && s.meters.sameStorage(p->meters)) s.timeMap = p->timeMap;
-    if (s.context.sameStorage(p->context)) s.contextView = p->contextView;
     if (s.extraSections && p->extraSections && json::identical(*s.extraSections, *p->extraSections))
         s.extraSections = p->extraSections;
     if (s.blobs == p->blobs) {
