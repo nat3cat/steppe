@@ -22,6 +22,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
+| `input` | string |  |  |  | An audio item ID for sample(), hits() and level(). Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
 | `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
 | `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
@@ -88,6 +89,7 @@ Kind: `edit`. Exposure: `internal`.
 | `recipe.controls` | array |  |  | [] |  |
 | `recipe.origin` | number |  | 0.0..1e+09 | 0.0 |  |
 | `recipe.tempo` | array |  |  | [] |  |
+| `recipe.input` | object |  |  |  |  |
 | `recipe.output_hash` | string |  |  |  |  |
 | `audio` | object |  |  |  |  |
 | `audio.path` | string |  |  |  |  |
@@ -250,7 +252,7 @@ Result:
 
 Turn one named voice into a playable, polyphonic DSP instrument.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. target source (default) returns checked DSP text. library installs a distinct script without replacing edits. track also adds a new channel with this instrument. copy_notes adds editable MIDI of the named voice, folding gain into velocity. The channel and notes undo together. The library script stays. Only connected knobs become parameters. Echo, room and event pans stay in the original score. Track creation requires Script Player.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. target source (default) returns checked DSP text. library installs a distinct script without replacing edits. track also adds a new channel with this instrument. copy_notes adds editable MIDI of the named voice, folding gain into velocity. The channel and notes undo together. The library script stays. Only connected knobs become parameters. Echo, room and event pans stay in the original score. Track creation requires Script Player. A voice reading sample() reports requires_material. Installation saves the selected interval beside the script and returns properties.material for the new instance.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -260,6 +262,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
+| `input` | string |  |  |  | An audio item ID for sample(), hits() and level(). Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
 | `instrument` | string |  |  |  | The voice name. Omit for a single named instrument. |
 | `target` | string |  |  | "source" |  |
 | `copy_notes` | boolean |  |  | false | With target track, add a separate piano-roll copy of this voice's notes. |
@@ -316,6 +319,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
+| `input` | string |  |  |  | An audio item ID for sample(), hits() and level(). Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
 | `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
 | `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
@@ -375,6 +379,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
+| `input` | string |  |  |  | An audio item ID for sample(), hits() and level(). Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
 | `new_track` | boolean |  |  | false | Create a channel and its first item in one undo step. |
 | `track` | string |  |  |  | a channel for a new performance id, e.g. "tr_1". |
 | `name` | string |  |  |  |  |

@@ -64,6 +64,21 @@ def main():
                     assert meta["reference_voice"]
                 if not index:
                     original = item
+            # The same starter can turn the first performance into another
+            # instrument, or use the timing of that performance for MIDI.
+            for name in ("Turning tape", "Follow the hits"):
+                score = next(s["source"] for s in starters if s["name"] == name)
+                params = dict(input=original, source=score)
+                check = mirrored(run("check", **params))
+                assert check["input"]["frames"] == 96000 and check["events"], check
+                made = mirrored(run("write", new_track=True, **params))
+                take = saved(made["item"])
+                assert take["recipe"]["input"]["hash"] == saved(original)["recipe"]["output_hash"]
+                if name == "Turning tape":
+                    live = mirrored(run("instrument", item=made["item"]))
+                    assert live["requires_material"] and "AudioFile" in live["source"]
+                else:
+                    assert made["kind"] == "midi" and check["input"]["hits"]
             # The compact preview is also an audio content block. A recipe
             # lookup is inert and cannot be used to request arbitrary files.
             result = run("preview", item=original)

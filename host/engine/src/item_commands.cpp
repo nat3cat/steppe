@@ -1278,6 +1278,16 @@ void registerItemCommands(cmd::Registry& registry) {
                     } else {
                         unpoolCopiedSource(tk, s, txn);
                     }
+                    // A retained clipboard version can also be the last owner
+                    // of a recording used by an audio or MIDI generator.
+                    if (tk.music && tk.music->input) {
+                        const auto& hash = tk.music->input->hash;
+                        if (!model::mediaSourceWithHash(now, hash)) {
+                            const auto bound = model::mediaSourceWithHash(s, hash);
+                            if (bound && !restored.contains(*bound))
+                                restored.emplace(*bound, txn.create(*s.media.find(*bound)));
+                        }
+                    }
                     auto cloned = copyTake(s, txn, oldId, std::move(tk));
                     if (!cloned) return std::move(cloned).error();
                     const Id fresh = *cloned;

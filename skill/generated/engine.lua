@@ -1441,6 +1441,7 @@ q = nil
 ---@class Steppe.music_check_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field item? string an item with music on its active take id, e.g. "it_1".
+---@field input? string An audio item ID for sample(), hits() and level(). Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range.
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
 ---@field length? number Quarter beats including tails, default 4.
@@ -1476,6 +1477,7 @@ q = nil
 ---@class Steppe.music_instrument_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field item? string an item with music on its active take id, e.g. "it_1".
+---@field input? string An audio item ID for sample(), hits() and level(). Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range.
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field target? string (default: "source")
 ---@field copy_notes? boolean With target track, add a separate piano-roll copy of this voice's notes. (default: false)
@@ -1490,6 +1492,7 @@ q = nil
 ---@class Steppe.music_preview_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field item? string an item with music on its active take id, e.g. "it_1".
+---@field input? string An audio item ID for sample(), hits() and level(). Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range.
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
 ---@field length? number Quarter beats including tails, default 4.
@@ -1506,6 +1509,7 @@ q = nil
 ---@class Steppe.music_write_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field item? string an item with music on its active take id, e.g. "it_1".
+---@field input? string An audio item ID for sample(), hits() and level(). Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range.
 ---@field new_track? boolean Create a channel and its first item in one undo step. (default: false)
 ---@field track? string a channel for a new performance id, e.g. "tr_1".
 ---@field name? string

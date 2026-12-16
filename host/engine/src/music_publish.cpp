@@ -185,7 +185,8 @@ Status current(EngineApp& host, const Request& work) {
     // changes, and other music jobs that finish on the same branch.
     if (!checkRenderTarget(host, work.target) || now.timeMap != old.timeMap ||
         now.contextView != old.contextView || now.project->sampleRate != old.project->sampleRate ||
-        host.mediaDir() != work.mediaDir || host.projectDir() != work.projectDir)
+        host.mediaDir() != work.mediaDir || host.projectDir() != work.projectDir ||
+        !inputCurrent(work, now))
         return stale();
     if (work.item) {
         const auto* before = old.items.find(*work.item);

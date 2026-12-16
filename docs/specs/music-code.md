@@ -127,6 +127,31 @@ pan, fine tuning and polyphony. The original take keeps the full mix.
 
 ## Working from a recording
 
+Use `input:"it_1"` on a music action to select the interval covered by the
+active take of an audio item. Its offset, rate and stretch markers locate the
+edges. The input is the original signal there, before playback processing.
+Clip away silence outside the recording. A loop supplies at most one full
+turn starting at the selected frame. A range ending past the recording's
+last frame continues at frame zero. `input.wrap` reports that case.
+Consolidate first to capture repeated playback or adjusted timing.
+
+Omitting `input` for an existing generated item reuses the stored
+[recording range](session-model.md#take-music-recipes-schema-225).
+`input:"saved:tk_1"` borrows the input interval previously used by another
+take. That take must still exist when binding. Use `input:"none"` to clear
+an inherited binding. The published recipe needs only the recording's
+SHA-256 and the start and length in frames. Replacing the original item
+does not retarget it. Missing input prevents regeneration but leaves
+ordinary playback and recipe inspection available. A background write
+rechecks the input selection before committing.
+
+The worker resolves relative media in the media folder with a fallback
+beside the project, checking confinement in the chosen folder. It verifies
+the digest before decoding. The registry retains one verified interval.
+A new interval in the same file can reuse the digest when path, file size,
+modification time and requested hash match. Changing the file invalidates
+the entry when any of these changes.
+
 A `Context` can bind one immutable mono or stereo recording of up to
 12 million frames at 8,000 through 384,000 Hz. The units of `input_seconds`,
 `input_rate`, `input_channels` and `input_frames` refer to that recording.
@@ -138,6 +163,11 @@ another item.
   1 is left, 2 is right. Omitting the channel gives the mean. Mono supplies
   both sides. A named voice using this operator emits an `AudioFile` member
   keyed `material`. The plug-in host prepares it at the device rate.
+  `music.instrument` reports `requires_material` for such a voice. Library
+  installation writes the excerpt as a digest-named WAV beside the script
+  and returns `properties.material`. Track creation sets that property.
+  This is a library path on the local machine. A script by itself needs a
+  recording selected before it can sound.
 - `level(start, duration)` returns RMS and peak over the intersection of a
   time interval with the recording. The default duration is 20 ms. Silence
   and an empty intersection return two zeroes. Include both channels when

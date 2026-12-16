@@ -6,11 +6,15 @@
 #include "render_commands.h"
 
 namespace supple::engine::music_code {
+struct InputCache;
 struct Request {
     model::Session snapshot;
     RenderTarget target;
     fs::path projectDir, mediaDir, previews;
     std::optional<Id> track, item, previous;
+    std::optional<Id> inputRef, inputMedia;
+    std::string inputNotice;
+    std::shared_ptr<InputCache> inputCache;
     std::optional<model::Take> playback;
     bool newTrack = false;
     std::string name;
@@ -21,6 +25,12 @@ struct Request {
     model::MusicRecipe recipe;
     std::map<std::string, double> controls;
 };
+
+std::shared_ptr<InputCache> makeInputCache();
+Status bindInput(Request& work, const std::optional<std::string>& selector);
+bool inputCurrent(const Request& work, const model::Session& now);
+Result<std::shared_ptr<const audio::AudioData>> loadInput(const Request& work,
+                                                          const std::function<bool()>& cancelled);
 
 struct Commit {
     Id track;
@@ -38,6 +48,8 @@ struct Commit {
 struct Live {
     music::Instrument instrument;
     std::string target;
+    std::vector<std::uint8_t> material;
+    std::string materialHash;
     std::optional<model::MidiSource> phrase;
     json::Value params = json::Value::object();
     std::vector<std::string> warnings;

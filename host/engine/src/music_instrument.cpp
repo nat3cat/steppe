@@ -6,6 +6,8 @@
 #include <cmath>
 #include "media_files.h"
 #include "music_publish.h"
+#include "supple/base/files.h"
+#include "supple/base/sha256.h"
 #include "supple/commands/dsp.h"
 
 namespace supple::engine::music_code {
@@ -19,6 +21,15 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
     Live live;
     live.instrument = std::move(*voice);
     live.target = target;
+    if (const auto& material = live.instrument.material; material && target != "source") {
+        if (material->seconds() > 600)
+            return Error("music.input", "a live sample can be up to 600 seconds long", "/input",
+                         "trim or consolidate a shorter interval for the keyboard");
+        auto wav = audio::encodeWav(*material);
+        if (!wav) return wav.error();
+        live.material = std::move(*wav);
+        live.materialHash = sha256Hex(live.material);
+    }
     if (!copyNotes) return live;
     // A MIDI note has one velocity. Allocate it to the dimension which
     // varies in the phrase, and put the constant dimension on the patch.
@@ -80,6 +91,26 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
     return live;
 }
 
+namespace {
+Result<fs::path> saveMaterial(const Live& live, const fs::path& library) {
+    const auto file = library / live.instrument.script / ("material-" + live.materialHash + ".wav");
+    if (!detail::resolvedInside(library, file))
+        return Error("music.library", "the recording would leave the script library", "/input",
+                     "check the instrument folder");
+    if (auto st = writeFileNew(file, live.material); !st) {
+        if (st.error().code != "file.exists") return st.error();
+        std::error_code ec;
+        if (fs::is_regular_file(file, ec) && fs::file_size(file, ec) == live.material.size()) {
+            auto digest = sha256File(file);
+            if (digest && *digest == "sha256:" + live.materialHash) return file;
+        }
+        return Error("music.library", "the instrument's saved recording has changed", "/input",
+                     "keep the edited file under a different name before reinstalling");
+    }
+    return file;
+}
+}  // namespace
+
 Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
                           const Request& work, Live&& live) {
     auto& voice = live.instrument;
@@ -88,6 +119,11 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
                                {"script", voice.script},
                                {"parameters", Value::object()}});
     for (const auto& [name, key] : voice.parameters) out["parameters"][name] = key;
+    if (voice.material) {
+        out["requires_material"] = true;
+        out["material_seconds"] = voice.material->seconds();
+        out["material_rate"] = voice.material->sampleRate;
+    }
     if (live.target == "source") {
         out["source"] = std::move(voice.source);
         return out;
@@ -103,6 +139,11 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
                                    host.rendersDir());
     auto listed = dsp_commands::installInstrument(owner, voice.script, voice.source, voice.id);
     if (!listed) return listed.error();
+    if (voice.material) {
+        auto file = saveMaterial(live, host.scriptDir());
+        if (!file) return file.error();
+        out["properties"] = Value::object({{"material", file->string()}});
+    }
     out["listed"] = *listed;
     out["path"] = path.string();
     if (live.target == "library") return out;
@@ -115,7 +156,10 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
         if (!track) return track.error();
         out["track"] = (*track)["track"];
         auto args = Value::object({{"track", out["track"]}, {"plugin", voice.id}});
-        if (live.phrase) args["patch"] = Value::object({{"params", live.params}});
+        if (live.phrase || voice.material) {
+            args["patch"] = Value::object({{"params", live.params}});
+            if (voice.material) args["patch"]["properties"] = out["properties"];
+        }
         auto fx = bus.execute({"fx.add", std::move(args), origin});
         if (!fx) return fx.error();
         out["fx"] = (*fx)["fx"];

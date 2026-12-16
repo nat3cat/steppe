@@ -605,6 +605,58 @@ note(0, math.floor(key), 1, 90))lua"
     CHECK(item(copy).activeTake == id(fresh));
 }
 
+TEST_CASE_FIXTURE(MusicRig,
+                  "music history: media beside the project file remains available to a score") {
+    auto bell = write(addTrack("Source"), kBell);
+    auto made = run("music.write", json::Value::object({{"new_track", true},
+                                                        {"input", bell["item"]},
+                                                        {"source", "emit(sample(t*.7),0,2)"}}));
+    const auto path = root.path / "song.json";
+    save(path);
+    auto source = app->head().media.find(id(bell["source"].asString()));
+    REQUIRE(source);
+    auto file = fs::path(source->path).filename();
+    fs::rename(app->mediaDir() / file, root.path / file);
+    open(path);
+    auto check = run("music.check", json::Value::object({{"item", made["item"]}}));
+    CHECK(check["input"]["frames"].asInt() == 96000);
+}
+
+TEST_CASE_FIXTURE(MusicRig,
+                  "music history: a bound sample survives paste from another version and Save As") {
+    const auto track = addTrack("Source");
+    const auto original = app->head().version;
+    auto bell = write(track, kBell);
+    auto made = run("music.write", json::Value::object({{"track", track},
+                                                        {"input", bell["item"]},
+                                                        {"source", "emit(sample(t*.7),0,2)"}}));
+    const auto copied = app->head().version;
+    auto expected = run("music.get", json::Value::object({{"item", made["item"]}}))["recipe"];
+    run("history.undo");
+    run("history.undo");
+    CHECK(app->head().version == original);
+    CHECK(app->head().media.empty());
+    auto refs = json::Value::array();
+    refs.push_back(
+        json::Value::object({{"item", made["item"]}, {"track", track}, {"position", 4}}));
+    auto pasted =
+        run("item.paste",
+            json::Value::object({{"version", static_cast<std::int64_t>(copied)}, {"items", refs}}));
+    auto itemArgs = json::Value::object({{"item", pasted["items"].at(0)}});
+    REQUIRE(app->head().media.size() == 2);
+    const auto path = root.path / "first" / "song.json";
+    fs::create_directories(path.parent_path());
+    save(path);
+    const auto elsewhere = root.path / "second" / "song.json";
+    fs::create_directories(elsewhere.parent_path());
+    save(elsewhere);
+    fs::remove_all(path.parent_path());
+    open(elsewhere);
+    run("music.write", itemArgs);
+    CHECK(run("music.get", itemArgs)["recipe"]["output_hash"] == expected["output_hash"]);
+    CHECK(run("music.get", itemArgs)["recipe"]["input"] == expected["input"]);
+}
+
 TEST_CASE_FIXTURE(HeadlessRig,
                   "music history: a headless project's branch merges after its first save") {
     // Such a project names its audio by absolute path and the first save does not move it, so

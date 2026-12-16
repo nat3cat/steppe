@@ -229,4 +229,57 @@ TEST_CASE("music instruments: preserve accents, articulation, overlap and distin
     CHECK(requireError(k.call("music.instrument", args)).code == "music.signal");
 }
 
+TEST_CASE("music instruments: the selected audio interval becomes a working Script Player sample") {
+    Keys k;
+    auto sound = k.run("music.write",
+                       Value::object({{"source", "emit(sine(333),0,1,.3) emit(sine(555),1,1,.7)"},
+                                      {"length", 2},
+                                      {"new_track", true}}));
+    k.run("track.set", Value::object({{"track", sound["track"]}, {"mute", true}}));
+    k.run("item.split", Value::object({{"item", sound["item"]}, {"at", 1}}));
+    const auto keys = R"(
+        local start = knob("Material", 0, 0, .4)
+        local sample_time = start + t*pitch/440
+        local s = sample(sample_time, 1)*.5+sample(sample_time, 2)*.5
+        local k = instrument("Flywheel", s)
+        play(k,0,69,1,.5)
+    )";
+    auto args = Value::object({{"source", keys}, {"input", "it_2"}});
+    auto source = k.run("music.instrument", args);
+    CHECK(source["requires_material"].asBool());
+    CHECK(source["material_seconds"].asDouble() == .5);
+    CHECK(source["source"].asString().find("AudioFile material") != std::string::npos);
+    CHECK(source["source"].asString().find(k.dir.path.string()) == std::string::npos);
+    CHECK(source["parameters"]["Material"] == "material_2");
+    CHECK_FALSE(fs::exists(k.app->scriptDir()));
+    args["target"] = "library";
+    auto entry = k.run("music.instrument", args);
+    const auto file = fs::path(entry["properties"]["material"].asString());
+    auto sample = requireValue(audio::readAudio(file));
+    CHECK(sample.frames() == 24000);
+    CHECK(sample.channels[0][100] ==
+          doctest::Approx(.7 * std::sin(2 * 3.141592653589793 * 555 * 100 / 48000)).epsilon(1e-5));
+    CHECK(k.run("music.instrument", args)["properties"] == entry["properties"]);
+    SUBCASE("an edited recording is never overwritten") {
+        REQUIRE(writeFileAtomic(file, "hand edit"));
+        CHECK(requireError(k.call("music.instrument", args)).code == "music.library");
+        CHECK(requireValue(readTextFile(file)) == "hand edit");
+    }
+    SUBCASE("the plugin loads the selected recording and plays the written note") {
+        if (!fs::exists(kPlayer)) return;
+        args["target"] = "track";
+        args["copy_notes"] = true;
+        auto made = k.run("music.instrument", args);
+        auto patch = k.run("fx.patch.get", Value::object({{"fx", made["fx"]}}))["patch"];
+        CHECK(patch["properties"]["material"] == file.string());
+        auto mix = k.mix("flywheel");
+        REQUIRE(mix[0].size() >= 48000);
+        CHECK(*std::max_element(mix[0].begin(), mix[0].end()) > .2f);
+        auto path = Value::object({{"path", (k.dir.path / "instrument.json").string()}});
+        k.run("project.save", path);
+        k.run("project.open", path);
+        CHECK(k.mix("again") == mix);
+    }
+}
+
 }  // namespace

@@ -317,4 +317,142 @@ TEST_CASE("music: a queued performance publishes once, never after cancellation 
         }
     }
 }
+TEST_CASE("music material: one trimmed source window can be played, measured, reused or replaced") {
+    Rig r;
+    r.run("music.write", R"json({"track":"tr_1","source":"emit(.3,0,1,1) emit(.7,1,1,1)"})json");
+    auto original = r.run("music.get", kItem);
+    r.run("item.split", R"({"item":"it_1","at":1})");
+    const auto listen =
+        R"json({"input":"it_2","source":"assert(input_seconds==1.5) emit(sample(t),0,2,1)","preview":false})json";
+    auto result = r.run("music.preview", listen);
+    CHECK(result["input"]["hash"] == original["recipe"]["output_hash"]);
+    CHECK(result["input"]["first_frame"].asInt() == 24000);
+    CHECK(result["input"]["frames"].asInt() == 72000);
+    CHECK(result["input"]["sample_rate"].asDouble() == 48000);
+    const auto material = requireValue(audio::readAudio(result["path"].asString()));
+    CHECK(material.channels[0][300] == .7f);
+    CHECK(material.channels[1][25500] == 0);
+    auto args = requireValue(json::parse(listen));
+    args.asObject().erase("preview");
+    args["new_track"] = true;
+    const auto v = requireValue(r.bus->execute({"music.write", args, origin}));
+    auto what = Value::object({{"item", *v.find("item")}});
+    auto saved = r.run("music.get", json::writeCompact(what));
+    auto input = saved["recipe"]["input"];
+    CHECK(input["first_frame"].asInt() == 24000);
+    CHECK_FALSE(input.find("path"));
+    auto preview = [&](Value a) {
+        a["preview"] = false;
+        auto played = r.run("music.preview", json::writeCompact(a));
+        return requireValue(sha256File(played["path"].asString()));
+    };
+    // Neither moving nor regenerating the recording changes what was bound.
+    r.run("music.write", R"json({"item":"it_2","source":"emit(.1,0,4)"})json");
+    CHECK(preview(what) == saved["recipe"]["output_hash"].asString());
+    args["input"] = "saved:" + saved["take"].asString();
+    args.asObject().erase("new_track");
+    CHECK(preview(args) == saved["recipe"]["output_hash"].asString());
+    args["input"] = "it_2";
+    CHECK(preview(args) != saved["recipe"]["output_hash"].asString());
+    what["input"] = "none";
+    what["source"] = "emit(sample(t),0,1)";
+    CHECK(requireError(r.call("music.preview", json::writeCompact(what))).code == "music.input");
+    what["source"] = "note(0,62,1)";
+    r.run("music.write", json::writeCompact(what));
+    CHECK_FALSE(r.run("music.get", R"({"item":"it_3"})")["recipe"].find("input"));
+}
+
+TEST_CASE("music material: a source crossing a repeat keeps the start of the recording") {
+    Rig r;
+    r.run(
+        "music.write",
+        R"json({"track":"tr_1","source":"emit(.12,0,1,1) emit(.25,1,1,1) emit(.5,2,1,1) emit(.75,3,1,1)"})json");
+    r.run("item.set", R"({"item":"it_1","loop":true,"length":12})");
+    r.run("item.split", R"({"item":"it_1","at":3})");
+    std::int64_t size = 96000;
+    SUBCASE("a whole rotated pass") {}
+    SUBCASE("a slice straddling the end") {
+        r.run("item.set", R"({"item":"it_2","length":1.5})");
+        size = 36000;
+    }
+    const auto score =
+        R"json({"input":"it_2","source":"emit(sample(t),0,4,1)","preview":false})json";
+    auto result = r.run("music.preview", score);
+    CHECK(result["input"]["first_frame"].asInt() == 72000);
+    CHECK(result["input"]["frames"].asInt() == size);
+    CHECK(result["input"]["wrap"].asBool());
+    auto audio = requireValue(audio::readAudio(result["path"].asString()));
+    CHECK(audio.channels[0][500] == .75f);
+    CHECK(audio.channels[0][24500] == .12f);
+    CHECK(audio.channels[0][50000] == (size == 36000 ? 0.f : .25f));
+    r.run("music.write",
+          R"json({"track":"tr_1","input":"it_2","source":"emit(sample(t),0,4,1)"})json");
+    auto again = r.run("music.preview", R"({"item":"it_3","preview":false})");
+    CHECK(again["path"] == result["path"]);
+}
+
+TEST_CASE("music material: transients drive an editable part after the recording is gone") {
+    Rig r;
+    auto a = r.run(
+        "music.write",
+        R"json({"track":"tr_1","source":"local h=noise()*decay(.006) emit(h,.25,.25,.3) emit(h,1.25,.25,.8)"})json");
+    auto args = Value::object({{"input", "it_1"}, {"source", R"(
+        for i,hit in ipairs(hits(.5)) do
+            local rms, peak = level(hit.seconds, .02)
+            assert(rms>0 and peak>=rms)
+            note(hit.beat,56+i,.2,math.floor(100*hit.strength))
+        end)"}});
+    CHECK(r.run("music.check", json::writeCompact(args))["input"]["hits"].asInt() == 2);
+    args["new_track"] = true;
+    r.run("music.write", json::writeCompact(args));
+    constexpr auto part = R"({"item":"it_2"})";
+    auto notes = r.run("midi.notes", part);
+    CHECK(notes["notes"].size() == 2);
+    auto saved = r.run("music.get", part);
+    const auto src = *model::Id::parse(a["source"].asString());
+    const auto file = r.app->mediaDir() / r.app->head().media.find(src)->path;
+    const auto bytes = requireValue(readFile(file));
+    REQUIRE(writeFileAtomic(file, "not the recording"));
+    CHECK(requireError(r.call("music.write", part)).code == "music.input");
+    CHECK(r.run("music.get", part) == saved);
+    REQUIRE(fs::remove(file));
+    CHECK(requireError(r.call("music.check", part)).code == "music.input");
+    CHECK(r.run("midi.notes", part) == notes);
+    REQUIRE(writeFileAtomic(file, bytes));
+    r.run("music.write", part);
+    CHECK(r.run("music.get", part)["recipe"] == saved["recipe"]);
+    CHECK(requireError(
+              r.call("music.preview", R"json({"input":"it_2","source":"emit(sample(t),0,1)"})json"))
+              .code == "music.input");
+    CHECK(requireError(
+              r.call("music.check", R"json({"input":"../raw.wav","source":"note(0,60,1)"})json"))
+              .code == "music.input");
+}
+
+TEST_CASE("music material: a background write cannot adopt an input trimmed under it") {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool finished = false;
+    engine::AppOptions options;
+    options.jobFinishedHook = [&] {
+        std::lock_guard lock(mutex);
+        finished = true;
+        cv.notify_all();
+    };
+    Rig r(options);
+    r.run("music.write", kBell);
+    auto job = r.run(
+        "music.write",
+        R"json({"input":"it_1","source":"emit(sample(t),0,2)","new_track":true,"job":true})json");
+    {
+        std::unique_lock lock(mutex);
+        cv.wait(lock, [&] { return finished; });
+    }
+    r.run("item.set", R"({"item":"it_1","length":1})");
+    auto result = r.run("job.wait", json::writeCompact(job));
+    CHECK(result["status"] == "failed");
+    CHECK(result["error"]["code"] == "music.stale");
+    CHECK(r.app->head().items.size() == 1);
+}
+
 }  // namespace

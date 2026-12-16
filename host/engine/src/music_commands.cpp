@@ -12,6 +12,7 @@
 #include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"
 #include "supple/model/schemas.h"
+#include "transients.h"
 
 namespace supple::engine {
 namespace {
@@ -21,7 +22,7 @@ using Value = json::Value;
 
 enum class Operation { Check, Preview, Write, Instrument };
 struct Args {
-    std::optional<std::string> source, name, track, item;
+    std::optional<std::string> source, name, track, item, input;
     std::optional<double> position, length, at;
     std::optional<int> bar, seed, event;
     bool outline = false, newTrack = false, recall = false;
@@ -38,6 +39,11 @@ schema::Schema<Args> argsSchema(Operation operation) {
                   schema::string().minLength(1).maxLength(65536).doc(
                       "Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)"));
     builder.field("item", &Args::item, idArg("it", "an item with music on its active take"));
+    builder.field(
+        "input", &Args::input,
+        schema::string().minLength(1).maxLength(32).doc(
+            "An audio item ID for sample(), hits() and level(). Omit to keep the saved input. "
+            "Use none to clear it or saved:tk_1 to reuse another take's input range."));
     if (operation == Operation::Instrument) {
         builder.field("instrument", &Args::instrument,
                       schema::string().minLength(1).maxLength(64).doc(
@@ -157,6 +163,7 @@ Result<Request> request(EngineApp& host, const Args& a, Operation op) {
         SUPPLE_TRY(music_code::mapSource(work, it, take));
         work.name = take.name;
         work.recipe.seed = saved.seed;
+        work.recipe.input = saved.input;
         work.recipe.source = saved.source;
         if (!a.recall && (!a.source || *a.source == saved.source))
             for (const auto& c : saved.controls) work.controls.emplace(c.name, c.value);
@@ -186,6 +193,7 @@ Result<Request> request(EngineApp& host, const Args& a, Operation op) {
                                     : work.recipe.length))
         return Error("music.timing", "the trace beat lies outside the item", "/at",
                      "give a relative beat from zero up to the item length");
+    SUPPLE_TRY(music_code::bindInput(work, a.input));
     if (a.source) work.recipe.source = *a.source;
     if (a.seed) work.recipe.seed = *a.seed;
     if (a.name) work.name = *a.name;
@@ -286,6 +294,19 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
         out["item_position"] = model::itemSpan(work.snapshot, it).startBeat;
         out["item_length"] = model::itemLengthBeats(work.snapshot, it);
     }
+    if (work.recipe.input) {
+        const auto& range = *work.recipe.input;
+        const auto& media = *work.snapshot.media.find(*work.inputMedia);
+        out["input"] = Value::object({{"hash", range.hash},
+                                      {"first_frame", range.firstFrame},
+                                      {"frames", range.frames},
+                                      {"sample_rate", media.sampleRate},
+                                      {"channels", media.channels},
+                                      {"seconds", range.frames / media.sampleRate}});
+        if (!work.inputNotice.empty()) out["input"]["notice"] = work.inputNotice;
+        if (range.firstFrame + range.frames > media.frames) out["input"]["wrap"] = true;
+        if (score.hitCount) out["input"]["hits"] = *score.hitCount;
+    }
     if (outline) {
         auto list = Value::array();
         for (size_t i = 0; i < score.events.size() && i < 1024; ++i)
@@ -353,6 +374,8 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
                         const std::function<bool()>& cancelled = {}) {
     const auto& s = work.snapshot;
     const auto& recipe = work.recipe;
+    auto input = music_code::loadInput(work, cancelled);
+    if (!input) return input.error();
     const music::Context c{
         *s.timeMap,
         [&](double beat) { return model::songNamePlace(s, beat); },
@@ -363,7 +386,9 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
         work.controls,
         op == Operation::Check || op == Operation::Instrument || args.event.has_value(),
         op == Operation::Instrument || op == Operation::Check,
-        args.recall};
+        args.recall,
+        *input,
+        detectTransients};
     auto program = music::compile(recipe.source, c, cancelled);
     if (!program) return program.error();
     const auto& score = program->score();
@@ -479,7 +504,8 @@ Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Or
     return music_code::publish(host, dispatcher, origin, work, std::move(*output.commit),
                                output.bytes);
 }
-Result<Value> perform(Operation op, const Args& args, Context& ctx) {
+Result<Value> perform(Operation op, const Args& args, Context& ctx,
+                      const std::shared_ptr<music_code::InputCache>& inputCache) {
     auto& host = app(ctx);
     auto& dispatcher = ctx.service<cmd::Dispatcher>();
     if (args.job && args.includeAudio.value_or(false))
@@ -487,6 +513,7 @@ Result<Value> perform(Operation op, const Args& args, Context& ctx) {
                      "/job", "omit job or set include_audio to false");
     auto work = request(host, args, op);
     if (!work) return work.error();
+    work->inputCache = inputCache;
     if (!args.job) {
         auto result = evaluate(*work, args, op);
         if (!result) return result.error();
@@ -531,6 +558,7 @@ Result<Value> perform(Operation op, const Args& args, Context& ctx) {
 }  // namespace
 
 void registerMusicCommands(cmd::Registry& registry) {
+    const auto inputCache = music_code::makeInputCache();
     music_code::registerExamples(registry);
     music_code::registerCommit(registry);
     for (const auto op :
@@ -563,7 +591,9 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "instrument. copy_notes adds editable MIDI of the named voice, folding gain "
                 "into velocity. The channel and notes undo together. The library script stays. "
                 "Only connected knobs become parameters. Echo, room and event pans stay in "
-                "the original score. Track creation requires Script Player.";
+                "the original score. Track creation requires Script Player. A voice reading "
+                "sample() reports requires_material. Installation saves the selected interval "
+                "beside the script and returns properties.material for the new instance.";
             command.examples = {
                 {"Get DSP for an instrument without writing files",
                  j(R"json({"source":"instrument('Glass',sine(pitch)*decay(.35))"})json"),
@@ -607,7 +637,9 @@ void registerMusicCommands(cmd::Registry& registry) {
                                  j(R"json({"source":"note(0,'C4',1)","at":0})json"), Value("<any>"),
                                  "empty"}};
         }
-        command.run = [op](const Args& args, Context& ctx) { return perform(op, args, ctx); };
+        command.run = [op, inputCache](const Args& args, Context& ctx) {
+            return perform(op, args, ctx, inputCache);
+        };
         registry.add(std::move(command));
     }
     {

@@ -79,6 +79,63 @@ for i = 0, 15 do
     end
 end
 room(0.7, 0.18))lua"},
+    {"Turning tape", "Play a fragment of an audio item in two directions",
+     R"lua(-- Choose Material to replace the test tone with a recording.
+-- C4 reads the recording at its original speed.
+local start = knob("Start", 0, 0, 1)
+local back = knob("Reverse", 0.42, 0, 1)
+local ring = knob("Ring", 0.2, 0.04, 0.8)
+local rate = pitch / hz("C4")
+local at = t * rate
+local length = math.min(0.34, input_seconds)
+local x = start * (input_seconds - length)
+local voice
+if input_frames > 0 then
+    local _, peak = level(0, input_seconds)
+    local f = sample(x + at)
+    local r = sample(x + length - 1/input_rate - at)
+    voice = (f + (r-f)*back) / math.max(0.12, peak)
+else
+    voice = sine(pitch) + 0.4*sine(pitch*2.01)*decay(0.09)
+end
+local tape = instrument("Turning tape",
+    voice * attack(0.004) * decay(ring))
+
+local keys = { 60, 67, 72, 63, 55, 60 }
+local steps = { 0, 3, 4, 7, 10, 12 }
+for i, key in ipairs(keys) do
+    local beat = beats * steps[i] / 16
+    play(tape, beat, key, math.min(1.6, beats-beat),
+         0.27, rand(-0.5, 0.5))
+end
+room(2.3, 0.23))lua"},
+    {"Follow the hits", "Play a bass part with the rhythm of a recording",
+     R"lua(-- Choose Material for the drummer. Write to an instrument track.
+local feel = control("Follow", 0.9, 0, 1)
+local sensitivity = control("Sensitivity", 0.5, 0, 1)
+local rhythm = {}
+if input_frames > 0 then
+    rhythm = hits(sensitivity)
+else
+    for i, n in ipairs({0, 3.1, 6, 8.2, 10.1, 13.9}) do
+        rhythm[i] = {beat=n*beats/16, strength=rand(0.35, 1)}
+    end
+end
+
+local count = 0
+for i, hit in ipairs(rhythm) do
+    local grid = math.floor(hit.beat * 4 + 0.5) / 4
+    local at = grid + feel * (hit.beat - grid)
+    if beats - at > 0.01 then
+        local keys = chord_at(at, 2) or chord("Dm9", 2)
+        local key = hit.strength > 0.7 and keys[1]
+                    or keys[1 + (i-1) % #keys]
+        local vel = math.floor(36 + 84 * hit.strength)
+        note(at, key, math.min(0.22, beats-at), vel)
+        count = count + 1
+    end
+end
+assert(count > 0, "No hits in range. Try more Sensitivity or a longer score."))lua"},
     {"Countersteps", "Editable MIDI in two registers", R"lua(-- The preview plays a reference voice.
 -- Write to a track with an instrument to hear your own.
 local reach = control("Reach", 3, 1, 7)

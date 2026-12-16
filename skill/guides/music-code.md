@@ -267,6 +267,39 @@ Accepted scale names are `major`, `minor`, `harmonic_minor`, `melodic_minor`, `d
 | Sample rate | `8,000..384,000` Hz |
 | Voice sample magnitude | Finite and `<= 1e6` before gain and pan |
 
+## Write from a recording
+
+The editor calls this **Material**. For MCP pass `input:"it_1"` to
+`music.check`, `music.preview`, `music.write` or `music.instrument`.
+Try the scores **Turning tape** and **Follow the hits** from `music.examples`.
+
+- `input_seconds`, `input_frames`, `input_channels` and `input_rate`
+  describe one mono or stereo recording, up to 12 million frames. All
+  four are zero with no input.
+- `sample(t)` plays from the start. `sample(t * pitch / hz("C4"))` plays
+  at the original speed on C4 and twice as fast on C5. For backwards
+  playback use `sample((input_frames-1)/input_rate - t)`. The optional
+  second argument picks the mean (0), left (1) or right (2). Outside
+  the recording you hear silence.
+- `local rms, peak = level(0.4, 0.1)` measures the 100 ms starting at
+  400 ms. The default window is 20 ms. For example, set the brightness
+  of a new voice from the RMS of the previous phrase.
+- `local list = hits(0.5)` finds attacks. Sensitivity runs from 0 to 1.
+  Call once and iterate with `ipairs`. Each entry has `seconds` from the
+  beginning of the recording, `beat` at that time on the new score's tempo
+  map and `strength` relative to the loudest detected attack.
+
+To follow a performance, place the new score at the original item's beat.
+Material reads the selected interval at the recording's original speed.
+It skips leading silence outside the file and reads up to one turn of
+a loop. A selection that crosses the loop boundary wraps through frame
+zero. Consolidate first to hear the selected item's timing edits.
+
+Omit `input` on an existing generator to keep its original interval, even
+after the source item changes. Rebind explicitly with an item ID or use
+`input:"none"` to clear it. `input:"saved:tk_1"` copies an existing
+take's saved input while that take is available. No paths appear in Lua.
+
 ## From a sound to an instrument
 
 Write the bell above, then try `music.instrument` with the returned `item`
@@ -277,6 +310,12 @@ install a copy in the script library. Use `target:"track", copy_notes:true`
 to create a Script Player track with a piano-roll part. The track needs
 Script Player on the plug-in search path. The new track and its notes are
 independent. Keep the generated script with the project when sharing it.
+
+A sampler reports `requires_material:true`. The library and track targets
+save its excerpt as a WAV beside the script. A new track gets the absolute
+path in `properties.material`. When adding an instance manually, select
+that WAV in the Material field. Keep both the script and the WAV when
+moving the live instrument to another machine and relink the recording.
 
 Only the chosen voice goes to the keyboard. The room and echo belong to the
 score. A piano-roll note carries one velocity. If both gain and articulation
