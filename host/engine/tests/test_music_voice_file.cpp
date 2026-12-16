@@ -201,6 +201,38 @@ std::string heard(Desk& desk, Value args) {
     return requireValue(sha256File(desk.run("music.preview", std::move(args))["path"].asString()));
 }
 
+TEST_CASE("music harmonics: an imprint travels without the source song or its recording") {
+    Folder shared;
+    const auto path = shared.path / "Etching.instrument";
+    std::string key, plugin;
+    {
+        Desk desk;
+        record(desk);
+        auto args = Value::object({{"input", "it_2"}, {"source", R"lua(
+local a=cycle(.043,1/555,32,1)
+local b=cycle(.061,1/555,32,2)
+local turn=knob("Move",.22,0,1)
+instrument("Etching",harmonics(pitch,a)*(1-turn)+harmonics(pitch,b)*turn)
+)lua"}});
+        auto saved = desk.run("music.instrument", toFile(args, path));
+        CHECK_FALSE(saved.find("requires_material"));
+        CHECK(fs::file_size(path) < 8192);
+        plugin = saved["plugin"].asString();
+        args["key"] = 65;
+        key = heard(desk, args);
+    }
+    Desk other;
+    const auto empty = other.media();
+    auto voice = Value::object({{"voice_file", path.string()}});
+    auto loaded = other.run("music.instrument", voice);
+    CHECK(loaded["plugin"] == plugin);
+    CHECK_FALSE(loaded.find("requires_material"));
+    CHECK(loaded["source"].asString().find("AudioFile material") == std::string::npos);
+    voice["key"] = 65;
+    CHECK(heard(other, voice) == key);
+    CHECK(other.media() == empty);
+}
+
 TEST_CASE("music voice file: one canonical file holds the voice and its sound, nothing else") {
     Folder shared;
     Desk desk;

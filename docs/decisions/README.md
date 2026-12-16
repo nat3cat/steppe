@@ -164,3 +164,4 @@ current state.
 | [0143](0143-wrap.md) | Find a point inside a repeating motion | Accepted |
 | [0144](0144-installed-player.md) | Play the instrument in an installed studio | Accepted |
 | [0145](0145-changing-a-stage.md) | Change one oscillator or filter from inside a note | Accepted |
+| [0146](0146-play-a-cycle.md) | Play a handful of harmonics from a recording | Accepted |

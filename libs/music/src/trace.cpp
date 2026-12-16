@@ -96,18 +96,20 @@ std::string_view operation(Op op) {
             return "resonate";
         case Op::Formant:
             return "formant";
+        case Op::Harmonics:
+            return "harmonics";
     }
     return {};
 }
 bool oscillator(Op op) {
-    return op == Op::Formant || op == Op::Sine || op == Op::Saw || op == Op::Square ||
-           op == Op::Triangle;
+    return op == Op::Formant || op == Op::Harmonics || op == Op::Sine || op == Op::Saw ||
+           op == Op::Square || op == Op::Triangle;
 }
 // Measuring and tapping must agree about which input carries a pitch.
 int frequencyInput(const Node& node) {
-    // A formant can contain only the upper harmonics of a sub-audio
+    // A band or harmonic series can contain only the upper harmonics of a sub-audio
     // fundamental. Judge the sound in its band by the measured energy.
-    if (node.op == Op::Formant) return -1;
+    if (node.op == Op::Formant || node.op == Op::Harmonics) return -1;
     if (node.op == Op::Resonate) return node.b;
     return oscillator(node.op) ? node.a : -1;
 }

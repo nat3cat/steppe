@@ -437,6 +437,51 @@ At most 65 consecutive harmonics fit in the band. Recurrences for the
 sine and Gaussian weight avoid a sine and exponential for every partial.
 The cost is 16 nodes per mono band. The graph stores it as one operation.
 
+### Playing the harmonics of a cycle
+
+[ADR-0146](../decisions/0146-play-a-cycle.md). `harmonics(hz, weights)`
+takes a number, mono signal or stereo pair for frequency. Use a dense
+list of 1 to 64 weights. Entry `h` supplies the coefficients of harmonic
+`h`, starting at 1. A finite number stands for a sine coefficient.
+A pair `{s, c}` supplies both sine and cosine coefficients. Neither
+signals nor extra fields are accepted in the list or pairs. Copy the
+values on the call. Equal sets can share an oscillator on the same
+pitch. Keep up to 32 distinct sets per program.
+
+On each side start at phase `p = 0` in turns for each note. For a
+sample rate `F`, set `step = clamp(hz / F, -0.5, 0.5)`. Sum the terms
+
+```text
+(s[h] * sin(2π h p) + c[h] * cos(2π h p)) * clamp((0.49 - h * abs(step)) / 0.04, 0, 1)
+```
+
+then add `step` to `p` and keep the fractional part. Phase carries
+through zero and reverse motion. Zero holds the current value.
+There is no normalization. Pitch modulation or multiplication by
+another signal can still produce frequencies above Nyquist.
+
+`cycle(start, duration [, count, channel])` measures one period from
+the bound recording. Start and duration are seconds rounded separately
+to the nearest input frame, half up. Require a nonnegative start, a
+positive duration up to one second and at least three frames entirely
+within the excerpt. Channel has the same meaning as for `sample`.
+For `N` frames, let `x[j]` be the chosen channel at offset `j` from
+the first frame. The result is a dense list of pairs, in order from
+`h=1` through `min(count, floor((N-1)/2))`. Count defaults to 32 and
+must be an integer in 1 to 64.
+
+```text
+s[h] = (2/N) ∑ x[j] sin(2π h j/N)     j = 0 … N−1
+c[h] = (2/N) ∑ x[j] cos(2π h j/N)
+```
+
+Omit DC and the unpaired bin at Nyquist. Use no window taper. Share
+the 512-call window budget with `partials` and `pitches`. Bound the
+sum of frames times returned pairs to 8 million across all `cycle`
+calls. The score retains its input under the ordinary recording
+rules. The extracted instrument retains the coefficients. Only a
+voice that also calls `sample` needs the separate recording.
+
 ## Bounds and errors
 
 | Resource | Bound per program |
@@ -456,8 +501,8 @@ The cost is 16 nodes per mono band. The graph stores it as one operation.
 The cost of an event is its rendered frame count including release multiplied
 by the weighted count of nodes in its lowered graph. `instrument_nodes`
 and `voice_costs[].nodes` report the same weights after sharing common
-expressions. Count each `formant` as 16, all other nodes as one. The
-construction and graph size limits count actual nodes. Inspection can report an
+expressions. Count each `formant` as 16, `harmonics` with `n` entries as
+`2 + ceil(n/2)` and all other nodes as one. The construction and graph size limits count actual nodes. Inspection can report an
 over-budget score. An isolated event must fit on its own. MIDI generation
 does not depend on the cost of rendering the reference sound.
 
@@ -1398,8 +1443,8 @@ another item.
   Start and duration are seconds. Round both separately to source frames,
   then clip to the available recording. Duration defaults to 250 ms and
   must be positive and at most a second. The frame limit per window is
-  131,072. Cap all windows together at 512 and 8 million samples counting
-  both channels. Return the first `count` peaks (default 12, range 1–64)
+  131,072. Share the 512 windows with `cycle`. Count up to 8 million
+  samples across `partials` and `pitches`, including both channels. Return the first `count` peaks (default 12, range 1–64)
   or likely fundamentals (default 6, range 1–16). Each entry has `hz`,
   fractional `midi`, nearest semitone `key`, signed deviation `cents`,
   linear `amplitude` and `strength` relative to the loudest returned

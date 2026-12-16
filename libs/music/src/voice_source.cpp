@@ -25,6 +25,25 @@ string number(double value) {
     return string(buffer, end);
 }
 
+string harmonicTable(const Harmonics& spectrum) {
+    string out = "{";
+    std::size_t width = 0;
+    for (int i = 0; i < spectrum.count; ++i) {
+        auto entry = number(spectrum.weights[i * 2]);
+        if (const auto cosine = spectrum.weights[i * 2 + 1]; cosine != 0)
+            entry = "{" + entry + ", " + number(cosine) + "}";
+        if (i) out += ',';
+        if (width + entry.size() > 68) {
+            out += "\n    ";
+            width = 0;
+        } else if (i)
+            out += ' ';
+        out += entry;
+        width += entry.size() + 2;
+    }
+    return out + "}";
+}
+
 string keyTable(const KeyMap& map) {
     // A nearly constant chromatic map is much easier to read as a few
     // exceptions plus a fallback. A sparse map must preserve every hole.
@@ -310,6 +329,10 @@ struct Source {
             case Op::Highpass:
             case Op::ResonantHighpass:
                 filter("highpass");
+                break;
+            case Op::Harmonics:
+                set("tone", "harmonics(" + a + ", " +
+                                harmonicTable(plan.spectra[static_cast<std::size_t>(n.x)]) + ")");
                 break;
             case Op::Formant:
                 set("tone", "formant(" + a + ", " + b + ", " + c + ")");

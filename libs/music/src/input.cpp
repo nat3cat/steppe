@@ -10,8 +10,6 @@
 #include <cmath>
 
 namespace supple::music::detail {
-namespace {
-
 const audio::AudioData& material(lua_State* L) {
     auto& b = builder(L);
     if (!b.context.input) {
@@ -22,6 +20,7 @@ const audio::AudioData& material(lua_State* L) {
     return *b.context.input;
 }
 
+namespace {
 int sample(lua_State* L) {
     arity(L, 1, 2, "use sample(seconds [, channel])");
     (void)material(L);
@@ -197,6 +196,7 @@ void bindInput(lua_State* L) {
     lua_setglobal(L, "input_channels");
     lua_pushinteger(L, input ? static_cast<lua_Integer>(input->frames()) : 0);
     lua_setglobal(L, "input_frames");
+    bindHarmonics(L);
     lua_register(L, "sample", sample);
     lua_register(L, "hits", hits);
     lua_register(L, "level", level);

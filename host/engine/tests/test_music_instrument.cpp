@@ -2104,6 +2104,54 @@ local bar=instrument('Silver',(body+overtone)*oneshot(.37),{gain=.39})
     }
 }
 
+TEST_CASE(
+    "music harmonics: a changing series on Script Player matches a played key at three rates") {
+    if (!fs::exists(kPlayer)) return;
+    for (int rate : {44100, 48000, 96000}) {
+        CAPTURE(rate);
+        Keys k;
+        auto project = model::Project::linear();
+        project.sampleRate = rate;
+        REQUIRE(k.app->newProject(project));
+        // Every pair contributes. Two banks share a pitch, one sweeps
+        // backwards and sounded harmonics move through both band edges.
+        constexpr auto source = R"lua(
+local weights={}
+for h=1,64 do weights[h]={.12/h,.011*(h%7-3)} end
+local bend=knob("Bend",.85,-1,1)
+local f=pitch*(1+4*bend*sine(1.7))
+local a=harmonics(stereo(f,-.87*f),weights)
+local b=harmonics(f,{1,-.13,{.17,.12}})
+instrument("Foil",(a+b*.25)*oneshot(.38),{gain=.29})
+)lua";
+        auto made =
+            k.run("music.instrument", Value::object({{"source", source}, {"target", "track"}}));
+        CHECK(made["editable"] == true);
+        const auto current = readVoice(k, made["fx"]);
+        CHECK(current.find("source")->asString().find("harmonics(") != std::string::npos);
+        k.run("music.write", Value::object({{"track", made["track"]},
+                                            {"source", "note(0,29,.14,100) note(1,83,.14,100)"}}));
+        const auto sound = k.mix("foil");
+        REQUIRE(sound[0].size() == static_cast<std::size_t>(rate));
+        for (int key : {29, 83}) {
+            CAPTURE(key);
+            const auto struck = k.run("music.preview", Value::object({{"source", source},
+                                                                      {"key", key},
+                                                                      {"velocity", 100. / 127.},
+                                                                      {"hold", .07},
+                                                                      {"preview", false},
+                                                                      {"include_audio", false}}));
+            auto audio = requireValue(audio::readAudio(struck.find("path")->asString()));
+            const auto at = static_cast<std::size_t>(key == 29 ? 0 : rate / 2);
+            const auto frames = static_cast<std::size_t>(rate * 38 / 100);
+            REQUIRE(audio.frames() == frames);
+            REQUIRE(loudest(sound[0], at, at + frames) > .01);
+            CHECK(furthest(sound, at, audio.channels, frames - static_cast<size_t>(rate / 400)) <
+                  1e-5);
+        }
+    }
+}
+
 TEST_CASE("music instruments: a moving vowel on real keys matches the score at three rates") {
     if (!fs::exists(kPlayer)) return;
     for (int rate : {44100, 48000, 96000}) {

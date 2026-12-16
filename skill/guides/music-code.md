@@ -448,6 +448,7 @@ All frequency and cutoff arguments are in Hz and accept signals or finite number
 | `lowpass(sig, hz [, Q])` | signal, Hz, resonance | One pole by default. With Q, a resonant lowpass |
 | `highpass(sig, hz [, Q])` | signal, Hz, resonance | One pole by default. With Q, a resonant highpass |
 | `bandpass(sig, hz [, Q])` | signal, Hz, resonance | Resonant bandpass with Q defaulting to 1 |
+| `harmonics(hz, weights)` | Hz, list of 1–64 numbers or sine and cosine pairs | One oscillator playing a [harmonic series](#hold-a-few-milliseconds-on-the-keyboard) |
 | `formant(hz, centre, width)` | Hz for all three | One moving band of phase-locked sine harmonics |
 | `resonate(x, hz, ring [, strike])` | drive, Hz, seconds, starting level | One vibrating mode. A key can strike it and a recording can keep it ringing |
 
@@ -507,7 +508,8 @@ Accepted scale names are `major`, `minor`, `harmonic_minor`, `melodic_minor`, `d
 | Nodes across distinct voices | 131,072 |
 | Named instruments | 32 |
 | `by_key` calls | 32 per program (declare outside note loops) |
-| Nodes in one playable instrument | 192 after sharing repeated expressions (16 per `formant`, stereo counts both sides) |
+| Nodes in one playable instrument | 192 after sharing repeated expressions (16 per `formant`, `2 + ceil(n/2)` for `n` harmonic weights, stereo counts both sides) |
+| Distinct lists of harmonic weights | 32 |
 | Controls (`control` + `knob`) | 64 |
 | Control or instrument name | 1 to 64 UTF-8 bytes without NUL |
 | MIDI part | Up to 4,096 notes and 4,096 controller events, counting repeats. Read at most 65,536 entries in 256 calls. |
@@ -938,6 +940,56 @@ program has a phrase, the Report button sits above the notes.
   list without gaps, or a table with named fields, up to four levels deep.
   A knob or an oscillator produces a signal, so use a score value for
   measurements. The raw JSON view keeps full number precision.
+
+## Hold a few milliseconds on the keyboard
+
+`harmonics(pitch, {1, 0, .3, 0, .12})` plays the first, third and fifth
+harmonics together. Give any entry as a pair to set both sine and cosine
+weights. For example, `{0, .3}` inside the list starts that harmonic at
+its crest. Negative weights invert it. There is no automatic level change.
+Listen at a few pitches before settling on a gain. High harmonics fade
+before they could fold back into the sound.
+
+Try a drum hit or a short syllable as Material. Use at least 20 ms of
+recording and four beats. This takes a 5 ms imprint and makes a reed
+whose even harmonics come in as you hold a key.
+
+~~~~lua
+local start = control("Print", .008, 0, input_seconds - .005 - 1/input_rate)
+local h = cycle(start, .005, 32)
+local full = harmonics(pitch, h)
+for i = 2, #h, 2 do h[i] = 0 end
+local hollow = harmonics(pitch, h)
+local open = knob("Open", .85, 0, 1) * attack(.25)
+local tone = hollow + (full - hollow) * open
+local reed = instrument("Reed", tone * adsr(.005, .2, .8, .25))
+play(reed, phrase([[
+1: C#4:q E4:q [A3 C#4 E4]:h
+]]))
+~~~~
+
+Move **Print** to choose a different piece of the hit. Change **Open**
+on the instrument to hear how the even harmonics fill it out. Each call
+to `harmonics` keeps the weights it saw. That is why editing `h` in the
+loop leaves `full` unchanged.
+
+- `cycle(start, duration [, count, channel])` treats the given seconds
+  as one repetition. For a steady A at 220 Hz, try `1/220` as the
+  duration. For noise, tune the length by ear. Put the whole cycle
+  inside the recording. Use at least three source frames and at most
+  one second. Channel 0 (default) mixes both sides, 1 and 2 choose
+  left and right.
+- The result is a list of `{sine, cosine}` pairs in harmonic order.
+  Ask for 1 to 64, default 32. Very short periods give you fewer.
+  The average level and the component right at Nyquist are left out.
+  Use `report("Print", h)` to see the numbers.
+- `cycle`, `partials` and `pitches` share the 512 analysis windows.
+  Across all cycles, the total of frames times returned harmonics
+  must fit in 8 million.
+- In the song you can change the recording and take a fresh imprint.
+  **Make playable…** saves the weights in the voice. You can play it
+  without sending the original file unless the voice also reads
+  `sample`. A short waveform can still be recognizable in the weights.
 
 ## Draw a gesture
 

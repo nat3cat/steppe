@@ -39,7 +39,7 @@ struct Builder {
     std::size_t expanded = 0;
     std::size_t memory = 0;
     std::size_t measuredFrames = 0;
-    std::size_t spectrumFrames = 0;
+    std::size_t spectrumFrames = 0, cycleWork = 0;
     int windows = 0, keyMaps = 0;
     std::size_t reportEntries = 0, reportBytes = 0;
     int instructions = 0;
@@ -134,6 +134,8 @@ int addEvent(lua_State* L, Event event, int root, int channel, bool pitched = tr
              int wordColumn = 1);
 void bindScore(lua_State* L);
 void bindInput(lua_State* L);
+void bindHarmonics(lua_State* L);
+const audio::AudioData& material(lua_State* L);
 void bindCurve(lua_State* L);
 void bindReport(lua_State* L);
 }  // namespace supple::music::detail

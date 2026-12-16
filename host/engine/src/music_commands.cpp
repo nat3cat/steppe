@@ -112,13 +112,14 @@ schema::Schema<Args> argsSchema(Operation operation) {
                   schema::string().pattern(
                       "^sha256:[a-f0-9]{64}$",
                       "input.range_hash from music.check to guard the selected samples"));
-    builder.field("input", &Args::input,
-                  schema::string().minLength(1).maxLength(104).doc(
-                      "Audio item for sampling, hits, levels, partials and pitches. Omit to keep "
-                      "the saved input. "
-                      "Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. "
-                      "A score or instrument can borrow an installed sample with input.selector "
-                      "from music.check or sample_input from music.instrument."));
+    builder.field(
+        "input", &Args::input,
+        schema::string().minLength(1).maxLength(104).doc(
+            "Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep "
+            "the saved input. "
+            "Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. "
+            "A score or instrument can borrow an installed sample with input.selector "
+            "from music.check or sample_input from music.instrument."));
     if (operation == Operation::Instrument || operation == Operation::Preview ||
         operation == Operation::Trace)
         builder.field("instrument", &Args::instrument,
@@ -867,8 +868,10 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "into velocity. Each note keeps its knob turns. The channel and notes undo "
                 "together. The library script stays. "
                 "Only connected knobs become parameters. The player keeps by_key maps, formant, "
-                "resonate, travel, wrap and stereo signals. A formant band counts as 16 nodes per "
-                "channel. Nonzero sample offsets cannot be copied as MIDI. "
+                "harmonics, resonate, travel, wrap and stereo signals. A formant band costs 16 "
+                "nodes per channel. A harmonic series costs 2 plus half its length rounded up. "
+                "cycle captures weights in the voice. Only sample needs the original recording. "
+                "Nonzero sample offsets cannot be copied as MIDI. "
                 "Echo, room and event pans stay in "
                 "the original score. Track creation requires Script Player. A voice reading "
                 "sample() reports requires_material. Installation saves the selected interval "

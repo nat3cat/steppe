@@ -15,6 +15,7 @@ constexpr double kTau = 2 * std::numbers::pi;
 using Block = std::array<double, kBlock>;
 
 namespace oscillator {
+using std::abs;
 using std::clamp;
 using std::cos;
 using std::exp;
@@ -22,7 +23,10 @@ using std::floor;
 using std::max;
 using std::min;
 using std::sin;
+template <typename T, std::size_t N>
+using Array = std::array<T, N>;
 #include "formant.inc"
+#include "harmonics.inc"
 }  // namespace oscillator
 
 struct State {
@@ -198,6 +202,16 @@ struct Player {
                     const double next = p + f / rate;
                     state.memory = next - std::floor(next);
                     return oscillator::formant(p * kTau, f, b[i], width[i], rate);
+                });
+                break;
+            }
+            case Op::Harmonics: {
+                const auto& spectrum = plan.spectra[static_cast<std::size_t>(n.x)];
+                map([&](int i) {
+                    const double p = state.memory;
+                    const double dp = std::clamp(a[i] / rate, -.5, .5);
+                    state.memory = (p + dp) - std::floor(p + dp);
+                    return oscillator::harmonics(p * kTau, dp, spectrum.weights, spectrum.count);
                 });
                 break;
             }

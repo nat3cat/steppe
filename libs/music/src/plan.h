@@ -52,7 +52,8 @@ enum class Op {
     Resonate,
     Formant,
     Travel,
-    Wrap
+    Wrap,
+    Harmonics
 };
 struct Node {
     Op op;
@@ -69,14 +70,26 @@ struct Node {
 };
 
 // Charge the bounded bank once per channel, after sharing identical nodes.
-// Its widest band (65 partials) costs about sixteen sine oscillators.
+// A formant has at most 65 partials. The sine and cosine weights of a
+// harmonic series require two recurrences. Node y carries the pair count.
 inline std::size_t workPerFrame(const std::vector<Node>& nodes) {
     constexpr std::size_t kFormantCost = 16;
     std::size_t cost = nodes.size();
     for (const auto& n : nodes)
-        if (n.op == Op::Formant) cost += kFormantCost - 1;
+        if (n.op == Op::Formant)
+            cost += kFormantCost - 1;
+        else if (n.op == Op::Harmonics)
+            cost += 1 + (static_cast<std::size_t>(n.y) + 1) / 2;
     return cost;
 }
+
+struct Harmonics {
+    // Sine first, then cosine. The short form {1, .5} has two pure sines.
+    static constexpr int kMax = 64;
+    std::array<double, 2 * kMax> weights{};
+    int count = 0;
+    bool operator==(const Harmonics&) const = default;
+};
 
 struct KeyMap {
     std::array<double, 128> values{};
@@ -115,6 +128,7 @@ struct Plan {
     std::shared_ptr<const audio::AudioData> input;
     std::vector<Voice> voices;
     std::vector<KeyMap> maps;
+    std::vector<Harmonics> spectra;
     std::map<std::string, int> instruments;
     std::vector<int> eventVoice;
     std::vector<std::uint32_t> unison;
@@ -135,11 +149,11 @@ inline bool sameArrangement(const Plan& a, const Plan& b) {
            x.controls == y.controls && x.instruments == y.instruments &&
            x.keyboards == y.keyboards && x.instrumentMaterial == y.instrumentMaterial &&
            x.instrumentKeys == y.instrumentKeys && x.instrumentWords == y.instrumentWords &&
-           a.instruments == b.instruments && a.maps == b.maps && a.eventVoice == b.eventVoice &&
-           a.unison == b.unison && a.noteOff == b.noteOff && a.separateSend == b.separateSend &&
-           a.masterSet == b.masterSet && a.echoTime == b.echoTime &&
-           a.echoFeedback == b.echoFeedback && a.echoWet == b.echoWet && a.roomTime == b.roomTime &&
-           a.roomWet == b.roomWet;
+           a.instruments == b.instruments && a.maps == b.maps && a.spectra == b.spectra &&
+           a.eventVoice == b.eventVoice && a.unison == b.unison && a.noteOff == b.noteOff &&
+           a.separateSend == b.separateSend && a.masterSet == b.masterSet &&
+           a.echoTime == b.echoTime && a.echoFeedback == b.echoFeedback && a.echoWet == b.echoWet &&
+           a.roomTime == b.roomTime && a.roomWet == b.roomWet;
 }
 
 // Use exactly the same word on a scored note and a single-key audition.

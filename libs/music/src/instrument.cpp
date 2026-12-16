@@ -65,6 +65,7 @@ string patchKey(const string& name, std::set<string>& taken) {
 }
 
 #include "formant_source.h"
+#include "harmonics_source.h"
 
 constexpr auto kEdge = R"dsp(
     double edge(double p, double w) {
@@ -132,7 +133,7 @@ constexpr auto kMode = R"dsp(    struct Mode {
 struct Writer {
     string params, state, reset, setup, body;
     bool velocity = false, byKey = false;
-    bool edge = false, envelope = false, mode = false, formant = false;
+    bool edge = false, envelope = false, mode = false, formant = false, harmonics = false;
     int noise = 0;
     std::set<string> keys{"output_gain", "voice_limit", "key_dynamics", "articulation", "material"};
 
@@ -252,6 +253,7 @@ struct Writer {
                 return "formant(" + p + " * twoPi, " + f + ", " + b + ", n" + to_string(n.c) +
                        ", rate)";
             }
+            case Op::Harmonics:
             case Op::Sine:
             case Op::Triangle:
             case Op::Square:
@@ -260,6 +262,19 @@ struct Writer {
                 emit("const double " + p + " = " + m + ";");
                 emit("const double " + w + " = clamp(" + a + " / rate, -0.5, 0.5);");
                 emit(m + " = (" + p + " + " + w + ") - floor(" + p + " + " + w + ");");
+                if (n.op == Op::Harmonics) {
+                    harmonics = true;
+                    const auto& spectrum = plan.spectra[static_cast<std::size_t>(n.x)];
+                    const auto table = "weights" + i;
+                    params += "    Array<double, 128> " + table + " = {";
+                    for (int j = 0; j < 2 * spectrum.count; ++j) {
+                        if (j) params += ", ";
+                        params += real(spectrum.weights[j]);
+                    }
+                    params += "};\n";
+                    return "harmonics(" + p + " * twoPi, " + w + ", " + table + ", " +
+                           to_string(spectrum.count) + ")";
+                }
                 if (n.op == Op::Sine) return "sin(" + p + " * twoPi)";
                 if (n.op == Op::Triangle) return "1.0 - 4.0 * abs(" + p + " - 0.5)";
                 edge = true;
@@ -412,7 +427,7 @@ struct Writer {
                            .smoothed(10).help("Gain per voice at full key velocity.");
 
 )dsp" + (mode ? kMode : "") +
-               (formant ? kFormant : "") +
+               (formant ? kFormant : "") + (harmonics ? kHarmonics : "") +
                R"dsp(    struct Voice {
         double age = 0.0;
         double gate = -1.0;
@@ -488,6 +503,7 @@ std::shared_ptr<Plan> singleNote(const Plan& plan, const Voice& voice, const Key
     p->wiring = plan.wiring;
     p->input = plan.input;
     p->maps = plan.maps;
+    p->spectra = plan.spectra;
     p->seed = plan.seed;
     const double gain =
         keyboard.gain * (keyboard.dynamics == Keyboard::Dynamics::Articulation ? 1. : velocity);
@@ -549,7 +565,7 @@ Result<int> detail::liveVoice(const Plan& plan, std::string_view& name) {
     if (voice.work > kLiveNodeLimit)
         return Error("music.instrument", "the voice is too complex for a live instrument",
                      "/source",
-                     "simplify to 192 weighted nodes per voice. Each formant costs 16 per channel");
+                     "simplify to 192 weighted nodes. Use fewer harmonics or formant bands");
     const auto invalid = [] {
         return Error("music.label", "a DSP display name must fit on one line in 63 bytes",
                      "/source",
