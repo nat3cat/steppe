@@ -734,6 +734,12 @@ to return to its starting value. **Vary** gives the same rules a new seed.
   item menu to return to the program. The solo MIDI preview uses a reference
   voice. In the mix you need an instrument on the channel.
   A new take leaves piano-roll edits on the earlier take.
+- Try the little keyboard below **Playable instrument**. Click towards
+  the bottom of a key for a harder strike. Drag across keys to hear them
+  in turn. When the keyboard has focus, Left and Right try the next
+  playable note. Up and Down change the range. Space repeats the note.
+  Each strike plays the dry instrument. You can try a key even before
+  writing a phrase.
 - **Make playable…** turns a named sound into an instrument. Choose **New
   track with piano-roll notes** to play and change the phrase, or **New
   instrument track** to play it yourself. This needs Script Player. The
@@ -797,6 +803,18 @@ catches your ear. **Reverse** brings in the same sound backwards. Use
 **Make playable…** to put it on a keyboard. Alternatively, choose **Follow
 the hits** from Examples for bass notes in the rhythm of your recording.
 The **Material** menu lets you try a different recording.
+
+To make a kit, choose **Pocket kit**. The first eight keys from C2 play
+separate attacks from the recording. A dot marks each playable key.
+When the recording has few attacks the remaining keys start at even
+intervals through it. Adjust **Tune**, play a few keys and choose **Make
+playable… → New track with piano-roll notes**. Move a note up a row
+to swap its sound. Even a short tap lets the pad ring.
+
+Choose **Pollen** for a spray of little fragments. Each has its own
+starting point in the recording. Adjust **Scatter** to change how far
+the grains wander. Keep that performance as audio. A piano-roll note
+can remember a pad number but has no place for a grain's starting time.
 
 For a different kind of instrument, try **Afterimage**. Choose a pitched
 recording and move **Listen** from the first strike into the ringing tail.

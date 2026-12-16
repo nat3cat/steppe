@@ -28,6 +28,7 @@ void MusicPhrase::setScore(const json::Value& check,
     profile_.clear();
     tempo_ = std::move(tempo);
     more_ = waiting_ = false;
+    instrument_ = check.find("instruments") && check.find("instruments")->size() > 0;
     hover_ = -1;
     head_ = -1;
     invalidate();
@@ -232,8 +233,10 @@ void MusicPhrase::paint(ui::Canvas& c) {
     const auto quiet = theme.color("ink-quiet");
     c.fillRound(b, 5, theme.color("well"));
     if (notes_.empty() && points_.empty()) {
-        c.text(b, "Notes appear here when the score is ready", ui::Font::Ui, 12, quiet,
-               ui::kCenter | ui::kMiddle);
+        c.text(b,
+               instrument_ ? "Try the instrument on the keyboard, or add notes with play()"
+                           : "Notes appear here when the score is ready",
+               ui::Font::Ui, 12, quiet, ui::kCenter | ui::kMiddle);
         return;
     }
     const float width = b.w - 2 * kInset;

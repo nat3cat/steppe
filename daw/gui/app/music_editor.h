@@ -24,6 +24,7 @@ struct MenuItem;
 
 namespace supple::gui {
 class MusicPhrase;
+class MusicKeyboard;
 
 // One pinned draft. It outlives the panel's widget tree. A project, branch or
 // active-take change never silently retargets a draft, even if ids are reused.
@@ -86,11 +87,14 @@ class MusicEditor {
         ui::Label *liveLabel = nullptr, *laneInfo = nullptr;
         ui::Button* copy = nullptr;
         MusicPhrase* phrase = nullptr;
+        MusicKeyboard* keys = nullptr;
     } w_;
     enum class Action { Check, Preview, Write, Library, Keyboard, Phrase };
     struct Request {
         Action action = Action::Check;
         int event = 0;
+        int key = -1;
+        double velocity = 1;
     };
     struct Job {
         std::string id;
@@ -115,6 +119,7 @@ class MusicEditor {
     bool valid() const;
     void follow();
     void refresh();
+    bool instrumentOnly() const;
     void controls(const Value& list);
     void jump(int line);
     void popup(ui::Node& anchor, std::vector<ui::MenuItem> items);

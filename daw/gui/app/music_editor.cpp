@@ -10,6 +10,7 @@
 #include <set>
 #include <utility>
 
+#include "music_keyboard.h"
 #include "music_phrase.h"
 #include "music_report.h"
 #include "music_widgets.h"
@@ -537,6 +538,10 @@ Status MusicEditor::show() {
     w_.liveLabel->layout.height = SizeRule::fixed(20);
     w_.voice = &button(right, "music.voice", "", [this] { voices(); });
     w_.voice->layout.height = SizeRule::fixed(26);
+    w_.keys = &right.emplace<MusicKeyboard>();
+    w_.keys->onPlay = [this](int key, double velocity) {
+        request({Action::Preview, 0, key, velocity});
+    };
     w_.live = &button(right, "music.live", "Make playable…", [this] { live(); });
     w_.live->layout.height = SizeRule::fixed(30);
     w_.laneInfo = &label(right, "music.lane.info", "");
@@ -574,6 +579,14 @@ void MusicEditor::closed() {
     pendingControls_ = dragging_ = checked_ = false;
     due_.reset();
     if (!publishing()) stop();
+}
+
+bool MusicEditor::instrumentOnly() const {
+    // Moving a slider invalidates the check, but Preview still has to
+    // audition a key if this is a voice definition without a phrase.
+    const auto* events = result_.find("events");
+    return !draft_.env && !voice_.empty() && draft_.source == checkedSource_ && events &&
+           events->asInt() == 0;
 }
 
 void MusicEditor::refresh() {
@@ -624,8 +637,10 @@ void MusicEditor::refresh() {
     show(*w_.phrase, !analysis);
     show(*w_.readings, analysis);
     show(*w_.report, checked_ && result_.find("report") && !analysis);
-    show(*w_.cost, !analysis && !gesture);
+    show(*w_.cost, !analysis && !gesture && !instrumentOnly());
     show(*w_.mix, !gesture && !analysis);
+    const bool onlyKeys = instrumentOnly();
+    show(*w_.keys, !gesture && !voice_.empty());
     show(*w_.voice, !gesture);
     show(*w_.live, !gesture);
     show(*w_.laneInfo, gesture);
@@ -638,26 +653,42 @@ void MusicEditor::refresh() {
                          : varying                   ? "The original curve will be masked"
                                                      : "Original points stay underneath");
     w_.mix->setOn(mix);
-    enable(*w_.mix, ready && !analysis && !gesture);
+    enable(*w_.mix, ready && !analysis && !gesture && !onlyKeys);
     w_.cover->setOn(cover_);
     enable(*w_.cover, ready);
     enable(*w_.copy, ready);
+    if (checked_ && !voice_.empty()) {
+        std::bitset<128> keys;
+        const auto* maps = result_.find("instrument_keys");
+        const auto* map = maps ? maps->find(voice_) : nullptr;
+        if (map) {
+            for (const auto& k : map->asArray()) keys.set(static_cast<std::size_t>(k.asInt()));
+            const auto n = keys.count();
+            w_.liveLabel->setText("Playable instrument    ·    " + std::to_string(n) +
+                                  (n == 1 ? " key" : " keys"));
+        } else
+            keys.set();
+        w_.keys->setMap(voice_, keys);
+    }
+    if (playing_.empty()) w_.keys->setPlaying(-1);
     w_.preview->setText(playing    ? "Stop"
+                        : onlyKeys ? "Try key"
                         : analysis ? "Report…"
                         : gesture  ? "Preview mix"
                                    : "Preview");
     w_.preview->hint.name =
-        ui::shortcutLabel(analysis ? "Open the full score report (Ctrl+Enter)"
-                                   : "Preview the full score on outputs 1 and 2  (Ctrl+Enter)");
+        ui::shortcutLabel(onlyKeys   ? "Try a note on this instrument (Ctrl+Enter)"
+                          : analysis ? "Open the full score report (Ctrl+Enter)"
+                                     : "Preview the full score on outputs 1 and 2  (Ctrl+Enter)");
     w_.preview->setTextColor(playing ? "playing" : "");
     w_.write->setText(busy             ? "Working…"
                       : draft_.drawing ? "Update points"
                       : gesture        ? "Draw item"
                       : draft_.item    ? "New take"
                                        : "Create item");
-    enable(*w_.write,
-           ready && !analysis && !draft_.source.empty() && writable && (!gesture || checked_));
-    enable(*w_.loop, ready && !analysis);
+    enable(*w_.write, ready && !analysis && !onlyKeys && !draft_.source.empty() && writable &&
+                          (!gesture || checked_));
+    enable(*w_.loop, ready && !analysis && !onlyKeys);
     enable(*w_.preview,
            (ready && !draft_.source.empty() && (!analysis || checked_) && (!blocked || varying)) ||
                playing);
@@ -675,6 +706,7 @@ void MusicEditor::refresh() {
     w_.voice->hint.name = "Choose a named voice. The numbers show its nodes and the live limit.";
     w_.voice->setTextColor(count > maxNodes ? "meter-hot" : "");
     enable(*w_.voice, ready && instrument);
+    enable(*w_.keys, ready && instrument);
     enable(*w_.live, ready && instrument && count <= maxNodes);
     enable(*w_.cost, checked_ && !busy && result_.find("voice_costs") &&
                          result_.find("voice_costs")->size() > 0);
@@ -1202,7 +1234,11 @@ void MusicEditor::request(Request r) {
     }
     // A write owns its own revision immediately, even if a check was in
     // flight. A later edit schedules a new check, never cancels a write.
-    if (r.action == Action::Preview && loop_ && r.event == 0)
+    if (instrumentOnly()) {
+        if (r.action == Action::Write) return;
+        if (r.action == Action::Preview && r.key < 0) r.key = w_.keys->selected();
+    }
+    if (r.action == Action::Preview && loop_ && r.event == 0 && r.key < 0)
         cancel();
     else
         stop();
@@ -1241,7 +1277,7 @@ void MusicEditor::run(Request r) {
         args["controls"] = Value::object();
         for (const auto& [name, value] : draft_.values) args["controls"][name] = value;
     }
-    const bool mix = r.action == Action::Preview && !r.event && (mix_ || draft_.env);
+    const bool mix = r.action == Action::Preview && !r.event && r.key < 0 && (mix_ || draft_.env);
     if (!draft_.env && !draft_.item && (r.action == Action::Write || mix)) {
         if (draft_.track)
             args["track"] = draft_.track->str();
@@ -1257,7 +1293,12 @@ void MusicEditor::run(Request r) {
         case Action::Preview:
             command = "music.preview";
             args["play"] = true;
-            args["loop"] = loop_ && r.event == 0;
+            args["loop"] = loop_ && r.event == 0 && r.key < 0;
+            if (r.key >= 0) {
+                args["instrument"] = voice_;
+                args["key"] = r.key;
+                args["velocity"] = r.velocity;
+            }
             if (r.event > 0) args["event"] = r.event;
             if (mix) args["mix"] = true;
             status_ = mix ? "Rendering the arrangement…" : "Rendering preview…";
@@ -1365,9 +1406,10 @@ void MusicEditor::checked(const Value& report) {
     w_.cost->setText(number(pct, 3) + "% of render budget");
     w_.cost->setTextColor(pct > 100 ? "meter-hot" : "");
     w_.cost->hint.name = "Cost by voice. Choose a voice to find its source.";
-    if (count == 0)
-        status("Ready to make playable. Add play() to hear a phrase or write a take.");
-    else if (!report.find("renderable")->asBool())
+    if (count == 0) {
+        w_.summary->setText("Instrument    ·    No phrase");
+        status("Try a key or make an instrument track. Add play() to write a phrase.");
+    } else if (!report.find("renderable")->asBool())
         status(midi ? "Too large for preview. You can still write the MIDI notes."
                     : "Over the render budget. Click the cost to find expensive voices.");
     else
@@ -1381,10 +1423,14 @@ void MusicEditor::completed(const Job& job, const Value& result) {
             break;
         case Action::Preview: {
             playing_ = str(result, "audition");
+            w_.keys->setPlaying(job.request.key);
             const auto* solo = result.find("solo");
             const double peak = result.find("peak")->asDouble();
             std::string info =
-                solo ? "Dry note    Line " + std::to_string(solo->find("line")->asInt())
+                job.request.key >= 0 ? str(result, "instrument") + "    " +
+                                           MusicKeyboard::pitchName(job.request.key) +
+                                           "    Velocity " + number(job.request.velocity, 2)
+                : solo ? "Dry note    Line " + std::to_string(solo->find("line")->asInt())
                 : result.find("mix")                       ? "In mix"
                 : result.find("reference_voice")->asBool() ? "MIDI reference voice"
                                                            : "Full score";
@@ -1500,7 +1546,9 @@ void MusicEditor::sync(Clock::time_point now) {
     if (pendingControls_ && checked_ && !adjustingControls()) controls(*result_.find("controls"));
     w_.phrase->setLine(w_.code->caretLineColumn().first);
     const auto hover = panel_.root().hovered();
-    const auto& hint = hover ? hover->hint.name : std::string();
+    const auto hint = hover == w_.keys ? panel_.root().hint().name
+                      : hover          ? hover->hint.name
+                                       : std::string();
     if (alert_.empty() && !conflict_)
         w_.status->setText(hint.empty() ? w_.status->hint.name : hint);
     if (playing_.empty()) return;

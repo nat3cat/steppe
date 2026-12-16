@@ -1234,4 +1234,80 @@ TEST_CASE("music editor: a bad length or seed clears the pending note display") 
     CHECK(f.text("music.summary") == "Invalid seed");
     CHECK(f.text("music.phrase") == "0");
 }
+TEST_CASE("music editor: try a sparse keyboard before there is a phrase") {
+    Studio f(true, true);
+    if (!f.music) return;
+    const auto v = f.app->head().version;
+    f.create();
+    f.type(R"(
+local pads = by_key({C2=110,["C#2"]=170,E2=230,[127]=880})
+local sides = by_key({C2=-1,E2=1},0)
+local v = sine(pads) * decay(.12)
+instrument("Fired clay", pan(v,sides) * oneshot(.45))
+)");
+    f.settle();
+    auto& keyboard = f.node("music.keys");
+    REQUIRE(keyboard.visible);
+    REQUIRE(keyboard.enabled);
+    CHECK(keyboard.valueText() == "C2");
+    CHECK(f.text("music.preview") == "Try key");
+    CHECK_FALSE(f.node("music.write").enabled);
+    CHECK(f.node("music.live").enabled);
+    const auto b = keyboard.bounds();
+    const ui::Point sharp{b.x + 19 + (b.w - 38) / 14, b.y + 10};
+    CHECK(keyboard.hintAt(sharp).name.find("C#2") != std::string::npos);
+    const auto click = [&](ui::Point p) {
+        f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = p, .button = 1});
+        f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = p, .button = 1});
+        f.settle();
+    };
+    click(sharp);
+    CHECK(keyboard.valueText() == "C#2");
+    const auto first = f.app->auditionStatus();
+    REQUIRE(first.playing);
+    CHECK(first.seconds == doctest::Approx(.45));
+    CHECK_FALSE(first.scoreBeat.has_value());
+    gui::test::snapshot(f.r(), "music-keys-light.png");
+    click({sharp.x + 4, b.bottom() - 6});  // D2 has no sample
+    CHECK(f.app->auditionStatus().path == first.path);
+    CHECK(keyboard.valueText() == "C#2");
+    f.r().focus(&keyboard);
+    f.r().key(SDLK_RIGHT, 0);
+    f.settle();
+    CHECK(keyboard.valueText() == "E2");
+    CHECK(f.app->auditionStatus().path != first.path);
+    f.r().key(SDLK_RIGHT, 0);
+    f.settle();
+    CHECK(keyboard.valueText() == "G9");
+    f.click("music.preview");
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    f.click("music.preview");
+    f.settle();
+    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->head().version == v);
+}
+
+TEST_CASE("music editor: keys are always dry even with In mix and Loop") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.click("music.mix");
+    f.click("music.loop");
+    f.settle();
+    auto& keyboard = f.node("music.keys");
+    CHECK(keyboard.valueText() == "C4");
+    f.r().focus(&keyboard);
+    f.r().key(SDLK_SPACE, 0);
+    f.settle();
+    REQUIRE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->auditionStatus().scoreBeat.has_value());
+    gui::test::snapshot(f.r(), "music-keys.png");
+    f.manualBackend->run(128);
+    f.app->tick();
+    f.frame();
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    f.type("note(0,60,1)");
+    f.settle();
+    CHECK_FALSE(f.node("music.keys").visible);
+}
 }  // namespace

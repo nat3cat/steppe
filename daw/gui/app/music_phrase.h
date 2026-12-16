@@ -51,7 +51,7 @@ class MusicPhrase final : public ui::Node {
     std::string unit_;
     std::shared_ptr<const model::SessionTimeMap> tempo_;
     double floor_ = 0, ceiling_ = 1, origin_ = 0;
-    bool waiting_ = false;
+    bool waiting_ = false, instrument_ = false;
     double beats_ = 1, head_ = -1;
     int low_ = 0, high_ = 0, voices_ = 0;
     int hover_ = -1, line_ = -1;

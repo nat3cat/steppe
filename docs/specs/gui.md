@@ -2584,6 +2584,18 @@ waits for a drag or an edit in a value field to finish. Temporary jobs are relea
 pickup or abandonment. See [music code](music-code.md) for the command
 contract and its preview and track boundaries.
 
+A selected named instrument has a two-octave audition keyboard.
+Use `instrument_keys` to mark sparse maps and skip holes both when
+stepping between pitches and when paging to the next range. Drag or
+click to strike, with higher velocity towards the bottom of each key.
+With focus, Left and Right audition adjacent mapped notes, Up and Down
+page through the range and Space or Enter repeats the selection.
+Send the name, key and velocity to `music.preview` with `play:true`.
+These are isolated, one-at-a-time strikes regardless of **Loop** or
+**In mix**. With a voice and no phrase, show **Try key** and disable
+writing until the score schedules events. Installing an instrument
+remains an explicit action.
+
 An optional **Report** opens a read-only view of the score's measurements
 and a JSON toggle. Display detected attacks and spectral peaks in musical
 units. A check with measurements only shows the readings in place of the note

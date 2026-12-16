@@ -52,6 +52,8 @@ WASAPI/ASIO/WinMM, Win32).
   and MCP compile Lua scores to stereo audio or editable MIDI, audition a
   phrase or an isolated event, and keep the program on a take. Named voices
   become Script Player instruments with keyboard and piano-roll control.
+  Try a key without a phrase. A voice can use stereo signals, pads with
+  individual slices and tails, or grains with independent starting times.
   A bound recording supplies samples, levels, attacks, spectral peaks and
   pitch estimates. Scores can report their measurements in the editor and MCP.
   The personal library saves a whole program or lends its functions to a new score.
@@ -150,6 +152,7 @@ WASAPI/ASIO/WinMM, Win32).
   the editor until written or saved separately. Live tracks depend on Script Player and the
   generated library script. A copied MIDI part cannot carry every per-note
   gain, articulation, pan and fine-tuning choice in an audio score.
+  Per-strike sample offsets require audio or a mapping to MIDI keys.
 
 - **Hardware & OS backends.** PortAudio (CoreAudio, WASAPI, ASIO), CoreMIDI
   and WinMM, macOS CoreAudio workgroup join, and mixed-DPI scaling pass
