@@ -741,6 +741,31 @@ std::optional<fs::path> stockPluginDir() {
     return resourceDir(installed, fs::path("plugins") / "clap");
 }
 
+void appendAppPluginPaths(std::vector<fs::path>& paths) {
+    if (auto stock = stockPluginDir()) paths.push_back(*stock);
+    // The installed player runs scripts from the user's library. Keep it
+    // outside the stock trust boundary, and only look for this one module.
+    const auto exe = platform::executablePath();
+    if (!exe.empty()) {
+        const auto dir = exe.parent_path();
+#if defined(_WIN32)
+        const auto player = dir / "plugins" / "player" / "Script Player.clap";
+#elif defined(__APPLE__)
+        const auto player = dir / ".." / "PlugIns" / "Player" / "Script Player.clap";
+#else
+        const auto player =
+            dir / ".." / "lib" / std::string(product::kSlug) / "player" / "Script Player.clap";
+#endif
+        std::error_code ec;
+#if defined(__APPLE__)
+        if (fs::is_directory(player, ec)) paths.push_back(player.lexically_normal());
+#else
+        if (fs::is_regular_file(player, ec)) paths.push_back(player.lexically_normal());
+#endif
+    }
+    for (auto& path : defaultSearchPath()) paths.push_back(std::move(path));
+}
+
 std::optional<fs::path> skillDir() {
 #if defined(_WIN32)
     const fs::path installed = "skill";

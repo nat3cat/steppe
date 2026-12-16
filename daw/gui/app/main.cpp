@@ -303,13 +303,9 @@ int frontendMain(int argc, char** argv) {
     options.identity.name = std::string(product::kName);
     options.identity.vendor = std::string(product::kVendor);
     options.identity.version = std::string(product::kVersion);
-    // --plugin-path replaces the search path; otherwise the stock plugins built
-    // beside this binary come before the standard locations.
+    // --plugin-path replaces the search path, including the bundled plugins.
     options.pluginPath = o.pluginPath;
-    if (options.pluginPath.empty()) {
-        if (auto stock = host::stockPluginDir()) options.pluginPath.push_back(*stock);
-        for (auto& p : host::defaultSearchPath()) options.pluginPath.push_back(p);
-    }
+    if (options.pluginPath.empty()) host::appendAppPluginPaths(options.pluginPath);
     // Without a project, the user's data folder, never the launch directory:
     // Finder starts apps in the read-only "/", and a launcher's choice (the
     // home or installation folder) would collect a stray renders/ folder.

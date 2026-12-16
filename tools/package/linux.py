@@ -97,8 +97,10 @@ def main():
         # too, even after the user removes the private application tree.
         text = "\n\nGCC runtime library notices (statically linked with hidden symbols)\n"
         text += "\n\n".join(path.read_text() for path in sorted(notices.iterdir()))
-        for plugin_notice in (tree / "lib" / slug / "plugins").glob("*-NOTICES.txt"):
-            plugin_notice.write_text(plugin_notice.read_text() + text)
+        # The player's notices also follow a standalone dsp.export.
+        for subdir in ("plugins", "player"):
+            for plugin_notice in (tree / "lib" / slug / subdir).glob("*-NOTICES.txt"):
+                plugin_notice.write_text(plugin_notice.read_text() + text)
 
         check_dependencies(tree, slug)
         with tarfile.open(args.output_dir / f"{name}.tar.xz", "w:xz", preset=3) as archive:

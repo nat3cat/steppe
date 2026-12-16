@@ -5,6 +5,11 @@ only proceed with a download you trust. No paid signing accounts are used.
 These packages install no audio service, driver or agent configuration.
 Projects remain ordinary JSON files, without a system file association.
 
+Steppe includes Script Player for instruments you make in the music
+editor. To play a band that came with a song, open the project and
+choose **File → Project instruments… → Bring into this studio**. The
+optional plug-ins for other DAWs are the 24 stock effects and instruments.
+
 ## Linux (x86_64)
 
 Extract `steppe-<version>-linux-x86_64.tar.xz`. You can run `bin/steppe` directly

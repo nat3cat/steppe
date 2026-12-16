@@ -56,15 +56,41 @@ def main():
                          "--workdir", temp)
         listing = json.loads(result.stdout)
         discovered = {Path(plugin["path"]).resolve() for plugin in listing["plugins"]}
-        for plugin in plugins.glob("*.clap"):
+        player = plugins.parent / ("Player" if sys.platform == "darwin" else "player") / "Script Player.clap"
+        assert player.exists(), "private Script Player missing"
+        for plugin in [*plugins.glob("*.clap"), player]:
             if sys.platform == "darwin":
                 with (plugin / "Contents/Info.plist").open("rb") as stream:
                     executable = plistlib.load(stream)["CFBundleExecutable"]
                 assert os.access(plugin / "Contents/MacOS" / executable, os.X_OK), "CLAP bundle lost executable permissions"
                 for notice in ("LICENSE.txt", "NOTICES.txt"):
                     assert (plugin / "Contents/Resources" / notice).is_file(), "CLAP bundle lost embedded notices"
-            assert plugin.resolve() in discovered, f"{plugin.name} not discovered from the packaged location"
+            if plugin != player:
+                assert plugin.resolve() in discovered, f"{plugin.name} not discovered from the packaged location"
         assert len(list(plugins.glob("*.clap"))) == product["stock_plugins"]
+        # With an empty library Script Player has nothing to list. Create
+        # a real voice, close the engine, then hear its MIDI through the
+        # installed player. No development plug-in path is supplied.
+        project = user / "key.json"
+
+        def in_song(command, save=False, **args):
+            request = json.dumps({"command": command, "args": args})
+            result = execute("-engine", "exec", request, "--workdir", temp,
+                             "--project", str(project), *(["--save"] if save else []))
+            return json.loads(result.stdout)
+
+        source = 'local v=instrument("Test key",sine(pitch)*adsr(.01,.1,.8,.1)) play(v,0,60,1)'
+        voice = in_song("music.instrument", save=True, source=source, length=2,
+                        target="track", copy_notes=True, job=False)
+        assert voice["listed"] and voice["notes"] == 1, voice
+        sound = in_song("midi.preview", item=voice["item"], notes=[0],
+                        preview=False, include_audio=False, job=False)
+        assert .1 < sound["peak"] < .5 and Path(sound["path"]).is_file(), sound
+        exported = in_song("dsp.export", script=voice["script"], folder=str(user / "export"))
+        assert Path(exported["player"]).resolve() == player.resolve(), exported
+        assert Path(exported["path"]).exists() and Path(exported["notices"]).stat().st_size > 100
+        if sys.platform.startswith("linux"):
+            assert "GCC runtime library notices" in Path(exported["notices"]).read_text()
         # A unique absent socket/instance must produce an actionable failure.
         result = execute("-mcp", "--instance", "package-smoke-absent", expected=1)
         assert "running" in result.stderr
@@ -73,7 +99,7 @@ def main():
         assert (data / "skill/SKILL.md").is_file()
         assert (data / "fonts/Inter-Regular.ttf").is_file()
     print(f"Packaged smoke: GUI help/snapshot, {product['stock_plugins']} plugins, MCP failure, "
-          "helpers, skill, fonts passed")
+          "helpers, skill, fonts, playable MIDI and exported instrument passed")
 
 
 if __name__ == "__main__":

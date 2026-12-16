@@ -84,6 +84,7 @@ WASAPI/ASIO/WinMM, Win32).
   in two takes on the same 64 notes. Both sessions reopen, regenerate and
   render under test in a second engine with an empty library. Named voices
   become Script Player instruments with keyboard and piano-roll control.
+  The app includes the player in its private runtime (ADR-0144).
   A portable `.instrument` file holds one independent voice, its knob
   settings and any recording it reads. Writing a take from the file
   brings the recording into the project. **File → Project instruments…**
@@ -355,7 +356,9 @@ WASAPI/ASIO/WinMM, Win32).
   stacking and mixed-DPI checks.
 - **Media & scripting.** Add a disk-backed media cache (currently
   memory-backed), plus a Lua script library path and hot reload.
-- **Platform & release.** Run physical audio and MIDI hardware trials across
+- **Platform & release.** Verify the new player install, MIDI playback and
+  CLAP export in native macOS and Windows package CI before merge.
+  Run physical audio and MIDI hardware trials across
   Linux (including hardware B1 and B2 capacity checks), macOS, and Windows,
   package `resolve-crash` and release-symbol archives, and add an ASan leg to
   native CI.

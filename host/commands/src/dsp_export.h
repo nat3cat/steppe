@@ -73,10 +73,21 @@ inline std::string fileName(std::string_view name, std::string_view fallback) {
 inline std::optional<std::string> playerNotices(const fs::path& module, bool fromExport) {
     const fs::path dir = module.parent_path();
     const fs::path stem = module.stem();
-    auto notices = readTextFile(dir / fs::path(stem).concat("-NOTICES.txt"), std::size_t(4) << 20);
+    auto noticePath = dir / fs::path(stem).concat("-NOTICES.txt");
+    auto licensePath = dir / fs::path(stem).concat("-LICENSE.txt");
+#if defined(__APPLE__)
+    // Installed bundles carry their own notices. A standalone export
+    // still needs its combined sidecar, including the author's notice.
+    if (!fromExport) {
+        const auto resources = module / "Contents/Resources";
+        noticePath = resources / "NOTICES.txt";
+        licensePath = resources / "LICENSE.txt";
+    }
+#endif
+    auto notices = readTextFile(noticePath, std::size_t(4) << 20);
     if (!notices) return std::nullopt;
     if (fromExport) return std::move(*notices);
-    auto license = readTextFile(dir / fs::path(stem).concat("-LICENSE.txt"), std::size_t(1) << 20);
+    auto license = readTextFile(licensePath, std::size_t(1) << 20);
     if (!license) return std::nullopt;
 #if defined(__APPLE__)
     return "This plugin is a copy of the script player with a DSP script embedded. The script "
@@ -448,8 +459,8 @@ void registerDspExport(cmd::Registry& registry, Access app, cmd::Exposure exposu
             return Error("dsp.notices",
                          "cannot read the licenses for " + binary_export::text(info->path),
                          "/script",
-                         "restore the player's -LICENSE.txt and -NOTICES.txt files beside it; "
-                         "an existing export needs its -NOTICES.txt file");
+                         "restore the player with its license and notices. "
+                         "An existing export needs its -NOTICES.txt file");
 
         auto payload = json::Value::object({{"schema", std::string(scriptc::kExportSchema)},
                                             {"name", a.script},

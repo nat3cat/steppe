@@ -1,15 +1,26 @@
 # Distribution contract
 
-ADR-0048 and ADR-0049 define the layouts and rationale. Product identity comes exclusively
+ADRs 0048, 0049 and 0144 define the layouts and rationale. Product identity comes exclusively
 from `cmake/Product.cmake`. `cmake --install` exposes components `Runtime`
-(five programs, SDL3, resources, licenses, desktop integration sources) and
-`Plugins` (the 24 stock CLAPs plus license/notices; no Script Player).
+(five programs, Script Player, SDL3, resources, licenses and desktop
+integration sources) and `Plugins` (the 24 stock CLAPs plus licenses and
+notices).
 `package-runtime` builds exactly the needed distribution targets.
 
 The executable-relative stock-plugin and skill lookup is public host API.
 Linux: `../lib/<slug>/plugins` and `../share/<slug>/skill` from `bin/`.
 Windows: `plugins/clap` and `skill` from the flat executable directory.
 macOS: `../PlugIns/CLAP` and `../Resources/skill` from `Contents/MacOS/`.
+The private Script Player module is `Script Player.clap` in
+`../lib/<slug>/player/` on Linux, `plugins/player/` on Windows and
+`../PlugIns/Player/` on macOS. These paths are executable-relative.
+`host::appendAppPluginPaths()` adds stock, then this one module, then
+the standard paths, preserving earlier entries. An explicit GUI
+`--plugin-path` still replaces the search path. In a build tree the
+stock directory already contains the player. In packages it scans
+under the same supervision as other non-stock modules. Stock-only
+copies for external hosts never include it.
+
 Fonts are a sibling `fonts/` directory to the installed skill. Installed
 paths take precedence over build-tree fallback; CMake's macOS GUI bundle
 also resolves resources and bridge/scanner helpers from its containing build tree. `engine exec` uses
@@ -28,14 +39,15 @@ require a successful all-platform run. An existing draft must target the exact
 commit being built; a different revision requires deleting the draft or bumping
 the version and rebuilding all platforms. Published releases are never modified.
 Linux packages use the `linux-package` preset's hidden static C++ runtimes
-for all five programs and the stock CLAPs; the parent forwards configure
+for all five programs, Script Player and the stock CLAPs; the parent forwards configure
 flags without modifying shared plugin-template files. Release CI uses Clang 22
 with GCC 12 libstdc++ on Ubuntu 22.04. Package audit rejects
 unresolved/undeclared ELF dependencies, shared libstdc++/libgcc_s, C++ runtime
 exports and linked JACK. macOS finalization
 rejects unbundled non-system absolute dylib references and verifies the
 finished ad-hoc signature. Installed smoke checks exercise GUI snapshots,
-stock plugin discovery without explicit paths, MCP's clean missing-app
+stock plugin discovery without explicit paths, creation, reopening,
+playback and binary export of a new instrument, MCP's clean missing-app
 failure, and required helper/resource presence in an isolated user profile.
 macOS plugin notices stay inside each CLAP bundle's `Contents/Resources`;
 the surrounding `PlugIns` directory contains code only. Finalization signs
@@ -72,6 +84,6 @@ recursive quarantine removal after copying trusted plugins.
 `SUPPLE_BUILD_VST3` off in the shared stock/player build
 (`plugins/stock/CMakeLists.txt`), building CLAP and notice outputs only without
 unshipped wrappers (such as VST3), while `package-runtime` builds only the five
-programs, `skill-tree`, and the 24 shipped stock `plugin-<name>` targets.
+programs, `skill-tree`, `plugin-player` and the 24 shipped stock `plugin-<name>` targets.
 Normal native builds retain tests and any opt-in plugin formats
 (`SUPPLE_PLUGIN_VST3=ON`); no shared template file changes are required.

@@ -99,6 +99,10 @@ std::vector<std::filesystem::path> defaultSearchPath();
 // two folders above daw/gui/ and host/engine/. The apps search it before
 // defaultSearchPath(), so an older stock copy in ~/.clap never wins.
 std::optional<std::filesystem::path> stockPluginDir();
+// Preserve explicit entries, then add the stock folder, the installed
+// Script Player module and defaultSearchPath(), in that priority order.
+// Build trees already stage the player in the stock folder.
+void appendAppPluginPaths(std::vector<std::filesystem::path>& paths);
 // The executable image file of a scanned CLAP: its path, or for a macOS bundle the
 // executable inside it. Empty for a VST3 (a folder bundle whose reports carry no build
 // id) and when a bundle names none. Read-only; for comparing a build id with a crash

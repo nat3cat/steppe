@@ -796,8 +796,8 @@ you can open separately. Start with **Mouth** at bar 13.
   the notes, Up and Down try words, and Space plays the note as written.
 - **Make playable…** turns a named sound into an instrument. Choose **New
   track with piano-roll notes** to play and change the phrase, or **New
-  instrument track** to play it yourself. This needs Script Player. The
-  shared effects stay on the original recording. To keep the players on
+  instrument track** to play it yourself. The app includes Script Player
+  for both. The shared effects stay on the original recording. To keep the players on
   their tracks, [take the whole band](#take-the-band-to-another-studio).
 - To make just the B sing, [try a word in the piano roll](#trying-a-word-on-one-note).
 
@@ -819,7 +819,7 @@ tracks to open exactly as they were.
    left them unticked. Save again if you've changed the song.
 4. In the new studio, open the song and choose **File → Project
    instruments… → Bring into this studio**. Check the list, then choose
-   **Install**. You'll need Script Player. One installation covers the
+   **Install**. One installation covers the
    band on every branch, even players on frozen tracks. You can unfreeze
    them when you're ready to play. If you restored a recording separately,
    **Reload** can reconnect it while the song is open. If a player is

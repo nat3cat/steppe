@@ -39,7 +39,7 @@ def finish_bundle(app):
         # that seal until all nested plugin bundles have their final signatures.
         if binary != main_executable:
             run("codesign", "--force", "--sign", "-", binary)
-    for plugin in app.glob("Contents/PlugIns/CLAP/*.clap"):
+    for plugin in app.glob("Contents/PlugIns/*/*.clap"):
         run("codesign", "--force", "--sign", "-", plugin)
     run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--deep", "--strict", "--verbose=4", app)

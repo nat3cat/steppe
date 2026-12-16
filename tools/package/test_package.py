@@ -286,16 +286,20 @@ class MacSigning(unittest.TestCase):
             helper = app / "Contents/MacOS/example-mcp"
             plugin = app / "Contents/PlugIns/CLAP/Stock.clap"
             plugin_binary = plugin / "Contents/MacOS/Stock"
-            for binary in (main, helper, plugin_binary):
+            player = app / "Contents/PlugIns/Player/Script Player.clap"
+            player_binary = player / "Contents/MacOS/Script Player"
+            for binary in (main, helper, plugin_binary, player_binary):
                 binary.parent.mkdir(parents=True, exist_ok=True)
                 binary.write_bytes(b"code")
             (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "example"}))
-            with patch("macos.is_macho", side_effect=lambda p: p in (main, helper, plugin_binary)), \
+            with patch("macos.is_macho", side_effect=lambda p: p in (main, helper, plugin_binary, player_binary)), \
                  patch("macos.subprocess.check_output", return_value="binary:\n"), patch("macos.run") as run:
                 macos.finish_bundle(app)
             signatures = [call.args[-1] for call in run.call_args_list if "--sign" in call.args]
             self.assertNotIn(main, signatures, "Signing main early seals the containing app")
-            self.assertEqual(signatures[-2:], [plugin, app])
+            self.assertEqual(signatures[-1], app)
+            self.assertCountEqual(signatures[-3:-1], [plugin, player])
+            self.assertLess(signatures.index(player_binary), signatures.index(player))
             self.assertLess(signatures.index(plugin_binary), signatures.index(plugin))
             self.assertIn(helper, signatures)
 

@@ -79,13 +79,6 @@ fs::path userScriptDir() {
     return base / std::string(product::kSlug) / "scripts";
 }
 
-// Explicit locations retain priority; the bundled player and stock plugins
-// precede older installed copies, as in the engine CLI.
-void addDefaultPlugins(sandbox::SessionOptions& options) {
-    if (auto stock = host::stockPluginDir()) options.pluginPath.push_back(*stock);
-    for (const auto& path : host::defaultSearchPath()) options.pluginPath.push_back(path);
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -167,7 +160,7 @@ int main(int argc, char** argv) {
             options.workdir = defaultWorkdir();
             options.scriptDir = userScriptDir();  // the app's; under --workdir, <workdir>/scripts
         }
-        addDefaultPlugins(options);
+        host::appendAppPluginPaths(options.pluginPath);
         auto session = sandbox::Session::open(options);
         if (!session) {
             std::fprintf(stderr, "%s\n", session.error().toString().c_str());
@@ -240,7 +233,7 @@ int main(int argc, char** argv) {
             options.workdir = defaultWorkdir();
             options.scriptDir = userScriptDir();  // the app's; under --workdir, <workdir>/scripts
         }
-        addDefaultPlugins(options);
+        host::appendAppPluginPaths(options.pluginPath);
         auto parsed = json::parse(args[1]);
         if (!parsed || !parsed->isObject()) {
             print(parsed ? Error("cli.invocation", "the invocation must be an object", {},

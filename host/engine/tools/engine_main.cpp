@@ -152,9 +152,8 @@ int play(const cmd::Registry& registry, const std::vector<std::string>& args) {
     options.workdir = project.parent_path();
     options.renderPresetDir = userRenderPresetDir();
     options.musicDir = paths::data(true) / std::string(product::kSlug) / "music-code";
-    // --plugin-path first, then the stock plugins built beside this binary, then the defaults.
-    if (auto stock = host::stockPluginDir()) options.pluginPath.push_back(*stock);
-    for (auto& p : host::defaultSearchPath()) options.pluginPath.push_back(p);
+    // --plugin-path first, then the bundled plugins and the standard locations.
+    host::appendAppPluginPaths(options.pluginPath);
     auto app = engine::EngineApp::create(options);
     if (!app) {
         print(app.error());
@@ -244,8 +243,7 @@ int frontendMain(int argc, char** argv) {
             options.musicDir = paths::data(true) / std::string(product::kSlug) / "music-code";
             options.diagnosticsDir = supple::diagnostics::defaultDirectory();
         }
-        if (auto stock = host::stockPluginDir()) options.pluginPath.push_back(*stock);
-        for (auto& path : host::defaultSearchPath()) options.pluginPath.push_back(path);
+        host::appendAppPluginPaths(options.pluginPath);
         options.warnSuspectsOnStderr = true;  // a service says it once; exec never does
         auto app = engine::EngineApp::create(options);
         if (!app) {
@@ -387,8 +385,7 @@ int frontendMain(int argc, char** argv) {
         options.renderPresetDir = userRenderPresetDir();
         options.musicDir = paths::data(true) / std::string(product::kSlug) / "music-code";
     }
-    if (auto stock = host::stockPluginDir()) options.pluginPath.push_back(*stock);
-    for (auto& p : host::defaultSearchPath()) options.pluginPath.push_back(p);
+    host::appendAppPluginPaths(options.pluginPath);
     auto app = engine::EngineApp::create(options);
     if (!app) {
         print(app.error());

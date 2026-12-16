@@ -11,18 +11,21 @@ if(APPLE)
   set(lib_dest "${app}/Frameworks")
   set(data_dest "${app}/Resources")
   set(plugin_dest "${app}/PlugIns/CLAP")
+  set(player_dest "${app}/PlugIns/Player")
   set(doc_dest "${data_dest}/licenses")
 elseif(WIN32)
   set(exe_dest ".")
   set(lib_dest ".")
   set(data_dest ".")
   set(plugin_dest "plugins/clap")
+  set(player_dest "plugins/player")
   set(doc_dest "licenses")
 else()
   set(exe_dest "bin")
   set(lib_dest "lib/${PRODUCT_SLUG}")
   set(data_dest "share/${PRODUCT_SLUG}")
   set(plugin_dest "${lib_dest}/plugins")
+  set(player_dest "${lib_dest}/player")
   set(doc_dest "share/doc/${PRODUCT_SLUG}")
 endif()
 foreach(suffix "" -engine -mcp -bridge -scanner)
@@ -71,7 +74,6 @@ if(WIN32)
   set(runtime_modules)
   if(SUPPLE_BUILD_PLUGINS)
     get_property(runtime_products GLOBAL PROPERTY SUPPLE_STAGED_PLUGINS)
-    list(REMOVE_ITEM runtime_products "Script Player")
     foreach(product IN LISTS runtime_products)
       list(APPEND runtime_modules "${CMAKE_BINARY_DIR}/plugins/clap/${product}.clap")
     endforeach()
@@ -104,24 +106,25 @@ foreach(i RANGE ${last})
     DESTINATION "${doc_dest}/third-party/${name}" COMPONENT Runtime)
 endforeach()
 if(SUPPLE_BUILD_PLUGINS)
-  # The player is a development tool, not one of the stock products.
+  # Script Player runs the studio's own scripts. Keep it in Runtime,
+  # outside both the trusted stock directory and optional external copies.
+  function(install_clap product destination component)
+    set(source "${CMAKE_BINARY_DIR}/plugins/clap/${product}")
+    if(APPLE)
+      # Each bundle carries its own notices. Loose text under PlugIns
+      # would be treated as nested code by Apple's signing machinery.
+      install(DIRECTORY "${source}.clap" DESTINATION "${destination}"
+        USE_SOURCE_PERMISSIONS COMPONENT "${component}")
+    else()
+      install(FILES "${source}.clap" "${source}-LICENSE.txt" "${source}-NOTICES.txt"
+        DESTINATION "${destination}" COMPONENT "${component}")
+    endif()
+  endfunction()
   get_property(products GLOBAL PROPERTY SUPPLE_STAGED_PLUGINS)
   list(REMOVE_ITEM products "Script Player")
+  install_clap("Script Player" "${player_dest}" Runtime)
   foreach(product IN LISTS products)
-    if(APPLE)
-      install(DIRECTORY "${CMAKE_BINARY_DIR}/plugins/clap/${product}.clap"
-        DESTINATION "${plugin_dest}" USE_SOURCE_PERMISSIONS COMPONENT Plugins)
-    else()
-      install(FILES "${CMAKE_BINARY_DIR}/plugins/clap/${product}.clap"
-        DESTINATION "${plugin_dest}" COMPONENT Plugins)
-    endif()
-    if(NOT APPLE)
-      # macOS bundles already carry notices in Contents/Resources. Loose text
-      # in PlugIns is treated as nested code by Apple's signing machinery.
-      install(FILES "${CMAKE_BINARY_DIR}/plugins/clap/${product}-LICENSE.txt"
-        "${CMAKE_BINARY_DIR}/plugins/clap/${product}-NOTICES.txt"
-        DESTINATION "${plugin_dest}" COMPONENT Plugins)
-    endif()
+    install_clap("${product}" "${plugin_dest}" Plugins)
   endforeach()
 endif()
 if(APPLE)
@@ -150,6 +153,7 @@ file(WRITE "${package_dir}/product.json"
 set(package_targets ${PRODUCT_SLUG} ${PRODUCT_SLUG}-engine ${PRODUCT_SLUG}-mcp
                     ${PRODUCT_SLUG}-bridge ${PRODUCT_SLUG}-scanner skill-tree)
 if(SUPPLE_BUILD_PLUGINS)
+  list(APPEND package_targets plugin-player)
   foreach(product IN LISTS products)
     string(TOLOWER "${product}" name)
     list(APPEND package_targets plugin-${name})

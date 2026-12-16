@@ -536,7 +536,11 @@ MIT license.
 
 A CLAP `dsp.export` requires the source player's license and notices (or an
 existing export's combined notices) to be readable before it writes the
-plugin. Missing files fail with `dsp.notices` at `/script`, with a hint to
+plugin. On macOS the player carries `LICENSE.txt` and `NOTICES.txt`
+in `Contents/Resources`. Linux and Windows use the adjacent
+`-LICENSE.txt` and `-NOTICES.txt` files. The combined notices for an
+existing export always sit beside the module.
+Missing files fail with `dsp.notices` at `/script`, with a hint to
 restore the files. Every successful CLAP export returns its `notices` path.
 
 The script player's `dsp.preview` pictures use EGL on Linux/BSD, headless

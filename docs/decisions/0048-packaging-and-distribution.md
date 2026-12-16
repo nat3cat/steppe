@@ -6,6 +6,8 @@
 replaces shared Linux C++ runtimes with hidden static runtimes for in-process
 plugin compatibility. The original decision below is retained for history.
 
+[ADR-0144](0144-installed-player.md) adds Script Player to the private runtime.
+
 ## Context
 
 Users need runnable downloads without a compiler, and agents need a stable
