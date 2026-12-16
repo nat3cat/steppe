@@ -22,6 +22,7 @@
 
 #include "app_actions.h"
 #include "supple/harmony/harmony.h"
+#include "supple/midi/midi.h"
 #include "supple/ui/edge_scroll.h"
 #include "supple/ui/root.h"
 #include "supple/ui/text_area.h"
@@ -72,6 +73,15 @@ struct RollNote {
     int pitch = 60;
     double start = 0, length = 1;  // beats from the item's start
     int velocity = 96, channel = 1;
+    // Copies and drag previews share these immutable offsets. Keep the
+    // information even if this editor has no player to sound it.
+    std::shared_ptr<const std::vector<midi::Turn>> turns = {};
+    std::size_t chordIndex = 0;
+};
+
+struct RollKnob {
+    midi::Knob knob;
+    std::optional<double> base;  // unbound when its instrument is absent
 };
 
 // A clip-time lane (gui.md §4.7): one of a MIDI clip take's envelopes
@@ -124,6 +134,10 @@ struct RollState {
     // shows or hides it and the velocity lane.
     int ccNumber = 1;
     bool ccShown = true, velocityShown = true;
+    // Velocity and turns share a lane so a short panel keeps its roll.
+    std::vector<RollKnob> knobs;
+    std::optional<RollKnob> turn;
+    std::size_t turnedNotes = 0;
     // A MIDI clip's take envelopes and take FX envelopes, in lane order
     // (volume, pan, mute, then the take FX in chain order); none for an item,
     // whose take lanes are on the timeline.
@@ -177,7 +191,15 @@ struct RollState {
     double lastLength = 0.25;
     int lastVelocity = 96;
     // A drag in progress, previewed locally and committed once on release.
-    enum class Drag { None, Move, ResizeEnd, ResizeStart, Marquee, Velocity } drag = Drag::None;
+    enum class Drag {
+        None,
+        Move,
+        ResizeEnd,
+        ResizeStart,
+        Marquee,
+        Velocity,
+        Turn
+    } drag = Drag::None;
     double dBeats = 0, dLength = 0, dStart = 0;
     int dPitch = 0, dVelocity = 0;
     std::optional<std::size_t> velocityNote;  // the note a velocity drag picked
@@ -477,6 +499,8 @@ class MidiEditor {
     // The grid's right-click menu at a window point (`itemBeat` under it):
     // Delete, Copy, Cut, Paste (there), Duplicate.
     void openNoteMenu(ui::Point at, double itemBeat);
+    void openTurnMenu(ui::Point at);
+    void enterTurn(ui::Point at, double amount);
     // A clip-time lane's edits (gui.md §4.7): its points replaced
     // (env.points.set, clip beats), and an envelope on the clip's take or
     // its take FX shown (made with one point at the parameter's value when it
@@ -536,6 +560,11 @@ class MidiEditor {
     std::vector<int> barLabels_;
     std::vector<std::string> chordLabels_;
     ui::Node* velocity_ = nullptr;
+    ui::Node* turnLane_ = nullptr;
+    std::string laneOwner_;
+    bool pickedVelocity_ = false;
+    void collectKnobs(const json::Value& result);
+    void pickLane(const midi::Knob* knob);
     ui::Node* ccLane_ = nullptr;
     ui::Button* lanesButton_ = nullptr;
     void openLanesMenu();

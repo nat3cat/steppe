@@ -2464,6 +2464,35 @@ on a chord's start or name opens the ruler's chord field
 one at the grid beat under the pointer; Enter and Tab work as in the ruler.
 Chords are moved and deleted in the ruler.
 
+**Per-note knob turns** (ADR-0133). The piano roll and launcher use
+`midi.notes` with `knobs:true`. A dot near a note's end marks any turn.
+When there are available knobs or stored turns, the **Vel** or **Turn**
+button and **Lanes → Turn a knob…** open `midi.turn.menu`. It lists
+velocity and the union of playing and stored knobs by identity, with
+ranges and an **Inactive** label for a stored knob with no match.
+The first stored turn takes the velocity slot on a newly opened item
+if the lane is shown. An explicit velocity choice survives refreshes.
+The selection of a knob is local to the editor.
+
+The turn lane (`midi.turn`, height 76) draws a point at each note's
+onset. Notes at one tick step eight units to the right per additional
+note, including unisons. The centre line means zero. Each end lies a
+full knob range from zero. The caption shows the written offset added
+to the first matching player's saved setting, with **At limit** when
+clipped. Automation and modulation can change what is heard. An
+inactive turn remains visible and editable.
+
+A primary drag moves the selected points by the same amount up to the
+limits. Shift divides subsequent motion by ten. A right-click opens
+`midi.turn.value` for a common offset in knob units. A double-click
+clears this knob on the selection. Starting on an unselected point
+selects only its note. The menu also clears one knob or every turn on
+the selection. Each gesture commits one `midi.edit` on release or
+confirmation, against the original notes. A different project or
+version cancels it. Paste and duplicate keep the knob descriptions and
+amounts. While the sequence has turns, plain notation is read-only
+and says why.
+
 **The key button** (`midi.key`, in the header after Quantize, with the
 header buttons' size and ink) names the key at the item's start ("C minor";
 "No key", disabled, where none holds or its scale is one this build cannot

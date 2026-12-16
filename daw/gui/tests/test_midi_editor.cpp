@@ -5755,3 +5755,285 @@ TEST_CASE("a take that does not follow opens its roll as written, with no Writte
     CHECK(labelText(f, "midi.notation.title") == "Notation");
     CHECK(f.editor->otherChordLabels().empty());
 }
+
+namespace {
+const auto kTurnPlayer = std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap";
+
+struct TurnFixture : Fixture {
+    using Type = ui::PointerEvent::Type;
+    std::string effect;
+    TurnFixture() : Fixture({kTurnPlayer}) {
+        if (!ok) return;
+        const auto program = R"lua(
+local fall = knob("Scoop", -1, -5, 5)
+local cutoff = knob("Tone", 900, 200, 4000)
+local reed = instrument("Reed",lowpass(saw(pitch*2^(fall*decay(.08)/12)),cutoff)*adsr(.01,0,1,.1))
+play(reed,0,"A3",1,{turn={Scoop=-2}})
+play(reed,0,"A3",1,{turn={Scoop=2}})
+play(reed,1,"C4",.5,{turn={Tone=1200}})
+play(reed,1.5,"D4",1.2,{turn={Scoop=7}})
+play(reed,3,"E4",1)
+)lua";
+        auto made = exec(
+            "music.instrument",
+            json::writeCompact(json::Value::object(
+                {{"source", program}, {"copy_notes", true}, {"target", "track"}, {"length", 4}})));
+        item = made["item"].asString();
+        effect = made["fx"].asString();
+        REQUIRE(editor->open(item));
+        frame();
+        REQUIRE(root->find("midi.turn")->visible);
+    }
+    ui::Point mark(std::size_t i) {
+        const auto& s = editor->state();
+        const auto b = root->find("midi.turn")->bounds();
+        const auto& n = s.notes.at(i);
+        const auto& knob = s.turn->knob;
+        const auto value = amount(i, knob.key);
+        return {
+            at(n.start, n.pitch).x + static_cast<float>(n.chordIndex) * 8,
+            b.y + 23 +
+                (b.h - 28) * .5f * (1 - static_cast<float>(value / (knob.maximum - knob.minimum)))};
+    }
+    double amount(std::size_t i, std::string key = "scoop") {
+        const auto& n = editor->state().notes.at(i);
+        if (n.turns)
+            for (const auto& t : *n.turns)
+                if (t.knob->key == key) return t.amount;
+        return 0;
+    }
+    void typeTurn(std::size_t i) {
+        const auto p = mark(i);
+        ui::PointerEvent e;
+        e.pos = p;
+        e.button = 3;
+        e.type = Type::Down;
+        root->pointer(e);
+        e.type = Type::Up;
+        root->pointer(e);
+        frame();
+        REQUIRE(root->find("midi.turn.value"));
+    }
+    void choose(const std::string& label) {
+        auto* lane = root->find(root->find("midi.turn")->visible ? "midi.turn" : "midi.velocity");
+        const auto b = lane->bounds();
+        click({b.x + 12, b.y + 10});
+        auto* menu = root->find("midi.turn.menu");
+        REQUIRE(menu);
+        std::function<void()> go;
+        for (const auto& entry : ui::menuItems(*menu))
+            if (entry.label == label && entry.enabled) go = entry.run;
+        REQUIRE_MESSAGE(go, label);
+        root->closePopup();
+        go();
+        frame();
+    }
+};
+}  // namespace
+
+TEST_CASE("MIDI turns: select either member of a unison, drag and undo") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    TurnFixture f;
+    if (!f.ok) return;
+    auto& s = f.editor->state();
+    REQUIRE(s.turn);
+    CHECK(s.turn->knob.name == "Scoop");
+    CHECK(s.turn->base == -1);
+    CHECK(s.turnedNotes == 4);
+    CHECK(f.editor->notation()->readOnly);
+    CHECK_FALSE(f.root->find("midi.velocity")->visible);
+    f.click(f.mark(1));
+    REQUIRE(s.selected == std::set<std::size_t>{1});
+    f.click(f.mark(0));
+    REQUIRE(s.selected == std::set<std::size_t>{0});
+    const auto before = f.steps();
+    const auto pt = f.mark(0);
+    f.pointer(TurnFixture::Type::Down, pt);
+    f.pointer(TurnFixture::Type::Move, {pt.x, pt.y - 2.4f});
+    f.pointer(TurnFixture::Type::Move, {pt.x, pt.y - 7.2f}, 1, ui::kShift);
+    CHECK(f.steps() == before);
+    CHECK(f.amount(0) == -2);
+    f.pointer(TurnFixture::Type::Up, {pt.x, pt.y - 7.2f});
+    CHECK(f.steps() == before + 1);
+    CHECK(f.amount(0) == doctest::Approx(-.8).epsilon(.001));
+    CHECK(f.amount(1) == 2);
+    f.exec("history.undo", "{}");
+    f.frame();
+    CHECK(f.amount(0) == -2);
+    f.exec("history.redo", "{}");
+    f.frame();
+    CHECK(f.amount(0) == doctest::Approx(-.8).epsilon(.001));
+    f.click(f.mark(3));
+    CHECK(f.root->find("midi.turn")->hintAt(f.mark(3)).name.find("At limit") != std::string::npos);
+    f.snapshot("turn-lane.png");
+}
+
+TEST_CASE("MIDI turns: setting a precise amount and clearing one knob on the selection") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    TurnFixture f;
+    if (!f.ok) return;
+    auto& s = f.editor->state();
+    f.choose("Velocity");
+    CHECK_FALSE(f.root->find("midi.turn")->visible);
+    f.choose("Turn · Tone");
+    REQUIRE(s.turn);
+    CHECK(s.turn->knob.key == "tone");
+    CHECK(f.root->find("midi.turn")->hintAt(f.mark(2)).name.find("900 + 1200 = 2100") !=
+          std::string::npos);
+    s.selected = {2, 3};
+    f.typeTurn(3);
+    f.root->key(SDLK_A, ui::kCtrl);
+    f.root->text("+1450");
+    f.root->key(SDLK_RETURN);
+    f.frame();
+    CHECK(f.amount(2, "tone") == 1450);
+    CHECK(f.amount(3, "tone") == 1450);
+    CHECK(f.amount(3) == 7);
+    f.snapshot("turn-typed.png");
+    f.click(f.mark(2), 2);
+    CHECK(f.amount(2, "tone") == 0);
+    CHECK(f.amount(3, "tone") == 0);
+    CHECK(f.amount(3) == 7);
+    f.editor->selectAll();
+    f.choose("Clear all turns on selection");
+    CHECK(s.turnedNotes == 0);
+    CHECK_FALSE(f.editor->notation()->readOnly);
+    CHECK(s.notes.size() == 4);  // the identical A3s merged
+    f.exec("history.undo", "{}");
+    f.frame();
+    CHECK(s.notes.size() == 5);
+    CHECK(f.editor->notation()->readOnly);
+}
+
+TEST_CASE("MIDI turns: copy, paste, duplicate and restore the connection") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    TurnFixture f;
+    if (!f.ok) return;
+    auto& s = f.editor->state();
+    s.selected = {0, 1};
+    f.editor->copySelected();
+    f.editor->paste(2.75);
+    REQUIRE(s.notes.size() == 7);
+    CHECK(f.amount(4) == -2);
+    CHECK(f.amount(5) == 2);
+    f.editor->duplicate();
+    REQUIRE(s.notes.size() == 9);
+    CHECK(f.amount(7) == -2);
+    CHECK(f.amount(8) == 2);
+    f.exec("fx.remove", R"({"fx":")" + f.effect + R"("})");
+    f.frame();
+    REQUIRE(s.turn);
+    CHECK_FALSE(s.turn->base);
+    CHECK(f.root->find("midi.turn")->hintAt(f.mark(0)).name.find("Inactive") != std::string::npos);
+    f.snapshot("turn-inactive.png");
+    f.exec("history.undo", "{}");
+    f.frame();
+    REQUIRE(s.turn);
+    CHECK(s.turn->base == -1);
+    CHECK(f.amount(7) == -2);
+}
+
+TEST_CASE("MIDI turns: a changed item cancels a drag and an exact entry") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    TurnFixture f;
+    if (!f.ok) return;
+    auto& s = f.editor->state();
+    const auto pt = f.mark(0);
+    f.pointer(TurnFixture::Type::Down, pt);
+    f.pointer(TurnFixture::Type::Move, {pt.x, pt.y + 8});
+    f.exec("track.add", "{}");
+    f.pointer(TurnFixture::Type::Up, {pt.x, pt.y + 8});
+    CHECK(s.drag == gui::RollState::Drag::None);
+    CHECK(f.amount(0) == -2);
+    f.typeTurn(0);
+    f.exec("track.add", "{}");
+    f.root->key(SDLK_A, ui::kCtrl);
+    f.root->text("3");
+    f.root->key(SDLK_RETURN);
+    f.frame();
+    CHECK(f.amount(0) == -2);
+}
+
+TEST_CASE("MIDI turns: start from a plain launcher part and let a player write the first turn") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    TurnFixture f;
+    if (!f.ok) return;
+    const auto track = f.app->head().items.find(*model::Id::parse(f.item))->track.str();
+    f.exec("scene.add", R"({"name":"Verse"})");
+    const auto clip =
+        f.exec("clip.add",
+               R"({"track":")" + track +
+                   R"(","scene":"sc_1","notation":"voice v; 1: D4:q D4:q r:h"})")["clip"]
+            .asString();
+    REQUIRE(f.editor->open(clip));
+    f.frame();
+    auto& s = f.editor->state();
+    REQUIRE(s.clip);
+    CHECK_FALSE(s.turn);
+    CHECK(f.root->find("midi.velocity")->visible);
+    REQUIRE(s.knobs.size() == 2);
+    f.pickLane("Turn a knob…");
+    REQUIRE(f.root->find("midi.turn.menu"));
+    f.root->closePopup();
+    f.choose("Turn · Scoop");
+    REQUIRE(s.turn);
+    f.typeTurn(1);
+    f.root->key(SDLK_A, ui::kCtrl);
+    f.root->text("-1.5");
+    f.root->key(SDLK_RETURN);
+    f.frame();
+    CHECK(f.amount(0) == 0);
+    CHECK(f.amount(1) == -1.5);
+    CHECK(f.editor->notation()->readOnly);
+    f.pickLane("Hide turns");
+    CHECK_FALSE(f.root->find("midi.turn")->visible);
+    CHECK_FALSE(f.root->find("midi.velocity")->visible);
+    f.pickLane("Velocity");
+    CHECK(f.root->find("midi.velocity")->visible);
+    f.exec("history.undo", "{}");
+    f.frame();
+    CHECK(s.turnedNotes == 0);
+    f.exec("history.redo", "{}");
+    f.frame();
+    CHECK(f.root->find("midi.velocity")->visible);
+    CHECK(f.amount(1) == -1.5);
+    REQUIRE(f.editor->open(f.item));
+    f.frame();
+    CHECK_FALSE(s.clip);
+    CHECK(f.root->find("midi.turn")->visible);
+    CHECK(f.amount(0) == -2);
+}
+
+TEST_CASE("MIDI turns: an invalid offset keeps its field open and does not merge a unison") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    TurnFixture f;
+    if (!f.ok) return;
+    auto& s = f.editor->state();
+    const auto before = f.steps();
+    f.typeTurn(0);
+    for (const auto* bad : {"11", "-10.01", "nan", "inf", "+-2", "2.0 dB"}) {
+        CAPTURE(bad);
+        f.root->key(SDLK_A, ui::kCtrl);
+        f.root->text(bad);
+        f.root->key(SDLK_RETURN);
+        f.frame();
+        REQUIRE(f.root->find("midi.turn.value"));
+        CHECK(f.steps() == before);
+        CHECK(f.amount(0) == -2);
+    }
+    f.root->key(SDLK_A, ui::kCtrl);
+    f.root->text("2");
+    f.root->key(SDLK_RETURN);
+    f.frame();
+    CHECK_FALSE(f.root->find("midi.turn.value"));
+    CHECK(f.steps() == before + 1);
+    REQUIRE(s.notes.size() == 4);
+    CHECK(f.amount(0) == 2);
+    CHECK(s.selected.size() == 1);
+    CHECK(s.selected.contains(0));
+    f.exec("history.undo", "{}");
+    f.frame();
+    REQUIRE(s.notes.size() == 5);
+    CHECK(f.amount(0) == -2);
+    CHECK(f.amount(1) == 2);
+}

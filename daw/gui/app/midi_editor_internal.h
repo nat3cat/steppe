@@ -248,6 +248,8 @@ class BarStrip : public ui::Node {
 
 // ----------------------------------------------------------------- velocity lane
 
+void drawLanePicker(ui::Canvas& c, ui::Point p, std::string_view label);
+
 class VelocityLane : public ui::Node {
   public:
     VelocityLane(RollState& s, MidiEditor& editor, ui::Node*& roll);
@@ -260,6 +262,29 @@ class VelocityLane : public ui::Node {
     RollState& s_;
     MidiEditor& editor_;
     ui::Node*& roll_;
+};
+
+class TurnLane : public ui::Node {
+  public:
+    TurnLane(RollState& s, MidiEditor& editor, ui::Node*& roll);
+    void paint(ui::Canvas& c) override;
+    bool onPointer(const ui::PointerEvent& e) override;
+    ui::Hint hintAt(ui::Point pos) const override;
+    ui::Cursor cursorAt(ui::Point pos) const override;
+    std::function<void()> repaintAll = [] {};
+
+  private:
+    ui::Rect area() const;
+    ui::Point handle(std::size_t i) const;
+    double amount(std::size_t i) const;
+    std::optional<std::size_t> noteAt(ui::Point pos) const;
+    std::string readout(std::size_t i) const;
+    RollState& s_;
+    MidiEditor& editor_;
+    ui::Node*& roll_;
+    std::size_t anchor_ = 0;
+    double delta_ = 0;
+    float lastY_ = 0;
 };
 
 // ----------------------------------------------------------------- CC lane

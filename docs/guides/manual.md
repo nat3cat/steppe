@@ -955,7 +955,8 @@ to see its turn. Right-click and select **Scoop** in **All steps** to see the
 sum and whether it hit a limit. Play E4 on the keyboard to hear the
 plain instrument again. Choose **Make playable…** and **New track with
 piano-roll notes** to carry that slide onto the F♯. The track's **Scoop**
-knob still moves every note.
+knob still moves every note. Double-click the item and choose
+**Turn · Scoop** below the piano roll to change that one slide by ear.
 
 Choose **Lintel** and try a handclap, a drum loop or a speaking voice.
 Turn **Touch** down to zero. Each hit in the recording sets strings
@@ -1053,6 +1054,34 @@ and Duplicate.
 The buttons in the panel's header choose the grid: **1/4**, **1/8**,
 **1/16**, **1/32** and **1/8T** (eighth-note triplets). **Snap** turns
 snapping to it on and off, and **Quantize** does what `Q` does.
+
+### Turning a knob for one note
+
+On a track with an instrument made in the Music window, click **Vel**
+below the roll and choose a knob. **Lanes → Turn a knob…** opens the
+same menu. A part that already uses turns opens with one of those
+knobs showing. A dot on a note in the roll means it has a turn.
+
+Try **Turn · Scoop** on **Mouth**. Drag one point up and play the phrase.
+Only that syllable starts lower. The centre line means no change.
+An offset of +2 with the knob at 1 gives that note 3. Move the knob to
+2 and the note gets 4. **At limit** means the note has reached the end
+of the knob's range. The full offset stays on the note.
+
+- Select notes in the roll and drag one of their points to change them
+  together. Hold Shift for fine movement. For a chord, the points sit
+  side by side. Point at one to see its note.
+- Right-click a point to type an offset for all selected notes.
+  Double-click to clear this knob on the selection. Click **Turn**
+  to choose another knob, clear all turns on the selection or go
+  back to **Velocity**.
+- **Inactive** means the note still has its turn, but no matching knob
+  can play it here. Move it back to the original instrument to hear it
+  again. Each note can turn as many as eight knobs.
+
+Copy, paste and duplicate keep the turns. Ordinary MIDI files and
+notation leave them out. While the part has turns you can read the
+notation and edit the notes in the roll.
 
 ### Velocity and controllers
 

@@ -26,8 +26,11 @@ void VelocityLane::paint(ui::Canvas& c) {
     const ui::Rect b = bounds();
     c.fillRect(b, t.color("panel"));
     c.fillRect({b.x, b.y, b.w, 1}, t.color("rule"));
-    c.text({b.x + 4, b.y, kKeysWidth - 6, b.h}, "Vel", ui::Font::Ui, t.type("caption"),
-           t.color("ink-quiet"));
+    if (!s_.knobs.empty())
+        drawLanePicker(c, {b.x, b.y + b.h * .5f}, "Vel");
+    else
+        c.text({b.x + 4, b.y, kKeysWidth - 6, b.h}, "Vel", ui::Font::Ui, t.type("caption"),
+               t.color("ink-quiet"));
     const ui::Rect a = area();
     const Geometry g{s_, roll_ ? roll_->bounds() : a};
     c.save();
@@ -50,6 +53,10 @@ bool VelocityLane::onPointer(const ui::PointerEvent& e) {
     if (e.type == T::Cancel) {
         s_.cancelGesture();
         if (root()) root()->requestAnimationFrame();
+        return true;
+    }
+    if (e.type == T::Down && !s_.knobs.empty() && e.pos.x < area().x) {
+        editor_.openTurnMenu(e.pos);
         return true;
     }
     if (e.type == T::Down) s_.gestureVersion = editor_.beginGesture();

@@ -19,6 +19,7 @@
 
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
+#include "supple/model/schemas.h"
 #include "supple/model/source_mapping.h"
 #include "supple/notation/notation.h"
 #include "supple/peaks/peaks.h"
@@ -421,6 +422,8 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     roll_ = &roll;
     auto& vel = left.emplace<VelocityLane>(state_, *this, roll_);
     velocity_ = &vel;
+    auto& turn = left.emplace<TurnLane>(state_, *this, roll_);
+    turnLane_ = &turn;
     ccLane_ = &left.emplace<CcLane>(state_, *this, roll_);
     // A MIDI clip's take envelopes and take FX envelopes (gui.md §4.7).
     envColumn_ = &left.emplace<ui::Node>("midi.envlanes");
@@ -431,12 +434,14 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
         if (bars_) bars_->invalidate();
         if (keys_) keys_->invalidate();
         if (velocity_) velocity_->invalidate();
+        if (turnLane_) turnLane_->invalidate();
         if (ccLane_) ccLane_->invalidate();
         if (envColumn_)
             for (const auto& lane : envColumn_->children()) lane->invalidate();
     };
     roll.repaintAll = repaint;
     vel.repaintAll = repaint;
+    turn.repaintAll = repaint;
     applyLanes();
 
     eventList_ = std::make_unique<MidiEventList>(root_, *this, app_);
@@ -501,7 +506,7 @@ Status MidiEditor::open(const std::string& item) {
     // bounds may be stale or, on a first open, empty.
     float rollH = (panel_ ? panel_->layout.height.value : height_) - kGripHeight - 32;
     if (bars_) rollH -= bars_->layout.height.value;
-    for (const ui::Node* lane : {velocity_, ccLane_})
+    for (const ui::Node* lane : {velocity_, turnLane_, ccLane_})
         if (lane && lane->visible) rollH -= lane->layout.height.value;
     if (envColumn_)
         for (const auto& lane : envColumn_->children()) rollH -= lane->layout.height.value;
@@ -530,6 +535,10 @@ void MidiEditor::close() {
     if (eventList_) eventList_->activate(false);
     if (textDirty_) compileText(true);
     state_.item.clear();
+    laneOwner_.clear();
+    state_.knobs.clear();
+    state_.turn.reset();
+    state_.turnedNotes = 0;
     state_.notes.clear();
     state_.selected.clear();
     state_.drag = RollState::Drag::None;
@@ -602,7 +611,9 @@ void MidiEditor::applyLanes() {
         lane->visible = shown;
         changed = true;
     };
-    show(velocity_, state_.velocityShown && !state_.audio);
+    const auto notes = state_.velocityShown && !state_.audio;
+    show(velocity_, notes && !state_.turn);
+    show(turnLane_, notes && state_.turn.has_value());
     show(ccLane_, state_.ccShown && !state_.audio);
     if (!changed) return;
     root_.relayout();
@@ -653,10 +664,22 @@ void MidiEditor::openLanesMenu() {
     };
     // An audio clip has no notes: no velocity or CC lane.
     if (!state_.audio)
-        add("Velocity", state_.velocityShown, [this] {
+        add("Velocity", state_.velocityShown && !state_.turn, [this] {
+            if (state_.turn) return pickLane(nullptr);
             state_.velocityShown = !state_.velocityShown;
             applyLanes();
         });
+    if (!state_.audio && !state_.knobs.empty()) {
+        add("Turn a knob…", state_.velocityShown && state_.turn.has_value(), [this] {
+            const auto b = lanesButton_->bounds();
+            openTurnMenu({b.x, b.bottom()});
+        });
+        if (state_.turn && state_.velocityShown)
+            add("Hide turns", false, [this] {
+                state_.velocityShown = false;
+                applyLanes();
+            });
+    }
     // The CC lane shows one controller: picking another switches it, picking
     // the shown one hides the lane.
     for (const auto& [number, name] : kCcs) {
@@ -1078,7 +1101,7 @@ Status MidiEditor::reload() {
         if (passButton_) passButton_->visible = false;
         return reloadAudio();
     }
-    auto args = json::Value::object({{"item", state_.item}});
+    auto args = json::Value::object({{"item", state_.item}, {"knobs", true}});
     auto r = dispatcher_.execute({"midi.notes", std::move(args), kOrigin});
     if (!r) return std::move(r).error();
     // A reload replaces note indices and CC data; an old preview cannot be
@@ -1086,7 +1109,6 @@ Status MidiEditor::reload() {
     state_.cancelGesture();
     state_.audio = false;
     state_.wave.reset();
-    applyMode();
     const model::Take* take = owner->take;
     const model::MidiSource* source = owner->source;
     // A clip sits at beat 0 for the roll: its bars count from its start.
@@ -1096,6 +1118,8 @@ Status MidiEditor::reload() {
         owner->item ? model::itemLengthBeats(app_.head(), *owner->item) : owner->clip->length;
     const double rate = take->playrate > 0 ? take->playrate : 1.0;
     state_.notes.clear();
+    state_.turnedNotes = 0;
+    std::size_t chord = 0;
     for (const auto& n : source->sequence.notes) {
         RollNote note;
         note.pitch = n.pitch;
@@ -1105,8 +1129,16 @@ Status MidiEditor::reload() {
         note.length = static_cast<double>(n.length) / (source->sequence.ppq * rate);
         note.velocity = n.velocity;
         note.channel = n.channel + 1;
-        state_.notes.push_back(note);
+        if (!n.turns.empty()) {
+            note.turns = std::make_shared<const std::vector<midi::Turn>>(n.turns);
+            ++state_.turnedNotes;
+        }
+        if (state_.notes.empty() || state_.notes.back().start != note.start) chord = 0;
+        note.chordIndex = chord++;
+        state_.notes.push_back(std::move(note));
     }
+    collectKnobs(*r);
+    applyMode();
     std::erase_if(state_.selected, [&](std::size_t i) { return i >= state_.notes.size(); });
     // A following take (ADR-0098 amended, gui.md §4.7): what each note sounds
     // as, from model::soundingNotes as the engine compiles it, in the pass
@@ -1416,6 +1448,7 @@ Status MidiEditor::reload() {
     if (bars_) bars_->invalidate();
     if (keys_) keys_->invalidate();
     if (velocity_) velocity_->invalidate();
+    if (turnLane_) turnLane_->invalidate();
     if (ccLane_) ccLane_->invalidate();
     return {};
 }
@@ -1540,6 +1573,7 @@ std::optional<std::string> MidiEditor::modelText(bool named) const {
 
 void MidiEditor::reloadText() {
     if (!text_) return;
+    text_->readOnly = state_.turnedNotes != 0;
     auto text = modelText(true);
     if (!text) {
         showDiagnostics({}, "notation unavailable: the item has no MIDI it can show");
@@ -1552,7 +1586,10 @@ void MidiEditor::reloadText() {
     baseText_ = modelText().value_or(std::string());
     text_->setText(appliedText_);
     textDirty_ = textConflict_ = false;
-    showDiagnostics({}, "");
+    showDiagnostics(
+        {}, state_.turnedNotes
+                ? "Plain notation · read only while notes have knob turns. Edit in the roll."
+                : "");
 }
 
 void MidiEditor::showDiagnostics(const std::vector<ui::TextArea::Mark>& marks,
@@ -1674,6 +1711,8 @@ Status MidiEditor::edit(json::Value ops, std::optional<std::uint64_t> expectedVe
         return std::move(r).error();
     }
     SUPPLE_TRY(reload());
+    if (const auto* count = r->find("merged"); count && count->asInt() > 0)
+        notice("Identical notes combined · " + std::to_string(count->asInt()) + " fewer");
     state_.selected.clear();
     for (const json::Value& i : (*r)["notes"].asArray())
         if (i.asInt() >= 0 && static_cast<std::size_t>(i.asInt()) < state_.notes.size())
@@ -2235,6 +2274,14 @@ void MidiEditor::moveTakePoint(model::ContextType type, double fromProject, doub
 }
 
 namespace {
+void copyTurns(const RollNote& n, json::Value& op) {
+    if (!n.turns) return;
+    auto list = json::Value::array();
+    for (const auto& offset : *n.turns)
+        list.push_back(json::Value::object(
+            {{"knob", model::toJson(*offset.knob)}, {"amount", offset.amount}}));
+    op["turns"] = std::move(list);
+}
 json::Value selectionOf(const RollState& s) {
     json::Value sel = json::Value::array();
     for (std::size_t i : s.selected) sel.push_back(static_cast<std::int64_t>(i));
@@ -2247,12 +2294,14 @@ void MidiEditor::selectAll() {
     for (std::size_t i = 0; i < state_.notes.size(); ++i) state_.selected.insert(i);
     if (roll_) roll_->invalidate();
     if (velocity_) velocity_->invalidate();
+    if (turnLane_) turnLane_->invalidate();
 }
 
 void MidiEditor::selectNone() {
     state_.selected.clear();
     if (roll_) roll_->invalidate();
     if (velocity_) velocity_->invalidate();
+    if (turnLane_) turnLane_->invalidate();
 }
 
 void MidiEditor::quantize() {
@@ -2365,6 +2414,7 @@ void MidiEditor::duplicate() {
                                        {"length", n.length},
                                        {"velocity", n.velocity}});
         if (n.channel != 1) op["channel"] = n.channel;
+        copyTurns(n, op);
         ops.push_back(std::move(op));
     }
     (void)edit(std::move(ops));
@@ -2409,6 +2459,7 @@ void MidiEditor::paste(std::optional<double> itemBeat) {
                                        {"length", n.length},
                                        {"velocity", n.velocity}});
         if (n.channel != 1) op["channel"] = n.channel;
+        copyTurns(n, op);
         ops.push_back(std::move(op));
     }
     (void)edit(std::move(ops));
@@ -2442,6 +2493,7 @@ bool MidiEditor::autoScroll(double seconds) {
     if (!roll_ || !static_cast<Roll*>(roll_)->autoScroll(seconds)) return false;
     if (keys_) keys_->invalidate();
     if (velocity_) velocity_->invalidate();
+    if (turnLane_) turnLane_->invalidate();
     return true;
 }
 

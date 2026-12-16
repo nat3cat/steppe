@@ -171,6 +171,14 @@ void Roll::paint(ui::Canvas& c) {
                       dim(sel                ? t.color("ink")
                           : s_.outsideKey(n) ? t.color("meter-hot")
                                              : t.color("ground").withAlpha(0.7f)));
+        if (n.turns && r.w > 12 && r.h >= 5) {
+            const bool active =
+                s_.turn && std::any_of(n.turns->begin(), n.turns->end(), [&](const auto& offset) {
+                    return *offset.knob == s_.turn->knob;
+                });
+            c.fillRound({r.right() - 7, r.y + (r.h - 4) * .5f, 4, 4}, 2,
+                        dim(t.color("ground").withAlpha(active ? 1.f : .55f)));
+        }
         if (r.w > 34 && s_.rowHeight >= 11)
             c.text({r.x + 3, r.y, r.w - 4, r.h}, harmony::spell(n.pitch, s_.namePlace(i, n)),
                    ui::Font::Ui, t.type("caption") - 1, t.color("ground"), ui::kLeft | ui::kMiddle);
@@ -207,6 +215,7 @@ ui::Cursor Roll::cursorAt(ui::Point p) const {
             return moved_ ? ui::Cursor::Move : ui::Cursor::Arrow;
         case RollState::Drag::Marquee:
         case RollState::Drag::Velocity:
+        case RollState::Drag::Turn:
             return ui::Cursor::Arrow;
         case RollState::Drag::None:
             break;
