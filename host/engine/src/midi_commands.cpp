@@ -1085,6 +1085,8 @@ void registerMidiCommands(cmd::Registry& registry) {
             "midi.notes with knobs:true. Give a signed amount in the knob's units, up to its "
             "full range. A delta stops at the range limits. Zero amount clears a turn. "
             "clear:true without knob clears every turn on those notes. "
+            "The result lists the edited notes at their new indices. If identical notes "
+            "combine, merged counts the duplicates removed. "
             "remove {notes}; move {notes, beats?, semitones?}; "
             "resize {notes, length? | length_delta? | start_delta?}; velocity {notes, velocity? "
             "and/or velocity_delta?}; quantize {notes? (all), grid (beats, on the project's grid, "
