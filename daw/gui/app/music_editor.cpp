@@ -508,6 +508,7 @@ Status MusicEditor::show() {
         // can replay the inspected strike once the revised score checks.
         tuning_ = ((mix_ && !draft_.instrument) || loop_ || draft_.env) ? Request{Action::Preview}
                                                                         : strike_;
+        tuning_.noteWord.reset();  // number edits replay the written score
         if (tuning_.event && !tuning_.eventLine) tuning_.eventLine = eventLine(tuning_.event);
         return ui::TextArea::Adjustment{
             number->begin(), number->end(),
@@ -551,6 +552,7 @@ Status MusicEditor::show() {
     auto& stats = row(left, "music.stats", 21);
     w_.summary = &label(stats, "music.summary", "", true);
     w_.summary->layout.width = SizeRule::fraction();
+    noteWordWidgets(stats);
     w_.inspect = &button(
         stats, "music.inside", "Inside note",
         [this] {
@@ -718,6 +720,7 @@ void MusicEditor::closed() {
     cancelTrace();
     panel_.root().onShortcut = {};
     w_ = {};
+    wordEdit_.reset();
     knobs_ = {};
     checkedSource_.clear();
     pendingControls_ = dragging_ = checked_ = false;
@@ -794,7 +797,11 @@ void MusicEditor::refresh() {
         inside ? "Return to the source. Escape in the signal path does this too."
                : "Measure one strike and listen at any stage. Right-click a note to choose it.";
     show(*w_.report, checked_ && result_.find("report") && !analysis);
-    show(*w_.cost, !analysis && !gesture && !instrumentOnly());
+    const bool comparingNote = audio && noteWords() && draft_.source == checkedSource_;
+    show(*w_.summary, !comparingNote);
+    show(*w_.noteWords, comparingNote);
+    if (comparingNote) noteWordDisplay(ready && checked_);
+    show(*w_.cost, !comparingNote && !analysis && !gesture && !instrumentOnly());
     show(*w_.mix, !gesture && !analysis && !revising);
     const bool onlyKeys = instrumentOnly();
     // Opening a file gives one constant key map. A field that commits
@@ -1085,16 +1092,11 @@ void MusicEditor::controls(const Value& list) {
     if (rebuild) group.relayout();
 }
 
-void MusicEditor::jump(int line) {
+void MusicEditor::jump(int line, int column) {
     showCode();
-    auto& text = draft_.source;
-    std::size_t pos = 0;
-    while (line-- > 1 && pos < text.size()) {
-        const auto end = text.find('\n', pos);
-        pos = end == text.npos ? text.size() : end + 1;
-    }
+    const auto pos = sourceOffset(draft_.source, line, column);
     panel_.root().focus(w_.code);
-    w_.code->setCaret(pos);
+    w_.code->setCaret(std::min(pos, draft_.source.size()));
 }
 
 void MusicEditor::popup(ui::Node& anchor, std::vector<ui::MenuItem> items) {
@@ -1273,8 +1275,10 @@ void MusicEditor::voices() {
             if (voice_ != text) word_.clear();
             voice_ = text;
             if (draft_.instrument) draft_.instrument->preferred = text;
+            clearWordEdit();
+            strike_ = {Action::Preview, 0, w_.keys->selected(), w_.keys->touch()};
+            w_.phrase->setSelectedEvent(0);
             refresh();
-            strike_ = {Action::Preview, 0, w_.keys->selected()};
             if (inspecting()) inspect(strike_);
         });
         option.checked = name.asString() == voice_;
@@ -1384,9 +1388,8 @@ bool MusicEditor::shortcut(const ui::KeyEvent& e) {
 }
 
 int MusicEditor::eventLine(int event) const {
-    const auto* list = result_.find("outline");
-    if (event < 1 || !list || static_cast<std::size_t>(event) > list->size()) return 0;
-    const auto* line = list->at(static_cast<std::size_t>(event - 1)).find("line");
+    const auto* note = writtenNote(event);
+    const auto* line = note ? note->find("line") : nullptr;
     return line ? static_cast<int>(line->asInt()) : 0;
 }
 
@@ -1439,6 +1442,7 @@ void MusicEditor::changed() {
 }
 void MusicEditor::schedule(Clock::time_point when) {
     ++checkRevision_;
+    clearWordEdit();
     cancelTrace();
     if (draft_.source != checkedSource_) {
         strike_ = {Action::Preview};
@@ -1597,7 +1601,10 @@ void MusicEditor::addStrike(Value& args, const Request& r) const {
         args["velocity"] = r.velocity;
         if (!word_.empty()) args["word"] = word_;
     }
-    if (r.event > 0) args["event"] = r.event;
+    if (r.event > 0) {
+        args["event"] = r.event;
+        if (r.noteWord) args["word"] = *r.noteWord;
+    }
 }
 
 void MusicEditor::run(Request r) {
@@ -1850,6 +1857,7 @@ void MusicEditor::completed(const Job& job, const Value& result) {
             if (result.find("truncated")->asBool()) info += "    Preview shortened";
             if (const auto* warnings = result.find("warnings"); warnings && warnings->size())
                 info += "    " + warnings->at(0).asString();
+            if (const auto* edit = result.find("word_edit")) heardWord(job, *edit, info);
             status(info);
             break;
         }
@@ -1969,7 +1977,11 @@ void MusicEditor::sync(Clock::time_point now) {
     const auto hover = panel_.root().hovered();
     // Keep the just-heard word and its level under the pointer. The
     // navigation hint is useful until the player starts comparing sounds.
-    const bool comparing = audition_.key >= 0 && (hover == w_.previousWord || hover == w_.nextWord);
+    const bool comparing =
+        (audition_.key >= 0 && (hover == w_.previousWord || hover == w_.nextWord)) ||
+        (audition_.event && (hover == w_.previousNoteWord || hover == w_.nextNoteWord ||
+                             (hover == w_.noteWord && strike_.noteWord))) ||
+        (hover == w_.useWord && !wordEdit_);
     const auto hint = comparing                                  ? std::string()
                       : (hover == w_.keys || hover == w_.phrase) ? panel_.root().hint().name
                       : hover                                    ? hover->hint.name
@@ -1992,7 +2004,8 @@ void MusicEditor::sync(Clock::time_point now) {
     }
     w_.phrase->setPlayhead(audition.scoreBeat.value_or(-1.));
     if (inspecting()) {
-        const bool same = audition_.event == strike_.event && audition_.key == strike_.key;
+        const bool same = audition_.event == strike_.event && audition_.key == strike_.key &&
+                          audition_.noteWord == strike_.noteWord;
         w_.inside->playhead(same && audition.seconds > 0 ? audition.position / audition.seconds
                                                          : -1.);
     }

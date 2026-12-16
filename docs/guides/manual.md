@@ -779,9 +779,16 @@ you can open separately. Start with **Mouth** at bar 13.
   arrows beside **Word** to go from a glass tap to a singing vowel or
   a breath of air. The menu shows which knobs each word turns. Choose
   **Plain key** to hear the starting sound again. So far the tune is
-  untouched. Now try changing `A4:q(ah)` to `A4:q(frost)` in the code.
-  Click that note in the strip and choose **Inside note** to see what
-  changed. The other notes keep their words.
+  untouched.
+- Click the high B of Pane's last chord in the strip. Choose **ah**
+  above the strip to hear how that same B would sing. **Inside note**
+  shows what changed. Both notes of the chord light up because they
+  share one word in the code. **Use on 2 notes** changes the draft.
+  Undo it, then try **frost** on the A with **Use here**. If the code
+  makes other decisions from that word you may see **Audition only**.
+  You can still hear the difference and edit the code yourself.
+- To reach overlapping notes, Tab to the strip. Left and Right walk
+  the notes, Up and Down try words, and Space plays the note as written.
 - **Make playable…** turns a named sound into an instrument. Choose **New
   track with piano-roll notes** to play and change the phrase, or **New
   instrument track** to play it yourself. This needs Script Player. The

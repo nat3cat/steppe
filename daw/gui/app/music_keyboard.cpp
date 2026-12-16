@@ -74,10 +74,7 @@ void MusicKeyboard::shift(int step) {
     const int key = next(end, step);
     if (key < 0) return;
     first_ = std::clamp((key / 12 - (step > 0 ? 1 : 0)) * 12, 0, 108);
-    if (selected_ < first_ || selected_ >= first_ + 24) {
-        selected_ = key;
-        touch_ = 1.;
-    }
+    if (selected_ < first_ || selected_ >= first_ + 24) selected_ = key;
     hover_ = -1;
     invalidate();
 }
@@ -161,7 +158,7 @@ bool MusicKeyboard::onKey(const ui::KeyEvent& e) {
     switch (e.key) {
         case SDLK_LEFT:
         case SDLK_RIGHT:
-            strike(next(selected_, e.key == SDLK_LEFT ? -1 : 1), 1.);
+            strike(next(selected_, e.key == SDLK_LEFT ? -1 : 1), touch_);
             return true;
         case SDLK_UP:
         case SDLK_DOWN:

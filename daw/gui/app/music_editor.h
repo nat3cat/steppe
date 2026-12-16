@@ -120,6 +120,7 @@ class MusicEditor {
         std::string path = {};
         bool locate = false;
         std::optional<Opening> opening = {};
+        std::optional<std::string> noteWord = {};  // absent means as written, empty means plain
     };
     struct Change {
         Content content;
@@ -149,7 +150,9 @@ class MusicEditor {
                    *inspect = nullptr, *midiLane = nullptr, *addPhrase = nullptr;
         ui::TextArea *code = nullptr, *readings = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
-        ui::Node* words = nullptr;
+        ui::Node *words = nullptr, *noteWords = nullptr;
+        ui::Button *noteWord = nullptr, *previousNoteWord = nullptr, *nextNoteWord = nullptr,
+                   *useWord = nullptr, *doneWord = nullptr;
         ui::Button *word = nullptr, *previousWord = nullptr, *nextWord = nullptr;
         ui::ScrollView* controls = nullptr;
         ui::Toggle *loop = nullptr, *mix = nullptr, *cover = nullptr, *keep = nullptr;
@@ -192,7 +195,7 @@ class MusicEditor {
     bool instrumentOnly() const;
     bool auditioning(bool phraseOnly = false) const;
     void controls(const Value& list);
-    void jump(int line);
+    void jump(int line, int column = 1);
     void markPlayhead(const Value& report);
     void popup(ui::Node& anchor, std::vector<ui::MenuItem> items);
     void destination();
@@ -220,9 +223,17 @@ class MusicEditor {
     const Value* words() const;
     void wordWidgets(ui::Node& right);
     void wordDisplay(bool enabled);
-    void chooseWord(std::string name);
-    void stepWord(int amount);
-    void wordMenu();
+    enum class WordTarget { Key, Note };
+    const Value* writtenNote(int event) const;
+    const Value* noteWords() const;
+    void noteWordWidgets(ui::Node& bar);
+    void noteWordDisplay(bool enabled);
+    void chooseWord(std::string name, WordTarget target);
+    void stepWord(int amount, WordTarget target);
+    void wordMenu(WordTarget target);
+    void clearWordEdit();
+    void heardWord(const Job& job, const Value& edit, std::string& info);
+    void useWord();
     void live();
     void showProgram();
     enum class VoiceDialog { Open, Save, Locate };
@@ -284,6 +295,13 @@ class MusicEditor {
     bool checkAlert_ = false, pendingControls_ = false;
     bool emptyWrite_ = false;
     Request audition_, strike_{Action::Preview}, tuning_{Action::Preview};
+    struct WordEdit {
+        std::uint64_t check;
+        int event;
+        std::string word, before, after;
+        std::size_t start, count;
+    };
+    std::optional<WordEdit> wordEdit_;
     std::string traceJob_;
     std::string checkedSource_;
     std::uint64_t takeRev_ = 0, itemRev_ = 0, sourceRev_ = 0;

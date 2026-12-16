@@ -27,6 +27,11 @@ void MusicEditor::wireInspector() {
         if (how == MusicInside::Listen::Without) r.without = std::move(address);
         request(std::move(r));
     };
+    w_.phrase->onWord = [this](int step) {
+        if (!noteWords() || !checked_ || conflict_ || publishing()) return false;
+        stepWord(step, WordTarget::Note);
+        return true;
+    };
     w_.phrase->onInspect = [this](int event, int) { inspect({Action::Preview, event}); };
     w_.phrase->onListen = [this](int event, int line) {
         if (publishing() || conflict_) return;
@@ -34,13 +39,19 @@ void MusicEditor::wireInspector() {
             if (!checked_) return;
             inspect({Action::Preview, event});
         } else {
+            clearWordEdit();
             strike_ = {Action::Preview, event};
-            if (line > 0) jump(line);
+            const auto* note = writtenNote(event);
+            const auto* col = note ? note->find("column") : nullptr;
+            if (line > 0) jump(line, col ? static_cast<int>(col->asInt()) : 1);
+            w_.phrase->setSelectedEvent(event);
         }
         if (event > 0) request(strike_);
     };
     w_.keys->onPlay = [this](int key, double velocity) {
         if (publishing() || conflict_) return;
+        clearWordEdit();
+        w_.phrase->setSelectedEvent(0);
         strike_ = {Action::Preview, 0, key, velocity};
         if (inspecting()) {
             if (checked_) trace();
@@ -63,7 +74,8 @@ void MusicEditor::showCode() {
     w_.inside->visible = false;
     w_.code->visible = true;
     w_.code->relayout();
-    w_.phrase->setSelectedEvent(0);
+    // Returning from the signal path keeps the current word comparison.
+    if (!noteWords()) w_.phrase->setSelectedEvent(0);
     panel_.root().focus(w_.code);
     refresh();
 }
@@ -72,6 +84,7 @@ void MusicEditor::inspect(Request strike) {
     if (!w_.inside || !checked_ || publishing() || conflict_ || draft_.env ||
         str(result_, "kind") != "audio")
         return;
+    if (strike_.event != strike.event || strike_.noteWord != strike.noteWord) clearWordEdit();
     strike_ = std::move(strike);
     if (!inspecting()) w_.inside->reset();
     w_.code->visible = false;
@@ -101,6 +114,7 @@ void MusicEditor::trace() {
     } else if (!strike_.event || strike_.event > events)
         strike_ = {Action::Preview, 1};
     w_.phrase->setSelectedEvent(strike_.event);
+    refresh();
     w_.inside->pending();
     auto args = arguments();
     if (!args) return;

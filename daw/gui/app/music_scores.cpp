@@ -297,10 +297,14 @@ void MusicEditor::markPlayhead(const Value& report) {
         (!active.size() && static_cast<std::size_t>(report.find("events")->asInt()) > notes.size());
     if (limited && !active.size())
         return status("The playhead is in a rest. Only the first 1,024 notes are visible.");
-    if (line > 0) jump(line);
+    if (line > 0)
+        jump(line, nearest.find("column") ? static_cast<int>(nearest.find("column")->asInt()) : 1);
     if (limited) return status("This note falls outside the first 1,024 shown below the code.");
     w_.phrase->setSelectedEvent(event);
-    if (str(report, "kind") == "audio") strike_ = {Action::Preview, event};
+    if (str(report, "kind") == "audio") {
+        strike_ = {Action::Preview, event};
+        refresh();
+    }
     if (!line) status("This note came from the piano roll.");
 }
 

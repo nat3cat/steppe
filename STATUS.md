@@ -54,8 +54,9 @@ WASAPI/ASIO/WinMM, Win32).
   notation becomes a list of notes that a score can reshape and play.
   Try the words of **Pane** on the Music keyboard. Write `D4:q(oh)` in a
   phrase and carry the instrument's knob turns into the piano roll.
-  Try another word on a written note. `music.preview` checks which
-  strikes a change to the score would affect, including copied bars.
+  Try a word on a written note. The editor and `music.preview` check
+  exactly which notes would change, including chords and copied bars.
+  Apply the change to the draft or keep listening.
   `music.list` finds related scores, adjusted controls and stale copies
   of a MIDI part or recording across the arrangement. `music.revise` checks and
   updates chosen scores and drawings in one undo step. **Music scores**

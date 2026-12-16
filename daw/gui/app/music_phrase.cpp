@@ -2,12 +2,16 @@
 // Copyright (c) 2026 Supple Audio
 #include "music_phrase.h"
 
+#include <SDL3/SDL_keycode.h>
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numeric>
+#include <tuple>
 #include "music_widgets.h"
 #include "supple/model/env_shape.h"
 #include "supple/model/schemas.h"
+#include "supple/ui/root.h"
 
 namespace supple::gui {
 namespace {
@@ -24,6 +28,8 @@ MusicPhrase::MusicPhrase() : Node("music.phrase", ui::Role::Custom) {
 void MusicPhrase::setScore(const json::Value& check,
                            std::shared_ptr<const model::SessionTimeMap> tempo) {
     notes_.clear();
+    focusable = false;
+    order_.clear();
     controller_.clear();
     points_.clear();
     profile_.clear();
@@ -33,6 +39,8 @@ void MusicPhrase::setScore(const json::Value& check,
     audio_ = music_ui::str(check, "kind") == "audio";
     hover_ = -1;
     selected_ = 0;
+    wordEvents_.clear();
+    wordCaption_.clear();
     head_ = -1;
     invalidate();
     if (const auto* lane = check.find("lane"); lane && check.find("points")) {
@@ -90,6 +98,16 @@ void MusicPhrase::setScore(const json::Value& check,
         if (const auto* word = e.find("word"))
             notes_.back().turns = "    (" + word->asString() + ")";
         if (const auto* turns = e.find("turn")) notes_.back().turns += music_ui::turnText(*turns);
+    }
+    focusable = audio_ && !notes_.empty();
+    if (focusable) {
+        order_.resize(notes_.size());
+        std::iota(order_.begin(), order_.end(), std::size_t{0});
+        std::sort(order_.begin(), order_.end(), [&](auto a, auto b) {
+            const auto& x = notes_[a];
+            const auto& y = notes_[b];
+            return std::tie(x.start, x.pitch, x.number) < std::tie(y.start, y.pitch, y.number);
+        });
     }
     voices_ = static_cast<int>(voices.size());
     more_ = check.find("events")->asInt() > static_cast<std::int64_t>(notes_.size());
@@ -179,6 +197,15 @@ void MusicPhrase::setLine(int line) {
 void MusicPhrase::setSelectedEvent(int event) {
     if (selected_ == event) return;
     selected_ = event;
+    wordEvents_.clear();
+    wordCaption_.clear();
+    invalidate();
+}
+
+void MusicPhrase::setWordEvents(std::vector<int> events, std::string caption) {
+    if (wordEvents_ == events && wordCaption_ == caption) return;
+    wordCaption_ = std::move(caption);
+    wordEvents_ = std::move(events);
     invalidate();
 }
 
@@ -323,7 +350,22 @@ void MusicPhrase::paint(ui::Canvas& c) {
     }
     const float width = b.w - 2 * kInset;
     const float x0 = b.x + kInset;
-    const auto title = caption(hover_);
+    auto title = caption(hover_);
+    if (focused()) {
+        c.strokeRound(b, 5, theme.color("accent"));
+        title = "← →  Hear notes    ·    Space  As written";
+        if (selected_ > 0 && wordCaption_.empty()) {
+            for (std::size_t i = 0; i < notes_.size(); ++i)
+                if (notes_[i].number == selected_) title = caption(static_cast<int>(i));
+        }
+    }
+    if (!wordCaption_.empty() && (focused() || hover_ < 0 || notes_[hover_].number == selected_)) {
+        title = wordCaption_;
+        const auto outside =
+            wordEvents_.end() - std::upper_bound(wordEvents_.begin(), wordEvents_.end(),
+                                                 static_cast<int>(notes_.size()));
+        if (outside) title += "    ·    " + std::to_string(outside) + " outside this view";
+    }
     const float reserve = std::max(275.f, c.textWidth(title, ui::Font::Ui, 12) + kInset + 40.f);
     double stride = 1;
     while (beats_ / stride > std::max(1., static_cast<double>(width) / 32)) stride *= 2;
@@ -360,10 +402,12 @@ void MusicPhrase::paint(ui::Canvas& c) {
     // Outside the bar and over its neighbours: a line's highlight is on the edge.
     if (selected_ > 0)
         for (const auto& n : notes_) {
-            if (n.number != selected_) continue;
+            const bool here = n.number == selected_;
+            if (!here && !std::binary_search(wordEvents_.begin(), wordEvents_.end(), n.number))
+                continue;
             const auto r = bar(n);
-            c.strokeRound({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, 4, theme.color("ink"), 1.5f);
-            break;
+            c.strokeRound({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, 4,
+                          theme.color(here ? "ink" : "accent"), 1.5f);
         }
     if (waiting_) c.fillRound(b, 5, theme.color("well").withAlpha(.34f));
     if (head_ >= 0 && head_ < beats_) {
@@ -377,6 +421,34 @@ void MusicPhrase::onHover(bool hovered) {
         hover_ = -1;
         invalidate();
     }
+}
+
+// A chord or a unison can cover another note completely. Visit every
+// visible strike, left to right, bottom to top and then in score order.
+bool MusicPhrase::onKey(const ui::KeyEvent& e) {
+    if (!enabled || !focusable || waiting_ || e.mods || order_.empty() || !onListen) return false;
+    if (e.key == SDLK_UP || e.key == SDLK_DOWN) {
+        return selected_ && onWord && onWord(e.key == SDLK_UP ? 1 : -1);
+    }
+    const bool next = e.key == SDLK_RIGHT;
+    const bool previous = e.key == SDLK_LEFT;
+    if (!next && !previous && e.key != SDLK_SPACE && e.key != SDLK_RETURN && e.key != SDLK_KP_ENTER)
+        return false;
+    auto at = std::find_if(order_.begin(), order_.end(),
+                           [&](std::size_t i) { return notes_[i].number == selected_; });
+    if (at == order_.end())
+        at = previous ? order_.end() - 1 : order_.begin();
+    else if (next && at + 1 != order_.end())
+        ++at;
+    else if (previous && at != order_.begin())
+        --at;
+    else if (next || previous || e.repeat)
+        return true;
+    const auto& n = notes_[*at];
+    setSelectedEvent(n.number);
+    onListen(n.number, n.line);
+    if (root()) root()->focus(this);
+    return true;
 }
 
 bool MusicPhrase::onPointer(const ui::PointerEvent& e) {
@@ -417,6 +489,10 @@ ui::Hint MusicPhrase::hintAt(ui::Point point) const {
     }
     const int note = hit(point);
     auto text = caption(note);
+    if (note >= 0 && !wordCaption_.empty() &&
+        (notes_[note].number == selected_ ||
+         std::binary_search(wordEvents_.begin(), wordEvents_.end(), notes_[note].number)))
+        text += "    " + wordCaption_;
     if (note >= 0 && audio_ && points_.empty() && onInspect)
         text += "    Right-click to look inside";
     return {std::move(text), {}};

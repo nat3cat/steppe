@@ -2857,8 +2857,12 @@ the existing draft and project history intact. See
 
 After a typing pause, a transient `music.check` supplies the control ranges,
 event strip, work estimate, named voices and error locations. Clicking an
-event takes the caret to its scheduling line and auditions the isolated
-strike. The main Preview button uses `music.preview` with `play:true` and
+event takes the caret to the start of its written note or chord when
+the position is known, otherwise to its scheduling line. It auditions
+the isolated strike. Tab to the strip and use Left and Right to hear
+each visible strike in time order, low pitch first at a shared onset,
+then by event number. This reaches unisons even when one completely
+covers the other. Space or Enter plays the selected strike as written. The main Preview button uses `music.preview` with `play:true` and
 the requested loop state. **In mix** hears a proposed take in the actual
 arrangement. The playhead follows `audition.get`'s `score_beat` through
 trims, loops and changes of playrate. The event strip always represents
@@ -2876,11 +2880,28 @@ two arrow buttons step through the same list and wrap. Choosing one
 auditions it on the selected key, reusing the last touch for that key.
 Keep that choice on subsequent test keys and their signal paths. Hearing
 a score event or previewing the phrase does not change the keyboard's
-touch. Space repeats the selected key at that touch. Reset
+touch. Space repeats the selected key at that touch. Left and Right on
+the keyboard carry that touch to the neighbouring keys. Reset
 it when switching instruments or when the definition disappears. The
 choice is local to the editor. It leaves the written notes, draft and
 project history alone. **Add phrase** includes the chosen word in each
 new strike. Show the word on the strike in the strip and signal path.
+
+Selecting a written note on an instrument with words opens a second
+picker above the strip. Its arrows or Up and Down on the strip try
+another word on that strike. Keep its pitch, gate, touch and independent
+turns. **Inside note** follows the trial through the signal path and
+**Back to code** retains the comparison. The test keyboard keeps its
+own instrument, word and touch throughout.
+
+Use the `word_edit` result from [the audition](music-code.md) to show
+the written and trial words, ring the affected notes and count any
+outside the strip. **Use here** or **Use on N notes** applies the
+checked replacement to the local draft in one undo step, selects the
+suffix and leaves the strike selected. Invalidate the offer when the
+selection, text or check changes. Show **Audition only** with the reason
+when the edit cannot be verified. **Done** closes the comparison.
+Only writing the draft changes the project.
 
 **Inside note** opens a signal path in place of the source. Start with
 the most recent audio event or test key, defaulting to the first event

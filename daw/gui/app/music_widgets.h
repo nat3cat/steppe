@@ -5,10 +5,12 @@
 #include <supple/cmd/bus.h>
 #include <supple/json/utf8.h>
 #include <supple/ui/widgets.h>
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace supple::gui::music_ui {
@@ -28,6 +30,22 @@ inline std::string number(double n, int digits = 0) {
                    : std::to_chars(buffer, std::end(buffer), n);
     return {buffer, out.ptr};
 }
+// The command bus uses 1-based Lua lines and byte columns. A CR and LF
+// together end one line, in either order. Never normalise the draft.
+inline std::size_t sourceOffset(std::string_view source, int line, int column) {
+    if (line < 1 || column < 1) return source.npos;
+    std::size_t pos = 0;
+    while (--line > 0) {
+        pos = source.find_first_of("\r\n", pos);
+        if (pos == source.npos) return pos;
+        const auto before = source[pos++];
+        if (pos < source.size() && source[pos] == (before == '\n' ? '\r' : '\n')) ++pos;
+    }
+    const auto end = std::min(source.size(), source.find_first_of("\r\n", pos));
+    const auto byte = pos + static_cast<std::size_t>(column - 1);
+    return byte <= end ? byte : source.npos;
+}
+
 inline std::string turnText(const Value& turns, std::size_t maxBytes = std::string::npos) {
     std::string text;
     for (const auto& [name, turn] : turns.asObject()) {

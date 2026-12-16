@@ -26,6 +26,7 @@
 #include "supple/ui/popup.h"
 #include "supple/ui/text_area.h"
 #include "supple/ui/text_field.h"
+#include "supple/ui/widgets.h"
 
 namespace {
 using namespace supple;
@@ -4880,5 +4881,272 @@ TEST_CASE("music words: a long first knob keeps a readable name and amount in th
     f.choose("near");
     f.settle();
     CHECK(f.node("music.word").hint.name.find(name) != std::string::npos);
+}
+struct WordStudio : Studio {
+    explicit WordStudio(bool small = false) : Studio(true, small) {}
+    void pane() {
+        create();
+        click("music.examples");
+        choose("Pane");
+        settle();
+    }
+    void listen(float x, float y, bool inside = false) {
+        const auto b = node("music.phrase").bounds();
+        const ui::Point at{b.x + b.w * x, b.y + y};
+        const auto which = static_cast<unsigned char>(inside ? 3 : 1);
+        r().pointer({.type = ui::PointerEvent::Type::Down, .pos = at, .button = which});
+        r().pointer({.type = ui::PointerEvent::Type::Up, .pos = at, .button = which});
+        settle();
+    }
+    void say(const char* name) {
+        click("music.note.word");
+        choose(name);
+        settle();
+    }
+};
+
+TEST_CASE("music words: try a new vowel on B4 and change the whole chord in the draft") {
+    WordStudio f;
+    if (!f.music) return;
+    f.pane();
+    f.fill("music.ctrl.1.value", "0.17");
+    f.r().key(SDLK_RETURN, 0);
+    f.settle();
+    const auto source = f.code().text();
+    const auto draft = f.music->draftKey();
+    const auto version = f.app->head().version;
+    const auto start = source.find("[E4 B4]:q(frost)");
+    REQUIRE(start != std::string::npos);
+    f.listen(.6f, 30);
+    CHECK(f.code().caret() == start);
+    REQUIRE(f.node("music.note.words").visible);
+    CHECK(f.text("music.note.word").find("B4") != std::string::npos);
+    CHECK(f.text("music.note.word").find("frost") != std::string::npos);
+    CHECK(f.text("music.word").find("Plain key") != std::string::npos);
+    CHECK_FALSE(f.node("music.note.use").enabled);
+    f.click("music.note.next");
+    f.settle();
+    CHECK(f.text("music.note.word").find("oh") != std::string::npos);
+    CHECK(f.text("music.status").find("(oh)") != std::string::npos);
+    CHECK(f.text("music.note.use") == "Use on 2 notes");
+    f.click("music.note.previous");
+    f.settle();
+    CHECK_FALSE(f.node("music.note.use").enabled);
+    f.say("ah");
+    CHECK(f.code().text() == source);
+    CHECK(f.music->draftKey() == draft);
+    CHECK(f.app->head().version == version);
+    REQUIRE(f.node("music.note.use").enabled);
+    const auto hint = [&] {
+        auto& strip = f.node("music.phrase");
+        const auto b = strip.bounds();
+        return strip.hintAt({b.x + b.w * .6f, b.y + 30}).name;
+    };
+    CHECK(hint().find("Trying (ah)") != std::string::npos);
+    f.click("music.inside");
+    f.settle();
+    CHECK(f.text("music.trace.title").find("(ah)") != std::string::npos);
+    f.click("music.inside");
+    f.settle();
+    CHECK(hint().find("Trying (ah)") != std::string::npos);
+    CHECK(f.text("music.note.use") == "Use on 2 notes");
+    gui::test::snapshot(f.r(), "music-word-chord.png");
+    f.click("music.note.use");
+    f.settle();
+    auto after = source;
+    after.replace(start + 9, 7, "(ah)");
+    CHECK(f.code().text() == after);
+    auto [first, last] = f.code().selection();
+    CHECK(f.code().text().substr(first, last - first) == "(ah)");
+    CHECK(f.text("music.ctrl.1.value") == "0.17");
+    CHECK(f.text("music.note.word").find("ah") != std::string::npos);
+    REQUIRE(f.node("music.note.words").visible);
+    CHECK_FALSE(f.node("music.note.use").enabled);
+    gui::test::snapshot(f.r(), "music-word-applied.png");
+    for (int i = 0; i < 2; ++i) {
+        f.r().key(SDLK_Z, ui::kCtrl);
+        f.settle();
+        CHECK(f.code().text() == source);
+        CHECK(f.node("music.status").hint.name.find("(frost)") != std::string::npos);
+        f.r().key(SDLK_Z, ui::kCtrl | ui::kShift);
+        f.settle();
+        CHECK(f.code().text() == after);
+        CHECK(f.node("music.status").hint.name.find("(ah)") != std::string::npos);
+    }
+    CHECK(f.app->head().version == version);
+    f.click("music.note.done");
+    f.settle();
+    CHECK_FALSE(f.node("music.note.words").visible);
+    CHECK(f.node("music.cost").visible);
+    f.click("music.write");
+    f.settle();
+    CHECK(f.item()["recipe"]["source"] == after);
+}
+
+TEST_CASE(
+    "music words: inside a written note uses its own voice and preserves the keyboard choice") {
+    WordStudio f(true);
+    if (!f.music) return;
+    f.create();
+    const std::string source = R"lua(local g=knob("Grain",.1,0,1)
+local bell=instrument("Bell",sine(pitch)*g,{words={ring={Grain=.15}}})
+local pipe=instrument("Pipe",sine(pitch*2)*g,{words={oo={Grain=.2},air={Grain=-.04}}})
+report("Size", 2)
+play(bell,0,54,1)
+play(pipe,phrase("1: r:h D5:h(oo)"))
+)lua";
+    f.type(source);
+    f.settle();
+    f.click("music.word.next");
+    f.settle();
+    REQUIRE(f.text("music.word").find("ring") != std::string::npos);
+    f.listen(.7f, 30, true);
+    REQUIRE(f.node("music.note.words").visible);
+    CHECK(f.text("music.trace.title").find("(oo)") != std::string::npos);
+    CHECK(f.text("music.note.word").find("D5") != std::string::npos);
+    f.say("air");
+    CHECK(f.text("music.trace.title").find("(air)") != std::string::npos);
+    CHECK(f.text("music.word").find("ring") != std::string::npos);
+    REQUIRE(f.node("music.note.use").enabled);
+    CHECK(f.text("music.note.use") == "Use here");
+    CHECK(f.node("music.note.done").bounds().right() <= f.node("music.inside").bounds().x);
+    CHECK(f.node("music.report").bounds().right() <= f.node("music.phrase").bounds().right() + 1);
+    gui::test::snapshot(f.r(), "music-word-inside.png");
+    f.say("Without a word");
+    CHECK(f.text("music.trace.title").find("(oo)") == std::string::npos);
+    f.click("music.note.use");
+    f.settle();
+    auto plain = source;
+    plain.erase(plain.find("(oo)"), 4);
+    CHECK(f.code().text() == plain);
+    CHECK(f.code().visible);
+    f.say("oo");
+    f.click("music.note.use");
+    f.settle();
+    CHECK(f.code().text() == source);
+    CHECK(f.text("music.word").find("ring") != std::string::npos);
+}
+
+TEST_CASE("music words: generated notes and rhythm decisions get the audition without an edit") {
+    WordStudio f;
+    if (!f.music) return;
+    f.create();
+    const std::string start =
+        "local x=knob('Air',.2,0,1)\n"
+        "local v=instrument('Pipe',sine(pitch)*x,{words={sing={Air=.2}}})\n";
+    for (const std::string notes : {"play(v,0,60,1)",
+                                    "local p=phrase('1: C4:q r:*')\n"
+                                    "if p[1].word then p[1].duration=.2 end play(v,p)"}) {
+        f.type(start + notes);
+        f.settle();
+        f.listen(.1f, 67);
+        REQUIRE(f.node("music.note.words").visible);
+        f.say("sing");
+        CHECK(f.node("music.status").hint.name.find("Audition only") != std::string::npos);
+        CHECK(f.node("music.status").hint.name.find("(sing)") != std::string::npos);
+        CHECK_FALSE(f.node("music.note.use").enabled);
+        CHECK(f.code().text() == start + notes);
+        gui::test::snapshot(f.r(), "music-word-computed.png");
+    }
+}
+
+TEST_CASE("music words: replacing the note, source or song invalidates an offered change") {
+    WordStudio f;
+    if (!f.music) return;
+    f.pane();
+    const auto source = f.code().text();
+    f.listen(.6f, 30);
+    f.say("ah");
+    REQUIRE(f.node("music.note.use").enabled);
+    auto use = dynamic_cast<ui::Button&>(f.node("music.note.use")).onClick;
+    SUBCASE("a different note") {
+        f.listen(.36f, 44);
+        use();
+        CHECK(f.code().text() == source);
+    }
+    SUBCASE("another client edits the tempo before the next frame") {
+        f.exec("tempo.set", json::parse(R"({"points":[{"beat":0,"bpm":80}]})").value());
+        use();
+        f.settle();
+        CHECK(f.code().text() == source);
+        CHECK_FALSE(f.node("music.note.use").enabled);
+    }
+    SUBCASE("text edited before the next preview arrives") {
+        f.click("music.note.next");
+        f.type(source + "\n-- my draft");
+        f.settle();
+        use();
+        CHECK(f.code().text() == source + "\n-- my draft");
+    }
+    SUBCASE("another press overtakes the pending audition") {
+        f.click("music.note.next");
+        f.click("music.note.next");
+        f.settle();
+        REQUIRE(f.node("music.note.use").enabled);
+        f.click("music.note.use");
+        f.settle();
+        CHECK(f.code().text().find("[E4 B4]:q(oh)") != std::string::npos);
+    }
+}
+
+TEST_CASE("music words: keep touch when walking the keyboard") {
+    WordStudio f;
+    if (!f.music) return;
+    f.pane();
+    const auto b = f.node("music.keys").bounds();
+    const auto at = ui::Point{b.x + b.w * .55f, b.y + b.h * .72f};
+    f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = at, .button = 1});
+    f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = at, .button = 1});
+    f.settle();
+    f.r().focus(&f.node("music.keys"));
+    for (auto key : {SDLK_RIGHT, SDLK_LEFT, SDLK_RIGHT}) {
+        f.r().key(key, 0);
+        f.settle();
+        CHECK(f.node("music.status").hint.name.find("Velocity 0.81") != std::string::npos);
+    }
+}
+TEST_CASE("music words: walk a unison from the keyboard, try and restore its second sound") {
+    WordStudio f;
+    if (!f.music) return;
+    f.create();
+    const std::string score = R"lua(local air=knob("Air",0,0,1)
+local v=instrument("Pipe",(sine(pitch)+air*noise())*decay(.25),{
+   words={plain={},hiss={Air=.25},hush={Air=.1}}})
+play(v,phrase([[
+voice a ch 1
+1: A4:w(plain)
+voice b ch 1
+1: A4:w(hiss)
+]]))
+)lua";
+    f.type(score);
+    f.settle();
+    auto& strip = f.node("music.phrase");
+    REQUIRE(strip.focusable);
+    f.r().focus(&strip);
+    const auto hear = [&](auto key, const char* word) {
+        f.r().key(key, 0);
+        f.settle();
+        REQUIRE(f.r().focused() == &strip);
+        REQUIRE(f.node("music.note.words").visible);
+        CHECK(f.text("music.note.word").find(word) != std::string::npos);
+        CHECK(f.code().text() == score);
+    };
+    hear(SDLK_RIGHT, "plain");
+    CHECK(f.code().caret() == score.find("A4:w(plain)"));
+    hear(SDLK_RIGHT, "hiss");
+    CHECK(f.code().caret() == score.find("A4:w(hiss)"));
+    hear(SDLK_UP, "hush");
+    CHECK(f.node("music.note.use").enabled);
+    gui::test::snapshot(f.r(), "music-word-twins.png");
+    hear(SDLK_SPACE, "hiss");
+    CHECK_FALSE(f.node("music.note.use").enabled);
+    hear(SDLK_LEFT, "plain");
+    hear(SDLK_RIGHT, "hiss");
+    hear(SDLK_UP, "hush");
+    hear(SDLK_UP, "plain");
+    CHECK_FALSE(f.node("music.note.use").enabled);
+    CHECK(f.text("music.note.use") == "Audition only");
+    CHECK(f.node("music.status").hint.name.find("remove notes") != std::string::npos);
 }
 }  // namespace

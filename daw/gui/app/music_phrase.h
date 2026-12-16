@@ -28,6 +28,11 @@ class MusicPhrase final : public ui::Node {
     // Rings one audio note by its one-based number, 0 for none. Numbers belong
     // to one score, so setScore clears it. Calls nothing back.
     void setSelectedEvent(int event);
+    // Every strike affected by the proposed spelling, in event order.
+    void setWordEvents(std::vector<int> events, std::string caption = {});
+    std::function<bool(int step)> onWord;
+    bool onKey(const ui::KeyEvent& e) override;
+    void onFocus(bool) override { invalidate(); }
     void paint(ui::Canvas& canvas) override;
     bool onPointer(const ui::PointerEvent& e) override;
     void onHover(bool hovered) override;
@@ -70,6 +75,9 @@ class MusicPhrase final : public ui::Node {
     double beats_ = 1, head_ = -1;
     int low_ = 0, high_ = 0, voices_ = 0;
     int hover_ = -1, line_ = -1, selected_ = 0;
+    std::vector<int> wordEvents_;
+    std::string wordCaption_;
+    std::vector<std::size_t> order_;
     bool more_ = false;
 };
 
