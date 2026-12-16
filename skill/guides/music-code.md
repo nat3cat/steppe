@@ -324,8 +324,9 @@ program has a phrase, the Report button sits above the notes.
   `hz`, fractional `midi`, nearest integer `key`, signed `cents` away
   from that key, linear `amplitude` and `strength` relative to the first
   entry. A partial can be above the piano roll's range. Use `hz` in
-  that case. Overlapping notes, beating strings and octaves can fool
-  pitch estimates. Try several windows and keep notes you hear twice.
+  that case. Ranking uses the level at the fundamental. Overlapping notes,
+  wide vibrato, drum transients and octaves can fool pitch estimates.
+  Try several windows and keep notes you hear twice.
 - Default duration is 0.25 s, up to 1 s or 131,072 frames. The default
   counts are six notes and twelve partials, with limits of 16 and 64.
   Across a score you can inspect 512 windows and 8 million samples

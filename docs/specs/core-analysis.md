@@ -201,9 +201,12 @@ gain so a sustained full-scale sine has amplitude 1.
 
 Return up to 64 partials and 16 plausible fundamental frequencies.
 Each list is ordered by decreasing amplitude, with lower frequency
-breaking ties. The latter uses observed peaks in MIDI range, a level
-gate and a check for lower notes with matching harmonics. Close notes
-can merge. Notes an octave apart can be ambiguous. This call makes no
+breaking ties. The latter checks peaks in MIDI range against a local
+median floor as well as a level gate. Require at least one prominent
+peak in the window. Group close sidebands, check the relative level and
+harmonics of each note against lower notes, and retain strong treble
+notes even when a bass overtone shares the same frequency. Close notes
+can merge. Octaves, wide vibrato and noisy attacks can be ambiguous. This call makes no
 claim about note boundaries or the presence of a missing fundamental.
 The full analysis report and its monophonic pitch track are unchanged.
 

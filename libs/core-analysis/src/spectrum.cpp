@@ -16,15 +16,57 @@ bool louder(Tone a, Tone b) {
     return a.amplitude != b.amplitude ? a.amplitude > b.amplitude : a.hz < b.hz;
 }
 
+// A single global noise floor admits almost everything in low-pass
+// filtered noise. Check the neighbourhood of each peak too. Sample the
+// band at a fixed number of positions so the cost stays independent of
+// the FFT size. Keep these peaks in partials() for sound design.
+double prominence(const std::vector<double>& power, double bin, double width) {
+    const double radius = std::max(12 * width, .32 * bin);
+    std::array<double, 65> band{};
+    for (std::size_t i = 0; i < band.size(); ++i) {
+        const double position = bin + (static_cast<double>(i) / 32 - 1) * radius;
+        const double bound = static_cast<double>(power.size() - 1);
+        const auto j =
+            static_cast<std::size_t>(std::round(position < 0       ? -position
+                                                : position > bound ? bound - (position - bound)
+                                                                   : position));
+        band[i] = power[j];
+    }
+    const auto median = band.begin() + 32;
+    std::nth_element(band.begin(), median, band.end());
+    return power[static_cast<std::size_t>(std::round(bin))] / std::max(*median, 1.e-100);
+}
+
 // Take only actual peaks as candidate fundamentals. Prefer the lower note
 // in a harmonic series, but let an isolated strong octave stand on its own.
 // This avoids inventing a common subharmonic under a chord.
-std::vector<Tone> fundamentals(const std::vector<Tone>& peaks, double rms, double resolution) {
+std::vector<Tone> fundamentals(const std::vector<Tone>& peaks, double rms, double resolution,
+                               const std::vector<double>& power, double step) {
     if (peaks.empty()) return {};
     const double floor = std::max(.12 * rms, .045 * peaks.front().amplitude);
     std::vector<Tone> candidates;
-    for (auto p : peaks)
-        if (p.amplitude >= floor && p.hz <= 12543.854) candidates.push_back(p);
+    bool pitched = false;
+    for (auto p : peaks) {
+        if (p.amplitude < floor || p.hz > 12543.854) continue;
+        const double contrast = prominence(power, p.hz / step, resolution / step);
+        // Require at least one clear tone. In a dense chord the other notes
+        // themselves raise the local floor around a strong peak.
+        if (contrast >= 28)
+            pitched = true;
+        else if (contrast < 8 || p.amplitude < .22 * peaks.front().amplitude)
+            continue;
+        // Several close sidebands from one vibrating note share a pitch.
+        const auto nearby = std::find_if(candidates.begin(), candidates.end(), [&](Tone other) {
+            return std::abs(other.hz - p.hz) < std::max(2.6 * resolution, .046 * p.hz);
+        });
+        if (nearby == candidates.end())
+            candidates.push_back(p);
+        else if (p.amplitude >= .5 * nearby->amplitude) {
+            const double weight = p.amplitude / nearby->amplitude;
+            nearby->hz = std::lerp(nearby->hz, p.hz, weight * weight / (1 + weight * weight));
+        }
+    }
+    if (!pitched) return {};
     std::sort(candidates.begin(), candidates.end(), [](Tone a, Tone b) { return a.hz < b.hz; });
     auto matches = [&](Tone p, Tone base, int harmonic) {
         const double width = p.amplitude < base.amplitude * .4 ? 1.8 : .6;
@@ -45,6 +87,9 @@ std::vector<Tone> fundamentals(const std::vector<Tone>& peaks, double rms, doubl
             // A new treble note can coincide with a high harmonic of the
             // bass. Keep it when it is unusually strong for its order and
             // starts a harmonic series of its own.
+            if (ratio >= 3 && p.amplitude >= .9 * base.amplitude &&
+                (ratio > 3 || harmonic(base, 2) < 1.2 * p.amplitude))
+                continue;
             if (ratio == 2 && p.amplitude > base.amplitude && harmonic(p, 3) > .4 * p.amplitude)
                 continue;
             if (ratio >= 4 && p.amplitude * ratio > 2.3 * base.amplitude &&
@@ -148,7 +193,7 @@ Result<WindowSpectrum> windowSpectrum(const Signal& window) {
         peaks.resize(64);
     }
     std::sort(peaks.begin(), peaks.end(), louder);
-    auto notes = fundamentals(peaks, rms, resolution);
+    auto notes = fundamentals(peaks, rms, resolution, power, step);
     return WindowSpectrum{std::move(peaks), std::move(notes)};
 }
 

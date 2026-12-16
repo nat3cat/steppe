@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 #include <supple/analysis/analysis.h>
 #include <supple/test/result.h>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -101,6 +102,50 @@ TEST_CASE("window spectrum: no chord in silence, a DC offset or broadband noise"
     auto a = requireValue(windowSpectrum(w.signal()));
     REQUIRE(a.pitches.size() == 1);
     CHECK(a.pitches[0].hz == doctest::Approx(466.16).epsilon(.001));
+}
+
+TEST_CASE("window spectrum: a bright chord stays distinct above a lower open string") {
+    for (auto root : {65.406, 87.307}) {
+        Window w;
+        const bool f = root > 80;
+        const auto gain = f ? .3 : .1;
+        w.add(root, .1);
+        for (double key : {261.626, f ? 349.23 : 329.628, f ? 440. : 391.995}) w.add(key, gain);
+        auto s = requireValue(windowSpectrum(w.signal()));
+        REQUIRE(s.pitches.size() == 4);
+        for (double hz : {root, 261.626, f ? 349.23 : 329.628, f ? 440. : 391.995}) {
+            CHECK(std::any_of(s.pitches.begin(), s.pitches.end(),
+                              [=](Tone t) { return std::abs(t.hz - hz) < .1; }));
+        }
+    }
+}
+
+TEST_CASE("window spectrum: reject filtered noise, group close vibrato sidebands") {
+    std::mt19937 g(5);
+    for (double cutoff : {100., 1000., 4000.}) {
+        Window w;
+        const double a = 1 - std::exp(-2 * std::numbers::pi * cutoff / w.rate);
+        double x = 0, y = 0;
+        for (auto& sample : w.l) {
+            const auto u = g() / 4294967296. - .5;
+            x += a * (u - x);
+            y += a * (x - y);
+            sample = static_cast<float>(y);
+        }
+        CHECK(requireValue(windowSpectrum(w.signal())).pitches.empty());
+        w.add(440, .3);
+        const auto s = requireValue(windowSpectrum(w.signal()));
+        REQUIRE(!s.pitches.empty());
+        CHECK(s.pitches.front().hz == doctest::Approx(440).epsilon(.001));
+    }
+    Window w;
+    for (std::size_t i = 0; i < w.l.size(); ++i) {
+        double t = 2 * std::numbers::pi * i / w.rate;
+        w.l[i] = static_cast<float>(.5 * std::sin(440 * t + 1.8 * std::sin(6 * t)));
+    }
+    const auto s = requireValue(windowSpectrum(w.signal()));
+    REQUIRE(s.pitches.size() == 1);
+    CHECK(s.pitches.front().hz == doctest::Approx(440).epsilon(.002));
 }
 
 TEST_CASE("window spectrum: bounds and bad samples") {
