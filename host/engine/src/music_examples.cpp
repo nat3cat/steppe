@@ -15,8 +15,9 @@ struct Example {
 constexpr Example kGestures[] = {
     {"Breathe", "Lower the lane for a moment, then ease it back",
      R"lua(-- Hear the track duck and come back in time
-local depth = control("Depth", target_unit == "dB" and 6 or 30, 0,
-                      target_unit == "dB" and 18 or 100)
+local db = target_unit == "dB"
+local depth = control("Depth", db and 6 or 30, 0,
+                      db and 18 or 100)
 local turn = control("Turn", 0.35, 0.1, 0.9)
 local dip = beats * turn
 
@@ -25,8 +26,9 @@ curve(dip, math.max(target_min, base(dip) - depth),
       "bezier", 0.35)
 curve(beats, base(beats)))lua"},
     {"Pendulum", "Swing to either side of the original curve",
-     R"lua(local reach = control("Reach", target_unit == "dB" and 4 or 65, 0,
-                      target_unit == "dB" and 12 or 100)
+     R"lua(local db = target_unit == "dB"
+local reach = control("Reach", db and 4 or 65, 0,
+                      db and 12 or 100)
 local swings = math.floor(control("Swings", 2, 1, 8))
 curve(0, base(0), "slow")
 for i = 1, swings * 2 do
@@ -39,8 +41,9 @@ curve(beats, base(beats)))lua"},
     {"Make room", "Give a recording space just before it gets loud",
      R"lua(-- Select a recording in Material. Listen ahead of each point.
 assert(input_seconds > 0, "Choose a recording in Material")
-local depth = control("Depth", target_unit == "dB" and 4 or 30, 0,
-                      target_unit == "dB" and 18 or 100)
+local volume = target_unit == "dB"
+local depth = control("Depth", volume and 4 or 30, 0,
+                      volume and 18 or 100)
 local ahead = control("Look ahead", 0.04, 0, 0.25)
 local count = math.min(128, math.max(8, math.ceil(beats * 4)))
 local last, dip = base(0), 0

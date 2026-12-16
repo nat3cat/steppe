@@ -357,6 +357,11 @@ program has a phrase, the Report button sits above the notes.
 
 ## Draw a gesture
 
+In the editor, right-click a volume, pan or width lane and choose **Draw
+with music code…**. **Breathe** makes a single dip. **Pendulum** moves
+from side to side. **Make room** follows the level of a recording chosen
+in **Material**. Click a point in the preview to see its source line.
+
 Give a sustained chord space to breathe. Choose its channel's volume
 envelope from `env.list`. To make a lane at the current fader level,
 send `env.add` the track, `param:"volume"` and a point at beat zero with
@@ -383,7 +388,9 @@ curve(beats, base(beats))
    Pass `cover:true` only when you intend to mask it. Deleting the
    automation item brings back the original curve.
 4. Use `automation_item` with the returned ID in place of `env`, position
-   and length to check, audition or revise the gesture. After you edit the
+   and length to check, audition or revise the gesture. Give `music.automate`
+   the `recipe_hash` from `music.get` as `expect_hash` to protect another
+   author's changes since you read the drawing. After you edit the
    points by hand, `music.get` reports `modified:true`. You can borrow
    the code for another gesture or use `music.detach` to keep just the
    points. Pooled items must be unpooled before regeneration.

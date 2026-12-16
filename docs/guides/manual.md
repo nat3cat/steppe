@@ -720,7 +720,9 @@ to return to its starting value. **Vary** gives the same rules a new seed.
 - Click a note below the code. You'll hear that strike on its own and land
   on the line that played it. Try changing a pitch in `tones`. Turn on
   **Loop** to keep the full phrase playing as you try new settings. The
-  preview goes straight to outputs 1 and 2, bypassing track effects.
+  preview normally goes straight to outputs 1 and 2. Turn on **In mix** to
+  hear the proposed part with the other tracks, sends and effects. Switch
+  it off to hear the score alone again. You can do this during playback.
 - Choose a channel or **New track…** and click **Create item**. Change the
   code or a control and click **New take**. Switch takes to compare them.
   Each write is one project undo step. Undo in the code window works on
@@ -729,14 +731,37 @@ to return to its starting value. **Vary** gives the same rules a new seed.
   the project.
 - Double-click a generated audio item to reopen its code. Double-clicking
   generated MIDI opens the piano roll. Use **Edit music code…** on its
-  item menu to return to the program. The MIDI preview uses a reference
-  voice. Put an instrument on the channel to hear those notes in the song.
+  item menu to return to the program. The solo MIDI preview uses a reference
+  voice. In the mix you need an instrument on the channel.
   A new take leaves piano-roll edits on the earlier take.
 - **Make playable…** turns a named sound into an instrument. Choose **New
   track with piano-roll notes** to play and change the phrase, or **New
   instrument track** to play it yourself. This needs Script Player. The
   shared effects stay on the original recording. Save the generated script
   along with the project when taking a live instrument to another machine.
+
+### Make room for a voice
+
+Show the backing track’s **Volume** lane. Right-click the lane at the
+start of a vocal phrase and choose **Draw with music code…**. Press
+**Preview mix** to hear the backing drop and return. Turn **Depth** down
+to 3 dB. Move **Turn** to catch the singer's first syllable. The dotted
+line shows the original fader moves. Hover over a new point to compare
+the two levels, or click it to find the line that put it there.
+
+For a whole verse, set the length in beats. Choose **Make room** from
+**Examples** and the vocal recording from **Material**. Start both at the
+same beat. Try **Look ahead** at 0.05 to let the backing ease down 50 ms
+before a loud syllable. The drawing follows the recording before effects.
+Consolidate the vocal first if you want it to follow timing edits.
+
+Click **Draw item** to put the points on the lane. If the original curve
+moves here, listen and choose **Cover original curve** first. Remove the
+item to hear the original again. Right-click the item and choose **Edit
+music code…** to revise it. **Update points** replaces its points in one
+undo step. Once you've moved a point by hand, **Copy to free span** lets
+you try another version while keeping that edit. **Detach code and keep
+points** leaves an ordinary automation item.
 
 ### Keep a sound for another song
 

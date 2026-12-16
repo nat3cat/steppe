@@ -506,6 +506,7 @@ void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
         c.strokeRect(box, ink.withAlpha(0.5f));
         c.fillRect({box.x, box.y, box.w, kAutoHeader}, ink.withAlpha(0.28f));
         std::string label = ai.name.empty() ? "item" : ai.name;
+        if (ai.music) label = "</>  " + label;
         if (ai.pool > 0) label += "  pool " + std::to_string(ai.pool);
         c.text({box.x + 4, box.y - 1, std::max(0.0f, box.w - 6), kAutoHeader}, label, ui::Font::Ui,
                t.type("caption"), t.color("ink"));

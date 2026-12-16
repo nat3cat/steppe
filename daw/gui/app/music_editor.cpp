@@ -74,6 +74,28 @@ MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatc
                          }
                          return Error("gui.music", "select an audio item to use as material");
                      });
+    actions.addUiFor("ui.music.automate", "Envelope: draw with music code", "env",
+                     [this](const Value& v) -> Status {
+                         const auto [pos, length] = range ? range() : std::pair{0., 4.};
+                         if (v.isString()) {
+                             if (auto id = model::Id::parse(v.asString()))
+                                 return draw(*id, pos, length);
+                             return Error("gui.music", "Choose a mixer envelope or a drawing.");
+                         }
+                         std::optional<model::Id> first;
+                         const auto selected = selectedTrack();
+                         for (const auto& e : app_.head().envelopes) {
+                             const auto& env = *e.value;
+                             if (!model::mixerEnvelope(env.target) || env.target.param == "mute" ||
+                                 env.target.param == "pan_boost" || env.points.empty())
+                                 continue;
+                             if (selected && env.target.object == selected)
+                                 return draw(e.id, pos, length);
+                             if (!first) first = e.id;
+                         }
+                         if (first) return draw(*first, pos, length);
+                         return Error("gui.music", "Show a volume or pan lane with a point first.");
+                     });
     actions.addUiFor("ui.music.edit", "Item: edit music code", "item",
                      [this](const Value& v) -> Status {
                          if (v.isString()) return open(v.asString());
@@ -99,18 +121,28 @@ std::optional<model::Id> MusicEditor::selectedTrack() const {
 }
 
 Result<MusicEditor::Draft> MusicEditor::read(const std::string& item) {
-    auto result = bus_.execute({"music.get", Value::object({{"item", item}}), kOrigin});
+    const auto id = model::Id::parse(item);
+    const bool gesture = id && id->kind == model::Kind::AutoItem;
+    auto result = bus_.execute(
+        {"music.get", Value::object({{gesture ? "automation_item" : "item", item}}), kOrigin});
     if (!result) return result.error();
     auto& recipe = (*result)["recipe"];
     Draft d;
     d.project = app_.projectGeneration();
     d.branch = app_.versions().branch();
-    d.track = model::Id::parse(str(*result, "track"));
-    d.item = model::Id::parse(item);
-    d.take = model::Id::parse(str(*result, "take"));
+    if (gesture) {
+        d.drawing = id;
+        d.recipeHash = str(*result, "recipe_hash");
+        d.env = model::Id::parse(str(*result, "env"));
+        d.base = app_.head().autoItems.entry(*id)->value;
+    } else {
+        d.track = model::Id::parse(str(*result, "track"));
+        d.item = id;
+        d.take = model::Id::parse(str(*result, "take"));
+    }
     d.name = str(*result, "name");
     d.source = str(recipe, "source");
-    if (recipe.find("input")) d.input = "saved:" + d.take->str();
+    if (recipe.find("input")) d.input = "saved:" + (gesture ? item : d.take->str());
     d.length = number(recipe["length"].asDouble());
     d.seed = std::to_string(recipe["seed"].asInt());
     d.position = (*result)["position"].asDouble();
@@ -127,6 +159,7 @@ Status MusicEditor::readExamples() {
     auto result = bus_.execute({"music.examples", Value::object(), kOrigin});
     if (!result) return result.error();
     examples_ = std::move((*result)["examples"]);
+    gestures_ = std::move((*result)["gestures"]);
     return {};
 }
 
@@ -139,6 +172,10 @@ void MusicEditor::moveToProject(Draft& draft) const {
     draft.branch = branch;
     draft.item.reset();
     draft.take.reset();
+    draft.drawing.reset();
+    draft.env.reset();
+    draft.base.reset();
+    draft.recipeHash.clear();
     draft.modified = false;
 }
 
@@ -175,7 +212,8 @@ Status MusicEditor::create(std::optional<model::Id> track, double position, doub
     if (publishing()) return show();
     if (draft_.dirty) {
         SUPPLE_TRY(show());
-        if (valid() && !draft_.item && track == draft_.track && position == draft_.position)
+        if (valid() && !draft_.env && !draft_.item && track == draft_.track &&
+            position == draft_.position)
             return {};
         auto move = [this, track, position] {
             auto copy = draft_;
@@ -191,9 +229,9 @@ Status MusicEditor::create(std::optional<model::Id> track, double position, doub
                 if (auto s = create(track, position, length); !s) status(s.error().message);
             });
         };
-        popup(*w_.menu,
-              {entry("Continue original draft", [] {}), entry("Move draft here", std::move(move)),
-               entry("Discard and start here…", std::move(start))});
+        popup(*w_.menu, {entry("Continue original draft", [] {}),
+                         entry("Move draft here", std::move(move), !draft_.env),
+                         entry("Discard and start here…", std::move(start))});
         return {};
     }
     SUPPLE_TRY(readExamples());
@@ -213,7 +251,9 @@ Status MusicEditor::create(std::optional<model::Id> track, double position, doub
 Status MusicEditor::open(const std::string& item) {
     auto d = read(item);
     if (!d) return d.error();
-    if (publishing() || (draft_.dirty && draft_.item == d->item && valid())) return show();
+    if (publishing() ||
+        (draft_.dirty && draft_.item == d->item && draft_.drawing == d->drawing && valid()))
+        return show();
     if (draft_.dirty) {
         SUPPLE_TRY(show());
         replace([this, item] {
@@ -231,6 +271,13 @@ void MusicEditor::load(Draft draft, bool keepFile) {
     stop();
     ++revision_;
     draft_ = std::move(draft);
+    cover_ = false;
+    lane_.reset();
+    drawings_ = {};
+    if (draft_.env && app_.projectGeneration() == draft_.project) {
+        if (auto lane = app_.head().envelopes.entry(*draft_.env)) lane_ = lane->value;
+        drawings_ = app_.head().autoItems;
+    }
     if (!keepFile) file_ = std::make_shared<LibraryFile>();
     clean_.reset();
     checkedSource_.clear();
@@ -260,6 +307,13 @@ bool MusicEditor::valid() const {
     if (app_.projectGeneration() != draft_.project || app_.versions().branch() != draft_.branch)
         return false;
     const auto& s = app_.head();
+    if (draft_.env) {
+        if (!s.envelopes.contains(*draft_.env)) return false;
+        if (!draft_.drawing) return true;
+        const auto* ai = s.autoItems.find(*draft_.drawing);
+        return ai && ai->envelope == draft_.env && ai->music && draft_.base &&
+               (ai == draft_.base.get() || ai->music == draft_.base->music);
+    }
     if (!draft_.item) return !draft_.track || s.tracks.contains(*draft_.track);
     const auto* item = s.items.find(*draft_.item);
     const auto* take = draft_.take ? s.takes.find(*draft_.take) : nullptr;
@@ -282,6 +336,7 @@ void MusicEditor::follow() {
     tempo_ = s.timeMap;
     harmony_ = s.contextView;
     sampleRate_ = s.project->sampleRate;
+    if (draft_.env) recheck |= followLane();
     if (draft_.item) {
         const auto& item = *s.items.entry(*draft_.item);
         const auto& take = *s.takes.entry(*draft_.take);
@@ -318,7 +373,8 @@ void MusicEditor::follow() {
 
 std::string MusicEditor::draftKey() const {
     if (publishing()) return "writing:" + job_->id + ":" + std::to_string(revision_);
-    return draft_.dirty ? "music-" + std::to_string(revision_) : std::string();
+    return draft_.dirty ? (draft_.env ? "drawing-" : "music-") + std::to_string(revision_)
+                        : std::string();
 }
 std::string MusicEditor::jobId() const { return job_ ? job_->id : std::string(); }
 bool MusicEditor::publishing() const {
@@ -349,13 +405,29 @@ Status MusicEditor::show() {
     w_.library = &button(top, "music.library", "Library…", [this] { library(); }, 84);
     w_.library->hint.name = "Save this score, open a copy or borrow its functions";
     w_.menu = &button(top, "music.draft", "Draft…", [this] { menu(); }, 78);
+    w_.mix = &top.emplace<ui::Toggle>("music.mix", "In mix", "playing", [this](bool on) {
+        if (draft_.env) return;
+        mix_ = on;
+        if (!playing_.empty() || (job_ && job_->request.action == Action::Preview))
+            request({Action::Preview});
+        else
+            status({});
+    });
+    w_.mix->layout.width = SizeRule::fixed(68);
+    w_.mix->layout.height = SizeRule::fixed(28);
+    w_.mix->textSize = "small";
+    w_.mix->offInk = "ink";
+    w_.mix->hint.name =
+        "Listen in the arrangement with effects, sends and the channel's instrument";
     w_.loop = &top.emplace<ui::Toggle>("music.loop", "Loop", "playing", [this](bool on) {
         loop_ = on;
         if (!playing_.empty()) request({Action::Preview});
     });
     w_.loop->layout.width = SizeRule::fixed(64);
     w_.loop->setOn(loop_);
+    w_.loop->layout.height = SizeRule::fixed(28);
     w_.loop->textSize = "small";
+    w_.loop->offInk = "ink";
     w_.loop->hint.name = "Repeat the full preview until Stop";
     w_.preview = &button(
         top, "music.preview", "Preview",
@@ -402,7 +474,7 @@ Status MusicEditor::show() {
     w_.phrase = &left.emplace<MusicPhrase>();
     w_.phrase->onListen = [this](int event, int line) {
         jump(line);
-        request({Action::Preview, event});
+        if (event > 0) request({Action::Preview, event});
     };
 
     w_.readings = &left.emplace<ui::TextArea>("music.readings");
@@ -428,6 +500,7 @@ Status MusicEditor::show() {
     w_.length->onChange = [this](const std::string& value) {
         remember();
         draft_.length = value;
+        cover_ = false;
         changed();
     };
     auto& seed = row(right, "music.seed.row", 26);
@@ -460,12 +533,28 @@ Status MusicEditor::show() {
     label(right, "music.controls.label", "Controls", true).layout.height = SizeRule::fixed(20);
     w_.controls = &right.emplace<ui::ScrollView>("music.controls");
     w_.controls->content().layout.gap = 5;
-    label(right, "music.live.label", "Playable instrument", true).layout.height =
-        SizeRule::fixed(20);
+    w_.liveLabel = &label(right, "music.live.label", "Playable instrument", true);
+    w_.liveLabel->layout.height = SizeRule::fixed(20);
     w_.voice = &button(right, "music.voice", "", [this] { voices(); });
     w_.voice->layout.height = SizeRule::fixed(26);
     w_.live = &button(right, "music.live", "Make playable…", [this] { live(); });
     w_.live->layout.height = SizeRule::fixed(30);
+    w_.laneInfo = &label(right, "music.lane.info", "");
+    w_.laneInfo->layout.height = SizeRule::fixed(22);
+    w_.cover = &right.emplace<ui::Toggle>("music.cover", "Cover original curve", "track-orange",
+                                          [this](bool on) {
+                                              cover_ = on;
+                                              status({});
+                                          });
+    w_.cover->layout.height = SizeRule::fixed(28);
+    w_.cover->layout.width = SizeRule::fraction();
+    w_.cover->offInk = "ink";
+    w_.cover->textSize = "small";
+    w_.cover->hint.name =
+        "Allow the drawing to mask this curve. Removing it brings back the original points.";
+    w_.copy = &button(right, "music.copy", "Copy to free span", [this] { copyDrawing(); });
+    w_.copy->layout.height = SizeRule::fixed(30);
+    w_.copy->hint.name = "Keep the original points and prepare a new drawing on the same lane";
     w_.status = &label(*page, "music.status", "");
     w_.status->layout.height = SizeRule::fixed(20);
     panel_.root().onShortcut = [this](const ui::KeyEvent& e) { return shortcut(e); };
@@ -491,21 +580,32 @@ void MusicEditor::refresh() {
     if (!w_.code) return;
     const bool busy = publishing();
     const bool ready = !busy && !conflict_;
+    const bool gesture = draft_.env.has_value();
+    const auto* blocked = gesture && checked_ ? result_.find("blocked") : nullptr;
+    const bool varying = blocked && str(*blocked, "code") == "music.cover";
+    const bool writable = !blocked || (varying && cover_);
+    const bool mix = gesture || mix_;
     const bool playing = !playing_.empty() || (job_ && job_->request.action == Action::Preview);
     const auto* track =
         draft_.track && !conflict_ ? app_.head().tracks.find(*draft_.track) : nullptr;
     auto title = draft_.name.empty() ? "Music code" : draft_.name;
     w_.title->setText(title);
-    w_.title->setMark(draft_.dirty ? "Draft" : draft_.item ? "Take" : "New", "track-orange");
+    w_.title->setMark(draft_.dirty     ? "Draft"
+                      : draft_.drawing ? "Drawing"
+                      : draft_.item    ? "Take"
+                                       : "New",
+                      "track-orange");
     const auto position = app_.head().timeMap->barBeat(draft_.position);
     w_.info->setText(
         conflict_ ? "Target"
                   : "Bar " + std::to_string(position.bar) + "." + std::to_string(position.beat) +
                         (position.fraction > .0001 ? "+" + number(position.fraction, 2) : ""));
-    const auto target =
-        track ? (track->name.empty() ? draft_.track->str() : track->name) : "New track";
-    w_.target->setText(conflict_ ? "Changed" : target + (draft_.item ? "" : "…"));
-    enable(*w_.target, ready && !draft_.item);
+    const auto target = gesture && !conflict_ ? laneName(*draft_.env)
+                        : track ? (track->name.empty() ? draft_.track->str() : track->name)
+                                : "New track";
+    w_.target->setText(conflict_ ? "Changed" : target + (draft_.pinned() ? "" : "…"));
+    w_.target->hint.name = conflict_ ? "Choose Draft to keep the code or reload" : target;
+    enable(*w_.target, ready && !draft_.pinned());
     const auto source = conflict_ ? "Unavailable" : inputName(app_.head(), draft_.input);
     w_.material->setText(source + "…");
     w_.material->hint.name =
@@ -524,20 +624,47 @@ void MusicEditor::refresh() {
     show(*w_.phrase, !analysis);
     show(*w_.readings, analysis);
     show(*w_.report, checked_ && result_.find("report") && !analysis);
-    show(*w_.cost, !analysis);
-    w_.preview->setText(playing ? "Stop" : analysis ? "Report…" : "Preview");
+    show(*w_.cost, !analysis && !gesture);
+    show(*w_.mix, !gesture && !analysis);
+    show(*w_.voice, !gesture);
+    show(*w_.live, !gesture);
+    show(*w_.laneInfo, gesture);
+    show(*w_.cover, gesture && varying);
+    show(*w_.copy,
+         gesture && (draft_.drawing || (blocked && str(*blocked, "code") == "music.overlap")));
+    w_.liveLabel->setText(gesture ? "Automation" : "Playable instrument");
+    w_.laneInfo->setText(gesture && draft_.modified  ? "Points edited by hand"
+                         : gesture && draft_.drawing ? "Update replaces these points"
+                         : varying                   ? "The original curve will be masked"
+                                                     : "Original points stay underneath");
+    w_.mix->setOn(mix);
+    enable(*w_.mix, ready && !analysis && !gesture);
+    w_.cover->setOn(cover_);
+    enable(*w_.cover, ready);
+    enable(*w_.copy, ready);
+    w_.preview->setText(playing    ? "Stop"
+                        : analysis ? "Report…"
+                        : gesture  ? "Preview mix"
+                                   : "Preview");
     w_.preview->hint.name =
         ui::shortcutLabel(analysis ? "Open the full score report (Ctrl+Enter)"
                                    : "Preview the full score on outputs 1 and 2  (Ctrl+Enter)");
     w_.preview->setTextColor(playing ? "playing" : "");
-    w_.write->setText(busy ? "Working…" : draft_.item ? "New take" : "Create item");
-    enable(*w_.write, ready && !analysis && !draft_.source.empty());
+    w_.write->setText(busy             ? "Working…"
+                      : draft_.drawing ? "Update points"
+                      : gesture        ? "Draw item"
+                      : draft_.item    ? "New take"
+                                       : "Create item");
+    enable(*w_.write,
+           ready && !analysis && !draft_.source.empty() && writable && (!gesture || checked_));
     enable(*w_.loop, ready && !analysis);
-    enable(*w_.preview, (ready && !draft_.source.empty() && (!analysis || checked_)) || playing);
+    enable(*w_.preview,
+           (ready && !draft_.source.empty() && (!analysis || checked_) && (!blocked || varying)) ||
+               playing);
     enable(*w_.examples, !busy);
     enable(*w_.library, !busy);
     enable(*w_.menu, !busy);
-    enable(*w_.length, !draft_.item && !busy);
+    enable(*w_.length, !draft_.pinned() && !busy);
     enable(*w_.seed, !busy);
     const bool instrument = checked_ && !voice_.empty();
     const auto count = instrument ? result_.find("instrument_nodes")->find(voice_)->asInt() : 0;
@@ -553,14 +680,30 @@ void MusicEditor::refresh() {
                          result_.find("voice_costs")->size() > 0);
     std::string line = alert_.empty() ? status_ : alert_;
     if (conflict_)
-        line = "The project, branch or active take changed. Use Draft to keep a copy or reload.";
+        line =
+            gesture
+                ? "The project, branch or drawing changed. Keep your code with Draft or Library."
+                : "The project, branch or active take changed. Use Draft to keep a copy or reload.";
+    else if (blocked && !writable && alert_.empty() && !playing)
+        line = varying ? "This span contains a curve. Preview first, then choose Cover original "
+                         "curve to draw over it."
+                       : str(*blocked, "message") + "    " + str(*blocked, "hint");
     else if (line.empty()) {
         if (count > maxNodes)
             line = "This voice needs fewer nodes to play live. The offline score is unchanged.";
         else if (const auto* in = result_.find("input"); checked_ && in && in->find("notice"))
             line = str(*in, "notice");
+        else if (gesture)
+            line =
+                "Ctrl+Enter to hear the mix    •    The "
+                "dotted line is the original curve";
         else if (draft_.modified)
             line = "This take has edits. A new take keeps them on the previous take.";
+        else if (mix)
+            line = str(result_, "kind") == "midi" ? "In mix uses the instrument on this channel. "
+                                                    "Turn it off to hear a reference voice."
+                                                  : "Ctrl+Enter to hear the mix    •    Includes "
+                                                    "effects, sends and master processing";
         else if (str(result_, "kind") == "midi")
             line = "MIDI preview uses a reference voice. The written notes play through the track.";
         else
@@ -704,7 +847,7 @@ void MusicEditor::replace(std::function<void()> change) {
     confirm->layout.padding = ui::Insets::all(14);
     confirm->layout.gap = 7;
     label(*confirm, "music.confirm.title", "Discard this draft?", true);
-    label(*confirm, "music.confirm.about", "The changes have not been written to a take.");
+    label(*confirm, "music.confirm.about", "The project does not include your draft changes.");
     auto& buttons = row(*confirm, "music.confirm.buttons", 28);
     button(buttons, "music.keep", "Keep editing", [this] { panel_.root().closePopup(); });
     const auto revision = revision_;
@@ -732,7 +875,8 @@ void MusicEditor::setSource(std::string text, std::string title) {
 }
 
 void MusicEditor::destination() {
-    if (draft_.item || !valid()) return;
+    if (draft_.pinned() || !valid()) return;
+    if (draft_.env) return laneMenu();
     std::vector<ui::MenuItem> items;
     auto choose = [this](std::optional<model::Id> id) {
         if (draft_.item || !valid() || publishing()) return;
@@ -772,6 +916,8 @@ void MusicEditor::material() {
         const auto* previous = s.takes.find(*draft_.take);
         if (previous && previous->music && previous->music->input)
             add("saved:" + draft_.take->str(), "Saved recording");
+    } else if (draft_.drawing && draft_.base && draft_.base->music && draft_.base->music->input) {
+        add("saved:" + draft_.drawing->str(), "Saved recording");
     } else if (draft_.input.starts_with("saved:")) {
         add(draft_.input, "Saved recording");
     }
@@ -798,7 +944,7 @@ void MusicEditor::material() {
 void MusicEditor::examples() {
     if (auto read = readExamples(); !read) return status(read.error().message);
     std::vector<ui::MenuItem> items;
-    for (const auto& e : examples_.asArray()) {
+    for (const auto& e : (draft_.env ? gestures_ : examples_).asArray()) {
         auto option = entry(str(e, "name"), [this, &e] {
             replace([this, &e] { setSource(str(e, "source"), str(e, "name")); });
         });
@@ -826,6 +972,11 @@ void MusicEditor::menu() {
                 status(st.error().message);
         });
     }));
+    if (draft_.env) {
+        laneActions(items);
+        items.push_back(entry("Discard and close", [this] { replace([this] { fresh(); }); }));
+        return popup(*w_.menu, std::move(items));
+    }
     items.push_back(entry("Keep code on a new track", [this] {
         Draft copy = draft_;
         moveToProject(copy);
@@ -993,7 +1144,10 @@ void MusicEditor::restore(bool redo) {
     to.push_back({draft_, file_, w_.code->caret()});
     auto edit = std::move(from.back());
     from.pop_back();
-    if (draft_.item) edit.content.length = draft_.length;
+    if (draft_.pinned())
+        edit.content.length = draft_.length;
+    else if (draft_.length != edit.content.length)
+        cover_ = false;
     static_cast<Content&>(draft_) = std::move(edit.content);
     file_ = std::move(edit.file);
     w_.code->setText(draft_.source);
@@ -1019,10 +1173,16 @@ void MusicEditor::schedule(Clock::time_point when) {
     due_ = conflict_ || blank ? std::nullopt : std::optional(when);
     if (w_.code) {
         w_.code->setMarks({});
-        w_.phrase->setScore({});
+        if (blank || conflict_ || checkedSource_.empty())
+            w_.phrase->setScore({});
+        else
+            w_.phrase->setPending(true);
         w_.summary->setText(conflict_ ? "Not checked" : blank ? "Start a score" : "Checking…");
         w_.cost->setText({});
-        if (blank) status_ = "Try note(0, 'C4', 1) or choose Examples to hear a complete phrase.";
+        if (blank)
+            status_ = draft_.env
+                          ? "Try curve(0, base(0)) or choose Examples to draw a gesture."
+                          : "Try note(0, 'C4', 1) or choose Examples to hear a complete phrase.";
     }
     refresh();
 }
@@ -1056,17 +1216,22 @@ void MusicEditor::run(Request r) {
     double length = 0;
     int seed = 0;
     if (!parse(draft_.seed, seed) || seed < 0) {
+        w_.phrase->setScore({});
         w_.summary->setText("Invalid seed");
         return status("Enter a whole seed between 0 and 2147483647.");
     }
     if (!parse(draft_.length, length) || length <= 0 || length > 4096) {
+        w_.phrase->setScore({});
         w_.summary->setText("Invalid length");
         return status("Choose a length above zero, up to 4096 quarter beats.");
     }
     auto args = Value::object({{"source", draft_.source}, {"seed", seed}, {"job", true}});
     if (draft_.item)
         args["item"] = draft_.item->str();
+    else if (draft_.drawing)
+        args["automation_item"] = draft_.drawing->str();
     else {
+        if (draft_.env) args["env"] = draft_.env->str();
         args["position"] = draft_.position;
         args["length"] = length;
     }
@@ -1075,6 +1240,13 @@ void MusicEditor::run(Request r) {
     if (!draft_.values.empty()) {
         args["controls"] = Value::object();
         for (const auto& [name, value] : draft_.values) args["controls"][name] = value;
+    }
+    const bool mix = r.action == Action::Preview && !r.event && (mix_ || draft_.env);
+    if (!draft_.env && !draft_.item && (r.action == Action::Write || mix)) {
+        if (draft_.track)
+            args["track"] = draft_.track->str();
+        else
+            args["new_track"] = true;
     }
     std::string command;
     switch (r.action) {
@@ -1087,18 +1259,15 @@ void MusicEditor::run(Request r) {
             args["play"] = true;
             args["loop"] = loop_ && r.event == 0;
             if (r.event > 0) args["event"] = r.event;
-            status_ = "Rendering preview…";
+            if (mix) args["mix"] = true;
+            status_ = mix ? "Rendering the arrangement…" : "Rendering preview…";
             break;
         case Action::Write:
-            command = "music.write";
-            if (!draft_.item) {
-                if (draft_.track)
-                    args["track"] = draft_.track->str();
-                else
-                    args["new_track"] = true;
-                if (!draft_.name.empty()) args["name"] = draft_.name;
-            }
-            status_ = "Writing a performance…";
+            command = draft_.env ? "music.automate" : "music.write";
+            if (draft_.drawing) args["expect_hash"] = draft_.recipeHash;
+            if (draft_.env && cover_ && !draft_.drawing) args["cover"] = true;
+            if (!draft_.pinned() && !draft_.name.empty()) args["name"] = draft_.name;
+            status_ = draft_.env ? "Drawing points…" : "Writing a performance…";
             break;
         default:
             command = "music.instrument";
@@ -1134,7 +1303,10 @@ void MusicEditor::fail(const Value& error, Action action) {
         w_.code->setMarks({{static_cast<int>(line->asInt()),
                             column ? std::max(1, static_cast<int>(column->asInt())) : 1, text}});
     }
-    if (!checked_) w_.summary->setText("Check the score");
+    if (!checked_) {
+        w_.summary->setText("Check the score");
+        if (action == Action::Check) w_.phrase->setScore({});
+    }
     alert_ = text + (hint.empty() ? "" : "    " + hint);
     status(alert_);
 }
@@ -1155,13 +1327,33 @@ void MusicEditor::checked(const Value& report) {
     if (std::none_of(names.begin(), names.end(),
                      [this](const auto& s) { return s.asString() == voice_; }))
         voice_ = names.empty() ? "" : names.front().asString();
-    origin_ = report.find("position")->asDouble();
-    w_.phrase->setScore(report);
+    w_.phrase->setScore(report, tempo_);
     w_.code->setMarks({});
     if (analysis) {
         w_.summary->setText("Score report");
         w_.readings->setText(musicReport(*report.find("report")));
         return status("Add a note to hear a phrase, or open Report for all values.");
+    }
+    if (draft_.env) {
+        const auto& points = report.find("points")->asArray();
+        const auto count = points.size();
+        std::string summary =
+            "Automation    " + std::to_string(count) + (count == 1 ? " point" : " points");
+        if (count) {
+            auto value = [](const Value& p) {
+                const auto* scaled = p.find("scaled");
+                return scaled && scaled->isNumber() ? scaled->asDouble()
+                                                    : p.find("value")->asDouble();
+            };
+            const auto [lo, hi] = std::minmax_element(
+                points.begin(), points.end(),
+                [&](const auto& a, const auto& b) { return value(a) < value(b); });
+            summary += "    " + number(value(*lo), 4);
+            if (value(*lo) != value(*hi)) summary += " to " + number(value(*hi), 4);
+            summary += " " + str(*report.find("lane"), "unit");
+        }
+        w_.summary->setText(summary);
+        return refresh();
     }
     const bool midi = str(report, "kind") == "midi";
     const auto count = report.find("events")->asInt();
@@ -1190,16 +1382,18 @@ void MusicEditor::completed(const Job& job, const Value& result) {
         case Action::Preview: {
             playing_ = str(result, "audition");
             const auto* solo = result.find("solo");
-            solo_ = solo ? solo->find("beat")->asDouble() : 0;
             const double peak = result.find("peak")->asDouble();
             std::string info =
                 solo ? "Dry note    Line " + std::to_string(solo->find("line")->asInt())
+                : result.find("mix")                       ? "In mix"
                 : result.find("reference_voice")->asBool() ? "MIDI reference voice"
                                                            : "Full score";
             info +=
                 peak == 0 ? "    Silent" : "    Peak " + number(20 * std::log10(peak), 3) + " dBFS";
             if (peak > 1) info += "    Above full scale";
             if (result.find("truncated")->asBool()) info += "    Preview shortened";
+            if (const auto* warnings = result.find("warnings"); warnings && warnings->size())
+                info += "    " + warnings->at(0).asString();
             status(info);
             break;
         }
@@ -1207,9 +1401,23 @@ void MusicEditor::completed(const Job& job, const Value& result) {
             if (draft_.project != app_.projectGeneration() ||
                 draft_.branch != app_.versions().branch())
                 return follow();
-            auto next = read(str(result, "item"));
-            if (!next || !next->take || next->take->str() != str(result, "take"))
-                return status("Written. The active take has since changed.");
+            const bool gesture = draft_.env.has_value();
+            auto next = read(str(result, gesture ? "automation_item" : "item"));
+            // A drawing keeps its ID across revisions. A second client can
+            // replace the program between our job committing and this poll,
+            // even with code that produces exactly the same points.
+            if (gesture && (!next || next->recipeHash != str(result, "recipe_hash"))) {
+                draft_.drawing = model::Id::parse(str(result, "automation_item"));
+                draft_.base.reset();
+                clean_.reset();
+                draft_.dirty = true;
+                ++revision_;
+                follow();
+                return schedule(Clock::now());
+            }
+            if (!next || (!gesture && (!next->take || next->take->str() != str(result, "take"))))
+                return status(gesture ? "Written. The drawing has since changed."
+                                      : "Written. The active take has since changed.");
             const bool item = draft_.item.has_value();
             clean_ = *next;
             const bool revised = job.revision != revision_;
@@ -1221,6 +1429,12 @@ void MusicEditor::completed(const Job& job, const Value& result) {
                 next->dirty = true;
             }
             draft_ = std::move(*next);
+            cover_ = false;
+            if (gesture) {
+                drawings_ = app_.head().autoItems;
+                checked_ = false;
+                if (w_.code) due_ = Clock::now();
+            }
             if (w_.code) {
                 w_.length->setText(draft_.length);
                 w_.seed->setText(draft_.seed);
@@ -1230,6 +1444,8 @@ void MusicEditor::completed(const Job& job, const Value& result) {
             takeRev_ = sourceRev_ = itemRev_ = 0;
             if (revised)
                 status("Previous revision written. Your newer edits are still in the draft.");
+            else if (gesture)
+                status("Drawing saved. Drag its points by hand or update them here.");
             else if (str(result, "kind") == "midi" && !item)
                 status("MIDI item created. Add a track instrument to play the notes.");
             else
@@ -1295,9 +1511,7 @@ void MusicEditor::sync(Clock::time_point now) {
         w_.phrase->setPlayhead(-1);
         return refresh();
     }
-    const auto& map = *app_.head().timeMap;
-    w_.phrase->setPlayhead(map.beatAt(map.secondsAt(origin_ + solo_) + audition.position) -
-                           origin_);
+    w_.phrase->setPlayhead(audition.scoreBeat.value_or(-1.));
     animation_ = now + std::chrono::milliseconds(25);
 }
 std::optional<MusicEditor::Clock::time_point> MusicEditor::nextDeadline() const {

@@ -1032,7 +1032,10 @@ void FileActions::showDiscard(const std::string& what, std::function<void()> the
             text +=
                 "Music code is still being written. Continuing may cancel it. "
                 "Choose Cancel to wait for it to finish.";
-        else {
+        else if (request->draft.starts_with("drawing-")) {
+            text += "Your music draft has unwritten automation. Cancel to return to the drawing. ";
+            if (unsaved) text += "Save project includes only completed changes.";
+        } else {
             text +=
                 "Your music code has not been written as a take and may be lost. Cancel to go back "
                 "and write a take.";

@@ -981,6 +981,14 @@ int frontendMain(int argc, char** argv) {
             if (auto opened = musicEditor.open(item.str()); !opened && appActions.onError)
                 appActions.onError(opened.error().message);
         };
+        g.onDrawMusic = [&](model::Id target, double beat) {
+            const auto& map = *(*app)->head().timeMap;
+            const int bar = map.barBeat(beat).bar;
+            if (auto opened =
+                    musicEditor.draw(target, beat, map.beatOfBar(bar + 1) - map.beatOfBar(bar));
+                !opened && appActions.onError)
+                appActions.onError(opened.error().message);
+        };
         g.onSampleMusic = [&](model::Id item) {
             if (auto opened = musicEditor.fromAudio(item); !opened && appActions.onError)
                 appActions.onError(opened.error().message);

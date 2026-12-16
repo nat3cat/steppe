@@ -2531,6 +2531,23 @@ recording, a fresh source item and no recording are distinct choices in
 the draft history. Moving a draft across projects or branches clears an
 input reference that could otherwise point to unrelated media.
 
+`ui.music.automate` opens a mixer lane or an existing drawing. On a
+volume, pan or width lane with underlying points, **Draw with music code…**
+starts one bar at the snapped pointer. With no explicit destination prefer
+a lane on the selected channel. An item carrying a recipe has a `</>` mark
+and actions to edit the code or detach it while keeping the points.
+
+Show the lane and its owner, the underlying curve as dots and the proposed
+points in their scaled units. Click a point to go to the line that made
+it. **Preview mix** hears the item in the arrangement. A varying span
+needs **Cover original curve** before a new write. Clear permission on a
+change of lane, length or underlying curve. **Draw item** creates one
+automation item, **Update points** changes one, and **Copy to free span**
+moves the draft to the next gap with room. Hand edits and pooled points
+block regeneration. Check the recipe hash returned by `music.automate`
+before adopting its revision, including a first write. If another client
+replaced it before the window polled, keep the draft in conflict.
+
 The source uses `TextArea::lua` for optional syntax colours. The default
 path is unchanged. The highlighter falls back to plain text past 256 KiB.
 `TextArea::onUndoPoint` lets the panel group typing with the other draft
@@ -2556,7 +2573,10 @@ After a typing pause, a transient `music.check` supplies the control ranges,
 event strip, work estimate, named voices and error locations. Clicking an
 event takes the caret to its scheduling line and auditions the isolated
 strike. The main Preview button uses `music.preview` with `play:true` and
-the requested loop state. Stop, replacement and panel close respect
+the requested loop state. **In mix** hears a proposed take in the actual
+arrangement. The playhead follows `audition.get`'s `score_beat` through
+trims, loops and changes of playrate. The event strip always represents
+one source period. Stop, replacement and panel close respect
 audition ownership. A new edit can leave the previous audio playing.
 Changing the draft cancels obsolete checks. A stopped or unavailable
 preview gives an unfinished check another chance. Changing the control list
@@ -2871,10 +2891,11 @@ leave the head version unchanged.
 `FileActions::setMusicDraft` supplies a revision token independent of project
 dirtiness. A nonempty token adds an unwritten-code warning to actions that
 would leave the project, including Quit, Open, New, template load and
-recovery. While a take or instrument is being written the token also identifies
+recovery. Identify unwritten automation separately. While a take, drawing
+or instrument is being written the token also identifies
 the job, even when the source is unchanged. Offer Cancel to wait for it.
 Revalidate the token after dialogs and before discarding work. A new
-revision requires a new choice. Saving a project writes its takes only.
+revision requires a new choice. Project saves include completed edits only.
 
 File > New, Open…, Save, Save as… and Import… use the system's file
 dialogs (asynchronous; results run on the UI thread), and ask Save / Don't

@@ -485,6 +485,68 @@ TEST_CASE("automation lanes: shown under their strip, points added, moved and de
     CHECK_FALSE(f.view->trackLayout().indexOfEnv(env));
 }
 
+TEST_CASE("automation lanes: draw from a snapped position, edit and detach the code") {
+    Fixture f;
+    if (!f.ok) return;
+    const model::Id track = f.view->trackLayout().rows()[0].track;
+    auto values = json::Value::array();
+    values.push_back(json::Value::object({{"beat", 0}, {"value", 0}}));
+    auto add = requireValue(f.dispatcher->execute(
+        {"env.add",
+         json::Value::object({{"track", track.str()}, {"param", "volume"}, {"points", values}}),
+         kUi}));
+    const auto env = *model::Id::parse(add["env"].asString());
+    std::optional<model::Id> target;
+    double at = -1;
+    f.view->gestures().onDrawMusic = [&](model::Id id, double beat) {
+        target = id;
+        at = beat;
+    };
+    f.sync();
+    const auto lane = f.view->trackLayout().indexOfEnv(env);
+    REQUIRE(lane);
+    const auto area = views::Lanes::envArea(f.view->rowRect(*lane));
+    auto choose = [&](double beat, std::string_view label) {
+        const ui::Point p{f.view->xAt(f.app->head().timeMap->secondsAt(beat)) + 1,
+                          area.y + area.h * .6f};
+        f.pointer(ui::PointerEvent::Type::Down, p, 3);
+        f.pointer(ui::PointerEvent::Type::Up, p, 3);
+        f.sync();
+        auto* menu = f.root->find("env.menu");
+        REQUIRE(menu);
+        auto rows = ui::menuItems(*menu);
+        for (std::size_t i = 0; i < rows.size(); ++i)
+            if (rows[i].label == label) {
+                REQUIRE(rows[i].enabled);
+                f.menuRow("env.menu", static_cast<int>(i));
+                return;
+            }
+        FAIL("missing menu entry " << label);
+    };
+    choose(4, "Draw with music code…");
+    CHECK(target == env);
+    CHECK(at == doctest::Approx(4));
+    auto made = requireValue(f.dispatcher->execute(
+        {"music.automate",
+         json::Value::object({{"env", env.str()},
+                              {"position", at},
+                              {"length", 4},
+                              {"source", "curve(0,0) curve(2,-8) curve(4,0)"}}),
+         kUi}));
+    const auto id = *model::Id::parse(made["automation_item"].asString());
+    f.sync();
+    choose(6, "Edit music code…");
+    CHECK(target == id);
+    const auto before = f.steps();
+    const auto points = f.app->head().autoItems.find(id)->points;
+    choose(6, "Detach code and keep points");
+    REQUIRE(f.steps() == before + 1);
+    CHECK_FALSE(f.app->head().autoItems.find(id)->music);
+    CHECK(f.app->head().autoItems.find(id)->points == points);
+    requireValue(f.dispatcher->execute({"history.undo", json::Value::object(), kUi}));
+    CHECK(f.app->head().autoItems.find(id)->music);
+}
+
 TEST_CASE("automation lanes: items inserted, edited inside, moved, resized, pooled, deleted") {
     Fixture f;
     if (!f.ok) return;

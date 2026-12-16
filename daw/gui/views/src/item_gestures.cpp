@@ -2656,6 +2656,13 @@ void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
     // Automation items: one under the pointer, else a new one there.
     if (ai) {
         const std::string id = hitItem->item.str();
+        if (ai->music && onDrawMusic) {
+            add("Edit music code…", [this, id = hitItem->item, beat] { onDrawMusic(id, beat); });
+            add("Detach code and keep points",
+                step("Detach music code", "music.detach",
+                     json::Value::object({{"automation_item", id}})));
+            rule();
+        }
         auto ref = [&id] { return json::Value::object({{"item", id}}); };
         add("Duplicate automation item (pooled)",
             step("Duplicate automation item", "autoitem.duplicate", ref()));
@@ -2674,6 +2681,11 @@ void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
         auto args = json::Value::object({{"env", env.str()}, {"position", beat}, {"length", 4.0}});
         add("Insert automation item",
             step("Insert automation item", "autoitem.add", std::move(args)));
+        if (onDrawMusic && model::mixerEnvelope(en->target) && en->target.param != "mute" &&
+            en->target.param != "pan_boost")
+            add(
+                "Draw with music code…", [this, env, beat] { onDrawMusic(env, beat); },
+                !en->points.empty());
     }
     rule();
     // The envelope.

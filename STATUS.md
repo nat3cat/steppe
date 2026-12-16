@@ -55,8 +55,10 @@ WASAPI/ASIO/WinMM, Win32).
   A bound recording supplies samples, levels, attacks, spectral peaks and
   pitch estimates. Scores can report their measurements in the editor and MCP.
   The personal library saves a whole program or lends its functions to a new score.
-  A score can draw an editable mixer automation item. An in-mix preview uses
-  the arrangement and track instruments without changing media or history.
+  Right-click a volume, pan or width lane to draw editable automation
+  with code. The window and MCP can preview a proposed drawing or take in
+  the actual mix without changing media or history. A hand edit protects
+  the drawing from regeneration.
 - **Command bus, Lua & MCP** (`docs/specs/command-bus.md`, ADR-0007, ADR-0105,
   ADR-0110). One shared immutable typed command registry drives GUI, Lua,
   JSON-RPC socket, and MCP (live app or headless `steppe-engine`) with

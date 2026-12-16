@@ -242,7 +242,7 @@ class LibraryWindow final : public ui::Node {
 void MusicEditor::library() {
     if (publishing()) return;
     auto& root = panel_.root();
-    auto page = std::make_unique<LibraryWindow>(bus_, root, draft_.item.has_value(), draft_.length,
+    auto page = std::make_unique<LibraryWindow>(bus_, root, draft_.pinned(), draft_.length,
                                                 !draft_.source.empty(), file_->name);
     page->onOpen = [this](Value program, bool keep) {
         replace([this, program = std::move(program), keep] { openProgram(program, keep); });
@@ -263,7 +263,10 @@ void MusicEditor::openProgram(Value program, bool keepLength) {
                     number(program["length"].asDouble()), program["material"].asBool()});
     draft_.source = str(program, "source");
     draft_.seed = std::to_string(program["seed"].asInt());
-    if (!draft_.item && !keepLength) draft_.length = number(program["length"].asDouble());
+    if (!draft_.pinned() && !keepLength) {
+        draft_.length = number(program["length"].asDouble());
+        cover_ = false;
+    }
     draft_.values.clear();
     for (const auto& [key, value] : program["controls"].asObject())
         draft_.values[key] = value.asDouble();

@@ -34,6 +34,7 @@ class MusicEditor {
     ~MusicEditor();
     Status open(const std::string& item);
     Status fromAudio(model::Id item);
+    Status draw(model::Id target, double position, double length);
     Status create(std::optional<model::Id> track, double position, double length);
     void sync(std::chrono::steady_clock::time_point now);
     std::optional<std::chrono::steady_clock::time_point> nextDeadline() const;
@@ -66,6 +67,10 @@ class MusicEditor {
         std::uint64_t project = 0;
         std::string branch;
         std::optional<model::Id> track, item, take;
+        std::optional<model::Id> env, drawing;
+        std::shared_ptr<const model::AutomationItem> base;
+        std::string recipeHash;
+        bool pinned() const { return item || drawing; }
         double position = 0;
         bool dirty = false, modified = false;
     };
@@ -77,7 +82,9 @@ class MusicEditor {
         ui::TextArea *code = nullptr, *readings = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
         ui::ScrollView* controls = nullptr;
-        ui::Toggle* loop = nullptr;
+        ui::Toggle *loop = nullptr, *mix = nullptr, *cover = nullptr;
+        ui::Label *liveLabel = nullptr, *laneInfo = nullptr;
+        ui::Button* copy = nullptr;
         MusicPhrase* phrase = nullptr;
     } w_;
     enum class Action { Check, Preview, Write, Library, Keyboard, Phrase };
@@ -99,6 +106,12 @@ class MusicEditor {
     void fresh();
     std::optional<model::Id> selectedTrack() const;
     Result<Draft> read(const std::string& item);
+    bool followLane();
+    void moveDrawing(model::Id env, double position);
+    void copyDrawing();
+    void laneMenu();
+    void laneActions(std::vector<ui::MenuItem>& items);
+    std::string laneName(model::Id env) const;
     bool valid() const;
     void follow();
     void refresh();
@@ -155,14 +168,16 @@ class MusicEditor {
     std::uint64_t inputItemRev_ = 0, inputTakeRev_ = 0;
     std::uint64_t revision_ = 0;
     bool conflict_ = false, checked_ = false, dragging_ = false, loop_ = false;
+    bool mix_ = false, cover_ = false, laneLocked_ = false;
+    model::IdMap<model::AutomationItem> drawings_;
+    std::shared_ptr<const model::Envelope> lane_;
     std::optional<Job> job_;
     std::optional<Clock::time_point> due_, animation_;
     std::shared_ptr<const model::SessionTimeMap> tempo_;
     std::shared_ptr<const model::ContextView> harmony_;
     std::uint64_t version_ = 0;
     double sampleRate_ = 0;
-    Value examples_, result_, knobs_;
+    Value examples_, gestures_, result_, knobs_;
     std::string status_, voice_, playing_;
-    double origin_ = 0, solo_ = 0;
 };
 }  // namespace supple::gui
