@@ -551,8 +551,10 @@ held it adds them to what is selected. `Ctrl+A` selects every item.
 **Crossfades** make themselves. Move, copy or trim an item so that it
 overlaps another on the same track, and the earlier item fades out while
 the later one fades in over the overlap, as part of the same step of undo.
-An item placed wholly inside another gets no fades. To change a crossfade,
-drag the fade corners of the two items as you would any fade.
+An item placed wholly inside another gets no fades. Two audio scores made
+in **Music** keep their overlap so a chord can ring under the first beat
+of the next section. To add a crossfade there, or to change an existing
+one, drag the fade corners of the two items.
 
 Drags land on the grid, which follows the zoom: as fine as a sixteenth of a
 beat when you are zoomed far in, as coarse as 32 beats when zoomed far out.
@@ -716,6 +718,8 @@ to return to its starting value. **Vary** gives the same rules a new seed.
 For a full session to take apart, try
 [A House on the Water](../demos/house-on-the-water/). One piano recording
 supplies the reed, drums, bass, bows and backwards swells.
+[Glasshouse](../demos/glasshouse/) has a whole song and twelve instruments
+you can open separately. Start with **Mouth** at bar 13.
 
 - The window starts with the current loop, or one bar at the playhead.
   Right-click empty space on a channel to start at that point instead. Set
