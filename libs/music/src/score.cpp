@@ -390,7 +390,7 @@ std::vector<Turn> readTurns(lua_State* L, int slot, int root) {
     }
     // Lua's hash iteration order is not part of the score.
     std::sort(turns.begin(), turns.end(),
-              [](const Turn& a, const Turn& b) { return a.control < b.control; });
+              [](const Turn& lhs, const Turn& rhs) { return lhs.control < rhs.control; });
     return turns;
 }
 
