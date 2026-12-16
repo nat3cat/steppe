@@ -66,6 +66,9 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
         edges.emplace_back(e.start, 1);
         edges.emplace_back(e.end, -1);
     }
+    if (edges.empty())
+        return Error("music.empty", "this voice has no scored notes", "/copy_notes",
+                     "pass the named voice directly to play or emit, or omit copy_notes");
     int count = 0, polyphony = 0;
     std::sort(edges.begin(), edges.end());
     for (const auto& edge : edges) polyphony = std::max(polyphony, count += edge.second);
@@ -101,6 +104,7 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
     }
     auto& phrase = live.phrase.emplace().sequence;
     phrase.length = std::llround(phrase.ppq * length);
+    int soft = 0;
     for (const auto& e : program.score().events) {
         if (e.instrument != live.instrument.name || e.gain == 0) continue;
         const auto tick = std::llround(e.beat * phrase.ppq);
@@ -109,15 +113,26 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
             return Error("music.timing", "a hit cannot be represented at 960 PPQ", "/copy_notes",
                          "lengthen the event or create the instrument without copying notes")
                 .withLoc({e.line, 1});
-        const auto v = std::clamp(
-            std::lround(127 * (articulation || both ? e.velocity : e.gain / peak)), 1L, 127L);
+        const double asked = 127 * (articulation || both ? e.velocity : e.gain / peak);
+        const auto v = std::clamp(std::lround(asked), 1L, 127L);
+        // MIDI velocity zero means note-off. A very soft hit can sound
+        // markedly different even after rounding to the closest strike.
+        constexpr double kOneDb = 1.1220184543019633;
+        if (double(v) > asked * kOneDb || asked > double(v) * kOneDb) ++soft;
         phrase.notes.push_back({tick, end - tick, 0, static_cast<std::uint8_t>(e.pitch),
                                 static_cast<std::uint8_t>(v), 0});
     }
-    if (phrase.notes.empty())
-        return Error("music.empty", "this voice has no scored notes", "/copy_notes",
-                     "pass the named voice directly to play or emit, or omit copy_notes");
+    const auto hits = phrase.notes.size();
     phrase.canonicalize();
+    if (hits != phrase.notes.size())
+        live.warnings.push_back("Identical MIDI notes merged. " + std::to_string(hits) +
+                                " strikes became " + std::to_string(phrase.notes.size()) +
+                                (phrase.notes.size() == 1 ? " note." : " notes.") +
+                                " Layer unisons inside the voice to keep them.");
+    if (soft)
+        live.warnings.push_back("MIDI velocity rounding changes the touch of " +
+                                std::to_string(soft) +
+                                (soft == 1 ? " soft strike." : " soft strikes."));
     return live;
 }
 

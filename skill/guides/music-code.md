@@ -742,7 +742,9 @@ and timbre, use `play(voice, line, {gain=0.2})` or give each strike
 `dynamics="both"` and keeps the strike velocities. The gain at full touch,
 including `master`, must fit in 0 to 1. If the two vary independently, the
 copy preserves the accents and uses the strongest articulation throughout.
-Check `warnings` for details about dynamics, tuning, pan or voice stealing.
+Check `warnings` for changes to very soft strikes and unisons as well as
+dynamics, tuning, pan or voice stealing. Identical MIDI notes merge.
+For a doubled line, layer the two sounds inside the instrument.
 Add track effects and automate the returned parameter keys just like any
 other instrument.
 

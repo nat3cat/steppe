@@ -535,7 +535,8 @@ Result<int> detail::liveVoice(const Plan& plan, std::string_view& name) {
     const auto& voice = plan.voices[*id];
     if (voice.work > kLiveNodeLimit)
         return Error("music.instrument", "the voice is too complex for a live instrument",
-                     "/source", "reuse subexpressions or simplify to 192 signal nodes per voice");
+                     "/source",
+                     "simplify to 192 weighted nodes per voice. Each formant costs 16 per channel");
     const auto invalid = [] {
         return Error("music.label", "a DSP display name must fit on one line in 63 bytes",
                      "/source",

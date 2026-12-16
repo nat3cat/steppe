@@ -2156,4 +2156,34 @@ TEST_CASE("music instruments: independent dynamics still give the musician a war
     REQUIRE(made.find("warnings"));
     CHECK(made["warnings"].at(0).asString().find("Both level") != std::string::npos);
 }
+TEST_CASE("music instruments: report unisons that become one MIDI note") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto args = k.keys();
+    std::string notes;
+    SUBCASE("same hit twice") { notes = "play(v,0,60,1) play(v,0,60,1)"; }
+    SUBCASE("opposite sides") { notes = "play(v,0,60,1,.25,-.8) play(v,0,60,1,.25,.8)"; }
+    SUBCASE("detune") { notes = "play(v,0,60.07,1) play(v,0,59.93,1)"; }
+    args["source"] = "local v=instrument('Glass',saw(pitch)) " + notes;
+    auto made = k.run("music.instrument", args);
+    CHECK(k.run("midi.notes", Value::object({{"item", made["item"]}}))["notes"].size() == 1);
+    REQUIRE(made.find("warnings"));
+    CHECK(json::writeCompact(made["warnings"]).find("2 strikes became 1 note") !=
+          std::string::npos);
+}
+
+TEST_CASE("music instruments: report large relative changes to soft notes") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto args = k.keys();
+    std::string notes;
+    SUBCASE("level") { notes = "play(v,0,69,.2,.25) play(v,.5,69,.2,.00025)"; }
+    SUBCASE("touch and level") {
+        notes = "play(v,0,69,.2,.006,0,.012) play(v,.5,69,.2,.002,0,.004)";
+    }
+    args["source"] = "local v=instrument('Glass',sine(pitch)*(.8+velocity)) " + notes;
+    auto made = k.run("music.instrument", args);
+    REQUIRE(made.find("warnings"));
+    CHECK(json::writeCompact(made["warnings"]).find("soft strike") != std::string::npos);
+}
 }  // namespace

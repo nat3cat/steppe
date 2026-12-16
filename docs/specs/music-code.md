@@ -647,7 +647,10 @@ velocities and use `both`. The output gain at full velocity, including
 when its strongest strike was below full velocity. Otherwise scale the
 velocities to the phrase's peak gain and hold articulation at its highest
 value. Report compromises in dynamics, pan, fine tuning and polyphony.
-The original take keeps the full mix.
+Warn when quantising soft strikes to velocities 1–127 changes the
+requested velocity by a factor above 10^(1/20) in either direction.
+If canonicalisation merges identical notes, report the strike and
+resulting note counts. The original take keeps the full mix.
 
 ## Portable instrument files
 
