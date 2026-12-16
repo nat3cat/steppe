@@ -1598,6 +1598,14 @@ TEST_CASE("file actions: an unwritten music draft is asked about, also in a clea
         CHECK(text() == "The project has unsaved changes.");
         CHECK(a.root->find("file.confirm.save")->valueText() == "Save");
     }
+    SUBCASE("a publication that is still running warns before quitting") {
+        draft = "writing:jb_1:2";
+        REQUIRE(a.actions->run("ui.quit"));
+        CHECK(text().find("still being written") != std::string::npos);
+        CHECK(a.root->focused() == a.root->find("file.confirm.cancel"));
+        REQUIRE(a.root->click("file.confirm.cancel"));
+        CHECK_FALSE(quit);
+    }
     SUBCASE("clean project: nothing to save, Cancel returns to the code") {
         REQUIRE(a.actions->run("ui.quit"));
         CHECK_FALSE(quit);
@@ -1631,7 +1639,7 @@ TEST_CASE("file actions: an unwritten music draft is asked about, also in a clea
         REQUIRE(a.actions->run("ui.quit"));
         const std::string asked = text();
         CHECK(asked.rfind("The project has unsaved changes. Your music code", 0) == 0);
-        CHECK(asked.find("saves only the project changes, not this code") != std::string::npos);
+        CHECK(asked.find("includes only completed takes") != std::string::npos);
         CHECK(a.root->find("file.confirm.save")->valueText() == "Save project");
         CHECK(a.root->find("file.confirm.discard")->valueText() == "Don't save");
         REQUIRE(a.root->click("file.confirm.save"));

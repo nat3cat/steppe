@@ -1028,10 +1028,16 @@ void FileActions::showDiscard(const std::string& what, std::function<void()> the
     const bool draft = !request->draft.empty();
     if (draft) {
         text += text.empty() ? "" : " ";
-        text +=
-            "Your music code has not been written as a take and may be lost. Cancel to go back "
-            "and write a take.";
-        if (unsaved) text += " Save project saves only the project changes, not this code.";
+        if (request->draft.starts_with("writing:"))
+            text +=
+                "Music code is still being written. Continuing may cancel it. "
+                "Choose Cancel to wait for it to finish.";
+        else {
+            text +=
+                "Your music code has not been written as a take and may be lost. Cancel to go back "
+                "and write a take.";
+            if (unsaved) text += " Save project includes only completed takes.";
+        }
     }
     const std::string save = draft ? "Save project" : "Save";
     const std::string verb = what.substr(0, what.find_first_of(" ?"));

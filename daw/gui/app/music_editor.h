@@ -108,6 +108,8 @@ class MusicEditor {
     void restore(bool redo);
     void changed();
     void schedule(Clock::time_point when);
+    void resumeCheck();
+    bool adjustingControls() const;
     void request(Request request);
     void run(Request request);
     void stop();
@@ -115,7 +117,7 @@ class MusicEditor {
     void poll();
     void checked(const Value& report);
     void completed(const Job& job, const Value& result);
-    void fail(const Value& error);
+    void fail(const Value& error, Action action);
     void status(std::string message);
 
     FloatingPanel& panel_;
@@ -127,6 +129,7 @@ class MusicEditor {
     std::optional<Content> clean_;
     std::vector<Change> undo_, redo_;
     std::string alert_;
+    bool checkAlert_ = false, pendingControls_ = false;
     std::uint64_t takeRev_ = 0, itemRev_ = 0, sourceRev_ = 0;
     std::uint64_t revision_ = 0;
     bool conflict_ = false, checked_ = false, dragging_ = false, loop_ = false;

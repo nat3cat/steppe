@@ -134,6 +134,7 @@ TEST_CASE("music editor: choose a phrase, write a track and keep both takes") {
     CHECK(f.music->draftKey().empty());
     CHECK(f.app->head().version == start);
     f.click("music.write");
+    CHECK_FALSE(f.music->draftKey().empty());
     f.settle();
     INFO(f.text("music.status"));
     REQUIRE(f.app->head().items.size() == 1);
@@ -460,6 +461,80 @@ TEST_CASE("music editor: new at another destination offers to move an unwritten 
     CHECK(f.item()["position"].asDouble() == 16.25);
     CHECK(f.item()["track"].asString() == other);
 }
+TEST_CASE("music editor: a failed or stopped audition does not leave the check stranded") {
+    SUBCASE("preview without an engine while adjusting a slider") {
+        Studio f;
+        if (!f.music) return;
+        f.create();
+        f.r().focus(&f.node("music.ctrl.1"));
+        f.r().key(SDLK_RIGHT);
+        f.settle();
+        CHECK(f.text("music.status").find("engine") != std::string::npos);
+        CHECK(f.node("music.live").enabled);
+        CHECK(f.text("music.phrase") == "6");
+    }
+    SUBCASE("stop while a replacement preview is pending") {
+        Studio f(true);
+        if (!f.music) return;
+        f.create();
+        f.type("note(0,66,1)");
+        f.click("music.preview");
+        f.click("music.preview");
+        f.settle();
+        CHECK_FALSE(f.app->auditionStatus().playing);
+        CHECK(f.text("music.summary").starts_with("MIDI"));
+        CHECK(f.text("music.phrase") == "1");
+    }
+}
+
+TEST_CASE("music editor: the project tempo can repair a score") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.exec("tempo.set", json::parse(R"({"points":[{"beat":0,"bpm":1}]})").value());
+    f.settle();
+    CHECK(f.text("music.status").find("echo") != std::string::npos);
+    f.exec("tempo.set", json::parse(R"({"points":[{"beat":0,"bpm":120}]})").value());
+    f.settle();
+    CHECK(f.text("music.status").find("echo") == std::string::npos);
+    CHECK(f.text("music.phrase") == "6");
+}
+
+TEST_CASE("music editor: changing control declarations waits for an active field") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.type("local x=knob('Ring',.38,.08,1.2) emit(x*sine(220),0,1)");
+    f.frame();
+    REQUIRE_FALSE(f.music->jobId().empty());
+    auto* field = &f.node("music.ctrl.1.value");
+    f.r().focus(field);
+    f.r().key(SDLK_A, ui::kCtrl);
+    f.r().text("0.63");
+    f.settle();
+    CHECK(f.r().focused() == field);
+    REQUIRE(f.r().find("music.ctrl.3"));
+    f.r().focus(&f.code());
+    f.settle();
+    CHECK(f.text("music.ctrl.1.value") == "0.63");
+    CHECK_FALSE(f.r().find("music.ctrl.2"));
+}
+
+TEST_CASE("music editor: undo during a write cannot change its period") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.r().focus(&f.node("music.length"));
+    f.r().key(SDLK_A, ui::kCtrl);
+    f.r().text("8");
+    f.r().focus(&f.code());
+    f.click("music.write");
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    CHECK(f.item()["recipe"]["length"].asDouble() == 8);
+    CHECK(f.text("music.length") == "8");
+}
+
 TEST_CASE("music editor: looped listening continues while editing, Ctrl+Enter hands over") {
     Studio f(true);
     if (!f.music) return;

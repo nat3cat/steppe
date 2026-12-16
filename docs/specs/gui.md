@@ -2534,7 +2534,9 @@ event takes the caret to its scheduling line and auditions the isolated
 strike. The main Preview button uses `music.preview` with `play:true` and
 the requested loop state. Stop, replacement and panel close respect
 audition ownership. A new edit can leave the previous audio playing.
-Changing the draft cancels obsolete checks. Temporary jobs are released on
+Changing the draft cancels obsolete checks. A stopped or unavailable
+preview gives an unfinished check another chance. Changing the control list
+waits for a drag or an edit in a value field to finish. Temporary jobs are released on
 pickup or abandonment. See [music code](music-code.md) for the command
 contract and its preview and track boundaries.
 
@@ -2836,7 +2838,9 @@ leave the head version unchanged.
 `FileActions::setMusicDraft` supplies a revision token independent of project
 dirtiness. A nonempty token adds an unwritten-code warning to actions that
 would leave the project, including Quit, Open, New, template load and
-recovery. Revalidate it after dialogs and before discarding work. A new
+recovery. While a take or instrument is being written the token also identifies
+the job, even when the source is unchanged. Offer Cancel to wait for it.
+Revalidate the token after dialogs and before discarding work. A new
 revision requires a new choice. Saving a project writes its takes only.
 
 File > New, Open…, Save, Save as… and Import… use the system's file

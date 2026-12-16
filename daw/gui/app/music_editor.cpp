@@ -279,6 +279,7 @@ void MusicEditor::follow() {
 }
 
 std::string MusicEditor::draftKey() const {
+    if (publishing()) return "writing:" + job_->id + ":" + std::to_string(revision_);
     return draft_.dirty ? "music-" + std::to_string(revision_) : std::string();
 }
 std::string MusicEditor::jobId() const { return job_ ? job_->id : std::string(); }
@@ -428,6 +429,7 @@ void MusicEditor::closed() {
     panel_.root().onShortcut = {};
     w_ = {};
     knobs_ = {};
+    pendingControls_ = dragging_ = checked_ = false;
     due_.reset();
     if (!publishing()) stop();
 }
@@ -492,6 +494,12 @@ void MusicEditor::refresh() {
     w_.status->setText(w_.status->hint.name);
 }
 
+bool MusicEditor::adjustingControls() const {
+    const auto* focus = panel_.root().focused();
+    return dragging_ ||
+           (focus && focus->id().starts_with("music.ctrl.") && focus->id().ends_with(".value"));
+}
+
 void MusicEditor::controls(const Value& list) {
     if (!w_.controls) return;
     // Keeping the same widgets while a slider is down preserves mouse capture
@@ -499,6 +507,10 @@ void MusicEditor::controls(const Value& list) {
     auto definitions = list;
     for (auto& x : definitions.asArray()) x["value"] = 0;
     const bool rebuild = definitions != knobs_;
+    // A score may add a knob when another crosses a threshold. Never
+    // destroy the active slider or uncommitted text during a check.
+    pendingControls_ = rebuild && adjustingControls();
+    if (pendingControls_) return;
     auto& group = w_.controls->content();
     if (rebuild) {
         group.clear();
@@ -793,6 +805,7 @@ void MusicEditor::stop() {
     playing_.clear();
     animation_.reset();
     if (w_.phrase) w_.phrase->setPlayhead(-1);
+    resumeCheck();
     refresh();
 }
 
@@ -857,6 +870,11 @@ void MusicEditor::schedule(Clock::time_point when) {
         if (blank) status_ = "Try note(0, 'C4', 1) or choose Examples to hear a complete phrase.";
     }
     refresh();
+}
+
+void MusicEditor::resumeCheck() {
+    if (w_.code && !checked_ && !conflict_ && !job_ && !draft_.source.empty() && !due_)
+        due_ = Clock::now();
 }
 
 void MusicEditor::request(Request r) {
@@ -931,12 +949,14 @@ void MusicEditor::run(Request r) {
             break;
     }
     auto result = bus_.execute({command, std::move(args), kOrigin});
-    if (!result) return fail(cmd::encodeError(result.error(), cmd::ErrorFormat::Rpc));
+    if (!result) return fail(cmd::encodeError(result.error(), cmd::ErrorFormat::Rpc), r.action);
     job_ = Job{str(*result, "job"), r, revision_};
     refresh();
 }
 
-void MusicEditor::fail(const Value& error) {
+void MusicEditor::fail(const Value& error, Action action) {
+    checkAlert_ = action == Action::Check;
+    if (!checkAlert_) resumeCheck();
     if (!w_.code) {
         alert_ = str(error, "message");
         if (actions_.onError) actions_.onError("Music code: " + alert_);
@@ -955,6 +975,11 @@ void MusicEditor::fail(const Value& error) {
 }
 
 void MusicEditor::checked(const Value& report) {
+    if (checkAlert_) {
+        checkAlert_ = false;
+        alert_.clear();
+        status_.clear();
+    }
     const auto& list = *report.find("controls");
     result_ = report;
     checked_ = true;
@@ -1023,6 +1048,10 @@ void MusicEditor::completed(const Job& job, const Value& result) {
                 next->dirty = true;
             }
             draft_ = std::move(*next);
+            if (w_.code) {
+                w_.length->setText(draft_.length);
+                w_.seed->setText(draft_.seed);
+            }
             ++revision_;
             conflict_ = false;
             takeRev_ = sourceRev_ = itemRev_ = 0;
@@ -1059,16 +1088,14 @@ void MusicEditor::poll() {
     auto finished = std::move(*job_);
     bus_.jobs().release(job_->id);
     job_.reset();
-    if (!checked_ && finished.request.action != Action::Check && w_.code && !conflict_)
-        due_ = Clock::now();
-    if (!work) return fail(cmd::encodeError(work.error(), cmd::ErrorFormat::Rpc));
-    if (const auto* error = work->find("error")) {
-        if (finished.request.action != Action::Check && finished.revision == revision_)
-            alert_ = str(*error, "message");
-        return fail(*error);
-    }
-    if (str(*work, "status") == "done") return completed(finished, *work->find("result"));
-    status("Cancelled");
+    const auto action = finished.request.action;
+    if (!work) return fail(cmd::encodeError(work.error(), cmd::ErrorFormat::Rpc), action);
+    if (const auto* error = work->find("error")) return fail(*error, action);
+    if (str(*work, "status") == "done")
+        completed(finished, *work->find("result"));
+    else
+        status("Cancelled");
+    if (action != Action::Check) resumeCheck();
 }
 
 void MusicEditor::sync(Clock::time_point now) {
@@ -1079,6 +1106,7 @@ void MusicEditor::sync(Clock::time_point now) {
         due_.reset();
         if (!conflict_) run({Action::Check});
     }
+    if (pendingControls_ && checked_ && !adjustingControls()) controls(*result_.find("controls"));
     w_.phrase->setLine(w_.code->caretLineColumn().first);
     const auto hover = panel_.root().hovered();
     const auto& hint = hover ? hover->hint.name : std::string();
