@@ -835,8 +835,15 @@ void MusicScores::poll() {
             }
             reloadDraft();
             observed_ = version_;
-            for (auto& item : rows_)
-                if (item.ticked && mode_ == Mode::Part) item.info = "Updated";
+            applied_.clear();
+            // A write may complete after the panel and its fields have gone.
+            if (const auto* controls = checked_.find("controls"))
+                appliedAmount_ = number(controls->find(name_)->asDouble());
+            for (auto& item : rows_) {
+                if (!item.ticked) continue;
+                if (mode_ == Mode::Part) item.info = "Updated";
+                applied_[item.id] = item.info;
+            }
         } else if (current()) {
             ready_ = reply.find("ready")->asBool();
             std::size_t i = 0, errors = 0;
@@ -867,8 +874,23 @@ void MusicScores::sync() {
     if (!visible() || writing_) return;
     const auto head = editor_.app_.head().version;
     if (redo_ && sameSong() && *redo_ == head) {
-        reloadDraft(true);
-        read();
+        // Reuse the before/after rows from the parent. Re-reading the
+        // updated scores would select a new group and lose the undo target.
+        stopChecking();
+        written_ = std::exchange(redo_, std::nullopt);
+        observed_ = version_ = head;
+        stale_ = false;
+        if (mode_ == Mode::Control) w_.amount->setText(appliedAmount_);
+        for (auto& item : rows_) {
+            item.issue.clear();
+            auto found = applied_.find(item.id);
+            item.ticked = found != applied_.end();
+            if (item.ticked)
+                item.info = found->second;
+            else if (mode_ == Mode::Control)
+                item.info = number(item.facts.find("controls")->find(name_)->asDouble(), 7);
+        }
+        reloadDraft();
         message_ = "Update restored. The new settings are back.";
         return display();
     }

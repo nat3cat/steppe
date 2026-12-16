@@ -81,6 +81,8 @@ class MusicScores {
     std::vector<std::size_t> filtered_;
     std::string job_, message_;
     std::optional<std::uint64_t> written_, redo_;
+    std::map<model::Id, std::string> applied_;
+    std::string appliedAmount_;
     bool writing_ = false, ready_ = false, stale_ = false, repeating_ = false;
     std::uint64_t observed_ = 0;
     Value checked_;

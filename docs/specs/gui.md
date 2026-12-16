@@ -2620,8 +2620,9 @@ a refresh before another write. Preserve ticks on unchanged takes and
 drawings when refreshing. Once submitted, the engine's own stale checks apply to
 the write. Closing the window drops the check and lets a write finish.
 Count the write as pending work on quit. A clean open score follows a
-successful update or its undo even if a later mixer edit arrived before
-the job result. **Undo update** must still be on the
+successful update, undo and redo while the sheet is open, even if a
+later mixer edit arrived before the job result. Redo restores the
+selection and amount of the update. **Undo update** must still be on the
 same project and branch at the exact version returned by the write,
 including when a newer edit arrived before the result was polled.
 

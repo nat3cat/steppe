@@ -86,6 +86,12 @@ struct Studio : gui::test::OffscreenWindow, gui::test::TestEngine {
         return *n;
     }
     std::string text(std::string_view id) { return node(id).valueText(); }
+    // doctest formats INFO while reporting a failure. Calling REQUIRE
+    // again from node() would deadlock the test's reporter.
+    std::string diagnostic(std::string_view id) {
+        auto* n = r().find(id);
+        return n ? n->valueText() : std::string(id) + " is missing";
+    }
     ui::TextArea& code() { return dynamic_cast<ui::TextArea&>(node("music.code")); }
     void frame() {
         music->sync(Clock::now() + std::chrono::seconds(1));
@@ -177,7 +183,7 @@ TEST_CASE("music editor: choose a phrase, write a track and keep both takes") {
     f.click("music.write");
     CHECK_FALSE(f.music->draftKey().empty());
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     REQUIRE(f.app->head().items.size() == 1);
     auto first = f.item();
     CHECK(first["position"].asDouble() == 8);
@@ -261,7 +267,7 @@ TEST_CASE("music editor: a note leads to its source and plays through the shared
     f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = point, .button = 1});
     f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = point, .button = 1});
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     CHECK(f.code().caretLineColumn().first == 3);
     REQUIRE(f.app->auditionStatus().playing);
     CHECK(f.app->auditionStatus().seconds == doctest::Approx(.5));
@@ -540,7 +546,7 @@ TEST_CASE("music editor: inspect a recording without a score and keep the report
     const std::string analysis = "report('Chord', pitches(.02))";
     f.type(analysis);
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     CHECK(f.text("music.preview") == "Report…");
     CHECK_FALSE(f.node("music.write").enabled);
     CHECK(f.node("music.readings").visible);
@@ -998,7 +1004,7 @@ TEST_CASE("music editor: hear a gesture in the mix, jump to its line, then write
     const auto start = f.app->head().version;
     REQUIRE(f.music->draw(env, 0, 4));
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     CHECK(f.text("music.write") == "Draw item");
     CHECK(f.text("music.phrase") == "3");
     CHECK(f.text("music.summary").starts_with("Automation"));
@@ -1094,7 +1100,7 @@ TEST_CASE("music editor: a handwritten point survives another version of the sam
     pts.push_back(Value::object({{"beat", 0}, {"value", -9}}));
     f.exec("autoitem.set", Value::object({{"item", "ai_1"}, {"points", pts}}));
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     CHECK_FALSE(f.node("music.write").enabled);
     f.type("curve(0,-2)");
     f.settle();
@@ -1188,7 +1194,7 @@ TEST_CASE("music editor: Make room remembers its recording after the source item
     f.click("music.material");
     f.choose("Cello   ·   it_1");
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     REQUIRE(f.code().text().find("level(") != std::string::npos);
     f.click("music.write");
     f.settle();
@@ -1362,7 +1368,7 @@ for i=1,math.floor(n) do play(v,(i-1)/2,60,.4) end
             f.fill("music.ctrl.1.value", count);
             f.r().key(SDLK_RETURN, ui::kCtrl);
             f.settle();
-            INFO(f.text("music.status"));
+            INFO(f.diagnostic("music.status"));
             const bool phrase = count[0] == '4';
             CHECK(f.text("music.phrase") == count);
             REQUIRE(f.app->auditionStatus().playing);
@@ -1379,7 +1385,7 @@ for i=1,math.floor(n) do play(v,(i-1)/2,60,.4) end
         f.fill("music.ctrl.1.value", "60");
         f.r().key(SDLK_RETURN, ui::kCtrl);
         f.settle();
-        INFO(f.text("music.status"));
+        INFO(f.diagnostic("music.status"));
         CHECK(f.text("music.keys") == "C4");
         CHECK(f.app->auditionStatus().playing);
     }
@@ -2012,7 +2018,7 @@ TEST_CASE("music editor: answer a played MIDI part, refresh it explicitly and ke
     CHECK(f.text("music.part") == "Hands…");
     CHECK(f.text("music.material") == "None…");
     CHECK(f.code().text().find("n.ring") != std::string::npos);
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     f.click("music.preview");
     f.settle();
     REQUIRE(f.app->auditionStatus().playing);
@@ -2681,7 +2687,7 @@ TEST_CASE("music editor: a test phrase takes one undo step and plays the selecte
     f.fill("music.length", ".75");
     f.click("music.add-phrase");
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     CHECK(f.code().text().find("play(voice, 0, \"F2\"") != std::string::npos);
     CHECK(f.text("music.phrase") == "5");
     CHECK(f.app->auditionStatus().playing);
@@ -2750,7 +2756,7 @@ TEST_CASE("music editor: a selected track instrument returns with the player's c
     f.actions->invoke("ui.music.instrument");
     REQUIRE(f.panel->isOpen());
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     REQUIRE(f.text("music.write") == "Update voice");
     REQUIRE(f.code().text() == before["source"].asString());
     CHECK(f.text("music.ctrl.1.value") == "0.42");
@@ -2766,7 +2772,7 @@ TEST_CASE("music editor: a selected track instrument returns with the player's c
     REQUIRE(f.app->head().version == version);
     f.click("music.write");
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     auto after = f.read(fx);
     REQUIRE(f.app->head().version == version + 1);
     CHECK(after["fx_hash"] != before["fx_hash"]);
@@ -2808,7 +2814,7 @@ TEST_CASE("music editor: a revised instrument keeps unsaved score text and a tes
     auto full = f.code().text();
     f.click("music.write");
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     CHECK(f.code().text() == full);
     CHECK_FALSE(f.music->draftKey().empty());
     auto saved = f.read(fx)["source"].asString();
@@ -2844,7 +2850,7 @@ TEST_CASE("music editor: another client revising a track instrument never takes 
     auto theirs = f.read(fx);
     auto version = f.app->head().version;
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     CHECK(f.code().text() == mine);
     CHECK_FALSE(f.node("music.write").enabled);
     CHECK(f.text("music.status").find("changed") != std::string::npos);
@@ -2876,7 +2882,7 @@ TEST_CASE("music editor: an installed recording stays available for a second rev
     f.change("0.23", "0.33");
     f.click("music.write");
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     CHECK(f.text("music.material") == "Track sample…");
     CHECK(f.read(fx)["input"]["hash"] == sample);
     f.change("0.33", "0.41");
@@ -2891,7 +2897,7 @@ TEST_CASE("music editor: an installed recording stays available for a second rev
     f.settle();
     f.click("music.write");
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     CHECK(f.text("music.material") == "Saved recording…");
     CHECK(f.exec("music.get", Value::object({{"item", "it_2"}}))["recipe"]["input"]["hash"] ==
           sample);
@@ -2912,7 +2918,7 @@ TEST_CASE(
     REQUIRE_FALSE(f.music->jobId().empty());
     f.type("-- keep this line\n" + old);
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     auto adjusted = f.read(fx);
     CHECK(adjusted["source"].asString().find("0.53") != std::string::npos);
     CHECK(f.code().text().starts_with("-- keep this line"));
@@ -3058,7 +3064,7 @@ TEST_CASE("music editor: installed player needs a choice after an ambiguous rena
         f.type(next);
         f.settle();
     }
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     CHECK(f.text("music.voice") == "Choose instrument…");
     CHECK_FALSE(f.node("music.write").enabled);
     CHECK(f.read(fx)["fx_hash"] == original["fx_hash"]);
@@ -3101,7 +3107,7 @@ TEST_CASE("music editor: installed sample can become a take after its first play
     f.click("music.draft");
     f.choose("Keep code on a new track");
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     REQUIRE(f.text("music.material") == "Track sample…");
     REQUIRE(f.text("music.voice").starts_with("Ceramic "));
     f.type(f.code().text() + "\nplay(voice,0,60,1)");
@@ -3151,7 +3157,7 @@ TEST_CASE("music editor: installed sampler keeps its recording when a plain voic
         f.settle();
         CHECK(f.code().text() == before);
     }
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     CHECK(f.text("music.material") == "Track sample…");
     REQUIRE(f.node("music.write").enabled);
     f.click("music.write");
@@ -3185,7 +3191,7 @@ TEST_CASE("music editor: installed voice recovers when the current settings matc
         f.exec("history.undo", Value::object());
     }
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     CHECK(f.code().text() == edited);
     REQUIRE(f.node("music.write").enabled);
     f.click("music.write");
@@ -3401,8 +3407,8 @@ TEST_CASE("music scores: tone goes to the related sections only, with one guarde
     REQUIRE(f.scores().count() == 4);
     f.fill("music.scores.amount", "0.76");
     f.settle();
-    INFO(f.text("music.scores.notice"));
-    INFO(f.text("music.scores.detail"));
+    INFO(f.diagnostic("music.scores.notice"));
+    INFO(f.diagnostic("music.scores.detail"));
     CHECK(f.app->head().version == start);
     REQUIRE(f.text("music.scores.write") == "Update 2 scores");
     REQUIRE(f.node("music.scores.write").enabled);
@@ -3410,7 +3416,7 @@ TEST_CASE("music scores: tone goes to the related sections only, with one guarde
     f.click("music.scores.write");
     CHECK_FALSE(f.music->draftKey().empty());
     f.settle();
-    INFO(f.text("music.scores.notice"));
+    INFO(f.diagnostic("music.scores.notice"));
     CHECK(f.tone(0) == .76);
     CHECK(f.tone(1) == .76);
     CHECK(f.facts().at(2) == before.at(2));
@@ -3439,20 +3445,28 @@ TEST_CASE("music scores: tone goes to the related sections only, with one guarde
         f.settle();
         CHECK(f.facts() == before);
         CHECK(f.text("music.scores.notice").find("undone") != std::string::npos);
+        bool restored = false;
         SUBCASE("another client restores the group") {
             f.exec("history.redo");
             f.settle();
             CHECK(f.text("music.scores.notice").find("restored") != std::string::npos);
-            f.click("music.scores.back");
-            f.settle();
-            CHECK(f.text("music.ctrl.1.value") == "0.76");
-            CHECK(f.node("music.write").enabled);
-            return;
+            restored = true;
+        }
+        SUBCASE("follow repeated project history changes while the sheet stays open") {
+            for (int i = 0; i < 2; ++i) {
+                f.exec("history.redo");
+                f.settle();
+                CHECK(f.node("music.scores.undo").enabled);
+                f.exec("history.undo");
+                f.settle();
+                CHECK(f.facts() == before);
+                CHECK(f.text("music.scores.notice").find("undone") != std::string::npos);
+            }
         }
         SUBCASE("leave it undone") {}
         f.click("music.scores.back");
         f.settle();
-        CHECK(f.text("music.ctrl.1.value") == "0.4");
+        CHECK(f.text("music.ctrl.1.value") == (restored ? "0.76" : "0.4"));
         CHECK(f.node("music.write").enabled);
     }
     SUBCASE("clean draft follows the new take") {
@@ -3496,7 +3510,7 @@ TEST_CASE("music scores: a stale or hand-edited drawing cannot slip into a group
     f.showKick();
     REQUIRE(f.scores().count() == 3);
     REQUIRE(f.text("music.scores.write") == "Update 3 scores");
-    INFO(f.text("music.scores.notice"));
+    INFO(f.diagnostic("music.scores.notice"));
     if (blocked) {
         REQUIRE_FALSE(f.node("music.scores.write").enabled);
         f.r().key(SDLK_DOWN);
@@ -3576,7 +3590,7 @@ TEST_CASE("music scores: edit at playhead goes to the written line through a tri
     REQUIRE(f.scores().count() == 1);
     f.click("music.scores.edit");
     f.settle();
-    INFO(f.text("music.status"));
+    INFO(f.diagnostic("music.status"));
     CHECK(f.code().caretLineColumn().first == (midi ? 3 : 4));
     CHECK(f.app->auditionStatus().path.empty());
     gui::test::snapshot(f.r(), midi ? "music-scores-seek-midi.png" : "music-scores-seek-audio.png");
