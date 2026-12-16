@@ -13,6 +13,16 @@
 #include <unistd.h>
 #endif
 
+TEST_CASE("path extensions fold ASCII on the last suffix, independently of the filesystem") {
+    using supple::paths::extensionIs;
+    CHECK(extensionIs("Piano.v1.InStrument", ".instrument"));
+    CHECK(extensionIs("Piano.instrument", ".INSTRUMENT"));
+    CHECK_FALSE(extensionIs("Piano.instrument.bak", ".instrument"));
+    CHECK_FALSE(extensionIs(".instrument", ".instrument"));
+    CHECK_FALSE(extensionIs("Piano.instrument", "instrument"));
+    CHECK_FALSE(extensionIs("folder.instrument/Piano", ".instrument"));
+}
+
 namespace {
 struct Environment {
     std::string key;

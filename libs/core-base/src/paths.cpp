@@ -139,6 +139,15 @@ std::string legacyIdFolder(std::string_view id) {
     return folder;
 }
 
+bool extensionIs(const std::filesystem::path& path, std::string_view extension) {
+    const auto suffix = path.extension().u8string();
+    if (suffix.size() != extension.size()) return false;
+    const auto lower = [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
+    for (std::size_t i = 0; i < suffix.size(); ++i)
+        if (lower(suffix[i]) != lower(static_cast<unsigned char>(extension[i]))) return false;
+    return true;
+}
+
 std::string idFolder(std::string_view id) {
     std::string folder = legacyIdFolder(id.substr(0, 100));
     return folder + "-" + sha256Hex(id).substr(0, 8);

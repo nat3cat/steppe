@@ -90,6 +90,12 @@ counts stop at INT32_MAX (`saturated`, from `pageFaultsFromTaskCounts`); `GetPro
 `major` -1, since it does not separate them. None of these but
 the first may run on an audio path.
 
+## File extensions
+
+`paths::extensionIs` compares the final extension of a filesystem path,
+including its dot, using ASCII case folding. It reads neither the file nor
+the locale. Directory names and earlier suffixes do not participate.
+
 ## Directory roots
 
 Header `supple/base/paths.h`, namespace `supple::paths`, functions returning

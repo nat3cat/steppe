@@ -9,6 +9,7 @@
 #include <mutex>
 
 #include "supple/base/files.h"
+#include "supple/base/paths.h"
 #include "supple/base/sha256.h"
 #include "supple/json/utf8.h"
 
@@ -72,7 +73,7 @@ Result<fs::path> filename(const std::string& path, bool writing) {
     };
     if (path.find('\0') != path.npos || json::firstInvalidUtf8(path) != path.npos) return invalid();
     const fs::path file = std::u8string(path.begin(), path.end());
-    if (!file.is_absolute() || file.extension() != ".instrument") return invalid();
+    if (!file.is_absolute() || !paths::extensionIs(file, ".instrument")) return invalid();
     return file;
 }
 

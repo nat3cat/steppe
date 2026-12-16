@@ -566,7 +566,7 @@ pan, fine tuning and polyphony. The original take keeps the full mix.
 
 [ADR-0128](../decisions/0128-portable-instruments.md) defines the boundary.
 `music.instrument` with `target:"file"` requires an absolute `path` ending
-in `.instrument`. Choose `instrument` whenever several voices are present.
+in `.instrument` (ASCII case insensitive). Choose `instrument` whenever several voices are present.
 The file is created once, outside the project and its undo history. No
 local script is installed. The result gives `path`, `bytes` and
 `voice_hash`, a `sha256:` digest of the complete file. Use `job:true`

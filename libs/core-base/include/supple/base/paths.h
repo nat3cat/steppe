@@ -18,6 +18,9 @@ std::filesystem::path localData();
 std::filesystem::path cache(bool allowTemporary = false);
 std::filesystem::path runtime();
 
+// Compare the last extension (including its dot) with ASCII case folding.
+bool extensionIs(const std::filesystem::path& path, std::string_view extension);
+
 // A folder name for an identifier (a plugin ID) that is safe on every
 // platform and distinct for distinct IDs, also where names ignore case: the
 // ID with every character but letters, digits, '.', '-' and '_' made '_'
