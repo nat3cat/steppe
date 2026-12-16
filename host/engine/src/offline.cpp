@@ -1518,7 +1518,8 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
                 // A failed plug-in's output went silent (ADR-0013 §6): the
                 // render fails below.
                 if (failing()) break;
-                if (opt.songClock) appendSongClock(*opt.songClock, p, pos, song, n);
+                if (opt.songClock)
+                    appendSongClock(*opt.songClock, p, pos, song, opt.blockClockOnly ? 1 : n);
                 const Stereo& tap = opt.tap == model::Tap::PreFx      ? selected->preFx
                                     : opt.tap == model::Tap::PreFader ? selected->preFader
                                                                       : selected->post;

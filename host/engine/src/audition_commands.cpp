@@ -19,6 +19,10 @@ schema::Schema<AuditionStatus> statusSchema() {
         .field("path", &AuditionStatus::path)
         .field("seconds", &AuditionStatus::seconds)
         .field("position", &AuditionStatus::position)
+        .field(
+            "score_beat", &AuditionStatus::scoreBeat,
+            schema::number().doc(
+                "Beat in the original score during a music preview, including trims and repeats."))
         .build();
 }
 

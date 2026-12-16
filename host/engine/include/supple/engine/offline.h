@@ -424,6 +424,9 @@ struct OfflineSettings {
     // plus the frame over the rate at unity). A listener records running frames, and under a
     // playrate they are not song time.
     std::vector<std::pair<std::int64_t, double>>* songClock = nullptr;
+    // For display only. Keep just block starts, even at rapid changes
+    // of playrate. The normal probe clock also resolves within each block.
+    bool blockClockOnly = false;
     // Internal (tests): the transport loop, timeline seconds [start, end),
     // which the render wraps at exactly as the live executors do (engine.md
     // §1.4.2). [startSeconds, endSeconds) is then the running time rendered,

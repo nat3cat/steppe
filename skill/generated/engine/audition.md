@@ -43,6 +43,10 @@ Kind: `query`. Exposure: `mcp-exec`.
     "position": {
       "type": "number"
     },
+    "score_beat": {
+      "type": "number",
+      "description": "Beat in the original score during a music preview, including trims and repeats."
+    },
     "warnings": {
       "type": "array",
       "items": {
@@ -190,6 +194,10 @@ Kind: `action`. Exposure: `mcp-exec`.
     },
     "position": {
       "type": "number"
+    },
+    "score_beat": {
+      "type": "number",
+      "description": "Beat in the original score during a music preview, including trims and repeats."
     },
     "warnings": {
       "type": "array",

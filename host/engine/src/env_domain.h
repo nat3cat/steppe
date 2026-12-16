@@ -32,6 +32,9 @@ struct EnvDomain {
     std::unique_ptr<params::DescribedParam> storedAs;
 };
 
+// Fill a new mixer item with what is playing over its first source period.
+Status captureMixer(const model::Session& s, model::AutomationItem& item);
+
 Result<EnvDomain> envDomain(EngineApp& app, const model::Session& s, const model::EnvTarget& t,
                             const char* path,
                             detail::Ambiguity ambiguity = detail::Ambiguity::First);

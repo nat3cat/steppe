@@ -14,6 +14,7 @@ struct CurveCommit {
 };
 
 Id putCurve(model::EditTxn& txn, const CurveCommit& edit);
+std::string recipeHash(const model::MusicRecipe& recipe);
 Result<Id> generatedCurve(const model::Session& s, const std::string& item);
 Result<json::Value> readCurve(const model::Session& s, const std::string& item);
 Status detachCurve(EngineApp& host, const std::string& item);

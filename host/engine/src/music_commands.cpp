@@ -12,7 +12,6 @@
 #include "supple/base/sha256.h"
 #include "supple/cmd/inline_audio.h"
 #include "supple/codecs/codecs.h"
-#include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"
 #include "supple/model/schemas.h"
 #include "transients.h"
@@ -25,7 +24,7 @@ using Value = json::Value;
 enum class Operation { Check, Preview, Write, Instrument, Automate };
 struct Args {
     std::optional<std::string> source, name, track, item, input, library, libraryHash;
-    std::optional<std::string> env, automation;
+    std::optional<std::string> env, automation, expectHash;
     bool cover = false, mix = false;
     std::optional<double> position, length, at;
     std::optional<int> bar, seed, event;
@@ -62,9 +61,15 @@ schema::Schema<Args> argsSchema(Operation operation) {
                     "Allow an item to mask a varying envelope. Underlying points remain intact."))
             .defaultValue(false);
     }
-    if (operation == Operation::Automate)
+    if (operation == Operation::Automate) {
+        builder.field(
+            "expect_hash", &Args::expectHash,
+            schema::string().pattern(
+                "^sha256:[a-f0-9]{64}$",
+                "The recipe_hash from music.get. Refuse if another author changed the drawing."));
         builder.field("name", &Args::name,
                       schema::string().maxLength(256).doc("Name for a new drawing."));
+    }
     builder.field("input", &Args::input,
                   schema::string().minLength(1).maxLength(32).doc(
                       "Audio item for sampling, hits, levels, partials and pitches. Omit to keep "
@@ -180,6 +185,9 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
         (!drawing && (a.cover || op == Operation::Automate)))
         return Error("music.destination", "choose one lane or automation item", "/env",
                      "give env for a new drawing or automation_item to revisit one");
+    if (a.expectHash && !a.automation)
+        return Error("music.destination", "expect_hash needs an existing drawing", "/expect_hash",
+                     "give automation_item or omit expect_hash");
     if (a.automation && (a.length || a.position || a.bar || a.name))
         return Error("music.destination", "the automation item owns its name, start and length",
                      "/automation_item", "move or rename the drawing with autoitem.set");
@@ -218,6 +226,9 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
         automation = *id;
         const auto& ai = *s.autoItems.find(*id);
         prior = &*ai.music;
+        if (a.expectHash && music_code::recipeHash(*prior) != *a.expectHash)
+            return Error("music.stale", "the drawing's music code has changed", "/expect_hash",
+                         "read the current program with music.get before revising it");
         envelope = ai.envelope;
         work.name = ai.name;
         work.position = ai.position;
@@ -322,36 +333,6 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
     return work;
 }
 
-// A trace is requested on the item. Its events belong to the original
-// source, even when the item plays an offset, a loop or a time warp.
-std::int64_t sourceFrame(const Request& work, const music::Score& score, double beat) {
-    const auto& s = work.snapshot;
-    const auto& map = *s.timeMap;
-    const auto frame = [&](double at) {
-        return time::samplesAt(map.secondsAt(work.position + at), score.sampleRate) -
-               time::samplesAt(map.secondsAt(work.position), score.sampleRate);
-    };
-    if (!work.item) return frame(beat);
-    const auto& it = *s.items.find(*work.item);
-    const auto& take = *work.playback;
-    if (take.source->kind == model::Kind::Midi) {
-        double pos = take.startOffset + take.playrate * beat;
-        if (it.loop) {
-            pos = std::fmod(pos, work.recipe.length);
-            if (pos < 0) pos += work.recipe.length;
-        }
-        return pos < 0 || pos >= work.recipe.length ? -1 : frame(pos);
-    }
-    const auto span = model::itemSpan(s, it);
-    const double elapsed = map.secondsAt(span.startBeat + beat) - span.startSec;
-    auto pos = time::samplesAt(model::audioSourceAt(take, elapsed), score.sampleRate);
-    if (it.loop && score.frames > 0) {
-        pos %= score.frames;
-        if (pos < 0) pos += score.frames;
-    }
-    return pos;
-}
-
 Value describeEvent(const music::Event& e, size_t index) {
     return Value::object({{"event", static_cast<std::int64_t>(index + 1)},
                           {"line", e.line},
@@ -418,7 +399,7 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
         out["outline"] = std::move(list);
     }
     if (at) {
-        const auto frame = sourceFrame(work, score, *at);
+        const auto frame = music_code::sourceFrame(work, score, *at);
         out["source_frame"] = frame;
         Value active = Value::array();
         int count = 0;
@@ -566,6 +547,7 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
             auto ready =
                 prepareAudition(std::move(*sound), work.deviceRate, work.auditionFrames, args.loop);
             if (!ready) return ready.error();
+            ready->info.scoreBeatAt = music_code::scoreClock(work, score, args.event);
             output.audition = std::move(*ready);
             report["loop"] = args.loop;
             output.result = std::move(report);
@@ -702,7 +684,9 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.description =
                 "Give env for an active mixer lane with an underlying point, "
                 "source or library, position or bar and length in beats. Or give automation_item "
-                "to regenerate that drawing. Use curve(beat,value,shape) in the lane's units, "
+                "to regenerate that drawing. Pass its recipe_hash from music.get as expect_hash "
+                "to guard against another author's edits. Use curve(beat,value,shape) in the "
+                "lane's units, "
                 "base(beat) for the underlying value, and control for adjustable settings. "
                 "Use music.check with the same target to see the points and any write "
                 "restrictions. "

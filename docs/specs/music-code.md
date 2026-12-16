@@ -122,6 +122,13 @@ slowest project playrate. An in-memory audition rechecks the project version
 before it starts. A file preview is a render of the requested snapshot.
 Neither mode edits project media, history or transport.
 
+During a device preview, `audition.get` reports `score_beat` in the
+original program. The display uses the audition’s timing, even if the
+session changes. In the mix this includes start offsets, stretch markers,
+item loops and the master playrate. Interpolate the song clock between
+offline block boundaries for display. The audio itself uses the full
+playrate curve. A dry event starts at its own score beat.
+
 ### Drawing mixer automation
 
 The host binds one active, nonempty mixer envelope in read or trim mode.
@@ -155,6 +162,11 @@ cannot also schedule audio or MIDI.
   placement, span, looping, baseline and amplitude. Reject pooled items
   and changed points or source length. A hand edit leaves the program
   readable with `modified:true`. Detach removes the program alone.
+- `music.automate` and `music.get` on an automation item return
+  `recipe_hash`, the SHA-256 of the compact recipe JSON with a `sha256:`
+  prefix. A caller may pass it as `expect_hash` when regenerating. Even
+  different sources with the same output points are distinct revisions.
+  A mismatch returns `music.stale` before compilation.
 - A job checks the envelope and existing item again at publication. The
   internal `music.automation.commit` carries the native points and recipe.
   Replay verifies their hash, range, ownership and the current span's

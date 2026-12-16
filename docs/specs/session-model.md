@@ -769,7 +769,15 @@ the resulting sample positions, so halfway through its time can differ from
 halfway through its beats. A mixer item masks only its half-open span.
 Playback retains the original pair of anchors for each exposed part of an
 interrupted segment, including a gap between two items on that segment.
-The anchors are derived during expansion and never persisted. Take envelopes
+The anchors are derived during expansion and never persisted.
+`autoitem.add` without points captures this audible span on mixer lanes.
+Whole segments keep their shapes. Cropped quadratic segments become
+equivalent béziers. Where only part of a cubic `slow` segment is visible,
+short editable béziers follow it to within 0.0005 dB or percentage points
+over the supported mixer ranges. On a trimmed pass, expansion first
+takes the boundary value in source beats, then plays the interrupted
+item segment to that endpoint. The lane display and code inspector share
+the same calculation. Take envelopes
 (`{take: id, param}`) use item-relative beats and move with the item; they
 take no automation items. Expansion is bounded to 100,000 repetitions/points
 per envelope; over-budget edits and files refuse with `automation.budget`.

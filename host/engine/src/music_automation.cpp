@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "supple/base/sha256.h"
+#include "supple/model/automation_item.h"
 #include "supple/model/env_shape.h"
 #include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
@@ -209,6 +210,7 @@ Result<Value> attachCurve(const CurveCommit& edit, Context& ctx) {
     return Value::object({{"automation_item", id.str()},
                           {"env", ai.envelope.str()},
                           {"kind", "automation"},
+                          {"recipe_hash", recipeHash(*ai.music)},
                           {"position", ai.position},
                           {"length", old ? old->length : ai.length},
                           {"source_length", ai.sourceLength},
@@ -223,6 +225,10 @@ Id putCurve(model::EditTxn& txn, const CurveCommit& edit) {
         dest.music = edit.drawing.music;
     });
     return *edit.existing;
+}
+
+std::string recipeHash(const model::MusicRecipe& recipe) {
+    return "sha256:" + sha256Hex(json::writeCompact(model::toJson(recipe)));
 }
 
 Result<Id> generatedCurve(const Session& s, const std::string& item) {
@@ -247,6 +253,7 @@ Result<Value> readCurve(const Session& s, const std::string& item) {
          {"length", ai.length},
          {"source_length", ai.sourceLength},
          {"recipe", model::toJson(*ai.music)},
+         {"recipe_hash", recipeHash(*ai.music)},
          {"modified", ai.sourceLength != ai.music->length || hash(ai) != ai.music->outputHash}});
 }
 
@@ -338,20 +345,21 @@ void describeCurve(Value& result, const Request& work, const music::Score& score
         auto upper = std::upper_bound(score.curve.begin(), score.curve.end(), local,
                                       [](double b, const auto& p) { return b < p.beat; });
         const auto& start = upper == score.curve.begin() ? score.curve.front() : *std::prev(upper);
-        double value = start.value;
-        if (upper != score.curve.begin() && upper != score.curve.end()) {
-            auto shape = model::schemaOf<model::PointShape>().decode(Value(start.shape)).value();
-            const auto pos = [&](double beat) {
-                const auto time =
-                    work.snapshot.timeMap->secondsAt(work.position + (*at - local) + beat);
-                return static_cast<double>(
-                    time::samplesAt(time, work.snapshot.project->sampleRate));
-            };
-            const auto x = pos(start.beat), y = pos(upper->beat);
-            if (y > x)
-                value += (upper->value - value) *
-                         model::shapeCurve(shape, start.tension, (pos(local) - x) / (y - x));
-        }
+        const auto pass = ai && ai->loop ? *at - local : 0.;
+        const auto span = ai ? ai->length - pass : work.recipe.length;
+        const auto end = ai && ai->loop ? std::min(span, work.recipe.length) : span;
+        const auto frame = [&](double b) {
+            const auto time = work.snapshot.timeMap->secondsAt(work.position + pass + b);
+            return static_cast<double>(time::samplesAt(time, work.snapshot.project->sampleRate));
+        };
+        std::vector<EnvPoint> pts;
+        pts.reserve(score.curve.size());
+        for (const auto& p : score.curve)
+            pts.push_back({p.beat, p.value,
+                           model::schemaOf<model::PointShape>().decode(Value(p.shape)).value(),
+                           p.tension});
+        const auto value = model::automationPassValueAt(
+            pts, work.recipe.length, end, 0., *at - pass, [](double v) { return v; }, frame);
         result["at"] = Value::object(
             {{"beat", *at},
              {"source_beat", local},

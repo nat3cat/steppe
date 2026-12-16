@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 #include <algorithm>
 #include <cmath>
-#include "music_publish.h"
+#include "music_mix.h"
+#include "song_clock.h"
 #include "supple/model/audio_warp.h"
 
 namespace supple::engine::music_code {
@@ -74,4 +75,98 @@ Status mapSource(Request& work, const model::Item& item, const model::Take& take
     return {};
 }
 
+namespace {
+// The display clock keeps only the routing through time. In particular
+// it doesn't keep the project, rendered audio, source code or compiler.
+struct SourceClock {
+    std::shared_ptr<const model::SessionTimeMap> map;
+    std::shared_ptr<const Mix::Clock> clock;
+    double origin, start, length, rate;
+    std::int64_t frames;
+    bool loop = false;
+    model::Take timing;
+    std::optional<model::AudioWarpMap> warp;
+
+    SourceClock(const Request& work, const music::Score& score)
+        : map(work.snapshot.timeMap),
+          origin(work.position),
+          start(work.position),
+          length(work.recipe.length),
+          rate(score.sampleRate),
+          frames(score.frames) {
+        if (work.mix) clock = work.mix->clock;
+        if (work.lane && work.lane->item)
+            loop = work.snapshot.autoItems.find(*work.lane->item)->loop;
+        if (!work.item) return;
+        const auto& it = *work.snapshot.items.find(*work.item);
+        start = model::itemSpan(work.snapshot, it).startBeat;
+        loop = it.loop;
+        const auto& take = *work.playback;
+        const bool midi = score.midi.has_value();
+        // putTake starts fresh when the source type changes.
+        if ((take.source->kind == model::Kind::Midi) != midi) return;
+        timing.startOffset = take.startOffset;
+        timing.playrate = take.playrate;
+        if (!midi) {
+            timing.pitch = take.pitch;
+            timing.preservePitch = take.preservePitch;
+            timing.pitchMode = take.pitchMode;
+            timing.stretchMarkers = take.stretchMarkers;
+            warp.emplace(timing);
+        }
+    }
+    SourceClock(const SourceClock&) = delete;
+    SourceClock& operator=(const SourceClock&) = delete;
+
+    double beatAt(double beat) const {
+        double pos = timing.startOffset + timing.playrate * beat;
+        if (loop) {
+            pos = std::fmod(pos, length);
+            if (pos < 0) pos += length;
+        }
+        return pos;
+    }
+    std::int64_t audioFrame(double elapsed) const {
+        auto pos = time::samplesAt(warp->sourceAt(elapsed), rate);
+        if (loop && frames > 0) {
+            pos %= frames;
+            if (pos < 0) pos += frames;
+        }
+        return pos;
+    }
+    double cursor(double seconds) const {
+        const auto from = map->secondsAt(start);
+        const auto elapsed =
+            clock ? songSecondsAt(*clock, seconds * rate, from, rate) - from : seconds;
+        if (!warp) return beatAt(map->beatAt(from + elapsed) - start);
+        const auto pos = audioFrame(elapsed);
+        if (pos < 0 || pos >= frames) return -1;
+        return std::max(0., map->beatAt(map->secondsAt(origin) + double(pos) / rate) - origin);
+    }
+};
+}  // namespace
+
+std::int64_t sourceFrame(const Request& work, const music::Score& score, double beat) {
+    const SourceClock clock(work, score);
+    const auto& map = *clock.map;
+    if (clock.warp)
+        return clock.audioFrame(map.secondsAt(clock.start + beat) - map.secondsAt(clock.start));
+    const auto pos = clock.beatAt(beat);
+    if (pos < 0 || pos >= clock.length) return -1;
+    return time::samplesAt(map.secondsAt(clock.origin + pos), clock.rate) -
+           time::samplesAt(map.secondsAt(clock.origin), clock.rate);
+}
+
+std::function<double(double)> scoreClock(const Request& work, const music::Score& score,
+                                         std::optional<int> event) {
+    if (!work.mix) {
+        const double offset = event ? score.events[*event - 1].beat : 0.;
+        return [map = work.snapshot.timeMap, origin = work.position, offset](double seconds) {
+            return std::max(0., map->beatAt(map->secondsAt(origin + offset) + seconds) - origin);
+        };
+    }
+    return [cursor = std::make_shared<const SourceClock>(work, score)](double seconds) {
+        return cursor->cursor(seconds);
+    };
+}
 }  // namespace supple::engine::music_code

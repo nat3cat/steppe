@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Draw or regenerate an editable automation item from a music program.
 
-Give env for an active mixer lane with an underlying point, source or library, position or bar and length in beats. Or give automation_item to regenerate that drawing. Use curve(beat,value,shape) in the lane's units, base(beat) for the underlying value, and control for adjustable settings. Use music.check with the same target to see the points and any write restrictions. An item masks the lane over its span. A varying lane needs cover true. Never overwrites hand edits, a pool or another drawing. One undo step.
+Give env for an active mixer lane with an underlying point, source or library, position or bar and length in beats. Or give automation_item to regenerate that drawing. Pass its recipe_hash from music.get as expect_hash to guard against another author's edits. Use curve(beat,value,shape) in the lane's units, base(beat) for the underlying value, and control for adjustable settings. Use music.check with the same target to see the points and any write restrictions. An item masks the lane over its span. A varying lane needs cover true. Never overwrites hand edits, a pool or another drawing. One undo step.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -26,6 +26,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `env` | string |  |  |  | An existing lane for a new drawing. id, e.g. "en_1". |
 | `automation_item` | string |  |  |  | Regenerate this automation item. id, e.g. "ai_1". |
 | `cover` | boolean |  |  | false | Allow an item to mask a varying envelope. Underlying points remain intact. |
+| `expect_hash` | string |  |  |  |  |
 | `name` | string |  |  |  | Name for a new drawing. |
 | `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |

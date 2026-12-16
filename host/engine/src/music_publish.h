@@ -43,6 +43,11 @@ bool inputCurrent(const Request& work, const model::Session& now);
 Result<std::shared_ptr<const audio::AudioData>> loadInput(const Request& work,
                                                           const std::function<bool()>& cancelled);
 
+// Source timing shared by event traces and the audition cursor.
+std::int64_t sourceFrame(const Request& work, const music::Score& score, double beat);
+std::function<double(double)> scoreClock(const Request& work, const music::Score& score,
+                                         std::optional<int> event);
+
 struct Commit {
     Id track;
     std::optional<Id> item, previous;

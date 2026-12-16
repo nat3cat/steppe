@@ -86,6 +86,12 @@ Result<audio::AudioData> mixPreview(const Request& work, const music::Program& p
         return Error("job.cancelled", "music preview cancelled", {}, "retry when ready");
     auto settings = mix.settings;
     settings.media = &cache;
+    if (work.deviceRate > 0 && (work.snapshot.project->playrate.rate != 1. ||
+                                model::activePlayrateEnvelope(work.snapshot))) {
+        work.mix->clock = std::make_shared<Mix::Clock>();
+        settings.songClock = work.mix->clock.get();
+        settings.blockClockOnly = true;
+    }
     auto result = renderSnapshot(*session, settings, mix.catalogue, mix.identity, mix.overrides);
     if (!result) return result.error();
     // Other unavailable files can be silent with a warning. Don't audition

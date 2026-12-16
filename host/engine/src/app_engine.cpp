@@ -1239,6 +1239,10 @@ AuditionStatus EngineApp::auditionStatus() const {
     s.path = auditionInfo_.path;
     s.seconds = auditionInfo_.seconds;
     if (playing && auditionRate_ > 0) s.position = static_cast<double>(position) / auditionRate_;
+    if (playing && auditionInfo_.scoreBeatAt) {
+        const double beat = auditionInfo_.scoreBeatAt(s.position);
+        if (std::isfinite(beat) && beat >= 0) s.scoreBeat = beat;
+    }
     return s;
 }
 

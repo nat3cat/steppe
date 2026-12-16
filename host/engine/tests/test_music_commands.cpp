@@ -855,4 +855,155 @@ TEST_CASE("music automation: a frozen channel's post-print fader remains editabl
     r.run("track.unfreeze", R"({"track":"tr_1"})");
 }
 
+TEST_CASE("music automation: an editor can guard a revision even if the points are identical") {
+    Rig r;
+    r.run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":0}]})");
+    auto a = r.run("music.automate", R"lua({"env":"en_1","source":"curve(0,-3)"})lua");
+    auto first = r.run("music.get", R"({"automation_item":"ai_1"})");
+    REQUIRE(a["recipe_hash"].isString());
+    CHECK(a["recipe_hash"] == first["recipe_hash"]);
+    auto edit = Value::object({{"automation_item", "ai_1"},
+                               {"expect_hash", a["recipe_hash"]},
+                               {"source", "curve(0,-3) -- revision"}});
+    auto b = r.run("music.automate", json::writeCompact(edit));
+    CHECK(b["recipe_hash"] != a["recipe_hash"]);
+    auto second = r.run("music.get", R"({"automation_item":"ai_1"})");
+    CHECK(second["recipe"]["output_hash"] == first["recipe"]["output_hash"]);
+    edit["source"] = "curve(0,-8)";
+    CHECK(requireError(r.call("music.automate", json::writeCompact(edit))).code == "music.stale");
+    CHECK(r.run("music.get", R"({"automation_item":"ai_1"})") == second);
+}
+
+TEST_CASE("music automation: capturing part of an interrupted fade preserves the mix") {
+    for (const char* shape : {"slow", "bezier", "fast_start", "fast_end", "square", "linear"}) {
+        CAPTURE(shape);
+        Rig r;
+        r.run("tempo.set", R"({"points":[{"beat":0,"bpm":120},{"beat":5,"bpm":90}]})");
+        r.run("music.write",
+              R"lua({"track":"tr_1","length":8,"source":"emit(sine(220),0,8,.6)"})lua");
+        auto args = requireValue(json::parse(
+            R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":0},{"beat":8,"value":-24}]})"));
+        auto& p = args["points"].asArray().front();
+        p["shape"] = shape;
+        if (std::string_view(shape) == "bezier") p["tension"] = .87;
+        r.run("env.add", json::writeCompact(args));
+        r.run(
+            "music.automate",
+            R"lua({"env":"en_1","position":1,"length":2,"cover":true,"source":"curve(0,-6)"})lua");
+        auto hear = [&](const char* name) {
+            auto rendered = r.run(
+                "render.mix", json::writeCompact(Value::object({{"name", name}, {"end_beat", 8}})));
+            return requireValue(audio::readAudio(rendered["path"].asString())).channels[0];
+        };
+        auto before = hear("before");
+        auto captured = r.run("autoitem.add", R"({"env":"en_1","position":4,"length":2})");
+        auto after = hear("after");
+        REQUIRE(before.size() == after.size());
+        double error = 0;
+        for (std::size_t i = 0; i < before.size(); ++i)
+            error = std::max(error, std::abs(double(before[i] - after[i])));
+        CAPTURE(error);
+        if (std::string_view(shape) == "slow") {
+            CHECK(captured["points"].size() > 2);
+            CHECK(error < .00001);
+        } else {
+            CHECK(captured["points"].size() == 2);
+            CHECK(error < .0000005);
+        }
+    }
+}
+
+TEST_CASE("music automation: a captured span outside the lane holds the nearest point") {
+    Rig r;
+    r.run(
+        "env.add",
+        R"({"track":"tr_1","param":"volume","points":[{"beat":3,"value":-5},{"beat":6,"value":-15}]})");
+    for (auto [start, expected] : {std::pair{0, -5}, std::pair{7, -15}}) {
+        auto a = r.run("autoitem.add", json::writeCompact(Value::object(
+                                           {{"env", "en_1"}, {"position", start}, {"length", 2}})));
+        REQUIRE(a["points"].size() == 2);
+        for (const auto& p : a["points"].asArray()) CHECK(p.find("value")->asDouble() == expected);
+    }
+}
+
+TEST_CASE("music automation: at sees the clipped endpoint in a short final pass") {
+    Rig r;
+    r.run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":0}]})");
+    r.run("music.automate",
+          R"lua({"env":"en_1","length":4,"source":"curve(0,0,'slow') curve(4,-12)"})lua");
+    for (int beat : {1, 5}) {
+        r.run("autoitem.set", json::writeCompact(Value::object(
+                                  {{"item", "ai_1"}, {"length", beat + 1}, {"amplitude", .5}})));
+        auto trace =
+            r.run("music.check",
+                  json::writeCompact(Value::object({{"automation_item", "ai_1"}, {"at", beat}})));
+        const auto& s = r.app->head();
+        auto pts = model::effectivePoints(s, *model::Id::parse("en_1"));
+        CHECK(trace["at"]["source_beat"].asDouble() == 1.);
+        CHECK(trace["at"]["value"].asDouble() == -3.);
+        CHECK(trace["at"]["scaled"].asDouble() ==
+              model::mixerValueAt(pts, *s.timeMap, model::Timebase::Beats, 48000, beat, 0));
+    }
+}
+
+TEST_CASE(
+    "music: the preview cursor follows the heard source through trims, repeats and master rate") {
+    engine::DummyBackend backend(
+        {.mode = engine::DummyBackend::Mode::Manual, .captureFrames = 65536});
+    Rig r;
+    auto cursor = [&] {
+        const auto status = r.app->auditionStatus();
+        REQUIRE(status.playing);
+        REQUIRE(status.scoreBeat);
+        auto api = r.run("audition.get");
+        REQUIRE(api.find("score_beat"));
+        CHECK(api["score_beat"].asDouble() == *status.scoreBeat);
+        return *status.scoreBeat;
+    };
+    auto run = [&](int cycles) {
+        backend.run(cycles);
+        r.app->tick();
+        return cursor();
+    };
+    SUBCASE("split audio, faster master, resampled for the device") {
+        r.run("music.write", kBell);
+        r.run("item.set", R"({"item":"it_1","length":8,"loop":true})");
+        r.run("item.split", R"({"item":"it_1","at":1})");
+        r.run("transport.playrate.set", R"({"rate":2,"preserve_pitch":false})");
+        REQUIRE(r.app->startEngine(backend, {.sampleRate = 44100, .blockSize = 256},
+                                   {.anticipative = false}));
+        r.run("music.preview", R"({"item":"it_2","mix":true,"play":true})");
+        CHECK(cursor() == doctest::Approx(1.));
+        CHECK(run(50) == doctest::Approx(1. + 50 * 256 * 4. / 44100. - 2.).epsilon(.0005));
+        // The tail of the note starts one beat in. After the wrap the next
+        // note strikes at source beat .25.
+        const auto& samples = backend.capture().channels[0];
+        backend.run(15);
+        r.app->tick();
+        CHECK(*std::max_element(samples.begin() + 11900, samples.begin() + 13600) < .01f);
+        CHECK(*std::max_element(samples.begin() + 14000, samples.begin() + 15700) > .05f);
+        r.run("music.preview", R"({"item":"it_2","event":1,"play":true})");
+        CHECK(cursor() == doctest::Approx(.25));
+        CHECK(run(5) == doctest::Approx(.25 + 5 * 256 * 2. / 44100.));
+    }
+    SUBCASE("a looped drawing, with a rate step inside the first pass") {
+        r.run("music.write", kBell);
+        r.run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":0}]})");
+        r.run("music.automate",
+              R"lua({"env":"en_1","position":1,"length":1,"source":"curve(0,-4)"})lua");
+        r.run("autoitem.set", R"({"item":"ai_1","length":5})");
+        r.run(
+            "env.add",
+            R"({"track":"tr_0","param":"playrate","points":[{"beat":0,"value":1,"shape":"square"},{"beat":1.5,"value":2}]})");
+        REQUIRE(r.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
+                                   {.anticipative = false}));
+        r.run("music.preview", R"({"automation_item":"ai_1","play":true})");
+        CHECK(cursor() == doctest::Approx(0));
+        CHECK(run(75) == doctest::Approx(.1).epsilon(.001));
+        CHECK(run(10) == doctest::Approx(.1 + 10 * 256 * 4. / 48000.).epsilon(.001));
+    }
+    r.run("audition.stop");
+    CHECK_FALSE(r.run("audition.get").find("score_beat"));
+    r.app->stopEngine();
+}
 }  // namespace

@@ -2571,6 +2571,13 @@ with `audition.rate` when the device no longer runs at the prepared rate; a
 refusal leaves what plays alone. `audition.stop`, the voice's end, the engine
 halting and a project replaced end it as they do a file.
 
+A music preview can supply an `AuditionInfo::scoreBeatAt` display clock.
+Only the model thread consults it. The audio callback still sees just a
+voice. `audition.get` adds `score_beat` while the cursor is on the
+source. A mix can ask `OfflineSettings::songClock` for just block starts
+with `blockClockOnly`, interpolating between them for display. Probes and
+captures keep the more precise clock that resolves bends within a block.
+
 With `loop` the voice (`AuditionVoice::loop`; files never set it) has no end:
 the callback plays its first frame right after its last, at any frame of a
 cycle and as often as a cycle needs, until one of the others above ends it.

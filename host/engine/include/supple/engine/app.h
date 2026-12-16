@@ -17,6 +17,7 @@
 #include <atomic>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -128,12 +129,16 @@ struct AuditionInfo {
     double seconds = 0, sampleRate = 0;
     int channels = 0;
     bool truncated = false;  // longer than the cap: its start plays
+    // Optional display clock, consulted only on the model thread. The device
+    // sees an immutable AuditionVoice with no project or code references.
+    std::function<double(double)> scoreBeatAt;
 };
 struct AuditionStatus {
     bool playing = false;              // from audition.play until it ends or stops
     bool decoding = false;             // read and resampled before the first sound
     std::string path;                  // as AuditionInfo::path
     double seconds = 0, position = 0;  // of one cycle when it loops
+    std::optional<double> scoreBeat;   // beat in the score during a music preview
 };
 // Audio made in memory, ready for EngineApp::playPreparedAudition. The voice
 // is immutable and shared, so a copy is cheap and it can play again.

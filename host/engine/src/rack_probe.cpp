@@ -12,6 +12,7 @@
 
 #include "command_validation.h"
 #include "rack_runtime.h"
+#include "song_clock.h"
 #include "supple/engine/app.h"
 #include "supple/engine/offline.h"
 #include "supple/harmony/harmony.h"
@@ -75,29 +76,6 @@ struct ProbeArgs {
 };
 
 double rounded(double x, double step = 1e-4) { return std::round(x / step) * step; }
-
-// The song position of a running frame a listener recorded, from the rows a render with
-// `OfflineSettings::songClock` set wrote: linear between block starts, and the last block's
-// slope after the last row. Under a master playrate a frame is device time, and the song
-// position at it is the start plus the integral of the rate, not the start plus the frame over
-// the sample rate; at unity the two are the same. Empty rows: the unity formula.
-double songSecondsAt(const std::vector<std::pair<std::int64_t, double>>& rows, double frame,
-                     double startSeconds, double rate) {
-    if (rows.empty()) return startSeconds + frame / rate;
-    auto next = std::upper_bound(rows.begin(), rows.end(), frame,
-                                 [](double f, const auto& row) { return f < double(row.first); });
-    if (next == rows.begin())
-        return rows.front().second + (frame - double(rows.front().first)) / rate;
-    const auto& at = *(next - 1);
-    double slope = 1.0 / rate;  // song seconds per frame
-    if (next != rows.end())
-        slope = (next->second - at.second) / double(next->first - at.first);
-    else if (next - 1 != rows.begin()) {
-        const auto& before = *(next - 2);
-        slope = (at.second - before.second) / double(at.first - before.first);
-    }
-    return at.second + (frame - double(at.first)) * slope;
-}
 
 // The key and chord that hold at a running frame of the probe's render (from_beat's window), as
 // the session's context track has them (ADR-0100). Everything it reads is the project's: the

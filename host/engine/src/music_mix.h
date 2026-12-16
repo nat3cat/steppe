@@ -10,6 +10,8 @@ struct Mix {
     host::HostIdentity identity;
     LoadOverrides overrides;
     OfflineSettings settings;
+    using Clock = std::vector<std::pair<std::int64_t, double>>;
+    std::shared_ptr<Clock> clock;
     double position = 0, length = 0;
 };
 Status prepareMix(EngineApp& app, Request& work);

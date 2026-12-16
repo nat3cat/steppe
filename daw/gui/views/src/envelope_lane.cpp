@@ -9,7 +9,7 @@
 #include <cstdlib>
 #include <vector>
 
-#include "supple/model/env_shape.h"
+#include "supple/model/automation_item.h"
 #include "supple/ui/controls.h"
 #include "supple/views/object_name.h"
 
@@ -297,41 +297,13 @@ double EnvelopeCurve::valueAt(double beat, double fallback) const {
             const double at = item.loop ? std::fmod(local, item.sourceLength) : local;
             const double endLocal = item.loop ? std::min(item.sourceLength, item.end - beat + at)
                                               : item.end - item.start;
-            auto sourceValue = [&](double x) {
-                return model::pointsValueAt(item.points, std::min(x, item.sourceLength),
-                                            item.baseline);
-            };
-            model::EnvPoint a{0, domain(sourceValue(0))},
-                b{endLocal, domain(sourceValue(endLocal))};
-            const auto upper = std::upper_bound(
-                item.points.begin(), item.points.end(), at,
-                [](double x, const model::EnvPoint& point) { return x < point.pos; });
-            auto lower = upper;
-            while (lower != item.points.begin() && std::prev(lower)->pos >= item.sourceLength)
-                --lower;
-            if (lower != item.points.begin()) {
-                const auto& point = *std::prev(lower);
-                if (point.pos < item.sourceLength) {
-                    a = point;
-                    a.value = domain(a.value);
-                }
-            }
-            if (upper != item.points.end() && upper->pos < item.sourceLength &&
-                upper->pos < b.pos) {
-                b = *upper;
-                b.value = domain(b.value);
-            }
             const auto position = [&](double x) {
                 if (!mixerMap_) return x;
                 const auto sec = mixerMap_->secondsAt(beat - at + x);
                 return static_cast<double>(time::samplesAt(sec, sampleRate_));
             };
-            const double left = position(a.pos), right = position(b.pos);
-            value = right > left
-                        ? a.value + (b.value - a.value) *
-                                        model::shapeCurve(a.shape, a.tension,
-                                                          (position(at) - left) / (right - left))
-                        : b.value;
+            value = model::automationPassValueAt(item.points, item.sourceLength, endLocal,
+                                                 item.baseline, at, domain, position);
         }
     }
     return normalized_ ? scale_.fromNorm(value) : value;

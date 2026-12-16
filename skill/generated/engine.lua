@@ -72,6 +72,7 @@ q = nil
 ---@field path string
 ---@field seconds number
 ---@field position number
+---@field score_beat? number Beat in the original score during a music preview, including trims and repeats.
 ---@field warnings? table[]
 
 ---@class Steppe.audition_play_args
@@ -91,6 +92,7 @@ q = nil
 ---@field path string
 ---@field seconds number
 ---@field position number
+---@field score_beat? number Beat in the original score during a music preview, including trims and repeats.
 ---@field warnings? table[]
 
 ---@class Steppe.autoitem_add_args
@@ -1445,6 +1447,7 @@ q = nil
 ---@field env? string An existing lane for a new drawing. id, e.g. "en_1".
 ---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
 ---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
+---@field expect_hash? string
 ---@field name? string Name for a new drawing.
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
 ---@field position? number Start in quarter beats.

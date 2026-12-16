@@ -688,6 +688,8 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                     auto pts = itemPoints(app, s, env, *a.points, "/points");
                     if (!pts) return std::move(pts).error();
                     ai.points = std::move(*pts);
+                } else if (model::mixerEnvelope(env.target)) {
+                    SUPPLE_TRY(captureMixer(s, ai));
                 } else {  // capture what plays there now
                     const auto played = model::effectivePoints(s, *en);
                     const double end = ai.position + ai.sourceLength;
