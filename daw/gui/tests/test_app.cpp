@@ -2008,7 +2008,9 @@ TEST_CASE("file actions: Save with undo history keeps main's undo steps in the f
     const auto& file = defaults.menus.front();
     const auto at = std::find(file.items.begin(), file.items.end(), "ui.file.save_as");
     REQUIRE(at != file.items.end());
+    REQUIRE(file.items.end() - at > 2);
     CHECK(*(at + 1) == "ui.file.save_history");
+    CHECK(*(at + 2) == "ui.music.instruments");
 }
 
 TEST_CASE("file actions: project templates save, start a new project and delete") {

@@ -2577,6 +2577,36 @@ playhead. The empty-lane command uses the clicked channel and beat.
 Double-click opens code on generated audio and still opens the roll on MIDI.
 The panel persists its layout and participates in snapshots as `music`.
 
+**Project instruments.** **File → Project instruments…**
+(`ui.music.instruments`) uses a separate page in the Music window.
+Check `music.bring` first. If there are files to install, offer **Bring
+into this studio**. Otherwise show **Collect for sharing**. The two
+actions `ui.music.bring` and `ui.music.collect` open those pages directly.
+Require a saved project. Keep the open score, draft history and selections
+when leaving and returning to the editor.
+
+Use the [instrument transfer](music-code.md#taking-a-project-to-another-studio)
+jobs for checks and writes. Show one row per instrument and recording,
+with the tracks, branches and status. The selected row explains a failure.
+List dependencies outside this operation separately. Report unsaved changes,
+other files in the media folder and the duration of whole recordings already
+collected as well as those to be added. Warn when the counts are incomplete.
+**Bring into this studio** can also reload installed players whose files
+were restored while the engine was running.
+
+Initially tick the available new files. Click a box or press Space or
+Return on a focused row to toggle it. Ctrl+A selects available rows.
+Check the exact selection again before enabling the write. Require
+**Include whole recordings** before adding recordings to the project.
+Reset that permission on selection, mode, refresh or project changes.
+Keep blocked rows visible while allowing an independent subset.
+A project, branch, version or project file change invalidates the check.
+Publication also checks the engine's plan hash. Closing stops a check.
+A write stays in progress even when hidden and counts as pending work
+on quit. Offer **Cancel** until publication and report the outcome.
+Neither operation adds a project undo step. Escape returns to the draft
+or closes the panel if there is none.
+
 **Scores.** **View → Music scores…** (`ui.music.scores`) and **Scores…**
 beside the draft's controls open a second page in this panel.
 Read all pages of `music.list` without running the scores. The list

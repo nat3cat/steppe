@@ -28,6 +28,7 @@ class MusicPhrase;
 class MusicKeyboard;
 class MusicInside;
 class MusicScores;
+class MusicTransfer;
 
 // One pinned draft. It outlives the panel's widget tree. A project, branch or
 // active-take change never silently retargets a draft, even if ids are reused.
@@ -56,6 +57,7 @@ class MusicEditor {
 
   private:
     friend class MusicScores;
+    friend class MusicTransfer;
     using Clock = std::chrono::steady_clock;
     using Value = json::Value;
     struct Sources {
@@ -167,6 +169,8 @@ class MusicEditor {
     };
 
     Status show();
+    void enterSheet(ui::Node& sheet, ui::Node& draft, ui::Node& focus);
+    void leaveSheet(ui::Node& sheet, ui::Node& draft);
     void closed();
     void load(Draft draft, bool keepFile = false);
     void setSource(std::string text, std::string title);
@@ -263,6 +267,7 @@ class MusicEditor {
     engine::EngineApp& app_;
     UiState& state_;
     std::unique_ptr<MusicScores> scores_;
+    std::unique_ptr<MusicTransfer> transfer_;
     Draft draft_;
     std::shared_ptr<LibraryFile> file_ = std::make_shared<LibraryFile>();
     std::optional<Content> clean_;

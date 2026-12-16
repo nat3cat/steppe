@@ -12,9 +12,11 @@
 
 #include "music_inside.h"
 #include "music_keyboard.h"
+#include "music_list_widgets.h"
 #include "music_phrase.h"
 #include "music_report.h"
 #include "music_scores.h"
+#include "music_transfer.h"
 #include "music_widgets.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/popup.h"
@@ -89,7 +91,8 @@ MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatc
       bus_(bus),
       app_(app),
       state_(state),
-      scores_(std::make_unique<MusicScores>(*this)) {
+      scores_(std::make_unique<MusicScores>(*this)),
+      transfer_(std::make_unique<MusicTransfer>(*this)) {
     actions.addUi("ui.music.new", "Item: new music code", [this, &actions] {
         const auto [position, length] = range ? range() : std::pair{0., 4.};
         if (auto done = create(selectedTrack(), position, length); !done && actions.onError)
@@ -402,17 +405,19 @@ void MusicEditor::follow() {
 }
 
 std::string MusicEditor::draftKey() const {
-    if (scores_->writing()) return "writing:" + scores_->jobId() + ":" + std::to_string(revision_);
+    if (scores_->writing() || transfer_->writing())
+        return "writing:" + jobId() + ":" + std::to_string(revision_);
     if (publishing()) return "writing:" + job_->id + ":" + std::to_string(revision_);
     return draft_.dirty ? (draft_.env ? "drawing-" : "music-") + std::to_string(revision_)
                         : std::string();
 }
 std::string MusicEditor::jobId() const {
     if (!scores_->jobId().empty()) return scores_->jobId();
+    if (!transfer_->jobId().empty()) return transfer_->jobId();
     return job_ ? job_->id : traceJob_;
 }
 bool MusicEditor::publishing() const {
-    if (scores_->writing()) return true;
+    if (scores_->writing() || transfer_->writing()) return true;
     return job_ && job_->request.action != Action::Check &&
            job_->request.action != Action::Preview && job_->request.action != Action::OpenFile &&
            job_->request.action != Action::OpenFx;
@@ -426,7 +431,8 @@ void MusicEditor::status(std::string message) {
 Status MusicEditor::show() {
     if (panel_.isOpen()) {
         panel_.raise();
-        if (scores_->writing()) return {};
+        if (scores_->writing() || transfer_->writing()) return {};
+        if (transfer_->visible()) transfer_->showEditor();
         if (scores_->visible()) scores_->showEditor();
         follow();
         return {};
@@ -669,15 +675,42 @@ Status MusicEditor::show() {
     pages->layout.dir = Dir::Column;
     auto& draft = pages->add(std::move(page));
     scores_->mount(*pages, draft);
+    transfer_->mount(*pages, draft);
     panel_.open(std::move(pages), [this] { closed(); });
-    if (!scores_->visible()) panel_.root().focus(w_.code);
+    if (draft.visible) panel_.root().focus(w_.code);
     follow();
     if (!publishing()) schedule(Clock::now());
     refresh();
     return {};
 }
 
+void MusicEditor::enterSheet(ui::Node& sheet, ui::Node& draft, ui::Node& focus) {
+    auto& root = panel_.root();
+    root.closePopup();
+    root.releaseWithin(&draft);
+    root.focus(nullptr);
+    ++instrumentDialog_;
+    stop();
+    cancelTrace();
+    due_.reset();
+    music_ui::show(draft, false);
+    music_ui::show(sheet, true);
+    root.focus(&focus);
+}
+
+void MusicEditor::leaveSheet(ui::Node& sheet, ui::Node& draft) {
+    auto& root = panel_.root();
+    root.releaseWithin(&sheet);
+    music_ui::show(sheet, false);
+    music_ui::show(draft, true);
+    root.focus(w_.code);
+    follow();
+    resumeCheck();
+    refresh();
+}
+
 void MusicEditor::closed() {
+    transfer_->closed();
     scores_->closed();
     ++instrumentDialog_;
     cancelTrace();
@@ -1323,6 +1356,7 @@ void MusicEditor::stop() {
 
 bool MusicEditor::shortcut(const ui::KeyEvent& e) {
     if (scores_->visible()) return scores_->key(e);
+    if (transfer_->visible()) return transfer_->key(e);
     if (w_.code && w_.code->adjusting()) return false;  // the area owns Escape and editing keys
     if (panel_.root().focused() == w_.readings && (e.key == SDLK_Z || e.key == SDLK_Y))
         return false;
@@ -1904,8 +1938,9 @@ void MusicEditor::poll() {
 }
 
 void MusicEditor::sync(Clock::time_point now) {
+    transfer_->sync();
     scores_->sync();
-    if (scores_->visible()) return;
+    if (scores_->visible() || transfer_->visible()) return;
     poll();
     if (!w_.code) return;
     follow();
@@ -1945,8 +1980,9 @@ void MusicEditor::sync(Clock::time_point now) {
     animation_ = now + std::chrono::milliseconds(25);
 }
 std::optional<MusicEditor::Clock::time_point> MusicEditor::nextDeadline() const {
-    if (!scores_->jobId().empty()) return Clock::now() + std::chrono::milliseconds(30);
-    if (!w_.code || scores_->visible()) return {};
+    if (!scores_->jobId().empty() || !transfer_->jobId().empty())
+        return Clock::now() + std::chrono::milliseconds(30);
+    if (!w_.code || scores_->visible() || transfer_->visible()) return {};
     return job_ ? animation_ : due_ ? due_ : animation_;
 }
 }  // namespace supple::gui

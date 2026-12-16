@@ -787,17 +787,22 @@ Two tracks can play the same instrument with different knob settings.
 An exported sound can be perfect for a new song. Here you want both
 tracks to open exactly as they were.
 
-1. Save the project in its own folder. Check `music.collect`. It finds
-   the original instruments on all branches, even in muted or alternate
-   takes. Check the recordings before collecting. Each **whole recording**
-   goes with its instrument, even if a key plays just one syllable.
-2. Collect the instruments and send the project folder with its media.
-   Look inside the media folder first. Earlier recordings and instruments
-   can still be there after you take them out of the song.
-3. In the new studio, open the song. Check `music.bring` and install the
-   instruments. They need Script Player. One installation covers the band
-   on every branch, even players on frozen tracks. You can unfreeze them
-   when you're ready to play.
+1. Save the project in its own folder. Choose **File → Project
+   instruments… → Collect for sharing**. You'll see the instruments on
+   every branch, including muted and alternate takes. Select a row to
+   see what's missing if an instrument needs attention.
+2. Tick the instruments to send. Check the recording times. **Include
+   whole recordings** lets Steppe copy the full sound, even if a key
+   plays just one syllable. Choose **Collect**.
+3. Look inside the media folder before you send the project folder.
+   Earlier recordings and instruments can still be there, even if you
+   left them unticked. Save again if you've changed the song.
+4. In the new studio, open the song and choose **File → Project
+   instruments… → Bring into this studio**. Check the list, then choose
+   **Install**. You'll need Script Player. One installation covers the
+   band on every branch, even players on frozen tracks. You can unfreeze
+   them when you're ready to play. If you restored a recording separately,
+   **Reload** can reconnect it while the song is open.
 
 Opening the song leaves the studio's library alone. Installing the band
 leaves the project and its undo history alone. Check the list of other

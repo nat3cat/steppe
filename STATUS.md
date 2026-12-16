@@ -77,9 +77,10 @@ WASAPI/ASIO/WinMM, Win32).
   become Script Player instruments with keyboard and piano-roll control.
   A portable `.instrument` file holds one independent voice, its knob
   settings and any recording it reads. Writing a take from the file
-  brings the recording into the project. `music.collect` carries original
-  instruments with a saved project. `music.bring` installs them in another
-  studio for all branches, including frozen players, without editing the song.
+  brings the recording into the project. **File → Project instruments…**
+  checks what travels, including whole recordings. `music.collect` carries
+  original instruments with the project. `music.bring` installs them for
+  all branches, including frozen players, without editing the song.
   Open a generated instrument
   with its current settings through **Code…** in the FX window or MCP.
   Revise that instance in place with undo, preserving the track's MIDI,

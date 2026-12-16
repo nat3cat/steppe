@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "music_editor.h"
+#include "music_list_widgets.h"
 #include "music_phrase.h"
 #include "music_widgets.h"
 
@@ -22,24 +23,6 @@ using namespace music_ui;
 namespace {
 using model::Id;
 using model::Kind;
-
-class ScoreList final : public ui::List {
-  public:
-    ScoreList() : List("music.scores.list") { rowHeight = 48; }
-    bool checkboxes = false;
-    std::function<void(std::size_t)> tick;
-    bool onPointer(const ui::PointerEvent& e) override {
-        if (!checkboxes || e.type != ui::PointerEvent::Type::Down || e.button != 1 ||
-            e.pos.x >= bounds().x + 38 || !bounds().contains(e.pos))
-            return List::onPointer(e);
-        const auto index = static_cast<std::size_t>((e.pos.y - bounds().y + scroll()) / rowHeight);
-        if (index < count()) {
-            select(index, true);
-            tick(index);
-        }
-        return true;
-    }
-};
 
 std::string fold(std::string text) {
     for (char& ch : text)
@@ -60,11 +43,6 @@ std::string partName(const model::Session& song, Id id) {
     return name.empty() ? model::trackLabel(song, it->track) : name;
 }
 
-void show(ui::Node& node, bool visible) {
-    if (node.visible == visible) return;
-    node.visible = visible;
-    node.relayout();
-}
 }  // namespace
 
 MusicScores::MusicScores(MusicEditor& editor) : editor_(editor) {
@@ -124,7 +102,7 @@ void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
     w_.summary = &label(page, "music.scores.summary", "");
     w_.summary->layout.height = SizeRule::fixed(22);
 
-    auto& list = page.emplace<ScoreList>();
+    auto& list = page.emplace<CheckedList>("music.scores.list", 48);
     w_.list = &list;
     list.layout.height = SizeRule::fraction();
     list.paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool selected) {
@@ -199,14 +177,7 @@ bool MusicScores::begin(Mode mode) {
         }
     } else
         editor_.panel_.raise();
-    auto& root = editor_.panel_.root();
-    root.closePopup();
-    root.releaseWithin(w_.editor);
-    root.focus(nullptr);
-    ++editor_.instrumentDialog_;
-    editor_.stop();
-    editor_.cancelTrace();
-    editor_.due_.reset();
+    editor_.enterSheet(*w_.page, *w_.editor, *w_.list);
     stopChecking();
     mode_ = mode;
     written_.reset();
@@ -215,9 +186,6 @@ bool MusicScores::begin(Mode mode) {
     track_.reset();
     name_.clear();
     w_.search->setText("");
-    show(*w_.editor, false);
-    show(*w_.page, true);
-    root.focus(w_.list);
     return true;
 }
 
@@ -257,16 +225,9 @@ void MusicScores::update(Id id) {
 
 void MusicScores::showEditor() {
     stopChecking();
-    auto& root = editor_.panel_.root();
-    root.releaseWithin(w_.page);
-    show(*w_.page, false);
-    show(*w_.editor, true);
+    editor_.leaveSheet(*w_.page, *w_.editor);
     rows_.clear();
     filtered_.clear();
-    root.focus(editor_.w_.code);
-    editor_.follow();
-    editor_.resumeCheck();
-    editor_.refresh();
 }
 
 void MusicScores::back() {
@@ -530,15 +491,7 @@ void MusicScores::paint(ui::Canvas& c, std::size_t i, const ui::Rect& r, bool ch
     const float title = start + 70, owner = title + (r.w - title) * .34f,
                 info = owner + (r.w - title) * .31f;
     if (!chosen) c.line({r.x, r.bottom() - .5f}, {r.right(), r.bottom() - .5f}, rule);
-    if (changing()) {
-        const ui::Rect tick{r.x + 10, r.y + 16, 16, 16};
-        const auto color = s.ticked ? accent : (s.eligible() ? quiet : rule);
-        c.strokeRound(tick, 3, color, 1.5f);
-        if (s.ticked) {
-            c.line({tick.x + 3, tick.y + 8}, {tick.x + 6, tick.y + 11}, color, 2);
-            c.line({tick.x + 6, tick.y + 11}, {tick.x + 13, tick.y + 4}, color, 2);
-        }
-    }
+    if (changing()) CheckedList::box(c, r, s.ticked, s.eligible());
     text(start, 66, 4, "Bar " + std::to_string(s.bar), chosen ? accent : ink, true);
     text(start, 66, 24,
          s.kind == "automation" ? "Drawing"
@@ -597,7 +550,7 @@ void MusicScores::display() {
     show(*w_.undo, done);
     enable(*w_.undo, done && current());
     show(*w_.cancel, writing_);
-    static_cast<ScoreList*>(w_.list)->checkboxes = changing();
+    static_cast<CheckedList*>(w_.list)->checkboxes = changing();
     w_.list->invalidate();
     std::string summary;
     if (done && !current())

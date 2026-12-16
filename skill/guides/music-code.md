@@ -890,6 +890,7 @@ Read the completed result with `job.get`.
    with permission to share every new recording. Declining leaves every
    existing file in place. Review `other_files` in the instruments folder
    and `media_files` outside it. Old recordings can remain in both.
+   A null count means the contents couldn't all be checked.
    If `unsaved`, save the song. Send the project folder with its media.
 3. At the destination, open the song and check `music.bring`. Inspect the
    instruments to install, including those on other branches. Apply with
@@ -899,7 +900,8 @@ Read the completed result with `job.get`.
 
 Check `other_plugins` at both ends. Look for `missing_plugins` and disabled
 players. When `catalogue_empty` is true, availability is unknown. A ready
-selection tells you only about the generated instruments.
+selection tells you only about the generated instruments. A musician
+can make the same checks under **File → Project instruments…**.
 
 If a row is blocked, read its error. To choose fewer instruments, check
 again with `only` set to an array of row keys, and pass that selection
