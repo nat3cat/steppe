@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A take's music recipe (schema 2.25): the code its source was rendered from.
+// A take's or an automation item's music recipe (schema 2.25): the code it was rendered from.
 #include <doctest/doctest.h>
 #include <supple/model/project_file.h>
 #include <supple/model/schemas.h>
@@ -36,10 +36,10 @@ MusicRecipe recipe() {
 
 struct Rig {
     Session s;
-    Id midi, midiTake, audioTake, clipTake;
+    Id midi, midiTake, audioTake, clipTake, autoItem;
 };
 
-// An item with a MIDI take and one with an audio take, and a MIDI clip.
+// An item with a MIDI take and one with an audio take, a MIDI clip, and an automation item.
 Rig rig() {
     Rig r;
     EditTxn t(Session::create(), 1);
@@ -75,13 +75,24 @@ Rig rig() {
     clip.activeTake = r.clipTake;
     clip.length = 4;
     t.create(clip);
+    Envelope lane;
+    lane.target = {track, "volume"};
+    AutomationItem automation;
+    automation.envelope = t.create(lane);
+    automation.points = {{0.0, 0.0}, {2.0, -6.0}};
+    r.autoItem = t.create(automation);
     r.s = requireValue(t.commit());
     return r;
 }
 
-Result<Session> withMusic(const Session& s, Id take, std::optional<MusicRecipe> music) {
+// `owner` is a take or an automation item.
+Result<Session> withMusic(const Session& s, Id owner, std::optional<MusicRecipe> music) {
     EditTxn t(s, s.version + 1);
-    t.modify<Take>(take, [&](Take& x) { x.music = std::move(music); });
+    const auto set = [&](auto& x) { x.music = std::move(music); };
+    if (owner.kind == Kind::AutoItem)
+        t.modify<AutomationItem>(owner, set);
+    else
+        t.modify<Take>(owner, set);
     return t.commit();
 }
 
@@ -151,7 +162,7 @@ const std::vector<BadRecipe>& badRecipes() {
 
 }  // namespace
 
-TEST_CASE("music recipe: a take without one writes no member, and a 2.24 file opens unchanged") {
+TEST_CASE("music recipe: an object without one writes no member, and a 2.24 file opens unchanged") {
     const Rig r = rig();
     const std::string bytes = serializeProject(r.s);
     CHECK(bytes.find("\"supple.project/2.25\"") != std::string::npos);
@@ -162,6 +173,8 @@ TEST_CASE("music recipe: a take without one writes no member, and a 2.24 file op
     const Session old = requireValue(projectFromJson(doc, &warnings));
     CHECK(warnings.empty());
     for (const auto& e : old.takes) CHECK_FALSE(e.value->music);
+    REQUIRE(old.autoItems.find(r.autoItem));
+    CHECK_FALSE(old.autoItems.find(r.autoItem)->music);
     CHECK(serializeProject(old) == bytes);
 }
 
@@ -243,11 +256,13 @@ TEST_CASE("music recipe: the limits themselves are valid") {
 
 TEST_CASE("music recipe: a commit refuses a recipe against the rules") {
     const Rig r = rig();
-    const std::string at = "/takes/" + r.midiTake.str() + "/music";
     const auto refused = [&](const MusicRecipe& bad, const std::string& path) {
-        const Error e = requireError(withMusic(r.s, r.midiTake, bad));
-        CHECK(e.code == "model.invariant");
-        CHECK(errorAt(e, at + path));
+        for (const auto& [owner, map] :
+             {std::pair{r.midiTake, "/takes/"}, std::pair{r.autoItem, "/automation_items/"}}) {
+            const Error e = requireError(withMusic(r.s, owner, bad));
+            CHECK(e.code == "model.invariant");
+            CHECK(errorAt(e, map + owner.str() + "/music" + path));
+        }
     };
     for (const auto& c : badRecipes()) {
         CAPTURE(c.what);
@@ -308,6 +323,36 @@ TEST_CASE("music recipe: editing the notes keeps the recipe and its hash") {
     CHECK(edited.takes.find(r.midiTake)->music == recipe());
     const Session again = requireValue(parseProject(serializeProject(edited)));
     CHECK(again.takes.find(r.midiTake)->music == recipe());
+}
+
+TEST_CASE("music recipe: an automation item saves one, and keeps it through a hand edit") {
+    const Rig r = rig();
+    MusicRecipe held = recipe();
+    held.input = MusicInput{kHash, 12, 48000};
+    const Session s = requireValue(withMusic(r.s, r.autoItem, held));
+    CHECK(VersionStore(s).retainedBytes() >=
+          VersionStore(r.s).retainedBytes() + held.source.size());  // the budget counts the code
+
+    EditTxn t(s, s.version + 1);
+    t.modify<AutomationItem>(r.autoItem, [](AutomationItem& x) {
+        x.sourceLength = 3;
+        x.points[1].value = -12;
+    });
+    for (const Session& saved : {s, requireValue(t.commit())}) {
+        const std::string bytes = serializeProject(saved);
+        std::vector<schema::Warning> warnings;
+        const Session again = requireValue(parseProject(bytes, &warnings));
+        CHECK(warnings.empty());
+        REQUIRE(again.autoItems.find(r.autoItem));
+        CHECK(again.autoItems.find(r.autoItem)->music == held);
+        CHECK(serializeProject(again) == bytes);
+    }
+
+    // A file refuses a bad one at its member, as it does a take's.
+    auto doc = projectToJson(s);
+    doc["automation_items"][r.autoItem.str()]["music"]["controls"].asArray()[1]["name"] = "tr_1";
+    CHECK(errorAt(requireError(parseProject(json::writeCanonical(doc))),
+                  "/automation_items/" + r.autoItem.str() + "/music/controls/1/name"));
 }
 
 TEST_CASE("music recipe: history, branches and ID remaps keep it") {

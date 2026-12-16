@@ -352,9 +352,10 @@ struct ContextPoint {
 // take's `follow` is how its own notes sound (schema 2.21, "Take context and follow").
 enum class ClipFollow : std::uint8_t { None, Key, Chords };
 
-// The code a take's audio or MIDI was rendered from (schema 2.25): provenance only. Nothing
-// in the model or in playback runs it: the take's source is what sounds, and it may since
-// have been edited, so `outputHash` need not match it.
+// The code a take's audio or MIDI, or an automation item's points, were rendered from
+// (schema 2.25): provenance only. Nothing in the model or in playback runs it: the take's
+// source or the item's points are what play, and they may since have been edited, so
+// `outputHash` need not match them.
 struct MusicControl {
     std::string name;
     double initial = 0, minimum = 0, maximum = 1, value = 0;
@@ -567,6 +568,7 @@ struct AutomationItem {
     std::vector<EnvPoint> points;
     double baseline = 0.0, amplitude = 1.0;
     std::string name;
+    std::optional<MusicRecipe> music;  // the item's own: the model does not match it in a pool
 };
 
 // --- modular racks (ADR-0062, rack.md §2) ------------------------------------------------

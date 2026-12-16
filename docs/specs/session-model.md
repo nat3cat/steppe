@@ -756,8 +756,9 @@ target's normalized domain (ADR-0010). Automation items `ai_*` (top level,
 `automation_items`, written only when there are any): `{envelope, position,
 length, source_length (beats), loop, pool (0: none; items of one pool share
 points and source_length), points (beats from the item's start), baseline,
-amplitude, name}`. An item replaces the envelope over its span: its points
-repeat every `source_length` while `loop`, values play as `baseline +
+amplitude, name, music}` (`music` is optional: "Take music recipes"). An item
+replaces the envelope over its span: its points repeat every
+`source_length` while `loop`, values play as `baseline +
 amplitude × (value − baseline)`, a later item cuts an earlier one it
 overlaps, and the envelope steps at each edge (gap log #28). Item positions,
 lengths and source points are beats even when the parent is a time envelope.
@@ -1039,7 +1040,7 @@ adds a clip's `context` and `follow` (ADR-0098); 2.21 adds a MIDI take's
 follow"); 2.22 adds an audio clip's `fade_in` and `fade_out` ("Clip fades"); 2.23 lets a modulation route target a take FX ("Modulation", step M5); 2.24
 adds `project.console_encode` and `console_decode` (ADR-0106), replacing
 `console9` as written (older files' `console9` maps to both); 2.25 adds a take's
-`music` ("Take music recipes").
+and an automation item's `music` ("Take music recipes").
 
 The loader accepts 1.x and 2.x documents and saves the current schema (2.25,
 §5). Migration allocates child channel IDs in track-ID order, inserts each
@@ -3191,6 +3192,8 @@ the code its audio or MIDI was rendered from. A take without one omits it, so a
 project that uses none differs from a 2.24 file only in its `schema`. Earlier
 files load unchanged and nothing migrates; a 2.24 build drops the member with
 its newer-minor and unknown-field warnings, and the take sounds the same there.
+An automation item (§1.9) gains the same optional member, under the same rules
+("Automation items" below).
 
 ```json
 "music": {
@@ -3234,6 +3237,14 @@ transfer cuts through beats after a tempo change. See [music code](music-code.md
   member (`/takes/<id>/music/controls/0/value`). In a file it fails the open with
   an error at the same path (§5.2): a `schema.*` code, or `take.music` for byte
   lengths, NUL, repeated names and control ranges.
+- **Automation items:** `music` records the code the item's `points` were
+  generated from. `output_hash` is the SHA-256 of `source_length` and the
+  canonical local `points`, computed by the engine. The points are what play,
+  and opening or playing the project never evaluates the code. An edit by hand to
+  `points` or `source_length` is valid and keeps the recipe; only the hash tells
+  that they differ. The recipe is the item's own: the model does not require
+  items of one `pool` to hold the same one. Its errors are the same, under
+  `/automation_items/<id>/music`, and the schema code there is `take.music` too.
 - History's memory budget counts the recipe's text.
 
 ### Take context and follow (schema 2.21, ADR-0098 amended; the contract for X4b and X4d)

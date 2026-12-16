@@ -1309,6 +1309,7 @@ const Schema<AutomationItem>& schemaOf<AutomationItem>() {
         dflt(b, d.amplitude);
         b.field("name", &AutomationItem::name, str());
         dflt(b, d.name);
+        b.field("music", &AutomationItem::music, schemaOf<MusicRecipe>());  // 2.25
         return b.build();
     }();
     return s;
@@ -1875,7 +1876,8 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
                                                  // 2.22: clip fades; 2.23: take FX
                                                  // modulation targets (ADR-0096 M5);
                                                  // 2.24: console_encode/_decode;
-                                                 // 2.25: take music recipes
+                                                 // 2.25: take and automation item
+                                                 // music recipes
         warnings->push_back(
             {"project.newer_minor", "loading a newer project minor version", "/schema"});
     // Before 2.10 a Notes module heard only its source track's own MIDI, never
