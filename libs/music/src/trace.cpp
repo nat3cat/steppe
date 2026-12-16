@@ -90,14 +90,20 @@ std::string_view operation(Op op) {
             return "bandpass";
         case Op::Resonate:
             return "resonate";
+        case Op::Formant:
+            return "formant";
     }
     return {};
 }
 bool oscillator(Op op) {
-    return op == Op::Sine || op == Op::Saw || op == Op::Square || op == Op::Triangle;
+    return op == Op::Formant || op == Op::Sine || op == Op::Saw || op == Op::Square ||
+           op == Op::Triangle;
 }
 // Measuring and tapping must agree about which input carries a pitch.
 int frequencyInput(const Node& node) {
+    // A formant can contain only the upper harmonics of a sub-audio
+    // fundamental. Judge the sound in its band by the measured energy.
+    if (node.op == Op::Formant) return -1;
     if (node.op == Op::Resonate) return node.b;
     return oscillator(node.op) ? node.a : -1;
 }
@@ -117,6 +123,10 @@ struct Port {
     bool signal;
 };
 Port port(Op op, int slot) {
+    if (op == Op::Formant) {
+        if (slot == 1) return {"centre", "Hz", false};
+        if (slot == 2) return {"width", "Hz", false};
+    }
     if (oscillator(op) || op == Op::Drift) return {"frequency", "Hz", false};
     if (op == Op::Sin || op == Op::Cos) return {"phase", "rad", false};
     if (op == Op::Sample) return {"position", "s", false};
@@ -363,7 +373,7 @@ Result<Selection> select(const Program& program, const Strike& strike) {
 }
 Status checkWork(const Path& path) {
     if (path.frames < 1 || path.frames > 12000000 ||
-        static_cast<std::uint64_t>(path.frames) * path.view.nodes.size() > kWorkLimit)
+        static_cast<std::uint64_t>(path.frames) * workPerFrame(path.view.nodes) > kWorkLimit)
         return Error("music.limit",
                      "strike exceeds the trace budget before repeated operations are shared",
                      "/source", "try a shorter key hold or simplify the instrument");

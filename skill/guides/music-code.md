@@ -322,6 +322,7 @@ All frequency and cutoff arguments are in Hz and accept signals or finite number
 | `lowpass(sig, hz [, Q])` | signal, Hz, resonance | One pole by default. With Q, a resonant lowpass |
 | `highpass(sig, hz [, Q])` | signal, Hz, resonance | One pole by default. With Q, a resonant highpass |
 | `bandpass(sig, hz [, Q])` | signal, Hz, resonance | Resonant bandpass with Q defaulting to 1 |
+| `formant(hz, centre, width)` | Hz for all three | One moving band of phase-locked sine harmonics |
 | `resonate(x, hz, ring [, strike])` | drive, Hz, seconds, starting level | One vibrating mode. A key can strike it and a recording can keep it ringing |
 
 Resonant filters accept signal-rate Q and clamp it to `0.1..80`. More Q makes a narrower peak. For a changing vowel try two bandpasses on a shared sawtooth and move their centre frequencies separately.
@@ -380,7 +381,7 @@ Accepted scale names are `major`, `minor`, `harmonic_minor`, `melodic_minor`, `d
 | Nodes across distinct voices | 131,072 |
 | Named instruments | 32 |
 | `by_key` calls | 32 per program (declare outside note loops) |
-| Nodes in one playable instrument | 192 after sharing repeated expressions (stereo branches count both sides) |
+| Nodes in one playable instrument | 192 after sharing repeated expressions (16 per `formant`, stereo counts both sides) |
 | Controls (`control` + `knob`) | 64 |
 | Control or instrument name | 1 to 64 UTF-8 bytes without NUL |
 | MIDI part | Up to 4,096 notes and 4,096 controller events, counting repeats. Read at most 65,536 entries in 256 calls. |
@@ -390,6 +391,37 @@ Accepted scale names are `major`, `minor`, `harmonic_minor`, `melodic_minor`, `d
 | Item length | `(0, 4096]` beats. Rendering audio or auditioning MIDI also requires `1..12,000,000` frames |
 | Sample rate | `8,000..384,000` Hz |
 | Voice sample magnitude | Finite and `<= 1e6` before gain and pan |
+
+## Make a vowel
+
+A voiced syllable has a pitch and several strong regions in the spectrum
+called formants. Keep the pitch still and move the regions to change the
+vowel. Tap this voice for a short "oo". Hold a louder note and listen for
+the second band climbing over the first.
+
+```lua
+local open = velocity * min(1, t/0.32)
+local f = pitch * (1 - 0.04*decay(0.035))
+local low = formant(f, 450 + 280*open, 220)
+local high = formant(f, 950 + 1150*open, 240)
+local vowel = instrument("Syllable",
+    (0.3*sine(f) + low + 0.25*high) * adsr(0.02, 0, 1, 0.09),
+    {gain=0.14})
+play(vowel, 0, "E4", 0.25, {gain=0.07, velocity=0.5})
+play(vowel, 1, "E4", 1.8, {gain=0.14, velocity=1})
+```
+
+- The oscillator adds harmonics at `f`, `2*f`, `3*f` and so on. At a
+  distance of one width from the centre a harmonic has about 37% of its
+  full level. Identical pitch signals keep the harmonics in phase.
+- A narrow band can go silent between two harmonics. A broad band
+  on a low note can get loud. Start with low gain. Check a low, middle
+  and high key with `music.preview` before installing.
+- A band costs 16 nodes per channel in the render and keyboard budgets.
+  For a recording or breath noise choose `bandpass`. To hear an actual
+  string ringing in response to the recording choose `resonate`.
+- **Mouth** in `music.examples` adds a third band, breath and an
+  opening slide. Its first four notes come from *Glasshouse*.
 
 ## Bend a string while it rings
 

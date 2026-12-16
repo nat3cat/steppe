@@ -941,6 +941,12 @@ catches your ear. **Reverse** brings in the same sound backwards. Use
 the hits** from Examples for bass notes in the rhythm of your recording.
 The **Material** menu lets you try a different recording.
 
+To play a voice with no recording, choose **Mouth** and try E4.
+Press softly, then play the same note harder and hold it for a second.
+The vowel opens and brightens. Turn **Word** to stretch the syllable
+or **Scoop** to change the slide into the note. Right-click a note
+in the phrase and listen to one **Formant** at a time.
+
 Choose **Lintel** and try a handclap, a drum loop or a speaking voice.
 Turn **Touch** down to zero. Each hit in the recording sets strings
 ringing in the current chord. **Ring** controls how long the strings

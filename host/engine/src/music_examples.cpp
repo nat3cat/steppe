@@ -458,6 +458,42 @@ for section = 0, 1 do
     end
 end
 room(1.9, 0.19))lua"},
+    {"Mouth", "Bend a vowel with touch and time",
+     R"lua(-- A voice from Glasshouse. Tap for "oh", lean in and hold for "ah-ee".
+-- Try E4 first. A softer key stops part-way through the vowel.
+local function mouth()
+    local word = knob("Word", 0.46, 0.06, 1.5)
+    local dip = knob("Scoop", 1.8, -3, 6)
+    local size = knob("Size", 1, 0.7, 1.55)
+    local air = knob("Breath", 0.1, 0, 0.4)
+
+    local bend = 0.15 * sin(34*t) * min(1, t*4) - dip*velocity*decay(0.046)
+    local f = pitch * 2^(bend / 12)
+    local x = velocity * (1 - cos(math.pi * min(1, t/word)))
+    local function move(o, a, e)
+        return (o + (a-o)*min(1,x) + (e-a)*max(0,x-1)) / size
+    end
+    local function band(c, width)
+        return (f/max(f,c))^0.74 * formant(f, c, width)
+    end
+    local y = 0.42*sine(f) + band(move(450,730,360),220)
+        + 0.57*band(move(950,1300,2110),240)
+        + 0.29*band(move(2550,2640,2950),310)
+    local hiss = bandpass(noise(), 3100, 1) * (1 + 4*decay(0.028))
+    return (y + hiss*air)*attack(0.019)*adsr(0,0,1,0.095)
+end
+
+-- @example
+local singer = instrument("Mouth", mouth(), {gain=0.17, dynamics="both"})
+for _, n in ipairs({
+    {0, "C#5", 0.68, 0.86}, {0.79, "E5", 0.34, 0.61},
+    {1.52, "F#5", 1.14, 1}, {3.27, "C#5", 0.4, 0.57}
+}) do
+    local beat, key, length, touch = n[1], n[2], n[3], n[4]
+    play(singer, beat*beats/4, key, length*beats/4, {gain=0.17*touch, velocity=touch})
+end
+echo(seconds(0.75), 0.4, 0.29)
+room(2.55, 0.29))lua"},
     {"Countersteps", "Editable MIDI in two registers", R"lua(-- The preview plays a reference voice.
 -- Write to a track with an instrument to hear your own.
 local reach = control("Reach", 3, 1, 7)

@@ -43,6 +43,7 @@ std::string nameOf(const Value& v) {
                                                                           {"lowpass", "Low-pass"},
                                                                           {"bandpass", "Band-pass"},
                                                                           {"resonate", "Resonator"},
+                                                                          {"formant", "Formant"},
                                                                           {"tanh", "Saturation"},
                                                                           {"sample", "Recording"},
                                                                           {"adsr", "ADSR"},

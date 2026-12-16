@@ -305,6 +305,9 @@ struct Source {
             case Op::ResonantHighpass:
                 filter("highpass");
                 break;
+            case Op::Formant:
+                set("tone", "formant(" + a + ", " + b + ", " + c + ")");
+                break;
             case Op::Resonate:
                 set("mode",
                     "resonate(" + a + ", " + b + ", " + c + (d.empty() ? "" : ", " + d) + ")");

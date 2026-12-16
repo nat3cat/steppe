@@ -96,7 +96,7 @@ struct Event {
 struct VoiceCost {
     std::string instrument;
     int line = 0, events = 0;
-    std::size_t nodes = 0;
+    std::size_t nodes = 0;  // weighted work per frame, including harmonic bands
     std::uint64_t samples = 0;
 };
 // The controller names and grouped lane ids used by part_controls() and the editor.

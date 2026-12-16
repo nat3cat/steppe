@@ -81,6 +81,8 @@ WASAPI/ASIO/WinMM, Win32).
   individual slices and tails, or grains with independent starting times.
   A recording or key strike can excite a resonator with moving pitch and
   damping. **Lintel** sets strings ringing in the project's chords.
+  **Mouth** sings the hook from *Glasshouse* with three moving bands
+  of harmonics. Hold a key to change the vowel.
   A bound recording supplies samples, levels, attacks, spectral peaks and
   pitch estimates. Scores can report their measurements in the editor and MCP.
   The personal library saves a whole program or lends its functions to a new score.

@@ -64,6 +64,8 @@ string patchKey(const string& name, std::set<string>& taken) {
     return key;
 }
 
+#include "formant_source.h"
+
 constexpr auto kEdge = R"dsp(
     double edge(double p, double w) {
         if (p < w) {
@@ -130,7 +132,7 @@ constexpr auto kMode = R"dsp(    struct Mode {
 struct Writer {
     string params, state, reset, setup, body;
     bool velocity = false, byKey = false;
-    bool edge = false, envelope = false, mode = false;
+    bool edge = false, envelope = false, mode = false, formant = false;
     int noise = 0;
     std::set<string> keys{"output_gain", "voice_limit", "key_dynamics", "articulation", "material"};
 
@@ -232,6 +234,16 @@ struct Writer {
                 return "min(" + a + ", " + b + ")";
             case Op::Max:
                 return "max(" + a + ", " + b + ")";
+            case Op::Formant: {
+                formant = true;
+                const auto p = "p" + i, f = "f" + i, m = memory(i);
+                emit("const double " + p + " = " + m + ";");
+                emit("const double " + f + " = clamp(" + a + ", 10.0, 0.5 * rate);");
+                const auto next = "(" + p + " + " + f + " / rate)";
+                emit(m + " = " + next + " - floor(" + next + ");");
+                return "formant(" + p + " * twoPi, " + f + ", " + b + ", n" + to_string(n.c) +
+                       ", rate)";
+            }
             case Op::Sine:
             case Op::Triangle:
             case Op::Square:
@@ -392,6 +404,7 @@ struct Writer {
                            .smoothed(10).help("Gain per voice at full key velocity.");
 
 )dsp" + (mode ? kMode : "") +
+               (formant ? kFormant : "") +
                R"dsp(    struct Voice {
         double age = 0.0;
         double gate = -1.0;
@@ -500,7 +513,7 @@ Result<std::shared_ptr<detail::Plan>> detail::keyPlan(const Plan& plan, const Ke
     const auto gate = time::samplesAt(press.hold, rate);
     const auto frames = std::max(time::samplesAt(voice.sustainFor(press.key, plan.maps), rate),
                                  gate + time::samplesAt(std::max(.002, voice.release), rate));
-    if (frames > 12000000 || static_cast<std::uint64_t>(frames) * voice.nodes.size() > kWorkLimit)
+    if (frames > 12000000 || static_cast<std::uint64_t>(frames) * voice.work > kWorkLimit)
         return Error("music.limit", "key plus release exceeds the preview budget", "/hold",
                      "shorten the hold or envelope, or simplify this voice");
     auto note = singleNote(plan, voice, plan.score.keyboards.at(string(name)), press.key,
@@ -520,7 +533,7 @@ Result<int> detail::liveVoice(const Plan& plan, std::string_view& name) {
     auto id = selectVoice(plan, name);
     if (!id) return id.error();
     const auto& voice = plan.voices[*id];
-    if (voice.nodes.size() > kLiveNodeLimit)
+    if (voice.work > kLiveNodeLimit)
         return Error("music.instrument", "the voice is too complex for a live instrument",
                      "/source", "reuse subexpressions or simplify to 192 signal nodes per voice");
     const auto invalid = [] {

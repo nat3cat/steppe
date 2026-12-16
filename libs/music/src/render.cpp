@@ -14,6 +14,17 @@ constexpr int kBlock = 256;
 constexpr double kTau = 2 * std::numbers::pi;
 using Block = std::array<double, kBlock>;
 
+namespace oscillator {
+using std::clamp;
+using std::cos;
+using std::exp;
+using std::floor;
+using std::max;
+using std::min;
+using std::sin;
+#include "formant.inc"
+}  // namespace oscillator
+
 struct State {
     double memory = 0, second = 0, phase = 0;
     std::uint64_t noise = 0;
@@ -162,6 +173,17 @@ struct Player {
             case Op::Max:
                 map([&](int i) { return std::max(a[i], b[i]); });
                 break;
+            case Op::Formant: {
+                const auto& width = values[n.c];
+                map([&](int i) {
+                    const double f = std::clamp(a[i], 10., .5 * rate);
+                    const double p = state.memory;
+                    const double next = p + f / rate;
+                    state.memory = next - std::floor(next);
+                    return oscillator::formant(p * kTau, f, b[i], width[i], rate);
+                });
+                break;
+            }
             case Op::Sine:
             case Op::Triangle:
             case Op::Square:
@@ -465,8 +487,7 @@ Result<audio::AudioData> renderEvent(const Program& program, size_t index,
     const auto& event = p.score.events[index];
     const auto frames = event.end - event.start;
     if (frames < 1 || frames > 12000000 ||
-        static_cast<std::uint64_t>(frames) * p.voices[p.eventVoice[index]].nodes.size() >
-            kWorkLimit)
+        static_cast<std::uint64_t>(frames) * p.voices[p.eventVoice[index]].work > kWorkLimit)
         return Error("music.limit", "event too long for a preview", "/event", "use a shorter note");
     audio::AudioData out;
     out.sampleRate = p.score.sampleRate;

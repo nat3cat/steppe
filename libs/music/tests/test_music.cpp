@@ -772,4 +772,39 @@ TEST_CASE("music: stereo signals carry their two channels through arithmetic, fi
           "music.stereo");
     CHECK(requireError(music::render(r.program("emit(stereo(1,2e7),0,1)"))).code == "music.signal");
 }
+TEST_CASE("music formant: one cost for a shared band and a charge on each stereo side") {
+    Rig r;
+    auto p = r.program(R"(
+local a=formant(pitch,760,200)
+local b=formant(pitch,760,200)
+local v=instrument("Together", a+b)
+play(v,0,60,1)
+)");
+    // Pitch, centre, width, one bank of partials, one addition.
+    const auto& s = p.score();
+    CHECK(s.instrumentNodes.at("Together") == 20);
+    CHECK(s.costs.front().nodes == 20);
+    CHECK(s.work == 24000 * 20);
+    auto pair = r.program("emit(formant(220,stereo(510,750),180),0,.5)");
+    // Two centres, pitch and width, two banks and a stereo output.
+    CHECK(pair.score().work == 12000 * 37);
+}
+
+TEST_CASE("music formant: heavy banks count against the live, score and audition budgets") {
+    Rig r;
+    r.context.length = 200;
+    auto source = R"(
+local voice=0
+for i=1,16 do voice=voice+formant(pitch,i*50,320) end
+local f=instrument("Crowd",voice * adsr(.01,0,1,60))
+play(f,0,24,32)
+)";
+    CHECK(requireError(music::compile(source, r.context)).code == "music.limit");
+    r.context.inspectOnly = true;
+    auto p = r.program(source);
+    CHECK(p.score().instrumentNodes.at("Crowd") > music::kLiveNodeLimit);
+    CHECK(requireError(music::instrument(p, "Crowd")).code == "music.instrument");
+    CHECK(requireError(music::renderEvent(p, 0)).code == "music.limit");
+    CHECK(requireError(music::renderKey(p, {24, "Crowd", 1, 8})).code == "music.limit");
+}
 }  // namespace

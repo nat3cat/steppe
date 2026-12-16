@@ -2057,4 +2057,50 @@ local bar=instrument('Silver',(body+overtone)*oneshot(.37),{gain=.39})
     }
 }
 
+TEST_CASE("music instruments: a moving vowel on real keys matches the score at three rates") {
+    if (!fs::exists(kPlayer)) return;
+    for (int rate : {44100, 48000, 96000}) {
+        CAPTURE(rate);
+        Keys k;
+        auto project = model::Project::linear();
+        project.sampleRate = rate;
+        REQUIRE(k.app->newProject(project));
+        // A wide band over the low notes, independent sides, an upper
+        // band sweeping through the Nyquist taper and an initial scoop.
+        constexpr auto source = R"lua(
+local open=knob("Open",.81,0,1)
+local f=pitch*(1-.21*decay(.033))
+local at=1300+870*sine(4.5)*open
+local a=formant(stereo(f,f*1.01),at,315)
+local b=formant(f,stereo(411,497),54)
+local c=formant(f,sample_rate*(.49+.03*sine(11)),45)
+instrument("Mouth",(a*.26+b+c*.6)*oneshot(.38),{gain=.16})
+)lua";
+        auto args = Value::object({{"source", source}, {"target", "track"}});
+        auto made = k.run("music.instrument", args);
+        CHECK(made["editable"] == true);
+        auto current = readVoice(k, made["fx"]);
+        CHECK(current.find("source")->asString().find("formant(") != std::string::npos);
+        k.run("music.write", Value::object({{"track", made["track"]},
+                                            {"source", "note(0,24,.14,100) note(1,64,.14,100)"}}));
+        const auto sound = k.mix("vowel");
+        REQUIRE(sound[0].size() == static_cast<std::size_t>(rate));
+        for (int key : {24, 64}) {
+            CAPTURE(key);
+            auto struck = k.run("music.preview", Value::object({{"source", source},
+                                                                {"key", key},
+                                                                {"velocity", 100. / 127.},
+                                                                {"hold", .07},
+                                                                {"preview", false},
+                                                                {"include_audio", false}}));
+            auto audio = requireValue(audio::readAudio(struck["path"].asString()));
+            const auto at = static_cast<std::size_t>(key == 24 ? 0 : rate / 2);
+            const auto frames = static_cast<std::size_t>(rate * 38 / 100);
+            REQUIRE(audio.frames() == frames);
+            REQUIRE(loudest(sound[0], at, at + frames) > .01);
+            CHECK(furthest(sound, at, audio.channels,
+                           frames - static_cast<std::size_t>(rate / 400)) < 1.e-5);
+        }
+    }
+}
 }  // namespace

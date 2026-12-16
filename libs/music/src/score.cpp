@@ -65,6 +65,7 @@ int Builder::voice(lua_State* L, int root) {
         if (n.op == Op::OneShot && n.a >= 0) result.mappedShots.push_back(n.a);
         result.nodes.push_back(n);
     }
+    result.work = workPerFrame(result.nodes);
     return compiled[root] = static_cast<int>(plan.voices.size()) - 1;
 }
 
@@ -309,7 +310,7 @@ int instrument(lua_State* L) {
         if (!lua_isnil(L, 6)) keys.articulation = range(L, 6, 0, 1, "articulation must be 0..1");
     }
     b.plan.score.keyboards.emplace(label, keys);
-    b.plan.score.instrumentNodes.emplace(label, voice.nodes.size());
+    b.plan.score.instrumentNodes.emplace(label, voice.work);
     if (std::any_of(voice.nodes.begin(), voice.nodes.end(),
                     [](const Node& n) { return n.op == Op::Sample; }))
         b.plan.score.instrumentMaterial.push_back(label);

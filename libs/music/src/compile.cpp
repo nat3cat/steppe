@@ -211,6 +211,12 @@ int operation(lua_State* L) {
             n.z = range(L, 3, 0, 1, "sustain must be 0..1");
             n.w = range(L, 4, 0, 60, "release must be 0..60 seconds");
             break;
+        case Op::Formant:
+            arity(L, 3, 3, "use formant(frequency_hz, centre_hz, width_hz)");
+            n.a = signal(L, 1);
+            n.b = signal(L, 2);
+            n.c = signal(L, 3);
+            break;
         case Op::Resonate:
             arity(L, 3, 4, "use resonate(excitation, frequency_hz, ring_seconds [, strike])");
             n.a = signal(L, 1);
@@ -297,6 +303,7 @@ void bindSignals(lua_State* L) {
     bindOp(L, "decay", Op::Decay);
     bindOp(L, "adsr", Op::Adsr);
     bindOp(L, "resonate", Op::Resonate);
+    bindOp(L, "formant", Op::Formant);
     bindOp(L, "bandpass", Op::Bandpass);
     bindOp(L, "lowpass", Op::Lowpass);
     bindOp(L, "highpass", Op::Highpass);
@@ -481,15 +488,15 @@ Result<Program> compile(std::string_view source, const Context& c,
     std::map<std::pair<std::string, int>, size_t> groups;
     for (size_t i = 0; i < score.events.size(); ++i) {
         const auto& e = score.events[i];
-        const auto& nodes = b.plan.voices[b.plan.eventVoice[i]].nodes;
-        const int at = nodes.back().line;
+        const auto& voice = b.plan.voices[b.plan.eventVoice[i]];
+        const int at = voice.nodes.back().line;
         const auto [it, inserted] =
             groups.emplace(std::make_pair(e.instrument, at), score.costs.size());
         if (inserted) score.costs.push_back({e.instrument, at, 0, 0, 0});
         auto& cost = score.costs[it->second];
         ++cost.events;
-        cost.nodes = std::max(cost.nodes, nodes.size());
-        const auto samples = static_cast<std::uint64_t>(e.end - e.start) * nodes.size();
+        cost.nodes = std::max(cost.nodes, voice.work);
+        const auto samples = static_cast<std::uint64_t>(e.end - e.start) * voice.work;
         cost.samples += samples;
         score.work += samples;
     }

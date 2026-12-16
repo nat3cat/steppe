@@ -55,7 +55,7 @@ the program. Constants and table entries can reflect the performance.
 A voice reading `sample` needs its audio supplied separately. Give `renderKey`
 the same seed and sample rate to compare noise and drift. Preserve signal
 construction order, sharing and signed zeros to reproduce the generated DSP
-exactly. The live limit of 192 signal nodes and the usual source limit of
+exactly. The live limit of 192 weighted nodes and the usual source limit of
 64 KiB both apply. Expanding many dense key maps can exceed the latter.
 
 ### Phrases and the piano roll
@@ -270,6 +270,32 @@ fourth operand through stereo splitting, common expression sharing and
 independent source extraction. [ADR-0131](../decisions/0131-ringing-modes.md)
 describes the choice of one mode and two ways to excite it.
 
+### A moving band of harmonics
+
+`formant(hz, centre, width)` makes a pitched sound. All three operands
+are in Hz and can be signals, including stereo pairs. For a sample rate
+`F`, clamp the fundamental `f` to 10 Hz through `F/2`, the centre `c` to
+at least zero and the width `w` to 1 Hz through `8*f`. Each note starts
+with zero phase `p` in cycles.
+
+```text
+h = positive integers with |h*f - c| <= 4*w and h*f < 0.49*F
+gain(h) = exp(-((h*f - c)/w)^2) * clamp((0.49*F - h*f) / (0.04*F), 0, 1)
+output = sum(gain(h) * sin(2*pi*h*p))
+p = (p + f/F) modulo 1
+```
+
+The phase advances even when no harmonic sounds. Equal pitches stay
+in phase as the bands move independently. Each harmonic at the centre
+has unit amplitude below the high-frequency taper. A broad band can
+peak well above unity. The taper suppresses high partials before
+Nyquist. Fast modulation can still introduce sidebands.
+
+The renderer and Script Player share the same bounded calculation.
+At most 65 consecutive harmonics fit in the band. Recurrences for the
+sine and Gaussian weight avoid a sine and exponential for every partial.
+The cost is 16 nodes per mono band. The graph stores it as one operation.
+
 ## Bounds and errors
 
 | Resource | Bound per program |
@@ -279,7 +305,7 @@ describes the choice of one mode and two ways to excite it.
 | Table scans | 4,194,304 total allocated slots visited by the bindings, including holes and deleted entries |
 | Controls and named instruments | 64 controls, 32 instruments, names of 1 to 64 UTF-8 bytes |
 | Signal graph | 32,768 constructed nodes, 1,024 per lowered voice, 131,072 across voices |
-| Playable voice | 192 lowered nodes and up to 64 simultaneous voices |
+| Playable voice | 192 weighted nodes and up to 64 simultaneous voices |
 | Key maps | 32 calls, each covering at most 128 keys |
 | Notation | 256 phrase calls sharing one [phrase budget](notation.md#part-c--compile-and-decompile) |
 | Events | 16,384 |
@@ -287,7 +313,10 @@ describes the choice of one mode and two ways to excite it.
 | Audio render | 1 to 12 million frames and at most 800 million node samples |
 
 The cost of an event is its rendered frame count including release multiplied
-by the number of nodes in its lowered graph. Inspection can report an
+by the weighted count of nodes in its lowered graph. `instrument_nodes`
+and `voice_costs[].nodes` report the same weights after sharing common
+expressions. Count each `formant` as 16, all other nodes as one. The
+construction and graph size limits count actual nodes. Inspection can report an
 over-budget score. An isolated event must fit on its own. MIDI generation
 does not depend on the cost of rendering the reference sound.
 

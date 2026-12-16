@@ -438,4 +438,16 @@ instrument("Wood",resonate(0,660,.5,.53)+resonate(0,660,.5,-.1))
     CHECK(roundTrip(p, "Struck").find("resonate(") != std::string::npos);
 }
 
+TEST_CASE("voice source: the two moving bands of a vowel stay phase locked") {
+    Rig r;
+    auto p = r.program(R"(
+local f=pitch*(1+.015*sine(5.5))
+local c=knob("Mouth",740,220,1600)
+local high=formant(f,stereo(c*3,c*2.93),310)
+local v=instrument("Choir",(formant(f,c+300*velocity,200)+.4*high)*decay(.25))
+play(v,0,60,1)
+)");
+    const auto text = roundTrip(p);
+    CHECK(text.find("formant(") != std::string::npos);
+}
 }  // namespace

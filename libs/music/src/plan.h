@@ -49,7 +49,8 @@ enum class Op {
     Bandpass,
     ResonantLowpass,
     ResonantHighpass,
-    Resonate
+    Resonate,
+    Formant
 };
 struct Node {
     Op op;
@@ -63,6 +64,16 @@ struct Node {
     std::array<int, kInputs> inputs() const { return {a, b, c, d}; }
 };
 
+// Charge the bounded bank once per channel, after sharing identical nodes.
+// Its widest band (65 partials) costs about sixteen sine oscillators.
+inline std::size_t workPerFrame(const std::vector<Node>& nodes) {
+    constexpr std::size_t kFormantCost = 16;
+    std::size_t cost = nodes.size();
+    for (const auto& n : nodes)
+        if (n.op == Op::Formant) cost += kFormantCost - 1;
+    return cost;
+}
+
 struct KeyMap {
     std::array<double, 128> values{};
     std::bitset<128> keys;
@@ -71,6 +82,7 @@ struct KeyMap {
 struct Voice {
     int original = -1;  // root in Wiring
     std::vector<Node> nodes;
+    std::size_t work = 0;
     double release = 0;
     double minimum = 0;            // a pad can keep ringing after a short key press
     std::vector<int> mappedShots;  // local nodes for key-dependent minimums

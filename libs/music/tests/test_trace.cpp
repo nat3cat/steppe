@@ -496,4 +496,38 @@ TEST_CASE("trace: a ringing body exposes the sound that set it going") {
     CHECK(driven.inputs.size() == 3);
 }
 
+TEST_CASE("trace: hear the harmonic band, measure the centres and widths") {
+    Rig r;
+    const auto p = r.program(R"(
+local vowel=stereo(440,880)+100*t
+local width=60+10*sine(6)
+local band=formant(pitch,vowel,width)
+local v=instrument("Choir",band*decay(.15))
+play(v,0,69,.5)
+)");
+    const auto path = look(p, kFirst, 20, .1);
+    const auto band = stage(path, "formant");
+    CHECK(band.sound);
+    CHECK(band.compact);
+    CHECK(band.stereo);
+    REQUIRE(band.listen);
+    CHECK_FALSE(band.bypass);
+    REQUIRE(band.inputs.size() == 3);
+    CHECK(band.inputs[0].name == "frequency");
+    CHECK(band.inputs[1].name == "centre");
+    CHECK(band.inputs[1].value == doctest::Approx(450));
+    REQUIRE(band.inputs[1].right);
+    CHECK(*band.inputs[1].right == doctest::Approx(890));
+    CHECK(band.inputs[2].name == "width");
+    for (const auto& input : band.inputs) CHECK(input.unit == "Hz");
+    CHECK_FALSE(stage(path, "sine").listen);
+    CHECK_FALSE(stage(path, "add", 2).listen);
+    (void)requireValue(music::compare(p, kFirst, music::Listen::Tap, band.id));
+    // A slow fundamental alone needn't make this a control. Only its
+    // forty-fourth harmonic is heard here.
+    const auto low = r.program("emit(formant(10,440,1),0,1)");
+    const auto tone = stage(look(low), "formant");
+    CHECK(tone.listen);
+    (void)requireValue(music::compare(low, kFirst, music::Listen::Tap, tone.id));
+}
 }  // namespace
