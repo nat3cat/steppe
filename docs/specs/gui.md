@@ -2612,7 +2612,9 @@ or closes the panel if there is none.
 **Scores.** **View → Music scores…** (`ui.music.scores`) and **Scores…**
 beside the draft's controls open a second page in this panel.
 Read all pages of `music.list` without running the scores. The list
-shows start bar, section, channel or lane, kind, name and part status.
+shows start bar, section, channel or lane, kind, name and the status of
+both the recorded material and the MIDI part. A name identical to its
+channel shows the length in beats in place of the repeated name.
 Filter by typing. **At playhead** (`ui.music.at_playhead`) takes a
 snapshot of the arrange playhead, independent of the loop selection,
 and restricts the list to overlapping scores on the selected channel,
@@ -2631,6 +2633,21 @@ only when positive, highlighted if any reading differs or is unavailable.
 Clicking it opens **Update from part…** (`ui.music.update`) on that item,
 even if the arrangement selection has moved. Preselect changed readings.
 **Update from part…** is also available on a score that reads a part.
+
+On an audio item the same action offers to update scores from the
+recording. Count its readers when building the pointer and Item menus
+and show **Update N scores from recording…** only if there are any.
+**Update answers…** opens the same list from a lead in Scores.
+**Update from recording…** opens it from an answer. If a score reads
+both a recording and MIDI, offer each update separately. Check only
+the selected kind of input and keep the other reading. For recordings
+use `refresh_input` and guard each row with `input.current_hash`.
+
+Start with changed rows selected. Leave an open dirty draft and a score
+that samples its own item unavailable for a group refresh. If the source
+is missing, explain how to choose a new one. Warn when playback speed
+or timing edits leave the recording's original timing in use. Undoing
+a refresh puts the previous readings back and leaves the lead alone.
 
 Right-click or Shift+F10 on a written score's slider offers **Set in
 other scores…** on the same track or automation target. Preselect the

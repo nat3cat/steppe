@@ -1498,6 +1498,7 @@ void ItemGestures::addEditItems(std::vector<ui::MenuItem>& items, const MenuPlac
             onSampleMusic(*target);
             return Status{};
         });
+    addRecordingUpdate(items, target, heard);
     if (onAnswerMusic && isMidi(heard))
         add("Answer with music code…", "ui.music.part", true, [this, target] {
             onAnswerMusic(*target);
@@ -1528,6 +1529,21 @@ void ItemGestures::openItemMenu(ui::Point at) {
     root_->openPopup(
         ui::makeMenu("item.menu", itemMenu(placeAt(at)), [this] { root_->closePopup(); }),
         {at.x, at.y, 1, 1});
+}
+
+void ItemGestures::addRecordingUpdate(std::vector<ui::MenuItem>& items,
+                                      std::optional<model::Id> target, const model::Take* heard) {
+    if (!recordingReaders || !onUpdateMusic || !target || !heard || !heard->source ||
+        heard->source->kind != model::Kind::Media)
+        return;
+    const auto count = recordingReaders(*target);
+    if (!count) return;
+    ui::MenuItem music;
+    music.label = "Update " + std::to_string(count) + (count == 1 ? " score" : " scores") +
+                  " from recording…";
+    if (keysFor) music.shortcut = keysFor("ui.music.update");
+    music.run = [this, id = *target] { onUpdateMusic(id); };
+    items.push_back(std::move(music));
 }
 
 std::vector<ui::MenuItem> ItemGestures::itemMenu(const MenuPlace& place) {
@@ -1630,6 +1646,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
     }
     // The clicked item's heard take, raw (item.export); greyed for an empty take.
     const model::Take* heard = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+    addRecordingUpdate(items, target, heard);
     if (onAnswerMusic && isMidi(heard)) {
         ui::MenuItem music;
         music.label = "Answer with music code…";

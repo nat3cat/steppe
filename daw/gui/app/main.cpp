@@ -72,6 +72,7 @@
 #include "supple/base/files.h"
 #include "supple/cmd/bus.h"
 #include "supple/engine/app.h"
+#include "supple/engine/music.h"
 #include "supple/gui/png.h"
 #include "supple/gui/window.h"
 #include "supple/host/clap_host.h"
@@ -999,6 +1000,15 @@ int frontendMain(int argc, char** argv) {
         g.onSampleMusic = [&](model::Id item) {
             if (auto opened = musicEditor.fromAudio(item); !opened && appActions.onError)
                 appActions.onError(opened.error().message);
+        };
+        g.recordingReaders = [&](model::Id item) {
+            return engine::music_code::recordingReaders((*app)->head(), item);
+        };
+        g.onUpdateMusic = [&](model::Id item) {
+            if (const auto* action = appActions.registry().find("ui.music.update")) {
+                auto opened = appActions.run(*action, json::Value::object({{"item", item.str()}}));
+                if (!opened && appActions.onError) appActions.onError(opened.error().message);
+            }
         };
         g.onAnswerMusic = [&](model::Id item) {
             if (auto opened = musicEditor.fromPart(item); !opened && appActions.onError)

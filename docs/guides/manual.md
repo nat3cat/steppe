@@ -835,10 +835,23 @@ Click the score count in the piano-roll header. Choose which voices and
 drawings should take the new performance. You can also select an answer
 in **Music scores…** and choose **Update from part…**.
 
+**Try a different vocal take.** When you switch takes, the echo might
+still answer the old one. Right-click the vocal item and choose
+**Update … scores from recording…**. Steppe ticks the answers that
+heard a different recording or a different stretch of it. Untick one
+to keep the old reply. The scores hear the original recording, before
+changes to playback speed, fades and effects.
+
+In **Music scores…**, choose the lead and click **Update answers…**,
+or select an echo and click **Update from recording…**. If it also
+reads a MIDI part, you can update the recording while keeping the old
+notes. A missing lead leaves the saved audio intact. Open the score
+and choose a new item under **Material** to change it.
+
 The check runs as you choose. If a drawing has been edited by hand,
 untick it to leave those points alone. Update up to 32 scores together.
 Press Space to listen in the song. **Undo update** puts the earlier
-takes and drawings back, leaving your piano-roll edit in place. Once
+takes and drawings back, leaving your piano-roll edit or vocal take in place. Once
 you make a later edit, use project history instead.
 
 ### Take an instrument with you

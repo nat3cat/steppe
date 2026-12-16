@@ -5,6 +5,8 @@
 // session. In particular, a missing recording cannot hide its score.
 #include "music_list.h"
 
+#include <supple/engine/music.h>
+
 #include <algorithm>
 #include <utility>
 
@@ -141,6 +143,17 @@ Result<Value> list(const List& a, Context& ctx) {
 }  // namespace
 
 Value readScore(const model::Session& song, Id id) { return describe(song, id, nullptr); }
+
+std::size_t recordingReaders(const model::Session& song, Id item) {
+    std::size_t total = 0;
+    auto count = [&](const std::optional<model::MusicRecipe>& recipe) {
+        if (recipe && recipe->input && recipe->input->item == item) ++total;
+    };
+    for (const auto& entry : song.items)
+        if (const auto take = entry.value->activeTake) count(song.takes.find(*take)->music);
+    for (const auto& entry : song.autoItems) count(entry.value->music);
+    return total;
+}
 
 void registerList(cmd::Registry& registry) {
     Command<List, Value> command("music.list", Kind::Query);

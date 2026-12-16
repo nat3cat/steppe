@@ -4423,4 +4423,205 @@ TEST_CASE("music transfer: a disabled player is explained before choosing what t
     f.show();
     CHECK(f.text("music.transfer.summary").find("Project media") != std::string::npos);
 }
+
+struct Stairwell : Song {
+    using Song::Song;
+    void flight(bool dual = false) {
+        exec("music.write",
+             Value::object(
+                 {{"new_track", true}, {"name", "Bellows · 7"}, {"source", "emit(.25,0,2)"}}));
+        exec("music.write", Value::object({{"new_track", true},
+                                           {"name", "Stairwell · 7"},
+                                           {"input", "it_1"},
+                                           {"source", "emit(sample(t)*.5,1,2)"}}));
+        exec("music.write", Value::object({{"new_track", true},
+                                           {"name", "Runner · 7"},
+                                           {"input", "it_1"},
+                                           {"source",
+                                            "local _,p=level(.1,.1) note(1,44,.25,77) "
+                                            "note(2,48+math.floor(p*16+.5),.5,82)"}}));
+        const auto lane =
+            exec("env.add",
+                 requireValue(json::parse(
+                     R"({"track":"tr_3","param":"volume","points":[{"beat":0,"value":-4}]})")));
+        exec("music.automate",
+             Value::object({{"env", *lane.find("env")},
+                            {"name", "The room opens"},
+                            {"input", "it_1"},
+                            {"source", "local _,p=level(.1,.1) curve(1,-p*12)"}}));
+        if (dual) {
+            exec("music.write",
+                 Value::object(
+                     {{"new_track", true},
+                      {"name", "Double reading"},
+                      {"part", "it_3"},
+                      {"input", "it_1"},
+                      {"source",
+                       "for _,n in ipairs(part()) do emit(sample(t),n.beat,n.duration) end"}}));
+            exec("midi.edit",
+                 requireValue(json::parse(
+                     R"({"item":"it_3","ops":[{"op":"move","notes":[0],"semitones":-2}]})")));
+        }
+        exec("music.write", Value::object({{"item", "it_1"}, {"source", "emit(.5,0,2)"}}));
+    }
+    std::string reading(const char* id, const char* key = "input") {
+        auto row =
+            exec("music.get",
+                 Value::object(
+                     {{std::string_view(id).starts_with("ai_") ? "automation_item" : "item", id}}));
+        REQUIRE(row.find(key));
+        REQUIRE(row[key].find("status"));
+        return row[key]["status"].asString();
+    }
+    void findScore(const std::string& name) {
+        actions->invoke("ui.music.scores");
+        settle();
+        fill("music.scores.search", name);
+        frame();
+        REQUIRE(scores().count() == 1);
+    }
+};
+
+TEST_CASE("music scores: the arrangement updates three answers to a new vocal take in one step") {
+    Stairwell f(false, true);
+    if (!f.music) return;
+    f.flight();
+    const auto changed = f.app->head().version;
+    for (auto id : {"it_2", "it_3", "ai_1"}) CHECK(f.reading(id) == "changed");
+    f.showKick();
+    REQUIRE(f.scores().count() == 3);
+    CHECK(f.text("music.scores.write") == "Update 3 scores");
+    CHECK(f.text("music.scores.summary").find("recording") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-scores-recording.png");
+    f.click("music.scores.write");
+    f.settle();
+    for (auto id : {"it_2", "it_3", "ai_1"}) CHECK(f.reading(id) == "current");
+    f.click("music.scores.undo");
+    f.settle();
+    CHECK(f.app->head().version == changed);
+    CHECK(f.text("music.scores.notice").find("recording") != std::string::npos);
+    for (auto id : {"it_2", "it_3", "ai_1"}) CHECK(f.reading(id) == "changed");
+    f.exec("history.redo");
+    f.settle();
+    f.actions->invoke("ui.music.update");
+    f.settle();
+    CHECK(f.text("music.scores.notice").find("current recording") != std::string::npos);
+}
+
+TEST_CASE(
+    "music scores: choose the recording or the part independently on a score that reads both") {
+    Stairwell f(false, true);
+    if (!f.music) return;
+    f.flight(true);
+    f.findScore("double reading");
+    CHECK(f.text("music.scores.detail").find("Both changed") != std::string::npos);
+    CHECK(f.node("music.scores.part").visible);
+    CHECK(f.node("music.scores.recording").visible);
+    gui::test::snapshot(f.r(), "music-scores-two-inputs.png");
+    SUBCASE("only the recording") {
+        f.click("music.scores.recording");
+        f.settle();
+        REQUIRE(f.scores().count() == 4);
+        INFO(f.diagnostic("music.scores.notice"));
+        REQUIRE(f.node("music.scores.write").enabled);
+        // The last answer reads the notes from the third track, whose MIDI
+        // score is in this update. Its saved part must remain independent.
+        f.click("music.scores.write");
+        f.settle();
+        CHECK(f.reading("it_4") == "current");
+        CHECK(f.reading("it_4", "part") == "changed");
+    }
+    SUBCASE("only the notes") {
+        f.click("music.scores.part");
+        f.settle();
+        REQUIRE(f.scores().count() == 1);
+        f.click("music.scores.write");
+        f.settle();
+        CHECK(f.reading("it_4") == "changed");
+        CHECK(f.reading("it_4", "part") == "current");
+    }
+}
+
+TEST_CASE("music scores: the lead finds its answers without rewriting an open draft") {
+    Stairwell f;
+    if (!f.music) return;
+    f.flight();
+    REQUIRE(f.music->open("it_2"));
+    f.settle();
+    const auto code = "emit(sample(t*.7),1,1.7)";
+    f.type(code);
+    f.settle();
+    auto saved = f.music->draftKey();
+    f.actions->invoke("ui.music.scores");
+    f.settle();
+    f.fill("music.scores.search", "Bellows · 7");
+    f.frame();
+    REQUIRE(f.scores().count() == 4);  // The lead and the three answers.
+    REQUIRE(f.text("music.scores.detail").starts_with("Bellows"));
+    REQUIRE(f.node("music.scores.answers").visible);
+    f.click("music.scores.answers");
+    f.settle();
+    CHECK(f.text("music.scores.write") == "Update 2 scores");
+    f.click("music.scores.write");
+    f.settle();
+    CHECK(f.reading("it_2") == "changed");
+    CHECK(f.reading("it_3") == "current");
+    CHECK(f.reading("ai_1") == "current");
+    f.click("music.scores.back");
+    f.settle();
+    CHECK(f.code().text() == code);
+    CHECK(f.music->draftKey() == saved);
+}
+
+TEST_CASE("music scores: an older recording can still be read after the singer leaves") {
+    Stairwell f;
+    if (!f.music) return;
+    f.flight();
+    f.exec("item.remove", Value::object({{"item", "it_1"}}));
+    f.findScore("Stairwell · 7");
+    REQUIRE(f.node("music.scores.recording").visible);
+    f.click("music.scores.recording");
+    f.settle();
+    REQUIRE(f.scores().count() == 3);
+    CHECK(f.text("music.scores.write") == "Update 0 scores");
+    CHECK_FALSE(f.node("music.scores.write").enabled);
+    CHECK(f.text("music.scores.detail").find("missing") != std::string::npos);
+    CHECK(f.text("music.scores.notice").find("Material") != std::string::npos);
+}
+
+TEST_CASE("music scores: retiming the take explains why the same recording is current") {
+    Stairwell f;
+    if (!f.music) return;
+    f.flight();
+    f.showKick();
+    f.click("music.scores.write");
+    f.settle();
+    auto take = f.exec("music.get", Value::object({{"item", "it_1"}}))["take"];
+    f.exec("take.set", Value::object({{"take", take}, {"playrate", 2}}));
+    f.exec("item.set", Value::object({{"item", "it_1"}, {"length", 2}}));
+    f.showKick();
+    CHECK(f.text("music.scores.summary").find("original recording") != std::string::npos);
+    CHECK(f.text("music.scores.notice").find("current recording") != std::string::npos);
+    CHECK_FALSE(f.node("music.scores.write").enabled);
+}
+
+TEST_CASE("music scores: a score sampling itself cannot block the other answers") {
+    Stairwell f;
+    if (!f.music) return;
+    f.flight();
+    f.exec("music.write",
+           Value::object(
+               {{"item", "it_1"}, {"input", "it_1"}, {"source", "emit(sample(t)*.75,0,2)"}}));
+    f.showKick();
+    REQUIRE(f.scores().count() == 4);
+    INFO(f.diagnostic("music.scores.notice"));
+    gui::test::snapshot(f.r(), "music-scores-self.png");
+    CHECK(f.text("music.scores.notice").find("Material") != std::string::npos);
+    CHECK(f.text("music.scores.write") == "Update 3 scores");
+    REQUIRE(f.node("music.scores.write").enabled);
+    f.click("music.scores.write");
+    f.settle();
+    CHECK(f.reading("it_1") == "changed");
+    for (auto id : {"it_2", "it_3", "ai_1"}) CHECK(f.reading(id) == "current");
+}
 }  // namespace

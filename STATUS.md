@@ -56,7 +56,8 @@ WASAPI/ASIO/WinMM, Win32).
   of a MIDI part or recording across the arrangement. `music.revise` checks and
   updates chosen scores and drawings in one undo step. **Music scores**
   finds a passage at the playhead, sets a control across sections or
-  updates answers from the piano roll. New takes of the same kind keep
+  updates answers to an edited MIDI part or a new recording from the
+  arrangement. New takes of the same kind keep
   their effects and automation.
   A score can read the notes, controller changes and pedal timing of a
   MIDI item alongside a recording. A saved answer keeps its own copy.

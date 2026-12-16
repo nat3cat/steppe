@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace supple::ui {
@@ -33,7 +34,6 @@ class MusicScores {
     void closed();
     void browse(bool atPlayhead = false);
     void control(const std::string& name, double value);
-    void update(model::Id part);
     void back();
     void showEditor();
     bool visible() const;
@@ -44,10 +44,10 @@ class MusicScores {
 
   private:
     using Value = json::Value;
-    enum class Mode { Song, Here, Part, Control };
+    enum class Mode { Song, Here, Part, Input, Control };
     struct Score {
         model::Id id;
-        std::string name, owner, section, kind, partName, partState, info, issue;
+        std::string name, owner, section, kind, sourceName, sourceState, info, issue;
         int bar = 1;
         double beat = 0;
         Value facts;
@@ -67,8 +67,8 @@ class MusicScores {
         ui::TextField *search = nullptr, *amount = nullptr;
         ui::List* list = nullptr;
         ui::Button *location = nullptr, *back = nullptr, *refresh = nullptr, *edit = nullptr,
-                   *catchUp = nullptr, *write = nullptr, *cancel = nullptr, *undo = nullptr,
-                   *clear = nullptr;
+                   *catchUp = nullptr, *recording = nullptr, *answers = nullptr, *write = nullptr,
+                   *cancel = nullptr, *undo = nullptr, *clear = nullptr;
     } w_;
     MusicEditor& editor_;
     Mode mode_ = Mode::Song;
@@ -87,7 +87,8 @@ class MusicScores {
     std::uint64_t observed_ = 0;
     Value checked_;
 
-    bool changing() const { return mode_ == Mode::Control || mode_ == Mode::Part; }
+    bool following() const { return mode_ == Mode::Part || mode_ == Mode::Input; }
+    bool changing() const { return mode_ == Mode::Control || following(); }
     bool sameSong() const;
     bool current() const;
     bool begin(Mode mode);
@@ -96,7 +97,8 @@ class MusicScores {
     void display();
     void paint(ui::Canvas& c, std::size_t i, const ui::Rect& r, bool selected);
     const Score* selected() const;
-    std::optional<model::Id> part() const;
+    std::optional<model::Id> binding(std::string_view key) const;
+    void update(model::Id id, Mode mode);
     void open();
     void toggle(std::size_t row);
     void check();

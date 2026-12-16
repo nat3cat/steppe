@@ -4,6 +4,7 @@
 #include "music_scores.h"
 
 #include <SDL3/SDL_keycode.h>
+#include <supple/engine/music.h>
 #include <supple/model/context.h>
 #include <supple/ui/list.h>
 #include <supple/ui/root.h>
@@ -36,9 +37,9 @@ std::string identity(const json::Value& row) {
 
 std::string countText(std::size_t n) { return std::to_string(n) + (n == 1 ? " score" : " scores"); }
 
-std::string partName(const model::Session& song, Id id) {
+std::string sourceName(const model::Session& song, Id id, bool recording) {
     const auto* it = song.items.find(id);
-    if (!it) return "Missing MIDI item";
+    if (!it) return recording ? "Missing recording" : "Missing MIDI item";
     auto name = views::Lanes::itemLabel(song, *it);
     return name.empty() ? model::trackLabel(song, it->track) : name;
 }
@@ -50,14 +51,18 @@ MusicScores::MusicScores(MusicEditor& editor) : editor_(editor) {
     editor.actions_.addUi("ui.music.at_playhead", "Music: edit score at playhead",
                           [this] { browse(true); });
     editor.actions_.addUiFor(
-        "ui.music.update", "Music: update scores from a MIDI item", "item",
+        "ui.music.update", "Music: update scores from an audio or MIDI item", "item",
         [this](const Value& value) -> Status {
             auto id = value.isString() ? Id::parse(value.asString()) : std::nullopt;
             if (!id && !value.isString() && !editor_.state_.selectedItems.empty())
                 id = Id::parse(*editor_.state_.selectedItems.begin());
-            if (!id || !editor_.app_.head().items.contains(*id))
-                return Error("gui.music", "Choose the MIDI item used by the scores.");
-            update(*id);
+            const auto& song = editor_.app_.head();
+            const auto* item = id ? song.items.find(*id) : nullptr;
+            if (!item)
+                return Error("gui.music", "Choose the audio or MIDI item used by the scores.");
+            const auto* take = item->activeTake ? song.takes.find(*item->activeTake) : nullptr;
+            const auto audio = take && take->source && take->source->kind == Kind::Media;
+            update(*id, audio ? Mode::Input : Mode::Part);
             return {};
         });
 }
@@ -133,9 +138,22 @@ void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
     w_.catchUp = &button(
         actions, "music.scores.part", "Update from part…",
         [this] {
-            if (auto id = part(); id && current()) update(*id);
+            if (auto id = binding("part"); id && current()) update(*id, Mode::Part);
         },
         184);
+    w_.recording = &button(
+        actions, "music.scores.recording", "Update from recording…",
+        [this] {
+            if (auto id = binding("input"); id && current()) update(*id, Mode::Input);
+        },
+        207);
+    w_.answers = &button(
+        actions, "music.scores.answers", "Update answers…",
+        [this] {
+            if (const auto* choice = selected(); choice && current())
+                update(choice->id, choice->kind == "midi" ? Mode::Part : Mode::Input);
+        },
+        162);
     w_.edit = &button(actions, "music.scores.edit", "Open score", [this] { open(); }, 130);
     w_.edit->setTextColor("accent");
     w_.write = &button(actions, "music.scores.write", "Update", [this] { write(); }, 171);
@@ -216,10 +234,10 @@ void MusicScores::control(const std::string& name, double value) {
     read();
 }
 
-void MusicScores::update(Id id) {
-    if (!begin(Mode::Part)) return;
+void MusicScores::update(Id id, Mode mode) {
+    if (!begin(mode)) return;
     anchor_ = id;
-    name_ = partName(editor_.app_.head(), id);
+    name_ = sourceName(editor_.app_.head(), id, mode == Mode::Input);
     read();
 }
 
@@ -287,7 +305,8 @@ void MusicEditor::markPlayhead(const Value& report) {
 }
 
 bool MusicScores::Score::eligible() const {
-    return !draft && partState != "missing" && partState != "unavailable";
+    return !draft && sourceState != "missing" && sourceState != "unavailable" &&
+           sourceState != "self";
 }
 
 void MusicScores::read(bool keepSelection) {
@@ -312,6 +331,7 @@ void MusicScores::read(bool keepSelection) {
     Value args = Value::object({{"limit", 128}});
     if (track_) args["track"] = track_->str();
     if (mode_ == Mode::Part) args["part"] = anchor_->str();
+    if (mode_ == Mode::Input) args["input"] = anchor_->str();
     const auto& draft = editor_.draft_;
     std::string functions, source;
     bool found = false;
@@ -357,30 +377,43 @@ void MusicScores::read(bool keepSelection) {
                 s.owner = model::trackLabel(song, *track);
             if (auto section = model::sectionAt(song, beat))
                 s.section = song.regions.find(*section)->name;
-            if (const auto* binding = row.find("part")) {
-                s.partState = str(*binding, "status");
-                if (auto part = Id::parse(str(*binding, "item")))
-                    s.partName = partName(song, *part);
-            }
-            if (s.partState == "changed")
-                s.info = "Part changed";
-            else if (s.partState == "current")
-                s.info = "Part up to date";
-            else if (s.partState == "missing")
-                s.info = "Part missing";
-            else if (s.partState == "unavailable")
-                s.info = "Part unavailable";
-            else if (row.find("input"))
-                s.info = "Saved recording";
-            else if (row["adjusted"].size())
-                s.info = "Adjusted controls";
+            // A score can use both a pianist's notes and a recording.
+            // On an update page only the chosen origin affects eligibility.
+            auto origin = [&](std::string_view field, bool recording) {
+                const auto* link = row.find(field);
+                if (!link) return;
+                const auto state = str(*link, "status");
+                if (auto sourceId = Id::parse(str(*link, "item"))) {
+                    if (!s.sourceName.empty()) s.sourceName += " · ";
+                    s.sourceName += sourceName(song, *sourceId, recording);
+                }
+                if (state.empty() || state == "detached") {
+                    if (s.info.empty()) s.info = recording ? "Saved recording" : "Saved part";
+                    return;
+                }
+                if (!s.sourceState.empty() && s.sourceState != "current") {
+                    if (s.sourceState == "changed" && state == "changed") s.info = "Both changed";
+                    return;
+                }
+                s.sourceState = state;
+                s.info = recording ? "Recording" : "Part";
+                s.info += state == "current" ? " up to date" : " " + state;
+            };
+            if (mode_ != Mode::Input) origin("part", false);
+            if (mode_ != Mode::Part) origin("input", true);
+            if (s.info.empty() && row["adjusted"].size()) s.info = "Adjusted controls";
             if (mode_ == Mode::Control) {
                 for (const auto& a : row["adjusted"].asArray())
                     if (a.asString() == name_) s.adjusted = true;
                 // A control update plays the saved part, even if its original is gone.
-                s.partState.clear();
-            } else if (mode_ == Mode::Part)
-                s.ticked = s.partState == "changed" && !s.draft;
+                s.sourceState.clear();
+            } else if (following()) {
+                if (s.id == anchor_) {
+                    s.sourceState = "self";
+                    s.info = "Reads its earlier take";
+                }
+                s.ticked = s.sourceState == "changed" && s.eligible();
+            }
             s.facts = std::move(row);
             rows_.push_back(std::move(s));
         }
@@ -432,7 +465,7 @@ void MusicScores::filter() {
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         const auto& item = rows_[i];
         if (!search.empty() &&
-            fold(item.name + " " + item.owner + " " + item.section + " " + item.partName + " " +
+            fold(item.name + " " + item.owner + " " + item.section + " " + item.sourceName + " " +
                  item.kind + " bar " + std::to_string(item.bar))
                     .find(search) == std::string::npos)
             continue;
@@ -448,16 +481,10 @@ const MusicScores::Score* MusicScores::selected() const {
     return i && *i < filtered_.size() ? &rows_[filtered_[*i]] : nullptr;
 }
 
-std::optional<Id> MusicScores::part() const {
+std::optional<Id> MusicScores::binding(std::string_view field) const {
     const auto* item = selected();
     if (!item || changing()) return {};
-    if (auto* binding = item->facts.find("part")) return Id::parse(str(*binding, "item"));
-    if (item->kind == "midi") {
-        for (const auto& row : rows_)
-            if (const auto* binding = row.facts.find("part");
-                binding && str(*binding, "item") == item->id.str())
-                return item->id;
-    }
+    if (const auto* link = item->facts.find(field)) return Id::parse(str(*link, "item"));
     return {};
 }
 
@@ -500,14 +527,16 @@ void MusicScores::paint(ui::Canvas& c, std::size_t i, const ui::Rect& r, bool ch
          quiet);
     text(title, owner - title - 12, 4, s.name, ink, true);
     text(title, owner - title - 12, 24, s.section, quiet);
-    text(owner, info - owner - 12, 4, s.owner, ink);
+    const double beats = s.facts.find("length")->asDouble();
+    const auto span = number(beats, 5) + (beats == 1 ? " beat" : " beats");
+    text(owner, info - owner - 12, 4, s.owner == s.name ? span : s.owner, ink);
     if (s.facts.find("modified")->asBool())
         text(owner, info - owner - 12, 24, s.kind == "midi" ? "Piano-roll edits" : "Edited", quiet);
     text(info, r.w - info - 10, 4, s.info, s.ticked ? accent : ink, true);
-    std::string sub = s.draft                                         ? "Unwritten draft"
-                      : s.adjusted                                    ? "Already adjusted"
-                      : mode_ != Mode::Control && !s.partName.empty() ? s.partName
-                                                                      : "";
+    std::string sub = s.draft                                           ? "Unwritten draft"
+                      : s.adjusted                                      ? "Already adjusted"
+                      : mode_ != Mode::Control && !s.sourceName.empty() ? s.sourceName
+                                                                        : "";
     if (!s.issue.empty()) sub = s.issue;
     text(info, r.w - info - 10, 24, sub,
          s.issue.empty() && !s.draft ? quiet : theme.color("track-orange"));
@@ -522,7 +551,7 @@ void MusicScores::display() {
     const auto countLabel = countText(count);
     auto heading = std::string("Scores");
     if (mode_ == Mode::Control) heading = "Set " + name_ + " to";
-    if (mode_ == Mode::Part) heading = "Update from " + name_;
+    if (following()) heading = "Update from " + name_;
     if (mode_ == Mode::Here) heading = "At playhead";
     w_.title->setText(heading);
     w_.title->layout.width = mode_ == Mode::Control ? SizeRule::content() : SizeRule::fraction();
@@ -540,8 +569,17 @@ void MusicScores::display() {
     show(*w_.search, !changing());
     show(*w_.edit, !changing());
     enable(*w_.edit, current() && selected());
-    show(*w_.catchUp, part().has_value());
+    show(*w_.catchUp, binding("part").has_value());
     enable(*w_.catchUp, current());
+    show(*w_.recording, binding("input").has_value());
+    enable(*w_.recording, current());
+    const auto* lead = selected();
+    const auto& song = editor_.app_.head();
+    const bool answers =
+        !changing() && current() && lead &&
+        ((lead->kind == "audio" && engine::music_code::recordingReaders(song, lead->id)) ||
+         (lead->kind == "midi" && engine::music_code::readers(song, lead->id).total));
+    show(*w_.answers, answers);
     show(*w_.write, changing() && !writing_ && !done);
     enable(*w_.write, ready_ && editable);
     w_.write->setText("Update " + countLabel);
@@ -563,7 +601,16 @@ void MusicScores::display() {
         summary =
             "Related scores start selected. Adjusted controls keep their settings unless you tick "
             "them.";
-    else if (mode_ == Mode::Part)
+    else if (mode_ == Mode::Input) {
+        const auto* input = rows_.empty() ? nullptr : rows_.front().facts.find("input");
+        if (input && input->find("notice"))
+            summary =
+                "These scores hear the original recording, before playback speed and timing edits.";
+        else
+            summary =
+                "Choose which scores should hear the current recording. Earlier takes keep their "
+                "samples.";
+    } else if (mode_ == Mode::Part)
         summary =
             "Choose the scores that should hear the latest notes and pedal. Each keeps its own "
             "settings.";
@@ -592,6 +639,8 @@ void MusicScores::display() {
             detail += "    •    " + item->info;
     } else if (mode_ == Mode::Here)
         detail = "No written score here. Try All scores or move the playhead and refresh.";
+    else if (mode_ == Mode::Input)
+        detail = "No written scores use this recording.";
     else if (mode_ == Mode::Part)
         detail = "No written scores use this MIDI item.";
     else if (mode_ == Mode::Control)
@@ -602,10 +651,22 @@ void MusicScores::display() {
         notice = message_;
     else if (!changing())
         notice = "Double-click a score or press Enter to edit it.";
-    else if (!count && mode_ == Mode::Part && !rows_.empty() &&
+    else if (following() && selected() && selected()->sourceState == "self")
+        notice = mode_ == Mode::Input
+                     ? "Open this score and choose the current item as Material to sample it again."
+                     : "Open this score and choose the current item as Part to read it again.";
+    else if (following() && selected() &&
+             (selected()->sourceState == "missing" || selected()->sourceState == "unavailable"))
+        notice =
+            mode_ == Mode::Input
+                ? "The saved audio still plays. Open a score and choose a new recording under "
+                  "Material."
+                : "The saved notes still play. Open a score and choose a new MIDI item under Part.";
+    else if (!count && following() && !rows_.empty() &&
              std::all_of(rows_.begin(), rows_.end(),
-                         [](const auto& row) { return row.partState == "current"; }))
-        notice = "All these scores already use the latest notes and pedal.";
+                         [](const auto& row) { return row.sourceState == "current"; }))
+        notice = mode_ == Mode::Input ? "All these scores already use the current recording."
+                                      : "All these scores already use the latest notes and pedal.";
     else if (!count && !rows_.empty())
         notice = "Tick a row or press Enter to include it.";
     else if (!job_.empty())
@@ -653,6 +714,8 @@ void MusicScores::check() {
         if (row.find("midi_hash")) target["expect_midi_hash"] = str(row, "midi_hash");
         if (mode_ == Mode::Part)
             target["expect_part_hash"] = str(*row.find("part"), "current_hash");
+        if (mode_ == Mode::Input)
+            target["expect_input_hash"] = str(*row.find("input"), "current_hash");
         targets.push_back(std::move(target));
     }
     if (!valid)
@@ -664,6 +727,8 @@ void MusicScores::check() {
             Value::object({{"scores", std::move(targets)}, {"job", true}, {"dry_run", true}});
         if (mode_ == Mode::Part)
             checked_["refresh_part"] = true;
+        else if (mode_ == Mode::Input)
+            checked_["refresh_input"] = true;
         else
             checked_["controls"] = Value::object({{name_, amount}});
         auto job = editor_.bus_.execute({"music.revise", checked_, kOrigin});
@@ -742,8 +807,9 @@ void MusicScores::undone() {
     reloadDraft(true);
     read(true);
     redo_ = step;
-    message_ = mode_ == Mode::Part ? "Update undone. The MIDI item still has your edits."
-                                   : "Update undone. The earlier settings are back.";
+    message_ = mode_ == Mode::Input  ? "Update undone. The new recording is still on the lead."
+               : mode_ == Mode::Part ? "Update undone. The MIDI item still has your edits."
+                                     : "Update undone. The earlier settings are back.";
     display();
 }
 
@@ -794,7 +860,7 @@ void MusicScores::poll() {
                 appliedAmount_ = number(controls->find(name_)->asDouble());
             for (auto& item : rows_) {
                 if (!item.ticked) continue;
-                if (mode_ == Mode::Part) item.info = "Updated";
+                if (following()) item.info = "Updated";
                 applied_[item.id] = item.info;
             }
         } else if (current()) {

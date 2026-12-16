@@ -88,7 +88,8 @@ class ItemGestures {
     // Keep the copied version available to item.paste until the clipboard changes.
     std::function<std::shared_ptr<const model::Session>(std::uint64_t)> pinVersion;
     std::function<void(const std::vector<model::Id>&)> onSelection;  // after every change
-    std::function<void(model::Id item)> onOpenMusic, onSampleMusic, onAnswerMusic;
+    std::function<void(model::Id item)> onOpenMusic, onSampleMusic, onAnswerMusic, onUpdateMusic;
+    std::function<std::size_t(model::Id item)> recordingReaders;
     std::function<void(model::Id target, double beat)> onDrawMusic;
     std::function<void(std::optional<model::Id> track, double beat)> onNewMusic;
     std::function<void(model::Id item)> onOpenMidi;  // double-click on a MIDI item
@@ -349,6 +350,8 @@ class ItemGestures {
     std::vector<ui::MenuItem> buildItemMenu(const MenuPlace& place, bool bar);
     // The item the menu acts on: the clicked one if selected, else the first.
     std::optional<model::Id> menuTarget() const;
+    void addRecordingUpdate(std::vector<ui::MenuItem>& items, std::optional<model::Id> target,
+                            const model::Take* heard);
     // dragItems that a trim changes: the ones there and not locked.
     std::vector<model::Id> trimmedItems() const;
     // The clipboard, consolidate/heal, split, mix and MIDI editor entries

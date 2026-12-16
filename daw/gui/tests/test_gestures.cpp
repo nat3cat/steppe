@@ -2542,6 +2542,23 @@ TEST_CASE("arrange music code answers the MIDI item under the pointer or in the 
     CHECK(selected == midi);
 }
 
+TEST_CASE("arrange menu: update the scores that heard this recording from the item or the bar") {
+    Fixture f;
+    if (!f.ok) return;
+    const auto lead = f.itemOnRow(0);
+    std::optional<model::Id> selected;
+    auto& g = f.view->gestures();
+    g.recordingReaders = [&](model::Id id) -> std::size_t { return id == lead ? 3 : 0; };
+    g.onUpdateMusic = [&](model::Id item) { selected = item; };
+    rightClick(f, onItem(f, lead, f.rectOf(lead).y + f.rectOf(lead).h / 2));
+    pick(f, "Update 3 scores");
+    CHECK(selected == lead);
+    selected.reset();
+    barMenu(f, lead);
+    pick(f, "Update 3 scores");
+    CHECK(selected == lead);
+}
+
 TEST_CASE("the Item menu inserts a stretch marker at the cursor and skips MIDI") {
     Fixture f;
     if (!f.ok) return;
