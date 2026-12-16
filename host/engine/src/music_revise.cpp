@@ -124,7 +124,11 @@ Status resolve(EngineApp& host, const Change& change, const std::shared_ptr<Inpu
     options.refreshInput = change.refreshInput;
     e.args.expectInputHash = ref.input;
     auto work = request(host, std::move(options), e.operation());
-    if (!work) return work.error();
+    if (!work) {
+        auto issue = work.error();
+        if (change.refreshInput && issue.path == "/input") issue.path = "/expect_input_hash";
+        return issue;
+    }
     work->inputCache = inputs;
     e.work = std::move(*work);
     auto& selected = *e.work;
@@ -147,6 +151,11 @@ Status resolve(EngineApp& host, const Change& change, const std::shared_ptr<Inpu
     if (const auto& input = selected.recipe.input) {
         auto info = describeInput(selected.snapshot, *input);
         if (input->item && targets.contains(input->item->str())) {
+            if (change.refreshInput && input->item == selected.item)
+                return Error("music.input", "this score reads an earlier take of itself",
+                             "/expect_input_hash",
+                             "use music.write with input set to this item's ID to sample its "
+                             "current output again, or choose a different audio item");
             if (change.refreshInput)
                 return Error("music.input", "the audio source is also being revised",
                              "/expect_input_hash",

@@ -103,6 +103,10 @@ json::Value describeInput(const model::Session& s, const model::MusicInput& save
     } else if (auto now = selectRecording(s, id)) {
         out["status"] = saved == now->range ? "current" : "changed";
         out["current_hash"] = rangeHash(now->range);
+        if (now->timing)
+            out["notice"] =
+                "Material uses the original recording's timing. To include playback "
+                "timing edits, consolidate a copy of the item first.";
     } else {
         out["status"] = "unavailable";
     }
@@ -138,10 +142,6 @@ Status bindInput(Request& work, const std::optional<std::string>& selector) {
             if (!selected) return selected.error();
             binding = std::move(selected->range);
             work.inputMedia = selected->media;
-            if (selected->timing)
-                work.inputNotice =
-                    "Material uses the original recording's timing. Consolidate the item first to "
-                    "include edits to its timing.";
         }
     }
     if (!binding) return {};

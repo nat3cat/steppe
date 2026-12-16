@@ -109,8 +109,8 @@ struct AnswerRig : Rig {
         const auto* bound = row.find("input");
         REQUIRE(bound);
         auto out = Value::object();
-        for (const char* key :
-             {"hash", "first_frame", "frames", "range_hash", "item", "status", "current_hash"})
+        for (const char* key : {"hash", "first_frame", "frames", "range_hash", "item", "status",
+                                "current_hash", "notice"})
             if (const auto* value = bound->find(key)) out[key] = *value;
         return out;
     }
@@ -449,12 +449,45 @@ TEST_CASE_FIXTURE(AnswerRig, "music answers: a lead that is gone can still be he
         CHECK(saved(song) == written);
         CHECK(sound(song[0]) == .25);
     }
-    refused(refresh(song), 0);
+    CHECK(refused(refresh(song), 0).path.ends_with("/scores/0/expect_input_hash"));
     ask("music.write", ref(song[0]));  // the saved recording is enough to generate it again
     CHECK(get(song[0])["recipe"] == *written[0].find("recipe"));
     run("history.undo");
     run("history.undo");
     CHECK(input(song[0]) == bound);
+}
+
+TEST_CASE_FIXTURE(AnswerRig,
+                  "music answers: changed playback timing is visible through an update") {
+    const auto lead = write(score(kQuiet));
+    const auto song = answers(lead);
+    auto take = get(lead)["take"];
+    CHECK_FALSE(input(song.front()).find("notice"));
+    ask("take.set", Value::object({{"take", take}, {"playrate", 2}}));
+    ask("item.set", with(ref(lead), "length", 1));
+    auto timing = input(song.front());
+    CHECK(timing["status"] == "current");
+    REQUIRE(timing.find("notice"));
+    CHECK(timing["notice"].asString().find("original recording") != std::string::npos);
+    for (bool check : {true, false}) {
+        auto change = refresh(song);
+        auto result = check ? dry(change) : revise(change);
+        REQUIRE(result["ready"] == true);
+        for (auto& row : result["scores"].asArray())
+            CHECK(row["input"]["notice"] == timing["notice"]);
+    }
+}
+
+TEST_CASE_FIXTURE(AnswerRig, "music answers: sampling the same item again is an explicit write") {
+    const auto lead = write(score(kQuiet));
+    auto resample = with(with(ref(lead), "source", "emit(sample(t)*.5,0,2,1)"), "input", lead);
+    ask("music.write", resample);
+    CHECK(sound(lead) == .125);
+    auto error = refused(refresh({lead}), 0);
+    CHECK(error.hint.find("music.write") != std::string::npos);
+    CHECK(error.path.ends_with("/scores/0/expect_input_hash"));
+    ask("music.write", resample);
+    CHECK(sound(lead) == .0625);
 }
 
 TEST_CASE_FIXTURE(AnswerRig, "music answers: a chain always reads an explicit saved performance") {

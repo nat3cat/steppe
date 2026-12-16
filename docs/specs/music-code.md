@@ -477,7 +477,9 @@ Choose one or more of the following changes.
   `input.current_hash` on **each** entry for this operation only.
   It can be combined with `refresh_part`. An unknown or unavailable
   origin, a stale interval or refreshing from a lead also being
-  revised blocks the group. If the group changes both a lead and an
+  revised blocks the group. A score can sample its own earlier take.
+  To feed the result back in, use `music.write` with `input` set to
+  the same item explicitly. If the group changes both a lead and an
   answer without refreshing, the answer keeps its samples. Its
   `input.status` is `pending` during the check, with no `current_hash`.
   The check cannot predict the hash of an unrendered WAV. The write
@@ -1188,6 +1190,10 @@ of that item would read the same range (`current`) or another
 offers a usable audio range (`unavailable`). The first two cases
 include `current_hash` for the interval available now. This compares
 project metadata without touching the files or running a program.
+A play-rate edit, stretch markers or a negative start offset on that item
+add `input.notice` about the original timing, including in the check and
+result of a group update. A range can be current even when the arrangement
+plays the recording at another speed.
 
 On an individual score action `expect_input_hash` guards the range
 being used. Use `input.range_hash` from the check with the same

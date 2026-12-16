@@ -330,7 +330,6 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
         out["input"]["channels"] = media.channels;
         out["input"]["seconds"] = range.frames / media.sampleRate;
         if (!work.sampleInput.empty()) out["input"]["selector"] = work.sampleInput;
-        if (!work.inputNotice.empty()) out["input"]["notice"] = work.inputNotice;
         if (range.firstFrame + range.frames > media.frames) out["input"]["wrap"] = true;
         if (score.hitCount) out["input"]["hits"] = *score.hitCount;
     }

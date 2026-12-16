@@ -26,7 +26,7 @@ struct Request {
     std::optional<Lane> lane;
     std::optional<Id> inputRef, inputMedia, partRef;
     std::optional<json::Value> partInfo;
-    std::string inputNotice, libraryHash, recipeHash;
+    std::string libraryHash, recipeHash;
     std::shared_ptr<InputCache> inputCache;
     std::shared_ptr<VoiceCache> voiceCache;
     std::shared_ptr<const VoiceFile> voiceFile, recording;
