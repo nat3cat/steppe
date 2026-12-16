@@ -88,7 +88,7 @@ add_library(gui-app STATIC app/shell.cpp app/clip_context_edit.cpp app/take_foll
   app/music_editor.cpp app/music_inside.cpp app/music_inspection.cpp app/music_keyboard.cpp app/music_gesture.cpp app/music_library_window.cpp app/music_phrase.cpp app/music_report.cpp app/rack_window.cpp)
 target_include_directories(gui-app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(gui-app PUBLIC supple::gui-persistence supple::gui-service-watcher supple::gui-actions supple::gui-views supple::gui-ui supple::gui-platform
-                      supple::engine supple::diagnostics supple::control-protocol supple::core-params supple::product-info SDL3::SDL3)
+                      supple::engine supple::diagnostics supple::control-protocol supple::core-params supple::product-info SDL3::SDL3 PRIVATE supple::lua-source)
 supple_target_defaults(gui-app)
 supple_precompile(gui-app supple/engine/app.h supple/ui/root.h)
 

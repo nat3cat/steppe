@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/lua/decimal.h>
 #include <supple/lua/source.h>
 
 #include <string>
@@ -68,4 +69,47 @@ TEST_CASE("Lua text: a long delimiter is matched exactly") {
     const auto equals = std::string(8000, '=');
     const auto text = "[" + equals + "[ ]====]" + equals + "]";
     check(text, {{Kind::LongString, text}});
+}
+
+TEST_CASE("dragging a Lua digit preserves the chosen place and spelling") {
+    const std::string code = "α = 2.02 * pitch - .50";
+    const auto x = code.find("2.02");
+    auto d = decimalAt(code, x + 3);
+    REQUIRE(d);
+    CHECK(d->begin() == x);
+    CHECK(d->end() == x + 4);
+    CHECK(d->shifted(12) == "2.14");
+    CHECK(d->shifted(-1, true) == "2.019");
+    CHECK(d->shifted(0, true) == "2.02");
+    CHECK(decimalAt(code, x)->shifted(-3) == "0.00");
+    CHECK(decimalAt(code, x + 1)->shifted(2) == "2.22");
+    CHECK(decimalAt(code, x + 2)->shifted(2, true) == "2.04");
+    d = decimalAt(code, code.size() - 3);
+    REQUIRE(d);
+    CHECK(d->shifted(1) == ".60");
+    CHECK(d->shifted(5) == "1.00");
+    CHECK(d->shifted(-50) == ".00");
+    CHECK(decimalAt("440", 0)->shifted(1) == "540");
+    CHECK(decimalAt("440", 2)->shifted(3, true) == "440.3");
+    CHECK(decimalAt("001.1", 2)->shifted(9) == "010.1");
+    CHECK(decimalAt("2.", 0)->shifted(-1) == "1.");
+    CHECK(decimalAt("2.", 1)->shifted(-1) == "1.9");
+    CHECK(decimalAt("2.", 1)->shifted(1, true) == "2.01");
+    CHECK(decimalAt("-0", 1)->shifted(-1, true) == "0");
+    CHECK(decimalAt("999999999999999", 0)->shifted(10001) == "1000999999999999999");
+    CHECK(decimalAt("999999999999999.", 15)->shifted(1, true) == "999999999999999.01");
+}
+
+TEST_CASE("decimals are never offered on strings, comments, names or other numeric forms") {
+    for (const std::string s :
+         {"", "phase2", "-- 3.5", "--[=[ 456 ]=]", "[[2.02]]", "'x42'", "\"A4\"", "0xff", "0x1p3",
+          "2e-3", "4E6", "2.2.2", ".", "5oops", "1234567891234567"})
+        for (std::size_t i = 0; i <= s.size(); ++i) {
+            CAPTURE(s);
+            CAPTURE(i);
+            CHECK_FALSE(decimalAt(s, i));
+        }
+    CHECK_FALSE(decimalAt("v=-2.02", 2));
+    CHECK_FALSE(decimalAt("1+2", 1));
+    CHECK(decimalAt(std::string("1--2"), 0)->shifted(1) == "2");
 }

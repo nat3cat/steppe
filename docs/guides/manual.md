@@ -775,6 +775,16 @@ little keyboard. **Test key** means you’re hearing a new strike.
   **Escape** in the list to return to your previous place. The buttons
   let you hear an idea. To keep it, change the code and write a take.
 
+Try **Ctrl+drag** on a digit in the code (**Cmd+drag** on Mac). Grab the
+last digit in `2.02` to change it in hundredths. Hold **Shift** for
+thousandths. Dragging the first digit changes the whole number. Release
+to hear the result, press **Escape** during the drag to cancel or undo
+the change in one step. A minus sign stays where you wrote it.
+
+With Loop and In mix off, try this after jumping from a note to its
+source. You’ll hear that note again. Press **Ctrl+Enter** to put the
+change back in the context of the phrase.
+
 ### Make room for a voice
 
 Show the backing track’s **Volume** lane. Right-click the lane at the

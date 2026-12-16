@@ -377,8 +377,8 @@ MusicInside::MusicInside() : Node("music.trace") {
     title_->layout.width = SizeRule::fraction();
     count_ = &label(header, "music.trace.count", "");
     count_->layout.width = SizeRule::content();
-    back_ = &button(header, "music.trace.prev", "‹", [this] { move(stages_->first - kPage); }, 28);
-    next_ = &button(header, "music.trace.next", "›", [this] { move(stages_->first + kPage); }, 28);
+    back_ = &button(header, "music.trace.prev", "←", [this] { move(stages_->first - kPage); }, 28);
+    next_ = &button(header, "music.trace.next", "→", [this] { move(stages_->first + kPage); }, 28);
     details_ = &button(
         header, "music.trace.detail", "All steps",
         [this] {

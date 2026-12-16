@@ -98,7 +98,7 @@ class MusicEditor {
         int key = -1;
         double velocity = 1;
         std::string tap = {}, without = {};
-        bool followStrike = false;
+        bool followStrike = false, tuning = false;
     };
     struct Job {
         std::string id;
@@ -185,7 +185,7 @@ class MusicEditor {
     std::string alert_;
     bool checkAlert_ = false, pendingControls_ = false;
     bool emptyWrite_ = false;
-    Request audition_, strike_{Action::Preview};
+    Request audition_, strike_{Action::Preview}, tuning_{Action::Preview};
     std::string traceJob_;
     std::string checkedSource_;
     std::uint64_t takeRev_ = 0, itemRev_ = 0, sourceRev_ = 0;

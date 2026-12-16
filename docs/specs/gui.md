@@ -2557,6 +2557,25 @@ local undo and redo, including when focus is on a slider. Group a drag as
 one change. Use platform shortcut labels. Keep errors visible over hover
 hints. A blank program gets a starting hint.
 
+An opt-in `TextArea::onAdjust` accepts a Ctrl+drag on a glyph and returns
+a token range and an absolute displacement-to-text function. Selection
+and text are provisional until release. Escape, a cancelled pointer,
+focus change or replacement text restores the original. Release records
+one undo point, calls `onChange`, then `onAdjusted` only for a real change.
+While `adjusting()`, keyboard input stays local and the draft remains
+unchanged. A read-only field never offers the gesture.
+
+The music editor uses `lua::source::decimalAt` on the original UTF-8
+bytes. A step of six design pixels adjusts the chosen digit by one,
+or a tenth of that with Shift. The decimal point picks tenths. Accept
+plain decimals up to 15 digits, preserving the written precision.
+Treat the sign as an operator and stop at magnitude zero. Skip
+hexadecimal numbers, exponents, malformed tokens, comments and strings.
+After release, check the new code. With a device, audition the chosen
+strike if it still exists or the score otherwise. Loop and In mix ask
+for the full preview. Reports update in place. The gesture never writes
+a take.
+
 The Library popup lists local programs, searches by name and shows the
 selected revision as read-only Lua. Positioning a `TextArea` caret before
 layout defers scrolling to the first paint with a usable viewport. Reading

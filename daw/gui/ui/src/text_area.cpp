@@ -81,6 +81,7 @@ void TextArea::reindex() {
     for (std::size_t i = 0; i < text_.size(); ++i)
         if (text_[i] == '\n') lines_.push_back(i + 1);
     spansStale_ = true;
+    measured_.clear();
 }
 
 // One pass over the whole text: a long string or comment above the visible
@@ -160,6 +161,7 @@ std::pair<int, int> TextArea::caretLineColumn() const {
 }
 
 void TextArea::setText(std::string text) {
+    endAdjust(false);
     if (text == text_) return;
     const int line = lineOf(caret_), column = columnOf(caret_);
     text_ = std::move(text);
@@ -290,7 +292,27 @@ void TextArea::paint(Canvas& c) {
     const auto [s0, s1] = selection();
     const float x0 = box.x - scrollX_;
     auto yOf = [&](int line) { return box.y + static_cast<float>(line) * lineH_ - scrollY_; };
-    auto xOf = [&](std::size_t byte) { return x0 + static_cast<float>(columnOf(byte)) * charW_; };
+    measured_.clear();
+    if (onAdjust && !readOnly) {
+        for (int line = first; line <= last; ++line) {
+            const std::size_t ls = lineStart(line);
+            const std::string_view s = std::string_view(text_).substr(ls, lineEnd(line) - ls);
+            if (std::all_of(s.begin(), s.end(), [](char ch) { return ch >= ' ' && ch <= '~'; }))
+                continue;
+            c.save();
+            measured_.push_back({line, c.carets(s, Font::Mono, fontSize_, 0)});
+            c.restore();
+        }
+    }
+    auto xOf = [&](std::size_t byte) {
+        if (adjust_) {
+            const int line = lineOf(byte);
+            if (const auto* carets = measured(line))
+                for (const auto& [at, x] : *carets)
+                    if (lineStart(line) + at == byte) return x0 + x;
+        }
+        return x0 + static_cast<float>(columnOf(byte)) * charW_;
+    };
 
     c.save();
     c.clip({b.x, box.y, b.w, box.h});
@@ -366,22 +388,112 @@ std::size_t TextArea::hit(Point p) const {
     return byteAt(line, column);
 }
 
-void TextArea::snapshot(bool typing) {
+const std::vector<std::pair<std::size_t, float>>* TextArea::measured(int line) const {
+    for (const Measured& m : measured_)
+        if (m.line == line) return &m.carets;
+    return nullptr;
+}
+
+std::optional<std::size_t> TextArea::glyphAt(Point p) const {
+    const Rect box = textBox();
+    if (!box.contains(p)) return std::nullopt;
+    const int line = static_cast<int>(std::floor((p.y - box.y + scrollY_) / lineH_));
+    if (line < 0 || line >= lineCount()) return std::nullopt;
+    const float x = p.x - box.x + scrollX_;
+    if (const auto* carets = measured(line)) {
+        for (std::size_t i = 1; i < carets->size(); ++i)
+            if (x < (*carets)[i].second) return lineStart(line) + (*carets)[i - 1].first;
+        return std::nullopt;
+    }
+    const std::size_t at = byteAt(line, static_cast<int>(std::floor(x / charW_)));
+    return at < lineEnd(line) ? std::optional(at) : std::nullopt;
+}
+
+bool TextArea::beginAdjust(const PointerEvent& e) {
+    if (!(e.mods & kCtrl) || readOnly || !onAdjust || !composing_.empty()) return false;
+    const auto byte = glyphAt(e.pos);
+    if (!byte) return false;
+    // The callback may replace itself, the text or the area.
+    const std::weak_ptr<char> alive = life_;
+    const auto callback = onAdjust;
+    const std::string text = text_;
+    auto token = callback(text, *byte);
+    if (alive.expired()) return true;
+    if (!token || !token->render || readOnly || text_ != text) return false;
+    auto boundary = [&](std::size_t i) { return i == text.size() || !continuation(text[i]); };
+    if (token->begin > *byte || token->end <= *byte || token->end > text.size() ||
+        !boundary(token->begin) || !boundary(token->end))
+        return false;
+    adjust_ = Adjusting{std::move(*token), {text, caret_, anchor_}, e.pos.x, e.pos.x};
+    anchor_ = adjust_->token.begin;
+    caret_ = adjust_->token.end;
+    dragging_ = false;
+    typingBurst_ = false;
+    wantColumn_ = -1;
+    invalidate();
+    return true;
+}
+
+// The view stays where it is: the text must not slide under the pointer.
+void TextArea::adjustTo(const PointerEvent& e) {
+    Adjustment& token = adjust_->token;
+    const std::string with = token.render(e.pos.x - adjust_->pressX, e.mods);
+    adjust_->x = e.pos.x;
+    text_.replace(token.begin, token.end - token.begin, with);
+    token.end = token.begin + with.size();
+    reindex();
+    anchor_ = token.begin;
+    caret_ = token.end;
+    invalidate();
+}
+
+void TextArea::endAdjust(bool commit) {
+    if (!adjust_) return;
+    const Adjusting done = std::move(*adjust_);
+    adjust_.reset();
+    invalidate();
+    if (commit && text_ == done.before.text) return;  // the token stays selected
+    std::string edited = std::exchange(text_, done.before.text);
+    reindex();
+    caret_ = done.before.caret;
+    anchor_ = done.before.anchor;
+    if (!commit) return;
+    if (!snapshot(false)) return;
+    text_ = std::move(edited);
+    reindex();
+    anchor_ = done.token.begin;
+    caret_ = done.token.end;
+    wantColumn_ = -1;
+    ensureCaretVisible();
+    const std::weak_ptr<char> alive = life_;
+    if (auto callback = onChange) {
+        const std::string text = text_;
+        callback(text);
+    }
+    if (alive.expired()) return;
+    if (auto callback = onAdjusted) callback();
+}
+
+bool TextArea::snapshot(bool typing) {
     const auto now = std::chrono::steady_clock::now();
     // Consecutive typing within a second is one undo step.
     if (typing && typingBurst_ && now - lastTyping_ < kBurst) {
         lastTyping_ = now;
-        return;
+        return true;
     }
-    if (onUndoPoint)
-        onUndoPoint();
-    else {
+    if (auto callback = onUndoPoint) {
+        const std::weak_ptr<char> alive = life_;
+        const auto before = text_;
+        callback();
+        if (alive.expired() || text_ != before || readOnly) return false;
+    } else {
         undo_.push_back({text_, caret_, anchor_});
         if (undo_.size() > 200) undo_.erase(undo_.begin());
     }
     redo_.clear();
     typingBurst_ = typing;
     lastTyping_ = now;
+    return true;
 }
 
 void TextArea::undo(bool redo) {
@@ -407,7 +519,7 @@ void TextArea::undo(bool redo) {
 
 void TextArea::replace(std::size_t from, std::size_t to, std::string_view with, bool typing) {
     if (readOnly) return;
-    snapshot(typing);
+    if (!snapshot(typing)) return;
     text_.replace(from, to - from, with);
     reindex();
     caret_ = anchor_ = from + with.size();
@@ -432,7 +544,12 @@ void TextArea::moveTo(std::size_t pos, bool extend, bool keepColumn) {
 bool TextArea::onPointer(const PointerEvent& e) {
     switch (e.type) {
         case PointerEvent::Type::Down: {
+            if (adjust_) {  // another button, or a release that never came
+                endAdjust(false);
+                if (e.button != 1) return true;
+            }
             if (e.button != 1) return false;
+            if (beginAdjust(e)) return true;
             const std::size_t at = hit(e.pos);
             if (e.clicks >= 3) {
                 const int line = lineOf(at);
@@ -453,11 +570,25 @@ bool TextArea::onPointer(const PointerEvent& e) {
             return true;
         }
         case PointerEvent::Type::Move:
+            if (adjust_) {
+                if (readOnly)
+                    endAdjust(false);
+                else
+                    adjustTo(e);
+                return true;
+            }
             if (dragging_) moveTo(hit(e.pos), true);
             return dragging_;
         case PointerEvent::Type::Cancel:
         case PointerEvent::Type::Up:
             dragging_ = false;
+            if (adjust_) {
+                const bool commit = e.type == PointerEvent::Type::Up && e.button == 1 && !readOnly;
+                // Where the last move left it, the value on show stands, even
+                // when the modifiers were let go before the button.
+                if (commit && e.pos.x != adjust_->x) adjustTo(e);
+                endAdjust(commit);  // may remove the area
+            }
             return true;
         case PointerEvent::Type::Wheel: {
             if (e.mods & kShift)
@@ -475,6 +606,24 @@ bool TextArea::onPointer(const PointerEvent& e) {
 }
 
 bool TextArea::onKey(const KeyEvent& e) {
+    if (adjust_) {  // the drag holds the text; its modifiers pass
+        switch (e.key) {
+            case SDLK_LCTRL:
+            case SDLK_RCTRL:
+            case SDLK_LSHIFT:
+            case SDLK_RSHIFT:
+            case SDLK_LALT:
+            case SDLK_RALT:
+            case SDLK_LGUI:
+            case SDLK_RGUI:
+                return false;
+            case SDLK_ESCAPE:
+                endAdjust(false);
+                return true;
+            default:
+                return true;
+        }
+    }
     const bool shift = e.mods & kShift, ctrl = e.mods & kCtrl;
     const auto [s0, s1] = selection();
     const int line = lineOf(caret_);
@@ -608,6 +757,7 @@ bool TextArea::onKey(const KeyEvent& e) {
 }
 
 bool TextArea::onText(std::string_view text) {
+    if (adjust_) return true;
     composing_.clear();
     const auto [s0, s1] = selection();
     replace(s0, s1, text, true);
@@ -615,7 +765,7 @@ bool TextArea::onText(std::string_view text) {
 }
 
 bool TextArea::onComposition(std::string_view text, int cursor) {
-    if (readOnly) text = {};
+    if (readOnly || adjust_) text = {};
     composing_ = std::string(text);
     composingCursor_ = std::clamp(cursor, 0, static_cast<int>(composing_.size()));
     invalidate();
@@ -624,6 +774,7 @@ bool TextArea::onComposition(std::string_view text, int cursor) {
 
 void TextArea::onFocus(bool focused) {
     if (!focused) {
+        endAdjust(false);
         composing_.clear();
         dragging_ = false;
         typingBurst_ = false;

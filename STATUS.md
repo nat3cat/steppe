@@ -55,7 +55,8 @@ WASAPI/ASIO/WinMM, Win32).
   Right-click a note or call `music.trace` to follow a strike from its
   source to the output. Compare taps, bypass a filter or mute one input
   to a sum. The code stays intact while you listen. A source patch can
-  revise one or more expressions and keep tuned controls.
+  revise one or more expressions and keep tuned controls. Ctrl+drag a
+  digit in the editor to tune it and hear the selected note again.
   [A House on the Water](docs/demos/house-on-the-water/) builds a complete
   example session with both a mix and a one-program arrangement. Named voices
   become Script Player instruments with keyboard and piano-roll control.

@@ -13,7 +13,9 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -1359,6 +1361,338 @@ TEST_CASE("a text area made read-only keeps its undo for when it is editable aga
     CHECK(area.text() == "a");
 }
 
+namespace {
+
+// A text area whose runs of digits a Ctrl+drag changes, by one a unit (ten
+// with Shift), and the calls it makes, in order.
+struct AdjustArea {
+    Root root{*fixture().window, fixture().fonts, Theme::dark()};
+    TextArea* area = nullptr;
+    float cell = 0, row = 0;
+    std::vector<std::string> log;
+    std::vector<std::size_t> asked;
+
+    explicit AdjustArea(const std::string& text) {
+        auto content = std::make_unique<Node>("root");
+        content->layout.dir = Layout::Dir::Column;
+        area = &content->emplace<TextArea>("area", text);
+        area->layout.height = SizeRule::fraction();
+        area->onChange = [this](const std::string& s) { log.push_back("change " + s); };
+        area->onUndoPoint = [this] { log.push_back("undo " + area->text()); };
+        area->onAdjusted = [this] { log.push_back("adjusted " + area->text()); };
+        area->onAdjust = [this](std::string_view s,
+                                std::size_t byte) -> std::optional<TextArea::Adjustment> {
+            asked.push_back(byte);
+            auto digit = [s](std::size_t i) { return i < s.size() && s[i] >= '0' && s[i] <= '9'; };
+            if (!digit(byte)) return std::nullopt;
+            std::size_t a = byte, z = byte;
+            while (a > 0 && digit(a - 1)) --a;
+            while (digit(z)) ++z;
+            const int value = std::stoi(std::string(s.substr(a, z - a)));
+            return TextArea::Adjustment{
+                a, z, [value](float dx, unsigned mods) {
+                    const int step = (mods & kShift) ? 10 : 1;
+                    return std::to_string(value + step * static_cast<int>(std::lround(dx)));
+                }};
+        };
+        root.setContent(std::move(content));
+        root.frame(false);
+        const Theme theme = Theme::dark();
+        Canvas canvas(fixture().window->vg(), fixture().fonts, theme);
+        cell = canvas.textWidth("M", Font::Mono, theme.type("mono"));
+        row = std::round(theme.type("mono") * 1.5f);
+    }
+    // `column` in cells from the text's left edge, at the middle of the line.
+    Point at(float column, int line = 0) const {
+        const float gutter = area->lineNumbers ? 2 * cell + 18 : 0;
+        return {area->bounds().x + gutter + 6 + column * cell,
+                area->bounds().y + 6 + (static_cast<float>(line) + 0.5f) * row};
+    }
+    void down(Point p, unsigned mods = kCtrl) {
+        root.pointer({PointerEvent::Type::Down, p, 1, 1, mods});
+    }
+    void move(Point p, unsigned mods = kCtrl) {
+        root.pointer({PointerEvent::Type::Move, p, 0, 1, mods});
+    }
+    void up(Point p, unsigned mods = kCtrl) {
+        root.pointer({PointerEvent::Type::Up, p, 1, 1, mods});
+    }
+};
+
+using Selection = std::pair<std::size_t, std::size_t>;
+
+}  // namespace
+
+TEST_CASE("a Ctrl+drag adjusts the token under the pointer as one edit") {
+    REQUIRE_GL();
+    AdjustArea t("a 10 b\nc 98 d");
+    t.area->setCaret(1);
+    const Point press = t.at(2.5f, 1);
+    t.down(press);
+    CHECK(t.area->adjusting());
+    CHECK(t.asked == std::vector<std::size_t>{9});
+    CHECK(t.area->selection() == Selection{9, 11});
+    auto by = [&](float dx) { return Point{press.x + dx, press.y}; };
+    t.move(by(1));
+    CHECK(t.area->text() == "a 10 b\nc 99 d");
+    t.move(by(2));  // a longer replacement
+    CHECK(t.area->text() == "a 10 b\nc 100 d");
+    CHECK(t.area->selection() == Selection{9, 12});
+    t.move(by(2), kCtrl | kShift);  // from the press, with the modifiers held now
+    CHECK(t.area->text() == "a 10 b\nc 118 d");
+    t.move({press.x - 95, press.y + 500});  // only the horizontal distance counts
+    CHECK(t.area->text() == "a 10 b\nc 3 d");
+    CHECK(t.area->selection() == Selection{9, 10});
+    CHECK(t.area->adjusting());
+    CHECK(t.log.empty());  // provisional
+    t.up({press.x - 95, press.y + 500}, 0);
+    CHECK_FALSE(t.area->adjusting());
+    CHECK(t.log == std::vector<std::string>{"undo a 10 b\nc 98 d", "change a 10 b\nc 3 d",
+                                            "adjusted a 10 b\nc 3 d"});
+    CHECK(t.area->selection() == Selection{9, 10});
+    t.move(by(40));  // over
+    CHECK(t.area->text() == "a 10 b\nc 3 d");
+    CHECK(t.asked.size() == 1);
+
+    // A release further on than the last move ends where it was.
+    t.log.clear();
+    t.down(press);
+    t.up(by(4));
+    CHECK(t.area->text() == "a 10 b\nc 7 d");
+    CHECK(t.log.size() == 3);
+
+    // Back at the start, or never moved: no edit.
+    t.log.clear();
+    t.down(press);
+    t.move(by(5));
+    t.move(press);
+    t.up(press);
+    t.down(press);
+    t.up(press);
+    CHECK_FALSE(t.area->adjusting());
+    CHECK(t.area->text() == "a 10 b\nc 7 d");
+    CHECK(t.log.empty());
+}
+
+TEST_CASE("an adjustment is one step of the text area's own undo") {
+    REQUIRE_GL();
+    AdjustArea t("v 10");
+    t.area->onUndoPoint = nullptr;
+    t.area->setCaret(1);
+    const Point press = t.at(2.5f);
+    t.down(press);
+    for (int i = 1; i <= 5; ++i) t.move({press.x + static_cast<float>(i), press.y});
+    t.up({press.x + 5, press.y});
+    CHECK(t.area->text() == "v 15");
+    t.root.key(SDLK_Z, kCtrl);
+    CHECK(t.area->text() == "v 10");
+    CHECK(t.area->selection() == Selection{1, 1});
+    t.root.key(SDLK_Z, kCtrl);
+    CHECK(t.area->text() == "v 10");
+    t.root.key(SDLK_Y, kCtrl);
+    CHECK(t.area->text() == "v 15");
+}
+
+TEST_CASE("an adjustment starts only on a glyph of the text") {
+    REQUIRE_GL();
+    AdjustArea t("°1 x2\n\n3");
+    auto ask = [&](Point p) {
+        t.asked.clear();
+        t.down(p);
+        t.up(p);
+        return t.asked;
+    };
+    using Bytes = std::vector<std::size_t>;
+    CHECK(ask(t.at(0.9f)) == Bytes{0});  // the glyph, not the caret nearest to it
+    CHECK(ask(t.at(1.1f)) == Bytes{2});
+    CHECK(ask(t.at(1.9f)) == Bytes{2});
+    CHECK(ask(t.at(4.9f)) == Bytes{5});
+    CHECK(ask(t.at(0.9f, 2)) == Bytes{8});
+    CHECK(ask(t.at(5.5f)).empty());      // past the line's end
+    CHECK(ask(t.at(0.5f, 1)).empty());   // an empty line
+    CHECK(ask(t.at(0.5f, 3)).empty());   // below the text
+    CHECK(ask(t.at(-1.5f, 2)).empty());  // the gutter
+
+    // A character from another face is not one cell wide: the glyph drawn
+    // under the pointer is meant all the same.
+    const std::string wide = "\xE2\x80\xA6\xE2\x80\xA6\xE2\x80\xA6\xE2\x80\xA6";
+    t.area->setText(wide + "12 34");
+    t.root.frame(false);
+    const Theme theme = Theme::dark();
+    Canvas canvas(fixture().window->vg(), fixture().fonts, theme);
+    const float before = canvas.textWidth(wide, Font::Mono, theme.type("mono"));
+    const std::vector<std::pair<float, std::size_t>> glyphs = {
+        {0.5f, 12}, {1.5f, 13}, {3.5f, 15}, {4.5f, 16}};
+    for (const auto& glyph : glyphs)
+        CHECK(ask(t.at(before / t.cell + glyph.first)) == Bytes{glyph.second});
+    CHECK(t.log.empty());
+}
+
+TEST_CASE("a declined or unusable adjustment leaves the press to the selection") {
+    REQUIRE_GL();
+    AdjustArea t("°10 word");
+    auto drags = [&](unsigned mods) {
+        t.area->setCaret(0);
+        t.down(t.at(1.1f), mods);
+        CHECK_FALSE(t.area->adjusting());
+        t.move(t.at(5.1f), mods);
+        t.up(t.at(5.1f), mods);
+        CHECK(t.area->selection() == Selection{2, 6});
+        CHECK(t.area->text() == "°10 word");
+    };
+    drags(0);
+    CHECK(t.asked.empty());  // a plain drag never asks
+    auto render = [](float, unsigned) { return std::string("!"); };
+    const std::size_t npos = std::string::npos;
+    std::optional<TextArea::Adjustment> answer;
+    t.area->onAdjust = [&](std::string_view, std::size_t) { return answer; };
+    drags(kCtrl);
+    const std::vector<Selection> unusable = {{2, 2}, {3, 4},  {0, 2},    {1, 4},
+                                             {4, 2}, {2, 10}, {2, npos}, {npos, npos}};
+    for (const Selection& range : unusable) {
+        CAPTURE(range.first);
+        CAPTURE(range.second);
+        answer = TextArea::Adjustment{range.first, range.second, render};
+        drags(kCtrl);
+    }
+    answer = TextArea::Adjustment{2, 4, {}};  // nothing to show
+    drags(kCtrl);
+    answer = TextArea::Adjustment{2, 4, render};
+    t.area->readOnly = true;
+    drags(kCtrl);
+    t.area->readOnly = false;
+    t.area->onAdjust = nullptr;
+    drags(kCtrl);
+    CHECK(t.log.empty());
+
+    // While composing, the glyphs on show are not all the text's.
+    t.area->onAdjust = [&](std::string_view, std::size_t) { return answer; };
+    t.root.composition("に", 3);
+    t.down(t.at(1.5f));
+    CHECK_FALSE(t.area->adjusting());
+    t.up(t.at(1.5f));
+    t.root.composition("", 0);
+
+    // An end inside a character: "°" from its first byte to its second.
+    answer = TextArea::Adjustment{0, 1, render};
+    t.down(t.at(0.5f));
+    CHECK_FALSE(t.area->adjusting());
+    t.up(t.at(0.5f));
+    answer = TextArea::Adjustment{0, 2, render};
+    t.down(t.at(0.5f));
+    CHECK(t.area->adjusting());
+    t.move(t.at(1.5f));
+    CHECK(t.area->text() == "!10 word");
+    t.root.focus(nullptr);
+    CHECK(t.area->text() == "°10 word");
+}
+
+TEST_CASE("an abandoned adjustment puts the text back without an edit") {
+    REQUIRE_GL();
+    AdjustArea t("v 10 w");
+    int cancels = 0;
+    t.area->onCancel = [&] { ++cancels; };
+    const Point press = t.at(2.5f), far{press.x + 30, press.y};
+    auto start = [&] {
+        t.area->setCaret(1);
+        t.area->setCaret(5, true);
+        t.down(press);
+        t.move(far);
+        REQUIRE(t.area->adjusting());
+        REQUIRE(t.area->text() == "v 40 w");
+    };
+    auto restored = [&] {
+        CHECK_FALSE(t.area->adjusting());
+        CHECK(t.area->text() == "v 10 w");
+        CHECK(t.area->selection() == Selection{1, 5});
+        t.move({far.x + 9, far.y});  // the rest of the drag does nothing
+        t.up(far);
+        CHECK(t.area->text() == "v 10 w");
+        CHECK(t.area->selection() == Selection{1, 5});
+        CHECK(t.log.empty());
+    };
+    start();
+    t.root.key(SDLK_ESCAPE);
+    CHECK(cancels == 0);  // Escape ended the drag, and only that
+    restored();
+    start();
+    t.root.pointer({PointerEvent::Type::Cancel, {}, 1});
+    restored();
+    start();
+    t.root.focus(nullptr);
+    restored();
+    start();
+    t.root.releaseWithin(t.area);  // hidden
+    restored();
+    start();
+    t.root.pointer({PointerEvent::Type::Down, far, 3});
+    restored();
+    start();
+    t.area->readOnly = true;
+    t.move(far);
+    t.area->readOnly = false;
+    restored();
+    start();
+    t.area->setText("v 10 w");  // the text it had
+    restored();
+    start();
+    t.area->setText("new 5");
+    CHECK_FALSE(t.area->adjusting());
+    t.up(far);
+    CHECK(t.area->text() == "new 5");
+    CHECK(t.log.empty());
+}
+
+TEST_CASE("typing does not reach a provisional adjustment") {
+    REQUIRE_GL();
+    AdjustArea t("v 10");
+    const Point press = t.at(2.5f);
+    t.down(press);
+    t.move({press.x + 2, press.y});
+    t.root.text("x");
+    t.root.composition("に", 3);
+    for (const auto key : {SDLK_BACKSPACE, SDLK_DELETE, SDLK_RETURN, SDLK_TAB, SDLK_LEFT})
+        t.root.key(static_cast<int>(key));
+    t.root.key(SDLK_Z, kCtrl);
+    t.root.key(SDLK_LSHIFT, kShift);
+    CHECK(t.area->adjusting());
+    CHECK(t.area->text() == "v 12");
+    CHECK(t.area->selection() == Selection{2, 4});
+    t.up({press.x + 2, press.y});
+    CHECK(t.log == std::vector<std::string>{"undo v 10", "change v 12", "adjusted v 12"});
+    t.root.text("x");  // and it is an editor again
+    CHECK(t.area->text() == "v x");
+}
+
+TEST_CASE("an adjustment paints its replacement as the selected text, and nothing before") {
+    REQUIRE_GL();
+    const Theme dark = Theme::dark();
+    const std::string source = "a \xE2\x80\xA6 10";
+    auto picture = [&](const std::string& text, const std::function<void(AdjustArea&)>& setup) {
+        AdjustArea t(text);
+        t.root.focus(t.area);
+        setup(t);
+        t.root.frame(false);
+        return t.root.readBack();
+    };
+    const gui::Image plain = picture(source, [](AdjustArea& t) {
+        t.area->onAdjust = nullptr;
+        t.area->invalidate();
+    });
+    CHECK(pixelDistance(plain, picture(source, [](AdjustArea&) {})) == 0);
+    const gui::Image adjusting = picture("a 10 b", [](AdjustArea& t) {
+        const Point press = t.at(2.5f);
+        t.down(press);
+        t.move({press.x + 90, press.y});
+        CHECK(t.area->text() == "a 100 b");
+    });
+    const gui::Image selected = picture("a 100 b", [](AdjustArea& t) {
+        t.area->setCaret(2);
+        t.area->setCaret(5, true);
+    });
+    CHECK(pixelDistance(adjusting, selected) == 0);
+}
+
 TEST_CASE("a text area reveals a caret requested before its first layout") {
     REQUIRE_GL();
     std::string source;
@@ -2234,6 +2568,37 @@ TEST_CASE("widget callbacks survive removing their own node") {
         };
         token.reset();
         CHECK(area->onKey({SDLK_RETURN, kCtrl}));
+    }
+    SUBCASE("text area adjustment") {
+        auto area = std::make_unique<TextArea>("self", "10");
+        area->lineNumbers = false;
+        {
+            REQUIRE_GL();
+            const Theme theme = Theme::dark();
+            Canvas canvas(fixture().window->vg(), fixture().fonts, theme);
+            area->arrange(canvas, {0, 0, 100, 100});
+        }
+        area->onAdjust = [](std::string_view, std::size_t) {
+            return std::optional(
+                TextArea::Adjustment{0, 2, [](float, unsigned) { return std::string("11"); }});
+        };
+        SUBCASE("owner closes the editor at the undo point") {
+            area->onUndoPoint = [&, held = token] {
+                area.reset();
+                kept = !weak.expired();
+            };
+        }
+        SUBCASE("owner closes the editor at the change") {
+            area->onChange = [&, held = token](const std::string& text) {
+                area.reset();
+                kept = !weak.expired();
+                CHECK(text == "11");
+            };
+        }
+        token.reset();
+        CHECK(area->onPointer({PointerEvent::Type::Down, {8, 8}, 1, 1, kCtrl}));
+        CHECK(area->onPointer({PointerEvent::Type::Move, {9, 8}, 0, 1, kCtrl}));
+        CHECK(area->onPointer({PointerEvent::Type::Up, {9, 8}, 1, 1, kCtrl}));
     }
     CHECK(kept);
     CHECK(weak.expired());

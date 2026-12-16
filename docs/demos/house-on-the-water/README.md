@@ -47,6 +47,11 @@ and try the second band-pass on its own. At **Sum**, alternate **B** and
 Muting B here sounds exactly like turning **Open** down to zero. Press
 Enter to see how the two parts fit together.
 
+Switch off **Loop** and **In mix**. Hold Ctrl (Cmd on Mac) and drag the
+last digit of `pitch * 2.02` to the right until it reads `2.14`. Release
+to hear the same note through the retuned filter. Try `2.81` next, then
+undo twice. The note and its timing stay the same.
+
 On any part, **Library → Save current draft…** keeps a copy of its code. The line
 `-- @example` separates the sound from the performance so you can borrow
 the instrument with **Insert functions**. Choose a recording as Material

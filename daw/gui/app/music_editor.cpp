@@ -3,6 +3,7 @@
 #include "music_editor.h"
 
 #include <SDL3/SDL_keycode.h>
+#include <supple/lua/decimal.h>
 #include <supple/ui/shortcut.h>
 #include <algorithm>
 #include <cmath>
@@ -456,6 +457,24 @@ Status MusicEditor::show() {
     left.layout.gap = 8;
     w_.code = &left.emplace<ui::TextArea>("music.code", draft_.source);
     w_.code->lua = true;
+    w_.code->onAdjust = [this](std::string_view source,
+                               std::size_t byte) -> std::optional<ui::TextArea::Adjustment> {
+        if (source.size() > ui::TextArea::kLuaMaxBytes) return {};
+        auto number = lua::source::decimalAt(source, byte);
+        if (!number) return {};
+        // An ordinary edit drops the previous selection. A tuning gesture
+        // can replay the inspected strike once the revised score checks.
+        tuning_ = (mix_ || loop_ || draft_.env) ? Request{Action::Preview} : strike_;
+        tuning_.tuning = true;
+        return ui::TextArea::Adjustment{
+            number->begin(), number->end(), [n = std::move(*number)](float dx, unsigned mods) {
+                const float steps = std::isfinite(dx) ? std::clamp(dx / 6.f, -10000.f, 10000.f) : 0;
+                return n.shifted(static_cast<int>(steps), mods & ui::kShift);
+            }};
+    };
+    w_.code->onAdjusted = [this] {
+        if (app_.engine()) request(tuning_);
+    };
     w_.code->onUndoPoint = [this] { remember(); };
     w_.code->onChange = [this](const std::string& code) {
         draft_.source = code;
@@ -774,8 +793,8 @@ void MusicEditor::refresh() {
             line = "MIDI preview uses a reference voice. The written notes play through the track.";
         else
             line =
-                "Ctrl+Enter to preview    •    Preview bypasses track effects    •    Double-click "
-                "a control to reset";
+                "Ctrl+Enter to preview    •    Ctrl+drag a digit to tune    •    Double-click a "
+                "control to reset";
     }
     w_.status->hint.name = ui::shortcutLabel(line);
     w_.status->setText(w_.status->hint.name);
@@ -1183,6 +1202,7 @@ void MusicEditor::stop() {
 }
 
 bool MusicEditor::shortcut(const ui::KeyEvent& e) {
+    if (w_.code && w_.code->adjusting()) return false;  // the area owns Escape and editing keys
     if (panel_.root().focused() == w_.readings && (e.key == SDLK_Z || e.key == SDLK_Y))
         return false;
     if (!(e.mods & ui::kCtrl) || (e.mods & ui::kAlt)) return false;
@@ -1291,6 +1311,17 @@ void MusicEditor::request(Request r) {
             refresh();
         }
         return;
+    }
+    if (r.tuning) {
+        const auto kind = str(result_, "kind");
+        if (kind == "analysis") return;
+        // The edit may have changed the number of notes or the key map.
+        if (kind != "audio" || (r.event && r.event > result_.find("events")->asInt()) ||
+            (r.key >= 0 && (voice_.empty() || !w_.keys->mapped(r.key))))
+            r = {Action::Preview};
+        r.tuning = false;
+        strike_ = r;
+        w_.phrase->setSelectedEvent(strike_.event);
     }
     if (r.followStrike) {
         if (!inspecting()) return;
@@ -1650,7 +1681,12 @@ void MusicEditor::sync(Clock::time_point now) {
     const auto hint = (hover == w_.keys || hover == w_.phrase) ? panel_.root().hint().name
                       : hover                                  ? hover->hint.name
                                                                : std::string();
-    if (alert_.empty() && !conflict_)
+    if (w_.code->adjusting()) {
+        const auto [begin, end] = w_.code->selection();
+        w_.status->setText(
+            w_.code->text().substr(begin, end - begin) +
+            "    •    Shift for finer steps    •    Release to apply    •    Escape to cancel");
+    } else if (alert_.empty() && !conflict_)
         w_.status->setText(hint.empty() ? w_.status->hint.name : hint);
     if (playing_.empty()) return;
     const auto audition = app_.auditionStatus();

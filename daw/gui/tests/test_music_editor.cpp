@@ -5,6 +5,7 @@
 #include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <memory>
 
@@ -109,6 +110,25 @@ struct Studio : gui::test::OffscreenWindow, gui::test::TestEngine {
         r().focus(&node(id));
         r().key(SDLK_A, ui::kCtrl);
         r().text(text);
+    }
+    ui::Point digit(int line, int column) {
+        const auto& theme = r().theme();
+        ui::Canvas c(window->vg(), fonts, theme);
+        const float cell = c.textWidth("M", ui::Font::Mono, theme.type("mono"));
+        const auto b = code().bounds();
+        return {b.x + 24 + (static_cast<float>(column) + 2.5f) * cell,
+                b.y + 6 + (static_cast<float>(line) + .5f) * std::round(theme.type("mono") * 1.5f)};
+    }
+    void dragDigit(int line, int column, int steps, bool fine = false, bool release = true) {
+        using Type = ui::PointerEvent::Type;
+        auto pos = digit(line, column);
+        const unsigned mods = ui::kCtrl | (fine ? ui::kShift : 0u);
+        r().pointer({Type::Down, pos, 1, 1, mods});
+        REQUIRE(code().adjusting());
+        pos.x += static_cast<float>(steps) * 6;
+        r().pointer({Type::Move, pos, 0, 1, mods});
+        if (release) r().pointer({Type::Up, pos, 1, 1, mods});
+        frame();
     }
     void beginSave() {
         click("music.library");
@@ -1697,6 +1717,101 @@ play(v,2,72,1))");
     CHECK(f.panel->isOpen());
     CHECK(f.code().visible);
     CHECK(leaked == 0);
+}
+
+TEST_CASE("music editor: tune a decimal in the draft without touching the project") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    const auto version = f.app->head().version;
+    f.type("local ratio=2.02\nplay(sine(pitch*ratio)*decay(.1),0,60,1)");
+    f.settle();
+    const auto source = f.code().text();
+    const auto token = f.music->draftKey();
+    f.dragDigit(0, 15, 12, false, false);
+    REQUIRE(f.code().text().starts_with("local ratio=2.14"));
+    CHECK(f.music->draftKey() == token);
+    CHECK(f.text("music.status").starts_with("2.14"));
+    CHECK(f.music->jobId().empty());
+    gui::test::snapshot(f.r(), "music-tune.png");
+    f.r().key(SDLK_RETURN, ui::kCtrl);
+    f.r().key(SDLK_Z, ui::kCtrl);
+    CHECK(f.music->jobId().empty());
+    REQUIRE(f.code().adjusting());
+    SUBCASE("cancel the provisional spelling") {
+        f.r().key(SDLK_ESCAPE);
+        f.settle();
+        REQUIRE(f.panel->isOpen());
+        CHECK_FALSE(f.code().adjusting());
+        CHECK(f.code().text() == source);
+        CHECK(f.music->draftKey() == token);
+        CHECK_FALSE(f.app->auditionStatus().playing);
+    }
+    SUBCASE("release, hear and undo in one step") {
+        auto pos = f.digit(0, 15);
+        pos.x += 72;
+        f.r().pointer({ui::PointerEvent::Type::Up, pos, 1, 1, ui::kCtrl});
+        f.settle();
+        CHECK(f.app->auditionStatus().playing);
+        CHECK(f.music->draftKey() != token);
+        const auto tuned = f.code().text();
+        CHECK(tuned.starts_with("local ratio=2.14"));
+        f.r().key(SDLK_Z, ui::kCtrl);
+        f.settle();
+        CHECK(f.code().text() == source);
+        f.r().key(SDLK_Y, ui::kCtrl);
+        f.settle();
+        CHECK(f.code().text() == tuned);
+        f.dragDigit(0, 15, -1, true);
+        f.settle();
+        CHECK(f.code().text().starts_with("local ratio=2.139"));
+        f.click("music.write");
+        f.settle();
+        CHECK(f.item()["recipe"]["source"].asString() == f.code().text());
+        f.exec("history.undo");
+    }
+    CHECK(f.app->head().version == version);
+}
+
+TEST_CASE("music editor: tuning after a visit inside a note replays that note") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.type(
+        "local ratio=2.02\nlocal v=sine(pitch*ratio)*decay(.1)\nplay(v,0,48,.5)\nplay(v,2,72,1.5)");
+    f.settle();
+    const auto b = f.node("music.phrase").bounds();
+    const ui::Point p{b.x + b.w * .6f, b.y + 28};
+    using Type = ui::PointerEvent::Type;
+    f.r().pointer({Type::Down, p, 3});
+    f.r().pointer({Type::Up, p, 3});
+    f.settle();
+    REQUIRE(f.text("music.trace.title").find("C5") != std::string::npos);
+    f.r().key(SDLK_RETURN);
+    f.frame();
+    REQUIRE(f.code().visible);
+    for (int i = 0; i < 2; ++i) {
+        f.dragDigit(0, 15, 2);
+        f.settle();
+        CHECK(f.app->auditionStatus().seconds == doctest::Approx(.75));
+        CHECK(f.node("music.status").hint.name.starts_with("Dry note    Line 4"));
+    }
+    f.r().key(SDLK_RETURN, ui::kCtrl);
+    f.settle();
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(2));
+}
+
+TEST_CASE("music editor: tune report values offline without opening a popup") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.type("report('Pitch',440)");
+    f.settle();
+    f.dragDigit(0, 15, 1);
+    f.settle();
+    CHECK(f.code().text() == "report('Pitch',540)");
+    CHECK(f.text("music.status").find("engine") == std::string::npos);
+    CHECK(f.node("music.readings").visible);
 }
 
 }  // namespace
