@@ -14,6 +14,19 @@ Status prepareMix(EngineApp& app, Request& work) {
     if (work.lane && work.lane->blocked && work.lane->blocked->code != "music.cover")
         return *work.lane->blocked;
 
+    if (work.previous) {
+        const auto states = takeStates(app, work.snapshot, *work.previous);
+        if (!states.empty()) {
+            const auto& chain = work.snapshot.takes.find(*work.previous)->chain;
+            model::EditTxn local(work.snapshot, work.snapshot.version);
+            for (const auto& state : states) {
+                local.putBlob(state.hash, state.blob);
+                local.modify<model::FxInstance>(chain[state.index],
+                                                [&](auto& fx) { fx.state = state.hash; });
+            }
+            work.snapshot = local.preview();
+        }
+    }
     const auto& s = work.snapshot;
     auto& mix = *(work.mix = std::make_shared<Mix>());
     mix.position = work.position;

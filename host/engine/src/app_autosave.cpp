@@ -76,15 +76,19 @@ bool EngineApp::captureFxState(model::Id id, Error* failure) {
     const model::FxInstance* fx = head().fx.find(id);
     host::Instance* instance = pool_->find(id);
     // Semantic plug-ins keep their patch in the model already.
-    if (!fx || fx->patch || !instance || instance->info().semantic || pool_->failure(id))
-        return false;
-    auto saved = instance->saveState();
-    if (!saved) {
-        if (failure) *failure = saved.error();
-        return false;
+    if (!fx || fx->patch || pool_->failure(id)) return false;
+    auto blob = pool_->inactiveState(id, *fx);
+    if (!blob) {
+        if (!instance || instance->info().semantic) return false;
+        auto saved = instance->saveState();
+        if (!saved) {
+            if (failure) *failure = saved.error();
+            return false;
+        }
+        if (saved->empty()) return false;
+        blob = std::make_shared<const model::Blob>(model::Blob{std::move(*saved)});
     }
-    if (saved->empty()) return false;
-    const std::string hash = "sha256:" + sha256Hex(*saved);
+    const std::string hash = "sha256:" + sha256Hex(blob->data);
     if (fx->state == hash) return false;
     cmd::Origin origin{cmd::Origin::Type::Internal, "plugin", ""};
     origin.gesture = "state:" + id.str();  // later changes to it join this step
@@ -93,7 +97,7 @@ bool EngineApp::captureFxState(model::Id id, Error* failure) {
     // Logged as fx.state.capture, so a merge replays it on another branch.
     auto args = json::Value::object({{"fx", id.str()}, {"state", hash}});
     record_.invocations.push_back({"fx.state.capture", std::move(args)});
-    txn().putBlob(hash, std::make_shared<const model::Blob>(model::Blob{std::move(*saved)}));
+    txn().putBlob(hash, std::move(blob));
     model::FxInstance next = *fx;
     next.state = hash;
     const std::string previous = fx->state.value_or("");

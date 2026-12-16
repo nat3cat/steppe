@@ -83,6 +83,16 @@ struct Processing {
     bool operator==(const Processing&) const = default;
 };
 
+// Capture opaque take settings on the host, including a file selected
+// in an editor before the plug-in reports it dirty. The index always
+// refers to the original chain whose order is checked above.
+struct TakeState {
+    std::size_t index;
+    std::string hash;
+    std::shared_ptr<const model::Blob> blob;
+};
+std::vector<TakeState> takeStates(EngineApp& app, const model::Session& session, Id take);
+
 struct Commit {
     Id track;
     std::optional<Id> item, previous;

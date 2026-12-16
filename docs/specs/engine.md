@@ -5740,6 +5740,15 @@ plays as `prepared_version`. The project's head keeps the edit: undoing or
 changing it reloads. Whatever the engine names as latest, the instance pool
 is pruned against the session the newest published plan was compiled from,
 so no instance a running plan uses is destroyed.
+At that point, release the effects on inactive takes of both items and
+launcher clips. The project keeps their settings for undo or a later
+take switch. Muting an item leaves its selected take's editor available.
+With the engine stopped a take switch can release the old instances at once.
+When an opaque plug-in can supply settings it has yet to report, retain
+the bytes with the inactive effect until a save or reactivation. Restore
+them only for the same plug-in and underlying model state. A project
+change, removal or explicit replacement discards this temporary copy.
+
 Two cases prepare a plan instead: leaving the unity bypass (no rate plan yet),
 and leaving 1.0 on a preserve-pitch plan whose sources read as tape
 (`!Plan::rateStretch`). A preserve-pitch plan compiled at exactly 1.0 without

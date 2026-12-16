@@ -264,7 +264,10 @@ void EngineApp::headChanged() {
         playratePoints_ = model::effectivePoints(head(), *playrateEnvelope_);
     }
     mainWake_.notify();
-    if (!engine_) return;
+    if (!engine_) {
+        pool_->pruneInactiveTakes(head());
+        return;
+    }
     const model::Session& s = head();
     const double rate = engine_->config().sampleRate;
     const auto& memo = sourceKeyMemo_;

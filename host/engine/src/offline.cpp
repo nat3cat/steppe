@@ -487,6 +487,15 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
         e.automated.clear();
         e.latencyHit = false;
         e.modulationOff.reset();
+        if (auto state = inactiveState(id, fx)) {
+            auto restored = e.instance->loadState(state->data);
+            if (!restored) {
+                instances_.erase(id);
+                return restored.error();
+            }
+            e.appliedState = desired;
+        }
+        inactive_.erase(id);
     }
     if (desired != e.appliedState && !desired.empty() &&
         e.instance->processFault() == host::Instance::ProcessFault::None) {
@@ -540,7 +549,61 @@ Result<host::Instance::Notifications> InstancePool::applyPatch(Id id, const mode
     return service(id);
 }
 
+std::shared_ptr<const model::Blob> InstancePool::inactiveState(Id id,
+                                                               const model::FxInstance& fx) const {
+    const auto old = inactive_.find(id);
+    if (old == inactive_.end() || fx.patch || old->second.base->plugin != fx.plugin ||
+        old->second.base->state != fx.state)
+        return {};
+    return old->second.blob;
+}
+
+void InstancePool::releaseTakeFx(Id id, const Session& session) {
+    const auto it = instances_.find(id);
+    if (it == instances_.end()) return;
+    auto& entry = it->second;
+    const auto& fx = session.fx.entry(id)->value;
+    // A plug-in need not signal a file or editor change before the
+    // switch. Park only its unsaved bytes, never its DSP or its window.
+    // Do not let a stale state beat an explicit model edit.
+    if (auto* player = entry.instance.get();
+        player && !player->failed() && !player->info().semantic && !fx->patch &&
+        entry.pluginId == fx->plugin.id &&
+        entry.appliedState == (fx->state ? "blob:" + *fx->state : "")) {
+        auto saved = player->saveState();
+        if (saved && !saved->empty() &&
+            (!fx->state || *fx->state != "sha256:" + sha256Hex(*saved))) {
+            inactive_[id] = {fx,
+                             std::make_shared<const model::Blob>(model::Blob{std::move(*saved)})};
+        }
+    }
+    instances_.erase(it);
+}
+
+void InstancePool::pruneInactiveTakes(const Session& session) {
+    std::erase_if(inactive_, [&](const auto& p) {
+        const auto* fx = session.fx.find(p.first);
+        return !fx || !inactiveState(p.first, *fx);
+    });
+    if (instances_.empty()) return;
+    // A take copy owns distinct FX. The old settings stay in the model for
+    // undo or a later switch. Muting an item keeps its selected take open.
+    const auto discard = [&](const auto& owners) {
+        for (const auto& entry : owners) {
+            const auto& owner = *entry.value;
+            if (owner.activeTake && owner.takes.size() == 1) continue;
+            for (Id take : owner.takes)
+                if (take != owner.activeTake)
+                    if (const auto* t = session.takes.find(take))
+                        for (Id fx : t->chain) releaseTakeFx(fx, session);
+        }
+    };
+    discard(session.items);
+    discard(session.clips);
+}
+
 void InstancePool::prune(const Session& session, std::uint64_t liveGeneration) {
+    pruneInactiveTakes(session);
     for (auto it = instances_.begin(); it != instances_.end();)
         it = session.fx.contains(it->first) && !model::frozenOwner(session, it->first)
                  ? std::next(it)
@@ -557,6 +620,7 @@ void InstancePool::retire(std::unique_ptr<host::Instance> instance) {
 }
 
 void InstancePool::restart(Id id) {
+    inactive_.erase(id);
     if (auto it = instances_.find(id); it != instances_.end()) {
         if (it->second.instance) retire(std::move(it->second.instance));
         instances_.erase(it);

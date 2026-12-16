@@ -74,7 +74,14 @@ class InstancePool {
     // of it reaches a plan.
     Result<host::Instance::Notifications> applyPatch(model::Id id, const model::FxInstance& fx,
                                                      const model::Session& session);
-    // Destroys instances whose fx no longer exists in `session` (call it once
+    // Once no plan can use them, release FX belonging to non-selected
+    // takes on items and clips. Also used with the engine stopped.
+    void pruneInactiveTakes(const model::Session& session);
+    // Opaque state the plug-in had not yet reported before the take
+    // became inactive. Save it as we would the running instance.
+    std::shared_ptr<const model::Blob> inactiveState(model::Id id,
+                                                     const model::FxInstance& fx) const;
+    // Also destroys instances whose fx no longer exists in `session` (call it once
     // no plan uses them), and replaced instances retired at a generation up
     // to `liveGeneration` (the newest plan the audio side has adopted).
     void prune(const model::Session& session, std::uint64_t liveGeneration = UINT64_MAX);
@@ -231,6 +238,12 @@ class InstancePool {
     host::HostIdentity identity_;
     std::shared_ptr<host::BridgeProcess> sharedBridge_;
     std::map<model::Id, Entry> instances_;
+    struct InactiveState {
+        std::shared_ptr<const model::FxInstance> base;
+        std::shared_ptr<const model::Blob> blob;
+    };
+    std::map<model::Id, InactiveState> inactive_;
+    void releaseTakeFx(model::Id id, const model::Session& session);
     std::vector<std::pair<std::uint64_t, std::unique_ptr<host::Instance>>> retired_;
     std::uint64_t generation_ = 0;
     std::uint64_t availabilityChanges_ = 0;

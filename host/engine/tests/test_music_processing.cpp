@@ -8,12 +8,14 @@
 #include <map>
 #include <set>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
 
 #include "music_fixture.h"
 #include "supple/audio/audio_file.h"
+#include "supple/engine/realtime.h"
 
 namespace {
 using namespace supple;
@@ -146,9 +148,9 @@ struct ProcessingRig : Rig {
     void addFx(Id take) {
         if (app->head().takes.find(take)->source->kind == model::Kind::Midi)
             ask("fx.add", Value::object({{"take", take.str()}, {"plugin", "Test Sine"}}));
-        const Id near = addGain(take, "Near", -2), far = addGain(take, "Far", -4);
-        const Id lane = addLane(near, "gain", -3);
-        addLane(far, "gain", -5);
+        const Id nearFx = addGain(take, "Near", -2), farFx = addGain(take, "Far", -4);
+        const Id lane = addLane(nearFx, "gain", -3);
+        addLane(farFx, "gain", -5);
         ask("autoitem.add", Value::object({{"env", lane.str()},
                                            {"position", .5},
                                            {"length", .5},
@@ -228,6 +230,74 @@ struct ProcessingRig : Rig {
     }
     void activate(const std::string& item, Id take) {
         ask("take.activate", Value::object({{"item", item}, {"take", take.str()}}));
+    }
+};
+
+// The project open on a device the test steps by hand. Every take keeps its FX in the project, but
+// only those of the take being heard may stay loaded.
+struct LiveRig : ProcessingRig {
+    static constexpr std::uint32_t kBlock = 64;
+    engine::DummyBackend backend{engine::DummyBackend::Options{
+        .mode = engine::DummyBackend::Mode::Manual, .captureFrames = 48000}};
+    bool anticipative = false;
+    std::set<Id> known;  // every FX seen, so one whose take was undone is still looked for
+
+    ~LiveRig() { app->stopEngine(); }  // before the backend goes
+
+    void start(bool ahead = false) {
+        anticipative = ahead;
+        REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = kBlock},
+                                 {.anticipative = ahead, .workers = 0}));
+        REQUIRE(app->transport("play"));
+        settle();
+    }
+    // Until the newest plan is the one heard and the main thread has serviced the engine after it.
+    // An audio take is first prepared by a worker; that wait ends on its state, not on a clock.
+    void settle() {
+        while (app->preparingAudio()) {
+            app->tick();
+            std::this_thread::yield();
+        }
+        REQUIRE_MESSAGE(app->preparationError().empty(), app->preparationError());
+        if (anticipative) REQUIRE(app->engine()->awaitPlan());
+        // Rendered ahead, the plan is heard once the 200 ms before it have been played.
+        const int cycles = anticipative ? 256 : 4;
+        for (int i = 0; i < cycles; ++i) {
+            if (anticipative) REQUIRE(app->engine()->awaitRendered(4096));
+            backend.run(1);
+            app->tick();
+        }
+    }
+    // The loudest sample played since `cycle`.
+    double peakSince(std::int64_t cycle) const {
+        const auto from = static_cast<std::size_t>(cycle * kBlock);
+        const auto to = static_cast<std::size_t>(backend.cycles() * kBlock);
+        double out = 0;
+        for (const auto& channel : backend.capture().channels) {
+            REQUIRE(channel.size() >= to);
+            for (std::size_t n = from; n < to; ++n)
+                out = std::max(out, std::abs(double{channel[n]}));
+        }
+        return out;
+    }
+    std::set<Id> loaded() {
+        for (const auto& fx : app->head().fx) known.insert(fx.id);
+        std::set<Id> out;
+        for (const Id fx : known)
+            if (app->instanceOf(fx)) out.insert(fx);
+        return out;
+    }
+    std::set<Id> chains(const std::vector<Id>& takes) const {
+        std::set<Id> out;
+        for (const Id take : takes)
+            for (const Id fx : chain(take)) out.insert(fx);
+        return out;
+    }
+    // The gain the running plug-in has, in its own (normalized) range.
+    double liveGain(Id take) const {
+        auto* instance = app->instanceOf(fx(take, "Near"));
+        REQUIRE(instance);
+        return requireValue(instance->paramValue(0));
     }
 };
 
@@ -398,11 +468,11 @@ TEST_CASE("music processing: edits to the copies follow them through a merge") {
 
         r.run("branch.create", R"({"name":"variation"})");
         const auto second = r.again(item, command);
-        const auto far = r.fx(second, "Far");
-        const auto volume = r.lane(second, "take.volume"), near = r.lane(second, "Near.gain");
-        r.setGain(far, -12);
+        const auto farFx = r.fx(second, "Far");
+        const auto volume = r.lane(second, "take.volume"), nearFx = r.lane(second, "Near.gain");
+        r.setGain(farFx, -12);
         r.setLane(volume, -18);
-        r.setLane(near, -1);
+        r.setLane(nearFx, -1);
         const auto onBranch = r.processing(second);
         const auto sound = r.mix();
 
@@ -420,16 +490,16 @@ TEST_CASE("music processing: edits to the copies follow them through a merge") {
             otherFx[fx] = *r.app->head().fx.find(fx);
             otherLanes[env] = *r.app->head().envelopes.find(env);
         }
-        REQUIRE(otherFx.contains(far));
+        REQUIRE(otherFx.contains(farFx));
         REQUIRE(otherLanes.contains(volume));
-        REQUIRE(otherLanes.contains(near));
+        REQUIRE(otherLanes.contains(nearFx));
 
         const auto merged = r.run("branch.merge", R"({"from":"variation"})");
         const auto arrived = mapped(merged, second);
         CHECK(r.active(item) == arrived);
-        CHECK(mapped(merged, far) == r.fx(arrived, "Far"));
+        CHECK(mapped(merged, farFx) == r.fx(arrived, "Far"));
         CHECK(mapped(merged, volume) == r.lane(arrived, "take.volume"));
-        CHECK(mapped(merged, near) == r.lane(arrived, "Near.gain"));
+        CHECK(mapped(merged, nearFx) == r.lane(arrived, "Near.gain"));
         CHECK(r.processing(arrived) == onBranch);
         CHECK(r.processing(first) == original);
         r.checkSeparate(first, arrived);
@@ -463,16 +533,16 @@ TEST_CASE("music processing: a merge never moves an edit to another FX or envelo
             curves[env] = *r.app->head().envelopes.find(env);
 
         r.run("branch.switch", R"({"name":"main"})");
-        const auto near = r.fx(first, "Near"), far = r.fx(first, "Far");
+        const auto nearFx = r.fx(first, "Near"), farFx = r.fx(first, "Far");
         if (change == "reordered") {
-            r.ask("fx.move", Value::object({{"fx", far.str()}, {"index", 0}}));
+            r.ask("fx.move", Value::object({{"fx", farFx.str()}, {"index", 0}}));
         } else if (change == "replaced FX") {  // as many FX and envelopes as before
-            r.ask("fx.remove", Value::object({{"fx", far.str()}}));
+            r.ask("fx.remove", Value::object({{"fx", farFx.str()}}));
             r.addLane(r.addGain(first, "Third", -8), "gain", -8);
         } else if (change == "added FX") {
             r.addGain(first, "Third", -8);
         } else if (change == "removed FX") {
-            r.ask("fx.remove", Value::object({{"fx", near.str()}}));
+            r.ask("fx.remove", Value::object({{"fx", nearFx.str()}}));
         } else {
             r.ask("env.remove", Value::object({{"env", r.lane(first, "take.volume").str()}}));
             if (change == "replaced envelope") r.addLane(first, "pan", 20);
@@ -530,6 +600,166 @@ TEST_CASE("music processing: an output type change cannot quietly discard a play
         CHECK(requireError(r.call("music.preview", json::writeCompact(args))).code == "music.kind");
         CHECK(r.app->head().version == version);
     }
+}
+
+TEST_CASE("music processing: rewriting a playing score leaves one take's FX loaded") {
+    struct Case {
+        bool notes;
+        bool ahead;
+        int rewrites;
+    };
+    for (const auto& c : {Case{false, false, 6}, Case{true, false, 6}, Case{false, true, 2}}) {
+        CAPTURE(c.notes);
+        CAPTURE(c.ahead);
+        const char* source = c.notes ? kNotes : kTone;
+        LiveRig r;
+        const auto [item, first] = r.write(source);
+        // What else plays must stay as it is: another score's FX and the track's own.
+        const auto [other, otherTake] = r.write(source, 4);
+        r.addGain(otherTake, "Near", -3);
+        const auto onTrack =
+            id(r.run("fx.add", R"({"track":"tr_1","plugin":"Test Gain"})")["fx"].asString());
+        if (c.notes)
+            r.ask("fx.add", Value::object({{"take", first.str()}, {"plugin", "Test Sine"}}));
+        r.addGain(first, "Near", -1);
+        r.start(c.ahead);
+        auto* const otherInstance = r.app->instanceOf(r.fx(otherTake, "Near"));
+        auto* const trackInstance = r.app->instanceOf(onTrack);
+        REQUIRE(otherInstance);
+        REQUIRE(trackInstance);
+
+        std::vector<Id> takes{first};
+        std::vector<Processing> held{r.processing(first)};
+        for (int i = 1; i <= c.rewrites; ++i) {
+            CAPTURE(i);
+            const auto cycle = r.backend.cycles();
+            const auto take = r.again(item);
+            // Each take gets a gain of its own.
+            r.setGain(r.fx(take, "Near"), -1 - i);
+            takes.push_back(take);
+            held.push_back(r.processing(take));
+            r.settle();
+
+            auto expected = r.chains({take, otherTake});
+            expected.insert(onTrack);
+            CHECK(r.loaded() == expected);
+            CHECK(r.app->instanceOf(r.fx(otherTake, "Near")) == otherInstance);
+            CHECK(r.app->instanceOf(onTrack) == trackInstance);
+            CHECK(r.app->engine()->transport().playing);
+            // The half-second tone is still sounding in the callback's few blocks.
+            if (!c.notes && !c.ahead) CHECK(r.peakSince(cycle) > .001);
+        }
+        // The project keeps all of them.
+        for (std::size_t i = 0; i < takes.size(); ++i) CHECK(r.processing(takes[i]) == held[i]);
+        CHECK(r.app->engine()->processErrors() == 0);
+    }
+}
+
+TEST_CASE("music processing: a take's FX are loaded again with their own values") {
+    LiveRig r;
+    const auto written = r.write(kTone);
+    const auto& item = written.first;
+    const Id first = written.second;
+    r.addGain(first, "Near", -3);
+    r.start();
+    const auto firstGain = r.liveGain(first);
+    const auto second = r.again(item);
+    r.settle();
+    const auto copiedGain = r.liveGain(second);
+    CHECK(copiedGain == firstGain);
+    r.setGain(r.fx(second, "Near"), -12);
+    r.settle();
+    const auto secondGain = r.liveGain(second);
+    REQUIRE(secondGain != firstGain);
+
+    const auto only = [&](Id take, double gain) {
+        CAPTURE(take.str());
+        r.settle();
+        CHECK(r.active(item) == take);
+        CHECK(r.loaded() == r.chains({take}));
+        CHECK(r.liveGain(take) == gain);
+    };
+    r.activate(item, first);
+    only(first, firstGain);
+    r.activate(item, second);
+    only(second, secondGain);
+    // Back over both switches, the edit and the take itself, then forward again.
+    r.run("history.undo");
+    only(first, firstGain);
+    r.run("history.undo");
+    only(second, secondGain);
+    r.run("history.undo");
+    only(second, copiedGain);
+    r.run("history.undo");
+    only(first, firstGain);
+    r.run("history.redo");
+    only(second, copiedGain);
+    r.run("history.redo");
+    only(second, secondGain);
+
+    // An edit to the take that isn't heard waits in the project and loads nothing.
+    r.setGain(r.fx(first, "Near"), -20);
+    only(second, secondGain);
+    r.activate(item, first);
+    r.settle();
+    const auto edited = r.liveGain(first);
+    CHECK(edited < secondGain);
+    only(first, edited);
+}
+
+TEST_CASE("music processing: a score rewritten while muted returns with one take's FX") {
+    LiveRig r;
+    const auto [item, first] = r.write(kTone);
+    r.addGain(first, "Near", -3);
+    r.start();
+    const auto gain = r.liveGain(first);
+    r.ask("item.set", Value::object({{"item", item}, {"mute", true}}));
+    r.settle();
+    const auto second = r.again(item);
+    r.settle();
+    // Whether a muted take's own FX stay loaded is the engine's choice.
+    CHECK_FALSE(r.app->instanceOf(r.fx(first, "Near")));
+    r.ask("item.set", Value::object({{"item", item}, {"mute", false}}));
+    r.settle();
+    CHECK(r.loaded() == r.chains({second}));
+    CHECK(r.liveGain(second) == gain);
+}
+
+// A sampler's file or an editor's change can be known to the running plug-in alone until a save
+// captures it. Unloading the take must not lose it.
+TEST_CASE("music processing: a take's FX keeps state only the plug-in knew when it is unloaded") {
+    LiveRig r;
+    const auto [item, first] = r.write(kTone);
+    const auto fx = id(
+        r.ask("fx.add",
+              Value::object({{"take", first.str()}, {"plugin", "com.suppleaudio.test.edge"}}))["fx"]
+            .asString());
+    r.start();
+    const std::vector<std::uint8_t> changed{0, 9, 0, 0};
+    auto* instance = r.app->instanceOf(fx);
+    REQUIRE(instance);
+    REQUIRE(instance->loadState(changed));
+    const auto second = r.again(item, "music.revise");
+    r.settle();
+    CHECK_FALSE(r.app->instanceOf(fx));
+    auto copied = r.chain(second).front();
+    REQUIRE(r.app->instanceOf(copied));
+    CHECK(requireValue(r.app->instanceOf(copied)->saveState()) == changed);
+    REQUIRE(r.app->head().fx.find(copied)->state);
+    SUBCASE("switch straight back") {}
+    SUBCASE("save and reopen while the old take is inactive") {
+        r.app->stopEngine();
+        const auto path = (r.dir.path / "shelved.json").string();
+        r.ask("project.save", Value::object({{"path", path}, {"history", true}}));
+        REQUIRE(r.app->head().fx.find(fx)->state);
+        r.ask("project.open", Value::object({{"path", path}}));
+        r.start();
+    }
+    r.activate(item, first);
+    r.settle();
+    instance = r.app->instanceOf(fx);
+    REQUIRE(instance);
+    CHECK(requireValue(instance->saveState()) == changed);
 }
 
 }  // namespace
