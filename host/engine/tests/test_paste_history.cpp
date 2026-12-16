@@ -538,3 +538,59 @@ TEST_CASE_FIXTURE(
     CHECK(copied["warnings"].at(0).find("code")->asString() == "modulation.not_copied");
     CHECK(copied["warnings"].at(0).find("reason")->asString() == "source");
 }
+
+TEST_CASE_FIXTURE(PasteRig,
+                  "paste history: a missing origin stays missing after a versioned paste") {
+    auto reads = Reads::Recording;
+    SUBCASE("recording") {}
+    SUBCASE("MIDI part") { reads = Reads::Part; }
+    const auto track = addTrack("Keys");
+    const auto lead = write(track, phrase(midiLead(reads), .25));
+    const auto reply = answer(track, reads, lead);
+    run("item.remove", ref(lead));
+    const auto missing = get(reply);
+    const auto version = app->head().version;
+    auto pasteMissing = [&](int beat) {
+        const auto copy = paste(version, reply, track, beat);
+        auto stored = get(copy);
+        CHECK(stored["recipe_hash"] == *missing.find("recipe_hash"));
+        CHECK(stored[bound(reads)] == *missing.find(bound(reads)));
+        CHECK(stored[bound(reads)]["status"] == "missing");
+    };
+    pasteMissing(12);
+    createBranch();
+    write(track, phrase(false, .125));
+    pasteMissing(16);
+}
+
+TEST_CASE_FIXTURE(PasteRig, "paste history: take an answer back to the branch its lead came from") {
+    const auto track = addTrack("Keys");
+    createBranch();
+    const auto unrelated = write(track, phrase(false, .5));
+    switchBranch("main");
+    const auto lead = write(track, phrase(false, .25));
+    REQUIRE(lead == unrelated);
+    auto transfer = run("branch.merge", R"({"from":"main","into":"duet"})");
+    const auto singer = mapped(transfer, lead);
+    REQUIRE(singer != lead);
+    switchBranch("duet");
+    const auto echo = answer(track, Reads::Recording, singer);
+    const auto other = answer(track, Reads::Recording, unrelated);
+    const auto version = app->head().version;
+    switchBranch("main");
+    // Take the same number as the singer on duet.
+    const auto rival = write(track, phrase(false, .125));
+    REQUIRE(rival == singer);
+    auto copy = paste(version, echo, track, 12);
+    auto returned = get(copy)["input"];
+    REQUIRE(returned.find("item"));
+    CHECK(returned["item"] == lead);
+    CHECK(returned["status"] == "current");
+    auto separate = paste(version, other, track, 16);
+    CHECK_FALSE(get(separate)["input"].find("item"));
+    CHECK(level(copy) == .25);
+    CHECK(level(separate) == .5);
+    play(lead, phrase(false, .375));
+    CHECK(get(copy)["input"]["status"] == "changed");
+    CHECK_FALSE(get(separate)["input"].find("item"));
+}

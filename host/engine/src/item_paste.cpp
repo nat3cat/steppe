@@ -56,7 +56,8 @@ schema::Schema<ItemPasteArgs> pasteSchema(bool receipt) {
 
 Error changed(std::string what) {
     return Error("item.source", "the copied " + std::move(what) + " no longer matches this branch",
-                 "/version", "recopy the items from a retained version and paste them again");
+                 "/version",
+                 "undo the paste on the source branch and copy the items again on the destination");
 }
 
 bool sameAudio(const model::MediaSource& a, const model::MediaSource& b) {

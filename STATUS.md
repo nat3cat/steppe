@@ -204,6 +204,11 @@ WASAPI/ASIO/WinMM, Win32).
   Use a plug-in preset to keep internal modulation routes. A portable
   instrument includes its recording and must fit in 64 MiB.
 
+- **Paste and merge.** Replaying a versioned paste needs the retained
+  clipboard version and its recorded bindings. If the version expired or
+  the paste predates these bindings, undo the paste on the source branch
+  and copy the items afresh on the destination.
+
 - **Hardware & OS backends.** PortAudio (CoreAudio, WASAPI, ASIO), CoreMIDI
   and WinMM, macOS CoreAudio workgroup join, and mixed-DPI scaling pass
   hermetic and fake-device CI with physical hardware trials still open. There

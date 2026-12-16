@@ -1525,8 +1525,10 @@ source branch's transactions (in order) onto `into`'s head:
 **Pasting a retained version.** The source keys in `item.paste.commit`
 refer to that version throughout replay. Only destination tracks and the
 `use` side of its recorded `bindings` follow the remap. Bindings come
-from objects present in the latest shared first-parent snapshot, including
-a snapshot the destination holds through a recorded replay. IDs alone
+from shared first-parent history or a recorded replay in either direction.
+A replay proves identity for objects present at its boundary. A shared
+first-parent snapshot also proves that earlier item numbers belong to the
+same history, so a deleted lead can still be reported as missing. IDs alone
 cannot establish a match across branches. A matching media digest can
 establish that two audio sources hold the same bytes. A missing source
 version, an older versioned paste without these bindings or a borrowed

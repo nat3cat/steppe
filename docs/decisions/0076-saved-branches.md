@@ -142,7 +142,10 @@ The branch's steps are also what the human reviews after reopening:
     Record a versioned `item.paste` as internal `item.paste.commit`. Its
     version and source keys stay fixed. Each borrowed object has a separate
     destination ID which passes through the usual merge remapping. Bind
-    through shared first-parent history and recorded replay maps. Matching
+    through shared first-parent history and recorded replay maps in either
+    direction. A musician can paste an answer back to the branch its lead
+    came from. An item number already allocated in shared first-parent
+    history still identifies its missing lead after deletion. Matching
     bytes also suffice for immutable media. Without a match, copy the notes
     independently, keep a score's material without its origin hint and skip
     disconnected modulation routes with a warning. Leave paste without a

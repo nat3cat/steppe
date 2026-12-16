@@ -1038,23 +1038,56 @@ const std::map<Id, Id>* VersionStore::HeldVersions::remap(const VersionStore& st
 }
 
 std::optional<Id> VersionStore::Correspondence::match(Id original) const {
-    if (!shared || !entryInfo(*shared, original).exists) return {};
-    auto it = remap.find(original);
-    return it == remap.end() ? original : it->second;
+    if (auto it = remap.find(original); it != remap.end()) return it->second;
+    if (!shared) return {};
+    // First-parent branches never allocate an old item number again. Keep
+    // the missing status of a recording removed before the clipboard copy,
+    // even if the removal has since been squashed out of undo history.
+    if (original.kind == Kind::Item && original.n && original.n < shared->next[Kind::Item])
+        return original;
+    return entryInfo(*shared, original).exists ? std::optional(original) : std::nullopt;
 }
 
 VersionStore::Correspondence VersionStore::correspondence(std::uint64_t from) const {
     const auto current = headVersion(current_);
     if (!version(from)) return {};
     if (descends(current, from)) return {versions_.at(from).session, {}};
-    const auto held = heldVersions(current);
-    // A merge's second parent has its own IDs. Only a replay with its recorded
-    // map can establish which objects on that parent match the destination.
+
+    Correspondence out;
+    const auto destination = heldVersions(current);
     for (auto* v = version(from); v; v = version(v->parents.front())) {
-        if (const auto* ids = held.remap(*this, v->id)) return {v->session, *ids};
+        if (destination.versions.contains(v->id) && !destination.replayed.contains(v->id)) {
+            out.shared = v->session;
+            break;
+        }
         if (v->parents.empty()) break;
     }
-    return {};
+
+    // B can hold A's objects because it merged A into B, or because A
+    // merged B. Use only objects present at the replay boundary, even if
+    // the map also has entries allocated on a different line of history.
+    auto matchReplay = [&](std::uint64_t head, const HeldVersions& other, bool inverse) {
+        if (other.replayed.empty()) return;
+        for (auto* v = version(head); v && v->session != out.shared;
+             v = version(v->parents.front())) {
+            if (const auto* ids = other.remap(*this, v->id)) {
+                forEachCollection(*v->session, [&](const auto& map) {
+                    for (const auto& entry : map) {
+                        auto it = ids->find(entry.id);
+                        const auto mapped = it == ids->end() ? entry.id : it->second;
+                        auto a = entry.id, b = mapped;
+                        if (inverse) std::swap(a, b);
+                        if (!out.match(a)) out.remap.emplace(a, b);
+                    }
+                });
+                return;
+            }
+            if (v->parents.empty()) break;
+        }
+    };
+    matchReplay(from, destination, false);
+    matchReplay(current, heldVersions(from), true);
+    return out;
 }
 
 MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
