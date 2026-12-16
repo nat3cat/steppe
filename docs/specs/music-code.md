@@ -243,8 +243,19 @@ later redefines the word.
 by instrument then word. Each value has the same knob entries as an
 event's `turn` below. A named attack carries its `word` in `outline`,
 `active` and `solo`. With `key`, `music.preview` and `music.trace`
-take an optional `word` and return that name and its `turn`. The
-extracted voice keeps the dictionary, ordered by word then knob name.
+take an optional `word` and return that name and its `turn`.
+
+With `event` instead of `key`, both commands can try a word on the actual
+audio strike. Resolve this request after scheduling. Keep the original
+voice, timing, gain, touch, pan, offset, noise seed and separate turns.
+First remove the old word's turns, then apply the trial word under the
+same overlap and eight-knob rules. An explicitly empty `word` plays the
+strike without a word. Omitting it plays the score as written. The
+`solo` response describes what you hear, including in a tap or bypass
+comparison. This never edits the recipe. A missing word or vocabulary
+gives `music.word`, a clash with a separate turn gives `music.turn`.
+
+The extracted voice keeps the dictionary, ordered by word then knob name.
 A nonempty dictionary contributes a SHA-256 digest to the generated
 script so two vocabularies cannot share one installed source file.
 

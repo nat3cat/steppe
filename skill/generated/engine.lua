@@ -1656,7 +1656,7 @@ q = nil
 ---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
 ---@field event? integer Solo a dry event from music.check, 1-based.
 ---@field key? integer Try a MIDI key on one named instrument, even without a phrase.
----@field word? string With key, play one word from music.check instrument_words.
+---@field word? string With key or event, audition one of the instrument's words. An empty string removes the word for this audition. Other turns stay.
 ---@field velocity? number Strike velocity with key, default 1.
 ---@field hold? number Seconds to hold key before release, default 0.35.
 ---@field mix? boolean Audition in the arrangement on item, track or new_track. Always on for a lane. (default: false)
@@ -1701,7 +1701,7 @@ q = nil
 ---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
 ---@field event? integer Solo a dry event from music.check, 1-based.
 ---@field key? integer Try a MIDI key on one named instrument, even without a phrase.
----@field word? string With key, play one word from music.check instrument_words.
+---@field word? string With key or event, audition one of the instrument's words. An empty string removes the word for this audition. Other turns stay.
 ---@field velocity? number Strike velocity with key, default 1.
 ---@field hold? number Seconds to hold key before release, default 0.35.
 ---@field bins? integer Waveform bins per stage. Each gives minimum, maximum and first sample. (default: 0)

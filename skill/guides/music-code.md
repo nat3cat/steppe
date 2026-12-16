@@ -631,6 +631,9 @@ play(pipe, phrase([[
   up to eight in all.
 - Read `instrument_words.Pipe` from `music.check`. Try
   `music.preview` or `music.trace` with `key:62, word:"sigh"`.
+  Use `event:2, word:"sigh"` to hear the written F4 with that word
+  at the same touch and length. Pass `word:""` to take off the word
+  and leave any separate turns. Omit `word` to hear the original.
   The words travel in the instrument file. To put that performance
   on the piano roll, use `music.instrument` with `target:"track",
   copy_notes:true`. The notes keep the turns. `note()` alone has no

@@ -112,6 +112,7 @@ void readWords(lua_State* L, int slot, int root, const std::string& instrument);
 std::string readWord(lua_State* L, int slot, SourceLoc at);
 Result<const std::vector<Turn>*> wordTurns(const Score& score, const std::string& instrument,
                                            const std::string& word, std::string_view path);
+Status tryWord(Score& score, const WordTrial& trial);
 int phrase(lua_State* L);
 Status validatePart(const midi::Sequence& part);
 void bindPart(lua_State* L);

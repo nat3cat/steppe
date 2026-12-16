@@ -484,6 +484,7 @@ Result<Program> compile(std::string_view source, const Context& c,
         return Error("music.length", "a performance needs 1..12000000 audio frames", "/length",
                      "split long performances into shorter items");
     }
+    if (c.tryWord) SUPPLE_TRY(tryWord(score, *c.tryWord));
     // Many scores build a fresh, slightly different graph per note. Combine
     // variants of an unnamed voice by the line that built the signal.
     std::map<std::pair<std::string, int>, size_t> groups;

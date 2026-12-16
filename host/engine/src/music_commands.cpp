@@ -190,8 +190,9 @@ schema::Schema<Args> argsSchema(Operation operation) {
                       schema::integerOf<int>().min(0).max(127).doc(
                           "Try a MIDI key on one named instrument, even without a phrase."));
         builder.field("word", &Args::word,
-                      schema::string().minLength(1).maxLength(32).doc(
-                          "With key, play one word from music.check instrument_words."));
+                      schema::string().maxLength(32).doc(
+                          "With key or event, audition one of the instrument's words. An empty "
+                          "string removes the word for this audition. Other turns stay."));
         builder.field("velocity", &Args::velocity,
                       schema::number().min(0).max(1).doc("Strike velocity with key, default 1."));
         builder.field("hold", &Args::hold,
@@ -592,7 +593,7 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         const auto& name = args.instrument ? *args.instrument : score.instruments.front();
         report["instrument"] = name;
         report["keyboard"] = music_code::keyboardInfo(score.keyboards.at(name));
-        if (args.word) {
+        if (args.word && !args.word->empty()) {
             report["word"] = *args.word;
             report["turn"] = describeTurns(score, score.instrumentWords.at(name).at(*args.word));
         }
@@ -884,7 +885,8 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.summary = "Inspect the sound path, source lines and levels inside one note.";
             command.description +=
                 "Choose one dry event by its 1-based outline number, or a test key on a named "
-                "instrument. Give seconds from note-on for sample readings and bins for waveforms. "
+                "instrument. Give word to compare another gesture on that event or key. "
+                "Give seconds from note-on for sample readings and bins for waveforms. "
                 "Stages run from inputs to output. Read the corresponding code in lines. "
                 "Set detail true for every operation. "
                 "Level readings precede the note gain and pan. A resonate stage measures "
@@ -908,6 +910,7 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "MP3 at 48 kHz by default. preview false gives project-rate float WAV. "
                 "Dry by default, with a neutral voice for MIDI. Try one instrument with key "
                 "and optional word, velocity and hold, without installing or scheduling it. "
+                "With event, try a different word on that strike at its written touch and length. "
                 "For one event or key, use tap or without from music.trace to listen inside it. "
                 "listen_gain_db and dc_removed describe the audition treatment. "
                 "To hear the arrangement with "

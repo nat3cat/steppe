@@ -76,10 +76,10 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
                 "give event or key, with no mix or lane. Listen with tap or without separately");
     }
     if (op == Operation::Preview || op == Operation::Trace) {
-        if (!a.key && (a.instrument || a.hold || a.velocity || a.word))
+        if (!a.key && (a.instrument || a.hold || a.velocity || (a.word && !a.event)))
             return Error(
                 "music.key", "an instrument strike needs a key", "/key",
-                "choose a MIDI key from 0 to 127, or omit instrument, hold, velocity and word");
+                "choose a MIDI key from 0 to 127. To try only a word, give an event instead");
         if (a.key && (a.mix || drawing || a.event))
             return Error("music.key", "key is a dry instrument preview", "/key",
                          "give key without event, mix or a lane");
@@ -364,7 +364,7 @@ Result<music::Program> compileScore(Request& work, const ScoreArgs& args, Operat
     }
     auto input = loadInput(work, cancelled);
     if (!input) return input.error();
-    const music::Context c{
+    music::Context c{
         *s.timeMap,
         [&](double beat) { return model::songNamePlace(s, beat); },
         s.project->sampleRate,
@@ -381,6 +381,8 @@ Result<music::Program> compileScore(Request& work, const ScoreArgs& args, Operat
         laneContext(work),
         edits,
         recipe.part ? &recipe.part->sequence : nullptr};
+    if (args.event && args.word)
+        c.tryWord = music::WordTrial{static_cast<std::size_t>(*args.event - 1), *args.word};
     return music::compile(recipe.source, c, cancelled);
 }
 

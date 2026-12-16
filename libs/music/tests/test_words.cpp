@@ -97,6 +97,41 @@ play(v,3.75,62,.25)
     CHECK(e[5].turns.empty());
 }
 
+TEST_CASE("music words: borrow another word for one noisy unison at its exact touch") {
+    Stage s;
+    const auto line = [](const std::string& name) {
+        return voice +
+               "play(v,.125,61.23,.62,{gain=.18,velocity=.8,word='ping'})\n"
+               "play(v,.125,61.23,.37,{gain=.15,velocity=.37,pan=-.3,turn={Fog=.12}" +
+               (name.empty() ? "" : ",word='" + name + "'") + "})";
+    };
+    const auto original = s.score(line("ah"));
+    for (const std::string word : {"oh", "ping", "", "ah"}) {
+        CAPTURE(word);
+        const auto written = s.score(line(word));
+        Stage trial;
+        trial.context.tryWord = music::WordTrial{1, word};
+        const auto heard = trial.score(line("ah"));
+        const auto& e = heard.score().events.at(1);
+        CHECK(e.word == word);
+        CHECK(e.velocity == .37);
+        CHECK(e.duration == .37);
+        CHECK(e.pan == -.3);
+        CHECK(e.cents == doctest::Approx(23.));
+        REQUIRE(e.turn(2));
+        CHECK(e.turn(2)->amount == .12);
+        CHECK(requireValue(music::renderEvent(heard, 0)).channels ==
+              requireValue(music::renderEvent(original, 0)).channels);
+        CHECK(requireValue(music::renderEvent(heard, 1)).channels ==
+              requireValue(music::renderEvent(written, 1)).channels);
+    }
+    s.context.tryWord = music::WordTrial{1, "frost"};
+    auto overlap = requireError(music::compile(line("ah"), s.context));
+    CHECK(overlap.code == "music.turn");
+    CHECK(overlap.path == "/word");
+    CHECK(mentions(overlap, "Fog"));
+}
+
 TEST_CASE("music words: chords and repeated bars match written turns to the last bit") {
     Stage s;
     s.context.length = 16;

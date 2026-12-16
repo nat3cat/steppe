@@ -2476,6 +2476,71 @@ TEST_CASE("music words: ask the instrument, then try any word on a key or inside
     CHECK(k.app->head().version == version);
 }
 
+TEST_CASE("music words: try another word inside a scheduled note and leave the song alone") {
+    Keys k(false);
+    const auto item =
+        k.run("music.write", Value::object({{"source", kSpeaking}, {"new_track", true}}))["item"];
+    const auto version = k.app->head().version;
+    const auto saved = k.run("music.get", Value::object({{"item", item}}));
+    auto q = Value::object({{"item", item}, {"event", 3}, {"word", "mm"}});
+    const auto trace = k.run("music.trace", q);
+    auto solo = *trace.find("solo");
+    CHECK(solo["word"] == "mm");
+    CHECK(solo["turn"]["Lip"]["amount"] == .25);
+    CHECK(solo["length"] == 2);
+    CHECK(solo["pitch"] == 60);
+    CHECK(solo["velocity"].asDouble() == doctest::Approx(96. / 127));
+    auto hear = [&](Value args) {
+        args["preview"] = false;
+        args["include_audio"] = false;
+        return k.run("music.preview", std::move(args));
+    };
+    const auto heard = hear(q);
+    REQUIRE(heard.find("solo"));
+    CHECK(*heard.find("solo") == solo);
+    auto text = kSpeaking;
+    text.replace(text.find("(cry)"), 5, "(mm)");
+    const auto expect = hear(Value::object({{"source", text}, {"event", 3}}));
+    CHECK(*heard.find("path") == *expect.find("path"));
+    auto stage =
+        std::find_if(trace.find("stages")->asArray().begin(), trace.find("stages")->asArray().end(),
+                     [](const auto& row) { return row.find("listen")->asBool(); });
+    REQUIRE(stage != trace.find("stages")->asArray().end());
+    auto tap = q;
+    tap["tap"] = *stage->find("id");
+    CHECK(hear(tap)["solo"] == solo);
+    q["word"] = "";
+    const auto plain = hear(q);
+    CHECK_FALSE(plain.find("solo")->find("word"));
+    CHECK_FALSE(plain.find("solo")->find("turn"));
+    CHECK(*plain.find("path") != *heard.find("path"));
+    q.asObject().erase("word");
+    const auto original = hear(q);
+    CHECK(original.find("solo")->find("word")->asString() == "cry");
+    CHECK(*original.find("path") != *heard.find("path"));
+    for (const char* command : {"music.preview", "music.trace"}) {
+        for (const auto& args :
+             {Value::object({{"item", item}, {"event", 3}, {"word", "gone"}}),
+              Value::object({{"source", "note(0,60,1)"}, {"event", 1}, {"word", "mm"}}),
+              Value::object(
+                  {{"source", "play(sine(pitch),0,60,1)"}, {"event", 1}, {"word", "mm"}})}) {
+            const auto error = requireError(k.call(command, args));
+            CHECK(error.code == "music.word");
+            CHECK(error.path == "/args/word");
+            CHECK_FALSE(error.hint.empty());
+        }
+        q["event"] = 5;
+        q["word"] = "mm";
+        CHECK(requireError(k.call(command, q)).code == "music.event");
+        q["event"] = 3;
+        q["velocity"] = .3;
+        CHECK(requireError(k.call(command, q)).code == "music.key");
+        q.asObject().erase("velocity");
+    }
+    CHECK(k.app->head().version == version);
+    CHECK(k.run("music.get", Value::object({{"item", item}})) == saved);
+}
+
 TEST_CASE("music words: a live track keeps the vocabulary and the notes keep their turns") {
     if (!fs::exists(kPlayer)) return;
     Keys k;

@@ -162,6 +162,29 @@ Result<const std::vector<Turn>*> wordTurns(const Score& score, const std::string
     return &found->second;
 }
 
+// The trial happens after scheduling. Keep the actual strike including any
+// turns the musician supplied alongside the word and its original noise seed.
+Status tryWord(Score& score, const WordTrial& trial) {
+    if (trial.event >= score.events.size())
+        return Error("music.event", "event outside the score", "/event",
+                     "choose an event from music.check with outline true");
+    auto& event = score.events[trial.event];
+    const auto voice = score.instrumentWords.find(event.instrument);
+    if (voice == score.instrumentWords.end())
+        return Error("music.word", "this note's instrument has no words", "/word",
+                     "choose an audio event whose instrument appears in instrument_words");
+    if (!event.word.empty()) {
+        const auto& old = voice->second.at(event.word);
+        std::erase_if(event.turns, [&](const Turn& t) {
+            return std::any_of(old.begin(), old.end(),
+                               [&](const Turn& w) { return w.control == t.control; });
+        });
+    }
+    event.word = trial.word;
+    if (event.word.empty()) return {};
+    return applyWord(score, event, "/word");
+}
+
 Status applyWord(const Score& score, Event& event, std::string_view path) {
     auto found = wordTurns(score, event.instrument, event.word, path);
     if (!found) return std::move(found).error();

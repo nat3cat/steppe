@@ -46,6 +46,11 @@ struct EditedMidi {
     std::vector<std::string> codeLanes = {};
 };
 
+struct WordTrial {
+    std::size_t event;  // zero-based scheduled strike
+    std::string word;   // empty plays it without the written word
+};
+
 struct Context {
     const time::TimeMap& tempo;
     std::function<harmony::Place(double)> placeAt;  // optional, absolute quarter beat
@@ -68,6 +73,8 @@ struct Context {
     std::optional<EditedMidi> edits = {};
     // An independent, unrolled performance. Borrowed only during compile().
     const midi::Sequence* part = nullptr;
+    // For a dry audition only. The program cannot observe this substitution.
+    std::optional<WordTrial> tryWord = {};
 };
 
 struct Control {
