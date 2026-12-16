@@ -5890,6 +5890,7 @@ TEST_CASE("MIDI turns: setting a precise amount and clearing one knob on the sel
     CHECK(f.amount(3, "tone") == 1450);
     CHECK(f.amount(3) == 7);
     f.snapshot("turn-typed.png");
+    f.click(f.mark(2));
     f.click(f.mark(2), 2);
     CHECK(f.amount(2, "tone") == 0);
     CHECK(f.amount(3, "tone") == 0);
@@ -6031,6 +6032,207 @@ TEST_CASE("MIDI turns: an invalid offset keeps its field open and does not merge
     CHECK(f.amount(0) == 2);
     CHECK(s.selected.size() == 1);
     CHECK(s.selected.contains(0));
+    f.exec("history.undo", "{}");
+    f.frame();
+    REQUIRE(s.notes.size() == 5);
+    CHECK(f.amount(0) == -2);
+    CHECK(f.amount(1) == 2);
+}
+
+TEST_CASE("MIDI turns: crossing a neighbour leaves the same strike under the pointer") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    TurnFixture f;
+    if (!f.ok) return;
+    auto& s = f.editor->state();
+    const auto first = f.mark(0), second = f.mark(1);
+    // Window-system click counts can include the point next door.
+    auto before = f.steps();
+    f.click(first);
+    f.click(second, 2);
+    CHECK(f.steps() == before);
+    REQUIRE(f.amount(1) == 2);
+    const ui::Point raised{first.x, first.y - 13};
+    f.drag(first, raised);
+    REQUIRE(s.selected == std::set<std::size_t>{1});
+    CHECK(f.mark(1).x == first.x);
+    CHECK(f.mark(0).x == second.x);
+    CHECK(f.root->find("midi.turn")->hintAt(raised).name.find("A3 · 1") != std::string::npos);
+    const auto level = f.amount(1);
+    CHECK(level > 3);
+    f.pointer(TurnFixture::Type::Down, raised, 2);
+    f.pointer(TurnFixture::Type::Move, {raised.x, raised.y - 2});
+    f.pointer(TurnFixture::Type::Up, {raised.x, raised.y - 2});
+    CHECK(f.amount(0) == 2);
+    CHECK(f.amount(1) > level);
+    CHECK(f.steps() == before + 2);
+    f.exec("history.undo", "{}");
+    f.frame();
+    CHECK(f.mark(1).x == first.x);
+    f.exec("history.undo", "{}");
+    f.frame();
+    CHECK(f.mark(0).x == first.x);
+    CHECK(f.amount(0) == -2);
+    before = f.steps();
+    // A clean double-click on a zero point is a no-op.
+    f.click(f.mark(2));
+    f.click(f.mark(2), 2);
+    CHECK(f.steps() == before);
+}
+
+TEST_CASE("MIDI turns: gesture owns the initial selection and another button cancels it") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    TurnFixture f;
+    if (!f.ok) return;
+    const auto p = f.mark(3);
+    const auto before = f.steps();
+    const auto to = ui::Point{p.x, p.y + 5};
+    f.pointer(TurnFixture::Type::Down, p);
+    f.pointer(TurnFixture::Type::Move, to);
+    f.root->pointer({TurnFixture::Type::Down, to, 3});
+    f.root->pointer({TurnFixture::Type::Up, to, 3});
+    f.pointer(TurnFixture::Type::Up, to);
+    CHECK_FALSE(f.root->find("midi.turn.value"));
+    CHECK(f.steps() == before);
+    f.pointer(TurnFixture::Type::Down, p);
+    f.editor->selectAll();
+    f.pointer(TurnFixture::Type::Move, to);
+    f.pointer(TurnFixture::Type::Up, to);
+    CHECK(f.steps() == before + 1);
+    CHECK(f.amount(3) < 7);
+    CHECK(f.amount(0) == -2);
+    CHECK(f.amount(1) == 2);
+    CHECK(f.amount(2) == 0);
+    CHECK(f.amount(4) == 0);
+}
+
+TEST_CASE("MIDI turns: each point of a run of sixteenth-note triads can be picked") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    TurnFixture f;
+    if (!f.ok) return;
+    auto& s = f.editor->state();
+    auto ops = json::Value::array();
+    ops.push_back(json::Value::object({{"op", "remove"}, {"notes", json::Array{0, 1, 2, 3, 4}}}));
+    for (int i = 0; i < 16; ++i)
+        for (int key : {60, 64, 67})
+            ops.push_back(json::Value::object(
+                {{"op", "add"}, {"pitch", key}, {"start", i * .25}, {"length", .2}}));
+    f.exec("midi.edit", json::writeCompact(json::Value::object({{"item", f.item}, {"ops", ops}})));
+    f.frame();
+    REQUIRE(s.turn);
+    REQUIRE(s.notes.size() == 48);
+    for (int zoom : {80, 64, 32, 21}) {
+        CAPTURE(zoom);
+        s.pixelsPerBeat = zoom;
+        for (std::size_t i = 0; i < s.notes.size(); ++i) {
+            CAPTURE(i);
+            auto p = f.mark(i);
+            p.x = f.at(s.notes[i].start, s.notes[i].pitch).x +
+                  static_cast<float>(i % 3) *
+                      std::min(8.f, i >= 45 ? 8.f : static_cast<float>(zoom) / 12);
+            f.click(p);
+            REQUIRE(s.selected == std::set<std::size_t>{i});
+        }
+    }
+}
+
+TEST_CASE("MIDI turns: skip a pasted older range when changing or clearing today's knob") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    TurnFixture f;
+    if (!f.ok) return;
+    f.exec(
+        "midi.edit",
+        R"({"item":")" + f.item +
+            R"(","ops":[{"op":"add","pitch":70,"start":3.5,"length":0.25,"turns":[{"knob":{"key":"scoop","name":"Scoop","min":-3,"max":3},"amount":1}]}]})");
+    f.frame();
+    REQUIRE(f.editor->state().notes.size() == 6);
+    std::string notice;
+    f.actions->onNotice = [&](const std::string& text) { notice = text; };
+    f.editor->selectAll();
+    auto p = f.mark(0);
+    f.drag(p, {p.x, p.y - 1});
+    CHECK(f.amount(0) > -2);
+    CHECK(f.amount(5) == 1);
+    CHECK(notice.find("skipped 1 note") != std::string::npos);
+    notice.clear();
+    f.editor->selectAll();
+    f.choose("Clear Scoop on selection");
+    CHECK(notice.find("skipped 1 note") != std::string::npos);
+    // The two A3s coincide again.
+    REQUIRE(f.editor->state().notes.size() == 5);
+    CHECK(f.amount(0) == 0);
+    CHECK(f.amount(1, "tone") == 1200);
+    CHECK(f.amount(4) == 1);
+    f.actions->onNotice = {};
+}
+
+TEST_CASE("MIDI turns: shared parts announce their link in the roll and the launcher") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    TurnFixture f;
+    if (!f.ok) return;
+    const auto track = f.app->head().items.find(*model::Id::parse(f.item))->track.str();
+    f.exec("scene.add", R"({"name":"Double"})");
+    auto clip = f.exec("clip.add", R"({"track":")" + track + R"(","scene":"sc_1","item":")" +
+                                       f.item + R"(","pooled":true})")["clip"]
+                    .asString();
+    f.frame();
+    CHECK(f.root->find("midi.title")->valueText().find("Shared") != std::string::npos);
+    REQUIRE(f.editor->open(clip));
+    f.frame();
+    CHECK(f.root->find("midi.title")->valueText().find("Shared") != std::string::npos);
+    auto p = f.mark(3);
+    f.drag(p, {p.x, p.y + 3});
+    auto level = f.amount(3);
+    REQUIRE(f.editor->open(f.item));
+    f.frame();
+    CHECK(f.amount(3) == level);
+    CHECK(level < 7);
+}
+
+TEST_CASE("MIDI turns: a first turn from another client leaves the typed score to copy") {
+    Fixture f;
+    if (!f.ok) return;
+    REQUIRE(f.editor->open(f.item));
+    f.frame();
+    auto* field = f.editor->notation();
+    f.root->focus(field);
+    f.root->key(SDLK_A, ui::kCtrl);
+    const std::string draft = "voice v; 1: C4:q A4:";
+    f.root->text(draft);
+    f.exec(
+        "midi.edit",
+        R"({"item":")" + f.item +
+            R"(","ops":[{"op":"turn","notes":[0],"knob":{"key":"scoop","name":"Scoop","min":-3,"max":3},"amount":1}]})");
+    f.frame();
+    REQUIRE(field->readOnly);
+    CHECK(field->text() == draft);
+    f.root->focus(f.root->find("midi.roll"));
+    f.exec("track.add", R"({"name":"Another"})");
+    f.frame();
+    CHECK(field->text() == draft);
+    f.root->focus(field);
+    f.root->key(SDLK_ESCAPE);
+    f.frame();
+    CHECK(field->text() != draft);
+    CHECK(field->readOnly);
+    CHECK(f.editor->state().turnedNotes == 1);
+}
+
+TEST_CASE("MIDI turns: the point warns before a chord loses a strike at the limit") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    TurnFixture f;
+    if (!f.ok) return;
+    auto& s = f.editor->state();
+    s.selected = {0, 1};
+    const auto p = f.mark(0);
+    f.pointer(TurnFixture::Type::Down, p);
+    f.pointer(TurnFixture::Type::Move, {p.x, p.y - 32});
+    auto* lane = f.root->find("midi.turn");
+    const ui::Point atLimit{p.x, lane->bounds().y + 23};
+    CHECK(lane->hintAt(atLimit).name.find("Combines notes") != std::string::npos);
+    CHECK(s.notes.size() == 5);
+    f.pointer(TurnFixture::Type::Up, atLimit);
+    REQUIRE(s.notes.size() == 4);
+    CHECK(f.amount(0) == 10);
     f.exec("history.undo", "{}");
     f.frame();
     REQUIRE(s.notes.size() == 5);

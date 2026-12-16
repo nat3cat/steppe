@@ -2475,8 +2475,11 @@ if the lane is shown. An explicit velocity choice survives refreshes.
 The selection of a knob is local to the editor.
 
 The turn lane (`midi.turn`, height 76) draws a point at each note's
-onset. Notes at one tick step eight units to the right per additional
-note, including unisons. The centre line means zero. Each end lies a
+onset. Notes at one tick step up to eight units to the right per
+additional note, sharing the gap before the next onset. In a unison,
+changing a turn leaves unchanged neighbours in their slots, even if
+the notes change order in the file. Where points coincide, select
+one in the roll or zoom in. The centre line means zero. Each end lies a
 full knob range from zero. The caption shows the written offset added
 to the first matching player's saved setting, with **At limit** when
 clipped. Automation and modulation can change what is heard. An
@@ -2485,13 +2488,18 @@ inactive turn remains visible and editable.
 A primary drag moves the selected points by the same amount up to the
 limits. Shift divides subsequent motion by ten. A right-click opens
 `midi.turn.value` for a common offset in knob units. A double-click
-clears this knob on the selection. Starting on an unselected point
+clears this knob on release, after two clicks on the same point without
+a drag. Starting on an unselected point
 selects only its note. The menu also clears one knob or every turn on
 the selection. Each gesture commits one `midi.edit` on release or
-confirmation, against the original notes. A different project or
-version cancels it. Paste and duplicate keep the knob descriptions and
-amounts. While the sequence has turns, plain notation is read-only
-and says why.
+confirmation, against the original selection. A different project or
+version cancels it. The editor skips and counts turns with the same
+key but a different knob name or range. A drag that turns the pointed
+note into an exact duplicate warns **Combines notes**. A pooled source
+says **Shared** in the title. Paste and duplicate keep the knob
+descriptions and amounts. While the sequence has turns, plain notation
+is read-only and says why. A draft in progress when turns arrive stays
+available to copy. Escape returns to the current notation.
 
 **The key button** (`midi.key`, in the header after Quantize, with the
 header buttons' size and ink) names the key at the item's start ("C minor";

@@ -76,7 +76,9 @@ struct RollNote {
     // Copies and drag previews share these immutable offsets. Keep the
     // information even if this editor has no player to sound it.
     std::shared_ptr<const std::vector<midi::Turn>> turns = {};
-    std::size_t chordIndex = 0;
+    std::size_t chordIndex = 0, chordSize = 1;
+    double nextOnset = 0;
+    int releaseVelocity = 0;
 };
 
 struct RollKnob {
@@ -598,6 +600,7 @@ class MidiEditor {
     std::uint64_t version_ = 0;
     std::uint64_t gestureGeneration_ = 0;
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
+    bool turnDraft_ = false;   // a notation draft protected when the first turn arrived
     std::string appliedText_;  // the text last compiled into the item
     std::string titleBase_;
     bool textDirty_ = false, compilePending_ = false;

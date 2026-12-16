@@ -264,9 +264,12 @@ class VelocityLane : public ui::Node {
     ui::Node*& roll_;
 };
 
+void placeTurnHandles(const std::vector<RollNote>& before, std::vector<RollNote>& notes);
+
 class TurnLane : public ui::Node {
   public:
     TurnLane(RollState& s, MidiEditor& editor, ui::Node*& roll);
+    void forgetClick() { previous_.reset(); }
     void paint(ui::Canvas& c) override;
     bool onPointer(const ui::PointerEvent& e) override;
     ui::Hint hintAt(ui::Point pos) const override;
@@ -277,12 +280,15 @@ class TurnLane : public ui::Node {
     ui::Rect area() const;
     ui::Point handle(std::size_t i) const;
     double amount(std::size_t i) const;
-    std::optional<std::size_t> noteAt(ui::Point pos) const;
+    std::optional<std::size_t> noteAt(ui::Point pos, bool* crowded = nullptr) const;
     std::string readout(std::size_t i) const;
     RollState& s_;
     MidiEditor& editor_;
     ui::Node*& roll_;
     std::size_t anchor_ = 0;
+    std::set<std::size_t> selection_;
+    std::optional<std::size_t> previous_;
+    bool clearOnRelease_ = false, moved_ = false;
     double delta_ = 0;
     float lastY_ = 0;
 };

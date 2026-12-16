@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <tuple>
 #include "music_widgets.h"
 #include "supple/engine/app.h"
 #include "supple/model/schemas.h"
@@ -19,12 +20,11 @@ namespace {
 using music_ui::number;
 using Value = json::Value;
 
-Value turnOp(const RollState& s) {
-    auto notes = Value::array();
-    for (auto i : s.selected) notes.push_back(static_cast<std::int64_t>(i));
-    auto op = Value::object({{"op", "turn"}, {"notes", std::move(notes)}});
-    if (s.turn) op["knob"] = model::toJson(s.turn->knob);
-    return op;
+bool incompatible(const RollNote& n, const midi::Knob& knob) {
+    if (n.turns)
+        for (const auto& t : *n.turns)
+            if (t.knob->key == knob.key) return *t.knob != knob;
+    return false;
 }
 
 double offsetFor(const RollNote& n, const midi::Knob& knob) {
@@ -32,6 +32,47 @@ double offsetFor(const RollNote& n, const midi::Knob& knob) {
         for (const auto& offset : *n.turns)
             if (*offset.knob == knob) return offset.amount;
     return 0;
+}
+
+enum class Change { Amount, Delta, Clear };
+// A mixed selection can include a dormant, earlier version of this knob.
+// Keep it untouched. The command deliberately rejects that mismatch.
+bool applyTurn(MidiEditor& editor, const std::set<std::size_t>& rows, const midi::Knob* knob,
+               Change change, double value, std::uint64_t version) {
+    auto notes = Value::array();
+    std::size_t skipped = 0;
+    const auto& s = editor.state();
+    for (auto i : rows) {
+        if (i >= s.notes.size()) return false;
+        const auto& note = s.notes[i];
+        if (knob && incompatible(note, *knob)) {
+            ++skipped;
+            continue;
+        }
+        if (change == Change::Clear && (!note.turns || (knob && offsetFor(note, *knob) == 0)))
+            continue;
+        notes.push_back(static_cast<std::int64_t>(i));
+    }
+    if (notes.size()) {
+        auto op = Value::object({{"op", "turn"}, {"notes", std::move(notes)}});
+        if (knob) op["knob"] = model::toJson(*knob);
+        switch (change) {
+            case Change::Amount:
+                op["amount"] = value;
+                break;
+            case Change::Delta:
+                op["delta"] = value;
+                break;
+            case Change::Clear:
+                op["clear"] = true;
+                break;
+        }
+        if (!editor.edit(json::Array{op}, version)) return false;
+    }
+    if (skipped)
+        editor.notice("Different knob or range · skipped " + std::to_string(skipped) +
+                      (skipped == 1 ? " note" : " notes"));
+    return true;
 }
 
 std::string signedTurn(double value) { return (value > 0 ? "+" : "") + number(value, 6); }
@@ -83,6 +124,7 @@ void MidiEditor::pickLane(const midi::Knob* knob) {
     pickedVelocity_ = !knob;
     state_.velocityShown = true;
     state_.cancelGesture();
+    if (turnLane_) static_cast<midi_editor_detail::TurnLane*>(turnLane_)->forgetClick();
     applyLanes();
     root_.damageAll();
 }
@@ -126,11 +168,11 @@ void MidiEditor::openTurnMenu(ui::Point at) {
                 const auto& n = state_.notes[i];
                 return all ? bool(n.turns) : offsetFor(n, state_.turn->knob) != 0;
             });
-            auto op = turnOp(state_);
-            if (all) op.asObject().erase("knob");
-            op["clear"] = true;
-            item.run = [this, op, current, version] {
-                if (current()) (void)edit(json::Array{op}, version);
+            item.run = [this, all, selection = state_.selected, lane = state_.turn, current,
+                        version] {
+                if (current())
+                    applyTurn(*this, selection, all ? nullptr : &lane->knob, Change::Clear, 0,
+                              version);
             };
             menu.push_back(std::move(item));
         };
@@ -146,9 +188,9 @@ void MidiEditor::enterTurn(ui::Point at, double amount) {
     auto field = std::make_unique<ui::TextField>("midi.turn.value", number(amount));
     field->layout.width = ui::SizeRule::fixed(148);
     field->selectAll();
-    field->onSubmit = [this, op = turnOp(state_), version = state_.gestureVersion,
+    field->onSubmit = [this, selection = state_.selected, version = state_.gestureVersion,
                        owner = state_.item, generation = app_.projectGeneration(),
-                       knob = state_.turn->knob](const std::string& typed) mutable {
+                       knob = state_.turn->knob](const std::string& typed) {
         double value = 0;
         const auto span = knob.maximum - knob.minimum;
         if (typed.starts_with("+-") ||
@@ -165,8 +207,9 @@ void MidiEditor::enterTurn(ui::Point at, double amount) {
             notice("The notes changed. Select the turn again.");
             return;
         }
-        op["amount"] = value;
-        if (edit(json::Array{op}, version)) root_.closePopup();
+        if (applyTurn(*this, selection, &knob, value == 0 ? Change::Clear : Change::Amount, value,
+                      version))
+            root_.closePopup();
     };
     root_.openPopup(std::move(field), {at.x, at.y, 1, 1});
 }
@@ -174,6 +217,64 @@ void MidiEditor::enterTurn(ui::Point at, double amount) {
 namespace midi_editor_detail {
 namespace {
 constexpr float kCaption = 19;
+
+float pointSpacing(const RollNote& n, double pixelsPerBeat) {
+    if (n.nextOnset <= 0) return 8.f;
+    return std::min(
+        8.f, static_cast<float>(n.nextOnset * pixelsPerBeat / static_cast<double>(n.chordSize)));
+}
+
+auto address(const RollNote& n) {
+    return std::tie(n.start, n.pitch, n.channel, n.length, n.velocity, n.releaseVelocity);
+}
+}  // namespace
+
+// The source sorts two otherwise identical notes by their turns. Keep
+// the handles of unchanged neighbours in place across that sort (and
+// across undo), leaving the vacated slots for the notes being shaped.
+void placeTurnHandles(const std::vector<RollNote>& before, std::vector<RollNote>& notes) {
+    const auto less = [](const RollNote& a, const RollNote& b) {
+        if (!a.turns || !b.turns) return !a.turns && b.turns;
+        return *a.turns < *b.turns;
+    };
+    std::vector<std::size_t> free, changed;
+    for (std::size_t first = 0, end; first < notes.size(); first = end) {
+        end = first + 1;
+        while (end < notes.size() && notes[end].start == notes[first].start) ++end;
+        const double gap = end == notes.size() ? 0 : notes[end].start - notes[first].start;
+        for (auto i = first; i < end; ++i) {
+            notes[i].chordIndex = i - first;
+            notes[i].chordSize = end - first;
+            notes[i].nextOnset = gap;
+        }
+        if (end == first + 1 || before.size() < end || before[first].chordSize != end - first)
+            continue;
+        // A changed chord gets a fresh layout. A turn edit keeps the
+        // addresses and chord size, so each old slot is used exactly once.
+        if (!std::equal(notes.begin() + static_cast<std::ptrdiff_t>(first),
+                        notes.begin() + static_cast<std::ptrdiff_t>(end),
+                        before.begin() + static_cast<std::ptrdiff_t>(first),
+                        [&](const auto& a, const auto& b) { return address(a) == address(b); }))
+            continue;
+        for (std::size_t a = first, z; a < end; a = z) {
+            z = a + 1;
+            while (z < end && address(notes[a]) == address(notes[z])) ++z;
+            if (z == a + 1) continue;
+            free.clear();
+            changed.clear();
+            auto i = a, j = a;
+            while (i < z || j < z) {
+                if (j == z || (i < z && less(before[i], notes[j]))) {
+                    free.push_back(before[i++].chordIndex);
+                } else if (i == z || less(notes[j], before[i])) {
+                    changed.push_back(j++);
+                } else {
+                    notes[j++].chordIndex = before[i++].chordIndex;
+                }
+            }
+            for (i = 0; i < changed.size(); ++i) notes[changed[i]].chordIndex = free[i];
+        }
+    }
 }
 
 void drawLanePicker(ui::Canvas& c, ui::Point p, std::string_view label) {
@@ -200,9 +301,14 @@ ui::Rect TurnLane::area() const {
 double TurnLane::amount(std::size_t i) const {
     const auto& knob = s_.turn->knob;
     const double value = offsetFor(s_.notes[i], knob);
-    if (s_.drag != RollState::Drag::Turn || !s_.selected.contains(i)) return value;
+    if (s_.drag != RollState::Drag::Turn || !selection_.contains(i) ||
+        incompatible(s_.notes[i], knob))
+        return value;
     const double range = knob.maximum - knob.minimum;
-    return std::clamp(value + delta_, -range, range);
+    const double sum = value + delta_;
+    const double roundoff =
+        4 * std::numeric_limits<double>::epsilon() * std::max(std::abs(value), std::abs(delta_));
+    return std::abs(sum) <= roundoff ? 0 : std::clamp(sum, -range, range);
 }
 
 ui::Point TurnLane::handle(std::size_t i) const {
@@ -212,23 +318,31 @@ ui::Point TurnLane::handle(std::size_t i) const {
     const float u = static_cast<float>(amount(i) / (knob.maximum - knob.minimum));
     // Keep coincident notes independently reachable, even at zero.
     const auto note = g.shown(i);
-    return {g.xOf(note.start) + static_cast<float>(note.chordIndex) * 8, a.y + a.h * .5f * (1 - u)};
+    const auto spacing = pointSpacing(note, s_.pixelsPerBeat);
+    return {g.xOf(note.start) + static_cast<float>(note.chordIndex) * spacing,
+            a.y + a.h * .5f * (1 - u)};
 }
 
-std::optional<std::size_t> TurnLane::noteAt(ui::Point pos) const {
+std::optional<std::size_t> TurnLane::noteAt(ui::Point pos, bool* crowded) const {
     if (!s_.turn || pos.x < area().x || pos.y < bounds().y + kCaption) return {};
     std::optional<std::size_t> best;
-    float closest = 1e6f;
+    float closest = 1e6f, second = 1e6f;
     for (std::size_t i = 0; i < s_.notes.size(); ++i) {
         const auto h = handle(i);
         const auto dx = std::abs(pos.x - h.x);
         if (dx > 6) continue;
-        const auto d = dx + std::min(6.f, std::abs(pos.y - h.y) * .3f) -
+        const auto d = dx + std::min(6.f, std::abs(pos.y - h.y) * .5f) -
                        (s_.selected.contains(i) ? .25f : 0.f);
         if (d < closest) {
+            second = closest;
             best = i;
             closest = d;
-        }
+        } else
+            second = std::min(d, second);
+    }
+    if (best && second - closest < .2f) {
+        if (crowded) *crowded = true;
+        return {};
     }
     return best;
 }
@@ -238,8 +352,31 @@ std::string TurnLane::readout(std::size_t i) const {
     const auto offset = amount(i);
     const auto& n = s_.notes[i];
     auto name = harmony::spell(s_.drawnPitch(i, n), s_.namePlace(i, n));
-    if (n.chordIndex > 0 || (i + 1 < s_.notes.size() && s_.notes[i + 1].chordIndex > 0))
-        name += " · " + std::to_string(n.chordIndex + 1);
+    if (n.chordSize > 1) name += " · " + std::to_string(n.chordIndex + 1);
+    // The editor combines exact duplicates on release. Warn before
+    // releasing if the note under the pointer would become one.
+    if (s_.drag == RollState::Drag::Turn && delta_ != 0 && n.chordSize > 1) {
+        const auto sameTurn = [&](std::size_t j) {
+            const auto& other = s_.notes[j];
+            if (i == j || address(n) != address(other) || offset != amount(j)) return false;
+            if (incompatible(n, lane.knob) || incompatible(other, lane.knob)) return false;
+            const auto agrees = [&](const auto& a, const auto& b) {
+                if (a.turns)
+                    for (const auto& t : *a.turns)
+                        if (*t.knob != lane.knob && offsetFor(b, *t.knob) != t.amount) return false;
+                return true;
+            };
+            return agrees(n, other) && agrees(other, n);
+        };
+        auto first = i;
+        while (first > 0 && address(s_.notes[first - 1]) == address(n)) --first;
+        for (auto j = first; j < s_.notes.size() && address(n) == address(s_.notes[j]); ++j) {
+            if (sameTurn(j)) {
+                name = "Combines notes · " + name;
+                break;
+            }
+        }
+    }
     if (!lane.base) return name + "    " + signedTurn(offset) + "    Inactive";
     const auto total = *lane.base + offset;
     const auto value = std::clamp(total, lane.knob.minimum, lane.knob.maximum);
@@ -290,9 +427,13 @@ void TurnLane::paint(ui::Canvas& c) {
     for (std::size_t i = 0; i < s_.notes.size(); ++i) {
         const auto p = handle(i);
         if (p.x < a.x - 4 || p.x > a.right() + 4) continue;
-        const bool selected = s_.selected.contains(i);
+        const bool selected =
+            (s_.drag == RollState::Drag::Turn ? selection_ : s_.selected).contains(i);
         const auto mark = selected ? ink : col;
-        if (s_.notes[i].chordIndex) c.fillRect({p.x - 8, zero, 8, 1}, quiet.withAlpha(.65f));
+        if (s_.notes[i].chordIndex) {
+            const auto width = pointSpacing(s_.notes[i], s_.pixelsPerBeat);
+            c.fillRect({p.x - width, zero, width, 1}, quiet.withAlpha(.65f));
+        }
         if (p.y != zero) {
             c.fillRect({p.x - 1, std::min(zero, p.y), 2, std::abs(p.y - zero)}, mark);
         }
@@ -310,7 +451,9 @@ ui::Hint TurnLane::hintAt(ui::Point p) const {
     if (!s_.turn) return {};
     if (p.x < area().x || p.y < bounds().y + kCaption)
         return {"Choose velocity or a knob. Clear turns on selected notes.", {}};
-    const auto i = noteAt(p);
+    bool crowded = false;
+    const auto i = noteAt(p, &crowded);
+    if (crowded) return {"Zoom in or select the note in the roll first", {}};
     if (!i) return {"Drag a point to change this knob for one strike", {}};
     return {s_.turn->knob.name + "    " + readout(*i) +
                 "    Shift for fine steps    Right-click to type    Double-click to clear",
@@ -323,31 +466,38 @@ ui::Cursor TurnLane::cursorAt(ui::Point p) const {
 
 bool TurnLane::onPointer(const ui::PointerEvent& e) {
     using T = ui::PointerEvent::Type;
-    if (e.type == T::Cancel) {
+    if (e.type == T::Cancel || (e.type == T::Down && s_.drag == RollState::Drag::Turn)) {
+        forgetClick();
         s_.cancelGesture();
+        if (root() && e.type != T::Cancel) root()->capture(nullptr);
         repaintAll();
         return true;
     }
     if (e.type == T::Down) {
         s_.gestureVersion = editor_.beginGesture();
+        const auto previous = previous_;
+        forgetClick();
         if (!s_.turn || !visible) return true;
         if (e.pos.x < area().x || e.pos.y < bounds().y + kCaption) {
             editor_.openTurnMenu(e.pos);
             return true;
         }
-        const auto hit = noteAt(e.pos);
+        bool crowded = false;
+        const auto hit = noteAt(e.pos, &crowded);
+        if (crowded) editor_.notice("Zoom in or select the note in the roll first");
         if (!hit || (e.button != 1 && e.button != 3)) return true;
         anchor_ = *hit;
         if (!s_.selected.contains(*hit)) s_.selected = {*hit};
         repaintAll();
         if (e.button == 3) {
             editor_.enterTurn(e.pos, amount(*hit));
-        } else if (e.clicks >= 2) {
-            auto op = turnOp(s_);
-            op["clear"] = true;
-            (void)editor_.edit(json::Array{op}, s_.gestureVersion);
         } else {
+            // Window-system click counts span nearby points and drags.
+            // Only two clean taps of the same point are a request to clear.
+            clearOnRelease_ = e.clicks == 2 && previous == hit;
+            selection_ = s_.selected;
             s_.drag = RollState::Drag::Turn;
+            moved_ = false;
             lastY_ = e.pos.y;
             delta_ = 0;
             if (root()) root()->capture(this);
@@ -356,6 +506,7 @@ bool TurnLane::onPointer(const ui::PointerEvent& e) {
     }
     if (s_.drag != RollState::Drag::Turn || !s_.turn) return false;
     if (e.type == T::Move) {
+        if (lastY_ != e.pos.y || noteAt(e.pos) != anchor_) moved_ = true;
         const auto& knob = s_.turn->knob;
         const auto range = knob.maximum - knob.minimum;
         // Relative motion keeps the first click still. Apply Shift to
@@ -373,9 +524,13 @@ bool TurnLane::onPointer(const ui::PointerEvent& e) {
         if (root()) root()->capture(nullptr);
         s_.drag = RollState::Drag::None;
         if (delta_ != 0) {
-            auto op = turnOp(s_);
-            op["delta"] = delta_;
-            (void)editor_.edit(json::Array{op}, s_.gestureVersion);
+            applyTurn(editor_, selection_, &s_.turn->knob, Change::Delta, delta_,
+                      s_.gestureVersion);
+        } else if (!moved_ && noteAt(e.pos) == anchor_) {
+            if (clearOnRelease_)
+                applyTurn(editor_, selection_, &s_.turn->knob, Change::Clear, 0, s_.gestureVersion);
+            else
+                previous_ = anchor_;
         }
         repaintAll();
         return true;

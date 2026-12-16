@@ -517,7 +517,7 @@ Status MidiEditor::open(const std::string& item) {
     if (roll_ && roll_->bounds().w > 0 && state_.itemLength > 0)
         state_.pixelsPerBeat = std::clamp(
             static_cast<double>(roll_->bounds().w) / (state_.itemLength + 0.5), 20.0, 400.0);
-    textDirty_ = compilePending_ = false;
+    turnDraft_ = textDirty_ = compilePending_ = false;
     reloadText();
     if (panel_ && !panel_->visible) {
         panel_->visible = true;
@@ -1117,9 +1117,13 @@ Status MidiEditor::reload() {
     state_.itemLength =
         owner->item ? model::itemLengthBeats(app_.head(), *owner->item) : owner->clip->length;
     const double rate = take->playrate > 0 ? take->playrate : 1.0;
+    std::vector<RollNote> previous;
+    if (laneOwner_ == state_.item && projectGeneration_ == app_.projectGeneration())
+        previous.swap(state_.notes);
+    if (turnLane_) static_cast<TurnLane*>(turnLane_)->forgetClick();
     state_.notes.clear();
+    state_.notes.reserve(source->sequence.notes.size());
     state_.turnedNotes = 0;
-    std::size_t chord = 0;
     for (const auto& n : source->sequence.notes) {
         RollNote note;
         note.pitch = n.pitch;
@@ -1133,10 +1137,10 @@ Status MidiEditor::reload() {
             note.turns = std::make_shared<const std::vector<midi::Turn>>(n.turns);
             ++state_.turnedNotes;
         }
-        if (state_.notes.empty() || state_.notes.back().start != note.start) chord = 0;
-        note.chordIndex = chord++;
+        note.releaseVelocity = n.offVelocity;
         state_.notes.push_back(std::move(note));
     }
+    placeTurnHandles(previous, state_.notes);
     collectKnobs(*r);
     applyMode();
     std::erase_if(state_.selected, [&](std::size_t i) { return i >= state_.notes.size(); });
@@ -1404,7 +1408,8 @@ Status MidiEditor::reload() {
                 const std::string label = views::Lanes::itemLabel(head, *it);
                 if (!label.empty()) name = views::objectName(head, it->track) + " — " + label;
             }
-        titleBase_ = "MIDI · " + name + " · " + std::to_string(state_.notes.size()) + " notes";
+        titleBase_ = (source->pooled ? "MIDI · Shared · " : "MIDI · ") + name + " · " +
+                     std::to_string(state_.notes.size()) + " notes";
         // A following take says how: "follows D major → E minor" (its own key
         // at the item's start, the song's there), or "written in D major".
         if (state_.following) {
@@ -1574,6 +1579,25 @@ std::optional<std::string> MidiEditor::modelText(bool named) const {
 void MidiEditor::reloadText() {
     if (!text_) return;
     text_->readOnly = state_.turnedNotes != 0;
+    if (textDirty_ && (state_.turnedNotes || turnDraft_) && text_->text() != appliedText_) {
+        // The plain score cannot replace a turned sequence, even if its
+        // printed notes are unchanged. Keep the incomplete draft copyable
+        // across changes and focus loss, until it is explicitly dismissed.
+        turnDraft_ = textConflict_ = true;
+        compilePending_ = false;
+        text_->onCancel = [this] {
+            textDirty_ = false;
+            reloadText();
+        };
+        showDiagnostics(
+            {},
+            state_.turnedNotes
+                ? "Notes now have turns. Copy your draft or press Escape to see the notes."
+                : ui::shortcutLabel("Draft kept. Ctrl+Enter applies it. Escape shows the notes."));
+        return;
+    }
+    turnDraft_ = false;
+    text_->onCancel = {};
     auto text = modelText(true);
     if (!text) {
         showDiagnostics({}, "notation unavailable: the item has no MIDI it can show");
@@ -1602,6 +1626,10 @@ void MidiEditor::showDiagnostics(const std::vector<ui::TextArea::Mark>& marks,
 void MidiEditor::compileText(bool write, bool submit) {
     if (!text_ || state_.item.empty()) return;
     const std::string text = text_->text();
+    if (state_.turnedNotes || (turnDraft_ && !submit)) {
+        reloadText();
+        return;
+    }
     notation::CompileContext cc;
     cc.ppq = app_.head().project->ppq;
     cc.meterAt = meterAtItem(app_.head(), state_.itemPosition);
@@ -1653,7 +1681,8 @@ void MidiEditor::compileText(bool write, bool submit) {
     }
     appliedText_ = text;
     baseText_ = modelText().value_or(std::string());
-    textDirty_ = textConflict_ = false;
+    textDirty_ = textConflict_ = turnDraft_ = false;
+    text_->onCancel = {};
     (void)reload();
 }
 
@@ -2535,7 +2564,9 @@ void MidiEditor::follow(std::optional<std::chrono::steady_clock::time_point> pas
             close();
             return;
         }
-        if (replaced || !text_ || !text_->focused() || !textDirty_) reloadText();
+        if (replaced || !text_ || !text_->focused() || !textDirty_ || state_.turnedNotes ||
+            turnDraft_)
+            reloadText();
     }
     // The pause after typing is counted in the passes' time, from the first
     // pass after the last keystroke (in the app, the pass that keystroke woke).

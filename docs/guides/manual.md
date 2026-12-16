@@ -1079,6 +1079,11 @@ of the knob's range. The full offset stays on the note.
   can play it here. Move it back to the original instrument to hear it
   again. Each note can turn as many as eight knobs.
 
+**Shared** in the title means the same notes are used elsewhere.
+Editing a turn here changes it there too. Two notes that agree on every
+detail combine into one. If you see **Combines notes** as you drag,
+move back a little to keep both strikes.
+
 Copy, paste and duplicate keep the turns. Ordinary MIDI files and
 notation leave them out. While the part has turns you can read the
 notation and edit the notes in the roll.
