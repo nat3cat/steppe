@@ -2974,6 +2974,10 @@ undo history intact. A changed setting gets a fresh measurement. Enter
 or clicking the line number returns to the source site. Escape in the
 path returns to the code without moving the caret.
 
+When an instrument has no written events, label the button **Inside key**
+and give the phrase strip's space to the code or signal path. Show the
+strip and **Inside note** again when the player adds a phrase.
+
 A selected named instrument has a two-octave audition keyboard.
 Use `instrument_keys` to mark sparse maps and skip holes both when
 stepping between pitches and when paging to the next range. Drag or

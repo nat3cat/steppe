@@ -775,8 +775,8 @@ you can open separately. Start with **Mouth** at bar 13.
   playable note. Up and Down change the range. Space repeats the note.
   Each strike plays the dry instrument. **Hold** sets the time before
   release. Try 0.05 s for a tap and 5 s to hear how the sound develops.
-  **Inside note** follows the same key and hold. Written notes keep their
-  own lengths. You can try a key even before writing a phrase.
+  **Inside key** follows the same key and hold. Add a phrase and the
+  button becomes **Inside note**. Written notes keep their own lengths.
   To let your touch change the tone at a steady level,
   use `velocity` in the sound and give `instrument` a third argument
   such as `{gain=.3, voices=12, dynamics="articulation"}`.

@@ -342,10 +342,8 @@ void MusicPhrase::paint(ui::Canvas& c) {
     const auto quiet = theme.color("ink-quiet");
     c.fillRound(b, 5, theme.color("well"));
     if (notes_.empty() && points_.empty()) {
-        c.text(b,
-               instrument_ ? "Try the instrument on the keyboard below its name"
-                           : "Notes appear here when the score is ready",
-               ui::Font::Ui, 12, quiet, ui::kCenter | ui::kMiddle);
+        c.text(b, "Notes appear here when the score is ready", ui::Font::Ui, 12, quiet,
+               ui::kCenter | ui::kMiddle);
         return;
     }
     const float width = b.w - 2 * kInset;

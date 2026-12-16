@@ -792,7 +792,9 @@ void MusicEditor::refresh() {
         node.visible = visible;
         node.relayout();
     };
-    show(*w_.phrase, !analysis);
+    // Leave the full height to the code or signal path when a player has
+    // no phrase. Follow the displayed score through an in-flight knob edit.
+    show(*w_.phrase, !analysis && !w_.phrase->keysOnly());
     show(*w_.readings, analysis);
     const bool inside = inspecting();
     const bool audio = !gesture && !analysis && str(result_, "kind") == "audio";

@@ -16,6 +16,7 @@ namespace supple::gui {
 class MusicPhrase final : public ui::Node {
   public:
     MusicPhrase();
+    bool keysOnly() const { return audio_ && instrument_ && notes_.empty(); }
     std::function<void(int event, int line)> onListen;
     // A right-click on an audio note. MIDI and automation have no inside to show.
     std::function<void(int event, int line)> onInspect;

@@ -4812,15 +4812,23 @@ instrument("Pane",lip*sine(pitch),{words={mm={Lip=.25}}}))"},
     f.settle();
     const auto fromFile = f.code().text();
     REQUIRE(f.node("music.words").visible);
+    CHECK_FALSE(f.node("music.phrase").visible);
+    CHECK(f.text("music.inside") == "Inside key");
+    const auto fullHeight = f.code().bounds().h;
     f.click("music.word.next");
     f.settle();
     f.click("music.add-phrase");
     f.settle();
     CHECK(f.code().text().find("word=\"mm\"") != std::string::npos);
     CHECK(f.text("music.phrase") == "5");
+    CHECK(f.node("music.phrase").visible);
+    CHECK(f.text("music.inside") == "Inside note");
+    CHECK(f.code().bounds().h < fullHeight);
     f.r().key(SDLK_Z, ui::kCtrl);
     f.settle();
     CHECK(f.code().text() == fromFile);
+    CHECK_FALSE(f.node("music.phrase").visible);
+    CHECK(f.code().bounds().h == fullHeight);
 }
 
 TEST_CASE("music words: a written note and the whole tune leave the player's touch alone") {
@@ -5289,6 +5297,8 @@ instrument("Bow",lift*sine(pitch)*adsr(.02,.1,.8,.25),
     REQUIRE(original > .01);
     f.click("music.inside");
     f.settle();
+    CHECK_FALSE(f.node("music.phrase").visible);
+    CHECK(f.node("music.trace.rows").bounds().h > 180);
     f.click("music.hold");
     f.frame();
     {
