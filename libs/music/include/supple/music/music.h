@@ -30,6 +30,11 @@ struct Context {
     bool inspectOnly = false;  // allow a score over the full render budget for profiling and solo
     bool allowInstrumentOnly = false;  // checking or exporting a voice without a phrase
     bool recall = false;  // apply only the overrides matching declared names and ranges
+    // One explicitly selected range in source coordinates. Never a path.
+    std::shared_ptr<const audio::AudioData> input = {};
+    std::function<Result<std::vector<double>>(const audio::AudioData&, double,
+                                              const std::function<bool()>&)>
+        detectHits = {};
 };
 
 struct Control {
@@ -66,6 +71,7 @@ struct Score {
     std::uint64_t work = 0;
     std::vector<VoiceCost> costs;  // descending node samples
     double master = 1;
+    std::optional<int> hitCount;
 };
 
 // A stand-alone DSP script with an ID and library name derived from its
@@ -75,6 +81,8 @@ struct Instrument {
     std::string name, id, script, source;
     std::map<std::string, std::string> parameters;
     bool usesVelocity = false;
+    // A sample-reading instrument needs this audio on the 'material' property.
+    std::shared_ptr<const audio::AudioData> material;
 };
 
 namespace detail {

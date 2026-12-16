@@ -13,6 +13,7 @@ enum class Op {
     Pitch,
     Velocity,
     Knob,
+    Sample,
     Add,
     Sub,
     Mul,
@@ -56,6 +57,7 @@ struct Voice {
 
 struct Plan {
     Score score;
+    std::shared_ptr<const audio::AudioData> input;
     std::vector<Voice> voices;
     std::map<std::string, int> instruments;
     std::vector<int> eventVoice;

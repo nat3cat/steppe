@@ -252,6 +252,7 @@ int initialize(lua_State* L) {
     lua_setglobal(L, "math");
     bindSignals(L);
     bindScore(L);
+    bindInput(L);
     return 0;
 }
 
@@ -313,6 +314,13 @@ Result<Program> compile(std::string_view source, const Context& c,
         return Error("music.context", "negative seed", "/seed", "use a nonnegative seed");
     if (cancelled && cancelled())
         return Error("job.cancelled", "music compilation cancelled", {}, "retry when ready");
+    if (const auto& in = c.input) {
+        if (!(in->sampleRate >= 8000 && in->sampleRate <= 384000) || in->channelCount() < 1 ||
+            in->channelCount() > 2 || !in->frames() || in->frames() > 12000000 ||
+            (in->channelCount() == 2 && in->channels[1].size() != in->frames()))
+            return Error("music.input", "invalid audio input", "/input",
+                         "supply 1 to 12000000 mono or stereo frames at 8000 to 384000 Hz");
+    }
     Builder b(c, cancelled);
     auto& score = b.plan.score;
     score.sampleRate = c.sampleRate;

@@ -88,7 +88,7 @@ struct Writer {
     bool velocity = false;
     bool edge = false, envelope = false;
     int noise = 0;
-    std::set<string> keys{"output_gain", "voice_limit", "key_dynamics", "articulation"};
+    std::set<string> keys{"output_gain", "voice_limit", "key_dynamics", "articulation", "material"};
 
     void emit(const string& line) { body += "                " + line + "\n"; }
     string memory(const string& suffix) {
@@ -109,6 +109,22 @@ struct Writer {
             case Op::Velocity:
                 velocity = true;
                 return "articulationValue";
+            case Op::Sample: {
+                if (!out.material) {
+                    out.material = plan.input;
+                    params +=
+                        "    AudioFile material = audioFile(\"Material\").help(\"Recording read by "
+                        "this voice.\");\n";
+                }
+                const auto frame = "frame" + i;
+                emit("const double " + frame + " = " + a + " * rate;");
+                const auto left = "material.read(0, " + frame + ")";
+                const auto right = "material.read(1, " + frame + ")";
+                const auto value = n.x == 1   ? left
+                                   : n.x == 2 ? right
+                                              : "0.5 * (" + left + " + " + right + ")";
+                return frame + " >= 0.0 && " + frame + " < material.frames() ? " + value + " : 0.0";
+            }
             case Op::Knob: {
                 const auto& knob = plan.score.controls[static_cast<int>(n.x)];
                 auto key = patchKey(knob.name, keys);
@@ -329,6 +345,7 @@ Result<Instrument> instrument(const Program& program, std::string_view name) {
     probe->score.sampleRate = plan.score.sampleRate;
     probe->score.frames = 1024;
     probe->score.controls = plan.score.controls;
+    probe->input = plan.input;
     probe->score.events.push_back({0, 1, 69, .25, 0, .8, voice.nodes.back().line, {}, 0, 1024});
     probe->voices.push_back(voice);
     probe->eventVoice = {0};

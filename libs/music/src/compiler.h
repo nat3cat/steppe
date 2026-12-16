@@ -21,6 +21,7 @@ struct Builder {
     const std::function<bool()>& cancelled;
     std::size_t expanded = 0;
     std::size_t memory = 0;
+    std::size_t measuredFrames = 0;
     int instructions = 0;
     int midiVoice = -1;
     std::string errorCode, errorPath = "/source", errorHint;
@@ -28,6 +29,7 @@ struct Builder {
     Builder(const Context& c, const std::function<bool()>& stop)
         : context(c), random(c.seed), cancelled(stop) {
         plan.seed = c.seed;
+        plan.input = c.input;
     }
 
     double seconds(double beat) const {
@@ -54,4 +56,5 @@ int node(lua_State* L, Node n);
 int signal(lua_State* L, int index);
 int pushSignal(lua_State* L, int id);
 void bindScore(lua_State* L);
+void bindInput(lua_State* L);
 }  // namespace supple::music::detail

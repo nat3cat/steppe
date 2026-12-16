@@ -124,3 +124,28 @@ notes undo together. A copied phrase uses its peak gain to set output level
 and its overlap to set the voice limit. One MIDI velocity cannot vary gain
 and articulation independently. The copy reports compromises in dynamics,
 pan, fine tuning and polyphony. The original take keeps the full mix.
+
+## Working from a recording
+
+A `Context` can bind one immutable mono or stereo recording of up to
+12 million frames at 8,000 through 384,000 Hz. The units of `input_seconds`,
+`input_rate`, `input_channels` and `input_frames` refer to that recording.
+They are zero with no input. The program cannot choose a path or reach
+another item.
+
+- `sample(time, channel)` reads a signal of source times in seconds with
+  cubic interpolation and zero outside the range. Channel 0 is the mean,
+  1 is left, 2 is right. Omitting the channel gives the mean. Mono supplies
+  both sides. A named voice using this operator emits an `AudioFile` member
+  keyed `material`. The plug-in host prepares it at the device rate.
+- `level(start, duration)` returns RMS and peak over the intersection of a
+  time interval with the recording. The default duration is 20 ms. Silence
+  and an empty intersection return two zeroes. Include both channels when
+  computing RMS to preserve the energy of out-of-phase sounds.
+- `hits(sensitivity)` calls the host's onset detector once. The result is an
+  array with `seconds` from the beginning of the range, `beat` at that
+  time relative to the score origin on the project tempo map, and
+  `strength` from 0 to 1. Strength compares the peak of the next 20 ms
+  with the loudest attack. Sensitivity is 0 through 1 and defaults to 0.5.
+  At most 16,384 hits and 48 million measured frames across both analysis
+  functions are allowed per compilation.

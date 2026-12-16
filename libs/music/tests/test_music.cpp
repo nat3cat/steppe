@@ -312,4 +312,80 @@ TEST_CASE("music: shared arithmetic leaves independent random streams and named 
               doctest::Approx(static_cast<double>(again.channels.front()[2 * i])).epsilon(1e-6));
 }
 
+TEST_CASE("music: sample reads a named recording in seconds with cubic interpolation") {
+    Rig r;
+    auto recording = std::make_shared<audio::AudioData>();
+    recording->sampleRate = 24000;
+    recording->channels = {{0, .25f, .5f, .75f}, {.25f, 0, -.25f, -.5f}};
+    r.context.input = recording;
+    const auto p = r.program(R"(
+        assert(input_frames == 4 and input_rate == 24000 and input_channels == 2)
+        assert(input_seconds == 4/24000)
+        local keys = instrument("Scrub", sample(t, 1))
+        play(keys, 0, 69, 1, 1)
+    )");
+    const auto dry = requireValue(music::render(p));
+    CHECK(dry.channels[0][3] == .375f);
+    CHECK(dry.channels[0][6] == .75f);
+    CHECK(dry.channels[0][8] == 0);
+    CHECK(r.hear("emit(sample(t), 0, 1, 1)").channels[0][2] == .125f);
+    CHECK(r.hear("emit(sample(3/input_rate-t, 2),0,1,1)").channels[0][2] == -.25f);
+    CHECK(r.hear("emit(sample(1e100), 0, 1, 1)").channels[0][0] == 0);
+    CHECK(r.hear("emit(sample(-.00001), 0, 1, 1)").channels[0][0] == 0);
+    const auto inst = requireValue(music::instrument(p));
+    CHECK(inst.material == recording);
+    CHECK(inst.source.find("AudioFile material") != std::string::npos);
+    CHECK_FALSE(requireValue(music::instrument(r.program(glass))).material);
+    r.context.input.reset();
+    recording.reset();
+    CHECK(requireValue(music::render(p)).channels == dry.channels);
+    const auto e = requireError(music::compile("emit(sample(t),0,1)", r.context));
+    CHECK(e.code == "music.input");
+    CHECK(e.path == "/input");
+    CHECK(e.loc.has_value());
+    CHECK(r.program("assert(input_seconds == 0) note(0,60,1)").score().midi);
+}
+
+TEST_CASE("music: measured attacks place MIDI in musical time, with bounded analysis") {
+    Rig r;
+    auto input = std::make_shared<audio::AudioData>();
+    input->channels = {std::vector<float>(48000, .125f)};
+    std::fill(input->channels[0].begin() + 24000, input->channels[0].end(), .5f);
+    r.context.input = input;
+    r.context.position = 3;
+    int calls = 0;
+    r.context.detectHits = [&](const auto& in, double sensitivity,
+                               const auto&) -> Result<std::vector<double>> {
+        CHECK(&in == input.get());
+        CHECK(sensitivity == .75);
+        ++calls;
+        return std::vector<double>{.125, .5};
+    };
+    const auto p = r.program(R"(
+        local a, b = level(0,.5)
+        assert(a == .125 and b == .125 and level(2)==0)
+        local list = hits(.75)
+        for i,hit in ipairs(list) do
+            note(hit.beat, 60+i, .25, 100*hit.strength)
+        end
+    )");
+    CHECK(calls == 1);
+    CHECK(p.score().hitCount == 2);
+    REQUIRE(p.score().midi);
+    const auto& notes = p.score().midi->notes;
+    REQUIRE(notes.size() == 2);
+    CHECK(notes[0].start == 240);
+    CHECK(notes[1].start == 960);
+    CHECK(notes[0].velocity == 25);
+    CHECK(notes[1].velocity == 100);
+    CHECK(requireError(music::compile("hits(.75) hits(.75)", r.context)).code == "music.limit");
+    CHECK(requireError(music::compile("for i=1,1001 do level(0,1) end", r.context)).code ==
+          "music.limit");
+    CHECK(requireError(music::compile("emit(sample(t, 2.5),0,1)", r.context)).code ==
+          "music.arguments");
+    CHECK(requireError(music::compile("level(0,-1)", r.context)).code == "music.arguments");
+    input->channels.emplace_back();
+    CHECK(requireError(music::compile("note(0,60,1)", r.context)).code == "music.input");
+}
+
 }  // namespace
