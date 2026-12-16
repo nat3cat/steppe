@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#pragma once
+#include <supple/music/music.h>
+
+namespace supple::music::detail {
+
+// Operands precede their users. A voice holds only nodes reachable from its
+// output, with local indices. Shared nodes are evaluated once per note.
+enum class Op {
+    Number,
+    Time,
+    Pitch,
+    Velocity,
+    Knob,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Pow,
+    Neg,
+    Abs,
+    Sin,
+    Cos,
+    Exp,
+    Tanh,
+    Min,
+    Max,
+    Sine,
+    Saw,
+    Triangle,
+    Square,
+    Noise,
+    Drift,
+    Attack,
+    Decay,
+    Adsr,
+    Lowpass,
+    Highpass,
+    Bandpass,
+    ResonantLowpass,
+    ResonantHighpass
+};
+struct Node {
+    Op op;
+    int a = -1, b = -1;
+    double x = 0, y = 0, z = 0, w = 0;
+    int line = 0;
+    int c = -1;
+};
+
+struct Voice {
+    std::vector<Node> nodes;
+    double release = 0;
+};
+
+struct Plan {
+    Score score;
+    std::vector<Voice> voices;
+    std::map<std::string, int> instruments;
+    std::vector<int> eventVoice;
+    std::vector<std::uint32_t> unison;
+    bool separateSend = false, masterSet = false;
+    std::vector<std::int64_t> noteOff;
+    std::uint32_t seed = 0;
+    double echoTime = 0, echoFeedback = 0, echoWet = 0;
+    double roomTime = 0, roomWet = 0;
+};
+
+// The high bits of a SplitMix64 step. Score decisions and the noise of
+// each note use independent streams. No platform-specific distributions.
+inline double randomUnit(std::uint64_t& state) {
+    auto n = (state += 0x9e3779b97f4a7c15ULL);
+    n = (n ^ (n >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    n = (n ^ (n >> 27)) * 0x94d049bb133111ebULL;
+    return double((n ^ (n >> 31)) >> 11) * 0x1.0p-53;
+}
+
+}  // namespace supple::music::detail

@@ -27,6 +27,9 @@ struct DrumMap {
     std::vector<std::pair<std::string, std::uint8_t>> names;
 };
 
+// A spelled pitch with octave (C4 = 60) or an n0..n127 MIDI literal.
+std::optional<int> parsePitch(std::string_view text);
+
 struct CompileContext {
     std::optional<int> ppq;
     std::function<midi::Meter(int bar)> meterAt;

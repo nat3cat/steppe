@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#pragma once
+#include "plan.h"
+
+#include <lauxlib.h>
+#include <lua.h>
+#include <lualib.h>
+
+namespace supple::music::detail {
+inline constexpr const char* kSignal = "music.signal";
+
+struct Builder {
+    const Context& context;
+    Plan plan;
+    std::vector<Node> nodes;
+    std::map<int, int> compiled;
+    std::map<int, std::string> labels;
+    std::uint64_t random;
+    std::map<std::pair<std::int64_t, int>, std::uint32_t> unisons;
+    const std::function<bool()>& cancelled;
+    std::size_t expanded = 0;
+    std::size_t memory = 0;
+    int instructions = 0;
+    int midiVoice = -1;
+    std::string errorCode, errorPath = "/source", errorHint;
+    bool stringLimit = false;
+    Builder(const Context& c, const std::function<bool()>& stop)
+        : context(c), random(c.seed), cancelled(stop) {
+        plan.seed = c.seed;
+    }
+
+    double seconds(double beat) const {
+        return context.tempo.secondsAt(context.position + beat) -
+               context.tempo.secondsAt(context.position);
+    }
+    // The timing matches absolute sample rounding at a timeline cut.
+    std::int64_t frame(double beat) const {
+        const auto& c = context;
+        return time::samplesAt(c.tempo.secondsAt(c.position + beat), c.sampleRate) -
+               time::samplesAt(c.tempo.secondsAt(c.position), c.sampleRate);
+    }
+    int voice(lua_State* L, int root);
+};
+
+inline Builder& builder(lua_State* L) { return **static_cast<Builder**>(lua_getextraspace(L)); }
+int line(lua_State* L);
+int fail(lua_State* L, const char* code, const char* message);
+void arity(lua_State* L, int least, int most, const char* example);
+double number(lua_State* L, int index);
+double range(lua_State* L, int index, double lo, double hi, const char* message);
+std::string name(lua_State* L, int index);
+int node(lua_State* L, Node n);
+int signal(lua_State* L, int index);
+int pushSignal(lua_State* L, int id);
+void bindScore(lua_State* L);
+}  // namespace supple::music::detail

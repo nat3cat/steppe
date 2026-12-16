@@ -19,6 +19,9 @@
 #include <utility>
 
 namespace supple::notation {
+
+std::optional<int> parsePitch(std::string_view text) { return internal::pitch(text); }
+
 namespace {
 
 struct Token {

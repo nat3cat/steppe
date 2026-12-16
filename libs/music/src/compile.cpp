@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "compiler.h"
+
+#include <supple/json/pointer.h>
+#include <supple/json/utf8.h>
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdlib>
+#include <numbers>
+
+namespace supple::music::detail {
+
+int line(lua_State* L) {
+    lua_Debug info{};
+    if (lua_getstack(L, 1, &info) && lua_getinfo(L, "l", &info))
+        return std::max(1, info.currentline);
+    return 1;
+}
+int fail(lua_State* L, const char* code, const char* message) {
+    builder(L).errorCode = code;
+    return luaL_error(L, "%s", message);
+}
+void arity(lua_State* L, int least, int most, const char* example) {
+    if (lua_gettop(L) < least || lua_gettop(L) > most) fail(L, "music.arguments", example);
+}
+double number(lua_State* L, int index) {
+    if (lua_type(L, index) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, index)))
+        luaL_argerror(
+            L, index,
+            "expected a finite number; a knob is a signal, use control for a score value");
+    return lua_tonumber(L, index);
+}
+double range(lua_State* L, int index, double lo, double hi, const char* message) {
+    const double value = number(L, index);
+    if (value < lo || value > hi) luaL_argerror(L, index, message);
+    return value;
+}
+std::string name(lua_State* L, int index) {
+    if (lua_type(L, index) != LUA_TSTRING) luaL_argerror(L, index, "expected a name");
+    size_t n = 0;
+    const char* s = lua_tolstring(L, index, &n);
+    std::string_view v{s, n};
+    if (!n || n > 64 || v.find('\0') != v.npos || json::firstInvalidUtf8(v) != v.npos)
+        luaL_argerror(L, index, "use 1 to 64 UTF-8 bytes without NUL");
+    return std::string(v);
+}
+int node(lua_State* L, Node n) {
+    auto& nodes = builder(L).nodes;
+    if (nodes.size() >= 32768)
+        return fail(L, "music.limit",
+                    "more than 32768 signal nodes; reuse expressions between notes");
+    n.line = line(L);
+    nodes.push_back(n);
+    return static_cast<int>(nodes.size()) - 1;
+}
+int signal(lua_State* L, int index) {
+    if (lua_type(L, index) == LUA_TNUMBER) return node(L, {Op::Number, -1, -1, number(L, index)});
+    if (auto* id = static_cast<int*>(luaL_testudata(L, index, kSignal))) return *id;
+    return luaL_argerror(L, index, "expected a signal or number, e.g. sine(pitch)");
+}
+int pushSignal(lua_State* L, int id) {
+    auto* result = static_cast<int*>(lua_newuserdatauv(L, sizeof(int), 0));
+    *result = id;
+    luaL_setmetatable(L, kSignal);
+    return 1;
+}
+
+namespace {
+constexpr size_t kBytes = 8 * 1024 * 1024;
+constexpr int kHookStep = 1000;
+void* allocate(void* data, void* ptr, size_t old, size_t size) {
+    auto& used = static_cast<Builder*>(data)->memory;
+    const auto remaining = ptr ? used - old : used;
+    if (!size) {
+        std::free(ptr);
+        used = remaining;
+        return nullptr;
+    }
+    // One concatenation, conversion or comparison is one Lua instruction.
+    // Bound its cost too. For a fresh object Lua supplies its type tag.
+    if (!ptr && old == LUA_TSTRING && size > 4096) {
+        static_cast<Builder*>(data)->stringLimit = true;
+        return nullptr;
+    }
+    if (size > kBytes - remaining) return nullptr;
+    void* result = std::realloc(ptr, size);
+    if (result) used = remaining + size;
+    return result;
+}
+void budget(lua_State* L, lua_Debug*) {
+    auto& b = builder(L);
+    const bool stopped = b.cancelled && b.cancelled();
+    if ((b.instructions += kHookStep) < 2000000 && !stopped) return;
+    b.errorCode = stopped ? "job.cancelled" : "music.limit";
+    b.errorHint = stopped ? "retry when ready" : "reduce the loop bounds or event count";
+    luaL_where(L, 0);
+    lua_pushstring(L, stopped ? "music compilation cancelled" : "score instruction limit reached");
+    lua_concat(L, 2);
+    lua_error(L);
+}
+
+int control(lua_State* L) {
+    arity(L, 4, 4, "use knob(name, initial, min, max) or control(name, initial, min, max)");
+    const auto label = name(L, 1);
+    const auto initial = number(L, 2), low = number(L, 3), high = number(L, 4);
+    if (!(low < high && initial >= low && initial <= high))
+        return fail(L, "music.control", "expected minimum < maximum and initial in range");
+    auto& b = builder(L);
+    auto& controls = b.plan.score.controls;
+    if (controls.size() >= 64) return fail(L, "music.limit", "at most 64 controls per program");
+    for (const auto& c : controls)
+        if (c.name == label)
+            return fail(L, "music.control", "declare each control once, outside the loop");
+    double value = initial;
+    if (auto it = b.context.controls.find(label); it != b.context.controls.end())
+        value = it->second;
+    if (b.context.recall && (value < low || value > high)) value = initial;
+    if (!std::isfinite(value) || value < low || value > high) {
+        b.errorCode = "music.control";
+        b.errorPath = json::pointerJoin("/controls", label);
+        b.errorHint =
+            "choose a value in [" + std::to_string(low) + ", " + std::to_string(high) + "]";
+        return luaL_error(L, "value for '%s' is outside its declared range", label.c_str());
+    }
+    const bool isSignal = lua_toboolean(L, lua_upvalueindex(1));
+    controls.push_back({label, initial, low, high, value, isSignal});
+    if (isSignal)
+        return pushSignal(L, node(L, {Op::Knob, -1, -1, static_cast<double>(controls.size() - 1)}));
+    lua_pushnumber(L, value);
+    return 1;
+}
+
+int operation(lua_State* L) {
+    const auto op = static_cast<Op>(lua_tointeger(L, lua_upvalueindex(1)));
+    Node n{op};
+    switch (op) {
+        case Op::Noise:
+            arity(L, 0, 0, "use noise()");
+            break;
+        case Op::Adsr:
+            arity(L, 4, 4,
+                  "use adsr(attack_seconds, decay_seconds, sustain_level, release_seconds)");
+            n.x = range(L, 1, 0, 60, "attack must be 0..60 seconds");
+            n.y = range(L, 2, 0, 60, "decay must be 0..60 seconds");
+            n.z = range(L, 3, 0, 1, "sustain must be 0..1");
+            n.w = range(L, 4, 0, 60, "release must be 0..60 seconds");
+            break;
+        case Op::Lowpass:
+        case Op::Highpass:
+        case Op::Bandpass:
+            arity(L, 2, 3, "use filter(signal, frequency_hz [, Q])");
+            n.a = signal(L, 1);
+            n.b = signal(L, 2);
+            if (!lua_isnoneornil(L, 3) || op == Op::Bandpass) {
+                n.c = lua_isnoneornil(L, 3) ? node(L, {Op::Number, -1, -1, 1}) : signal(L, 3);
+                if (op == Op::Lowpass) n.op = Op::ResonantLowpass;
+                if (op == Op::Highpass) n.op = Op::ResonantHighpass;
+            }
+            break;
+        case Op::Min:
+        case Op::Max:
+        case Op::Add:
+        case Op::Sub:
+        case Op::Mul:
+        case Op::Div:
+        case Op::Pow:
+            arity(L, 2, 2, "expected two signals or numbers");
+            n.a = signal(L, 1);
+            n.b = signal(L, 2);
+            break;
+        case Op::Neg:  // Lua passes a second, dummy operand to unary metamethods.
+            n.a = signal(L, 1);
+            break;
+        default:
+            arity(L, 1, 1, "expected one signal or number");
+            n.a = signal(L, 1);
+            break;
+    }
+    return pushSignal(L, node(L, n));
+}
+void bindOp(lua_State* L, const char* key, Op op, bool method = false) {
+    lua_pushinteger(L, static_cast<int>(op));
+    lua_pushcclosure(L, operation, 1);
+    if (method)
+        lua_setfield(L, -2, key);
+    else
+        lua_setglobal(L, key);
+}
+void bindSignals(lua_State* L) {
+    luaL_newmetatable(L, kSignal);
+    bindOp(L, "__add", Op::Add, true);
+    bindOp(L, "__sub", Op::Sub, true);
+    bindOp(L, "__mul", Op::Mul, true);
+    bindOp(L, "__div", Op::Div, true);
+    bindOp(L, "__pow", Op::Pow, true);
+    bindOp(L, "__unm", Op::Neg, true);
+    lua_pop(L, 1);
+    bindOp(L, "sine", Op::Sine);
+    bindOp(L, "saw", Op::Saw);
+    bindOp(L, "triangle", Op::Triangle);
+    bindOp(L, "square", Op::Square);
+    bindOp(L, "noise", Op::Noise);
+    bindOp(L, "drift", Op::Drift);
+    bindOp(L, "sin", Op::Sin);
+    bindOp(L, "cos", Op::Cos);
+    bindOp(L, "tanh", Op::Tanh);
+    bindOp(L, "exp", Op::Exp);
+    bindOp(L, "abs", Op::Abs);
+    bindOp(L, "min", Op::Min);
+    bindOp(L, "max", Op::Max);
+    bindOp(L, "attack", Op::Attack);
+    bindOp(L, "decay", Op::Decay);
+    bindOp(L, "adsr", Op::Adsr);
+    bindOp(L, "bandpass", Op::Bandpass);
+    bindOp(L, "lowpass", Op::Lowpass);
+    bindOp(L, "highpass", Op::Highpass);
+    pushSignal(L, node(L, {Op::Time}));
+    lua_setglobal(L, "t");
+    pushSignal(L, node(L, {Op::Pitch}));
+    lua_setglobal(L, "pitch");
+    pushSignal(L, node(L, {Op::Velocity}));
+    lua_setglobal(L, "velocity");
+    lua_pushnumber(L, std::numbers::pi);
+    lua_setglobal(L, "pi");
+    lua_pushnumber(L, 2 * std::numbers::pi);
+    lua_setglobal(L, "tau");
+    for (bool isSignal : {false, true}) {
+        lua_pushboolean(L, isSignal);
+        lua_pushcclosure(L, control, 1);
+        lua_setglobal(L, isSignal ? "knob" : "control");
+    }
+}
+
+// Private capabilities. In particular no loader, metatable/finalizer creation,
+// unordered table iteration, protected call or coroutine can bypass the hook.
+int initialize(lua_State* L) {
+    luaopen_base(L);
+    lua_newtable(L);
+    for (auto key : {"assert", "error", "ipairs", "select", "type", "tonumber"}) {
+        lua_getfield(L, -2, key);
+        lua_setfield(L, -2, key);
+    }
+    lua_rawseti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+    lua_pop(L, 1);
+    luaopen_math(L);
+    for (auto key : {"random", "randomseed"}) {
+        lua_pushnil(L);
+        lua_setfield(L, -2, key);
+    }
+    lua_setglobal(L, "math");
+    bindSignals(L);
+    bindScore(L);
+    return 0;
+}
+
+Error diagnostic(lua_State* L, const Builder& b, int status) {
+    if (status == LUA_ERRMEM && b.stringLimit)
+        return Error("music.memory", "a Lua string allocation exceeded 4 KiB", "/source",
+                     "use shorter labels and avoid building large strings");
+    if (status == LUA_ERRMEM)
+        return Error("music.memory", "music code exceeded its 8 MiB Lua memory budget", "/source",
+                     "reuse expressions and keep large buffers out of the score");
+    std::string message = "music program raised an error";
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t size = 0;
+        const char* bytes = lua_tolstring(L, -1, &size);
+        std::string_view v(bytes, std::min<size_t>(size, 1024));
+        v = v.substr(0, v.find('\0'));
+        v = v.substr(0, json::firstInvalidUtf8(v));
+        if (!v.empty()) message = v;
+    }
+    Error result(
+        b.errorCode.empty() ? (status == LUA_ERRSYNTAX ? "music.syntax" : "music.runtime")
+                            : b.errorCode,
+        message, b.errorPath,
+        b.errorHint.empty() ? "check the indicated line in the music program" : b.errorHint);
+    if (message.find("bad argument #") != std::string::npos && b.errorCode.empty())
+        result.code = "music.arguments";
+    constexpr std::string_view prefix = "music:";
+    if (message.starts_with(prefix)) {
+        int at = 0;
+        const auto* end = message.data() + message.size();
+        auto [p, ec] = std::from_chars(message.data() + prefix.size(), end, at);
+        if (ec == std::errc() && p < end && *p == ':' && at > 0) result.loc = SourceLoc{at, 1};
+    }
+    return result;
+}
+}  // namespace
+}  // namespace supple::music::detail
+
+namespace supple::music {
+const Score& Program::score() const { return plan_->score; }
+
+Result<Program> compile(std::string_view source, const Context& c,
+                        const std::function<bool()>& cancelled) {
+    using namespace detail;
+    if (source.empty() || source.size() > 65536 || source.find('\0') != source.npos ||
+        json::firstInvalidUtf8(source) != source.npos)
+        return Error("music.source", "expected 1..65536 UTF-8 bytes without NUL", "/source",
+                     "use a short Lua program, e.g. emit(sine(440)*decay(.1),0,1,.2)");
+    if (!(c.length > 0 && c.length <= 4096))
+        return Error("music.context", "unsupported length", "/length",
+                     "use 0 < length <= 4096 beats");
+    if (!(c.position >= 0 && c.position <= 1e9))
+        return Error("music.context", "unsupported start beat", "/position",
+                     "use a beat in 0..1000000000");
+    if (!(c.sampleRate >= 8000 && c.sampleRate <= 384000))
+        return Error("music.context", "unsupported sample rate", "/sample_rate",
+                     "use a rate in 8000..384000 Hz");
+    if (c.seed < 0)
+        return Error("music.context", "negative seed", "/seed", "use a nonnegative seed");
+    if (cancelled && cancelled())
+        return Error("job.cancelled", "music compilation cancelled", {}, "retry when ready");
+    Builder b(c, cancelled);
+    auto& score = b.plan.score;
+    score.sampleRate = c.sampleRate;
+    score.frames = b.frame(c.length);
+    std::unique_ptr<lua_State, decltype(&lua_close)> state(lua_newstate(allocate, &b), lua_close);
+    if (!state)
+        return Error("music.memory", "cannot open a Lua state", "/source", "free memory and retry");
+    auto* L = state.get();
+    *static_cast<Builder**>(lua_getextraspace(L)) = &b;
+    lua_pushcfunction(L, initialize);
+    int status = lua_pcall(L, 0, 0, 0);
+    if (status == LUA_OK) status = luaL_loadbufferx(L, source.data(), source.size(), "@music", "t");
+    if (status == LUA_OK) {
+        lua_sethook(L, budget, LUA_MASKCOUNT, kHookStep);
+        status = lua_pcall(L, 0, 0, 0);
+        lua_sethook(L, nullptr, 0, 0);
+    }
+    if (status != LUA_OK) return diagnostic(L, b, status);
+    if (!c.recall)
+        for (const auto& [key, value] : c.controls) {
+            if (std::none_of(score.controls.begin(), score.controls.end(),
+                             [&](const auto& control) { return control.name == key; }))
+                return Error("music.control", "the program has no control named " + key,
+                             json::pointerJoin("/controls", key),
+                             "use the names returned by music.check");
+        }
+    if (score.events.empty() && !(c.allowInstrumentOnly && !score.instruments.empty()))
+        return Error("music.empty", "the score schedules no events", "/source",
+                     "call play(signal,0,'C4',1), emit(signal,0,1) or note(0,'C4',1)");
+    if (score.midi) {
+        if (b.plan.masterSet || b.plan.echoTime || b.plan.roomTime || !score.instruments.empty() ||
+            std::any_of(score.controls.begin(), score.controls.end(),
+                        [](const Control& ctl) { return ctl.signal; }))
+            return Error("music.output",
+                         "a MIDI item cannot keep an audio effect, knob or instrument", "/source",
+                         "use a score control and add instruments or effects on the track");
+        score.midi->canonicalize();
+    } else if (score.frames < 1 || score.frames > 12000000) {
+        return Error("music.length", "a performance needs 1..12000000 audio frames", "/length",
+                     "split long performances into shorter items");
+    }
+    // Many scores build a fresh, slightly different graph per note. Combine
+    // variants of an unnamed voice by the line that built the signal.
+    std::map<std::pair<std::string, int>, size_t> groups;
+    for (size_t i = 0; i < score.events.size(); ++i) {
+        const auto& e = score.events[i];
+        const auto& nodes = b.plan.voices[b.plan.eventVoice[i]].nodes;
+        const int at = nodes.back().line;
+        const auto [it, inserted] =
+            groups.emplace(std::make_pair(e.instrument, at), score.costs.size());
+        if (inserted) score.costs.push_back({e.instrument, at, 0, 0, 0});
+        auto& cost = score.costs[it->second];
+        ++cost.events;
+        cost.nodes = std::max(cost.nodes, nodes.size());
+        const auto samples = static_cast<std::uint64_t>(e.end - e.start) * nodes.size();
+        cost.samples += samples;
+        score.work += samples;
+    }
+    std::stable_sort(score.costs.begin(), score.costs.end(),
+                     [](const auto& a, const auto& other) { return a.samples > other.samples; });
+    if (!score.midi && !c.inspectOnly && score.work > kWorkLimit) {
+        const auto& first = score.costs.front();
+        const auto who = first.instrument.empty() ? "voice at line " + std::to_string(first.line)
+                                                  : first.instrument;
+        return Error("music.limit",
+                     "score needs " + std::to_string(score.work) + " node samples (limit " +
+                         std::to_string(kWorkLimit) + "). " + who + " uses " +
+                         std::to_string(first.samples),
+                     "/source",
+                     "use music.check to compare voices, then shorten notes or simplify the "
+                     "busiest voices")
+            .withLoc({first.line, 1});
+    }
+    return Program(std::make_shared<const Plan>(std::move(b.plan)));
+}
+
+}  // namespace supple::music

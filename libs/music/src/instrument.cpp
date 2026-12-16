@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Lower a single voice into the same DSP language that musicians can edit.
+// Only numeric literals, quoted labels and fixed expressions leave the graph.
+// In particular, no Lua text ever appears in a script, even in a comment.
+#include "plan.h"
+
+#include <supple/base/sha256.h>
+#include <supple/product.h>
+#include <algorithm>
+#include <charconv>
+#include <set>
+
+namespace supple::music {
+namespace {
+using namespace detail;
+using std::string;
+using std::to_string;
+
+string real(double x) {
+    char buffer[64];
+    auto result = std::to_chars(buffer, buffer + sizeof buffer, x, std::chars_format::general);
+    string out(buffer, result.ptr);
+    if (out.find_first_of(".eE") == string::npos) out += ".0";
+    return out;
+}
+
+bool displayable(std::string_view label) {
+    return !label.empty() && label.size() <= 63 &&
+           std::none_of(label.begin(), label.end(),
+                        [](unsigned char ch) { return ch < 32 || ch == 127; });
+}
+string literal(std::string_view text) {
+    string out = "\"";
+    for (char ch : text) {
+        if (ch == '"' || ch == '\\') out += '\\';
+        out += ch;
+    }
+    return out + "\"";
+}
+
+string patchKey(const string& name, std::set<string>& taken) {
+    string base;
+    bool gap = false;
+    for (char ch : name) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
+            if (gap && !base.empty()) base += '_';
+            if (base.empty() && ch < 'a') base = "knob_";
+            base += ch;
+            gap = false;
+        } else
+            gap = true;
+    }
+    if (base.empty()) base = "knob";
+    if (base.size() > 48) base.resize(48);
+    string key = base;
+    for (int n = 2; !taken.insert(key).second; ++n) key = base + "_" + to_string(n);
+    return key;
+}
+
+constexpr auto kEdge = R"dsp(
+    double edge(double p, double w) {
+        if (p < w) {
+            const double u = 1.0 - p / w;
+            return -u * u;
+        }
+        if (p > 1.0 - w) {
+            const double u = 1.0 + (p - 1.0) / w;
+            return u * u;
+        }
+        return 0.0;
+    }
+)dsp";
+constexpr auto kEnvelope = R"dsp(
+    double envelope(double t, double gate, double a, double d, double sustain, double r) {
+        const double held = gate < 0.0 ? t : gate;
+        double y = sustain;
+        if (held < a) y = held / a;
+        else if (held < a + d) y = 1.0 - (1.0 - sustain) * ((held - a) / d);
+        if (gate < 0.0) return y;
+        return r > 0.0 ? y * max(0.0, 1.0 - (t - gate) / r) : 0.0;
+    }
+)dsp";
+
+struct Writer {
+    string params, state, reset, setup, body;
+    bool velocity = false;
+    bool edge = false, envelope = false;
+    int noise = 0;
+    std::set<string> keys{"output_gain", "voice_limit", "key_dynamics", "articulation"};
+
+    void emit(const string& line) { body += "                " + line + "\n"; }
+    string memory(const string& suffix) {
+        const string name = "m" + suffix;
+        state += "        double " + name + " = 0.0;\n";
+        reset += "        s." + name + " = 0.0;\n";
+        return "s." + name;
+    }
+    string expression(const Plan& plan, const Node& n, const string& i, Instrument& out) {
+        const auto a = "n" + to_string(n.a), b = "n" + to_string(n.b);
+        switch (n.op) {
+            case Op::Number:
+                return real(n.x);
+            case Op::Time:
+                return "t";
+            case Op::Pitch:
+                return "voiceHz(v, i)";
+            case Op::Velocity:
+                velocity = true;
+                return "articulationValue";
+            case Op::Knob: {
+                const auto& knob = plan.score.controls[static_cast<int>(n.x)];
+                auto key = patchKey(knob.name, keys);
+                out.parameters.emplace(knob.name, key);
+                params += "    Param k" + i + " = continuous(" + literal(knob.name) + ", " +
+                          real(knob.minimum) + ", " + real(knob.maximum) + ", " + real(knob.value) +
+                          ").withKey(" + literal(key) +
+                          ").polyModulated().help(\"Shape the voice with this music control.\");\n";
+                setup += "            const double knob" + i + " = k" + i + ".forVoice(v);\n";
+                return "knob" + i;
+            }
+            case Op::Add:
+                return a + " + " + b;
+            case Op::Sub:
+                return a + " - " + b;
+            case Op::Mul:
+                return a + " * " + b;
+            case Op::Div:
+                return a + " / " + b;
+            case Op::Pow:
+                return "pow(" + a + ", " + b + ")";
+            case Op::Neg:
+                return "-" + a;
+            case Op::Abs:
+                return "abs(" + a + ")";
+            case Op::Sin:
+                return "sin(" + a + ")";
+            case Op::Cos:
+                return "cos(" + a + ")";
+            case Op::Exp:
+                return "exp(" + a + ")";
+            case Op::Tanh:
+                return "tanh(" + a + ")";
+            case Op::Min:
+                return "min(" + a + ", " + b + ")";
+            case Op::Max:
+                return "max(" + a + ", " + b + ")";
+            case Op::Sine:
+            case Op::Triangle:
+            case Op::Square:
+            case Op::Saw: {
+                const auto p = "p" + i, w = "w" + i, m = memory(i);
+                emit("const double " + p + " = " + m + ";");
+                emit("const double " + w + " = clamp(" + a + " / rate, -0.5, 0.5);");
+                emit(m + " = (" + p + " + " + w + ") - floor(" + p + " + " + w + ");");
+                if (n.op == Op::Sine) return "sin(" + p + " * twoPi)";
+                if (n.op == Op::Triangle) return "1.0 - 4.0 * abs(" + p + " - 0.5)";
+                edge = true;
+                const auto step = "edge(" + p + ", abs(" + w + "))";
+                if (n.op == Op::Saw) return "2.0 * " + p + " - 1.0 - " + step;
+                return "(" + p + " < 0.5 ? 1.0 : -1.0) + " + step + " - edge(" + p + " < 0.5 ? " +
+                       p + " + 0.5 : " + p + " - 0.5, abs(" + w + "))";
+            }
+            case Op::Drift:
+            case Op::Noise: {
+                const auto label = "noise" + i;
+                const auto salt =
+                    (plan.seed + static_cast<unsigned int>(++noise) * 7919U) & 0x3fffffffU;
+                state += "        Random " + label + ";\n";
+                reset += "        s." + label + ".seed(" + to_string(salt) +
+                         " + 67 * voiceKey(v) + v + 997 * hits);\n";
+                const auto random = "s." + label + ".bipolar()";
+                if (n.op == Op::Noise) return random;
+                const auto from = memory("From" + i), to = memory("To" + i), u = memory("U" + i);
+                reset += "        const double first" + i + " = " + random + ";\n" +
+                         "        const double last" + i + " = " + random + ";\n" + "        " +
+                         from + " = first" + i + ";\n        " + to + " = last" + i + ";\n";
+                const auto value = "drift" + i;
+                emit("const double " + value + " = " + from + " + (" + to + " - " + from + ") * (" +
+                     u + " * " + u + " * (3.0 - 2.0 * " + u + "));");
+                emit(u + " += clamp(" + a + " / rate, 0.0, 1.0);");
+                emit("if (" + u + " >= 1.0) { " + u + " -= 1.0; " + from + " = " + to +
+                     "; const double next" + i + " = " + random + "; " + to + " = next" + i +
+                     "; }");
+                return value;
+            }
+            case Op::Attack:
+                return "1.0 - exp(-t / max(1e-9, " + a + "))";
+            case Op::Decay:
+                return "exp(-t / max(1e-9, " + a + "))";
+            case Op::Adsr:
+                envelope = true;
+                return "envelope(t, s.gate, " + real(n.x) + ", " + real(n.y) + ", " + real(n.z) +
+                       ", " + real(n.w) + ")";
+            case Op::Bandpass:
+            case Op::ResonantLowpass:
+            case Op::ResonantHighpass: {
+                const auto m = memory(i + "a"), s = memory(i + "b");
+                const auto k = "kq" + i, g = "fg" + i, band = "band" + i, low = "lp" + i;
+                emit("const double " + g + " = tan(pi * clamp(" + b + " / rate, 1e-6, 0.495));");
+                emit("const double " + k + " = 1.0 / clamp(n" + to_string(n.c) + ", 0.1, 80.0);");
+                emit("const double " + band + " = (" + m + " + " + g + " * (" + a + " - " + s +
+                     ")) / (1.0 + " + g + " * (" + g + " + " + k + "));");
+                emit("const double " + low + " = " + s + " + " + g + " * " + band + ";");
+                emit(m + " = 2.0 * " + band + " - " + m + ";");
+                emit(s + " = 2.0 * " + low + " - " + s + ";");
+                emit("if (abs(" + m + ") < 1e-30) " + m + " = 0.0;");
+                emit("if (abs(" + s + ") < 1e-30) " + s + " = 0.0;");
+                if (n.op == Op::Bandpass) return k + " * " + band;
+                if (n.op == Op::ResonantLowpass) return low;
+                return a + " - " + k + " * " + band + " - " + low;
+            }
+            case Op::Lowpass:
+            case Op::Highpass: {
+                const auto m = memory(i);
+                emit(m + " += (1.0 - exp(-twoPi * clamp(" + b + " / rate, 0.0, 0.5))) * (" + a +
+                     " - " + m + ");");
+                emit("if (abs(" + m + ") < 1e-30) " + m + " = 0.0;");
+                return n.op == Op::Lowpass ? m : a + " - " + m;
+            }
+        }
+        return {};
+    }
+
+    string script(const Voice& voice) {
+        const string tail = real(std::max(.002, voice.release));
+        const string root = "n" + to_string(voice.nodes.size() - 1);
+        if (noise) {
+            params += "    int hits = 0;\n";
+            reset = "        hits = (hits + 1) % 1000003;\n" + reset;
+        }
+        if (velocity) {
+            params +=
+                R"dsp(    Param keyDynamics = choice("Key dynamics", {"Level", "Articulation", "Both"}, 2)
+                            .keys({"level", "articulation", "both"})
+                            .help("Choose how key velocity shapes the sound.");
+    Param articulation = continuous("Articulation", 0, 1, 1)
+                             .help("Fixed articulation when the key controls level only.");
+)dsp";
+            setup +=
+                R"dsp(            const double articulationValue = keyDynamics.index() == 0 ? articulation.value() : velocity;
+            const double gain = (keyDynamics.index() == 1 ? 1.0 : velocity) * voiceVolume(v);
+)dsp";
+        } else
+            setup += "            const double gain = velocity * voiceVolume(v);\n";
+        return params +
+               R"dsp(    Param voiceLimit = integer("Voices", 1, 64, 8).help("Maximum simultaneous notes.");
+    Param outputGain = continuous("Output gain", 0, 1, 0.25)
+                           .smoothed(10).help("Gain per voice at full key velocity.");
+
+    struct Voice {
+        double age = 0.0;
+        double gate = -1.0;
+)dsp" + state + R"dsp(    };
+    Array<Voice, 64> voices;
+
+    void update() { setVoiceLimit(voiceLimit.index()); }
+
+    void startVoice(int v) {
+        Voice& s = voices[v];
+        s.age = 0.0;
+        s.gate = -1.0;
+)dsp" + reset + R"dsp(    }
+    void releaseVoice(int v) { voices[v].gate = voices[v].age / sampleRate(); }
+    void stopVoice(int v) { voices[v].age = 0.0; }
+)dsp" + (edge ? kEdge : "") +
+               (envelope ? kEnvelope : "") + R"dsp(
+    void process(Block& io) {
+        const double rate = sampleRate();
+        for (int v = 0; v < voiceLimit.index(); ++v) {
+            if (!voicePlaying(v)) continue;
+            Voice& s = voices[v];
+            const double velocity = voiceVelocity(v);
+)dsp" + setup + R"dsp(            const double pan = clamp(voicePan(v), 0.0, 1.0);
+            const double left = gain * sqrt(2.0 * (1.0 - pan));
+            const double right = gain * sqrt(2.0 * pan);
+            for (int i = 0; i < io.frames; ++i) {
+                const double t = s.age / rate;
+                const double remaining = s.gate < 0.0 ? 1.0 : s.gate + )dsp" +
+               tail + R"dsp( - t;
+                if (remaining <= 0.0) {
+                    voiceFinished(v);
+                    break;
+                }
+)dsp" + body +
+               "                const double y = " + root +
+               R"dsp( * min(1.0, remaining / 0.002) * outputGain.at(i);
+                if (!isFinite(y)) {
+                    voiceFinished(v);
+                    break;
+                }
+                io[0][i] += clamp(y * left, -1.0, 1.0);
+                if (io.channels > 1) io[1][i] += clamp(y * right, -1.0, 1.0);
+                s.age += 1.0;
+            }
+        }
+    }
+};
+)dsp";
+    }
+};
+}  // namespace
+
+Result<Instrument> instrument(const Program& program, std::string_view name) {
+    const auto& plan = *program.plan_;
+    if (plan.instruments.empty())
+        return Error("music.instrument", "this score has no named instrument", "/source",
+                     "name a voice with instrument('Bell', sine(pitch)*decay(.2))");
+    if (name.empty() && plan.instruments.size() == 1) name = plan.instruments.begin()->first;
+    auto it = plan.instruments.find(string(name));
+    if (it == plan.instruments.end())
+        return Error("music.instrument",
+                     name.empty() ? "choose one of the instruments" : "no such instrument",
+                     "/instrument", "give an instrument name from music.check");
+    const auto& voice = plan.voices[it->second];
+    if (voice.nodes.size() > kLiveNodeLimit)
+        return Error("music.instrument", "the voice is too complex for a live instrument",
+                     "/source", "reuse subexpressions or simplify to 192 signal nodes per voice");
+    const auto invalid = [] {
+        return Error("music.label", "a DSP display name must fit on one line in 63 bytes",
+                     "/source",
+                     "shorten the instrument and knob names and remove control characters");
+    };
+    if (!displayable(name)) return invalid();
+    // A script can type-check and still fail at the onset of every key
+    // (for example division by t). Exercise this graph before installation.
+    auto probe = std::make_shared<Plan>();
+    probe->score.sampleRate = plan.score.sampleRate;
+    probe->score.frames = 1024;
+    probe->score.controls = plan.score.controls;
+    probe->score.events.push_back({0, 1, 69, .25, 0, .8, voice.nodes.back().line, {}, 0, 1024});
+    probe->voices.push_back(voice);
+    probe->eventVoice = {0};
+    probe->unison = {0};
+    probe->noteOff = {768};
+    if (auto sound = render(Program{probe}); !sound) return sound.error();
+    Instrument out;
+    out.name = name;
+    Writer writer;
+    for (size_t i = 0; i < voice.nodes.size(); ++i) {
+        const auto& n = voice.nodes[i];
+        if (n.op == Op::Knob && !displayable(plan.score.controls[static_cast<int>(n.x)].name))
+            return invalid();
+        const auto expr = writer.expression(plan, n, to_string(i), out);
+        writer.emit("const double n" + to_string(i) + " = " + expr + ";");
+    }
+    // The score and unused controls do not affect a voice's identity. All
+    // live defaults and the generated implementation do.
+    const auto front = R"dsp(#include <supple/script.h>
+
+// Generated from a named music voice. Mix effects and the phrase stay in the score.
+struct MusicVoice : Instrument {
+    static constexpr Info info = {.name = )dsp" +
+                       literal(name) + ", .id = \"";
+    const auto back = "\", .voices = 64};\n\n" + writer.script(voice);
+    out.usesVelocity = writer.velocity;
+    const auto digest = sha256Hex(front + back).substr(0, 32);
+    out.id = string(product::kVendorId) + ".music." + digest;
+    out.script = "music_" + digest;
+    out.source = front + out.id + back;
+    return out;
+}
+
+}  // namespace supple::music

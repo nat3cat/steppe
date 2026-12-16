@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "plan.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+
+namespace supple::music {
+namespace {
+using namespace detail;
+constexpr int kBlock = 256;
+constexpr double kTau = 2 * std::numbers::pi;
+using Block = std::array<double, kBlock>;
+
+struct State {
+    double memory = 0, second = 0, phase = 0;
+    std::uint64_t noise = 0;
+};
+
+double envelope(const Node& n, double t) {
+    if (t < n.x) return t / n.x;
+    if (t < n.x + n.y) return 1 - (1 - n.z) * ((t - n.x) / n.y);
+    return n.z;
+}
+// Subtract the band-limiting step from a rising saw, and add it to
+// the rising edge of a pulse. A negative frequency runs backwards.
+double step(double phase, double width) {
+    if (phase < width) {
+        const double f = 1 - phase / width;
+        return -f * f;
+    }
+    if (phase > 1 - width) {
+        const double f = 1 + (phase - 1) / width;
+        return f * f;
+    }
+    return 0;
+}
+
+struct Player {
+    const Plan& plan;
+    std::vector<State> states;
+    std::vector<Block> values;
+    std::int64_t offset = 0, gate = 0;
+    const double rate;
+
+    explicit Player(const Plan& p) : plan(p), rate(p.score.sampleRate) {}
+
+    // Each loop operates on a contiguous array. Memory depends on voice
+    // complexity, never the product of score length and voice complexity.
+    bool block(const Event& note, const Node& n, int index, int count) {
+        auto& out = values[index];
+        auto& state = states[index];
+        const auto& a = values[std::max(0, n.a)];
+        const auto& b = values[std::max(0, n.b)];
+        const auto fill = [&](double value) { std::fill_n(out.begin(), count, value); };
+        const auto map = [&](auto fn) {
+            for (int i = 0; i < count; ++i) out[i] = fn(i);
+        };
+        const auto seconds = [&](int i) { return (offset + i) / rate; };
+        switch (n.op) {
+            case Op::Number:
+                fill(n.x);
+                break;
+            case Op::Time:
+                map(seconds);
+                break;
+            case Op::Pitch:
+                fill(440 * std::exp2((note.pitch + note.cents * .01 - 69) / 12.));
+                break;
+            case Op::Velocity:
+                fill(note.velocity);
+                break;
+            case Op::Knob:
+                fill(plan.score.controls[static_cast<int>(n.x)].value);
+                break;
+            case Op::Add:
+                map([&](int i) { return a[i] + b[i]; });
+                break;
+            case Op::Sub:
+                map([&](int i) { return a[i] - b[i]; });
+                break;
+            case Op::Mul:
+                map([&](int i) { return a[i] * b[i]; });
+                break;
+            case Op::Div:
+                map([&](int i) { return a[i] / b[i]; });
+                break;
+            case Op::Pow:
+                map([&](int i) { return std::pow(a[i], b[i]); });
+                break;
+            case Op::Neg:
+                map([&](int i) { return -a[i]; });
+                break;
+            case Op::Abs:
+                map([&](int i) { return std::abs(a[i]); });
+                break;
+            case Op::Sin:
+                map([&](int i) { return std::sin(a[i]); });
+                break;
+            case Op::Cos:
+                map([&](int i) { return std::cos(a[i]); });
+                break;
+            case Op::Exp:
+                map([&](int i) { return std::exp(a[i]); });
+                break;
+            case Op::Tanh:
+                map([&](int i) { return std::tanh(a[i]); });
+                break;
+            case Op::Min:
+                map([&](int i) { return std::min(a[i], b[i]); });
+                break;
+            case Op::Max:
+                map([&](int i) { return std::max(a[i], b[i]); });
+                break;
+            case Op::Sine:
+            case Op::Triangle:
+            case Op::Square:
+            case Op::Saw:
+                map([&](int i) {
+                    const double p = state.memory;
+                    const double dp = std::clamp(a[i] / rate, -.5, .5);
+                    state.memory = (p + dp) - std::floor(p + dp);
+                    if (n.op == Op::Sine) return std::sin(p * kTau);
+                    if (n.op == Op::Triangle) return 1. - 4 * std::abs(p - .5);
+                    const double w = std::abs(dp);
+                    if (n.op == Op::Saw) return 2 * p - 1 - step(p, w);
+                    return (p < .5 ? 1. : -1.) + step(p, w) - step(p < .5 ? p + .5 : p - .5, w);
+                });
+                break;
+            case Op::Noise:
+                map([&](int) { return 2 * randomUnit(state.noise) - 1; });
+                break;
+            case Op::Drift:
+                map([&](int i) {
+                    const double u = state.phase;
+                    const double now =
+                        state.memory + (state.second - state.memory) * (u * u * (3 - 2 * u));
+                    state.phase += std::clamp(a[i] / rate, 0., 1.);
+                    if (state.phase >= 1) {
+                        state.phase -= 1;
+                        state.memory = state.second;
+                        state.second = 2 * randomUnit(state.noise) - 1;
+                    }
+                    return now;
+                });
+                break;
+            case Op::Attack:
+            case Op::Decay:
+                map([&](int i) {
+                    const double level = std::exp(-seconds(i) / std::max(1e-9, a[i]));
+                    return n.op == Op::Attack ? 1 - level : level;
+                });
+                break;
+            case Op::Adsr: {
+                const double level = envelope(n, gate / rate);
+                map([&](int i) {
+                    const auto elapsed = offset + i - gate;
+                    if (elapsed < 0) return envelope(n, seconds(i));
+                    return n.w == 0 ? 0. : level * std::max(0., 1 - elapsed / (rate * n.w));
+                });
+                break;
+            }
+            case Op::Bandpass:
+            case Op::ResonantLowpass:
+            case Op::ResonantHighpass: {
+                // Trapezoidal state-variable filter. Frequency and resonance
+                // are audio-rate signals, even under modulation.
+                const auto& q = values[n.c];
+                map([&](int i) {
+                    const double g =
+                        std::tan(std::numbers::pi * std::clamp(b[i] / rate, 1.e-6, .495));
+                    const double k = 1 / std::clamp(q[i], .1, 80.);
+                    const double band =
+                        (state.memory + g * (a[i] - state.second)) / (1 + g * (g + k));
+                    const double low = state.second + g * band;
+                    state.memory = 2 * band - state.memory;
+                    state.second = 2 * low - state.second;
+                    if (std::abs(state.memory) < 1e-30) state.memory = 0;
+                    if (std::abs(state.second) < 1e-30) state.second = 0;
+                    if (n.op == Op::Bandpass) return k * band;
+                    if (n.op == Op::ResonantLowpass) return low;
+                    return a[i] - k * band - low;
+                });
+                break;
+            }
+            case Op::Lowpass:
+            case Op::Highpass:
+                map([&](int i) {
+                    const double g = 1 - std::exp(-kTau * std::clamp(b[i] / rate, 0., .5));
+                    state.memory += g * (a[i] - state.memory);
+                    if (std::abs(state.memory) < 1e-30) state.memory = 0;
+                    return n.op == Op::Lowpass ? state.memory : a[i] - state.memory;
+                });
+                break;
+        }
+        for (int i = 0; i < count; ++i)
+            if (!std::isfinite(out[i])) return false;
+        return true;
+    }
+
+    Status play(size_t index, audio::AudioData& audio, const std::function<bool()>& cancelled,
+                bool solo = false, audio::AudioData* sends = nullptr) {
+        const auto& event = plan.score.events[index];
+        const auto& nodes = plan.voices[plan.eventVoice[index]].nodes;
+        states.assign(nodes.size(), {});
+        values.resize(nodes.size());
+        // Keep a hit stable when an earlier note or a tonal partial is added.
+        std::uint64_t noise = 0;
+        for (size_t j = 0; j < states.size(); ++j) {
+            if (nodes[j].op != Op::Noise && nodes[j].op != Op::Drift) continue;
+            const auto salt = (static_cast<std::uint64_t>(event.start) << 32) |
+                              (static_cast<std::uint64_t>(event.pitch) << 24) |
+                              (static_cast<std::uint64_t>(plan.unison[index]) << 10) | noise++;
+            states[j].noise = plan.seed * 0x9e3779b97f4a7c15ULL + salt;
+            if (nodes[j].op == Op::Drift) {
+                states[j].memory = 2 * randomUnit(states[j].noise) - 1;
+                states[j].second = 2 * randomUnit(states[j].noise) - 1;
+            }
+        }
+        const double left = event.gain * plan.score.master * std::sqrt(1 - event.pan);
+        const double right = event.gain * plan.score.master * std::sqrt(1 + event.pan);
+        gate = plan.noteOff[index] - event.start;
+        const auto length = event.end - event.start;
+        for (offset = 0; offset < length; offset += kBlock) {
+            if (cancelled && cancelled())
+                return Error("job.cancelled", "music render cancelled", {}, "retry when ready");
+            const int count = static_cast<int>(std::min<std::int64_t>(kBlock, length - offset));
+            for (int j = 0; j < static_cast<int>(nodes.size()); ++j) {
+                if (!block(event, nodes[j], j, count))
+                    return Error("music.signal", "a signal produced a non-finite sample", "/source",
+                                 "check division, powers and exponential ranges")
+                        .withLoc({nodes[j].line, 1});
+            }
+            for (int i = 0; i < count; ++i) {
+                const auto frame = (solo ? 0 : event.start) + offset + i;
+                // Short end taper even on an un-enveloped oscillator. Preserve
+                // sharp attacks for drums and the first few samples of noise.
+                const double value =
+                    values.back()[i] * std::min(1., (length - 1 - offset - i) / (.002 * rate));
+                if (std::abs(value) > 1e6)
+                    return Error("music.signal", "signal magnitude exceeds 1e6", "/source",
+                                 "scale the voice to approximately -1..1")
+                        .withLoc({event.line, 1});
+                audio.channels[0][frame] += static_cast<float>(value * left);
+                audio.channels[1][frame] += static_cast<float>(value * right);
+                if (sends) {
+                    sends->channels[0][frame] += static_cast<float>(value * left * event.send);
+                    sends->channels[1][frame] += static_cast<float>(value * right * event.send);
+                }
+            }
+        }
+        return {};
+    }
+};
+
+// A diffuse stereo tail. Orthogonal feedback preserves energy before the
+// per-line gain and high-frequency damping. The delay lengths are deliberately
+// unrelated to the score's tempo. No unbounded ring-out past the item.
+struct Room {
+    struct Line {
+        std::vector<double> ring;
+        size_t at = 0;
+        double gain = 0, damped = 0;
+    };
+    std::array<Line, 8> lines;
+    explicit Room(double rate, double seconds) {
+        constexpr double ms[] = {27.31, 31.71, 36.53, 39.29, 43.61, 47.93, 51.73, 58.79};
+        for (int i = 0; i < 8; ++i) {
+            const double delay = ms[i] * .001;
+            lines[i].ring.resize(static_cast<size_t>(std::round(rate * delay)));
+            lines[i].gain = std::pow(.001, delay / seconds);
+        }
+    }
+    void tick(float& left, float& right, double wet) {
+        double sum = 0, l = 0, r = 0;
+        for (int i = 0; i < 8; ++i) {
+            auto& line = lines[i];
+            line.damped += .65 * (line.ring[line.at] - line.damped);
+            if (std::abs(line.damped) < 1e-30) line.damped = 0;
+            sum += line.damped;
+            (i & 1 ? r : l) += (i & 2 ? 1 : -1) * line.damped;
+        }
+        for (int i = 0; i < 8; ++i) {
+            auto& line = lines[i];
+            const double input = static_cast<double>(i & 4 ? left : right) * .5;
+            line.ring[line.at] = input + (sum * .25 - line.damped) * line.gain;
+            if (++line.at == line.ring.size()) line.at = 0;
+        }
+        left += static_cast<float>(wet * l * .5);
+        right += static_cast<float>(wet * r * .5);
+    }
+};
+
+Status effects(const Plan& p, audio::AudioData& out, const std::function<bool()>& cancelled,
+               const audio::AudioData* sends) {
+    if (!p.roomWet && !p.echoWet) return {};
+    std::optional<Room> room;
+    if (p.roomWet) room.emplace(out.sampleRate, p.roomTime);
+    const auto frames = out.frames();
+    const auto delay = static_cast<size_t>(std::round(out.sampleRate * p.echoTime));
+    std::vector<std::array<double, 2>> ring;
+    if (p.echoWet && delay < frames) ring.resize(delay);
+    size_t at = 0;
+    for (size_t i = 0; i < frames; ++i) {
+        if ((i % 4096) == 0 && cancelled && cancelled())
+            return Error("job.cancelled", "music render cancelled", {}, "retry when ready");
+        const auto& input = sends ? *sends : out;
+        float l = input.channels[0][i], r = input.channels[1][i];
+        if (!ring.empty()) {
+            const auto [a, b] = ring[at];
+            ring[at] = {static_cast<double>(l) + p.echoFeedback * b,
+                        static_cast<double>(r) + p.echoFeedback * a};
+            if (++at == delay) at = 0;
+            l += static_cast<float>(p.echoWet * b);
+            r += static_cast<float>(p.echoWet * a);
+        }
+        if (room) room->tick(l, r, p.roomWet);
+        // A short source can end in the middle of an effect tail.
+        const auto taper = static_cast<float>(
+            std::min(1., static_cast<double>(frames - 1 - i) / (.002 * out.sampleRate)));
+        if (sends) {
+            l = out.channels[0][i] + (l - input.channels[0][i]);
+            r = out.channels[1][i] + (r - input.channels[1][i]);
+        }
+        out.channels[0][i] = l * taper;
+        out.channels[1][i] = r * taper;
+    }
+    return {};
+}
+}  // namespace
+
+Result<audio::AudioData> renderEvent(const Program& program, size_t index,
+                                     const std::function<bool()>& cancelled) {
+    const auto& p = *program.plan_;
+    if (index >= p.score.events.size())
+        return Error("music.event", "event outside the score", "/event",
+                     "choose an event from music.check with outline true");
+    const auto& event = p.score.events[index];
+    const auto frames = event.end - event.start;
+    if (frames < 1 || frames > 12000000 ||
+        static_cast<std::uint64_t>(frames) * p.voices[p.eventVoice[index]].nodes.size() >
+            kWorkLimit)
+        return Error("music.limit", "event too long for a preview", "/event", "use a shorter note");
+    audio::AudioData out;
+    out.sampleRate = p.score.sampleRate;
+    out.channels.resize(2);
+    for (auto& channel : out.channels) channel.resize(frames);
+    SUPPLE_TRY(Player(p).play(index, out, cancelled, true));
+    return out;
+}
+
+Result<audio::AudioData> render(const Program& program, const std::function<bool()>& cancelled) {
+    const auto& p = *program.plan_;
+    if (p.score.frames < 1 || p.score.frames > 12000000 || p.score.work > kWorkLimit)
+        return Error("music.limit", "the preview exceeds the audio render budget", "/length",
+                     "audition a shorter passage or write the full MIDI take without a preview");
+    Player player(p);
+    audio::AudioData result;
+    result.sampleRate = p.score.sampleRate;
+    result.channels.resize(2);
+    for (auto& channel : result.channels) channel.resize(p.score.frames);
+    std::optional<audio::AudioData> sends;
+    if (p.separateSend && (p.echoWet || p.roomWet)) sends = result;
+    auto* bus = sends ? &*sends : nullptr;
+    for (size_t i = 0; i < p.score.events.size(); ++i)
+        SUPPLE_TRY(player.play(i, result, cancelled, false, bus));
+    SUPPLE_TRY(effects(p, result, cancelled, bus));
+    return result;
+}
+
+}  // namespace supple::music

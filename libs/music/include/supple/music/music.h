@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Music code (ADR-0121). All calls are offline, on a private snapshot.
+// A Program owns no Lua state and can be rendered more than once.
+#pragma once
+
+#include <supple/audio/audio_file.h>
+#include <supple/harmony/harmony.h>
+#include <supple/midi/midi.h>
+#include <supple/time/timeline.h>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string_view>
+
+namespace supple::music {
+
+inline constexpr std::size_t kLiveNodeLimit = 192;
+inline constexpr std::uint64_t kWorkLimit = 800000000;
+inline constexpr std::string_view kLanguage = "lua/1";
+
+struct Context {
+    const time::TimeMap& tempo;
+    std::function<harmony::Place(double)> placeAt;  // optional, absolute quarter beat
+    double sampleRate = 48000;
+    double position = 0;  // absolute quarter beats
+    double length = 4;    // quarter beats including tails
+    int seed = 1;
+    std::map<std::string, double> controls;
+    bool inspectOnly = false;  // allow a score over the full render budget for profiling and solo
+    bool allowInstrumentOnly = false;  // checking or exporting a voice without a phrase
+    bool recall = false;  // apply only the overrides matching declared names and ranges
+};
+
+struct Control {
+    std::string name;
+    double initial, minimum, maximum, value;
+    bool signal;
+};
+
+struct Event {
+    double beat, duration;  // relative quarter beats
+    int pitch;              // MIDI, 69 for an unpitched emit
+    double gain, pan, velocity;
+    int line;                 // 1-based source line
+    std::string instrument;   // empty for an unnamed expression
+    std::int64_t start, end;  // relative frames [start,end), including release
+    double cents = 0;         // fine tuning from the nearest MIDI key
+    double send = 1;          // amount sent to the shared echo and room
+};
+
+struct VoiceCost {
+    std::string instrument;
+    int line = 0, events = 0;
+    std::size_t nodes = 0;
+    std::uint64_t samples = 0;
+};
+struct Score {
+    double sampleRate = 0;
+    std::int64_t frames = 0;
+    std::vector<Control> controls;
+    std::vector<Event> events;
+    std::vector<std::string> instruments;
+    std::map<std::string, std::size_t> instrumentNodes;
+    std::optional<midi::Sequence> midi;
+    std::uint64_t work = 0;
+    std::vector<VoiceCost> costs;  // descending node samples
+    double master = 1;
+};
+
+// A stand-alone DSP script with an ID and library name derived from its
+// contents. Parameters map control names to stable semantic patch keys.
+// Generating source never touches a library or loads a plug-in.
+struct Instrument {
+    std::string name, id, script, source;
+    std::map<std::string, std::string> parameters;
+    bool usesVelocity = false;
+};
+
+namespace detail {
+struct Plan;
+}
+
+class Program {
+  public:
+    const Score& score() const;
+
+  private:
+    std::shared_ptr<const detail::Plan> plan_;
+    explicit Program(std::shared_ptr<const detail::Plan> plan) : plan_(std::move(plan)) {}
+    friend Result<Instrument> instrument(const Program&, std::string_view);
+    friend Result<Program> compile(std::string_view, const Context&, const std::function<bool()>&);
+    friend Result<audio::AudioData> renderEvent(const Program&, std::size_t,
+                                                const std::function<bool()>&);
+    friend Result<audio::AudioData> render(const Program&, const std::function<bool()>&);
+};
+
+Result<Program> compile(std::string_view source, const Context& context,
+                        const std::function<bool()>& cancelled = {});
+// An empty name selects the only instrument in the score.
+Result<Instrument> instrument(const Program& program, std::string_view name = {});
+// Play one dry event from onset to release, retaining its original noise
+// stream and articulation. The index is zero-based in score().events.
+Result<audio::AudioData> renderEvent(const Program& program, std::size_t index,
+                                     const std::function<bool()>& cancelled = {});
+// Rendered at the requested level, with no normalization. For a MIDI score a
+// fixed reference timbre makes it possible to audition without a plug-in.
+Result<audio::AudioData> render(const Program& program,
+                                const std::function<bool()>& cancelled = {});
+
+}  // namespace supple::music

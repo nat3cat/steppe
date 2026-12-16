@@ -92,6 +92,11 @@ without normalization (e.g. 6/8 stays 6/8).
 
 ## Part B — the notation
 
+`notation::parsePitch(std::string_view)` exposes the pitch-token parser for
+clients such as [music code](music-code.md). It returns a MIDI key for a
+spelled pitch with octave or an `n0` through `n127` literal, and an empty
+optional for an invalid token. It does not interpret a score or a key signature.
+
 ### B.1 A first example
 
 ```

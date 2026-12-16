@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include <supple/music/music.h>
+
+#include <doctest/doctest.h>
+#include <supple/test/result.h>
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+using namespace supple;
+
+namespace {
+struct Rig {
+    time::TimeMap tempo;
+    harmony::ContextIndex harmony;
+    music::Context context{
+        tempo, [this](double b) {return harmony::Place{harmony.keyAt(b),harmony.chordAt(b)}; },
+        48000, 0,
+        4,     1,
+        {}};
+    music::Program program(std::string_view source) {
+        return requireValue(music::compile(source, context));
+    }
+    audio::AudioData hear(std::string_view source) {
+        return requireValue(music::render(program(source)));
+    }
+};
+
+constexpr auto glass = R"(
+local ring=knob("Ring",0.28,0.05,0.8)
+local glass=instrument("Droplet",
+    (sine(pitch)+.39*sine(2.72*pitch)*decay(.125)
+    +.19*sine(4.13*pitch)*decay(.0625))*decay(ring))
+for i,key in ipairs(chord("Dm9",4)) do
+    play(glass,(i-1)*.5,key,1.25,.15,rand(-.6,.6))
+end
+echo(seconds(.75),.23,.27)
+room(1.6,.2)
+)";
+
+TEST_CASE("music: one graph plays chords with named controls, provenance and repeatable tails") {
+    Rig rig;
+    const auto a = rig.program(glass);
+    const auto& score = a.score();
+    CHECK(score.frames == 96000);
+    CHECK_FALSE(score.midi.has_value());
+    REQUIRE(score.controls.size() == 1);
+    CHECK(score.controls[0].signal);
+    CHECK(score.controls[0].name == "Ring");
+    REQUIRE(score.events.size() == 5);
+    CHECK(score.events[0].pitch == 62);
+    CHECK(score.events[4].pitch == 76);
+    CHECK(score.events[4].instrument == "Droplet");
+    CHECK(score.events[4].line == 7);
+    const auto audio = requireValue(music::render(a));
+    CHECK(audio.channels == requireValue(music::render(a)).channels);
+    CHECK(audio.channels == rig.hear(glass).channels);
+    CHECK(audio.channels[0] != audio.channels[1]);
+    CHECK(std::abs(audio.channels[0][audio.frames() - 128]) > 0.f);
+    CHECK(audio.channels[0].back() == 0.f);
+    rig.context.controls["Ring"] = .58;
+    CHECK(audio.channels != rig.hear(glass).channels);
+    rig.context.controls.clear();
+    rig.context.seed++;
+    CHECK(audio.channels != rig.hear(glass).channels);
+}
+
+TEST_CASE(
+    "music: oscillator phase accumulates over blocks and gate, output pan is constant power") {
+    Rig rig;
+    const auto rendered = rig.hear("play(sine(pitch),.5,'A4',1,.5,-1)");
+    CHECK(rendered.frames() == 96000);
+    const auto& l = rendered.channels[0];
+    CHECK(std::all_of(l.begin(), l.begin() + 12000, [](float x) { return x == 0; }));
+    CHECK(std::all_of(l.begin() + 36000, l.end(), [](float x) { return x == 0; }));
+    for (size_t t : {0, 17, 255, 256, 257, 711, 23900}) {
+        const auto expected = std::sin(2 * std::numbers::pi * 440 * t / 48000.) * std::sqrt(.5);
+        CHECK(std::abs(static_cast<double>(l[12000 + t]) - expected) < 1e-6);
+    }
+    CHECK(std::all_of(rendered.channels[1].begin(), rendered.channels[1].end(),
+                      [](float x) { return x == 0; }));
+    auto release = rig.hear("emit(adsr(.1,.1,.75,.2),0,.1,1)");
+    CHECK(release.channels[0][2400] == doctest::Approx(.5));
+    CHECK(release.channels[0][7200] == doctest::Approx(.25));
+    CHECK(release.channels[0][12000] == 0);
+}
+
+TEST_CASE("music: project time, meter, ramps and context guide audio and MIDI") {
+    Rig rig;
+    rig.context.position = 4.375;
+    rig.context.length = 8;
+    rig.tempo = requireValue(
+        time::TimeMap::create({{0, 127, time::TempoShape::Ramp}, {8, 87}}, {{1, 4, 4}, {2, 3, 4}}));
+    rig.harmony = harmony::ContextIndex({{4, {{'F', 1}, harmony::Scale::Minor}}},
+                                        {{7, requireValue(harmony::parseChord("Bm7"))}});
+    const auto p = rig.program(R"(
+assert(chord_at(0)==nil)
+assert(bar(1)==0 and bar(2)==3 and bpm(4)==87)
+assert(seconds(1,4)>seconds(1,0))
+assert(midi("F#4")==66 and hz("A4")==440)
+assert(scale("C4","minor")[3]==63)
+note(0,scale_at(0,3)[1],.75,117,2)
+note(bar(2),chord_at(3,3)[1],1)
+)");
+    const auto& s = p.score();
+    REQUIRE(s.midi.has_value());
+    REQUIRE(s.midi->notes.size() == 2);
+    CHECK(s.midi->length == 7680);
+    CHECK(s.midi->notes[0] == midi::Note{0, 720, 1, 54, 117, 0});
+    CHECK(s.midi->notes[1] == midi::Note{2880, 960, 0, 59, 96, 0});
+    auto position = [&](double beat) { return time::samplesAt(rig.tempo.secondsAt(beat), 48000); };
+    CHECK(s.events[1].start == position(7.375) - position(4.375));
+    CHECK(s.frames == position(12.375) - position(4.375));
+    auto out = requireValue(music::render(p));
+    CHECK(out.channels[0][60] != 0);
+}
+
+TEST_CASE("music: noise is per-note, repeatable, and a shared node has a single value") {
+    Rig rig;
+    auto x = rig.hear("local n=noise()\nemit(n-n,0,1)");
+    CHECK(std::all_of(x.channels[0].begin(), x.channels[0].end(), [](float s) { return s == 0; }));
+    auto source = "local n=noise()\nemit(n,0,1)\nemit(n,1,1)";
+    auto y = rig.hear(source);
+    CHECK(y.channels[0][0] != y.channels[0][24000]);
+    CHECK(y.channels == rig.hear(source).channels);
+    rig.context.seed = 2147483647;
+    CHECK(y.channels != rig.hear(source).channels);
+}
+
+TEST_CASE("music: signal math, scalar controls, filtering and echo") {
+    Rig rig;
+    rig.context.controls["Level"] = .5;
+    auto out = rig.hear(R"(
+local amount=control("Level",.2,0,1)
+local tone=sin(tau*440*t)+cos(0)+abs(-.1*square(50))
+local a=triangle(200)+saw(440)+tanh(attack(.1))*exp(-5*t)
+local b=lowpass(a,1000)+highpass(a,1000)
+local test=1+min(1,max(0,abs(a-b)))^2+tone*0
+emit(test/2,0,.1,amount,-1)
+echo(.1,.5,.5)
+)");
+    CHECK(out.channels[0][0] == doctest::Approx(.25 * std::sqrt(2.)));
+    CHECK(out.channels[1][4800] == doctest::Approx(.125 * std::sqrt(2.)));
+    CHECK(out.channels[0][9600] == doctest::Approx(.0625 * std::sqrt(2.)));
+}
+
+TEST_CASE("music: fresh capabilities, text-only loading and bounded work") {
+    Rig rig;
+    (void)rig.program(R"(
+assert(not q and not io and not os and not package and not load and not debug)
+assert(not math.random and not coroutine and not pcall and not getmetatable)
+assert(not rawget and not dofile and not setmetatable and not _G)
+residue=1
+note(0,60,1)
+)");
+    (void)rig.program("assert(not residue) note(0,60,1)");
+    for (const auto& code :
+         {"while true do end", "local a={} for i=1,500000 do a[i]={} end",
+          "local x=t for i=1,1200 do x=x+1 end emit(x,0,1)", "for i=1,20000 do note(0,60,1) end",
+          "local x=sine(440) for i=1,16000 do emit(x,0,4) end",
+          "local s='a' for i=1,30 do s=s..s end note(0,60,1)"}) {
+        CAPTURE(code);
+        const auto error = requireError(music::compile(code, rig.context));
+        CHECK((error.code == "music.limit" || error.code == "music.memory"));
+    }
+    CHECK(requireError(music::compile("\x1bLua", rig.context)).code == "music.syntax");
+    CHECK(requireError(music::compile(std::string(65537, ' '), rig.context)).code ==
+          "music.source");
+    rig.context.length = 4096;
+    CHECK(requireError(music::compile("emit(t,0,1)", rig.context)).code == "music.length");
+}
+
+TEST_CASE("music: useful diagnostics, bad signals and cancellation") {
+    Rig rig;
+    for (const auto& code :
+         {"play(sine(pitch),0,'B#9',1)", "note(0,60,.0001)", "note(0,60,1,0)", "note(3,60,2)",
+          "play(sine(1),0,60,1,.1,-2)", "note(0,60,1) emit(t,0,1)", "emit(1/0,0,2)",
+          "note(0,60.1,1)", "note(0,'C',1)", "emit(adsr(0,0,0,-1),0,1)", "local x=knob('X',1,1,1)",
+          "echo(0,0,0)", "emit(noise(),0,0)", "local c=control('X',0,0,1) knob('X',0,0,1)",
+          "local x=1+", "note(false,1,1)"}) {
+        CAPTURE(code);
+        auto error = requireError(music::compile(std::string("-- first\n") + code, rig.context));
+        CHECK(error.path == "/source");
+        CHECK_FALSE(error.hint.empty());
+        REQUIRE(error.loc);
+        CHECK(error.loc->line == 2);
+    }
+    auto bad = rig.program("local f=sine(pitch)\nemit(f/t,0,1)");
+    auto error = requireError(music::render(bad));
+    CHECK(error.code == "music.signal");
+    REQUIRE(error.loc);
+    CHECK(error.loc->line == 2);
+    CHECK(requireError(music::render(rig.program(glass), [] { return true; })).code ==
+          "job.cancelled");
+    rig.context.controls["Missing"] = 0;
+    CHECK(requireError(music::compile(glass, rig.context)).code == "music.control");
+}
+
+TEST_CASE("music: source locations and explicit controls survive pathological input") {
+    Rig r;
+    const auto e = requireError(music::compile("\n\nwhile true do end", r.context));
+    REQUIRE(e.loc);
+    CHECK(e.loc->line == 3);
+    int calls = 0;
+    auto stop =
+        requireError(music::compile("while true do end", r.context, [&] { return ++calls == 2; }));
+    CHECK(stop.code == "job.cancelled");
+    CHECK(
+        requireError(music::compile("local x='a' for i=1,16 do x=x..x end note(0,60,1)", r.context))
+            .code == "music.memory");
+    r.context.controls["Ring"] = 5;
+    auto bad = requireError(music::compile(glass, r.context));
+    CHECK(bad.path == "/controls/Ring");
+    CHECK(bad.code == "music.control");
+}
+TEST_CASE("music: MIDI length is independent of the audio preview and effects are explicit") {
+    Rig r;
+    r.context.length = 4096;
+    auto midi = r.program("for p=48,78 do note(0,p,4096) end");
+    CHECK(midi.score().midi->notes.size() == 31);
+    CHECK(requireError(music::render(midi)).code == "music.limit");
+    for (auto s : {"echo(.25,.5,.3)", "room(1,.3)", "knob('x',.1,0,1)"})
+        CHECK(requireError(music::compile(std::string("note(0,60,1) ") + s, r.context)).code ==
+              "music.output");
+}
+TEST_CASE("music: changing a partial or inserting another note leaves noise intact") {
+    Rig r;
+    auto a = r.hear("emit(noise(),1,1)");
+    auto b = r.hear("play(sine(pitch),0,60,.5) emit(sine(330)*0+noise(),1,1)");
+    CHECK(std::equal(a.channels[0].begin() + 24000, a.channels[0].end(),
+                     b.channels[0].begin() + 24000));
+    auto v = r.hear("emit(velocity,0,1,.5) emit(velocity,1,1,.5,0,.25)");
+    CHECK(v.channels[0][0] == .5f);
+    CHECK(v.channels[0][24000] == .125f);
+}
+
+TEST_CASE("music: play a single event without changing its noise stream") {
+    Rig rig;
+    auto p = rig.program("emit(noise(),0,.5) emit(noise()*.5,2,1,.2,-.1)");
+    auto full = requireValue(music::render(p));
+    auto note = requireValue(music::renderEvent(p, 1));
+    CHECK(note.frames() == 24000);
+    for (int c = 0; c < 2; ++c)
+        CHECK(std::equal(note.channels[c].begin(), note.channels[c].end(),
+                         full.channels[c].begin() + 48000));
+    CHECK(requireError(music::renderEvent(p, 2)).code == "music.event");
+    auto tail = rig.hear("emit(noise(),0,4) room(2,.9) echo(.1,.7,.8)");
+    CHECK(tail.channels[0].back() == 0);
+    CHECK(tail.channels[1].back() == 0);
+}
+
+TEST_CASE("music: fine pitches, resonators, optional defaults and sends") {
+    Rig r;
+    auto b = r.program("play(sine(pitch),0,69.25,1,nil,nil,nil,0) echo(.1,.3,.25) master(.5)");
+    REQUIRE(b.score().events.size() == 1);
+    CHECK(b.score().events.front().cents == 25.);
+    auto sound = requireValue(music::render(b));
+    for (const int i : {10, 12000, 23000})
+        CHECK(sound.channels[0][i] ==
+              doctest::Approx(
+                  .125 * std::sin(2 * std::numbers::pi * 440 * std::exp2(.25 / 12) * i / 48000)));
+    auto sweep = r.hear(R"(
+local tone=sine(800)
+local q=knob('Q',6,.5,9)
+local y=lowpass(tone,800,q)+highpass(tone,800,q)+bandpass(tone,800,q)
+emit(y-tone,0,1)
+)");
+    CHECK(std::all_of(sweep.channels[0].begin(), sweep.channels[0].end(),
+                      [](float x) { return std::abs(x) < .000001f; }));
+    auto mix = r.hear("emit(1,0,.05,.5,-1,nil,.25) echo(.1,.5,.5)");
+    CHECK(mix.channels[1][4800] == doctest::Approx(.0625 * std::sqrt(2.)));
+    CHECK(requireError(music::compile("note(0,60,1) master(.2)", r.context)).code ==
+          "music.output");
+}
+
+TEST_CASE("music: an over-budget score can be profiled and one event still auditioned") {
+    Rig r;
+    std::string source =
+        "local bell=instrument('Busy',sine(pitch)*decay(.2))\nfor i=1,3000 do play(bell,0,60,4) "
+        "end";
+    auto bad = requireError(music::compile(source, r.context));
+    CHECK(bad.message.find("Busy") != std::string::npos);
+    r.context.inspectOnly = true;
+    auto p = r.program(source);
+    REQUIRE(p.score().costs.size() == 1);
+    CHECK(p.score().costs[0].samples == p.score().work);
+    CHECK(p.score().work > music::kWorkLimit);
+    CHECK(requireError(music::render(p)).code == "music.limit");
+    CHECK(requireValue(music::renderEvent(p, 10)).frames() == 96000);
+}
+
+TEST_CASE("music: shared arithmetic leaves independent random streams and named voices") {
+    Rig r;
+    auto p = r.program(R"lua(
+        local one = instrument("One", sine(2*pitch) + sine(2*pitch))
+        local two = instrument("Two", drift(0) - drift(0))
+        play(one,1,60,1)
+        play(two,0,60,1)
+    )lua");
+    CHECK(p.score().instrumentNodes.at("One") == 5);
+    CHECK(p.score().instrumentNodes.at("Two") == 4);
+    const auto sound = requireValue(music::render(p));
+    CHECK(sound.channels[0][0] != 0);
+    CHECK(sound.channels[0][0] == sound.channels[0][20000]);
+    auto source = "emit(drift(3),0,4,1)";
+    auto base = r.hear(source);
+    r.context.sampleRate = 96000;
+    auto again = r.hear(source);
+    for (std::size_t i = 0; i < 95000; i += 37)
+        CHECK(base.channels.front()[i] ==
+              doctest::Approx(static_cast<double>(again.channels.front()[2 * i])).epsilon(1e-6));
+}
+
+}  // namespace
