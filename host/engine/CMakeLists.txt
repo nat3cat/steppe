@@ -7,13 +7,13 @@ supple_add_library(engine
           src/stretch.cpp src/playrate_dsp.cpp src/playrate_timeline.cpp src/rate_sources.cpp src/rate_runtime.cpp src/mix_runtime.cpp src/meters.cpp src/runtime_protection.cpp src/media_files.cpp
           src/rack_runtime.cpp src/param_ref.cpp src/rack_midi.cpp src/midi_bus.cpp src/rack_clip_commands.cpp src/rack_level_commands.cpp src/rack_commands.cpp src/module_library.cpp src/module_commands.cpp src/rack_probe.cpp src/app.cpp src/app_automation.cpp src/app_autosave.cpp src/app_copy.cpp src/app_engine.cpp src/app_fixtures.cpp src/app_plugins.cpp src/app_project.cpp src/app_recording.cpp src/app_recovery.cpp src/session_lock.cpp src/plugin_outputs.cpp src/commands.cpp src/command_helpers.cpp src/command_validation.cpp src/project_commands.cpp src/tempo_commands.cpp src/track_commands.cpp src/item_commands.cpp src/fx_commands.cpp src/history_commands.cpp
           src/envelope_commands.cpp src/device_commands.cpp src/transport_commands.cpp src/audition_commands.cpp src/route_commands.cpp src/log_commands.cpp src/crash_report_commands.cpp src/suspects.cpp src/ruler_commands.cpp src/context_commands.cpp src/lead_sheet.cpp src/clip_context.cpp src/clip_follow.cpp src/midi_context.cpp src/modulation_commands.cpp
-          src/plugin_commands.cpp src/group_commands.cpp src/midi_commands.cpp src/analysis_commands.cpp
+          src/plugin_commands.cpp src/group_commands.cpp src/midi_commands.cpp src/music_commands.cpp src/music_examples.cpp src/music_timing.cpp src/music_publish.cpp src/music_instrument.cpp src/analysis_commands.cpp
           src/freeze_commands.cpp src/consolidate_commands.cpp src/export_commands.cpp src/mix_commands.cpp src/heal_commands.cpp src/comp_commands.cpp src/render_commands.cpp src/render_settings.cpp src/render_chain.cpp src/chain_commands.cpp src/take_commands.cpp src/clip_launcher_commands.cpp src/launch_commands.cpp src/launch_commit.cpp src/render_performance.cpp src/scene_section_commands.cpp src/learn.cpp src/control_learn.cpp
           src/midi_control.cpp src/midi_ports.cpp src/hardware_midi.cpp src/midi_port_commands.cpp src/midi_output.cpp src/midi_input.cpp src/portaudio_backend.cpp src/portaudio_native.cpp src/sync_runtime.cpp src/sync_commands.cpp src/midi_clock_outputs.cpp
   DEPS supple::model supple::clap-host supple::diagnostics-context supple::audio-file supple::timeline supple::semantic-params-abi
        supple::command-bus supple::lua-bus supple::notation supple::core-params supple::core-analysis
        supple::core-dsp supple::signalsmith-stretch supple::console9 supple::everyconsole supple::rack
-  PRIVATE_DEPS supple::diagnostics supple::image-identity supple::rack-stock supple::product-info supple::script-compiler supple::host-commands supple::audio-codecs ${CMAKE_DL_LIBS})
+  PRIVATE_DEPS supple::music-code supple::diagnostics supple::image-identity supple::rack-stock supple::product-info supple::script-compiler supple::host-commands supple::audio-codecs ${CMAKE_DL_LIBS})
 
 supple_precompile(engine supple/engine/app.h)
 supple_hot_sources(src/playrate_dsp.cpp src/stretch.cpp src/plan_process.cpp)
@@ -64,7 +64,7 @@ set(_engine_test_sources
   tests/test_signal_safety.cpp tests/test_device_transitions.cpp
   tests/test_realtime_lookahead.cpp tests/test_realtime_playrate.cpp tests/test_app.cpp
   tests/test_app_modulation.cpp tests/test_app_plugin_edits.cpp
-  tests/test_commands.cpp tests/test_context_commands.cpp tests/test_clip_launcher.cpp
+  tests/test_commands.cpp tests/test_music_commands.cpp tests/test_music_history.cpp tests/test_music_instrument.cpp tests/test_context_commands.cpp tests/test_clip_launcher.cpp
   tests/test_clip_player.cpp tests/test_clip_player_live.cpp tests/test_clip_player_rack.cpp
   tests/test_clip_player_first_note.cpp tests/test_clip_player_fade_out.cpp
   tests/test_launch_unheard.cpp tests/test_launch_sequence.cpp
@@ -226,6 +226,9 @@ if(SUPPLE_BUILD_TESTS)
   add_test(NAME engine.mcp-stdio
     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_client.py
             $<TARGET_FILE:${PRODUCT_SLUG}-engine> session_describe)
+  add_test(NAME engine.mcp-music
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_music.py
+            $<TARGET_FILE:${PRODUCT_SLUG}-engine>)
   add_test(NAME engine.mcp-script
     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_script.py
             $<TARGET_FILE:${PRODUCT_SLUG}-engine> engine)

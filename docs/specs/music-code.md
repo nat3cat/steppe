@@ -67,3 +67,60 @@ thousand instructions. Rendering checks it between blocks. Errors use
 `supple::Result` with a path, hint and source location when available.
 The saved performance is authoritative across builds. Regenerating on a
 different platform can give small differences in floating point results.
+
+## Commands and ownership
+
+`music.examples` returns self-contained programs. `music.get` reads the
+active take and compares the current material with its recorded output hash.
+Both are queries. `music.detach` is an undoable edit that removes the recipe
+and keeps the performance. Details of the saved fields are in the
+[session model](session-model.md#take-music-recipes-schema-225).
+
+The actions below accept new source and a time span, or an item whose active
+take carries a recipe. With an item, the full saved period and its origin
+supply the span. The current tempo, meter and harmony at that origin drive
+the new performance. Saved control values apply while the source is unchanged.
+An explicit override wins. With `recall:true` the caller supplies the complete
+set of overrides and incompatible names or values are ignored. This lets a
+draft temporarily remove a control without forgetting its setting.
+
+| Action | Result |
+| --- | --- |
+| `music.check` | Timing, controls, instrument sizes, the 32 most expensive voice groups and the render budget. `outline:true` includes the first 1024 events in program order. `at` traces a beat in the visible item through its source mapping and returns a count and up to 64 active events. Both event IDs and source lines start at 1. |
+| `music.preview` | Stereo mix or one dry `event`. By default a synchronous call returns an inline audio descriptor for MCP and a 48 kHz MP3 in `renders/auditions`. `preview:false` selects project-rate float WAV. `play:true` uses a prepared in-memory audition on the running device, optionally in a loop. A subsequent audition or Stop supersedes a pending one. |
+| `music.write` | New item on a channel, new channel with an item, or new active take on an existing item. Each write is one undo step. Earlier takes, including hand edits, remain available. |
+| `music.instrument` | Checked DSP source, a library installation or a new channel running Script Player. `copy_notes:true` on a new channel copies just the notes of the named voice to independent MIDI. |
+
+For a background action use `job:true` and follow its ID with `job.get`.
+The worker compiles, renders and prepares the result against a snapshot.
+A posted completion publishes on the model thread after open transactions
+close. A background preview returns a file path or starts playback. Inline
+audio is for synchronous file previews. The editor owns transient jobs for
+checks and listens. Writes and installations use public jobs.
+
+### Publication and replay
+
+Before adding a take, verify the same project, branch, folders, tempo and
+song context, sample rate, destination and source take. Reject a changed
+span or loop setting. A fader move or another part finishing on the same
+branch does not invalidate a render. Keep a loop's original period. For a
+trimmed audio source, translate the saved offset and marker positions from
+seconds through the original tempo map to the new one. Preserve the item's
+own placement and the item side of its stretch markers. Refuse a source
+origin before beat zero.
+
+Publish a complete stereo float WAV under a digest-derived name without
+overwriting an existing file. MIDI travels in the edit itself. The internal
+`music.commit` verifies the rendered material again. It never runs a score,
+including during branch replay. An independently moved item receives the new
+take on its current channel. An edit that detached the old recipe does not
+prevent the new take from being applied. Concurrent edits to the same active
+take use the ordinary merge conflict rules.
+
+Installation is separate from the project edit. The library refuses to
+overwrite an edited script. An installed script remains when adding its
+track fails or the user undoes it. The channel, instrument and any copied
+notes undo together. A copied phrase uses its peak gain to set output level
+and its overlap to set the voice limit. One MIDI velocity cannot vary gain
+and articulation independently. The copy reports compromises in dynamics,
+pan, fine tuning and polyphony. The original take keeps the full mix.

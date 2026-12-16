@@ -36,6 +36,13 @@ using Access = Host (*)(cmd::Context&);
 void registerCommands(cmd::Registry&, Access, const std::string& exampleEffect, cmd::Exposure);
 extern const char* const kGain;
 
+// An instrument produced by a host compiler. Validate on a worker before
+// offering the script. Installation on the model thread never overwrites a
+// user's edits. True means the player listed the new instrument.
+Status checkInstrument(const std::string& source, const std::string& id);
+Result<bool> installInstrument(const Host& host, const std::string& name, const std::string& source,
+                               const std::string& id);
+
 struct Replacement {
     std::string before, after;
 };

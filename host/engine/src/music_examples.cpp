@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// The editor's starters are ordinary scores. A client can read and play
+// exactly the examples a musician sees on opening the window.
+#include "music_publish.h"
+
+namespace supple::engine::music_code {
+namespace {
+struct Example {
+    const char* name;
+    const char* about;
+    const char* source;
+};
+
+constexpr Example kExamples[] = {
+    {"Rain glass", "A struck bell that bends into tune",
+     R"lua(-- Two rims of a glass, just out of tune
+local ring = knob("Ring", 0.38, 0.08, 1.2)
+local edge = knob("Edge", 0.45, 0, 1)
+local fall = knob("Drop", 0.03, 0, 0.2)
+
+local f = pitch * (1 + fall * decay(0.035))
+local rim = sine(f) + 0.6 * sine(f * 1.005)
+local tap = sine(f * 2.76) + 0.4 * sine(f * 5.4)
+local glass = instrument("Rain glass",
+    (rim + edge * tap * decay(0.09))
+    * attack(0.003) * decay(ring))
+
+-- A little answer to the first three drops
+local tones = { "D4", "A4", "E5", "F5", "A4", "C5" }
+local steps = { 0, 2, 3, 6, 9, 10 }
+for i, key in ipairs(tones) do
+    local at = steps[i] * beats / 16
+    play(glass, at, key, beats - at, 0.20, rand(-0.5, 0.5))
+end
+
+echo(seconds(0.75), 0.32, 0.23)
+room(2.4, 0.22))lua"},
+    {"Vowel choir", "Move two resonances through a held chord",
+     R"lua(local open = knob("Vowel", 0.6, 0, 1)
+local drift = knob("Drift", 0.004, 0, 0.02)
+local breath = knob("Breath", 0.07, 0, 0.35)
+
+local f = pitch * (1 + drift * sine(4.7))
+local air = saw(f) + saw(f * 0.995) + breath * noise()
+local mouth = bandpass(air, 360 + 420 * open, 5)
+local throat = bandpass(air, 900 + 390 * open, 7)
+local choir = instrument("Vowel choir",
+    (mouth + 0.6 * throat + 0.22 * sine(f))
+    * adsr(0.26, 0.35, 0.8, 0.6))
+
+-- Pick up the chord under the start of this item
+local notes = chord_at(0, 3) or chord("Am9", 3)
+for i, key in ipairs(notes) do
+    local at = (i - 1) * beats / 48
+    play(choir, at, key, beats * 0.66, 0.19, rand(-0.6, 0.6))
+end
+room(3.6, 0.26))lua"},
+    {"Pocket", "A swinging break with separate room sends",
+     R"lua(local swing = control("Swing", 0.18, 0, 0.48)
+local dust = knob("Dust", 0.025, 0.008, 0.09)
+
+local drum = instrument("Felt drum",
+    tanh(1.6 * sine(49 + 156 * decay(0.025)) * decay(0.12)))
+local brush = instrument("Brush",
+    highpass(noise(), 4600) * decay(dust))
+local wood = instrument("Woodblock",
+    sine(520 + 320 * decay(0.006)) * decay(0.048))
+
+local step = beats / 16
+for i = 0, 15 do
+    local at = step * (i + (i % 2) * swing)
+    local level = i % 4 == 0 and 0.19 or rand(0.055, 0.12)
+    emit(brush, at, 0.5 * step, level, rand(-0.4, 0.4))
+    if i == 0 or i == 7 or i == 10 then
+        emit(drum, at, 2.8 * step, 0.49, 0, 1, 0)
+    elseif i == 4 or i == 11 or i == 14 then
+        emit(wood, at, step, 0.25, -0.2)
+    end
+end
+room(0.7, 0.18))lua"},
+    {"Countersteps", "Editable MIDI in two registers", R"lua(-- The preview plays a reference voice.
+-- Write to a track with an instrument to hear your own.
+local reach = control("Reach", 3, 1, 7)
+local touch = control("Touch", 92, 32, 115)
+local steps = { 1, 2, 3, 5, 4, 2, 1, 3 }
+
+for i, degree in ipairs(steps) do
+    local at = (i - 1) * beats / 8
+    local key = scale_at(at, 4) or scale("D4", "dorian")
+    local high = (degree + math.floor(reach) - 1) % #key + 1
+    local accent = i % 2 == 1 and 10 or -12
+    note(at, key[high], beats / 10, math.floor(touch + accent))
+    if i == 1 or i == 4 or i == 7 then
+        note(at, key[degree] - 12, beats / 5, 88)
+    end
+end)lua"},
+};
+}  // namespace
+
+void registerExamples(cmd::Registry& registry) {
+    Command<NoArgs, json::Value> examples("music.examples", Kind::Query);
+    examples.summary = "Read the editor’s playable examples as complete music programs.";
+    examples.description =
+        "Run an example's source with music.check, music.preview or music.write. Each fits "
+        "the default four quarter beats. The examples use beats to follow a different length.";
+    examples.tags = {"music", "code"};
+    examples.examples = {{"Read the starters", j("{}"), json::Value("<any>"), "empty"}};
+    examples.run = [](const NoArgs&, Context&) -> Result<json::Value> {
+        auto list = json::Value::array();
+        for (const auto& x : kExamples)
+            list.push_back(
+                json::Value::object({{"name", x.name}, {"about", x.about}, {"source", x.source}}));
+        return json::Value::object({{"examples", std::move(list)}});
+    };
+    registry.add(std::move(examples));
+}
+
+}  // namespace supple::engine::music_code

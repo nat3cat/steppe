@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Creating the script library entry and attaching an instance to a project
+// are separate operations. Replaying the project never installs scripts.
+#include <algorithm>
+#include <cmath>
+#include "media_files.h"
+#include "music_publish.h"
+#include "supple/commands/dsp.h"
+
+namespace supple::engine::music_code {
+using Value = json::Value;
+
+Result<Live> prepareLive(const music::Program& program, const std::string& name,
+                         const std::string& target, bool copyNotes, double length) {
+    auto voice = music::instrument(program, name);
+    if (!voice) return voice.error();
+    SUPPLE_TRY(dsp_commands::checkInstrument(voice->source, voice->id));
+    Live live;
+    live.instrument = std::move(*voice);
+    live.target = target;
+    if (!copyNotes) return live;
+    // A MIDI note has one velocity. Allocate it to the dimension which
+    // varies in the phrase, and put the constant dimension on the patch.
+    double peak = 0, quiet = 4, lowest = 1, highest = 0;
+    std::vector<std::pair<std::int64_t, int>> edges;
+    bool pan = false, fine = false;
+    for (const auto& e : program.score().events) {
+        if (e.instrument != live.instrument.name || e.gain == 0) continue;
+        peak = std::max(peak, e.gain);
+        quiet = std::min(quiet, e.gain);
+        lowest = std::min(lowest, e.velocity);
+        highest = std::max(highest, e.velocity);
+        pan |= e.pan != 0;
+        fine |= e.cents != 0;
+        edges.emplace_back(e.start, 1);
+        edges.emplace_back(e.end, -1);
+    }
+    int count = 0, polyphony = 0;
+    std::sort(edges.begin(), edges.end());
+    for (const auto& edge : edges) polyphony = std::max(polyphony, count += edge.second);
+    live.params["voice_limit"] = std::clamp(polyphony, 8, 64);
+    live.params["output_gain"] = std::min(1., peak * program.score().master);
+    if (polyphony > 64)
+        live.warnings.push_back("More than 64 simultaneous voices. Older notes will be stolen.");
+    if (peak * program.score().master > 1)
+        live.warnings.push_back("Copied levels scaled down so the loudest gain is 1.");
+    if (fine) live.warnings.push_back("Piano-roll pitches are rounded to the nearest key.");
+    if (pan) live.warnings.push_back("Per-note pan stays in the audio score.");
+    const bool articulation = live.instrument.usesVelocity && peak == quiet && lowest != highest;
+    if (live.instrument.usesVelocity) {
+        live.params["key_dynamics"] = articulation ? "articulation" : "level";
+        if (!articulation) {
+            live.params["articulation"] = highest;
+            if (lowest != highest)
+                live.warnings.push_back(
+                    "Both level and articulation vary. MIDI carries level and the instrument uses "
+                    "the strongest articulation.");
+        }
+    }
+    auto& phrase = live.phrase.emplace().sequence;
+    phrase.length = std::llround(phrase.ppq * length);
+    for (const auto& e : program.score().events) {
+        if (e.instrument != live.instrument.name || e.gain == 0) continue;
+        const auto tick = std::llround(e.beat * phrase.ppq);
+        const auto end = std::llround((e.beat + e.duration) * phrase.ppq);
+        if (tick == end || end > phrase.length)
+            return Error("music.timing", "a hit cannot be represented at 960 PPQ", "/copy_notes",
+                         "lengthen the event or create the instrument without copying notes")
+                .withLoc({e.line, 1});
+        const auto v =
+            std::clamp(std::lround(127 * (articulation ? e.velocity : e.gain / peak)), 1L, 127L);
+        phrase.notes.push_back({tick, end - tick, 0, static_cast<std::uint8_t>(e.pitch),
+                                static_cast<std::uint8_t>(v), 0});
+    }
+    if (phrase.notes.empty())
+        return Error("music.empty", "this voice has no scored notes", "/copy_notes",
+                     "pass the named voice directly to play or emit, or omit copy_notes");
+    phrase.canonicalize();
+    return live;
+}
+
+Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
+                          const Request& work, Live&& live) {
+    auto& voice = live.instrument;
+    Value out = Value::object({{"instrument", voice.name},
+                               {"plugin", voice.id},
+                               {"script", voice.script},
+                               {"parameters", Value::object()}});
+    for (const auto& [name, key] : voice.parameters) out["parameters"][name] = key;
+    if (live.target == "source") {
+        out["source"] = std::move(voice.source);
+        return out;
+    }
+    SUPPLE_TRY(current(host, work));
+    const auto path = host.scriptDir() / voice.script / (voice.script + ".cpp");
+    std::error_code ec;
+    fs::create_directories(host.scriptDir(), ec);
+    if (ec || !detail::resolvedInside(host.scriptDir(), path))
+        return Error("music.library", "cannot install inside the script library", "/target",
+                     "check the library location and write permissions");
+    const dsp_commands::Host owner(host, {.sampleRate = work.snapshot.project->sampleRate},
+                                   host.rendersDir());
+    auto listed = dsp_commands::installInstrument(owner, voice.script, voice.source, voice.id);
+    if (!listed) return listed.error();
+    out["listed"] = *listed;
+    out["path"] = path.string();
+    if (live.target == "library") return out;
+    if (!*listed)
+        return Error("music.player", "saved " + voice.script + " but the instrument is not listed",
+                     "/target",
+                     "add Script Player to the plug-in search path, rescan and try again");
+    return bus.transact("Make playable instrument", origin, [&]() -> Result<Value> {
+        auto track = bus.execute({"track.add", Value::object({{"name", voice.name}}), origin});
+        if (!track) return track.error();
+        out["track"] = (*track)["track"];
+        auto args = Value::object({{"track", out["track"]}, {"plugin", voice.id}});
+        if (live.phrase) args["patch"] = Value::object({{"params", live.params}});
+        auto fx = bus.execute({"fx.add", std::move(args), origin});
+        if (!fx) return fx.error();
+        out["fx"] = (*fx)["fx"];
+        if (live.phrase) {
+            Commit notes;
+            notes.track = *Id::parse(out["track"].asString());
+            notes.name = voice.name;
+            notes.position = work.position;
+            notes.midi = std::move(live.phrase);
+            notes.recipe = work.recipe;
+            notes.recipe.outputHash = midiHash(*notes.midi);
+            notes.notesOnly = true;
+            auto item = commit(bus, origin, notes);
+            if (!item) return item.error();
+            out["item"] = (*item)["item"];
+            out["take"] = (*item)["take"];
+            out["notes"] = static_cast<std::int64_t>(notes.midi->sequence.notes.size());
+            if (!live.warnings.empty()) {
+                out["warnings"] = Value::array();
+                for (const auto& warning : live.warnings) out["warnings"].push_back(warning);
+            }
+        }
+        return out;
+    });
+}
+
+}  // namespace supple::engine::music_code

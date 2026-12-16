@@ -1,0 +1,425 @@
+# `music` commands
+
+Write, audition and keep Lua scores as audio or MIDI takes.
+
+Generated from the command registry; `index.md` lists the groups.
+
+Successful replies may include `warnings`: command warnings followed by bus diagnostics `{code: string, message: string, path: string}`, with `reason: string`, a fixed word for the cause, where the code names its causes. Paths are retained as supplied by the decoder or handler. Batch steps carry their own warnings in `results[i].warnings`. A non-object result with bus warnings is `{result: <value>, warnings: [...]}`. Replies without bus warnings keep their original shape.
+
+In an argument table, a member of an object argument is listed under it as `argument.member` (`argument[].member` for a list of objects).
+
+## `music.check@1`
+
+Compile a music score, list controls and trace notes at a beat.
+
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. No audio render. at is a relative beat. active lists up to 64 sounding events, including release but excluding shared echo and room tails. Line numbers start at 1.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
+| `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
+| `position` | number |  | 0.0.. |  | Start in quarter beats. |
+| `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
+| `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
+| `seed` | integer |  | 0.0.. |  | Default 1. |
+| `controls` | object |  |  |  | Values by control name. |
+| `recall` | boolean |  |  | false | Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. |
+| `outline` | boolean |  |  | false | List the first 1024 events in score order, with source lines. |
+| `at` | number |  | 0.0.. |  | Trace events sounding at this item-relative beat. |
+| `job` | boolean |  |  | false |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `music.*`: invalid program, timing, target or signal Hint: check the source line, controls and the available item span
+- `job.cancelled`: a background render was cancelled Hint: run again when ready
+
+### Examples
+
+**Find the first note** (`empty`)
+
+```json
+{
+  "source": "note(0,'C4',1)",
+  "at": 0
+}
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
+## `music.commit@1`
+
+Attach a rendered music take without evaluating its source.
+
+
+
+Kind: `edit`. Exposure: `internal`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `track` | string |  |  |  |  |
+| `item` | string |  |  |  |  |
+| `previous` | string |  |  |  |  |
+| `name` | string |  |  |  |  |
+| `position` | number |  | 0.0.. |  |  |
+| `recipe` | object |  |  |  |  |
+| `recipe.language` | string |  |  | "lua/1" |  |
+| `recipe.source` | string |  |  |  |  |
+| `recipe.seed` | integer |  | 0.0..2147483647.0 | 1 |  |
+| `recipe.length` | number |  | ..4096.0 | 4.0 |  |
+| `recipe.controls` | array |  |  | [] |  |
+| `recipe.origin` | number |  | 0.0..1e+09 | 0.0 |  |
+| `recipe.tempo` | array |  |  | [] |  |
+| `recipe.output_hash` | string |  |  |  |  |
+| `audio` | object |  |  |  |  |
+| `audio.path` | string |  |  |  |  |
+| `audio.hash` | string |  |  |  |  |
+| `audio.format` | string |  |  |  |  |
+| `audio.sample_rate` | number |  | 0.0.. |  |  |
+| `audio.channels` | integer |  | 0.0.. |  |  |
+| `audio.frames` | integer |  | 0.0.. |  |  |
+| `midi` | object |  |  |  |  |
+| `midi.sequence` | object |  |  |  | MIDI item: ppq, length (ticks), notes [[start, length, channel, pitch, velocity, off_velocity]], controls [[tick, kind, channel, number, value]], sysex [[tick, "F0 .. F7"]] |
+| `midi.pooled` | boolean |  |  | false |  |
+| `offset` | number |  |  |  |  |
+| `anchors` | array |  |  |  |  |
+| `notes_only` | boolean |  |  | false |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Examples
+
+## `music.detach@1`
+
+Keep the active take’s sound or notes and remove its music code.
+
+
+
+Kind: `edit`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `item` | string |  |  |  | a music item id, e.g. "it_1". |
+
+### Result
+
+```json
+{
+  "type": "object",
+  "title": "empty",
+  "properties": {
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "additionalProperties": false
+}
+
+```
+
+### Errors
+
+- `music.missing`: the active take has no generator Hint: activate a music take
+
+### Examples
+
+**Detach a performance** (`song_with_music`)
+
+```json
+{
+  "item": "it_1"
+}
+
+```
+
+Result:
+
+```json
+{}
+
+```
+
+## `music.examples@1`
+
+Read the editor’s playable examples as complete music programs.
+
+Run an example's source with music.check, music.preview or music.write. Each fits the default four quarter beats. The examples use beats to follow a different length.
+
+Kind: `query`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+
+### Result
+
+```json
+{}
+
+```
+
+### Examples
+
+**Read the starters** (`empty`)
+
+```json
+{}
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
+## `music.get@1`
+
+Read the active take’s saved source and controls without running it.
+
+recipe holds the original generated length, seed and controls. length is the item's current span. modified compares stored media identity or current MIDI against the original output hash. It ignores take FX and playback settings.
+
+Kind: `query`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `item` | string |  |  |  | a music item id, e.g. "it_1". |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `music.missing`: the active take has no generator Hint: activate a music take
+
+### Examples
+
+**Inspect an existing score** (`song_with_music`)
+
+```json
+{
+  "item": "it_1"
+}
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
+## `music.instrument@1`
+
+Turn one named voice into a playable, polyphonic DSP instrument.
+
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. target source (default) returns checked DSP text. library installs a distinct script without replacing edits. track also adds a new channel with this instrument. copy_notes adds editable MIDI of the named voice, folding gain into velocity. The channel and notes undo together. The library script stays. Only connected knobs become parameters. Echo, room and event pans stay in the original score. Track creation requires Script Player.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
+| `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
+| `instrument` | string |  |  |  | The voice name. Omit for a single named instrument. |
+| `target` | string |  |  | "source" |  |
+| `copy_notes` | boolean |  |  | false | With target track, add a separate piano-roll copy of this voice's notes. |
+| `position` | number |  | 0.0.. |  | Start in quarter beats. |
+| `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
+| `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
+| `seed` | integer |  | 0.0.. |  | Default 1. |
+| `controls` | object |  |  |  | Values by control name. |
+| `recall` | boolean |  |  | false | Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. |
+| `job` | boolean |  |  | false |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `music.*`: invalid program, timing, target or signal Hint: check the source line, controls and the available item span
+- `job.cancelled`: a background render was cancelled Hint: run again when ready
+- `music.player`: Script Player did not list the script Hint: check the plug-in search path
+
+### Examples
+
+**Get DSP for an instrument without writing files** (`empty`)
+
+```json
+{
+  "source": "instrument('Glass',sine(pitch)*decay(.35))"
+}
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
+## `music.preview@1`
+
+Hear a Lua music score before editing, with inline audio.
+
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. MP3 at 48 kHz by default. preview false gives project-rate float WAV. A neutral voice auditions MIDI. peak is linear, before encoding. include_audio defaults to true except for jobs or play. Preview files go in renders/auditions. With play true, audition the source on the running device instead. Stop with audition.stop or replace with another audition.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
+| `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
+| `position` | number |  | 0.0.. |  | Start in quarter beats. |
+| `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
+| `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
+| `seed` | integer |  | 0.0.. |  | Default 1. |
+| `controls` | object |  |  |  | Values by control name. |
+| `recall` | boolean |  |  | false | Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. |
+| `event` | integer |  | 1.0.. |  | Solo a dry event from music.check, 1-based. |
+| `preview` | boolean |  |  | true |  |
+| `include_audio` | boolean |  |  |  |  |
+| `loop` | boolean |  |  | false | Repeat an in-memory audition until stopped or replaced. |
+| `play` | boolean |  |  | false | Audition in memory on the running device. No file or inline data. |
+| `job` | boolean |  |  | false |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `music.*`: invalid program, timing, target or signal Hint: check the source line, controls and the available item span
+- `job.cancelled`: a background render was cancelled Hint: run again when ready
+- `audition.loop`: the audition would be truncated Hint: shorten the score or set loop false
+
+### Examples
+
+**Audition a struck sine** (`empty`)
+
+```json
+{
+  "source": "emit(sine(550)*decay(.16),0,1)",
+  "length": 1
+}
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
+## `music.write@1`
+
+Generate an audio or MIDI item, or another take on a music item.
+
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. Give track for a new item, new_track true to make its channel too, or item for another take. Earlier takes and their FX stay available. One undo step. Audio uses a stereo float WAV. note() creates editable MIDI and needs a track instrument for playback.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
+| `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
+| `new_track` | boolean |  |  | false | Create a channel and its first item in one undo step. |
+| `track` | string |  |  |  | a channel for a new performance id, e.g. "tr_1". |
+| `name` | string |  |  |  |  |
+| `position` | number |  | 0.0.. |  | Start in quarter beats. |
+| `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
+| `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
+| `seed` | integer |  | 0.0.. |  | Default 1. |
+| `controls` | object |  |  |  | Values by control name. |
+| `recall` | boolean |  |  | false | Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. |
+| `job` | boolean |  |  | false |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `music.*`: invalid program, timing, target or signal Hint: check the source line, controls and the available item span
+- `job.cancelled`: a background render was cancelled Hint: run again when ready
+
+### Examples
+
+**Play a bell on a channel** (`song`)
+
+```json
+{
+  "track": "tr_1",
+  "source": "play(sine(pitch)*decay(.15),0,'D5',1)"
+}
+
+```
+
+Result:
+
+```json
+{
+  "item": "it_1",
+  "take": "tk_1",
+  "source": "md_1",
+  "kind": "audio",
+  "position": 0.0,
+  "length": 4.0
+}
+
+```

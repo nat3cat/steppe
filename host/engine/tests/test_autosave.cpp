@@ -618,12 +618,14 @@ TEST_CASE("every edit command a saved branch may replay has been audited") {
         "launch.commit", "marker.add", "marker.remove", "marker.set", "midi.edit", "midi.write",
         "modulate", "modulation.add", "modulation.remove", "modulation.set", "module.add",
         "module.duplicate", "module.learn.remove", "module.learn.set", "module.randomize",
-        "module.remove", "module.set", "project.set", "rack.add", "rack.arrange",
-        "rack.capture.commit", "rack.paste", "rack.patch", "rack.preset.load", "rack.remove",
-        "rack.set", "record.commit", "region.add", "region.remove", "region.set",
-        "render.preset.load", "route.add", "route.learn.remove", "route.learn.set", "route.remove",
-        "route.set", "scene.add", "scene.capture", "scene.insert", "scene.move", "scene.remove",
-        "scene.set", "take.activate", "take.add", "take.extract", "take.hits.set", "take.remove",
+        "module.remove", "module.set", "music.commit",
+        "music.detach",  // attach a verified file or MIDI, or drop the recipe; no Lua
+        "project.set", "rack.add", "rack.arrange", "rack.capture.commit", "rack.paste",
+        "rack.patch", "rack.preset.load", "rack.remove", "rack.set", "record.commit", "region.add",
+        "region.remove", "region.set", "render.preset.load", "route.add", "route.learn.remove",
+        "route.learn.set", "route.remove", "route.set", "scene.add", "scene.capture",
+        "scene.insert", "scene.move", "scene.remove", "scene.set", "take.activate", "take.add",
+        "take.extract", "take.hits.set", "take.remove",
         "take.bake",  // records the pitches it wrote
         "take.comp",  // splits and moves items; writes no file
         "take.set", "take.stretch.add", "take.stretch.move", "take.stretch.remove", "tempo.set",

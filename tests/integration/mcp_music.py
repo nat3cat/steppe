@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Play every example in the music code guide through a private MCP engine."""
+import argparse
+import base64
+import hashlib
+from pathlib import Path
+import re
+import tempfile
+
+from mcp_stdio import Connection, mirrored, spawn
+from processes import stop
+
+
+def examples():
+    guide = Path(__file__).resolve().parents[2] / "skill/guides/music-code.md"
+    snippets = re.findall(r"^```lua\n(.*?)^```$", guide.read_text(encoding="utf-8"),
+                          flags=re.MULTILINE | re.DOTALL)
+    assert len(snippets) >= 4, "missing music code guide examples"
+    return snippets
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("binary")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="music-mcp-") as folder:
+        process = spawn([args.binary, "--mcp", "--workdir", folder])
+        try:
+            mcp = Connection(process, 40)
+            mcp.initialize("music-client")
+
+            def run(command, **params):
+                return mcp.tool("exec", {"command": "music." + command, "args": params})
+
+            def saved(item):
+                return mirrored(mcp.tool("query", {"command": "music.get",
+                                                    "args": {"item": item}}))
+
+            # Start in a named project so its media can be checked independently.
+            path = str(Path(folder) / "score.json")
+            mcp.tool("project_save", {"path": path})
+            starters = mirrored(mcp.tool("query", {"command": "music.examples",
+                                                    "args": {}}))["examples"]
+            assert len(starters) >= 4 and all(s["name"] and s["about"] for s in starters)
+            for index, code in enumerate(examples() + [s["source"] for s in starters]):
+                check = mirrored(run("check", source=code, at=0))
+                assert check["events"] and check["active"][0]["line"] > 0, check
+                result = run("preview", source=code, preview=False)
+                meta = mirrored(result)
+                audio = result["content"][1]
+                assert audio["type"] == "audio" and audio["mimeType"] == "audio/wav"
+                data = base64.b64decode(audio["data"], validate=True)
+                assert data == Path(meta["path"]).read_bytes()
+                assert 0 < meta["peak"] < 1, meta
+                track = mirrored(mcp.tool("track_add", {"name": f"Part {index}"}))["track"]
+                item = mirrored(run("write", source=code, track=track))["item"]
+                info = saved(item)
+                assert info["recipe"]["source"] == code
+                assert not info["modified"] and info["kind"] == check["kind"], info
+                if info["kind"] == "audio":
+                    assert info["recipe"]["output_hash"] == "sha256:" + hashlib.sha256(data).hexdigest()
+                else:
+                    assert meta["reference_voice"]
+                if not index:
+                    original = item
+            # The compact preview is also an audio content block. A recipe
+            # lookup is inert and cannot be used to request arbitrary files.
+            result = run("preview", item=original)
+            assert result["content"][1]["mimeType"] == "audio/mpeg"
+            silent = run("preview", item=original, include_audio=False)
+            assert len(silent["content"]) == 1
+            mcp.tool("project_save", {})
+            mcp.tool("project_open", {"path": path})
+            assert saved(original)["recipe"]["source"] == examples()[0]
+            bad = mcp.tool("exec", {"command": "music.write",
+                                   "args": {"item": original, "source": "while true do end"}},
+                           refused=True)
+            assert bad["structuredContent"]["code"] == "music.limit"
+            assert saved(original)["recipe"]["source"] == examples()[0]
+            mcp.close()
+        finally:
+            stop(process, timeout=5, graceful=False)
+
+
+if __name__ == "__main__":
+    main()

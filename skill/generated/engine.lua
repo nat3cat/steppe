@@ -1438,6 +1438,85 @@ q = nil
 ---@field name string
 ---@field source string
 
+---@class Steppe.music_check_args
+---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field item? string an item with music on its active take id, e.g. "it_1".
+---@field position? number Start in quarter beats.
+---@field bar? integer Start bar, from 1.
+---@field length? number Quarter beats including tails, default 4.
+---@field seed? integer Default 1.
+---@field controls? table<string, number> Values by control name.
+---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
+---@field outline? boolean List the first 1024 events in score order, with source lines. (default: false)
+---@field at? number Trace events sounding at this item-relative beat.
+---@field job? boolean (default: false)
+
+---@class Steppe.music_commit_args
+---@field track string
+---@field item? string
+---@field previous? string
+---@field name string
+---@field position number
+---@field recipe table
+---@field audio? table
+---@field midi? table
+---@field offset? number
+---@field anchors? number[]
+---@field notes_only? boolean (default: false)
+
+---@class Steppe.music_detach_args
+---@field item string a music item id, e.g. "it_1".
+
+---@class Steppe.music_detach_result
+---@field warnings? table[]
+
+---@class Steppe.music_get_args
+---@field item string a music item id, e.g. "it_1".
+
+---@class Steppe.music_instrument_args
+---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field item? string an item with music on its active take id, e.g. "it_1".
+---@field instrument? string The voice name. Omit for a single named instrument.
+---@field target? string (default: "source")
+---@field copy_notes? boolean With target track, add a separate piano-roll copy of this voice's notes. (default: false)
+---@field position? number Start in quarter beats.
+---@field bar? integer Start bar, from 1.
+---@field length? number Quarter beats including tails, default 4.
+---@field seed? integer Default 1.
+---@field controls? table<string, number> Values by control name.
+---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
+---@field job? boolean (default: false)
+
+---@class Steppe.music_preview_args
+---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field item? string an item with music on its active take id, e.g. "it_1".
+---@field position? number Start in quarter beats.
+---@field bar? integer Start bar, from 1.
+---@field length? number Quarter beats including tails, default 4.
+---@field seed? integer Default 1.
+---@field controls? table<string, number> Values by control name.
+---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
+---@field event? integer Solo a dry event from music.check, 1-based.
+---@field preview? boolean (default: true)
+---@field include_audio? boolean
+---@field loop? boolean Repeat an in-memory audition until stopped or replaced. (default: false)
+---@field play? boolean Audition in memory on the running device. No file or inline data. (default: false)
+---@field job? boolean (default: false)
+
+---@class Steppe.music_write_args
+---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field item? string an item with music on its active take id, e.g. "it_1".
+---@field new_track? boolean Create a channel and its first item in one undo step. (default: false)
+---@field track? string a channel for a new performance id, e.g. "tr_1".
+---@field name? string
+---@field position? number Start in quarter beats.
+---@field bar? integer Start bar, from 1.
+---@field length? number Quarter beats including tails, default 4.
+---@field seed? integer Default 1.
+---@field controls? table<string, number> Values by control name.
+---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
+---@field job? boolean (default: false)
+
 ---@class Steppe.plugin_list_args
 ---@field filter? string
 
@@ -2960,6 +3039,16 @@ q = nil
 ---@field remove fun(args: Steppe.module_learn_remove_args): table Remove a module knob's MIDI controller.
 ---@field set fun(args: Steppe.module_learn_set_args): table Let a MIDI controller turn a module's knob.
 
+---@class Steppe.music
+---@field check fun(args?: Steppe.music_check_args): table Compile a music score, list controls and trace notes at a beat.
+---@field commit fun(args: Steppe.music_commit_args): table Attach a rendered music take without evaluating its source.
+---@field detach fun(args: Steppe.music_detach_args): Steppe.music_detach_result Keep the active take’s sound or notes and remove its music code.
+---@field examples fun(): table Read the editor’s playable examples as complete music programs.
+---@field get fun(args: Steppe.music_get_args): table Read the active take’s saved source and controls without running it.
+---@field instrument fun(args?: Steppe.music_instrument_args): table Turn one named voice into a playable, polyphonic DSP instrument.
+---@field preview fun(args?: Steppe.music_preview_args): table Hear a Lua music score before editing, with inline audio.
+---@field write fun(args?: Steppe.music_write_args): table Generate an audio or MIDI item, or another take on a music item.
+
 ---@class Steppe.plugin
 ---@field list fun(args?: Steppe.plugin_list_args): Steppe.plugin_list_result List scanned plugins; filter matches id, name, or vendor.
 ---@field override fun(args: Steppe.plugin_override_args): Steppe.plugin_override_result Load a plug-in normally, on a bridge, or not at all for this run.
@@ -3187,6 +3276,7 @@ q = nil
 ---@field midi Steppe.midi Commands named midi.*
 ---@field modulation Steppe.modulation Commands named modulation.*
 ---@field module Steppe.module Commands named module.*
+---@field music Steppe.music Commands named music.*
 ---@field plugin Steppe.plugin Commands named plugin.*
 ---@field project Steppe.project Commands named project.*
 ---@field rack Steppe.rack Commands named rack.*

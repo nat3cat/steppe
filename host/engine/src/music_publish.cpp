@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Only explicit music actions evaluate code. The edit recorded for replay
+// attaches already generated material, and verifies it without loading Lua.
+#include "music_publish.h"
+#include "media_files.h"
+#include "supple/base/files.h"
+#include "supple/base/sha256.h"
+#include "supple/model/schemas.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace supple::engine::music_code {
+namespace {
+auto commitSchema() {
+    return schema::object<Commit>("music_commit")
+        .field("track", &Commit::track, model::idSchema())
+        .field("item", &Commit::item, model::idSchema())
+        .field("previous", &Commit::previous, model::idSchema())
+        .field("name", &Commit::name)
+        .field("position", &Commit::position, schema::number().min(0))
+        .field("recipe", &Commit::recipe, model::schemaOf<model::MusicRecipe>())
+        .field("audio", &Commit::audio, model::schemaOf<model::MediaSource>())
+        .field("midi", &Commit::midi, model::schemaOf<model::MidiSource>())
+        .field("offset", &Commit::offset, schema::number())
+        .field("anchors", &Commit::anchors,
+               schema::arrayOf(schema::number()).maxItems(model::kMaxAudioMarkers))
+        .field("notes_only", &Commit::notesOnly)
+        .defaultValue(false)
+        .build();
+}
+Error stale() {
+    return Error("music.stale", "the project or target changed during generation", "/item",
+                 "check the active take and repeat the operation");
+}
+Error invalid() {
+    return Error("music.material", "the cached performance does not match its recipe", "/recipe",
+                 "restore the original generated material or make another take");
+}
+
+std::string filename(const model::MusicRecipe& recipe) {
+    return "music-" + recipe.outputHash.substr(7) + ".wav";
+}
+
+// Content-addressed names make regeneration idempotent. No publication may
+// replace a file, including one still used by a branch or an undo step.
+Status checkAudio(EngineApp& host, const Commit& result) {
+    const auto& media = *result.audio;
+    const std::string name = filename(result.recipe);
+    // A headless session without scratch storage records an absolute media
+    // path. A first save elsewhere keeps that file (including branch steps).
+    // A replay only reads the recorded WAV. It never copies or replaces it.
+    const fs::path saved = media.path;
+    const fs::path folder = saved.is_absolute() ? saved.parent_path() : host.mediaDir();
+    const fs::path file = folder / name;
+    if ((saved.is_absolute() ? saved.filename() != name : media.path != name) ||
+        media.hash != result.recipe.outputHash || media.format != "wav" || media.channels != 2 ||
+        media.sampleRate != host.view().project->sampleRate || media.frames < 1 ||
+        media.frames > 12000000)
+        return invalid();
+    SUPPLE_TRY(detail::recoveryFileInside(folder, file));
+    std::error_code ec;
+    if (fs::file_size(file, ec) > 12000000 * 8 + 4096 || ec) return invalid();
+    auto info = audio::inspect(file);
+    if (!info) return info.error();
+    if (info->container != audio::Container::Wav || info->truncated ||
+        info->sampleRate != media.sampleRate || info->channels != media.channels ||
+        info->frames != media.frames)
+        return invalid();
+    auto hash = sha256File(file);
+    if (!hash) return hash.error();
+    if (*hash != media.hash) return invalid();
+    return {};
+}
+
+Result<json::Value> attach(const Commit& result, cmd::Context& ctx) {
+    auto& host = app(ctx);
+    const auto s = host.view();
+    // Replay can combine an independent move or detach with this new take.
+    // The strict snapshot check belongs to the action, before publication.
+    const auto* oldItem = result.item ? s.items.find(*result.item) : nullptr;
+    if (result.item.has_value() != result.previous.has_value() ||
+        (result.item && (!oldItem || std::find(oldItem->takes.begin(), oldItem->takes.end(),
+                                               *result.previous) == oldItem->takes.end())))
+        return invalid();
+    SUPPLE_TRY(destination(s, oldItem ? oldItem->track : result.track, {}, {}));
+    if (oldItem) SUPPLE_TRY(checkUnlocked(s, *result.item));
+    SUPPLE_TRY(model::checkedBeat(s, result.position, "/position"));
+    SUPPLE_TRY(model::checkedBeat(s, result.position + result.recipe.length, "/length"));
+    auto& tx = host.txn();
+    if (result.audio.has_value() == result.midi.has_value()) return invalid();
+    model::Take take;
+    if (result.previous) {
+        const auto* previous = s.takes.find(*result.previous);
+        if (!previous || !previous->source) return invalid();
+        if ((previous->source->kind == model::Kind::Media) == result.audio.has_value()) {
+            // Preserve how the source is read. FX and envelopes belong to
+            // the earlier take. Analysis and peer links are source specific.
+            take = *previous;
+            take.chain.clear();
+            take.transients.reset();
+            take.warpPeers.clear();
+            if (result.audio) {
+                if (result.offset) take.startOffset = *result.offset;
+                if (result.anchors) {
+                    if (result.anchors->size() != take.stretchMarkers.size()) return stale();
+                    for (size_t i = 0; i < result.anchors->size(); ++i)
+                        take.stretchMarkers[i].sourcePos = (*result.anchors)[i];
+                }
+            }
+        } else if (previous->startOffset != 0 || !previous->stretchMarkers.empty())
+            return Error("music.kind", "a trimmed or warped take cannot change source type",
+                         "/source", "write a new item when switching between audio and MIDI");
+    }
+    take.name = result.name;
+    if (result.notesOnly && (result.item || !result.midi)) return invalid();
+    if (!result.notesOnly) take.music = result.recipe;
+    if (result.audio) {
+        SUPPLE_TRY(checkAudio(host, result));
+        take.source = tx.create(*result.audio);
+    } else {
+        const auto& midi = *result.midi;
+        if (midi.pooled || midi.sequence.ppq != 960 || midi.sequence.notes.empty() ||
+            midi.sequence.length != std::llround(result.recipe.length * 960) ||
+            midiHash(midi) != result.recipe.outputHash)
+            return invalid();
+        take.source = tx.create(midi);
+    }
+    const auto source = *take.source;
+    const auto tk = tx.create(std::move(take));
+    Id item;
+    if (result.item) {
+        item = *result.item;
+        tx.modify<model::Item>(item, [&](model::Item& edited) {
+            edited.takes.push_back(tk);
+            edited.activeTake = tk;
+        });
+    } else {
+        model::Item created;
+        created.track = result.track;
+        model::placeItem(s, created, result.position, result.recipe.length);
+        created.takes = {tk};
+        created.activeTake = tk;
+        item = tx.create(std::move(created));
+    }
+    return json::Value::object(
+        {{"item", item.str()},
+         {"take", tk.str()},
+         {"source", source.str()},
+         {"position", oldItem ? model::itemSpan(s, *oldItem).startBeat : result.position},
+         {"length", oldItem ? model::itemLengthBeats(s, *oldItem) : result.recipe.length},
+         {"kind", result.audio ? "audio" : "midi"}});
+}
+}  // namespace
+
+std::string midiHash(const model::MidiSource& midi) {
+    auto copy = midi;
+    copy.pooled = false;
+    return "sha256:" + sha256Hex(json::writeCompact(model::toJson(copy)));
+}
+
+Status destination(const model::Session& s, Id track, std::optional<Id> item,
+                   std::optional<Id> previous) {
+    const auto* target = s.tracks.find(track);
+    if (!target || target->type != model::StripType::Channel)
+        return Error("music.track", "a music item needs a channel", "/track",
+                     "choose a channel from track.list");
+    if (auto owner = model::frozenOwner(s, track)) return model::frozenError(s, *owner, "/track");
+    if (item.has_value() != previous.has_value()) return stale();
+    if (item) {
+        const auto* it = s.items.find(*item);
+        if (!it || it->track != track || it->activeTake != previous) return stale();
+        SUPPLE_TRY(checkUnlocked(s, *item));
+        const auto* old = s.takes.find(*previous);
+        if (!old || !old->music) return stale();
+    }
+    return {};
+}
+
+Status current(EngineApp& host, const Request& work) {
+    const auto now = host.view();
+    const auto& old = work.snapshot;
+    // Views have stable identity across edits to unrelated tracks, mixer
+    // changes, and other music jobs that finish on the same branch.
+    if (!checkRenderTarget(host, work.target) || now.timeMap != old.timeMap ||
+        now.contextView != old.contextView || now.project->sampleRate != old.project->sampleRate ||
+        host.mediaDir() != work.mediaDir || host.projectDir() != work.projectDir)
+        return stale();
+    if (work.item) {
+        const auto* before = old.items.find(*work.item);
+        const auto* after = now.items.find(*work.item);
+        if (!after || after->track != before->track || after->activeTake != work.previous ||
+            after->loop != before->loop ||
+            now.takes.find(*work.previous) != old.takes.find(*work.previous))
+            return stale();
+        const auto a = model::itemSpan(old, *before), b = model::itemSpan(now, *after);
+        if (a.startSec != b.startSec || a.endSec != b.endSec) return stale();
+    }
+    return {};
+}
+
+Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
+                            const Request& work, Commit result,
+                            std::span<const std::uint8_t> bytes) {
+    SUPPLE_TRY(current(host, work));
+    if (!work.newTrack)
+        SUPPLE_TRY(destination(host.view(), result.track, result.item, result.previous));
+    fs::path created;
+    if (result.audio) {
+        const auto name = filename(result.recipe);
+        const auto file = work.mediaDir / name;
+        result.audio->path = work.projectDir.empty() ? file.string() : name;
+        if (!work.projectDir.empty()) SUPPLE_TRY(host.replayMayWriteMedia());
+        auto written = writeFileNew(file, bytes);
+        if (written) {
+            created = file;
+        } else if (written.error().code != "file.exists")
+            return written.error();
+    }
+    auto create = [&]() -> Result<json::Value> {
+        auto track =
+            bus.execute({"track.add", json::Value::object({{"name", result.name}}), origin});
+        if (!track) return track.error();
+        result.track = *Id::parse((*track)["track"].asString());
+        auto added = commit(bus, origin, result);
+        if (added) (*added)["track"] = result.track.str();
+        return added;
+    };
+    auto published = work.newTrack ? bus.transact("Create music track", origin, create)
+                                   : commit(bus, origin, result);
+    if (!published && !created.empty()) {
+        std::error_code ignored;
+        fs::remove(created, ignored);
+    }
+    return published;
+}
+
+Result<json::Value> commit(cmd::Dispatcher& bus, const cmd::Origin& origin, const Commit& result) {
+    return bus.execute({"music.commit", commitSchema().encode(result), origin});
+}
+
+void registerCommit(cmd::Registry& registry) {
+    Command<Commit, json::Value> command("music.commit", Kind::Edit, cmd::Exposure::Internal);
+    command.summary = "Attach a rendered music take without evaluating its source.";
+    command.args = commitSchema();
+    command.run = attach;
+    addChecked(registry, std::move(command));
+}
+}  // namespace supple::engine::music_code

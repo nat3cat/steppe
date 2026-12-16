@@ -38,7 +38,7 @@ Registry commands use dotted names (`fx.patch.list`); dedicated MCP tools use un
 
 ## What Steppe offers (explore via `describe`)
 
-- **Arrangement & MIDI:** `track`, `item`, `midi`, `take`, `audio`, `tempo`, `timesig`, `marker`, `region`
+- **Arrangement & MIDI:** `music`, `track`, `item`, `midi`, `take`, `audio`, `tempo`, `timesig`, `marker`, `region`
 - **Clip launcher & song context:** `scene`, `clip`, `launch`, `arrangement`; `context`, `key`, `chord` (takes and clips can follow the song's key or chords)
 - **Plugins, routing & automation:** `plugin`, `fx` (track, input, and take chains), `route` (sends, sidechain keys, MIDI routes), `group`, `vca`, `env`, `autoitem`
 - **Modular racks & modulation:** `rack` (`rack.patch` adds named modules and cables together; `rack.probe` measures signals; `rack.capture` prints rack CV/gate to MIDI), `module`, `cable`, `modulate`, `modulation`
@@ -49,6 +49,7 @@ Registry commands use dotted names (`fx.patch.list`); dedicated MCP tools use un
 
 Read these only when writing in one of Steppe's three DSLs (the parts `describe` cannot spell out in full):
 
+- **Compose and synthesize sound** with `guides/music-code.md`. Use `query` for `music.examples` or `music.get` and `exec` for `music.check`, `music.preview`, `music.write` or `music.instrument`. A preview can return audio directly. A write keeps the source and the performance on a take.
 - **MIDI notation:** `guides/notation.md` (and `generated/notation-reference.md` for complete duration, chord, drum, and CC tables)
 - **Custom DSP plugins (`Effect` / `Instrument`):** `guides/dsp-language.md` (and `generated/dsp-examples.md` for tested example scripts)
 - **Custom rack modules (`Module`):** `guides/modules.md` (plus `module.get` on any built-in module)

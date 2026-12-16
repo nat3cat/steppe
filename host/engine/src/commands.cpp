@@ -28,6 +28,7 @@ void registerContextCommands(cmd::Registry& registry);
 void registerPluginCommands(cmd::Registry& registry);
 void registerGroupCommands(cmd::Registry& registry);
 void registerMidiCommands(cmd::Registry& registry);
+void registerMusicCommands(cmd::Registry& registry);
 void registerChainCommands(cmd::Registry& registry);
 void registerTakeCommands(cmd::Registry& registry);
 void registerAudioCommands(cmd::Registry& registry);
@@ -106,6 +107,7 @@ void registerEngineGroups(cmd::Registry& registry) {
                            "Modulate one parameter or mixer level with an LFO or follower.");
     registry.describeGroup("modulation", "Rack modulation routes: Mod Out to plug-in parameters.");
     registry.describeGroup("module", "Rack modules: add, edit, copy, fork, and their knobs.");
+    registry.describeGroup("music", "Write, audition and keep Lua scores as audio or MIDI takes.");
     registry.describeGroup("plugin", "Scanned plug-ins: list, scan and override their metadata.");
     registry.describeGroup("project",
                            "The project: new, open, save, recover, templates and its settings.");
@@ -146,6 +148,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerPluginCommands(registry);
     registerGroupCommands(registry);
     registerMidiCommands(registry);
+    registerMusicCommands(registry);
     registerChainCommands(registry);
     registerTakeCommands(registry);
     registerAudioCommands(registry);

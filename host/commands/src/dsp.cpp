@@ -106,6 +106,44 @@ Result<std::string> applyEdits(std::string text, const std::vector<Replacement>&
     return text;
 }
 
+Status checkInstrument(const std::string& source, const std::string& id) {
+    const auto result = detail::compile(source);
+    if (result.ok && result.plugin && result.plugin->kind == "instrument" &&
+        result.plugin->id == id)
+        return {};
+    for (const auto& diagnostic : result.diagnostics)
+        if (diagnostic.severity == "error")
+            return Error(
+                "dsp.compile",
+                "generated DSP line " + std::to_string(diagnostic.line) + ": " + diagnostic.message,
+                "/source", diagnostic.hint.empty() ? "simplify the voice" : diagnostic.hint);
+    return Error("dsp.compile", "invalid generated instrument", "/source",
+                 "check the voice and the DSP identity");
+}
+
+Result<bool> installInstrument(const Host& host, const std::string& name, const std::string& source,
+                               const std::string& id) {
+    SUPPLE_TRY(detail::validName(name, "/name"));
+    SUPPLE_TRY(detail::uniqueId(host, id, name, "/source"));
+    const auto path = detail::scriptPath(host, name);
+    const auto bytes =
+        std::span(reinterpret_cast<const std::uint8_t*>(source.data()), source.size());
+    if (auto saved = writeFileNew(path, bytes); !saved) {
+        if (saved.error().code != "file.exists") return saved.error();
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(path, ec))
+            return Error("dsp.conflict", "a non-file exists at " + path.string(), "/source",
+                         "move it before installing the instrument");
+        const auto existing = readTextFile(path, detail::kMaxScriptBytes);
+        if (!existing || *existing != source)
+            return Error("dsp.conflict", "the existing script " + name + " has changed", "/source",
+                         "keep the edited version or rename the instrument to install another");
+    }
+    const auto listed = host.rescan();
+    return listed &&
+           std::any_of(listed->begin(), listed->end(), [&](const auto& p) { return p.id == id; });
+}
+
 void registerCommands(cmd::Registry& registry, Access app, const std::string& effect,
                       cmd::Exposure exposure) {
     registerScripts(registry, app, exposure);
