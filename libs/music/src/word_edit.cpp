@@ -95,7 +95,14 @@ Status checkWordEdit(Plan& plan, std::string_view source, const Context& context
         // A longer word moves the spelling of later notes on this line.
         // No musical fields can change except the word and its own turns.
         auto expected = played;
-        expected.column = written.column;
+        if (played.line == edit.at.line && played.column > edit.at.column)
+            expected.column +=
+                static_cast<int>(edit.after.size()) - static_cast<int>(edit.before.size());
+        if (expected.column != written.column)
+            return refuseEdit(
+                written.column == 0
+                    ? "This spelling would leave a note without a unique source location."
+                    : "This change would move another note's source location.");
         if (i != target && expected == written) continue;
         if (played.instrument != heard.instrument)
             return refuseEdit(played.instrument.empty()

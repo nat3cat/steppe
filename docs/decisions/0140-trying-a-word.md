@@ -29,7 +29,8 @@ Other strikes can change only through the same token on the same
 instrument. Each must give exactly the result of trying the same word
 on that strike. Count them all, even beyond the editor's outline. Keep
 the order, voices, graph, noise assignments, mix and effects fixed.
-Later source columns can move. A report can describe the new word.
+Shift later source columns on that line by the change in byte length.
+A report can describe the new word.
 
 Return the usual source patch and all affected event numbers, or give a
 reason the player needs to edit the code. Nothing is written by a preview.

@@ -121,6 +121,7 @@ class MusicEditor {
         bool locate = false;
         std::optional<Opening> opening = {};
         std::optional<std::string> noteWord = {};  // absent means as written, empty means plain
+        bool compareWord = false;  // commit the trial to the picker only after playback starts
     };
     struct Change {
         Content content;
@@ -228,6 +229,7 @@ class MusicEditor {
     const Value* noteWords() const;
     void noteWordWidgets(ui::Node& bar);
     void noteWordDisplay(bool enabled);
+    std::string selectedWord() const;
     void chooseWord(std::string name, WordTarget target);
     void stepWord(int amount, WordTarget target);
     void wordMenu(WordTarget target);
@@ -302,6 +304,7 @@ class MusicEditor {
         std::size_t start, count;
     };
     std::optional<WordEdit> wordEdit_;
+    std::string wordEditReason_;
     std::string traceJob_;
     std::string checkedSource_;
     std::uint64_t takeRev_ = 0, itemRev_ = 0, sourceRev_ = 0;

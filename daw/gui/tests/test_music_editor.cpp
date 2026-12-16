@@ -5149,4 +5149,108 @@ voice b ch 1
     CHECK(f.text("music.note.use") == "Audition only");
     CHECK(f.node("music.status").hint.name.find("remove notes") != std::string::npos);
 }
+TEST_CASE("music words: a refused word leaves the written note available for inspection") {
+    WordStudio f;
+    if (!f.music) return;
+    f.create();
+    const std::string score =
+        "local lip=knob('Lip',.2,0,1)\n"
+        "local v=instrument('Pane',sine(pitch)*lip*decay(.2),{words={plain={},mm={Lip=.25}}})\n"
+        "play(v,phrase('1: C4:w(plain)'),{turn={Lip=.1}})";
+    f.type(score);
+    f.settle();
+    f.listen(.2f, 67);
+    f.say("mm");
+    CHECK(f.text("music.status").find("Lip") != std::string::npos);
+    CHECK(f.text("music.note.word").find("plain") != std::string::npos);
+    CHECK(f.text("music.note.use") == "Use here");
+    CHECK_FALSE(f.node("music.note.use").enabled);
+    f.click("music.inside");
+    f.settle();
+    CHECK(f.text("music.trace.title").find("(plain)") != std::string::npos);
+    CHECK(f.code().text() == score);
+}
+
+TEST_CASE("music words: interrupted comparisons belong only to their jobs") {
+    WordStudio f;
+    if (!f.music) return;
+    f.pane();
+    const auto source = f.code().text();
+    f.listen(.6f, 30);
+    f.click("music.note.word");
+    f.choose("ah");
+    REQUIRE_FALSE(f.music->jobId().empty());
+    SUBCASE("stop") { f.click("music.preview"); }
+    SUBCASE("leave to see the other scores") {
+        f.click("music.scores");
+        f.frame();
+        f.r().key(SDLK_ESCAPE, 0);
+    }
+    SUBCASE("done before the device takes it") {
+        f.click("music.note.done");
+        f.settle();
+        CHECK_FALSE(f.node("music.note.words").visible);
+        CHECK(f.app->auditionStatus().path.empty());
+        CHECK(f.text("music.status").find("Dry note") == std::string::npos);
+        return;
+    }
+    SUBCASE("done before the editor polls the device") {
+        f.exec("job.wait", Value::object({{"job", f.music->jobId()}}));
+        f.click("music.note.done");
+        f.settle();
+        CHECK_FALSE(f.node("music.note.words").visible);
+        CHECK(f.app->auditionStatus().path.empty());
+        return;
+    }
+    SUBCASE("try the word after ah without waiting for ah") {
+        f.click("music.note.next");
+        f.settle();
+    }
+    f.settle();
+    CHECK(f.text("music.status").find("Rendering preview") == std::string::npos);
+    CHECK(f.text("music.note.word").find("frost") != std::string::npos);
+    CHECK(f.text("music.note.use") == "Use here");
+    CHECK_FALSE(f.node("music.note.use").enabled);
+    CHECK(f.code().text() == source);
+}
+
+TEST_CASE(
+    "music words: the reason a word needs hand editing stays with it after hearing the song") {
+    WordStudio f;
+    if (!f.music) return;
+    f.create();
+    f.type("local v=instrument('Pipe',sine(pitch),{words={ping={}}})\nplay(v,0,60,1)");
+    f.settle();
+    f.listen(.1f, 67);
+    f.say("ping");
+    const auto reason = f.node("music.note.use").hint.name;
+    CHECK(reason.find("spelling") != std::string::npos);
+    f.click("music.preview");
+    f.settle();
+    if (f.text("music.status").find("Full score") == std::string::npos) {
+        f.click("music.preview");
+        f.settle();
+    }
+    CHECK(f.node("music.status").hint.name.find("Full score") != std::string::npos);
+    CHECK(f.node("music.note.use").hint.name == reason);
+    CHECK(f.text("music.note.use") == "Audition only");
+}
+
+TEST_CASE("music words: reopening a publishing draft does not revive the trial") {
+    WordStudio f;
+    if (!f.music) return;
+    f.pane();
+    f.listen(.6f, 30);
+    f.say("ah");
+    REQUIRE(f.node("music.note.use").enabled);
+    f.click("music.write");
+    f.panel->close();
+    f.actions->invoke("ui.music.resume");
+    f.settle();
+    if (f.node("music.note.words").visible) {
+        CHECK(f.text("music.note.word").find("frost") != std::string::npos);
+        CHECK(f.text("music.note.use") == "Use here");
+    }
+    CHECK(f.code().text().find("[E4 B4]:q(frost)") != std::string::npos);
+}
 }  // namespace

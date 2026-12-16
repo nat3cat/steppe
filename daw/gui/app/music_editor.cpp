@@ -720,7 +720,7 @@ void MusicEditor::closed() {
     cancelTrace();
     panel_.root().onShortcut = {};
     w_ = {};
-    wordEdit_.reset();
+    clearWordEdit();
     knobs_ = {};
     checkedSource_.clear();
     pendingControls_ = dragging_ = checked_ = false;
@@ -1345,6 +1345,7 @@ void MusicEditor::cancel() {
     // A completion can already be queued for this frame, including a preview
     // which won the device slot. Pick up its label so Stop still owns it.
     if (job_->request.action == Action::Preview) {
+        status_.clear();
         auto job = bus_.jobs().status(job_->id);
         if (job && job->find("result")) playing_ = str(*job->find("result"), "audition");
     }
@@ -1857,7 +1858,15 @@ void MusicEditor::completed(const Job& job, const Value& result) {
             if (result.find("truncated")->asBool()) info += "    Preview shortened";
             if (const auto* warnings = result.find("warnings"); warnings && warnings->size())
                 info += "    " + warnings->at(0).asString();
-            if (const auto* edit = result.find("word_edit")) heardWord(job, *edit, info);
+            // A pending choice belongs to its job. Stop, a failed render
+            // or a new request must leave the previous comparison intact.
+            if (job.request.compareWord && checked_ && job.revision == revision_ &&
+                job.request.event == strike_.event && noteWords()) {
+                clearWordEdit();
+                strike_.noteWord = job.request.noteWord;
+                if (const auto* edit = result.find("word_edit")) heardWord(job, *edit, info);
+                if (inspecting()) trace();
+            }
             status(info);
             break;
         }
@@ -1980,8 +1989,7 @@ void MusicEditor::sync(Clock::time_point now) {
     const bool comparing =
         (audition_.key >= 0 && (hover == w_.previousWord || hover == w_.nextWord)) ||
         (audition_.event && (hover == w_.previousNoteWord || hover == w_.nextNoteWord ||
-                             (hover == w_.noteWord && strike_.noteWord))) ||
-        (hover == w_.useWord && !wordEdit_);
+                             (hover == w_.noteWord && strike_.noteWord)));
     const auto hint = comparing                                  ? std::string()
                       : (hover == w_.keys || hover == w_.phrase) ? panel_.root().hint().name
                       : hover                                    ? hover->hint.name

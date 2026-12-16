@@ -2900,8 +2900,12 @@ outside the strip. **Use here** or **Use on N notes** applies the
 checked replacement to the local draft in one undo step, selects the
 suffix and leaves the strike selected. Invalidate the offer when the
 selection, text or check changes. Show **Audition only** with the reason
-when the edit cannot be verified. **Done** closes the comparison.
-Only writing the draft changes the project.
+when the edit cannot be verified. Keep that reason available on hover.
+During **Trying…**, the arrows step from the pending choice. Only a
+successful preview replaces the last comparison and its inspector.
+Stopping or failing leaves the previous note available. **Done** stops
+any pending or playing comparison and closes it. Only writing the
+draft changes the project.
 
 **Inside note** opens a signal path in place of the source. Start with
 the most recent audio event or test key, defaulting to the first event

@@ -310,6 +310,12 @@ TEST_CASE("music word edit: refuse when the program reads the word to decide som
 TEST_CASE("music word edit: awkward layouts and swapped addresses never edit another note") {
     WordRig r;
     r.length = 8;
+    r.refuses(kVoice +
+                  "local p=phrase('1: C4:h(mm) D4:h(mm)')\n"
+                  "if p[1].word=='cry' then p[2].column=nil end play(v,p)",
+              1, "cry");
+    r.refuses(kVoice + "play(v,phrase('1: C4:w(mm)')) play(v,phrase('1: C4:w(mm)\\z'),{at=4})", 1,
+              "cry");
     // A chord can run across lines, which is hard to count past. The next D4 looks the same.
     for (const std::string newline : {"\n", "\r\n"})
         for (int event = 1; event <= 5; ++event)

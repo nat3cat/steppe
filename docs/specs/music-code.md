@@ -281,7 +281,9 @@ releasing the audition's Lua state. Check all events against the trial,
 including explicit turns and note order, and compare the instruments,
 signal paths, effects and mix. Other changes are allowed only on strikes
 of the same token and instrument that would play exactly as if tried
-with this word too. If that cannot be shown, return only `word_edit.reason`
+with this word too. Source columns after the token on its line must move
+by its exact change in byte length. Keep every other location fixed.
+If that cannot be shown, return only `word_edit.reason`
 and keep the audition. Examples include generated notes, a default that
 would surface after removal, a unison that would collapse and a word that
 also changes the rhythm. Cancellation still stops the entire operation.
