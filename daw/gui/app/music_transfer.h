@@ -62,7 +62,7 @@ class MusicTransfer {
     std::uint64_t project_ = 0, version_ = 0;
     std::vector<Row> rows_;
     Value options_, plan_;
-    bool writing_ = false, stale_ = false, written_ = false;
+    bool writing_ = false, stale_ = false, written_ = false, unsaved_ = false;
     bool collecting() const { return mode_ == Mode::Collect; }
     bool current() const;
     bool consent() const;

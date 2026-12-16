@@ -4059,7 +4059,7 @@ TEST_CASE("music transfer: a blocked instrument stays put while the others are c
     std::filesystem::create_directories(synth.parent_path());
     REQUIRE(writeFileAtomic(synth, other));
 
-    f.show();
+    f.show("ui.music.collect");
     REQUIRE(f.rows().count() == 2);
     gui::test::snapshot(f.r(), "music-transfer-blocked.png");
     f.permit();
@@ -4353,7 +4353,7 @@ TEST_CASE("music transfer: the studio can reload a recording restored by another
     REQUIRE_FALSE(f.app->instanceOf(id));
     std::filesystem::rename(parked, file);
     const auto before = f.installed();
-    f.press("music.transfer.bring");
+    f.show();
     REQUIRE(f.ready());
     CHECK(f.text("music.transfer.write").find("Reload") != std::string::npos);
     gui::test::snapshot(f.r(), "music-transfer-reload.png");
@@ -4365,5 +4365,62 @@ TEST_CASE("music transfer: the studio can reload a recording restored by another
     CHECK(f.material(tape["fx"]) == tape["sample_input"].asString());
     f.press("music.transfer.refresh");
     CHECK_FALSE(f.ready());
+}
+TEST_CASE("music transfer: a project missing its voice opens on the receiving side") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    gui::test::ScratchDir song("music-transfer");
+    {
+        Transfer donor;
+        if (!donor.music) return;
+        donor.addVoice();
+        donor.save(song.path);
+    }
+    Transfer f;
+    if (!f.music) return;
+    f.exec("project.open", Value::object({{"path", (song.path / "song.json").string()}}));
+    f.show();
+    CHECK_FALSE(f.ready());
+    CHECK(f.text("music.transfer.detail").find("sending studio") != std::string::npos);
+    CHECK(f.text("music.transfer.summary").find("This studio") != std::string::npos);
+}
+
+TEST_CASE("music transfer: saving clears the reminder and keeps the checked recordings") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    gui::test::ScratchDir song("music-transfer");
+    Transfer f;
+    if (!f.music) return;
+    f.save(song.path);
+    f.addVoice(true);
+    f.show("ui.music.collect");
+    f.permit();
+    REQUIRE(f.ready());
+    CHECK(f.text("music.transfer.folder").find("Save the latest") != std::string::npos);
+    f.exec("project.save");
+    f.settle();
+    CHECK(f.text("music.transfer.folder").find("Save the latest") == std::string::npos);
+    CHECK(f.permitted());
+    CHECK(f.ready());
+}
+TEST_CASE("music transfer: a disabled player is explained before choosing what to install") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    gui::test::ScratchDir song("music-transfer");
+    Transfer f;
+    if (!f.music) return;
+    auto glass = f.addVoice();
+    f.save(song.path);
+    auto mode = Value::object({{"plugin", glass["plugin"]}, {"mode", "disable"}});
+    f.exec("plugin.override", mode);
+    f.show();
+    CHECK(f.text("music.transfer.detail").find("disabled") != std::string::npos);
+    CHECK(f.text("music.transfer.detail").find("FX window") != std::string::npos);
+    CHECK_FALSE(f.ready());
+    f.press("music.transfer.collect");
+    CHECK(f.ready());
+    f.write();
+    CHECK(f.packed().size() == 1);
+    mode["mode"] = "normal";
+    f.exec("plugin.override", mode);
+    f.show();
+    CHECK(f.text("music.transfer.summary").find("Project media") != std::string::npos);
 }
 }  // namespace

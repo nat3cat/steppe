@@ -802,7 +802,8 @@ tracks to open exactly as they were.
    **Install**. You'll need Script Player. One installation covers the
    band on every branch, even players on frozen tracks. You can unfreeze
    them when you're ready to play. If you restored a recording separately,
-   **Reload** can reconnect it while the song is open.
+   **Reload** can reconnect it while the song is open. If a player is
+   disabled, install the others first or enable it and choose **Refresh**.
 
 Opening the song leaves the studio's library alone. Installing the band
 leaves the project and its undo history alone. Check the list of other

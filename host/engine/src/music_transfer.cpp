@@ -94,7 +94,7 @@ struct Use {
 struct Group {
     std::string plugin, name, script, sample;
     std::vector<Use> uses;
-    bool unsupported = false;
+    bool unsupported = false, disabled = false;
     bool operator==(const Group&) const = default;
 };
 struct Snapshot {
@@ -105,7 +105,7 @@ struct Snapshot {
     bool operator==(const Snapshot&) const = default;
 };
 
-Result<Snapshot> snapshot(EngineApp& host) {
+Result<Snapshot> snapshot(EngineApp& host, Direction direction) {
     if (host.projectPath().empty())
         return transferError("the song has no project file yet",
                              "save the project in a folder of its own first", "/project");
@@ -130,6 +130,10 @@ Result<Snapshot> snapshot(EngineApp& host) {
             group.script = "music_" + digest;
             group.sample = hash;
             group.unsupported = unsupported;
+            // Sending doesn't load a player. On receipt, check the local
+            // override before writing anything, including at publication.
+            group.disabled =
+                direction == Direction::Bring && host.loadModeOf(fx.plugin) == LoadMode::Disable;
             group.uses.push_back({branch, row.id, std::move(path)});
         }
     };
@@ -167,7 +171,7 @@ Result<Transfer> plan(EngineApp& host, Direction direction, const Options& optio
     if (!options.dry && !options.expected)
         return transferError("check the instruments before writing",
                              "pass plan_hash as expect_hash", "/expect_hash");
-    auto song = snapshot(host);
+    auto song = snapshot(host, direction);
     if (!song) return song.error();
     Transfer work{direction, options, std::move(*song), {}};
     // This is a check of the open project. Do not probe a plug-in, or
@@ -477,6 +481,8 @@ Status inspect(Transfer& work, const Cancel& cancel = {},
             progress(.9 * static_cast<double>(index) / static_cast<double>(work.rows.size()),
                      "Checking " + group.name);
         auto check = [&]() -> Status {
+            if (group.disabled)
+                return LoadOverrides::disabled({.id = group.plugin, .name = group.name});
             if (group.unsupported)
                 return transferError(
                     "this instrument has a custom recording or opaque settings",
@@ -641,7 +647,7 @@ Result<Value> publishTransfer(EngineApp& host, Transfer& work) {
         return transferError("the selection includes entire recordings",
                              "confirm the durations and set include_recordings=true to share them",
                              "/include_recordings");
-    auto now = snapshot(host);
+    auto now = snapshot(host, work.direction);
     if (!now || *now != work.song || host.replaying()) return stale();
     SUPPLE_TRY(checkFolders(work.song));
     if (!work.rows.empty() && !work.library.current(work.song.library)) return stale();

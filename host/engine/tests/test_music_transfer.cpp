@@ -1440,4 +1440,78 @@ TEST_CASE("music transfer: a folder of unused recordings is counted file by file
         CHECK(report["media_files"] == 1);
     }
 }
+TEST_CASE("music transfer: a disabled instrument is blocked before its neighbours are installed") {
+    if (!fs::exists(kPlayer)) return;
+    Folder handoff;
+    DummyBackend backend{{.mode = DummyBackend::Mode::Manual}};
+    Studio k;
+    auto sea = installSea(k);
+    auto tape = installTape(k, "emit(sine(330),0,2,.3)", "note(0,69,1)");
+    pack(k, handoff.path / "band.json");
+    const auto file = recordingFile(tape, tape["sample_input"]);
+    REQUIRE(fs::remove(file));
+    REQUIRE(start(k, backend));
+    const auto id = *model::Id::parse(tape["fx"].asString());
+    REQUIRE_FALSE(k.app->instanceOf(id));
+    const auto version = k.version();
+    auto approval = publication(k.run("music.bring"));
+    k.run("plugin.override", Value::object({{"plugin", sea["plugin"]}, {"mode", "disable"}}));
+    CHECK(requireError(k.call("music.bring", approval)).code == "music.stale");
+    REQUIRE_FALSE(fs::exists(file));
+    auto check = k.run("music.bring");
+    CHECK(check["ready"] == false);
+    Value only = Value::array();
+    REQUIRE(check["instruments"].size() == 2);
+    for (const auto& row : check["instruments"].asArray()) {
+        if (*row.find("plugin") == sea["plugin"]) {
+            REQUIRE(row.find("error"));
+            CHECK(*row.find("error")->find("code") == "plugin.disabled");
+        } else {
+            CHECK(*row.find("status") == "install");
+            only.push_back(*row.find("key"));
+        }
+    }
+    REQUIRE(only.size() == 1);
+    auto fresh = publication(k.run("music.bring", Value::object({{"only", only}})));
+    fresh["only"] = only;
+    CHECK(k.run("music.bring", fresh)["written"] == 1);
+    CHECK(fs::is_regular_file(file));
+    CHECK(k.app->instanceOf(id));
+    CHECK_FALSE(k.app->instanceOf(*model::Id::parse(sea["fx"].asString())));
+    CHECK(k.version() == version);
+    k.app->stopEngine();
+}
+TEST_CASE("music transfer: both bridges recover the same sampler performance as a local mix") {
+    if (!fs::exists(kPlayer)) return;
+    host::setBridgeExecutable(BRIDGE_PATH);
+    for (const char* isolation : {"in_process", "shared_bridge", "dedicated"}) {
+        CAPTURE(isolation);
+        Folder song;
+        DummyBackend backend{{.mode = DummyBackend::Mode::Manual, .captureFrames = kPasses}};
+        Studio k;
+        auto tape = installTape(k, "emit(sine(330),0,2,.3)", "note(0,69,1)");
+        turnKnob(k, tape["fx"], "shape", .23);
+        const auto expected = k.mix("reference");
+        REQUIRE(loudest(expected, 0, 8192) > .01);
+        k.run("fx.set", Value::object({{"fx", tape["fx"]}, {"isolation", isolation}}));
+        pack(k, song.path / "song.json");
+        const auto id = *model::Id::parse(tape["fx"].asString());
+        REQUIRE(k.app->startEngine(
+            backend, {.sampleRate = 48000, .blockSize = kBlock},
+            {.anticipative = false, .liveBridgeDeadlineMs = 1000, .smoothTransport = false}));
+        REQUIRE(k.app->instanceOf(id));
+        CHECK(k.app->instanceOf(id)->isolated() == (std::string_view(isolation) != "in_process"));
+        const auto before = hear(k, backend);
+        CHECK(k.app->engine()->bridgeLateCycles() == 0);
+        CHECK(apart(before, expected) < 1e-6);
+        REQUIRE(fs::remove(recordingFile(tape, tape["sample_input"])));
+        k.run("fx.restart", Value::object({{"fx", tape["fx"]}}));
+        CHECK(loudest(hear(k, backend), 0, kSecond) == 0);
+        k.run("music.bring", publication(k.run("music.bring")));
+        REQUIRE(k.app->instanceOf(id));
+        CHECK(apart(hear(k, backend), before) == 0);
+        CHECK(k.app->engine()->bridgeLateCycles() == 0);
+        k.app->stopEngine();
+    }
+}
 }  // namespace

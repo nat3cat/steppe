@@ -2579,8 +2579,9 @@ The panel persists its layout and participates in snapshots as `music`.
 
 **Project instruments.** **File → Project instruments…**
 (`ui.music.instruments`) uses a separate page in the Music window.
-Check `music.bring` first. If there are files to install, offer **Bring
-into this studio**. Otherwise show **Collect for sharing**. The two
+Check `music.bring` first. Show **Bring into this studio** for blocked
+instruments, files to install or players that need reloading. Show
+**Collect for sharing** when the studio is ready. The two
 actions `ui.music.bring` and `ui.music.collect` open those pages directly.
 Require a saved project. Keep the open score, draft history and selections
 when leaving and returning to the editor.
@@ -2592,7 +2593,8 @@ List dependencies outside this operation separately. Report unsaved changes,
 other files in the media folder and the duration of whole recordings already
 collected as well as those to be added. Warn when the counts are incomplete.
 **Bring into this studio** can also reload installed players whose files
-were restored while the engine was running.
+were restored while the engine was running. A save to the same file
+clears the save reminder without resetting the checked selection.
 
 Initially tick the available new files. Click a box or press Space or
 Return on a focused row to toggle it. Ctrl+A selects available rows.

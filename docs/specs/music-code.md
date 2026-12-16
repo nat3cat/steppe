@@ -982,6 +982,10 @@ writes when recordings or several instruments are involved.
   a version.
 - `music.bring` covers the same branch heads. Opening the project,
   switching branches and undoing edits never run either action.
+  A player disabled by `plugin.override` is blocked with `plugin.disabled`
+  on the receiving side. Check and install the available subset with
+  `only`, or enable the player and check again. The override is checked
+  again before writing. A disabled player can still be collected.
 - Check `unsaved`. The working song can have changes since its last
   save. An autosave recovery counts as unsaved until the next manual save.
   Both operations report `scope:"branch_heads"` and `operation`

@@ -38,6 +38,9 @@ std::string location(const model::Session& song, model::Id fx) {
     if (track) return model::trackLabel(song, *track);
     if (auto owner = model::takeFxOwner(song, fx))
         return model::trackLabel(song, owner->track) + " · Take";
+    if (auto module = model::moduleOfFx(song, fx))
+        if (const auto* rack = song.racks.find(song.modules.find(*module)->rack))
+            return model::trackLabel(song, rack->track) + " · Rack";
     return "Project";
 }
 std::string join(const std::set<std::string>& names) {
@@ -114,6 +117,7 @@ void MusicTransfer::mount(ui::Node& pages, ui::Node& draft) {
         &actions.emplace<ui::Toggle>("music.transfer.recordings", "Include whole recordings",
                                      "track-orange", [this](bool) { display(); });
     w_.recordings->layout.width = SizeRule::fixed(225);
+    w_.recordings->layout.height = SizeRule::fixed(28);
     w_.recordings->offInk = "ink";
     w_.recordings->textSize = "small";
     w_.cancel = &button(actions, "music.transfer.cancel", "Cancel", [this] { cancel(); }, 110);
@@ -213,7 +217,7 @@ void MusicTransfer::read(Mode mode) {
     branch_ = editor_.app_.versions().branch();
     version_ = editor_.app_.head().version;
     projectPath_ = editor_.app_.projectPath();
-    stale_ = written_ = false;
+    stale_ = written_ = unsaved_ = false;
     rows_.clear();
     w_.list->setCount(0);
     w_.recordings->setOn(false);
@@ -299,7 +303,10 @@ void MusicTransfer::accept(const Value& report) {
     if (mode_ == Mode::Auto) {
         // Check what's already in the receiving studio first. A new
         // project with locally available voices is usually being sent.
-        if (!count(report, "create")) return read(Mode::Collect);
+        if (!count(report, "create") && *report.find("ready") == true &&
+            std::none_of(entries.asArray().begin(), entries.asArray().end(),
+                         [this](const auto& entry) { return reload(entry); }))
+            return read(Mode::Collect);
         mode_ = Mode::Bring;
     }
     const bool collect = collecting();
@@ -342,8 +349,7 @@ void MusicTransfer::accept(const Value& report) {
                 "Install the original players for all branches. The song and its undo history stay "
                 "as they are.";
         }
-        if (collect && *report.find("unsaved") == true)
-            folder_ = "Save the latest changes before sending.    " + folder_;
+        unsaved_ = collect && app.projectUnsaved();
     }
 
     bool changed = false;
@@ -383,7 +389,9 @@ void MusicTransfer::accept(const Value& report) {
             if (auto pos = entry.issue.find(" at ");
                 pos != entry.issue.npos && entry.issue.find(".instrument") != entry.issue.npos)
                 entry.issue.resize(pos);
-            entry.hint = str(*issue, "hint");
+            entry.hint = str(*issue, "code") == "plugin.disabled"
+                             ? "Enable this plug-in in the FX window, then refresh."
+                             : str(*issue, "hint");
         } else {
             entry.issue.clear();
             entry.hint.clear();
@@ -483,7 +491,16 @@ void MusicTransfer::poll() {
 
 void MusicTransfer::sync() {
     poll();
-    if (!visible() || writing_ || stale_ || current()) return;
+    if (!visible() || writing_ || stale_) return;
+    if (current()) {
+        // Save can leave the version and path unchanged. Keep the checked
+        // selection and the recording permission in that case.
+        if (unsaved_ && !editor_.app_.projectUnsaved()) {
+            unsaved_ = false;
+            display();
+        }
+        return;
+    }
     stopChecking();
     stale_ = true;
     w_.recordings->setOn(false);
@@ -582,8 +599,10 @@ void MusicTransfer::display() {
     w_.additional->setText(additional_);
     w_.additional->hint.name = additional_;
     show(*w_.folder, !folder_.empty());
-    w_.folder->setText(folder_);
-    w_.folder->hint.name = folder_;
+    const auto folder =
+        unsaved_ ? "Save the latest changes before sending.    " + folder_ : folder_;
+    w_.folder->setText(folder);
+    w_.folder->hint.name = folder;
     std::string notice = notice_;
     if (notice.empty()) {
         if (ask)
