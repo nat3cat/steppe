@@ -11,7 +11,9 @@
 #include <supple/base/sha256.h>
 #include <supple/product.h>
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <set>
 
 namespace supple::engine::music_code {
 namespace {
@@ -38,10 +40,25 @@ bool ordinary(const fs::path& file) {
     std::error_code ec;
     return fs::is_regular_file(fs::symlink_status(file, ec));
 }
+constexpr std::string_view kOrigin = "-- supple.music-voice/1.0 seed=";
+Result<VoiceFile> parseOrigin(std::string_view text) {
+    if (!text.starts_with(kOrigin))
+        return unavailable("this instrument needs a different version of the music generator");
+    text.remove_prefix(kOrigin.size());
+    const auto end = text.find('\n');
+    if (end == text.npos || end > 10 || text.size() - end - 1 > 65536)
+        return unavailable("invalid instrument source header");
+    VoiceFile file;
+    auto read = std::from_chars(text.data(), text.data() + end, file.seed);
+    if (read.ec != std::errc{} || read.ptr != text.data() + end || file.seed < 0)
+        return unavailable("invalid instrument seed");
+    file.source = text.substr(end + 1);
+    return file;
+}
 Result<std::string> originText(const fs::path& folder) {
     const auto path = folder / "voice.lua";
     if (ordinary(path)) {
-        auto code = readTextFile(path, 65536);
+        auto code = readTextFile(path, 65536 + 128);
         if (code) return code;
     }
     return unavailable("no independent source was saved with this instrument");
@@ -50,16 +67,22 @@ Result<std::string> originText(const fs::path& folder) {
 // A patch can point anywhere on disk. Accept only the exact recording
 // installed by the music commands with this instrument. Read the bytes
 // once, then validate the hash and float WAV header before decoding.
-Status recording(VoiceFile& file, const fs::path& folder, const Value& patch,
-                 const std::function<bool()>& cancelled) {
+struct Recording {
+    fs::path path;
+    std::string digest;
+    std::uintmax_t size = 0;
+    fs::file_time_type time{};
+};
+Error moved() {
+    return Error("music.input", "the instrument's recording is missing or its library has moved",
+                 "/fx",
+                 "relink its original library sample or supply the new recording from a score");
+}
+Result<Recording> libraryRecording(const fs::path& folder, const Value& patch) {
+    if (!patch.isObject()) return Recording{};
     const auto* props = patch.find("properties");
     const auto* location = props && props->isObject() ? props->find("material") : nullptr;
-    if (!location) return {};
-    auto moved = [] {
-        return Error("music.input", "the instrument is using a different or missing recording",
-                     "/fx",
-                     "relink its original library sample or supply the new recording from a score");
-    };
+    if (!location) return Recording{};
     if (!location->isString()) return moved();
     const auto& path = location->asString();
     constexpr std::string_view extension = ".wav";
@@ -67,14 +90,32 @@ Status recording(VoiceFile& file, const fs::path& folder, const Value& patch,
     const auto digest = path.substr(path.size() - extension.size() - 64, 64);
     if (!hexDigest(digest, 64)) return moved();
     const auto audioFile = folder / ("material-" + digest + ".wav");
-    if (audioFile.string() != path || !ordinary(audioFile)) return moved();
+    if (!ordinary(audioFile) || path.find('\0') != path.npos) return moved();
+    const fs::path claimed = std::u8string(path.begin(), path.end());
+    std::error_code ec;
+    if (!claimed.is_absolute() || claimed.filename() != audioFile.filename() ||
+        (claimed.parent_path() != folder && !fs::equivalent(claimed.parent_path(), folder, ec)))
+        return moved();
+    const auto size = fs::file_size(audioFile, ec);
+    if (ec || size > 12000000u * 8 + 4096) return moved();
+    const auto time = fs::last_write_time(audioFile, ec);
+    if (ec) return moved();
+    return Recording{audioFile, digest, size, time};
+}
+Status readRecording(VoiceFile& file, const Recording& sample,
+                     const std::function<bool()>& cancelled) {
+    const auto& audioFile = sample.path;
+    const auto& digest = sample.digest;
     auto info = audio::inspect(audioFile);
     if (!info || info->container != audio::Container::Wav || !info->floatSamples ||
         info->bitsPerSample != 32 || info->frames < 1 || info->frames > 12000000 ||
         info->channels < 1 || info->channels > 2 || info->truncated)
         return moved();
     auto data = readFile(audioFile, 12000000u * 8 + 4096);
-    if (!data) return moved();
+    std::error_code ec;
+    if (!data || data->size() != sample.size || fs::last_write_time(audioFile, ec) != sample.time ||
+        ec)
+        return moved();
     auto st = loadVoiceAudio(file, std::move(*data),
                              {"music-" + digest + ".wav", "sha256:" + digest, "wav",
                               info->sampleRate, info->channels, info->frames},
@@ -87,6 +128,8 @@ Status settings(music::Context& context, music::Keyboard& keyboard, const music:
                 const Value& patch) {
     const auto* params = patch.find("params");
     if (!params || !params->isObject()) return changedPatch();
+    if (params->size() != voice.parameters.size() + (voice.usesVelocity ? 4u : 2u))
+        return changedPatch();
     // Read by semantic key. Two display names can sanitize to the same
     // spelling and receive different suffixes in the generated script.
     for (const auto& [name, key] : voice.parameters) {
@@ -115,10 +158,78 @@ Status settings(music::Context& context, music::Keyboard& keyboard, const music:
     }
     return {};
 }
+
+// The internal modulation matrix is part of the patch. A static setting
+// cannot stand in for it. Metadata like notes and tags is deliberately
+// omitted from extraction, just like comments in the score.
+Status readable(const Value& patch) {
+    if (!patch.isObject()) return changedPatch();
+    for (const auto& field : patch.asObject()) {
+        const auto& key = field.key;
+        if (key == "routes") {
+            if (!field.value.isObject() || field.value.size())
+                return Error(
+                    "music.instrument", "this patch uses internal modulation routes", "/fx",
+                    "save a plug-in preset to keep the routes, or use a voice without them");
+        } else if (key == "properties") {
+            if (!field.value.isObject()) return changedPatch();
+            for (const auto& property : field.value.asObject())
+                if (property.key != "material") return changedPatch();
+        } else if (key != "params" && key != "schema" && key != "name" && key != "author" &&
+                   key != "tags" && key != "notes")
+            return Error("music.instrument", "unknown instrument setting " + key, "/fx",
+                         "save the full plug-in preset to preserve this setting");
+    }
+    return {};
+}
+
+// A playing plug-in reports the last value sent by automation, including
+// just after stop. Keep the stored base for those parameters. The other
+// knobs can still be ahead of the model while a gesture is in flight.
+Status storedLevels(EngineApp& app, const model::Session& s, Id id, const model::FxInstance& base,
+                    Value& patch, std::vector<std::string>& warnings) {
+    std::set<std::string> automated;
+    for (const auto& row : s.envelopes) {
+        const auto& env = *row.value;
+        if (env.target.object == id && env.active) automated.insert(env.target.param);
+    }
+    if (!automated.empty()) {
+        warnings.push_back(
+            "The voice uses its saved knob settings. Automation stays on the track.");
+        if (patch.isObject()) {
+            Value defaults;
+            const auto* saved = base.patch ? &*base.patch : nullptr;
+            if (!saved) {
+                auto values = app.mergedPatch(base, Value::object(), false);
+                if (!values) return values.error();
+                defaults = std::move(*values);
+                saved = &defaults;
+            }
+            auto* params = patch.find("params");
+            const auto* stored = saved->find("params");
+            if (!stored || !params || !params->isObject() || !stored->isObject())
+                return changedPatch();
+            for (const auto& key : automated) {
+                const auto* value = stored->find(key);
+                if (!value || !params->find(key)) return changedPatch();
+                patch["params"][key] = *value;
+            }
+        }
+    }
+    for (const auto& m : s.modulations)
+        if (m.value->target.object == id && m.value->enabled) {
+            warnings.push_back("External modulation stays in the project.");
+            break;
+        }
+    if (base.wet != 100 || base.oversampling != 1 || base.bypass || base.parallel)
+        warnings.push_back("Mix, bypass and oversampling settings stay on the track.");
+    return {};
+}
 }  // namespace
 
 Result<Installed> captureInstrument(EngineApp& app, Id fx) {
-    const auto* present = app.view().fx.find(fx);
+    const auto s = app.view();
+    const auto* present = s.fx.find(fx);
     const auto prefix = std::string(product::kVendorId) + ".music.";
     if (!present || present->plugin.format != "clap" || !present->plugin.id.starts_with(prefix) ||
         !hexDigest(std::string_view(present->plugin.id).substr(prefix.size()), 32))
@@ -131,13 +242,38 @@ Result<Installed> captureInstrument(EngineApp& app, Id fx) {
     // An untouched instrument can have no patch in the model. Its defaults
     // are already in the independent voice. No player is needed to read it.
     auto patch = effect.patch ? std::move(*effect.patch) : Value();
+    if (patch.isObject()) SUPPLE_TRY(readable(patch));
+    std::vector<std::string> warnings;
+    SUPPLE_TRY(storedLevels(app, s, fx, *present, patch, warnings));
     auto hash = "sha256:" + sha256Hex(effect.plugin.id + "\n" + json::writeCanonical(patch));
     return Installed{fx,
                      app.scriptDir(),
                      "music_" + effect.plugin.id.substr(prefix.size()),
                      effect.plugin.id,
                      std::move(hash),
-                     std::move(patch)};
+                     std::move(patch),
+                     std::move(warnings)};
+}
+
+// Validate on the worker before publishing. The same graph may have more
+// than one spelling, for instance when two key maps have the same zeros.
+Result<std::string> prepareOrigin(const fs::path& library, const music::Instrument& voice,
+                                  std::string code, const std::function<bool()>& cancelled) {
+    auto text = std::string(kOrigin) + std::to_string(voice.randomSeed.value_or(1)) + "\n" + code;
+    const auto folder = library / voice.script;
+    if (scriptDirectory(library, folder) && ordinary(folder / "voice.lua")) {
+        auto existing = originText(folder);
+        if (!existing) return existing.error();
+        text = std::move(*existing);
+    }
+    auto file = parseOrigin(text);
+    if (!file) return file.error();
+    file->sound = voice.material;
+    auto original = validateVoice(*file, cancelled);
+    if (!original && original.error().code == "job.cancelled") return original.error();
+    if (!original || original->source != voice.source)
+        return unavailable("the saved voice does not recreate the generated script");
+    return text;
 }
 
 Status storeOrigin(const fs::path& library, const music::Instrument& voice,
@@ -153,7 +289,8 @@ Status storeOrigin(const fs::path& library, const music::Instrument& voice,
     return {};
 }
 
-Result<std::shared_ptr<const VoiceFile>> readInstrument(const Installed& installed,
+Result<std::shared_ptr<const VoiceFile>> readInstrument(VoiceCache& cache,
+                                                        const Installed& installed,
                                                         const std::function<bool()>& cancelled) {
     const auto folder = installed.library / installed.script;
     if (!scriptDirectory(installed.library, folder))
@@ -164,16 +301,25 @@ Result<std::shared_ptr<const VoiceFile>> readInstrument(const Installed& install
     if (!ordinary(script)) return unavailable("cannot find this instrument's generated script");
     auto dsp = readTextFile(script, 1u << 20);
     if (!dsp) return unavailable("cannot read this instrument's generated script");
-    VoiceFile file;
-    file.source = std::move(*code);
-    if (installed.patch.isObject()) SUPPLE_TRY(recording(file, folder, installed.patch, cancelled));
+    auto document = parseOrigin(*code);
+    if (!document) return document.error();
+    auto& file = *document;
+    auto sample = libraryRecording(folder, installed.patch);
+    if (!sample) return sample.error();
+    // Always read the two short sources. Reuse the validated graph and WAV
+    // for repeat key presses while the exact patch and sample are unchanged.
+    file.hash = "instance:" + installed.hash + sha256Hex(*code) + sha256Hex(*dsp) + ":" +
+                std::to_string(sample->size) + ":" +
+                std::to_string(sample->time.time_since_epoch().count());
+    if (auto saved = cachedVoice(cache, file.hash)) return saved;
+    if (!sample->path.empty()) SUPPLE_TRY(readRecording(file, *sample, cancelled));
     // Rebuild the installed defaults first. Only the reachable, extracted
     // voice can reach the second compile with today's playing settings.
     auto voice = validateVoice(file, cancelled);
     if (!voice && voice.error().code == "job.cancelled") return voice.error();
     if (!voice || voice->id != installed.plugin || voice->source != *dsp)
         return unavailable("the instrument source and the installed script no longer agree");
-    if (!installed.patch.isObject()) return std::make_shared<const VoiceFile>(std::move(file));
+    if (!installed.patch.isObject()) return rememberVoice(cache, std::move(file));
     const time::TimeMap tempo;
     music::Context context{tempo, {}, 48000, 0, 4, file.seed, {}};
     context.allowInstrumentOnly = true;
@@ -188,7 +334,7 @@ Result<std::shared_ptr<const VoiceFile>> readInstrument(const Installed& install
     auto adjusted = music::voiceSource(*program, file.instrument, keyboard);
     if (!adjusted) return adjusted.error();
     file.source = std::move(*adjusted);
-    return std::make_shared<const VoiceFile>(std::move(file));
+    return rememberVoice(cache, std::move(file));
 }
 
 }  // namespace supple::engine::music_code

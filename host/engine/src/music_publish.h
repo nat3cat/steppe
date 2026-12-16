@@ -21,7 +21,7 @@ struct Lane {
 struct Request {
     model::Session snapshot;
     RenderTarget target;
-    fs::path projectDir, mediaDir, previews;
+    fs::path projectDir, mediaDir, previews, scriptDir;
     std::optional<Id> track, item, previous;
     std::optional<Lane> lane;
     std::optional<Id> inputRef, inputMedia, partRef;

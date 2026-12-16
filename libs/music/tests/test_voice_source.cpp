@@ -43,6 +43,7 @@ std::string roundTrip(const music::Program& original, const std::string& name = 
     CHECK(again.parameters == live.parameters);
     CHECK(again.usesVelocity == live.usesVelocity);
     CHECK(again.keyboard == live.keyboard);
+    CHECK(again.randomSeed == live.randomSeed);
     CHECK(again.usesOffset == live.usesOffset);
     CHECK(again.mappedKeys == live.mappedKeys);
     CHECK(again.material == live.material);
@@ -167,6 +168,23 @@ TEST_CASE("music voice source: every family of signal survives") {
             + highpass(saw(pitch), 300, .8) + bandpass(saw(pitch), 500, 12))
         instrument("Hit", x * oneshot(.02))
     )"));
+}
+
+TEST_CASE("music voice source: generation one can reopen installed voices") {
+    // Changing the emitted bytes changes a library id. Keep these identities
+    // readable when introducing a new generator for future installations.
+    Rig r;
+    r.context.seed = 7;
+    auto voice = [&](const char* code) { return requireValue(music::instrument(r.program(code))); };
+    const auto noise = voice("instrument('N',noise()*decay(.2))");
+    const auto drift = voice("instrument('M',sine(pitch)*drift(40))");
+    const auto key = voice("instrument('T Key',sine(pitch)*velocity*knob('Test',.55,0,1))");
+    CHECK(noise.script == "music_c5aa7a07c6d25b85c1f38b505ac4969c");
+    CHECK(drift.script == "music_e0973d67ba48e8ef199cd3642b47d44d");
+    CHECK(key.script == "music_aa486b42bdf2078d0b18b15234bf8c69");
+    CHECK(noise.randomSeed == 7);
+    CHECK(drift.randomSeed == 7);
+    CHECK_FALSE(key.randomSeed);
 }
 
 TEST_CASE("music voice source: independent noise keeps its declaration order") {

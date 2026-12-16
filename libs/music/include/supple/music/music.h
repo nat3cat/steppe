@@ -157,6 +157,7 @@ struct Instrument {
     std::string name, id, script, source;
     std::map<std::string, std::string> parameters;
     Keyboard keyboard;
+    std::optional<int> randomSeed;  // only noise and drift bake the seed into DSP
     bool usesVelocity = false;
     bool usesOffset = false;
     std::vector<int> mappedKeys;  // empty for a chromatic instrument

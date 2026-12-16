@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <utility>
 
 #include "supple/base/files.h"
 #include "supple/base/paths.h"
@@ -195,6 +196,21 @@ struct VoiceCache {
 };
 std::shared_ptr<VoiceCache> makeVoiceCache() { return std::make_shared<VoiceCache>(); }
 
+std::shared_ptr<const VoiceFile> cachedVoice(VoiceCache& cache, std::string_view key) {
+    std::lock_guard lock(cache.mutex);
+    if (cache.last && cache.last->hash == key) return cache.last;
+    return {};
+}
+std::shared_ptr<const VoiceFile> rememberVoice(VoiceCache& cache, VoiceFile&& file) {
+    auto ready = std::make_shared<const VoiceFile>(std::move(file));
+    std::shared_ptr<const VoiceFile> previous;
+    {
+        std::lock_guard lock(cache.mutex);
+        previous = std::exchange(cache.last, ready);
+    }
+    return ready;
+}
+
 Result<std::shared_ptr<const VoiceFile>> readVoiceFile(VoiceCache& cache, const std::string& path,
                                                        const std::optional<std::string>& expected,
                                                        const std::function<bool()>& cancelled) {
@@ -215,10 +231,7 @@ Result<std::shared_ptr<const VoiceFile>> readVoiceFile(VoiceCache& cache, const 
         if (expected && *expected != file.hash)
             return Error("music.stale", "the instrument file has changed", "/voice_hash",
                          "check the new file before using it");
-        {
-            std::lock_guard lock(cache.mutex);
-            if (cache.last && cache.last->hash == file.hash) return cache.last;
-        }
+        if (auto saved = cachedVoice(cache, file.hash)) return saved;
         SUPPLE_TRY(stopIfRequested(cancelled));
         if (bytes->empty()) return damaged("the instrument file is empty");
         auto decoded =
@@ -232,12 +245,7 @@ Result<std::shared_ptr<const VoiceFile>> readVoiceFile(VoiceCache& cache, const 
     file.seed = doc.seed;
     if (doc.material) SUPPLE_TRY(decodeAudio(file, *doc.material, cancelled));
     SUPPLE_TRY(validateVoice(file, cancelled));
-    auto ready = std::make_shared<const VoiceFile>(std::move(file));
-    {
-        std::lock_guard lock(cache.mutex);
-        cache.last = ready;
-    }
-    return ready;
+    return rememberVoice(cache, std::move(file));
 }
 
 Result<Export> encodeVoiceFile(const std::string& path, const music::Instrument& voice,

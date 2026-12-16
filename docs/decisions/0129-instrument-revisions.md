@@ -17,7 +17,9 @@ folder. It is the same small program we can put in an instrument file.
 The generated DSP remains the instrument that runs. Reading or playing
 a project never runs the extra Lua. An explicit request to reopen a
 voice verifies it against the installed DSP and then applies the current
-instance's settings. The result is ordinary music code with the knobs
+instance's settings. Use the stored base for a knob under automation.
+Keep the seed when the script uses noise or drift. Decline to flatten
+internal modulation routes into a fixed setting. The result is ordinary music code with the knobs
 already turned. The player can keep editing it in a different song.
 
 Treat a keyboard's response as part of the sound. The gain, how many

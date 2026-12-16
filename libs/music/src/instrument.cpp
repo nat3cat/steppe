@@ -515,6 +515,7 @@ struct MusicVoice : Instrument {
     static constexpr Info info = {.name = )dsp" +
                        literal(name) + ", .id = \"";
     const auto back = "\", .voices = 64};\n\n" + writer.script(voice, out.keyboard);
+    if (writer.noise) out.randomSeed = static_cast<int>(plan.seed);
     out.usesVelocity = writer.velocity;
     const auto digest = sha256Hex(front + back).substr(0, 32);
     out.id = string(product::kVendorId) + ".music." + digest;

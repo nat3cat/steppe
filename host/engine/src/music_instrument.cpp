@@ -45,14 +45,10 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
         live.material = std::move(*wav);
         live.materialHash = sha256Hex(live.material);
     }
-    if (target == "library" || target == "track") {
-        auto code = music::voiceSource(program, live.instrument.name);
-        if (code)
-            live.origin = std::move(*code);
-        else
-            live.warnings.push_back(
-                "The independent voice is too large to save. Keep the score to revise this sound.");
-    }
+    if ((target == "library" || target == "track") &&
+        ((live.material.size() + 2) / 3) * 4 > (64u << 20))
+        live.warnings.push_back(
+            "This recording is too long for a portable instrument file. Trim it before sharing.");
     if (!copyNotes) return live;
     // A MIDI note has one velocity. Allocate it to the dimension which
     // varies in the phrase, and put the constant dimension on the patch.
@@ -173,6 +169,7 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
         out["path"] = live.file->path;
         out["voice_hash"] = live.file->hash;
         out["bytes"] = static_cast<std::int64_t>(live.file->bytes.size());
+        if (voice.material) out["includes_recording"] = true;
         return out;
     }
     const auto path = host.scriptDir() / voice.script / (voice.script + ".cpp");

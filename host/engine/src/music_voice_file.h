@@ -19,17 +19,23 @@ struct Installed {
     fs::path library;
     std::string script, plugin, hash;
     json::Value patch;
+    std::vector<std::string> warnings;
 };
 Result<Installed> captureInstrument(EngineApp& app, Id fx);
+Result<std::string> prepareOrigin(const fs::path& library, const music::Instrument& voice,
+                                  std::string code, const std::function<bool()>& cancelled);
 Status storeOrigin(const fs::path& library, const music::Instrument& voice,
                    const std::string& code);
-Result<std::shared_ptr<const VoiceFile>> readInstrument(const Installed& installed,
+struct VoiceCache;
+std::shared_ptr<const VoiceFile> cachedVoice(VoiceCache& cache, std::string_view key);
+std::shared_ptr<const VoiceFile> rememberVoice(VoiceCache& cache, VoiceFile&& file);
+Result<std::shared_ptr<const VoiceFile>> readInstrument(VoiceCache& cache,
+                                                        const Installed& installed,
                                                         const std::function<bool()>& cancelled);
 Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<bool()>& cancelled,
                                         const music::Instrument* original = nullptr);
 Status loadVoiceAudio(VoiceFile& file, std::vector<std::uint8_t> wav,
                       const model::MediaSource& media, const std::function<bool()>& cancelled);
-struct VoiceCache;
 std::shared_ptr<VoiceCache> makeVoiceCache();
 
 struct Export {

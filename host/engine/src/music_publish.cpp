@@ -297,7 +297,6 @@ Status current(EngineApp& host, const Request& work) {
             return Error("music.stale", "the instrument changed during generation", "/fx",
                          "read the current sound with music.check before trying again");
         };
-        if (now.fx.find(original.fx) != old.fx.find(original.fx)) return changed();
         auto currentVoice = captureInstrument(host, original.fx);
         if (!currentVoice || currentVoice->hash != original.hash ||
             currentVoice->library != original.library)

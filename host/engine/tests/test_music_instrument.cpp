@@ -1044,4 +1044,175 @@ TEST_CASE("music instruments: capture what is in the plug-in before the model co
     CHECK(k.app->head().version == before);
     k.app->stopEngine();
 }
+TEST_CASE("music instruments: a live noise or drift seed travels with this voice alone") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto install = Value::object({{"source",
+                                   "local v=instrument('Sea',noise()*decay(.2)+drift(70)*.04)\n"
+                                   "instrument('Floor',sine(70)*decay(.3))\nplay(v,0,60,1)"},
+                                  {"instrument", "Sea"},
+                                  {"seed", 1977},
+                                  {"target", "track"}});
+    const auto path = k.dir.path / "sea.instrument";
+    auto made = k.run("music.instrument", install);
+    REQUIRE(made["editable"] == true);
+    auto used = Value::object({{"fx", made["fx"]}});
+    auto restored = k.run("music.check", used);
+    CHECK(restored["seed"] == 1977);
+    CHECK(k.run("music.instrument", used)["plugin"] == made["plugin"]);
+    auto oneKey = [&](Value args) {
+        args["preview"] = false;
+        args["include_audio"] = false;
+        args["key"] = 57;
+        return requireValue(sha256File(k.run("music.preview", args)["path"].asString()));
+    };
+    install.asObject().erase("target");
+    const auto expected = oneKey(install);
+    CHECK(oneKey(used) == expected);
+    used["target"] = "file";
+    used["path"] = path.string();
+    k.run("music.instrument", used);
+    auto unpack = Value::object({{"voice_file", path.string()}});
+    CHECK(oneKey(unpack) == expected);
+    unpack["target"] = "track";
+    auto other = k.run("music.instrument", unpack);
+    CHECK(other["editable"] == true);
+    CHECK(other["plugin"] == made["plugin"]);
+    CHECK(oneKey(Value::object({{"fx", other["fx"]}})) == expected);
+    install["instrument"] = "Floor";
+    install["target"] = "library";
+    auto floor = k.run("music.instrument", install);
+    install["seed"] = 0;
+    auto reused = k.run("music.instrument", install);
+    CHECK(reused["plugin"] == floor["plugin"]);
+    CHECK(reused["editable"] == true);
+}
+
+TEST_CASE("music instruments: don't turn internal modulation into a fixed setting") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto made = k.run("music.instrument", k.keys());
+    auto route = Value::object({{"velocity>ring", Value::object({{"amount", .4}})}});
+    k.run("fx.patch.merge",
+          Value::object({{"fx", made["fx"]}, {"patch", Value::object({{"routes", route}})}}));
+    const auto path = k.dir.path / "glass.instrument";
+    auto before = k.app->head().version;
+    auto error = requireError(
+        k.call("music.instrument",
+               Value::object({{"fx", made["fx"]}, {"target", "file"}, {"path", path.string()}})));
+    CHECK(error.code == "music.instrument");
+    CHECK(error.message.find("routes") != error.message.npos);
+    CHECK_FALSE(fs::exists(path));
+    CHECK(k.app->head().version == before);
+}
+
+TEST_CASE("music instruments: an automated knob opens at its base throughout playback") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto install = k.keys();
+    install["copy_notes"] = false;
+    auto made = k.run("music.instrument", install);
+    const auto id = *model::Id::parse(made["fx"].asString());
+    double base = .25;
+    SUBCASE("starting patch is implicit") {}
+    SUBCASE("the player set a base value") {
+        base = .12;
+        k.run("fx.param.set",
+              Value::object({{"fx", made["fx"]}, {"values", Value::object({{"ring", base}})}}));
+    }
+    k.run("music.write", Value::object({{"track", made["track"]}, {"source", "note(0,65,3)"}}));
+    auto points = json::Array{Value::object({{"beat", 0}, {"value", .4}}),
+                              Value::object({{"beat", 2}, {"value", .78}})};
+    k.run("env.add",
+          Value::object({{"fx", made["fx"]}, {"param", "Ring"}, {"points", std::move(points)}}));
+    auto source = Value::object({{"fx", made["fx"]}, {"include_source", true}});
+    REQUIRE(k.app->startEngine(k.backend, {.sampleRate = 48000, .blockSize = 128},
+                               {.anticipative = false}));
+    auto* instance = k.app->instanceOf(id);
+    REQUIRE(instance);
+    auto before = k.run("music.check", source);
+    CHECK(before.find("warnings"));
+    source["fx_hash"] = before["fx_hash"];
+    k.run("transport.play");
+    for (int i = 0; i < 3; ++i) {
+        k.backend.run(75);
+        auto actual = requireValue(json::parse(requireValue(instance->getPatch(false))));
+        CHECK(actual["params"]["ring"].asDouble() > .38);
+        auto live = k.run("music.check", source);
+        CHECK(live["source"] == before["source"]);
+        CHECK(live["controls"].at(0).find("value")->asDouble() == doctest::Approx(base));
+    }
+    k.run("transport.stop");
+    k.backend.run(1);
+    CHECK(k.run("music.check", source)["source"] == before["source"]);
+    k.app->stopEngine();
+}
+
+TEST_CASE("music instruments: a directory alias doesn't change the sampler's identity") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto made =
+        k.run("music.instrument",
+              Value::object({{"source", kKit}, {"input", recordSlices(k)}, {"target", "track"}}));
+    const fs::path sample = made["properties"]["material"].asString();
+    const auto folder = sample.parent_path();
+    const auto other = folder / ".." / folder.filename() / sample.filename();
+    auto property = Value::object({{"material", other.string()}});
+    k.run("fx.patch.merge", Value::object({{"fx", made["fx"]},
+                                           {"patch", Value::object({{"properties", property}})}}));
+    auto check = k.run("music.check", Value::object({{"fx", made["fx"]}}));
+    CHECK(check["input"]["hash"] == requireValue(sha256File(sample)));
+}
+TEST_CASE("music instruments: repeated strikes revalidate the source, script and recording") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto made =
+        k.run("music.instrument",
+              Value::object({{"source", kKit}, {"input", recordSlices(k)}, {"target", "track"}}));
+    auto source = Value::object(
+        {{"fx", made["fx"]}, {"key", 36}, {"preview", false}, {"include_audio", false}});
+    auto first = k.run("music.preview", source);
+    const auto digest = requireValue(sha256File(first["path"].asString()));
+    auto second = k.run("music.preview", source);
+    CHECK(requireValue(sha256File(second["path"].asString())) == digest);
+    const fs::path script = made["path"].asString();
+    SUBCASE("the script has changed") { REQUIRE(writeFileAtomic(script, "// edited")); }
+    SUBCASE("the source needs a newer generator") {
+        const auto path = script.parent_path() / "voice.lua";
+        auto contents = requireValue(readTextFile(path));
+        const auto index = contents.find("1.0 seed");
+        REQUIRE(index != contents.npos);
+        contents[index] = '2';
+        REQUIRE(writeFileAtomic(path, contents));
+        CHECK(requireError(k.call("music.preview", source)).message.find("version") !=
+              std::string::npos);
+    }
+    SUBCASE("someone changed the sample in place") {
+        const fs::path sample = made["properties"]["material"].asString();
+        const auto initial = fs::last_write_time(sample);
+        auto contents = requireValue(readFile(sample));
+        contents.back() ^= 1;
+        REQUIRE(writeFileAtomic(sample, contents));
+        fs::last_write_time(sample, initial + std::chrono::seconds(3));
+    }
+    CHECK(requireError(k.call("music.preview", source)).path == "/args/fx");
+}
+
+TEST_CASE("music instruments: two equivalent zero maps can share a voice definition") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto create = [&](bool swap) {
+        const std::string a = swap ? "{C2=0,C3=.3}" : "{C3=.3}";
+        const std::string b = swap ? "{C3=1}" : "{C2=0,C3=1}";
+        return k.run("music.instrument",
+                     Value::object({{"target", "track"},
+                                    {"source", "instrument('Cup', sine(pitch*by_key(" + b +
+                                                   ")) * by_key(" + a + "))"}}));
+    };
+    auto a = create(false), b = create(true);
+    CHECK(a["plugin"] == b["plugin"]);
+    CHECK(a["editable"] == true);
+    CHECK(b["editable"] == true);
+    CHECK(k.run("music.instrument", Value::object({{"fx", b["fx"]}}))["plugin"] == a["plugin"]);
+}
 }  // namespace

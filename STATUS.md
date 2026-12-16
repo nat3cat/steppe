@@ -175,6 +175,8 @@ WASAPI/ASIO/WinMM, Win32).
   generated library script. A copied MIDI part cannot carry every per-note
   gain, articulation, pan and fine-tuning choice in an audio score.
   Per-strike sample offsets require audio or a mapping to MIDI keys.
+  Use a plug-in preset to keep internal modulation routes. A portable
+  instrument includes its recording and must fit in 64 MiB.
 
 - **Hardware & OS backends.** PortAudio (CoreAudio, WASAPI, ASIO), CoreMIDI
   and WinMM, macOS CoreAudio workgroup join, and mixed-DPI scaling pass

@@ -699,8 +699,12 @@ Try `music.preview` with `fx` and `key`. Append `play(voice,0,57,2)`
 to the returned source to make a new take with `music.write`, `fx`
 and `new_track:true`. Or call `music.instrument` with `fx`, `target:"file"`
 and a new path to take the current settings to another studio. As with
-any sampler export, this shares the full selected audio. Channel effects,
-automation and the performance stay in the song.
+any sampler export, this shares the full selected audio.
+`includes_recording:true` confirms it. Channel effects, automation and
+the performance stay in the song. For automated knobs the stored setting
+travels, even during playback. Noise and drift keep their seed. Read
+`warnings` for other mix settings left in the project. For an instrument
+with internal modulation routes, save a plug-in preset instead.
 
 This works for generated instruments installed with `editable:true`.
 Keep their script folder together. If an older instrument lacks the

@@ -388,6 +388,7 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
     }
     work.projectDir = host.projectDir();
     work.mediaDir = host.mediaDir();
+    work.scriptDir = host.scriptDir();
     work.previews = host.rendersDir() / "auditions";
     if (a.newTrack && (a.track || a.item))
         return Error("music.destination", "new_track needs no other destination", "/new_track",
@@ -697,9 +698,10 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
     const auto& s = work.snapshot;
     const auto& recipe = work.recipe;
     if (args.voiceFile || work.installed) {
-        auto file = work.installed ? music_code::readInstrument(*work.installed, cancelled)
-                                   : music_code::readVoiceFile(*work.voiceCache, *args.voiceFile,
-                                                               args.voiceHash, cancelled);
+        auto file = work.installed
+                        ? music_code::readInstrument(*work.voiceCache, *work.installed, cancelled)
+                        : music_code::readVoiceFile(*work.voiceCache, *args.voiceFile,
+                                                    args.voiceHash, cancelled);
         if (!file) return file.error();
         work.voiceFile = *file;
         if (!args.source) work.recipe.source = (*file)->source;
@@ -808,6 +810,19 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         auto live = music_code::prepareLive(*program, args.instrument.value_or(""), args.target,
                                             args.copyNotes, recipe.length);
         if (!live) return live.error();
+        if (args.target == "track" || args.target == "library") {
+            auto code = music::voiceSource(*program, live->instrument.name);
+            auto origin = code ? music_code::prepareOrigin(work.scriptDir, live->instrument,
+                                                           std::move(*code), cancelled)
+                               : Result<std::string>(code.error());
+            if (origin)
+                live->origin = std::move(*origin);
+            else if (origin.error().code == "job.cancelled")
+                return origin.error();
+            else
+                live->warnings.push_back("Keep the original score to edit this instrument. " +
+                                         origin.error().message);
+        }
         if (args.target == "file") {
             auto code = music::voiceSource(*program, live->instrument.name);
             if (!code) return code.error();
@@ -988,9 +1003,14 @@ Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Or
     }
     if (result && edits) (*result)["edits"] = std::move(*edits);
     if (result && work.partInfo) (*result)["part"] = *work.partInfo;
-    if (result && work.installed)
+    if (result && work.installed) {
         (*result)["fx_hash"] = work.installed->hash;
-    else if (result && work.voiceFile && !result->find("voice_hash"))
+        if (!work.installed->warnings.empty()) {
+            if (!result->find("warnings")) (*result)["warnings"] = Value::array();
+            for (const auto& warning : work.installed->warnings)
+                (*result)["warnings"].push_back(warning);
+        }
+    } else if (result && work.voiceFile && !result->find("voice_hash"))
         (*result)["voice_hash"] = work.voiceFile->hash;
     return result;
 }
