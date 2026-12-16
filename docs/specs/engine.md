@@ -4450,6 +4450,16 @@ harness. See the tooling README for schemas, limits and invocation details.
   after its last lease ends. Resampling and stretching read immutable input
   directly, without a preliminary full-buffer copy. Disk backing and background
   decode remain planned.
+  `MediaCache::supply(hash, data)` gives a private cache decoded audio that has
+  no file yet, such as a new take rendered for a preview. Each `get` with that
+  content hash then builds its variants from the supplied buffer, through the
+  same resampling and stretching, without reading the path. The cache holds the
+  buffer until it is destroyed; `trimVariants` does not drop it, and the
+  prepared-audio budget counts its `MediaSource` like any other. Supply comes
+  before the cache's first use and never goes to the app's live cache. An empty
+  hash, unusable audio (missing, empty, channels of uneven length, non-finite
+  samples, no sample rate), a hash supplied twice and a cache already in use
+  are refused with `engine.media_supply`, leaving the cache unchanged.
 - **Take playrate and pitch:** a take's playback variant is built once per
   (media identity, plan rate, variant) in the same cache: varispeed resamples to
   `rate / speed` (`pitch_mode: "resample"` or `preserve_pitch: false`), the
@@ -5924,6 +5934,11 @@ The worker retains at most 2^26 sample values of reusable variants between reque
 eviction never invalidates outstanding plan leases. Startup and explicit
 offline rendering wait for preparation. Shutdown joins the worker before releasing
 its cache or wake target. Decode calls themselves are not interruptible mid-call.
+An offline render passes its `stopToken` and `cancelFlag` to the same checks:
+before each take, each warp input and each warp chunk, and once after the last
+source. A single decode, resample or scalar stretch runs to its end. Cancelled
+preparation returns `job.cancelled` and is not memoized, so `sources()` never
+holds a partial set; buffers already built stay reusable in that cache.
 Prepared source snapshots retain their immutable input session and target sample
 rate as provenance for source-dependent edits; this adds no separate audio cache.
 

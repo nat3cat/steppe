@@ -782,6 +782,31 @@ Result<std::string> mediaIdentity(const std::filesystem::path& path, std::string
 }
 }  // namespace
 
+Status MediaCache::supply(std::string hash, std::shared_ptr<const audio::AudioData> data) {
+    const auto refuse = [](std::string message, std::string hint) {
+        return Error("engine.media_supply", std::move(message), {}, std::move(hint));
+    };
+    if (hash.empty())
+        return refuse("supplied audio needs a content hash", "give the hash its media source has");
+    if (!data || data->frames() == 0 || !std::isfinite(data->sampleRate) || data->sampleRate <= 0)
+        return refuse("supplied audio is empty or has no sample rate",
+                      "give decoded audio with at least one frame");
+    for (const auto& channel : data->channels) {
+        if (channel.size() != data->frames())
+            return refuse("supplied audio has channels of different lengths",
+                          "give every channel the same number of frames");
+        if (!std::all_of(channel.begin(), channel.end(), [](float v) { return std::isfinite(v); }))
+            return refuse("supplied audio has non-finite samples", "give finite samples only");
+    }
+    // Later, a variant or a prepared set could already hold other audio for it.
+    if (!entries_.empty() || !decoded_.empty() || prepared_)
+        return refuse("the media cache is already in use",
+                      "supply audio to a new private cache before anything reads from it");
+    if (!supplied_.try_emplace("hash:" + hash, std::move(data)).second)
+        return refuse("audio was already supplied for " + hash, "supply each hash once");
+    return okStatus();
+}
+
 Result<std::shared_ptr<const audio::AudioData>> MediaCache::get(const std::filesystem::path& path,
                                                                 double rate,
                                                                 const MediaVariant& variant,
@@ -800,7 +825,9 @@ Result<std::shared_ptr<const audio::AudioData>> MediaCache::get(const std::files
     // variant misses so cache hits do not scan all live passthrough entries.
     std::erase_if(decoded_, [](const auto& entry) { return entry.second.expired(); });
     std::shared_ptr<const audio::AudioData> data;
-    if (auto decoded = decoded_.find(*identity); decoded != decoded_.end())
+    if (auto supplied = supplied_.find(*identity); supplied != supplied_.end())
+        data = supplied->second;
+    else if (auto decoded = decoded_.find(*identity); decoded != decoded_.end())
         data = decoded->second.lock();
     if (!data) {
         auto read = audio::readAudio(path);
@@ -1098,8 +1125,12 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
         sourceSession.clips = {};
         detail::dropClipChains(p);  // nor their take chains (ADR-0097, amended 2026-11-20)
     }
-    auto sources = p.media->prepareSources(sourceSession, p.projectDir, p.rate);
-    if (!sources) return sources.error();
+    auto sources = p.media->prepareSources(sourceSession, p.projectDir, p.rate,
+                                           [&] { return RenderWatch::requested(opt); });
+    if (!sources) {
+        if (RenderWatch::requested(opt)) return renderCancelled();
+        return sources.error();
+    }
     p.preparedSources = *sources;
     if (auto prepared = prepare(p, selectedSession); !prepared) {
         watch.finish();

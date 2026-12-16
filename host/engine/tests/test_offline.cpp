@@ -2199,6 +2199,214 @@ TEST_CASE("media cache releases originals used only to build playback variants")
 }
 
 namespace {
+// Audio as the decoder gives it, and the hash of the file it is in: what a
+// private cache is supplied with, and the file-backed audio it must equal.
+struct SuppliedTone {
+    std::filesystem::path dir =
+        std::filesystem::temp_directory_path() /
+        ("supple-engine-supplied-" + std::to_string(supple::test::processId()));
+    std::filesystem::path file = dir / "source.wav", absent = dir / "absent.wav";
+    std::string hash;
+    audio::AudioData audio;
+    SuppliedTone() {
+        std::filesystem::remove_all(dir);
+        audio::AudioData tone;
+        tone.sampleRate = 44100;
+        tone.channels.assign(2, std::vector<float>(22050));
+        for (std::size_t i = 0; i < tone.frames(); ++i) {
+            const double x = 2 * 3.141592653589793 * 440 * double(i) / 44100;
+            tone.channels[0][i] = static_cast<float>(.25 * std::sin(x));
+            tone.channels[1][i] = static_cast<float>(.125 * std::sin(1.5 * x));
+        }
+        REQUIRE(audio::writeWav(file, tone));
+        hash = "sha256:" + requireValue(sha256File(file));
+        audio = requireValue(audio::readAudio(file));
+    }
+    ~SuppliedTone() {
+        std::error_code ignored;
+        std::filesystem::remove_all(dir, ignored);
+    }
+    std::shared_ptr<const audio::AudioData> shared() const {
+        return std::make_shared<const audio::AudioData>(audio);
+    }
+    // Two items of the audio at `path`, half a second each: one as recorded,
+    // one stretched to half speed or, with `warped`, along stretch markers.
+    model::Session session(const std::filesystem::path& path, bool warped) const {
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+        const Id track = addTrack(t, "Audio");
+        const Id media = t.create(model::MediaSource{path.string(), hash, "wav", 44100, 2, 22050});
+        for (int n = 0; n < 2; ++n) {
+            model::Take take;
+            take.source = media;
+            if (n == 1 && warped)
+                take.stretchMarkers = {{0, 0, 0}, {.2, .25, 0}, {.5, .5, 0}};
+            else if (n == 1)
+                take.playrate = .5;
+            const Id tk = t.create(take);
+            model::Item item;
+            item.track = track;
+            item.position = n;  // beats: 0.5 s each
+            item.length = 1;
+            item.takes = {tk};
+            item.activeTake = tk;
+            t.create(item);
+        }
+        return commit(t);
+    }
+};
+}  // namespace
+
+TEST_CASE("supplied media plays as its file does, without reading it") {
+    const SuppliedTone tone;
+    MediaCache fromFile, supplied;
+    const auto buffer = tone.shared();
+    REQUIRE(supplied.supply(tone.hash, buffer));
+    CHECK(supplied.size() == 0);
+    const MediaVariant variants[] = {
+        {},
+        {.playrate = .5},
+        {.pitch = 3},
+        {.playrate = 1.5, .pitch = 2, .preservePitch = false},
+    };
+    for (const double rate : {0., 44100., 48000.})
+        for (const MediaVariant& variant : variants) {
+            CAPTURE(rate);
+            CAPTURE(variant.playrate);
+            CAPTURE(variant.pitch);
+            const auto expected = requireValue(fromFile.get(tone.file, rate, variant, tone.hash));
+            const auto actual = requireValue(supplied.get(tone.absent, rate, variant, tone.hash));
+            CHECK(actual->sampleRate == expected->sampleRate);
+            CHECK(bool(actual->channels == expected->channels));
+        }
+    // Nothing to apply: the supplied buffer itself, not a copy.
+    CHECK(requireValue(supplied.get(tone.absent, 0, {}, tone.hash)) == buffer);
+    // Only its own hash is supplied: anything else is still read from disk.
+    CHECK_FALSE(supplied.get(tone.absent, 48000));
+    CHECK_FALSE(supplied.get(tone.absent, 48000, {}, "sha256:other"));
+    CHECK(bool(requireValue(supplied.get(tone.file, 44100))->channels == tone.audio.channels));
+
+    for (const bool warped : {false, true}) {
+        CAPTURE(warped);
+        auto filePool = makePool();
+        const auto expected = requireValue(
+            renderOffline(tone.session(tone.file, warped), filePool, {.endSeconds = 1}));
+        CHECK(expected.warnings.empty());
+        CHECK(peak(expected.audio.channels[0], 0, 24000) > .01);
+        CHECK(peak(expected.audio.channels[0], 24000) > .01);
+        MediaCache media;
+        REQUIRE(media.supply(tone.hash, tone.shared()));
+        auto pool = makePool();
+        const auto actual = requireValue(renderOffline(tone.session(tone.absent, warped), pool,
+                                                       {.endSeconds = 1, .media = &media}));
+        CHECK(actual.warnings.empty());
+        CHECK(bool(actual.audio.channels == expected.audio.channels));
+    }
+}
+
+TEST_CASE("a media cache leases supplied audio for its whole life") {
+    const SuppliedTone tone;
+    std::weak_ptr<const audio::AudioData> held;
+    std::shared_ptr<const audio::AudioData> lease;
+    {
+        MediaCache cache;
+        auto buffer = tone.shared();
+        held = buffer;
+        REQUIRE(cache.supply(tone.hash, std::move(buffer)));
+        CHECK(held.use_count() == 1);
+        REQUIRE(cache.get(tone.absent, 48000, {.playrate = .5}, tone.hash));
+        cache.trimVariants(0);
+        CHECK(cache.size() == 0);
+        CHECK(held.use_count() == 1);
+        lease = requireValue(cache.get(tone.absent, 44100, {}, tone.hash));
+        CHECK(lease == held.lock());
+    }
+    CHECK(bool(lease->channels == tone.audio.channels));
+    lease.reset();
+    CHECK(held.expired());
+}
+
+TEST_CASE("a media cache refuses unusable, repeated and late supplied audio") {
+    const SuppliedTone tone;
+    MediaCache cache;
+    const auto refused = [&](std::string hash, std::shared_ptr<const audio::AudioData> data) {
+        const Status status = cache.supply(std::move(hash), std::move(data));
+        REQUIRE_FALSE(status);
+        CHECK(status.error().code == "engine.media_supply");
+        CHECK_FALSE(status.error().hint.empty());
+    };
+    const auto changed = [&](auto&& change) {
+        audio::AudioData data = tone.audio;
+        change(data);
+        return std::make_shared<const audio::AudioData>(std::move(data));
+    };
+    refused("", tone.shared());
+    refused(tone.hash, nullptr);
+    refused(tone.hash, changed([](auto& d) { d.channels.clear(); }));
+    refused(tone.hash, changed([](auto& d) {
+                for (auto& channel : d.channels) channel.clear();
+            }));
+    refused(tone.hash, changed([](auto& d) { d.channels[1].pop_back(); }));
+    refused(tone.hash, changed([](auto& d) { d.channels[1][7] = std::nanf(""); }));
+    for (const double rate : {0., -48000., std::nan(""), HUGE_VAL})
+        refused(tone.hash, changed([&](auto& d) { d.sampleRate = rate; }));
+    // None of them took the hash; one supply does, for the same audio too.
+    const auto buffer = tone.shared();
+    REQUIRE(cache.supply(tone.hash, buffer));
+    refused(tone.hash, buffer);
+    refused(tone.hash, changed([](auto& d) { d.channels[0][7] = .5f; }));
+    REQUIRE(cache.supply("sha256:second", tone.shared()));
+    CHECK(requireValue(cache.get(tone.absent, 0, {}, tone.hash)) == buffer);
+    refused("sha256:late", tone.shared());  // in use
+
+    MediaCache used;
+    REQUIRE(used.get(tone.file, 44100, {}, tone.hash));
+    CHECK_FALSE(used.supply(tone.hash, tone.shared()));
+}
+
+TEST_CASE("cancelled source preparation keeps no partial set") {
+    const SuppliedTone tone;
+    const auto session = tone.session(tone.absent, false);
+    const auto prepare = [&](const model::Session& s, int allowed) {
+        MediaCache cache;
+        REQUIRE(cache.supply(tone.hash, tone.shared()));
+        int asked = 0;
+        const auto result =
+            cache.prepareSources(s, tone.dir, 48000, [&] { return asked++ >= allowed; });
+        if (result) return true;
+        CHECK(result.error().code == "job.cancelled");
+        CHECK_FALSE(cache.sources());
+        // The same cache then prepares the whole set.
+        const auto whole = requireValue(cache.prepareSources(s, tone.dir, 48000));
+        CHECK(whole->takes.size() == 2);
+        for (const auto& [id, source] : whole->takes) {
+            CHECK(source.data);
+            CHECK_FALSE(source.error);
+        }
+        return false;
+    };
+    // Cancelled at each question in turn: before each take, and after the last.
+    int allowed = 0;
+    while (allowed < 16 && !prepare(session, allowed)) ++allowed;
+    CHECK(allowed >= 3);
+    CHECK(allowed < 16);
+    // And inside a warp, which asks for every chunk of its output.
+    CHECK_FALSE(prepare(tone.session(tone.absent, true), 20));
+
+    // A render asked to stop says so, and leaves the cache nothing prepared.
+    MediaCache media;
+    REQUIRE(media.supply(tone.hash, tone.shared()));
+    auto pool = makePool();
+    const auto stopped =
+        renderOffline(session, pool,
+                      {.endSeconds = 1,
+                       .media = &media,
+                       .cancelFlag = std::make_shared<const std::atomic<bool>>(true)});
+    REQUIRE_FALSE(stopped);
+    CHECK(stopped.error().code == "job.cancelled");
+    CHECK_FALSE(media.sources());
+}
+
+namespace {
 json::Value gainPatch(double db, const char* latency = "none") {
     json::Value patch = json::parse(R"({"schema": "supple.test-gain-patch/1.0"})").value();
     patch["params"]["gain"] = db;

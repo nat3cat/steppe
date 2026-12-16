@@ -296,6 +296,16 @@ ResidentSamples residentSamples(const model::Session& session,
                                 const std::filesystem::path& directory, double rate);
 class MediaCache {
   public:
+    // Gives a private cache decoded audio that has no file yet (a take rendered
+    // for a preview): every get() whose contentHash is `hash` builds from `data`
+    // instead of reading its path, and the cache holds `data` until it is
+    // destroyed (trimVariants keeps it). Only before the cache is first used,
+    // and never on the app's live cache. The caller vouches that `data` is what
+    // decoding the content named by `hash` would give. Error, with the cache
+    // unchanged: "engine.media_supply" (an empty hash; audio that is missing,
+    // empty, uneven, non-finite or without a rate; a hash already supplied; a
+    // cache already in use).
+    Status supply(std::string hash, std::shared_ptr<const audio::AudioData> data);
     // Decoded audio at `rate` (resampled once, then kept; 0: the file's own
     // rate), with `variant` applied (a variant that asks for nothing is the
     // plain resample). The resampler and the stretch are deterministic, so
@@ -305,8 +315,12 @@ class MediaCache {
                                                         const MediaVariant& variant = {},
                                                         std::string_view contentHash = {});
     std::size_t size() const { return entries_.size(); }
-    // Bound worker-owned reusable variants; outstanding plan leases remain valid.
+    // Bound worker-owned reusable variants; outstanding plan leases and
+    // supplied audio remain valid.
     void trimVariants(std::size_t samples = std::size_t{1} << 26);
+    // `cancelled` is asked around every source and within each warp, not within
+    // a decode, resample or stretch. Once it says so the result is
+    // "job.cancelled" and sources() is unchanged, never a partial set.
     Result<std::shared_ptr<const PreparedSources>> prepareSources(
         const model::Session& session, const std::filesystem::path& directory, double rate,
         const std::function<bool()>& cancelled = {});
@@ -317,6 +331,7 @@ class MediaCache {
 
   private:
     friend struct MediaCacheTestAccess;
+    std::map<std::string, std::shared_ptr<const audio::AudioData>> supplied_;  // by identity
     std::map<std::string, std::weak_ptr<const audio::AudioData>> decoded_;
     std::map<std::string, std::shared_ptr<const audio::AudioData>> entries_;
     std::shared_ptr<const PreparedSources> prepared_;

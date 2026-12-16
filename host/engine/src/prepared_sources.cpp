@@ -207,6 +207,11 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     auto key = sourcePreparationKey(s, dir, rate);
     if (!key) return key.error();
     if (prepared_ && prepared_->key == *key) return prepared_;
+    const auto stopped = [&] { return cancelled && cancelled(); };
+    const auto stoppedError = [] {
+        return Error("job.cancelled", "source preparation cancelled", {},
+                     "retry for the current version");
+    };
     auto out = std::make_shared<PreparedSources>();
     out->key = *key;
     out->sampleRate = rate;
@@ -224,9 +229,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                      "use shorter source files, fewer channels or a faster playback rate");
     for (auto id : needed) {
         if (out->takes.contains(id)) continue;
-        if (cancelled && cancelled())
-            return Error("job.cancelled", "source preparation cancelled", {},
-                         "retry for the current version");
+        if (stopped()) return stoppedError();
         const auto* t = s.takes.find(id);
         const auto* it = ownerOf(s, owners, id);
         const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
@@ -248,6 +251,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         std::vector<std::shared_ptr<const audio::AudioData>> inputs;
         std::size_t channels = 0;
         for (auto peerId : peers) {
+            if (stopped()) return stoppedError();
             const auto* peer = s.takes.find(peerId);
             const auto* media = peer && peer->source ? s.media.find(*peer->source) : nullptr;
             if (!media)
@@ -306,9 +310,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         if (std::find(out->clipsSkipped.begin(), out->clipsSkipped.end(), id) !=
             out->clipsSkipped.end())
             continue;
-        if (cancelled && cancelled())
-            return Error("job.cancelled", "source preparation cancelled", {},
-                         "retry for the current version");
+        if (stopped()) return stoppedError();
         const model::Clip& clip = *s.clips.find(id);
         const auto* t = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
         const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
@@ -320,6 +322,8 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         else
             out->takes[*clip.activeTake].error = data.error();
     }
+    // Asked for during the last source: nothing is kept.
+    if (stopped()) return stoppedError();
     prepared_ = out;
     return prepared_;
 }
