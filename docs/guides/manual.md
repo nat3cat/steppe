@@ -782,7 +782,9 @@ to hear the result, press **Escape** during the drag to cancel or undo
 the change in one step. A minus sign stays where you wrote it.
 
 With Loop and In mix off, try this after jumping from a note to its
-source. You’ll hear that note again. Press **Ctrl+Enter** to put the
+source. You’ll hear that note again. Undo and redo to compare the two
+sounds. If the note now belongs to another line, the whole phrase
+plays. Press **Ctrl+Enter** to put the
 change back in the context of the phrase.
 
 ### Make room for a voice

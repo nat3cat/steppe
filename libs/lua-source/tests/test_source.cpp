@@ -89,6 +89,8 @@ TEST_CASE("dragging a Lua digit preserves the chosen place and spelling") {
     CHECK(d->shifted(1) == ".60");
     CHECK(d->shifted(5) == "1.00");
     CHECK(d->shifted(-50) == ".00");
+    CHECK(decimalAt("100", 2)->shifted(-1) == "99");
+    CHECK(decimalAt("201", 1)->shifted(-15) == "51");
     CHECK(decimalAt("440", 0)->shifted(1) == "540");
     CHECK(decimalAt("440", 2)->shifted(3, true) == "440.3");
     CHECK(decimalAt("001.1", 2)->shifted(9) == "010.1");

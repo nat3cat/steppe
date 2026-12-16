@@ -43,7 +43,8 @@ std::string Decimal::shifted(int steps, bool fine) const {
     if (!steps) return token_;
     const auto dot = token_.find('.');
     const bool point = dot != std::string::npos;
-    const auto whole = point ? dot : token_.size();
+    const auto width = point ? dot : token_.size();
+    const auto whole = token_.front() == '0' ? width : std::min<std::size_t>(width, 1);
     auto places = point ? token_.size() - dot - 1 : 0;
     auto value = value_, unit = unit_;
     if (unit == 0) {

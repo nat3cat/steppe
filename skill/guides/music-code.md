@@ -31,6 +31,10 @@ take. Add `expect_hash` with the `recipe_hash` from the preview to make
 sure you are revising the version you just heard. The first take stays
 selectable. A patch keeps the musician's adjusted controls where they
 still fit. A value left at its default follows a change in the code.
+If the player turned a knob, editing its default leaves that setting
+in place. Check `controls_dropped` before you write. It lists saved
+values the new code cannot use, for instance after a rename or a
+narrower range. Pass `controls` to choose a replacement.
 
 - Use up to 32 replacements. Each `old` must match once. For a repeated
   passage, give `line` and optionally `column` (a byte position, from 1).

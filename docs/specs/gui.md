@@ -2567,12 +2567,15 @@ unchanged. A read-only field never offers the gesture.
 
 The music editor uses `lua::source::decimalAt` on the original UTF-8
 bytes. A step of six design pixels adjusts the chosen digit by one,
-or a tenth of that with Shift. The decimal point picks tenths. Accept
+or a tenth of that with Shift. A change of scale applies to further
+movement only. The decimal point picks tenths. Accept
 plain decimals up to 15 digits, preserving the written precision.
 Treat the sign as an operator and stop at magnitude zero. Skip
 hexadecimal numbers, exponents, malformed tokens, comments and strings.
 After release, check the new code. With a device, audition the chosen
-strike if it still exists or the score otherwise. Loop and In mix ask
+strike when the event still points to the same line or the key is
+still mapped. Otherwise audition the score. Undo and redo of a tuned
+strike replay it too. Loop and In mix ask
 for the full preview. Reports update in place. The gesture never writes
 a take.
 

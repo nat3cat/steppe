@@ -1315,4 +1315,32 @@ TEST_CASE("music patch: audition a revised drawing off the model thread") {
     CHECK(current["recipe"]["source"] == "curve(0,-6)");
 }
 
+TEST_CASE("music patch: flag the settings a replacement cannot carry") {
+    Rig r;
+    r.run("music.write", kBell);
+    r.run("music.write", R"({"item":"it_1","controls":{"Decay":0.61}})");
+    for (const auto* op :
+         {"music.check", "music.preview", "music.trace", "music.instrument", "music.write"}) {
+        INFO(op);
+        auto data =
+            requireValue(json::parse(R"({"item":"it_1","patch":[{"old":".8","new":".4"}]})"));
+        if (std::string_view(op) == "music.trace") data["event"] = 1;
+        const auto result = r.run(op, json::writeCompact(data));
+        const auto* dropped = result.find("controls_dropped");
+        REQUIRE(dropped);
+        CHECK(*dropped == requireValue(json::parse(R"([{"name":"Decay","value":0.61}])")));
+    }
+    const auto rename =
+        r.run("music.check", R"({"item":"it_1","patch":[{"old":"Decay","new":"Fall"}]})");
+    CHECK_FALSE(rename.find("controls_dropped"));
+    r.run("history.undo");
+    const auto renamed =
+        r.run("music.check", R"({"item":"it_1","patch":[{"old":"Decay","new":"Fall"}]})");
+    REQUIRE(renamed.find("controls_dropped"));
+    const auto explicitValue =
+        r.run("music.check",
+              R"({"item":"it_1","patch":[{"old":".8","new":".4"}],"controls":{"Decay":0.37}})");
+    CHECK_FALSE(explicitValue.find("controls_dropped"));
+}
+
 }  // namespace

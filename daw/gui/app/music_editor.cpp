@@ -465,15 +465,31 @@ Status MusicEditor::show() {
         // An ordinary edit drops the previous selection. A tuning gesture
         // can replay the inspected strike once the revised score checks.
         tuning_ = (mix_ || loop_ || draft_.env) ? Request{Action::Preview} : strike_;
-        tuning_.tuning = true;
+        if (tuning_.event && !tuning_.eventLine) tuning_.eventLine = eventLine(tuning_.event);
         return ui::TextArea::Adjustment{
-            number->begin(), number->end(), [n = std::move(*number)](float dx, unsigned mods) {
-                const float steps = std::isfinite(dx) ? std::clamp(dx / 6.f, -10000.f, 10000.f) : 0;
-                return n.shifted(static_cast<int>(steps), mods & ui::kShift);
+            number->begin(), number->end(),
+            [n = std::move(*number), origin = 0.f, previous = 0.f, fine = false, base = 0,
+             current = 0](float dx, unsigned mods) mutable {
+                const bool shift = (mods & ui::kShift) != 0;
+                if (shift != fine) {
+                    // Keep the current value when changing gears. Only
+                    // movement since the last event uses the new scale.
+                    base = current;
+                    origin = previous;
+                    fine = shift;
+                }
+                if (std::isfinite(dx)) previous = dx;
+                const auto steps =
+                    static_cast<int>(std::clamp((previous - origin) / 6.f, -10000.f, 10000.f));
+                current = std::clamp(base + steps * (fine ? 1 : 10), -100000, 100000);
+                return current % 10 ? n.shifted(current, true) : n.shifted(current / 10);
             }};
     };
     w_.code->onAdjusted = [this] {
-        if (app_.engine()) request(tuning_);
+        // The undo point is recorded with the original spelling before
+        // onChange. Retain this target even through an invalid intermediate value.
+        if (!undo_.empty()) undo_.back().tune = tuning_;
+        replayTune(tuning_);
     };
     w_.code->onUndoPoint = [this] { remember(); };
     w_.code->onChange = [this](const std::string& code) {
@@ -1221,6 +1237,21 @@ bool MusicEditor::shortcut(const ui::KeyEvent& e) {
     return false;
 }
 
+int MusicEditor::eventLine(int event) const {
+    const auto* list = result_.find("outline");
+    if (event < 1 || !list || static_cast<std::size_t>(event) > list->size()) return 0;
+    const auto* line = list->at(static_cast<std::size_t>(event - 1)).find("line");
+    return line ? static_cast<int>(line->asInt()) : 0;
+}
+
+void MusicEditor::replayTune(Request r) {
+    if (mix_ || loop_ || draft_.env) r = {Action::Preview};
+    strike_ = r;
+    if (!app_.engine()) return;
+    r.tuning = true;
+    request(std::move(r));
+}
+
 void MusicEditor::remember() {
     if (!w_.code) return;
     undo_.push_back({draft_, file_, w_.code->caret()});
@@ -1234,7 +1265,7 @@ void MusicEditor::restore(bool redo) {
     auto& to = redo ? undo_ : redo_;
     if (from.empty()) return;
     if (from.back().content.source != draft_.source) showCode();
-    to.push_back({draft_, file_, w_.code->caret()});
+    to.push_back({draft_, file_, w_.code->caret(), from.back().tune});
     auto edit = std::move(from.back());
     from.pop_back();
     if (draft_.pinned())
@@ -1249,6 +1280,7 @@ void MusicEditor::restore(bool redo) {
     w_.seed->setText(draft_.seed);
     changed();
     schedule(Clock::now());
+    if (edit.tune && (edit.tune->event || edit.tune->key >= 0)) replayTune(*edit.tune);
 }
 
 void MusicEditor::changed() {
@@ -1316,7 +1348,7 @@ void MusicEditor::request(Request r) {
         const auto kind = str(result_, "kind");
         if (kind == "analysis") return;
         // The edit may have changed the number of notes or the key map.
-        if (kind != "audio" || (r.event && r.event > result_.find("events")->asInt()) ||
+        if (kind != "audio" || (r.event && (!r.eventLine || r.eventLine != eventLine(r.event))) ||
             (r.key >= 0 && (voice_.empty() || !w_.keys->mapped(r.key))))
             r = {Action::Preview};
         r.tuning = false;

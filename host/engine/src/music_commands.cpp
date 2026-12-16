@@ -522,6 +522,7 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
 
 struct Output {
     Value result;
+    Value dropped = Value::array();
     std::optional<music_code::Performance> performance;
     std::optional<music_code::CurveCommit> curve;
     std::optional<PreparedAudition> audition;
@@ -595,6 +596,18 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
     if (!program) return program.error();
     const auto& score = program->score();
     Output output;
+    if (args.patch) {
+        // A patch can rename a knob, change its range or take a different
+        // branch. Report any saved setting that the new score cannot use.
+        for (const auto& [name, value] : work.defaults) {
+            if (work.controls.contains(name)) continue;
+            const bool retained = std::any_of(
+                score.controls.begin(), score.controls.end(),
+                [&](const auto& ctl) { return ctl.name == name && ctl.value == value; });
+            if (!retained)
+                output.dropped.push_back(Value::object({{"name", name}, {"value", value}}));
+        }
+    }
     if (op == Operation::Automate) {
         auto drawing = music_code::drawCurve(work, score);
         if (!drawing) return drawing.error();
@@ -725,8 +738,8 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
     return output;
 }
 
-Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Origin& origin,
-                     const Request& work, Output&& output) {
+Result<Value> applyOutput(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Origin& origin,
+                          const Request& work, Output&& output) {
     if (output.curve)
         return music_code::publishCurve(host, dispatcher, origin, work, *output.curve);
     if (output.live)
@@ -749,6 +762,13 @@ Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Or
     if (!output.performance) return std::move(output.result);
     return music_code::publish(host, dispatcher, origin, work, std::move(output.performance->edit),
                                output.performance->bytes);
+}
+Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Origin& origin,
+                     const Request& work, Output&& output) {
+    auto dropped = std::move(output.dropped);
+    auto result = applyOutput(host, dispatcher, origin, work, std::move(output));
+    if (result && dropped.size()) (*result)["controls_dropped"] = std::move(dropped);
+    return result;
 }
 Result<Value> perform(Operation op, const Args& args, Context& ctx,
                       const std::shared_ptr<music_code::InputCache>& inputCache) {

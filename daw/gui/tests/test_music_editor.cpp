@@ -1814,4 +1814,82 @@ TEST_CASE("music editor: tune report values offline without opening a popup") {
     CHECK(f.node("music.readings").visible);
 }
 
+TEST_CASE("music editor: rapid tuning and comparison remember the selected attack") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.type(
+        "local repeats=2\nlocal v=sine(pitch)*decay(.1)\nfor i=1,repeats do play(v,0,48,.5) "
+        "end\nplay(v,2,72,1.5)");
+    f.settle();
+    const auto b = f.node("music.phrase").bounds();
+    const ui::Point p{b.x + b.w * .6f, b.y + 28};
+    using Type = ui::PointerEvent::Type;
+    f.r().pointer({Type::Down, p, 1});
+    f.r().pointer({Type::Up, p, 1});
+    f.settle();
+    REQUIRE(f.app->auditionStatus().seconds == doctest::Approx(.75));
+    const auto before = f.code().text();
+    const int digit = static_cast<int>(before.find(".1)") - before.find('\n'));
+    SUBCASE("compare with undo and redo") {
+        f.dragDigit(1, digit, 1);
+        f.settle();
+        auto take = f.app->auditionStatus().path;
+        f.r().key(SDLK_Z, ui::kCtrl);
+        f.settle();
+        CHECK(f.code().text() == before);
+        CHECK(f.app->auditionStatus().path != take);
+        CHECK(f.app->auditionStatus().seconds == doctest::Approx(.75));
+        f.r().key(SDLK_Y, ui::kCtrl);
+        f.settle();
+        CHECK(f.app->auditionStatus().seconds == doctest::Approx(.75));
+        f.r().key(SDLK_Z, ui::kCtrl);
+        f.settle();
+        f.dragDigit(1, digit, 2);
+    }
+    SUBCASE("press again before the next check finishes") {
+        f.dragDigit(1, digit, 1);
+        f.dragDigit(1, digit, 2);
+    }
+    SUBCASE("recover from an invalid value") {
+        f.dragDigit(1, digit, -1);
+        f.settle();
+        REQUIRE(f.code().text().find("decay(.0)") != std::string::npos);
+        f.dragDigit(1, digit, 2);
+    }
+    SUBCASE("an extra loop iteration displaces the addressed event") {
+        f.dragDigit(0, 14, 1);
+        f.settle();
+        REQUIRE(f.code().text().starts_with("local repeats=3"));
+        CHECK(f.app->auditionStatus().seconds == doctest::Approx(2));
+        CHECK(f.node("music.status").hint.name.starts_with("Full score"));
+        return;
+    }
+    f.settle();
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.75));
+    CHECK(f.node("music.status").hint.name.starts_with("Dry note    Line 4"));
+}
+
+TEST_CASE("music editor: changing precision while tuning preserves the last value") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.type("note(0,60,2.02)");
+    f.settle();
+    f.dragDigit(0, 13, 12, false, false);
+    REQUIRE(f.code().text() == "note(0,60,2.14)");
+    using Type = ui::PointerEvent::Type;
+    auto p = f.digit(0, 13);
+    p.x += 73;
+    f.r().pointer({Type::Move, p, 0, 1, ui::kCtrl | ui::kShift});
+    CHECK(f.code().text() == "note(0,60,2.14)");
+    p.x += 5;
+    f.r().pointer({Type::Move, p, 0, 1, ui::kCtrl | ui::kShift});
+    CHECK(f.code().text() == "note(0,60,2.141)");
+    p.x += 6;
+    f.r().pointer({Type::Up, p, 1, 1, ui::kCtrl});
+    f.settle();
+    CHECK(f.code().text() == "note(0,60,2.151)");
+}
+
 }  // namespace

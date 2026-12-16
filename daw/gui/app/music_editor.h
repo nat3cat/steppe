@@ -60,10 +60,21 @@ class MusicEditor {
         std::string name, hash, about, length;
         bool material = false;
     };
+    enum class Action { Check, Preview, Write, Library, Keyboard, Phrase };
+    struct Request {
+        Action action = Action::Check;
+        int event = 0;
+        int key = -1;
+        double velocity = 1;
+        std::string tap = {}, without = {};
+        bool followStrike = false, tuning = false;
+        int eventLine = 0;
+    };
     struct Change {
         Content content;
         std::shared_ptr<LibraryFile> file;
         std::size_t caret = 0;
+        std::optional<Request> tune = {};
     };
     struct Draft : Content {
         std::uint64_t project = 0;
@@ -91,15 +102,6 @@ class MusicEditor {
         MusicKeyboard* keys = nullptr;
         MusicInside* inside = nullptr;
     } w_;
-    enum class Action { Check, Preview, Write, Library, Keyboard, Phrase };
-    struct Request {
-        Action action = Action::Check;
-        int event = 0;
-        int key = -1;
-        double velocity = 1;
-        std::string tap = {}, without = {};
-        bool followStrike = false, tuning = false;
-    };
     struct Job {
         std::string id;
         Request request;
@@ -147,6 +149,8 @@ class MusicEditor {
 
     bool publishing() const;
     bool shortcut(const ui::KeyEvent& e);
+    int eventLine(int event) const;
+    void replayTune(Request strike);
     void remember();
     void restore(bool redo);
     void changed();

@@ -229,7 +229,9 @@ Report the first two locations of an ambiguous match. For
 Patch the active recipe, the chosen library program or a supplied
 `source`, following the usual source selection rules. When patching
 a take or drawing, recall only nondefault settings that still fit
-the new declarations. Explicit controls take precedence. The
+the new declarations. A successful patch lists each saved setting it
+could no longer apply in `controls_dropped`, with `name` and `value`.
+Omit the list when empty. Explicit controls take precedence. The
 `recall:true` rule for a draft still applies. A write stores the
 resulting text. Replay has no patch to resolve.
 
