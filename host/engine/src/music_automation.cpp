@@ -240,7 +240,7 @@ Result<Value> readCurve(const Session& s, const std::string& item) {
     auto id = generatedCurve(s, item);
     if (!id) return id.error();
     const auto& ai = *s.autoItems.find(*id);
-    return Value::object(
+    auto result = Value::object(
         {{"kind", "automation"},
          {"automation_item", id->str()},
          {"env", ai.envelope.str()},
@@ -251,6 +251,8 @@ Result<Value> readCurve(const Session& s, const std::string& item) {
          {"recipe", model::toJson(*ai.music)},
          {"recipe_hash", recipeHash(*ai.music)},
          {"modified", ai.sourceLength != ai.music->length || hash(ai) != ai.music->outputHash}});
+    if (ai.music->part) result["part"] = describePart(s, *ai.music->part);
+    return result;
 }
 
 Status detachCurve(EngineApp& host, const std::string& item) {

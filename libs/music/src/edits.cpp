@@ -65,14 +65,23 @@ struct Index {
                              [](const Entry& a, Tick start) { return a.note->start < start; }) -
             list.begin());
     }
-    const Note* nearby(const Note& n) const {
+    const Note* nearby(const Note& n, Tick period) const {
         const auto group = groups.find(address(n));
         if (group == groups.end()) return nullptr;
         const auto& list = group->second;
-        auto it =
-            std::lower_bound(list.begin(), list.end(), n.start - kCaution,
-                             [](const Entry& a, Tick start) { return a.note->start < start; });
-        return it != list.end() && it->note->start <= n.start + kCaution ? it->note : nullptr;
+        auto near = [&](Tick tick) -> const Note* {
+            auto it =
+                std::lower_bound(list.begin(), list.end(), tick - kCaution,
+                                 [](const Entry& a, Tick start) { return a.note->start < start; });
+            return it != list.end() && it->note->start <= tick + kCaution ? it->note : nullptr;
+        };
+        if (const auto* hit = near(n.start)) return hit;
+        if (period > 0 && n.start < period) {
+            if (n.start <= kCaution)
+                if (const auto* hit = near(n.start + period)) return hit;
+            if (period - n.start <= kCaution) return near(n.start - period);
+        }
+        return nullptr;
     }
     const Note* overlap(const Note& n, bool pitch) const {
         const auto group = groups.find(pitch ? address(n) : n.channel);
@@ -109,12 +118,15 @@ Correspondence pairNotes(const Notes& old, const Notes& fresh, Claimed& used,
             if (!pairs.contains(&n)) {
                 const auto* hit = after.unique(n, distance);
                 if (!hit || before.unique(*hit, distance) != &n) continue;
-                // When a whole run moves more than half a step, every
-                // nearest attack can be the wrong neighbour. Protect the
-                // order among unanchored notes unless both are isolated.
-                if (distance && before.rank(n) != after.rank(*hit) &&
-                    (!before.unique(*hit, kCaution) || !after.unique(n, kCaution)))
-                    continue;
+                // A 120-tick move can sit only 121 ticks from the
+                // wrong neighbour. Compare both distances, even when
+                // the two rolls still have the same number of notes.
+                if (distance) {
+                    const auto clearance = before.rank(n) == after.rank(*hit)
+                                               ? 2 * std::abs(n.start - hit->start)
+                                               : kCaution;
+                    if (!before.unique(*hit, clearance) || !after.unique(n, clearance)) continue;
+                }
                 // Short, distinct strikes on the same pad can be a flam.
                 if (additions && (hit->start >= end(n) || n.start >= end(*hit))) continue;
                 pairs.emplace(&n, hit);
@@ -202,9 +214,22 @@ Status merge(const EditedMidi& edits, const Lines& lines, CarriedMidi& stats, mi
         if (auto loc = lines.find(next); loc != lines.end()) error.loc = SourceLoc{loc->second, 1};
         return error;
     };
+    const auto period = edits.loop ? played.length : Tick{0};
+    // A displaced deletion must have no other unpaired attack nearby
+    // on either side. Otherwise the code may have dropped one hit and
+    // slipped the next into its place.
+    Index unpaired;
+    for (const auto& n : original)
+        if (!paired.contains(&n)) unpaired.insert(n);
+    for (const auto& [old, next] : paired) {
+        if (old->start == next->start || !omit.contains(next)) continue;
+        if (const auto* rival = keys.nearby(*old, period))
+            return conflict("removed ", *old, *rival);
+        if (unpaired.nearby(*next, period)) return conflict("removed ", *old, *next);
+    }
     for (const auto& n : unmatched) {
         if (const auto* other = channels.overlap(n, false)) return conflict("removed ", n, *other);
-        if (const auto* other = keys.nearby(n)) return conflict("removed ", n, *other);
+        if (const auto* other = keys.nearby(n, period)) return conflict("removed ", n, *other);
     }
     for (const auto& n : added)
         if (const auto* other = keys.overlap(n, true)) return conflict("played ", n, *other);
@@ -311,6 +336,7 @@ Status finishMidi(Builder& b) {
                     first,
                     std::min(score.frames, off + release)};
         event.channel = n.channel + 1;
+        event.releaseVelocity = n.offVelocity;
         event.byHand = byHand;
         event.noteIndex = static_cast<int>(score.events.size());
         score.events.push_back(std::move(event));

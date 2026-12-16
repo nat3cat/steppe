@@ -27,6 +27,7 @@ enum class Operation { Check, Trace, Preview, Write, Instrument, Automate };
 struct Args {
     std::optional<std::string> source, name, track, item, input, library, libraryHash;
     std::optional<std::string> env, automation, expectHash, edits, expectMidiHash;
+    std::optional<std::string> part, expectPartHash;
     std::optional<std::vector<music_code::Replacement>> patch;
     bool cover = false, mix = false, includeSource = false;
     std::optional<double> position, length, at;
@@ -109,6 +110,16 @@ schema::Schema<Args> argsSchema(Operation operation) {
         builder.field("name", &Args::name,
                       schema::string().maxLength(256).doc("Name for a new drawing."));
     }
+    builder.field(
+        "part", &Args::part,
+        schema::string().minLength(1).maxLength(32).doc(
+            "MIDI item to read with part() and part_controls(). A fresh item supplies "
+            "the default placement for a new score. Omit to keep the saved notes, "
+            "give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse."));
+    builder.field(
+        "expect_part_hash", &Args::expectPartHash,
+        schema::string().pattern("^sha256:[a-f0-9]{64}$",
+                                 "part.hash from music.check to guard the selected performance"));
     builder.field("input", &Args::input,
                   schema::string().minLength(1).maxLength(32).doc(
                       "Audio item for sampling, hits, levels, partials and pitches. Omit to keep "
@@ -265,6 +276,8 @@ Result<Id> musicItem(const model::Session& s, const std::string& text) {
 Result<Request> request(EngineApp& host, Args a, Operation op) {
     Request work;
     const bool drawing = a.env || a.automation;
+    bool usePartLength = !a.item && !a.automation && !a.length;
+    const bool usePartStart = !a.item && !a.automation && !a.position && !a.bar;
     const bool placing = op == Operation::Write || (a.mix && !drawing);
     if (op == Operation::Trace || a.tap || a.without) {
         if ((!a.event && !a.key) || a.mix || drawing || (a.tap && a.without))
@@ -301,6 +314,9 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
         if (a.libraryHash && *a.libraryHash != entry->hash)
             return Error("music.library.changed", "the saved music program has changed",
                          "/library_hash", "inspect the current program with music.library.get");
+        // A part-aware library score follows the selected performance.
+        // Other programs keep their own example span, even with a part.
+        if (!entry->usesPart) usePartLength = false;
         a.source = std::move(entry->source);
         if (!a.seed) a.seed = entry->seed;
         if (!a.item && !a.automation && !a.length) a.length = entry->length;
@@ -383,6 +399,7 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
                          "the saved result still plays. Use music.get to inspect it");
         work.recipe.seed = prior->seed;
         work.recipe.input = prior->input;
+        work.recipe.part = prior->part;
         work.recipe.source = prior->source;
         if (!a.library && !a.recall && (!a.source || *a.source == prior->source)) {
             for (const auto& c : prior->controls) {
@@ -393,6 +410,7 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
             }
         }
     }
+    SUPPLE_TRY(music_code::bindPart(work, a.part, usePartStart, usePartLength));
     if (placing && !a.newTrack)
         SUPPLE_TRY(music_code::destination(s, *work.track, work.item, work.previous));
     SUPPLE_TRY(model::checkedBeat(s, work.position, "/position"));
@@ -464,6 +482,7 @@ Value describeEvent(const music::Event& e, size_t index) {
                               {"end_frame", e.end}});
     if (e.channel) out["channel"] = e.channel;
     if (e.noteIndex >= 0) out["note_index"] = e.noteIndex;
+    if (e.releaseVelocity) out["release_velocity"] = e.releaseVelocity;
     if (e.byHand) out["by_hand"] = true;
     return out;
 }
@@ -587,10 +606,11 @@ Result<Value> preview(const Request& work, Value report, const audio::AudioData&
     return report;
 }
 
-Result<Output> evaluate(const Request& work, const Args& args, Operation op,
+Result<Output> evaluate(Request& work, const Args& args, Operation op,
                         const std::function<bool()>& cancelled = {}) {
     const auto& s = work.snapshot;
     const auto& recipe = work.recipe;
+    SUPPLE_TRY(music_code::readPart(work, args.expectPartHash));
     std::optional<music::EditedMidi> edits;
     if (args.edits == "keep" || args.expectMidiHash) {
         const auto* take = work.previous ? s.takes.find(*work.previous) : nullptr;
@@ -608,7 +628,7 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
             if (!original)
                 return Error("music.edits", "the original generated notes are unavailable",
                              "/edits", "choose leave to keep the edits on the previous take");
-            edits.emplace(*original, source->sequence);
+            edits.emplace(*original, source->sequence, s.items.find(*work.item)->loop);
         }
     }
     auto input = music_code::loadInput(work, cancelled);
@@ -628,7 +648,8 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
         detectTransients,
         work.defaults,
         music_code::laneContext(work),
-        edits};
+        edits,
+        recipe.part ? &recipe.part->sequence : nullptr};
     auto program = music::compile(recipe.source, c, cancelled);
     if (!program) return program.error();
     const auto& score = program->score();
@@ -819,6 +840,7 @@ Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Or
     auto result = applyOutput(host, dispatcher, origin, work, std::move(output));
     if (result && dropped.size()) (*result)["controls_dropped"] = std::move(dropped);
     if (result && edits) (*result)["edits"] = std::move(*edits);
+    if (result && work.partInfo) (*result)["part"] = *work.partInfo;
     return result;
 }
 Result<Value> perform(Operation op, const Args& args, Context& ctx,
@@ -1025,7 +1047,10 @@ void registerMusicCommands(cmd::Registry& registry) {
                  Value("<any>"), "empty"}};
         }
         command.description +=
-            " For small revisions use patch, an array of {old,new} replacements against the "
+            " Use part with a MIDI item to read its played notes and pedal lengths via part(). "
+            "A write saves those notes. Omit part to use that copy, or select the item again "
+            "to update it. This works alongside an audio input. "
+            "For small revisions use patch, an array of {old,new} replacements against the "
             "original text. Give line and optional byte column to disambiguate a match. "
             "An item patch keeps compatible settings the player changed. Guard it with "
             "expect_hash from music.get's recipe_hash.";
@@ -1049,7 +1074,7 @@ void registerMusicCommands(cmd::Registry& registry) {
             "against the original output hash. It ignores take FX and playback settings. "
             "Pass recipe_hash as expect_hash when changing a program. For MIDI, can_keep_edits "
             "reports whether the original notes are available. Guard the performance with "
-            "midi_hash.";
+            "midi_hash. part.status compares the saved part with its source item.";
         get.args = refSchema();
         get.errors = {
             {"music.missing", "the active take has no generator", "activate a music take"}};
@@ -1076,6 +1101,7 @@ void registerMusicCommands(cmd::Registry& registry) {
                                          {"recipe", model::toJson(*take.music)},
                                          {"recipe_hash", music_code::recipeHash(*take.music)},
                                          {"modified", hash != take.music->outputHash}});
+            if (take.music->part) result["part"] = music_code::describePart(s, *take.music->part);
             if (midi) {
                 result["midi_hash"] = hash;
                 result["can_keep_edits"] =

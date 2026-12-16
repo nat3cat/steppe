@@ -105,6 +105,8 @@ const auto& headerSchema() {
             .defaultValue(1)
             .field("controls", &LibraryScore::controls, schema::mapOf<double>(schema::number()))
             .defaultValue(Controls{})
+            .field("uses_part", &LibraryScore::usesPart)
+            .defaultValue(false)
             .field("material", &LibraryScore::material)
             .defaultValue(false)
             .build();
@@ -164,7 +166,8 @@ Result<Document> decode(std::string bytes) {
 Result<std::string> encode(const LibraryScore& score, Value header) {
     SUPPLE_TRY(valid(score));
     // Carry unrecognised header fields through a guarded replacement.
-    for (auto key : {"schema", "language", "about", "length", "seed", "controls", "material"})
+    for (auto key :
+         {"schema", "language", "about", "length", "seed", "controls", "material", "uses_part"})
         header.asObject().erase(key);
     const auto settings = headerSchema().encode(score);
     for (const auto& field : settings.asObject()) header[field.key] = field.value;
@@ -232,6 +235,7 @@ Value summary(const std::string& name, const LibraryScore& score) {
                           {"length", score.length},
                           {"seed", score.seed},
                           {"material", score.material},
+                          {"uses_part", score.usesPart},
                           {"has_functions", score.functions > 0}});
 }
 
@@ -248,7 +252,7 @@ struct Save {
     std::optional<double> length;
     std::optional<int> seed;
     std::optional<Controls> controls;
-    std::optional<bool> material;
+    std::optional<bool> material, usesPart;
 };
 
 // Bound the page and its reads even if a folder holds many large programs.
@@ -338,6 +342,7 @@ Result<LibraryScore> capture(const Save& args, EngineApp& host) {
         score.seed = recipe.seed;
         score.length = recipe.length;
         score.material = recipe.input.has_value();
+        score.usesPart = recipe.part.has_value();
         for (const auto& c : recipe.controls)
             if (c.value != c.initial) score.controls[c.name] = c.value;
     } else
@@ -346,6 +351,7 @@ Result<LibraryScore> capture(const Save& args, EngineApp& host) {
     if (args.seed) score.seed = *args.seed;
     if (args.length) score.length = *args.length;
     if (args.material) score.material = *args.material;
+    if (args.usesPart) score.usesPart = *args.usesPart;
     if (args.controls)
         for (const auto& [name, value] : *args.controls) score.controls[name] = value;
     SUPPLE_TRY(valid(score));
@@ -437,6 +443,7 @@ Result<Value> save(const Save& args, Context& ctx) {
             if (!args.seed) score->seed = old->score.seed;
             if (!args.controls) score->controls = old->score.controls;
             if (!args.material) score->material = old->score.material;
+            if (!args.usesPart) score->usesPart = old->score.usesPart;
         }
     }
     auto bytes = encode(*score, old ? old->header : Value::object());
@@ -493,7 +500,8 @@ void registerLibrary(cmd::Registry& registry) {
         cmd.summary = "Browse saved music programs without running them.";
         cmd.description =
             "Each entry gives its name, hash, length, seed, description and whether it has "
-            "functions or used material. Check skipped for invalid files and pass next as after "
+            "functions, a recording or a MIDI part. Check skipped for invalid files and pass next "
+            "as after "
             "for another page.";
         cmd.tags = {"music", "library"};
         cmd.examples = {{"Find glass sounds", j(R"({"search":"glass"})"), Value("<any>"), "empty"}};
@@ -526,8 +534,10 @@ void registerLibrary(cmd::Registry& registry) {
             schema::object<Save>("music_library_save")
                 .field("name", &Save::name, title)
                 .field("source", &Save::source, schema::string().minLength(1).maxLength(65536))
-                .field("item", &Save::item,
-                       idArg("it", "copy this take's program and settings without the recording"))
+                .field(
+                    "item", &Save::item,
+                    idArg("it",
+                          "copy this take's program and settings without recordings or MIDI parts"))
                 .field("automation_item", &Save::automation,
                        idArg("ai", "Copy a drawing's program and settings."))
                 .field("about", &Save::about, schema::string().maxLength(256))
@@ -536,6 +546,9 @@ void registerLibrary(cmd::Registry& registry) {
                 .field("controls", &Save::controls, schema::mapOf<double>(schema::number()))
                 .field("material", &Save::material,
                        schema::boolean().doc("Suggest choosing a recording. No binding is saved."))
+                .field("uses_part", &Save::usesPart,
+                       schema::boolean().doc(
+                           "Default to the selected MIDI part’s length. No notes are saved."))
                 .field("expect_hash", &Save::expect,
                        schema::string().pattern("^sha256:[a-f0-9]{64}$",
                                                 "a program hash from music.library.get"))
@@ -544,7 +557,8 @@ void registerLibrary(cmd::Registry& registry) {
         cmd.description =
             "Give source, item or automation_item. No execution or project edit. The library "
             "stores source, length, "
-            "seed and controls, never a recording or project reference. Replacing different "
+            "seed and controls. It leaves out recordings, MIDI parts and project references. "
+            "Replacing different "
             "contents requires expect_hash from music.library.get. Project undo does not change "
             "library files.";
         cmd.tags = {"music", "library"};

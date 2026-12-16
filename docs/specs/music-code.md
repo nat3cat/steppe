@@ -56,7 +56,8 @@ strike when scheduling it. The song supplies tempo throughout.
 The result is a plain ordered list of tables, one per canonical MIDI note.
 Each has `beat` and `duration` in item-relative quarter beats, `key` in
 MIDI semitones, `velocity` in 1–127, `channel` in 1–16, `voice` from the
-notation and a one-based `line` in the Lua source. `bar` (one-based) and
+notation and a one-based `line` in the Lua source. For notation, `ring`
+equals `duration` and `release_velocity` is zero. `bar` (one-based) and
 `beat_in_bar` (quarter beats from zero) locate the original note relative
 to the item's first bar, even for a pickup. They do not change when a
 program retimes a note. Use the writing token
@@ -266,15 +267,18 @@ read the comparison sequences.
 2. Match original notes to the new program before considering additions.
    Protect identical notes first. Next match the same key, channel and
    onset, then allow up to 120 ticks of movement. Each candidate must be
-   unique in both directions. If the order of the remaining attacks on a
-   key differs, require an isolated match within 240 ticks on both sides.
+   unique in both directions and have no rival within twice the distance
+   moved. If the order of the remaining attacks on a key differs, require
+   an isolated match within 240 ticks on both sides. A moved deletion
+   with an unclaimed rival within 240 ticks in either direction is a
+   conflict. Check this neighbourhood across the played seam on loops.
 3. Omit the new counterpart of each removed note. Keep the player's
    additions at their own times. A new, still unclaimed strike that
    matches an addition by the same rules and overlaps it is absorbed.
    The player's complete note wins.
 4. For a removal without a match, refuse if an unclaimed new attack
    overlaps on that channel or lies within 240 ticks on that key and
-   channel. Otherwise the removal is satisfied. A later revision can
+   channel, including across a loop seam. Otherwise the removal is satisfied. A later revision can
    bring that note back. Also refuse a new same-key overlap with a
    played addition, including a moved or extended gate entering the
    player's note. Existing overlaps may stay.
@@ -473,6 +477,78 @@ and its overlap to set the voice limit. One MIDI velocity cannot vary gain
 and articulation independently. The copy reports compromises in dynamics,
 pan, fine tuning and polyphony. The original take keeps the full mix.
 
+## Working from a MIDI part
+
+[ADR-0126](../decisions/0126-a-played-part.md) defines the copy that
+a score can read alongside its audio `input`. A part is a performance
+of one visible MIDI item. Lua receives ordinary numbers and tables.
+
+### Capture and refresh
+
+`music.check`, `music.preview`, `music.trace`, `music.instrument`,
+`music.write` and `music.automate` take an optional `part`.
+
+- A MIDI item ID requests a fresh reading. For a new score it supplies
+  the start unless `bar` or `position` is given, and the length unless
+  `length` is given. A library program keeps its example length unless
+  marked `uses_part`. An existing target retains its own placement and
+  period. Reading a part never moves the original.
+- Omit `part` to keep the target's saved performance, even when changing
+  the program. Supply the original ID again to refresh. Choose `"none"`
+  to clear it, or a reference like `"saved:tk_1"` or `"saved:ai_1"`
+  to borrow a stored copy. Such a reference supplies the length under
+  the same rule but never the start.
+- A take or drawing stores the [part](session-model.md#take-music-recipes-schema-225)
+  by value. Opening, playing and replaying the result need no source
+  item. History remaps the item hint when merging a branch. Only a fresh
+  capture depends on that item's current state. A job borrowing a saved
+  part requires that saved copy still to be present and unchanged at
+  publication.
+- A result with a part, including `music.get`, has a top-level `part`
+  with `item`, `length`, `notes` and `controls` counts, `hash` and
+  `status`. Count excluded system-exclusive messages in `ignored_sysex`
+  when present. The hash covers the canonical sequence, independent of
+  the item and excluded messages. `expect_part_hash` requires that hash
+  on the performance being read, or gives `music.stale`. A saved copy
+  has its own hash even when the source has changed.
+- `current` means the same notes, controls and period, `changed` means
+  different performance data, `missing` means the original item has gone
+  and `unavailable` means it can no longer be read as a part. These
+  readings refer to the evaluation snapshot. A moved item can remain
+  current. The recipe hash also includes the advisory item ID.
+
+### Timing and controllers
+
+Read the active MIDI take even on a muted item. Use the visible span,
+offset and speed. Unroll each pass and resolve following pitches in
+the song at that pass. A note held across the left cut starts at zero.
+Use the item in isolation, before track effects. Round to 960 PPQ and
+keep events inside the span, including one tick for a zero gate or an
+attack rounded onto the end. Reject a rounded span outside one tick
+through 4096 quarter beats. Limit the unfolded part to 4096 notes and
+4096 controller events separately. Bound the walks before allocating
+the full output. Oversize or unavailable parts give `music.part`.
+
+`part_beats` is the captured length, or zero with no part. Each `part()`
+returns a fresh phrase list, with `voice` of the form `ch1` through
+`ch16` and `line` at the call. `part(fallback)` returns that table as
+given if unbound. An empty bound part still takes precedence. A missing
+part without a fallback gives `music.part`. `part_controls()` reads a
+fresh list of `{beat, channel, kind, number, value}` with one-based
+channels. Kinds are `cc`, `program`, `pressure`, `poly` and `bend`.
+Only CC and poly pressure use `number`. Pitch bend ranges from −8192 to 8191.
+The two readers together can return 65,536 entries in up to 256 reads.
+
+`duration` measures the finger gate. `ring` includes a damper held at
+note-off (CC64 at least 64, same channel). End the extension at pedal-up,
+the next attack of that key on that channel or the end of the part.
+A note-off precedes a pedal change at its tick. No controller is chased
+from before the cut. `play` and `note` use the finger gate by default.
+Writing `note(part())` carries note-off velocities and emits only notes.
+Use `song_bar(beat)` for the one-based project bar and quarter beats
+from its downbeat. The note's own `bar` and `beat_in_bar` share the
+item-local convention of `phrase` even at an off-grid start.
+
 ## Working from a recording
 
 Use `input:"it_1"` on a music action to select the interval covered by the
@@ -578,8 +654,8 @@ separate homes.
   settings header and any byte-order mark in the hash.
 - `music.library.save` is an action. Supply a name and `source`, an `item`
   with music on its active take or an `automation_item`. With an item it copies the source,
-  length, seed and changed controls. The material flag records only whether
-  a recording was used. None of these operations runs the program, changes
+  length, seed and changed controls. `material` and `uses_part` say whether
+  a recording or MIDI part was used. The file contains neither binding. None of these operations runs the program, changes
   the session or clears redo.
 - Identical saves can reuse a file. Replacing different contents requires
   `expect_hash` matching the current file. On a guarded replacement from
@@ -594,8 +670,8 @@ separate homes.
   `library_hash` refuses a changed revision. Explicit arguments override
   saved settings. Saved controls that have disappeared or no longer fit
   their ranges revert to the program's defaults. With an existing item the
-  period and recording come from that take. The caller can change the
-  recording explicitly with `input`. All written takes are self-contained
+  period, recording and part come from that take. The caller can change the
+  recording or performance explicitly with `input` or `part`. All written takes are self-contained
   with respect to the library.
 
 ### Program files
@@ -617,7 +693,8 @@ this header uses the defaults. A minimal header looks like this.
 
 Optional fields are `about` (single line, 256 UTF-8 bytes), `length`
 (4 beats), `seed` (1), `controls` (up to 64 name/value pairs, initially
-empty) and `material` (false). Get strips the header before returning text.
+empty), `material` and `uses_part` (both false). Get strips the header
+before returning text.
 With `part:"functions"` it returns just the nonblank prefix before the first
 standalone `-- @example` line, omitting that line. Surrounding spaces or
 tabs and LF or CRLF work. Markers inside strings and long comments are

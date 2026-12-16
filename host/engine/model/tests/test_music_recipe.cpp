@@ -107,6 +107,41 @@ midi::Sequence originalNotes() {
     return q;
 }
 
+constexpr Id kGone{Kind::Item, 999};  // no item of the rig's
+
+// A saved performance at every edge the rules allow: chords, a note that ends with the part,
+// all kinds of control, and two values in a row for one controller on one tick.
+MusicPart performance() {
+    using midi::ControlKind;
+    MusicPart p;
+    p.item = kGone;
+    p.ignoredSysex = 2;
+    p.sequence.length = 3840;
+    p.sequence.notes = {{0, 480, 0, 60, 100, 0},
+                        {0, 1, 0, 64, 1, 127},
+                        {0, 1, 1, 64, 1, 127},
+                        {3839, 1, 15, 127, 127, 33}};
+    p.sequence.controls = {
+        {0, ControlKind::CC, 0, 64, 127},           {0, ControlKind::CC, 0, 64, 0},
+        {0, ControlKind::ProgramChange, 0, 0, 5},   {0, ControlKind::ChannelPressure, 0, 0, 127},
+        {0, ControlKind::PolyPressure, 0, 60, 80},  {0, ControlKind::PitchBend, 0, 0, -8192},
+        {3839, ControlKind::PitchBend, 15, 0, 8191}};
+    return p;
+}
+
+MusicRecipe partRecipe() {
+    MusicRecipe r = recipe();
+    r.part = performance();
+    return r;
+}
+
+std::function<void(MusicRecipe&)> onPart(std::function<void(MusicPart&)> edit) {
+    return [edit = std::move(edit)](MusicRecipe& r) {
+        r.part = performance();
+        edit(*r.part);
+    };
+}
+
 Result<Session> withBase(const Session& s, Id source, std::optional<midi::Sequence> base) {
     EditTxn t(s, s.version + 1);
     t.modify<MidiSource>(source, [&](MidiSource& m) { m.musicBase = std::move(base); });
@@ -173,6 +208,56 @@ const std::vector<BadRecipe>& badRecipes() {
          [](auto& r) { r.controls[1].minimum = r.controls[1].maximum; }},
         {"initial below", "/controls/1/initial", [](auto& r) { r.controls[1].initial = -5; }},
         {"value above", "/controls/1/value", [](auto& r) { r.controls[1].value = 9; }},
+        {"part from a track", "/part/item", onPart([](auto& p) { p.item = kMaster; })},
+        {"part from no item", "/part/item", onPart([](auto& p) { p.item.n = 0; })},
+        {"negative ignored sysex", "/part/ignored_sysex",
+         onPart([](auto& p) { p.ignoredSysex = -1; })},
+        {"part at another resolution", "/part/sequence/ppq",
+         onPart([](auto& p) { p.sequence.ppq = 480; })},
+        {"part without length", "/part/sequence/length",
+         onPart([](auto& p) { p.sequence.length = 0; })},
+        {"part of negative length", "/part/sequence/length",
+         onPart([](auto& p) { p.sequence.length = -1; })},
+        {"long part", "/part/sequence/length",
+         onPart([](auto& p) { p.sequence.length = 4096 * 960 + 1; })},
+        {"sysex in a part", "/part/sequence/sysex",
+         onPart([](auto& p) { p.sequence.sysex = originalNotes().sysex; })},
+        {"too many notes", "/part/sequence/notes", onPart([](auto& p) {
+             p.sequence.length = 4097;
+             p.sequence.notes.clear();
+             for (int i = 0; i < 4097; ++i) p.sequence.notes.push_back({i, 1, 0, 60, 100, 0});
+         })},
+        {"too many part controls", "/part/sequence/controls", onPart([](auto& p) {
+             p.sequence.length = 4097;
+             p.sequence.notes.clear();
+             p.sequence.controls.clear();
+             for (int i = 0; i < 4097; ++i)
+                 p.sequence.controls.push_back({i, midi::ControlKind::CC, 0, 1, 0});
+         })},
+        {"note of no length", "/part/sequence/notes/0",
+         onPart([](auto& p) { p.sequence.notes[0].length = 0; })},
+        {"note past the end", "/part/sequence/notes/3",
+         onPart([](auto& p) { p.sequence.notes[3].length = 2; })},
+        {"note at the end", "/part/sequence/notes/3",
+         onPart([](auto& p) { p.sequence.notes[3].start = 3840; })},
+        {"unsorted notes", "/part/sequence/notes/1",
+         onPart([](auto& p) { std::swap(p.sequence.notes[0], p.sequence.notes[1]); })},
+        {"unsorted channels", "/part/sequence/notes/2",
+         onPart([](auto& p) { std::swap(p.sequence.notes[1], p.sequence.notes[2]); })},
+        {"repeated note", "/part/sequence/notes/1",
+         onPart([](auto& p) { p.sequence.notes[1] = p.sequence.notes[0]; })},
+        {"control at the end", "/part/sequence/controls/6",
+         onPart([](auto& p) { p.sequence.controls[6].tick = 3840; })},
+        {"unsorted controls", "/part/sequence/controls/3",
+         onPart([](auto& p) { std::swap(p.sequence.controls[2], p.sequence.controls[3]); })},
+        {"repeated control", "/part/sequence/controls/1",
+         onPart([](auto& p) { p.sequence.controls[1] = p.sequence.controls[0]; })},
+        {"numbered program", "/part/sequence/controls/2",
+         onPart([](auto& p) { p.sequence.controls[2].number = 1; })},
+        {"numbered pressure", "/part/sequence/controls/3",
+         onPart([](auto& p) { p.sequence.controls[3].number = 1; })},
+        {"numbered bend", "/part/sequence/controls/5",
+         onPart([](auto& p) { p.sequence.controls[5].number = 1; })},
     };
     return cases;
 }
@@ -483,4 +568,199 @@ TEST_CASE("music recipe: history, branches and ID remaps keep it") {
     const std::map<Id, Id> remap{{*Id::parse("tr_1"), *Id::parse("tr_9")}};
     CHECK(remapIds(toJson(recipe()), schemaOf<MusicRecipe>().jsonSchema(), remap) ==
           toJson(recipe()));
+}
+
+TEST_CASE("music part: a take and an automation item save one whose item is gone") {
+    const Rig r = rig();
+    REQUIRE_FALSE(r.s.items.find(kGone));
+    const MusicRecipe held = partRecipe();
+    midi::Sequence canonical = held.part->sequence;
+    canonical.canonicalize();
+    REQUIRE(canonical == held.part->sequence);
+    Session s = r.s;
+    for (Id owner : {r.midiTake, r.audioTake, r.clipTake, r.autoItem})
+        s = requireValue(withMusic(s, owner, held));
+    const std::string bytes = serializeProject(s);
+    std::vector<schema::Warning> warnings;
+    const Session again = requireValue(parseProject(bytes, &warnings));
+    CHECK(warnings.empty());
+    for (Id take : {r.midiTake, r.audioTake, r.clipTake})
+        CHECK(again.takes.find(take)->music == held);
+    CHECK(again.autoItems.find(r.autoItem)->music == held);
+    CHECK(serializeProject(again) == bytes);
+
+    const auto written = toJson(held);
+    REQUIRE(written.find("part"));
+    const auto expected = json::parse(R"({
+        "item": "it_999",
+        "sequence": {
+            "ppq": 960, "length": 3840,
+            "notes": [[0, 480, 1, 60, 100, 0], [0, 1, 1, 64, 1, 127], [0, 1, 2, 64, 1, 127],
+                      [3839, 1, 16, 127, 127, 33]],
+            "controls": [[0, "cc", 1, 64, 127], [0, "cc", 1, 64, 0], [0, "program", 1, 0, 5],
+                         [0, "pressure", 1, 0, 127], [0, "poly", 1, 60, 80],
+                         [0, "bend", 1, 0, -8192], [3839, "bend", 16, 0, 8191]]},
+        "ignored_sysex": 2})")
+                              .value();
+    CHECK(*written.find("part") == expected);
+}
+
+TEST_CASE("music part: absent members, and the limits themselves") {
+    CHECK_FALSE(toJson(recipe()).find("part"));
+    CHECK_FALSE(requireValue(schemaOf<MusicRecipe>().decode(toJson(recipe()))).part);
+
+    MusicRecipe plain = partRecipe();
+    plain.part->ignoredSysex = 0;
+    const auto written = toJson(plain);
+    REQUIRE(written.find("part"));
+    CHECK_FALSE(written.find("part")->find("ignored_sysex"));
+    CHECK(requireValue(schemaOf<MusicRecipe>().decode(written)) == plain);
+    for (const char* key : {"item", "sequence"}) {
+        CAPTURE(key);
+        auto missing = written;
+        missing["part"].asObject().erase(key);
+        CHECK(errorAt(requireError(schemaOf<MusicRecipe>().decode(missing)),
+                      std::string("/part/") + key));
+    }
+
+    const Rig r = rig();
+    MusicRecipe silent = partRecipe();
+    silent.part->sequence = {};
+    silent.part->sequence.length = 1;
+    MusicRecipe full = silent;
+    full.part->sequence.length = 4096 * 960;
+    for (int i = 0; i < 4096; ++i) {
+        full.part->sequence.notes.push_back({i * 960, 960, 0, 60, 100, 0});
+        full.part->sequence.controls.push_back({i * 960, midi::ControlKind::CC, 0, 1, i % 128});
+    }
+    for (const MusicRecipe& held : {silent, full}) {
+        const Session s = requireValue(withMusic(r.s, r.midiTake, held));
+        const Session again = requireValue(parseProject(serializeProject(s)));
+        CHECK(again.takes.find(r.midiTake)->music == held);
+    }
+}
+
+TEST_CASE("music part: a commit refuses an event no MIDI message can carry") {
+    const Rig r = rig();
+    const auto most = std::numeric_limits<std::int64_t>::max();
+    const auto refused = [&](const MusicPart& bad, const std::string& path) {
+        MusicRecipe held = recipe();
+        held.part = bad;
+        for (const auto& [owner, map] :
+             {std::pair{r.midiTake, "/takes/"}, std::pair{r.autoItem, "/automation_items/"}}) {
+            const Error e = requireError(withMusic(r.s, owner, held));
+            CHECK(e.code == "model.invariant");
+            CHECK(errorAt(e, map + owner.str() + "/music/part/sequence" + path));
+        }
+    };
+    const std::vector<std::function<void(midi::Note&)>> notes = {
+        [](auto& n) { n.start = -1; },       [=](auto& n) { n.start = most; },
+        [](auto& n) { n.length = -1; },      [=](auto& n) { n.length = most; },
+        [](auto& n) { n.channel = 16; },     [](auto& n) { n.pitch = 128; },
+        [](auto& n) { n.velocity = 0; },     [](auto& n) { n.velocity = 128; },
+        [](auto& n) { n.offVelocity = 128; }};
+    for (std::size_t i = 0; i < notes.size(); ++i) {
+        CAPTURE(i);
+        MusicPart bad = performance();
+        notes[i](bad.sequence.notes[0]);
+        refused(bad, "/notes/0");
+    }
+    // The control at `index` of the performance has the kind each case is about.
+    struct BadControl {
+        std::size_t index;
+        std::function<void(midi::Control&)> edit;
+    };
+    const std::vector<BadControl> controls = {
+        {0, [](auto& c) { c.tick = -1; }},
+        {0, [=](auto& c) { c.tick = most; }},
+        {0, [](auto& c) { c.channel = 16; }},
+        {0, [](auto& c) { c.kind = static_cast<midi::ControlKind>(5); }},
+        {0, [](auto& c) { c.number = 128; }},
+        {0, [](auto& c) { c.value = 128; }},
+        {0, [](auto& c) { c.value = -1; }},
+        {2, [](auto& c) { c.value = 128; }},
+        {3, [](auto& c) { c.value = -1; }},
+        {4, [](auto& c) { c.number = 128; }},
+        {4, [](auto& c) { c.value = 128; }},
+        {5, [](auto& c) { c.value = -8193; }},
+        {6, [](auto& c) { c.value = 8192; }}};
+    for (std::size_t i = 0; i < controls.size(); ++i) {
+        CAPTURE(i);
+        MusicPart bad = performance();
+        controls[i].edit(bad.sequence.controls[controls[i].index]);
+        refused(bad, "/controls/" + std::to_string(controls[i].index));
+    }
+}
+
+TEST_CASE("music part: a file refuses a malformed one at its member") {
+    const Rig r = rig();
+    const auto refused = [&](const char* text, const std::string& path) {
+        CAPTURE(text);
+        auto music = toJson(recipe());
+        music["part"] = json::parse(text).value();
+        auto doc = projectToJson(r.s);
+        doc["takes"][r.midiTake.str()]["music"] = music;
+        CHECK(errorAt(requireError(parseProject(json::writeCanonical(doc))),
+                      "/takes/" + r.midiTake.str() + "/music/part" + path));
+        doc = projectToJson(r.s);
+        doc["automation_items"][r.autoItem.str()]["music"] = music;
+        CHECK(errorAt(requireError(parseProject(json::writeCanonical(doc))),
+                      "/automation_items/" + r.autoItem.str() + "/music/part" + path));
+    };
+    refused(R"("it_1")", "");
+    refused(R"({"item": "bass.mid", "sequence": {"length": 960}})", "/item");
+    refused(R"({"item": 1, "sequence": {"length": 960}})", "/item");
+    refused(R"({"item": "it_1", "sequence": []})", "/sequence");
+    refused(R"({"item": "it_1", "sequence": {}})", "/sequence/length");
+    refused(R"({"item": "it_1", "sequence": {"length": 960}, "ignored_sysex": 0.5})",
+            "/ignored_sysex");
+    refused(R"({"item": "it_1", "sequence": {"length": 960, "notes": [[0, 1, 17, 60, 1]]}})",
+            "/sequence/notes/0/2");
+    refused(R"({"item": "it_1", "sequence": {"length": 960, "notes": [[0, 1, 1, 60, 0]]}})",
+            "/sequence/notes/0/4");
+    refused(R"({"item": "it_1", "sequence": {"length": 960, "controls": [[0, "knob", 1, 1, 1]]}})",
+            "/sequence/controls/0/1");
+    refused(
+        R"({"item": "it_1", "sequence": {"length": 960, "controls": [[0, "bend", 1, 0, 8192]]}})",
+        "/sequence/controls/0/4");
+}
+
+TEST_CASE("music part: history counts its events, and branches and ID remaps keep it") {
+    const Rig r = rig();
+    const MusicRecipe held = partRecipe();
+    const auto heap = held.part->sequence.notes.size() * sizeof(midi::Note) +
+                      held.part->sequence.controls.size() * sizeof(midi::Control);
+    for (Id owner : {r.midiTake, r.autoItem}) {
+        const Session without = requireValue(withMusic(r.s, owner, recipe()));
+        const Session with = requireValue(withMusic(r.s, owner, held));
+        CHECK(VersionStore(with).retainedBytes() == VersionStore(without).retainedBytes() + heap);
+    }
+
+    VersionStore vs(r.s);
+    REQUIRE(vs.createBranch("part", "main"));
+    REQUIRE(vs.switchBranch("part"));
+    EditTxn t(*vs.head(), vs.nextVersion());
+    t.modify<Take>(r.midiTake, [&](Take& x) { x.music = held; });
+    t.modify<AutomationItem>(r.autoItem, [&](AutomationItem& x) { x.music = held; });
+    auto changes = t.changes();
+    Session next = requireValue(t.commit());
+    REQUIRE(vs.commit(std::move(next), {"music", "test", {}, {}}, std::move(changes), {}));
+    const auto opened = requireValue(parseProjectFile(serializeProjectFile(vs)));
+    CHECK_FALSE(opened.branchesDropped);
+    CHECK_FALSE(opened.store.head("main")->takes.find(r.midiTake)->music);
+    CHECK(opened.store.head("part")->takes.find(r.midiTake)->music == held);
+    CHECK(opened.store.head("part")->autoItems.find(r.autoItem)->music == held);
+
+    // A branch replay follows the origin to its new ID, and changes nothing else.
+    const Id moved{Kind::Item, 1234};
+    const std::map<Id, Id> remap{{kGone, moved}};
+    MusicRecipe expected = held;
+    expected.part->item = moved;
+    CHECK(remapIds(toJson(held), schemaOf<MusicRecipe>().jsonSchema(), remap) == toJson(expected));
+    const auto onTake = [](const MusicRecipe& music) {
+        Take take;
+        take.music = music;
+        return toJson(take);
+    };
+    CHECK(remapIds(onTake(held), schemaOf<Take>().jsonSchema(), remap) == onTake(expected));
 }

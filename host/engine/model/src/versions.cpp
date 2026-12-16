@@ -538,6 +538,14 @@ std::uint64_t jsonBytes(const json::Value& v) {
         for (const auto& x : v.asObject()) bytes += x.key.size() + jsonBytes(x.value);
     return bytes;
 }
+// What a sequence holds outside its own struct.
+std::uint64_t sequenceHeapBytes(const midi::Sequence& s) {
+    std::uint64_t bytes = s.notes.size() * sizeof(midi::Note) +
+                          s.controls.size() * sizeof(midi::Control) +
+                          s.sysex.size() * sizeof(midi::Sysex);
+    for (const auto& event : s.sysex) bytes += event.bytes.size();
+    return bytes;
+}
 template <class T>
 std::uint64_t objectBytes(const T& v) {
     std::uint64_t bytes = sizeof(v);
@@ -558,18 +566,11 @@ std::uint64_t objectBytes(const T& v) {
             bytes += v.music->language.size() + v.music->source.size() + v.music->outputHash.size();
             bytes += sizeof(TempoPointObj) * v.music->tempo.size();
             if (v.music->input) bytes += v.music->input->hash.size();
+            if (v.music->part) bytes += sequenceHeapBytes(v.music->part->sequence);
             for (const auto& c : v.music->controls) bytes += sizeof(c) + c.name.size();
         }
     if constexpr (requires { v.patch; })
         if (v.patch) bytes += jsonBytes(*v.patch);
-    return bytes;
-}
-// What a sequence holds outside its own struct.
-std::uint64_t sequenceHeapBytes(const midi::Sequence& s) {
-    std::uint64_t bytes = s.notes.size() * sizeof(midi::Note) +
-                          s.controls.size() * sizeof(midi::Control) +
-                          s.sysex.size() * sizeof(midi::Sysex);
-    for (const auto& event : s.sysex) bytes += event.bytes.size();
     return bytes;
 }
 std::uint64_t objectBytes(const MidiSource& v) {

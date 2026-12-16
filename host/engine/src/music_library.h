@@ -13,7 +13,7 @@ struct LibraryScore {
     double length = 4;
     int seed = 1;
     std::map<std::string, double> controls;
-    bool material = false;
+    bool material = false, usesPart = false;
     // End of the function prelude in bytes. Zero means no example marker.
     std::size_t functions = 0;
 };

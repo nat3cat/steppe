@@ -275,7 +275,7 @@ Status current(EngineApp& host, const Request& work) {
     if (!checkRenderTarget(host, work.target) || now.timeMap != old.timeMap ||
         now.contextView != old.contextView || now.project->sampleRate != old.project->sampleRate ||
         host.mediaDir() != work.mediaDir || host.projectDir() != work.projectDir ||
-        !inputCurrent(work, now))
+        !inputCurrent(work, now) || !partCurrent(work, now))
         return stale();
     if (work.item) {
         const auto* before = old.items.find(*work.item);

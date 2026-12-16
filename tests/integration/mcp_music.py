@@ -12,12 +12,12 @@ from mcp_stdio import Connection, mirrored, spawn
 from processes import stop
 
 
-def examples(gestures=False, material=False):
+def examples(gestures=False, material=False, part=False):
     guide = Path(__file__).resolve().parents[2] / "skill/guides/music-code.md"
-    fence = "~~~~" if material else "~~~" if gestures else "```"
+    fence = "~~~~~" if part else "~~~~" if material else "~~~" if gestures else "```"
     snippets = re.findall(rf"^{fence}lua\n(.*?)^{fence}$", guide.read_text(encoding="utf-8"),
                           flags=re.MULTILINE | re.DOTALL)
-    assert len(snippets) >= (1 if gestures or material else 4), "missing music code guide examples"
+    assert len(snippets) >= (1 if gestures or material or part else 4), "missing music code guide examples"
     return snippets
 
 
@@ -232,6 +232,26 @@ def main():
             assert made["edits"] == heard["edits"]
             assert saved(part)["modified"] and saved(part)["take"] != player["take"]
             assert mirrored(run("check", item=part, edits="keep"))["edits"]["unchanged"]
+
+            # An independent performance and a recording drive the same voice.
+            mcp.tool("exec", {"command": "midi.edit", "args": {
+                "item": part, "ops": [{"op": "cc.set", "number": 64, "points": [
+                    {"beat": .2, "value": 127}, {"beat": 1.85, "value": 0}]}]}})
+            answer = next(s["source"] for s in starters if s["name"] == "After the pedal")
+            performance = mirrored(run("check", part=part, source=answer, outline=True))
+            assert performance["part"]["notes"] == 3 and performance["part"]["controls"] == 2
+            assert performance["outline"][0]["length"] == 1.85
+            for code in examples(part=True):
+                settings = dict(part=part, input=original, source=code,
+                                expect_part_hash=performance["part"]["hash"])
+                read = mirrored(run("check", **settings))
+                assert read["report"]["First pedal or controller"]["number"] == 64
+                played = mirrored(run("preview", preview=False, **settings))
+                assert 0 < played["peak"] < 1 and played["part"] == read["part"]
+                response = mirrored(run("write", new_track=True, **settings))
+                assert saved(response["item"])["part"] == read["part"]
+                entry = mirrored(run("library.save", name="Bellows", item=response["item"]))
+                assert entry["material"] and entry["uses_part"] and "part" not in entry
 
             # The two players trade the same notes at different speeds. Both
             # the reveal and the stolen phrase come from the written bars.

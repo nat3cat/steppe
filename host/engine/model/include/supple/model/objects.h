@@ -370,6 +370,15 @@ struct MusicInput {
     int frames = 0;
     bool operator==(const MusicInput&) const = default;
 };
+// A MIDI performance the code read, held by value: one period as the host resolved and
+// unrolled it, at 960 PPQ in `Sequence::canonicalize` order. Rendering again reads only
+// `sequence`. `item` is a hint to where it came from and may name an item that is gone.
+struct MusicPart {
+    Id item;
+    midi::Sequence sequence;
+    int ignoredSysex = 0;  // messages the host left out: `sequence` holds none
+    bool operator==(const MusicPart&) const = default;
+};
 
 struct MusicRecipe {
     std::string language = "lua/1", source;  // a language this build does not know is kept
@@ -383,6 +392,7 @@ struct MusicRecipe {
     double origin = 0;
     std::vector<TempoPointObj> tempo;
     std::optional<MusicInput> input;
+    std::optional<MusicPart> part = std::nullopt;
     bool operator==(const MusicRecipe&) const = default;
 };
 

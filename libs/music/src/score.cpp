@@ -118,6 +118,14 @@ int beatOfBar(lua_State* L) {
 double beat(lua_State* L, int index) {
     return range(L, index, 0, 4096, "use an item-relative beat in 0..4096");
 }
+int songBar(lua_State* L) {
+    arity(L, 1, 1, "use song_bar(beat) for the project bar and quarter beats since its start");
+    const auto& c = builder(L).context;
+    const auto p = c.tempo.barBeat(c.position + beat(L, 1));
+    lua_pushinteger(L, p.bar);
+    lua_pushnumber(L, p.quarters);
+    return 2;
+}
 int seconds(lua_State* L) {
     arity(L, 1, 2, "use seconds(beats [, starting_beat])");
     const double start = lua_gettop(L) == 2 ? beat(L, 2) : 0;
@@ -406,7 +414,8 @@ int addEvent(lua_State* L, Event event, int root, int channel, bool pitched) {
                                .withLoc({event.line, 1}));
         score.midi->notes.push_back({startTick, noteTicks, static_cast<std::uint8_t>(channel - 1),
                                      static_cast<std::uint8_t>(key),
-                                     static_cast<std::uint8_t>(velocity), 0});
+                                     static_cast<std::uint8_t>(velocity),
+                                     static_cast<std::uint8_t>(event.releaseVelocity)});
         event.channel = channel;
         event.gain = .17 * event.velocity;
         voice = b.midiVoice;
@@ -471,6 +480,7 @@ void bindScore(lua_State* L) {
     lua_register(L, "seconds", seconds);
     lua_register(L, "beat_at", beatAt);
     lua_register(L, "bar", beatOfBar);
+    lua_register(L, "song_bar", songBar);
     lua_register(L, "phrase", phrase);
     lua_register(L, "bpm", bpm);
     lua_register(L, "by_key", byKey);

@@ -860,7 +860,8 @@ Status detail::mergeMidi(const model::Session& s, model::EditTxn& txn, const std
 }
 
 void detail::heardMidi(const model::Session& s, const model::Item& it, const model::Take& take,
-                       const midi::Sequence& seq, double shift, midi::Sequence& out) {
+                       const midi::Sequence& seq, double shift, midi::Sequence& out,
+                       HeardControlsOnly* controlsOnly) {
     const model::ItemSpan span = model::itemSpan(s, it);
     const double itemBeats = s.timeMap->beatAt(span.endSec) - span.startBeat;
     const double rate = take.playrate > 0 ? take.playrate : 1.0;
@@ -876,23 +877,25 @@ void detail::heardMidi(const model::Session& s, const model::Item& it, const mod
         return mapping.itemBeat(static_cast<double>(t) / seq.ppq, pass, looping);
     };
     for (int k = looping ? -1 : 0; k < reps; ++k) {
-        for (const midi::Note& n : seq.notes) {
-            if (looping && n.start >= seq.length) continue;
-            double on = beat(n.start, k);
-            const double off = std::min(itemBeats, beat(n.start + n.length, k));
-            if (on >= itemBeats) continue;
-            if (on < 0) {
-                if (off <= 0) continue;
-                on = 0;  // held into the item's start
+        if (!controlsOnly)
+            for (const midi::Note& n : seq.notes) {
+                if (looping && n.start >= seq.length) continue;
+                double on = beat(n.start, k);
+                const double off = std::min(itemBeats, beat(n.start + n.length, k));
+                if (on >= itemBeats) continue;
+                if (on < 0) {
+                    if (off <= 0) continue;
+                    on = 0;  // held into the item's start
+                }
+                midi::Note note = n;
+                note.start = tick(on);
+                note.length = std::max<std::int64_t>(0, tick(off) - note.start);
+                out.notes.push_back(note);
             }
-            midi::Note note = n;
-            note.start = tick(on);
-            note.length = std::max<std::int64_t>(0, tick(off) - note.start);
-            out.notes.push_back(note);
-        }
         for (const midi::Control& c : seq.controls) {
             const double at = beat(c.tick, k);
             if (at < 0 || at >= itemBeats) continue;
+            if (controlsOnly && out.controls.size() >= controlsOnly->limit) return;
             midi::Control control = c;
             control.tick = tick(at);
             out.controls.push_back(control);
@@ -900,6 +903,10 @@ void detail::heardMidi(const model::Session& s, const model::Item& it, const mod
         for (const midi::Sysex& x : seq.sysex) {
             const double at = beat(x.tick, k);
             if (at < 0 || at >= itemBeats) continue;
+            if (controlsOnly) {
+                ++controlsOnly->ignoredSysex;
+                continue;
+            }
             midi::Sysex sysex = x;
             sysex.tick = tick(at);
             out.sysex.push_back(std::move(sysex));

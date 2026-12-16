@@ -236,4 +236,45 @@ TEST_CASE("music edits: a shorter played period cannot grow to the end of the la
     REQUIRE(bad.loc);
     CHECK(bad.loc->line == 2);
 }
+TEST_CASE("music edits: a rival just outside the matching window can explain a shifted roll") {
+    SUBCASE("the deleted strike has two plausible successors") {
+        Duo d("for _,i in ipairs{720,960,1440} do note(i/960,42,30/960,90) end");
+        d.heard.notes.erase(d.heard.notes.begin());
+        CHECK(requireError(
+                  music::compile("for _,i in ipairs{600,860,1500} do note(i/960,42,30/960,90) end",
+                                 d.context))
+                  .code == "music.edits.conflict");
+    }
+    SUBCASE("a new strike has two plausible predecessors") {
+        Duo d("for _,i in ipairs{720,960,1200,1440} do note(i/960,42,30/960,90) end");
+        d.heard.notes.erase(d.heard.notes.begin() + 1);
+        CHECK(
+            requireError(music::compile(
+                             "for _,i in ipairs{600,860,1340,1500} do note(i/960,42,30/960,90) end",
+                             d.context))
+                .code == "music.edits.conflict");
+    }
+    SUBCASE("an unmatched original at the edge of the sixteenth guards a small shift") {
+        Duo d("note(.75,42,.05) note(1,42,.05) note(2,42,.05)");
+        d.heard.notes.erase(d.heard.notes.begin() + 1);
+        CHECK(requireError(music::compile("note(.99,42,.05) note(2,42,.05)", d.context)).code ==
+              "music.edits.conflict");
+    }
+    SUBCASE("small moves of the whole run remain unambiguous") {
+        Duo d("for i=1,8 do note(i*.25,42,.05) end");
+        d.heard.notes.erase(d.heard.notes.begin() + 3);
+        auto p = d.carry("for i=1,8 do note(i*.25+.02,42,.05) end");
+        REQUIRE(p.score().midi->notes.size() == 7);
+        CHECK(p.score().midi->notes[3].start == 1219);
+    }
+}
+
+TEST_CASE("music edits: a deleted downbeat anticipated at the end of a loop is ambiguous") {
+    Duo d("note(0,42,.02) note(1,42,.02)");
+    d.heard.notes.erase(d.heard.notes.begin());
+    const auto* src = "note(1,42,.02) note(3800/960,42,.02)";
+    CHECK(d.carry(src).score().midi->notes.size() == 2);
+    d.context.edits->loop = true;
+    CHECK(requireError(music::compile(src, d.context)).code == "music.edits.conflict");
+}
 }  // namespace

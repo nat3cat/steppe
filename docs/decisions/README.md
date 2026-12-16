@@ -144,3 +144,4 @@ current state.
 | [0123](0123-gesture-audition.md) | Draw automation and hear a draft in the mix | Accepted |
 | [0124](0124-inside-a-note.md) | Listen inside a note | Accepted |
 | [0125](0125-keeping-a-performance.md) | Keep a player's edits when the score changes | Accepted |
+| [0126](0126-a-played-part.md) | Give a score a copy of a played MIDI part | Accepted |

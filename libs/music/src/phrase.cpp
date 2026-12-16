@@ -102,6 +102,25 @@ void putInt(lua_State* L, const char* key, int n) {
 }
 }  // namespace
 
+void pushPhraseNote(lua_State* L, const midi::Note& n, int first, double beat, double duration,
+                    double ring, std::string_view voice, int origin) {
+    const auto& tempo = builder(L).context.tempo;
+    const auto position = tempo.barBeat(tempo.beatOfBar(first) + beat);
+    lua_createtable(L, 0, 11);
+    put(L, "beat", beat);
+    putInt(L, "bar", position.bar - first + 1);
+    put(L, "beat_in_bar", position.quarters);
+    putInt(L, "key", n.pitch);
+    put(L, "duration", duration);
+    put(L, "ring", ring);
+    putInt(L, "velocity", n.velocity);
+    putInt(L, "release_velocity", n.offVelocity);
+    putInt(L, "channel", n.channel + 1);
+    lua_pushlstring(L, voice.data(), voice.size());
+    lua_setfield(L, -2, "voice");
+    putInt(L, "line", origin);
+}
+
 int phrase(lua_State* L) {
     arity(L, 1, 2, "use phrase('1: C4:q D4:q G4:h' [, first_bar])");
     if (lua_type(L, 1) != LUA_TSTRING)
@@ -143,18 +162,9 @@ int phrase(lua_State* L) {
         const auto& n = sequence.notes[i];
         const auto& src = result->origins[i];
         const auto beat = std::max(0., start) + static_cast<double>(n.start) * tick;
-        const auto position = c.tempo.barBeat(c.tempo.beatOfBar(first) + beat);
-        lua_createtable(L, 0, 9);
-        put(L, "beat", beat);
-        putInt(L, "bar", position.bar - first + 1);
-        put(L, "beat_in_bar", position.quarters);
-        putInt(L, "key", n.pitch);
-        put(L, "duration", static_cast<double>(n.length) * tick);
-        putInt(L, "velocity", n.velocity);
-        putInt(L, "channel", n.channel + 1);
-        lua_pushlstring(L, src.voice.data(), src.voice.size());
-        lua_setfield(L, -2, "voice");
-        putInt(L, "line", location(literal, src.loc, call).line);
+        const auto duration = static_cast<double>(n.length) * tick;
+        pushPhraseNote(L, n, first, beat, duration, duration, src.voice,
+                       location(literal, src.loc, call).line);
         lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
     }
     return 1;
@@ -215,7 +225,7 @@ Performance settings(lua_State* L, int slot, bool midi) {
 
 struct Entry {
     double beat, key, duration, velocity;
-    int channel, line;
+    int channel, line, releaseVelocity;
     bool selected;
 };
 
@@ -229,11 +239,11 @@ Entry readEntry(lua_State* L, std::size_t i, int call, const std::string& voice)
                       "/source", "check this note and any edits made before scheduling it")
                     .withLoc({at, 1}));
     };
-    if (!options(
-            L, slot,
-            {"beat", "key", "duration", "velocity", "channel", "voice", "line", "bar",
-             "beat_in_bar"},
-            "notes use beat, key, duration, velocity, channel, voice, line, bar and beat_in_bar"))
+    if (!options(L, slot,
+                 {"beat", "key", "duration", "velocity", "channel", "voice", "line", "bar",
+                  "beat_in_bar", "ring", "release_velocity"},
+                 "notes use beat, key, duration, velocity, channel, voice, line, bar, beat_in_bar, "
+                 "ring and release_velocity"))
         bad("must be a table with beat, key and duration");
     auto numeric = [&](int field, const char* text) {
         if (lua_type(L, field) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, field))) bad(text);
@@ -274,7 +284,11 @@ Entry readEntry(lua_State* L, std::size_t i, int call, const std::string& voice)
         const char* str = lua_tolstring(L, slot + 5, &bytes);
         selected = voice == std::string_view(str, bytes);
     }
-    return {when, key, duration, velocity, channel, at, selected};
+    const double release =
+        lua_isnil(L, slot + 10) ? 0 : numeric(slot + 10, "release_velocity must be 0..127");
+    if (release < 0 || release > 127 || release != std::round(release))
+        bad("release_velocity must be an integer from 0 to 127");
+    return {when, key, duration, velocity, channel, at, static_cast<int>(release), selected};
 }
 }  // namespace
 
@@ -340,6 +354,7 @@ int schedulePhrase(lua_State* L, bool midi) {
         if (midi) touch = std::round(touch * 127) / 127.;
         Event event{when, gate, nearest, p.gain * touch,        p.pan,  touch,   n.line,
                     {},   0,    0,       (key - nearest) * 100, p.send, p.offset};
+        if (midi) event.releaseVelocity = n.releaseVelocity;
         addEvent(L, std::move(event), root, midi ? (p.channel ? p.channel : n.channel) : 0);
         ++played;
     }

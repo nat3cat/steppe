@@ -3,7 +3,7 @@
 #include <supple/test/result.h>
 #include <condition_variable>
 #include <mutex>
-#include "engine_fixture.h"
+#include "music_fixture.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -14,27 +14,7 @@ using namespace engine_fixture;
 namespace {
 using Value = json::Value;
 namespace fs = std::filesystem;
-const cmd::Origin origin{cmd::Origin::Type::Test, "music", {}};
-struct Rig {
-    ProcessTempDir dir{"supple-score-", true};
-    EngineRegistry registry;
-    std::unique_ptr<engine::EngineApp> app;
-    std::unique_ptr<cmd::Dispatcher> bus;
-    explicit Rig(engine::AppOptions options = {}) {
-        options.workdir = dir.path;
-        options.scratchDir = dir.path / "unsaved";
-        options.pluginPath = {FIXTURE_CLAP_PATH};
-        app = createApp(options, model::Project::linear());
-        bus = std::make_unique<cmd::Dispatcher>(registry, *app);
-        run("track.add", R"({"name":"Bells"})");
-    }
-    Result<Value> call(std::string name, std::string_view args = "{}") {
-        return bus->execute({std::move(name), requireValue(json::parse(args)), origin});
-    }
-    Value run(std::string name, std::string_view args = "{}") {
-        return requireValue(call(std::move(name), args));
-    }
-};
+using namespace music_fixture;
 constexpr auto kBell =
     R"json({"track":"tr_1","length":2,"seed":71,"source":"local x = knob('Decay',.25,.1,.8)\nlocal g=instrument('Glass',sine(pitch)*decay(x))\nplay(g,.25,'D5',1,.35,.2)"})json";
 constexpr auto kItem = R"({"item":"it_1"})";

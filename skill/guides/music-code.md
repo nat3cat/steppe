@@ -355,6 +355,7 @@ After `dur`, `play`, `emit`, and `note` accept either positional optional argume
 | `scale(root, name)` | pitch, scale name | 1-based table of one octave of MIDI integers |
 | `chord_at(beat [, oct])` | beat `0..4096`, `oct = 4` (`-1..9`) | Project chord pitches at `beat`, or `nil` |
 | `scale_at(beat [, oct])` | beat `0..4096`, `oct = 4` (`-1..9`) | Project key scale pitches at `beat`, or `nil` |
+| `song_bar(beat)` | Item-relative beat | Project bar from 1 and quarter beats since its start from 0 |
 | `bar(n)` | 1-based bar `1..65536` | Item-relative beat of bar `n` (`bar(1) == 0`) |
 | `seconds(dur [, start])` | beats `0..4096`, `start = 0` | Elapsed seconds across the tempo map |
 | `beat_at(seconds [, start])` | `0..86400` seconds, `start = 0` beats | Beat reached after that interval. Across a tempo ramp, `beat_at(seconds(2, 3), 3)` is still 5. |
@@ -381,12 +382,69 @@ Accepted scale names are `major`, `minor`, `harmonic_minor`, `melodic_minor`, `d
 | Nodes in one playable instrument | 192 after sharing repeated expressions (stereo branches count both sides) |
 | Controls (`control` + `knob`) | 64 |
 | Control or instrument name | 1 to 64 UTF-8 bytes without NUL |
+| MIDI part | Up to 4,096 notes and 4,096 controller events, counting repeats. Read at most 65,536 entries in 256 calls. |
 | Notation | 256 calls sharing 16,384 parsed notes and a work limit on bar expansion. Schedule up to 65,536 list entries including skipped voices and up to 256 empty lists. |
 | Events per item | 16,384 |
 | Total node-samples rendered | 800,000,000 |
 | Item length | `(0, 4096]` beats. Rendering audio or auditioning MIDI also requires `1..12,000,000` frames |
 | Sample rate | `8,000..384,000` Hz |
 | Voice sample magnitude | Finite and `<= 1e6` before gain and pan |
+
+## Answer a MIDI performance
+
+Select a MIDI item and choose **Answer with music code…**. In **After
+the pedal**, the player's keys make a soft knock and a whistle replies in
+the gaps. Put the pedal down during the first gap, then choose **MIDI
+part → Update from …** after writing. Listen for where the whistle enters.
+Turn **Player** down if the original track is already playing.
+
+Over MCP, pass `part:"it_1"` on a check, preview or write. To make a new
+instrument from the same notes, choose an audio item as **Material**
+(`input:"it_2"`) as well. Try a recording of a single pitched sound.
+This plays it at its original speed on D4 and follows the pianist's touch.
+
+~~~~~lua
+local rate = pitch / hz("D4")
+local key = instrument("Bellows", sample(t * rate) * adsr(.003, .3, .67, .12))
+local tune = part()
+for _, n in ipairs(tune) do
+    play(key, n, {duration = n.ring, gain = .43})
+end
+report("First pedal or controller", part_controls()[1] or "none")
+~~~~~
+
+- `part()` returns a fresh list like `phrase()`. `note(part())` writes
+  the played notes as editable MIDI with their note-off velocities.
+  `play(key, part(), {voice="ch2"})` plays only channel 2. Give the program
+  a tune to use when no part is bound with `part(phrase("1: F4:q C5:q A4:h"))`.
+  The fallback expression runs either way. `part_beats` is zero if unbound.
+- A note's `duration` is how long the finger held it. `ring` counts
+  through a sustain pedal to pedal-up, another strike of the same key
+  or the end of the part. The pedal is per channel. A release on the same
+  tick as a pedal change goes first. A long ring costs real rendering
+  time. Try `duration=math.min(n.ring, 3)` for a sound that dies away.
+- `part_controls()` returns events with `beat`, `channel`, `kind`,
+  `number` and `value`. For the damper, look for `kind == "cc"` and
+  `number == 64`. A value of 64 or more holds notes. Other kinds are
+  `program`, `pressure`, `poly` and `bend`. System-exclusive messages
+  stay out of the score.
+- The part follows the item's cut, speed, repeats and harmony. A note
+  held across a cut starts again at zero. Only pedal changes inside the
+  item count. Combine the items first if the foot went down earlier.
+  A note's `bar` and `beat_in_bar` count from the start of the score.
+  For a pickup, `local measure, offset = song_bar(n.beat)` gives its actual
+  project bar and the number of quarter beats since the downbeat.
+- A new score starts with the part's position and length unless you give
+  your own. A library program keeps its saved length unless it has
+  `uses_part:true`. A written answer keeps its own span. If a refreshed
+  part has grown, check that the new ending still fits.
+- On a written take or drawing, omit `part` to keep the captured notes
+  even if the pianist edits or deletes the original. Look at `part.status`
+  in `music.get` to see if it changed. Give the original item ID again
+  to refresh. Pass the new `part.hash` from a check as `expect_part_hash`
+  on the write to insist on the performance you tried. Use `part:"none"`
+  to clear it or `part:"saved:tk_1"` to borrow another take's copy.
+  A library program can request a part but never saves the pianist's notes.
 
 ## Write from a recording
 

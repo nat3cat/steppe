@@ -174,8 +174,10 @@ struct SoundingNote {
 // by note index. Empty for an item whose active take is not MIDI. A take that does not follow
 // sounds each note as written (`sounds.by` is Copy). Muting is the caller's: a muted item
 // still has places (the GUI shows its ghosts). The take's `pitch` shift, which the caller
-// applies after, is not in `sounds`.
-std::vector<SoundingNote> soundingNotes(const Session& s, Id item, double fromBeat, double toBeat);
+// applies after, is not in `sounds`. A caller with a size limit can ask
+// for only the first maxNotes occurrences in traversal order.
+std::vector<SoundingNote> soundingNotes(const Session& s, Id item, double fromBeat, double toBeat,
+                                        std::size_t maxNotes = SIZE_MAX);
 
 // The pitch each source note keeps in a view of the item that shows one pass: of its heard
 // occurrences the first whole pass's (a fragment held into the item's start counts only when it
@@ -200,7 +202,8 @@ LeadPitches leadPitches(const std::vector<SoundingNote>& heard,
 // `soundingNotes` order instead), starting where it is heard (the item's start for a chased note)
 // and ending where it stops sounding. Empty for an item whose active take is not MIDI.
 std::vector<midi::Note> soundingNoteList(const Session& s, Id item, int ppq,
-                                         const std::vector<std::int64_t>* sounded = nullptr);
+                                         const std::vector<std::int64_t>* sounded = nullptr,
+                                         std::size_t maxNotes = SIZE_MAX);
 
 // What a note written as `key` on `channel` sounds as at a place: the per-note step of the
 // helper above, for the engine's live tables for launched clips and for tests. Channel 10

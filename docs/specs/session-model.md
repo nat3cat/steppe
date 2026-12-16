@@ -3234,6 +3234,7 @@ base" below).
 | `input` | Optional recording range `{hash,first_frame,frames}`. The media hash uses the same format as `output_hash`. `first_frame` is 0 through 2⁵³−1 and `frames` is 1 through 12,000,000. The range spans at most one turn. If it passes the end of the recording, it resumes at frame zero. The take stays playable if the input is missing. |
 | `origin` | Audio source origin in absolute quarter beats, 0 to 10⁹. Defaults to 0. |
 | `tempo` | Up to 4096 tempo points `{beat,bpm,ramp}` on the original timeline. The first beat is 0. Points observe the tempo map minimum spacing and 1 to 1000 BPM. Omitted when empty. |
+| `part` | Optional MIDI performance `{item,sequence,ignored_sysex}` that the code reads: "MIDI part" below. |
 | `output_hash` | Required. `sha256:` followed by 64 lower-case hex digits. Hash the entire WAV file for audio. For MIDI hash the compact JSON of the generated MIDI source with `pooled` set to false and no `music_base`. |
 
 The writer omits a zero origin. Stored text must be valid UTF-8 and size
@@ -3256,7 +3257,7 @@ transfer cuts through beats after a tempo change. See [music code](music-code.md
 - **A recipe against the rules** fails the commit with `model.invariant` at its
   member (`/takes/<id>/music/controls/0/value`). In a file it fails the open with
   an error at the same path (§5.2): a `schema.*` code, or `take.music` for byte
-  lengths, NUL, repeated names and control ranges.
+  lengths, NUL, repeated names, control ranges and a part's events.
 - **Automation items:** `music` records the code the item's `points` were
   generated from. `output_hash` is the SHA-256 of `source_length` and the
   canonical local `points`, computed by the engine. The points are what play,
@@ -3274,7 +3275,49 @@ transfer cuts through beats after a tempo change. See [music code](music-code.md
   form, with errors under `/sources/midi/<id>/music_base`, and does not require it
   to agree with any take that uses the source. Before using it, the engine checks
   that it holds only notes, at 960 PPQ, and hashes to the recipe's `output_hash`.
-- History's memory budget counts the recipe's text and the events of `music_base`.
+- **MIDI part**. A take or automation item can hold a MIDI performance
+  for the program to read. The optional `part` field stores the copy
+  alongside the program.
+
+  ```json
+  { "part": {
+    "item": "it_4",
+    "sequence": {
+      "ppq": 960, "length": 3840,
+      "notes": [[0, 480, 1, 60, 100, 0]],
+      "controls": [[0, "cc", 1, 64, 127]]
+    },
+    "ignored_sysex": 2
+  } }
+  ```
+
+  The host resolves the item's active take and unrolls it into one period before
+  saving it. Rendering the code again reads only the saved `sequence`, and
+  playback stays with the take's source or the item's points. `item` is a hint
+  to where the performance came from. It must be an item ID. The item
+  can be missing, and nothing follows it automatically. A branch replay remaps it
+  like any other ID. A part never holds a file path or a script.
+
+  `sequence` uses the MIDI source format (§5.1) with tighter bounds.
+
+  - `ppq` is 960 and `length` is 1 to 3,932,160 ticks (4096 quarter beats).
+  - It has at most 4096 notes and 4096 controls, and no `sysex`. `ignored_sysex`
+    counts messages the host left out. Omit it for a count of zero.
+  - A note starts at tick 0 or later, lasts at least one tick and ends no later
+    than `length`. Its velocity is 1 to 127 and its off velocity 0 to 127.
+  - A control lies at ticks 0 to `length` − 1. `number` is 0 to 127 for `cc` and
+    `poly`, and 0 for `program`, `pressure` and `bend`, which have none. `value`
+    is −8192 to 8191 for `bend` and 0 to 127 for the rest.
+  - Notes are in strictly increasing order of start, pitch, channel, length,
+    velocity and off velocity. Controls are in order of tick, kind (`cc`,
+    `program`, `pressure`, `poly`, `bend`), channel and number. Controls that
+    agree in all four keep the order they were played in, and two in a row may
+    not be identical.
+
+  The model checks this order and never sorts. Each list reports only its first
+  bad event, under `/music/part/sequence`.
+- History's memory budget counts the recipe's text and the events of `part` and
+  `music_base`.
 
 ### Take context and follow (schema 2.21, ADR-0098 amended; the contract for X4b and X4d)
 
@@ -3341,8 +3384,10 @@ struct SoundingNote {
     int channel, written;    // as stored (channel 0..15)
     harmony::Followed sounds;
 };
+// A finite maxNotes stops the walk after that many occurrences in pass order.
+// soundingNoteList accepts the same trailing limit.
 std::vector<SoundingNote> soundingNotes(const Session& s, Id item, double fromBeat,
-                                        double toBeat);
+                                        double toBeat, std::size_t maxNotes = SIZE_MAX);
 // What a note written as `key` on `channel` sounds as at a place: the per-note step
 // the helper above, the engine's live tables for launched clips and the tests use.
 harmony::Followed soundingKey(std::span<const ContextPoint> context, ClipFollow follow,

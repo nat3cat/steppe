@@ -1450,6 +1450,8 @@ q = nil
 ---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
 ---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
 ---@field name? string Name for a new drawing.
+---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
+---@field expect_part_hash? string
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
@@ -1477,6 +1479,8 @@ q = nil
 ---@field env? string An existing lane for a new drawing. id, e.g. "en_1".
 ---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
 ---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
+---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
+---@field expect_part_hash? string
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
@@ -1522,6 +1526,8 @@ q = nil
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
+---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
+---@field expect_part_hash? string
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field target? string (default: "source")
@@ -1546,13 +1552,14 @@ q = nil
 ---@class Steppe.music_library_save_args
 ---@field name string Program name without .lua.
 ---@field source? string
----@field item? string copy this take's program and settings without the recording id, e.g. "it_1".
+---@field item? string copy this take's program and settings without recordings or MIDI parts id, e.g. "it_1".
 ---@field automation_item? string Copy a drawing's program and settings. id, e.g. "ai_1".
 ---@field about? string
 ---@field length? number
 ---@field seed? integer
 ---@field controls? table<string, number>
 ---@field material? boolean Suggest choosing a recording. No binding is saved.
+---@field uses_part? boolean Default to the selected MIDI part’s length. No notes are saved.
 ---@field expect_hash? string
 
 ---@class Steppe.music_preview_args
@@ -1567,6 +1574,8 @@ q = nil
 ---@field env? string An existing lane for a new drawing. id, e.g. "en_1".
 ---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
 ---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
+---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
+---@field expect_part_hash? string
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field new_track? boolean Use a new channel for this performance. (default: false)
@@ -1597,6 +1606,8 @@ q = nil
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
+---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
+---@field expect_part_hash? string
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field position? number Start in quarter beats.
@@ -1625,6 +1636,8 @@ q = nil
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
+---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
+---@field expect_part_hash? string
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
 ---@field new_track? boolean Use a new channel for this performance. (default: false)
 ---@field track? string a channel for a new performance id, e.g. "tr_1".

@@ -966,9 +966,17 @@ const Schema<MusicRecipe>& schemaOf<MusicRecipe>() {
                        schema::integer().range(0, detail::kMaxMusicFirstFrame))
                 .field("frames", &MusicInput::frames, intS().range(1, detail::kMaxMusicInputFrames))
                 .build());
+        // `item` has the ID schema so that a branch replay remaps it, but nothing resolves it.
+        ObjectBuilder<MusicPart> part = schema::object<MusicPart>("music_part");
+        part.field("item", &MusicPart::item, idSchema());
+        part.field("sequence", &MusicPart::sequence, sequenceSchema());
+        part.field("ignored_sysex", &MusicPart::ignoredSysex, intS().min(0));
+        dflt(part, 0);
+        b.field("part", &MusicRecipe::part, part.build());
         b.field("output_hash", &MusicRecipe::outputHash,
                 str().pattern("^sha256:[0-9a-f]{64}$", "sha256:<64 lower-case hex digits>"));
-        // The rest: lengths in bytes, NUL, unique names and each control's range.
+        // The rest: lengths in bytes, NUL, unique names, each control's range and a part's
+        // events.
         b.check([](const MusicRecipe& recipe, schema::CheckCtx& ctx) {
             detail::checkMusicRecipe(
                 recipe, [&](std::string path, std::string message, std::string hint) {

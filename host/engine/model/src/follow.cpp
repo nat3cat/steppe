@@ -331,9 +331,10 @@ harmony::Followed soundingKey(std::span<const ContextPoint> context, ClipFollow 
                            chords ? harmony::FollowMode::Chords : harmony::FollowMode::Key);
 }
 
-std::vector<SoundingNote> soundingNotes(const Session& s, Id itemId, double fromBeat,
-                                        double toBeat) {
+std::vector<SoundingNote> soundingNotes(const Session& s, Id itemId, double fromBeat, double toBeat,
+                                        std::size_t maxNotes) {
     std::vector<SoundingNote> out;
+    if (!maxNotes) return out;
     const Item* item = s.items.find(itemId);
     if (!item || !item->activeTake) return out;
     const Take* take = s.takes.find(*item->activeTake);
@@ -405,6 +406,7 @@ std::vector<SoundingNote> soundingNotes(const Session& s, Id itemId, double from
                 startBeat + mapping.itemBeat(static_cast<double>(n.start + n.length) / seq.ppq,
                                              static_cast<double>(k), looping));
             out.push_back(note);
+            if (out.size() >= maxNotes) return out;
         }
     }
     return out;
@@ -445,7 +447,8 @@ LeadPitches leadPitches(const std::vector<SoundingNote>& heard,
 }
 
 std::vector<midi::Note> soundingNoteList(const Session& s, Id itemId, int ppq,
-                                         const std::vector<std::int64_t>* sounded) {
+                                         const std::vector<std::int64_t>* sounded,
+                                         std::size_t maxNotes) {
     std::vector<midi::Note> out;
     const Item* item = s.items.find(itemId);
     if (!item || !item->activeTake) return out;
@@ -454,7 +457,7 @@ std::vector<midi::Note> soundingNoteList(const Session& s, Id itemId, int ppq,
     const MidiSource* src = s.midi.find(*take->source);
     if (!src) return out;
     const double itemStart = itemSpan(s, *item).startBeat;
-    const auto heard = soundingNotes(s, itemId, -1e18, 1e18);
+    const auto heard = soundingNotes(s, itemId, -1e18, 1e18, maxNotes);
     const auto tick = [&](double beat) {
         return static_cast<std::int64_t>(std::llround(beat * ppq));
     };

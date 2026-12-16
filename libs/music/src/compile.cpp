@@ -331,6 +331,7 @@ int initialize(lua_State* L) {
     bindScore(L);
     bindCurve(L);
     bindInput(L);
+    bindPart(L);
     bindReport(L);
     return 0;
 }
@@ -394,6 +395,7 @@ Result<Program> compile(std::string_view source, const Context& c,
         return Error("music.context", "negative seed", "/seed", "use a nonnegative seed");
     if (cancelled && cancelled())
         return Error("job.cancelled", "music compilation cancelled", {}, "retry when ready");
+    if (c.part) SUPPLE_TRY(validatePart(*c.part));
     if (const auto& in = c.input) {
         if (!(in->sampleRate >= 8000 && in->sampleRate <= 384000) || in->channelCount() < 1 ||
             in->channelCount() > 2 || !in->frames() || in->frames() > 12000000 ||

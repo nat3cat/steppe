@@ -22,6 +22,7 @@ inline constexpr std::size_t kLiveNodeLimit = 192;
 inline constexpr std::uint64_t kWorkLimit = 800000000;
 inline constexpr std::string_view kLanguage = "lua/1";
 
+inline constexpr std::size_t kPartLimit = 4096;  // notes and controls, separately
 inline constexpr std::size_t kCurveLimit = 1024;
 struct Automation {
     double minimum, maximum;
@@ -40,6 +41,7 @@ struct CurvePoint {
 struct EditedMidi {
     const midi::Sequence& generated;
     const midi::Sequence& played;
+    bool loop = false;  // apply the ambiguity check across the played seam
 };
 
 struct Context {
@@ -62,6 +64,8 @@ struct Context {
     std::map<std::string, double> defaults = {};
     std::optional<Automation> automation = {};
     std::optional<EditedMidi> edits = {};
+    // An independent, unrolled performance. Borrowed only during compile().
+    const midi::Sequence* part = nullptr;
 };
 
 struct Control {
@@ -82,6 +86,7 @@ struct Event {
     double offset = 0;        // per-hit time in seconds, available to the offset signal
     int channel = 0;          // MIDI 1..16 only
     bool byHand = false;      // player note, no source line
+    int releaseVelocity = 0;  // MIDI 0..127
     int noteIndex = -1;       // zero-based in the resulting piano roll, MIDI only
 };
 

@@ -23,7 +23,8 @@ struct Request {
     fs::path projectDir, mediaDir, previews;
     std::optional<Id> track, item, previous;
     std::optional<Lane> lane;
-    std::optional<Id> inputRef, inputMedia;
+    std::optional<Id> inputRef, inputMedia, partRef;
+    std::optional<json::Value> partInfo;
     std::string inputNotice, libraryHash, recipeHash;
     std::shared_ptr<InputCache> inputCache;
     std::shared_ptr<Mix> mix;
@@ -44,6 +45,15 @@ Status bindInput(Request& work, const std::optional<std::string>& selector);
 bool inputCurrent(const Request& work, const model::Session& now);
 Result<std::shared_ptr<const audio::AudioData>> loadInput(const Request& work,
                                                           const std::function<bool()>& cancelled);
+
+// A snapshot of an unrolled MIDI performance. Fresh selections use the
+// current item span and are materialized when the score runs.
+Status bindPart(Request& work, const std::optional<std::string>& selector, bool useStart,
+                bool useLength);
+Status readPart(Request& work, const std::optional<std::string>& expected);
+bool partCurrent(const Request& work, const model::Session& now);
+json::Value describePart(const model::Session& s, const model::MusicPart& part,
+                         bool justCaptured = false);
 
 // Source timing shared by event traces and the audition cursor.
 std::int64_t sourceFrame(const Request& work, const music::Score& score, double beat);

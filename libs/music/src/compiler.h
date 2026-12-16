@@ -19,6 +19,7 @@ struct Builder {
     notation::PhraseBudget phraseBudget;
     std::size_t tableBudget = 4 * 1024 * 1024;
     std::size_t phrases = 0, emptyLists = 0, noteVisits = 0;
+    std::size_t partReads = 0, partEntries = 0;
     std::map<std::string, SourceLoc, std::less<>> literals;
     std::optional<Error> sourceError;
     Plan plan;
@@ -87,6 +88,10 @@ double tunedPitch(lua_State* L, int index);
 bool options(lua_State* L, int slot, std::initializer_list<const char*> fields,
              const char* example);
 int phrase(lua_State* L);
+Status validatePart(const midi::Sequence& part);
+void bindPart(lua_State* L);
+void pushPhraseNote(lua_State* L, const midi::Note& n, int first, double beat, double duration,
+                    double ring, std::string_view voice, int origin);
 int schedulePhrase(lua_State* L, bool midi);
 int addEvent(lua_State* L, Event event, int root, int channel, bool pitched = true);
 void bindScore(lua_State* L);

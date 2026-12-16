@@ -123,6 +123,56 @@ end
 play(keys, tune, {gain=.29, pan=-.32})
 play(keys, tune, {at=after*beats/4, transpose=-12, gain=.19, pan=.32})
 room(1.3, .2))lua"},
+    {"After the pedal", "Play a MIDI part and answer in the gaps after pedal-up",
+     R"lua(-- Choose a MIDI part. The echo waits for the player's foot to lift.
+local function felt(hard)
+    local f = pitch * (1 + .008 * decay(.018))
+    local tip = hard * velocity * (sine(3.02*f) + .6*sine(5.09*f))
+    return (sine(f) + .21*sine(2*f) + tip * decay(.09))
+        * adsr(.003, .38, .16, .12)
+end
+
+local function whistle()
+    local f = pitch * (1 - .026 * decay(.056))
+    return (sine(f) + .22*sine(2*f + 1.2))
+        * adsr(.022, .26, .38, .14)
+end
+
+-- @example
+local near = instrument("Felt", felt(knob("Hardness", .53, 0, 1)))
+local far = instrument("Whistle", whistle())
+local volume = control("Player", .28, 0, .6)
+local wait = control("Wait", .43, .125, 2)
+local tune = part({
+    {beat=0, key=50, duration=beats*.09, velocity=98},
+    {beat=beats*.11, key=57, duration=beats*.1, velocity=70},
+    {beat=beats*.24, key=64, duration=beats*.12, velocity=93},
+    {beat=beats*.66, key=62, duration=beats*.1, velocity=72}
+})
+
+local free, first = 0, 1
+for i, n in ipairs(tune) do
+    if n.beat >= beats then break end
+    local ring = math.min(n.ring or n.duration, beats - n.beat)
+    play(near, n, {duration=ring, gain=volume, pan=-.25})
+    free = math.max(free, n.beat + ring)
+
+    -- In each gap give the last few notes back in reverse.
+    local after = tune[i+1]
+    local gap = math.min(beats, after and after.beat or beats) - free
+    if gap >= wait then
+        local count = math.min(3, i - first + 1)
+        local step = math.min(.4, gap / (count+1))
+        for j = 1, count do
+            local key = tune[i-j+1].key
+            if key <= 103 then key = key + 12 end
+            play(far, free + j*step, key, step*.82,
+                 {gain=.16/j^.4, pan=.32})
+        end
+        first = i + 1
+    end
+end
+room(1.8, .2))lua"},
     {"Vowel choir", "Move two resonances through a held chord",
      R"lua(local open = knob("Vowel", 0.6, 0, 1)
 local drift = knob("Drift", 0.004, 0, 0.02)
