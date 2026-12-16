@@ -153,3 +153,4 @@ current state.
 | [0132](0132-harmonic-bands.md) | Move a band across the harmonics of a note | Accepted |
 | [0133](0133-playing-a-turn.md) | Let each strike turn a knob | Accepted |
 | [0134](0134-travel.md) | A speed change starts here | Accepted |
+| [0135](0135-revising-scores.md) | One change across a song | Accepted |

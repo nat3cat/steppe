@@ -109,6 +109,19 @@ def main():
             assert early and min(early) < 2.88 and not whistles()
             changed = answers()
             assert changed["status"] == "changed" and changed["current_hash"] != changed["hash"]
+            old_reply = saved(reply)
+            refresh = dict(scores=[dict(item=reply, expect_hash=old_reply["recipe_hash"],
+                                        expect_part_hash=changed["current_hash"])],
+                           refresh_part=True)
+            plan = mirrored(run("revise", **refresh))
+            assert plan["ready"] and not plan["written"] and answers() == changed
+            job = mirrored(run("revise", **refresh, job=True, dry_run=False))
+            waited = mirrored(mcp.tool("exec", {"command": "job.wait",
+                                                 "args": dict(job=job["job"], timeout_s=30)}))
+            assert waited["status"] == "done" and waited["result"]["written"] == 1, waited
+            assert answers()["status"] == "current" and answers()["hash"] == changed["current_hash"]
+            mirrored(mcp.tool("exec", {"command": "history.undo", "args": {}}))
+            assert saved(reply) == old_reply and answers() == changed
 
             # Opening or inserting a score copies text. Agent and editor can
             # agree on the exact revision even when another writer is active.

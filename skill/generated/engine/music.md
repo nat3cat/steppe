@@ -810,6 +810,71 @@ Result:
 
 ```
 
+## `music.revise@1`
+
+Check a change across scores or apply it in one undo step.
+
+Pass explicit scores and guards from music.list. Give patch, controls or refresh_part. By default check all rows and inspect ready, before, after and any error in scores. With dry_run=false render and attach every take and drawing together. A stale score, change of output kind, lost adjusted control or MIDI conflict stops the whole edit. MIDI always keeps the player's edits. Earlier takes remain available. For large edits use job=true. No automatic updates or links are created.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `scores` | array |  |  |  | Explicit destinations in reply order. Each must occur once. |
+| `scores[].item` | string |  |  |  | The generated active take of this item. id, e.g. "it_1". |
+| `scores[].automation_item` | string |  |  |  | A generated automation drawing. id, e.g. "ai_1". |
+| `scores[].expect_hash` | string |  |  |  |  |
+| `scores[].expect_midi_hash` | string |  |  |  |  |
+| `scores[].expect_part_hash` | string |  |  |  |  |
+| `patch` | array |  |  |  | Apply these replacements to each source. Preserve player-adjusted controls. |
+| `patch[].old` | string |  |  |  | Exact text to find once in the original source. |
+| `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
+| `patch[].line` | integer |  | 1.0.. |  | Limit the start to this line, from 1. |
+| `patch[].column` | integer |  | 1.0.. |  | With line, pin the start to this byte column, from 1. |
+| `controls` | object |  |  |  | Set these values on every score, including previously adjusted controls. |
+| `refresh_part` | boolean |  |  | false | Read each score's original MIDI item again. |
+| `dry_run` | boolean |  |  | true | Check all scores without rendering. Set false to write them together. |
+| `job` | boolean |  |  | false | Return a cancellable background job. Recommended for writes. |
+
+### Result
+
+```json
+{}
+
+```
+
+### Examples
+
+**Catch an outdated recipe before moving a note** (`song_with_music`)
+
+```json
+{
+  "scores": [
+    {
+      "item": "it_1",
+      "expect_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "expect_midi_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ],
+  "patch": [
+    {
+      "old": "60",
+      "new": "64"
+    }
+  ]
+}
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
 ## `music.trace@1`
 
 Inspect the sound path, source lines and levels inside one note.

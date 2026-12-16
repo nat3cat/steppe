@@ -320,16 +320,22 @@ Status current(EngineApp& host, const Request& work) {
     return {};
 }
 
+PendingMedia::~PendingMedia() {
+    std::error_code ignored;
+    for (const auto& file : files) fs::remove(file, ignored);
+}
+
 Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
-                            const Request& work, Commit result,
-                            std::span<const std::uint8_t> bytes) {
+                            const Request& work, Commit result, std::span<const std::uint8_t> bytes,
+                            PendingMedia* group) {
     SUPPLE_TRY(current(host, work));
     if (!work.newTrack)
         SUPPLE_TRY(destination(host.view(), result.track, result.item, result.previous));
     const bool sampling = work.recording != nullptr;
     if ((result.audio || sampling) && !work.projectDir.empty())
         SUPPLE_TRY(host.replayMayWriteMedia());
-    std::vector<fs::path> created;
+    PendingMedia local;
+    auto& created = group ? group->files : local.files;
     auto store = [&](model::MediaSource& media, std::span<const std::uint8_t> payload) -> Status {
         const auto file = work.mediaDir / media.path;
         if (work.projectDir.empty()) media.path = file.string();
@@ -372,10 +378,7 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
         return added;
     };
     auto published = work.newTrack ? bus.transact("Create music track", origin, create) : record();
-    if (!published) {
-        std::error_code ignored;
-        for (const auto& file : created) fs::remove(file, ignored);
-    }
+    if (published) local.files.clear();
     return published;
 }
 

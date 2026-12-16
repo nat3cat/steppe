@@ -39,4 +39,5 @@ Result<Request> request(EngineApp& host, ScoreArgs args, Operation op);
 Result<music::Program> compileScore(Request& work, const ScoreArgs& args, Operation op,
                                     const std::function<bool()>& cancelled);
 json::Value droppedControls(const Request& work, const music::Score& score);
+void registerRevise(cmd::Registry& registry, const std::shared_ptr<InputCache>& inputs);
 }  // namespace supple::engine::music_code

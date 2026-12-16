@@ -763,6 +763,7 @@ void registerMusicCommands(cmd::Registry& registry) {
     music_code::registerExamples(registry);
     music_code::registerLibrary(registry);
     music_code::registerList(registry);
+    music_code::registerRevise(registry, inputCache);
     music_code::registerCommit(registry);
     music_code::registerRevision(registry);
     music_code::registerCurveCommit(registry);

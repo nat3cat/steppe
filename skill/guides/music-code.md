@@ -33,6 +33,49 @@ that item's id as `part` to find the drum and two volume curves. Each
 keeps the old performance until refreshed. Look for `part.status` equal
 to `changed` and guard a fresh reading with `part.current_hash`.
 
+### Make one change across a song
+
+In Glasshouse, turn **Tone** down on **Tines · 29** and write a take.
+Now try a brighter piano everywhere else. Read the nine Tines rows
+with `music.list`. Take the id and recipe hash of each section you want
+to hear, including the dark bridge. Build the request like this in
+your MCP client.
+
+```python
+scores = [{"item": r["item"], "expect_hash": r["recipe_hash"]} for r in tines]
+change = dict(scores=scores,
+              patch=[{"old": 'knob("Tone", .64,', "new": 'knob("Tone", 1.25,'}])
+```
+
+Send `change` as the arguments of `music.revise`. By default this only
+checks. Compare `before.Tone` and `after.Tone` for each row. The
+bridge keeps the value you chose. To give every selected section the
+same setting, send `controls:{"Tone":1.25}` in place of the patch.
+When `ready` is true and the changes look right, repeat with
+`dry_run:false, job:true`. Follow the returned job with `job.wait`.
+One Undo restores all the old takes.
+
+After moving a footstep, get the answers with `music.list` again.
+To update the drum and both dips in the same step, send
+`refresh_part:true` with the following `scores`. A changed source
+makes a stale request fail, so check the new timing before retrying.
+
+```python
+scores = []
+for r in answers:
+    key = "automation_item" if r["kind"] == "automation" else "item"
+    ref = {key: r[key], "expect_hash": r["recipe_hash"],
+           "expect_part_hash": r["part"]["current_hash"]}
+    if r["kind"] == "midi":
+        ref["expect_midi_hash"] = r["midi_hash"]
+    scores.append(ref)
+```
+
+Choose up to 32 scores. MIDI always keeps the player's edits. The
+whole change stops if a note conflicts, a drawing has been edited
+by hand or a patch would lose a control setting. Read the affected
+row's `error` and work on that section separately.
+
 ### Change just one thing
 
 Try the first drop a fourth higher. Substitute your own item ID.

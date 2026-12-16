@@ -61,6 +61,10 @@ The file contains the whole first hook, including the echoes.
    of the full Mouth sections as **Material** and listen to the reply.
    Keep the earlier take to compare the two.
 
+With an agent, try [changing the nine Tines scores together](../../../skill/guides/music-code.md#make-one-change-across-a-song).
+A brighter default leaves your darker bridge alone. Likewise
+`music.revise` can update the drum and both dips in one undo step.
+
 ## How it was made
 
 The original piece used a Python synthesizer. Here all ten audible

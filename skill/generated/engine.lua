@@ -1633,6 +1633,14 @@ q = nil
 ---@field play? boolean Audition in memory on the running device. No file or inline data. (default: false)
 ---@field job? boolean (default: false)
 
+---@class Steppe.music_revise_args
+---@field scores table[] Explicit destinations in reply order. Each must occur once.
+---@field patch? table[] Apply these replacements to each source. Preserve player-adjusted controls.
+---@field controls? table<string, number> Set these values on every score, including previously adjusted controls.
+---@field refresh_part? boolean Read each score's original MIDI item again. (default: false)
+---@field dry_run? boolean Check all scores without rendering. Set false to write them together. (default: true)
+---@field job? boolean Return a cancellable background job. Recommended for writes. (default: false)
+
 ---@class Steppe.music_trace_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
@@ -3225,6 +3233,7 @@ q = nil
 ---@field instrument fun(args?: Steppe.music_instrument_args): table Turn one named voice into a playable, polyphonic DSP instrument.
 ---@field list fun(args?: Steppe.music_list_args): table Find scores on active takes and automation items without running them.
 ---@field preview fun(args?: Steppe.music_preview_args): table Hear a Lua music score before editing, with inline audio.
+---@field revise fun(args: Steppe.music_revise_args): table Check a change across scores or apply it in one undo step.
 ---@field trace fun(args?: Steppe.music_trace_args): table Inspect the sound path, source lines and levels inside one note.
 ---@field write fun(args?: Steppe.music_write_args): table Generate an audio or MIDI item, or another take on a music item.
 

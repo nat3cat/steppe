@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+
+// One musical decision across several independent scores. Check every
+// score before rendering any audio, then publish the ordinary recorded
+// edits in a single transaction. No code is needed to undo or replay it.
+#include "music_request.h"
+
+#include <algorithm>
+#include <set>
+
+#include "music_automation.h"
+
+namespace supple::engine::music_code {
+namespace {
+using json::Value;
+struct Target {
+    std::optional<std::string> item, automation;
+    std::string hash;
+    std::optional<std::string> midi, part;
+};
+struct Change {
+    std::vector<Target> scores;
+    std::optional<std::vector<Replacement>> patch;
+    std::optional<std::map<std::string, double>> controls;
+    bool refresh = false, dry = true, job = false;
+};
+
+auto changeSchema() {
+    auto guard = [](const char* text) {
+        return schema::string().pattern("^sha256:[a-f0-9]{64}$", text);
+    };
+    auto target =
+        schema::object<Target>("music_score_ref")
+            .field("item", &Target::item, idArg("it", "The generated active take of this item."))
+            .field("automation_item", &Target::automation,
+                   idArg("ai", "A generated automation drawing."))
+            .field("expect_hash", &Target::hash, guard("The recipe_hash returned by music.list."))
+            .field("expect_midi_hash", &Target::midi,
+                   guard("Required on MIDI. Give midi_hash to keep the current piano-roll edits."))
+            .field("expect_part_hash", &Target::part,
+                   guard("Required with refresh_part. Give part.current_hash from music.list."))
+            .build();
+    return schema::object<Change>("music_revise")
+        .field("scores", &Change::scores,
+               schema::arrayOf(target).minItems(1).maxItems(32).doc(
+                   "Explicit destinations in reply order. Each must occur once."))
+        .field(
+            "patch", &Change::patch,
+            schema::arrayOf(replacementSchema())
+                .minItems(1)
+                .maxItems(32)
+                .doc("Apply these replacements to each source. Preserve player-adjusted controls."))
+        .field("controls", &Change::controls,
+               schema::mapOf<double>(schema::number())
+                   .doc("Set these values on every score, including previously adjusted controls."))
+        .field("refresh_part", &Change::refresh,
+               schema::boolean().doc("Read each score's original MIDI item again."))
+        .defaultValue(false)
+        .field("dry_run", &Change::dry,
+               schema::boolean().doc(
+                   "Check all scores without rendering. Set false to write them together."))
+        .defaultValue(true)
+        .field(
+            "job", &Change::job,
+            schema::boolean().doc("Return a cancellable background job. Recommended for writes."))
+        .defaultValue(false)
+        .build();
+}
+
+struct Entry {
+    std::size_t index;
+    ScoreArgs args;
+    std::optional<Request> work;
+    std::optional<Error> error;
+    Value row = Value::object();
+    std::optional<CurveCommit> curve;
+    std::optional<Performance> performance;
+
+    explicit Entry(std::size_t i) : index(i) {}
+    Operation operation() const { return args.item ? Operation::Write : Operation::Automate; }
+    Error locate(Error issue) const {
+        if (issue.path.starts_with("/args/")) issue.path.erase(0, 5);
+        issue.path =
+            "/scores/" + std::to_string(index) + (issue.path.starts_with('/') ? issue.path : "");
+        issue.message = (args.item ? *args.item : *args.automation) + " — " + issue.message;
+        return issue;
+    }
+    const model::MusicRecipe& saved() const {
+        const auto& s = work->snapshot;
+        if (work->lane) return *s.autoItems.find(*work->lane->item)->music;
+        return *s.takes.find(*work->previous)->music;
+    }
+};
+struct Revision {
+    bool dry = true;
+    std::vector<Entry> entries;
+    std::int64_t frames = 0;
+    std::int64_t work = 0;
+};
+
+// Only the model thread resolves destinations. Do this for all rows in
+// one dispatcher turn. A typo in one score should not hide the next one.
+Status resolve(EngineApp& host, const Change& change, const std::shared_ptr<InputCache>& inputs,
+               const std::set<std::string>& targets, Entry& e) {
+    const auto& ref = change.scores[e.index];
+    ScoreArgs options;
+    options.item = ref.item;
+    options.automation = ref.automation;
+    options.expectHash = ref.hash;
+    options.patch = change.patch;
+    options.controls = change.controls;
+    auto work = request(host, std::move(options), e.operation());
+    if (!work) return work.error();
+    work->inputCache = inputs;
+    e.work = std::move(*work);
+    auto& selected = *e.work;
+    const auto& saved = e.saved();
+    const auto* take =
+        selected.previous ? selected.snapshot.takes.find(*selected.previous) : nullptr;
+    const bool midi = take && selected.snapshot.midi.find(*take->source);
+    e.row["kind"] = selected.lane ? "automation" : midi ? "midi" : "audio";
+    e.row["before"] = Value::object();
+    for (const auto& c : saved.controls) e.row["before"][c.name] = c.value;
+    if (midi != ref.midi.has_value())
+        return Error(
+            "music.edits",
+            midi ? "a MIDI score needs its current notes guarded" : "this score has no MIDI notes",
+            "/expect_midi_hash", midi ? "give midi_hash from music.list" : "omit expect_midi_hash");
+    if (midi) {
+        e.args.expectMidiHash = ref.midi;
+        e.args.edits = "keep";
+    }
+    if (change.refresh != ref.part.has_value())
+        return Error("music.part", "refresh_part and expect_part_hash go together",
+                     "/expect_part_hash",
+                     change.refresh ? "give part.current_hash from music.list"
+                                    : "omit expect_part_hash to keep the stored part");
+    if (change.refresh) {
+        if (!saved.part)
+            return Error("music.part", "no saved MIDI part", "/expect_part_hash",
+                         "bind a MIDI item to this score before refreshing it");
+        const auto id = saved.part->item.str();
+        if (targets.contains(id))
+            return Error("music.part", "the part is also being revised", "/expect_part_hash",
+                         "finish revising the source performance before refreshing its answers");
+        SUPPLE_TRY(bindPart(selected, id, false, false));
+        e.args.expectPartHash = ref.part;
+    }
+    return {};
+}
+
+Result<Revision> plan(EngineApp& host, const Change& change,
+                      const std::shared_ptr<InputCache>& inputs) {
+    if (!change.patch && !change.refresh && (!change.controls || change.controls->empty()))
+        return Error("music.revise", "choose a change for the selected scores", "/scores",
+                     "supply patch, controls or refresh_part");
+    std::set<std::string> ids;
+    for (std::size_t i = 0; i < change.scores.size(); ++i) {
+        const auto& target = change.scores[i];
+        if (target.item.has_value() == target.automation.has_value())
+            return Error("music.destination", "each score needs one destination",
+                         "/scores/" + std::to_string(i), "give item or automation_item");
+        const auto& id = target.item ? *target.item : *target.automation;
+        if (!ids.insert(id).second)
+            return Error("music.destination", "a score is listed twice",
+                         "/scores/" + std::to_string(i), "list each score once");
+    }
+    Revision result;
+    result.dry = change.dry;
+    result.entries.reserve(change.scores.size());
+    for (std::size_t i = 0; i < change.scores.size(); ++i) {
+        const auto& ref = change.scores[i];
+        auto& e = result.entries.emplace_back(i);
+        e.args.item = ref.item;
+        e.args.automation = ref.automation;
+        if (ref.item)
+            e.row["item"] = *ref.item;
+        else
+            e.row["automation_item"] = *ref.automation;
+        auto resolved = resolve(host, change, inputs, ids, e);
+        if (!resolved) e.error = e.locate(resolved.error());
+    }
+    return result;
+}
+
+using Cancel = std::function<bool()>;
+using Progress = std::function<void(double, const std::string&)>;
+// The transaction holds all of its new audio until commit. 32 million
+// stereo float frames leave room for the WAV headers under 256 MiB.
+constexpr std::int64_t kGroupFrames = 32000000;
+Status check(Revision& group, Entry& e, const Cancel& cancel) {
+    auto& work = *e.work;
+    auto program = compileScore(work, e.args, e.operation(), cancel);
+    if (!program) return program.error();
+    const auto& score = program->score();
+    auto dropped = droppedControls(work, score);
+    if (dropped.size()) {
+        const auto name = dropped.at(0).find("name")->asString();
+        e.row["controls_dropped"] = std::move(dropped);
+        return Error("music.control", "the change would lose the setting for " + name, "/patch",
+                     "keep the control and its range or revise this score separately");
+    }
+    if (!work.lane && score.midi.has_value() != e.args.expectMidiHash.has_value())
+        return Error("music.kind", "the score's output changed kind", "/patch",
+                     "keep each score's output kind or use music.write on one item");
+    e.row["after"] = Value::object();
+    for (const auto& c : score.controls) e.row["after"][c.name] = c.value;
+    if (work.partInfo) e.row["part"] = *work.partInfo;
+    if (work.lane) {
+        auto curve = drawCurve(work, score);
+        if (!curve) return curve.error();
+        e.row["points"] = static_cast<std::int64_t>(score.curve.size());
+        if (!group.dry) e.curve = std::move(*curve);
+    } else if (score.midi) {
+        e.row["notes"] = static_cast<std::int64_t>(score.midi->notes.size());
+        if (score.edits) {
+            const auto& edits = *score.edits;
+            e.row["edits"] = Value::object({{"replaced_or_removed", edits.removed},
+                                            {"added", edits.added},
+                                            {"absorbed", edits.absorbed},
+                                            {"code_notes", edits.codeNotes},
+                                            {"unchanged", edits.unchanged}});
+        }
+        if (!group.dry) {
+            auto take = stageTake(work, *program, cancel);
+            if (!take) return take.error();
+            e.performance = std::move(*take);
+        }
+    } else {
+        // Fit the tempo history, too. A dry run should spot a song with
+        // more tempo changes than a score can carry.
+        auto proposed = work.recipe;
+        SUPPLE_TRY(rememberTempo(proposed, *work.snapshot.timeMap, work.position));
+        e.row["frames"] = score.frames;
+        e.row["node_samples"] = static_cast<std::int64_t>(score.work);
+        group.work += static_cast<std::int64_t>(score.work);
+        group.frames += score.frames;
+        if (group.frames > kGroupFrames)
+            return Error("music.limit", "the selected audio exceeds 32 million stereo frames",
+                         "/item", "revise fewer or shorter sections together");
+    }
+    return {};
+}
+
+Value report(Revision& group) {
+    bool ready = true;
+    auto rows = Value::array();
+    for (auto& e : group.entries) {
+        if (e.error) {
+            ready = false;
+            e.row["error"] = cmd::encodeError(*e.error, cmd::ErrorFormat::Rpc);
+        }
+        rows.push_back(std::move(e.row));
+    }
+    return Value::object({{"ready", ready},
+                          {"written", group.dry ? 0 : static_cast<int>(group.entries.size())},
+                          {"frames", group.frames},
+                          {"node_samples", group.work},
+                          {"scores", std::move(rows)}});
+}
+
+Status generate(Revision& group, const Cancel& cancel = {}, const Progress& progress = {}) {
+    const auto total = static_cast<double>(group.entries.size());
+    for (auto& e : group.entries) {
+        if (progress)
+            progress((group.dry ? .95 : .2) * static_cast<double>(e.index) / total,
+                     "Checking scores");
+        if (cancel && cancel())
+            return Error("job.cancelled", "revision cancelled", {}, "try again when ready");
+        if (!e.error) {
+            auto checked = check(group, e, cancel);
+            if (!checked) e.error = e.locate(checked.error());
+        }
+        if (!group.dry && e.error) return *e.error;
+    }
+    if (group.dry) return {};
+    for (auto& e : group.entries) {
+        if (e.curve || e.performance) continue;
+        if (progress)
+            progress(.2 + .74 * static_cast<double>(e.index) / total, "Rendering " + e.work->name);
+        // Compile again against the same immutable inputs, one score
+        // at a time. This avoids retaining up to 32 decoded recordings
+        // and signal graphs while subsequent scores are checked.
+        auto program = compileScore(*e.work, e.args, e.operation(), cancel);
+        if (!program) return e.locate(program.error());
+        auto performance = stageTake(*e.work, *program, cancel);
+        if (!performance) return e.locate(performance.error());
+        e.performance = std::move(*performance);
+    }
+    return {};
+}
+
+Result<Value> apply(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
+                    Revision& group) {
+    if (group.dry) return report(group);
+    // Validate all source snapshots before creating any files. Ordinary
+    // commit commands also check locks, overlaps, hashes and media on
+    // replay. If any one fails the bus rolls back every previous edit.
+    for (const auto& e : group.entries) {
+        auto valid = current(host, *e.work);
+        if (!valid) return e.locate(valid.error());
+    }
+    PendingMedia created;
+    auto installed = bus.transact("Revise scores", origin, [&]() -> Result<Value> {
+        for (auto& e : group.entries) {
+            auto& w = *e.work;
+            if (e.curve) {
+                auto drawing = publishCurve(host, bus, origin, w, *e.curve);
+                if (!drawing) return e.locate(drawing.error());
+                e.row["recipe_hash"] = (*drawing)["recipe_hash"];
+            } else {
+                auto& take = *e.performance;
+                e.row["recipe_hash"] = recipeHash(take.edit.recipe);
+                if (take.edit.midi) e.row["midi_hash"] = midiHash(*take.edit.midi);
+                auto made =
+                    publish(host, bus, origin, w, std::move(take.edit), take.bytes, &created);
+                if (!made) return e.locate(made.error());
+                e.row["take"] = (*made)["take"];
+            }
+        }
+        return report(group);
+    });
+    if (installed) created.files.clear();
+    return installed;
+}
+
+Result<Value> revise(const Change& change, Context& ctx,
+                     const std::shared_ptr<InputCache>& inputs) {
+    auto& host = app(ctx);
+    auto& bus = ctx.service<cmd::Dispatcher>();
+    auto group = plan(host, change, inputs);
+    if (!group) return group.error();
+    if (!change.job) {
+        SUPPLE_TRY(generate(*group));
+        return apply(host, bus, ctx.origin(), *group);
+    }
+    auto& jobs = ctx.service<cmd::JobManager>();
+    const bool local =
+        change.dry && ctx.origin().type == cmd::Origin::Type::Ui && ctx.origin().client == "music";
+    const auto id = jobs.create(local ? cmd::JobManager::Retention::Transient
+                                      : cmd::JobManager::Retention::Public);
+    auto flag = jobs.cancellationFlag(id);
+    host.startJob([&host, &bus, &jobs, id, origin = ctx.origin(), flag,
+                   group = std::move(*group)](StopToken stop) mutable {
+        auto cancel = [&] { return flag->load() || stop.stop_requested(); };
+        auto progress = [&](double f, const auto& title) { (void)jobs.progress(id, f, title); };
+        auto ok = generate(group, cancel, progress);
+        if (cancel()) return;
+        if (!ok) {
+            (void)jobs.fail(id, ok.error());
+            return;
+        }
+        if (group.dry) {
+            (void)jobs.complete(id, report(group));
+            return;
+        }
+        progress(.96, "Updating scores");
+        bus.post(
+            "music.revise.complete",
+            [&host, &bus, &jobs, id, origin, group = std::move(group)]() mutable -> Status {
+                if (jobs.cancelled(id)) return {};
+                auto result = apply(host, bus, origin, group);
+                if (!result) return jobs.fail(id, result.error());
+                return jobs.complete(id, *result);
+            },
+            cmd::Dispatcher::PostKind::Edit);
+    });
+    return Value::object({{"job", id}});
+}
+}  // namespace
+
+void registerRevise(cmd::Registry& registry, const std::shared_ptr<InputCache>& inputs) {
+    Command<Change, Value> command("music.revise", Kind::Action);
+    command.summary = "Check a change across scores or apply it in one undo step.";
+    command.description =
+        "Pass explicit scores and guards from music.list. Give patch, controls or refresh_part. "
+        "By default check all rows and inspect ready, before, after and any error in scores. "
+        "With dry_run=false render and attach every take and drawing together. A stale score, "
+        "change of output kind, lost adjusted control or MIDI conflict stops the whole edit. "
+        "MIDI always keeps the player's edits. Earlier takes remain available. For large edits "
+        "use job=true. No automatic updates or links are created.";
+    command.args = changeSchema();
+    command.tags = {"music", "code"};
+    command.examples = {
+        {"Catch an outdated recipe before moving a note",
+         j(R"json({"scores":[{"item":"it_1","expect_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","expect_midi_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}],"patch":[{"old":"60","new":"64"}]})json"),
+         Value("<any>"), "song_with_music"}};
+    command.run = [inputs](const Change& change, Context& ctx) {
+        return revise(change, ctx, inputs);
+    };
+    registry.add(std::move(command));
+}
+}  // namespace supple::engine::music_code

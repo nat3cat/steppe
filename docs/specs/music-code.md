@@ -372,7 +372,7 @@ different platform can give small differences in floating point results.
 
 ## Commands and ownership
 
-`music.examples` returns `examples` for audio and MIDI and `gestures` for
+`music.list` finds the scores in a song. `music.examples` returns `examples` for audio and MIDI and `gestures` for
 mixer envelopes. `music.get` reads the active take or an `automation_item`
 and compares the current material with its recorded output hash.
 These are queries. `music.detach` is an undoable edit that removes the recipe
@@ -437,9 +437,63 @@ hash. Matching text helps find related instruments. Each performance
 can still have its own settings, material and musical context. Use
 `recipe_hash` as the guard when editing.
 
+### Revising several scores together
+
+`music.revise` applies one change to 1–32 explicitly chosen scores.
+Pass `scores` in the order in which to review them. Every entry names
+one `item` or `automation_item` and supplies `expect_hash` from its
+`recipe_hash`. A MIDI item also needs `expect_midi_hash` from
+`midi_hash`. Duplicate destinations and an empty change are errors.
+
+Choose one or more of the following changes.
+
+- `patch` makes the same literal replacements in every program, with
+  the matching rules below. Each adjusted control must still fit.
+  Changing the default of an adjusted control keeps its written value.
+- `controls` sets the given values on every selected score. These
+  values take precedence over recalled settings and new defaults.
+- `refresh_part:true` rereads each score's saved MIDI item. Supply
+  `expect_part_hash` from `part.current_hash` on **each** entry for
+  this operation only. A missing part, a stale hash or selecting a
+  source and a score that would read it in the same change is a row
+  error. Finish edits to a performance before refreshing its answers.
+
+Every score retains its output kind. MIDI always uses `edits:"keep"`,
+including the usual lane and conflict rules. An unavailable original,
+an ambiguous carry or an edited automation drawing blocks the change.
+Use the individual score commands to resolve exceptions.
+
+`dry_run` defaults to true. A check resolves the destinations in one
+view of the project and compiles each eligible score. Read `ready` and
+the returned `scores` in request order. Successful rows show `kind`,
+the complete `before` and `after` control maps and the proposed audio
+`frames` and `node_samples`, MIDI `notes` or automation `points`.
+Rows can also show the part and the MIDI edit summary. A rejected row
+carries `error`, with a path under the zero-based `/scores/N`, and any
+`controls_dropped`. The top-level audio counters sum the checked audio.
+An edit can stage at most 32,000,000 stereo frames in all. Each score
+remains subject to its own limits. A check creates no takes, drawings
+or audio files. It cannot predict a render or disk error.
+
+Send the same request with `dry_run:false` to write. The command checks
+again and stops at the first error. It renders before starting the
+project transaction, checks the destinations and inputs again, and
+publishes the new takes and drawings as one undo step. Every chosen
+take gets a new version even if its audio is identical. `written` is
+zero for a check and the row count for a successful write. Written
+rows include the new `recipe_hash`, take id where applicable and MIDI
+hash for MIDI takes.
+
+Use `job:true` for a cancellable background check or write. As with
+a single write, publication runs on the model thread. Cancellation
+before publication leaves the song alone. A failed transaction rolls
+back the model and removes only the media files it created. Undo, redo
+and branch replay use the recorded take and drawing edits in that one
+step. They never run the score. Later changes remain independent.
+
 ### Revising part of the source
 
-The six actions above accept `patch`, an array of 1–32 replacements.
+The six score actions and `music.revise` accept `patch`, an array of 1–32 replacements.
 Each `old` string must be nonempty and match exactly once, including
 whitespace. A `line` can limit where the match starts, and a `column`
 with that line pins the first byte. Lines and byte columns start at 1.

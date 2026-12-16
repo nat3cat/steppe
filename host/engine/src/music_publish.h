@@ -125,9 +125,18 @@ Status rememberTempo(model::MusicRecipe& recipe, const time::TimeMap& map, doubl
 Status current(EngineApp& host, const Request& work);
 Status destination(const model::Session& s, Id track, std::optional<Id> item,
                    std::optional<Id> previous);
+// Tracks only files this publication created. A group owns them until
+// the enclosing dispatcher transaction has committed.
+struct PendingMedia {
+    PendingMedia() = default;
+    PendingMedia(const PendingMedia&) = delete;
+    PendingMedia& operator=(const PendingMedia&) = delete;
+    ~PendingMedia();
+    std::vector<fs::path> files;
+};
 Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
-                            const Request& work, Commit result,
-                            std::span<const std::uint8_t> bytes);
+                            const Request& work, Commit result, std::span<const std::uint8_t> bytes,
+                            PendingMedia* group = nullptr);
 void registerExamples(cmd::Registry& registry);
 void registerCommit(cmd::Registry& registry);
 }  // namespace supple::engine::music_code
