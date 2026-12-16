@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "music_phrase.h"
+#include "music_report.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
@@ -409,8 +410,6 @@ Status MusicEditor::show() {
                 request({Action::Preview});
         },
         100);
-    w_.preview->hint.name =
-        ui::shortcutLabel("Preview the full score on outputs 1 and 2  (Ctrl+Enter)");
     w_.write =
         &button(top, "music.write", "Create item", [this] { request({Action::Write}); }, 122);
     w_.write->setTextColor("accent");
@@ -439,6 +438,9 @@ Status MusicEditor::show() {
     auto& stats = row(left, "music.stats", 21);
     w_.summary = &label(stats, "music.summary", "", true);
     w_.summary->layout.width = SizeRule::fraction();
+    w_.report = &button(stats, "music.report", "Report…", [this] { showReport(); }, 82);
+    w_.report->quiet = true;
+    w_.report->hint.name = "Inspect the values the score sent to report().";
     w_.cost = &button(stats, "music.cost", "", [this] { costs(); }, 172);
     w_.cost->quiet = true;
     w_.phrase = &left.emplace<MusicPhrase>();
@@ -446,6 +448,13 @@ Status MusicEditor::show() {
         jump(line);
         request({Action::Preview, event});
     };
+
+    w_.readings = &left.emplace<ui::TextArea>("music.readings");
+    w_.readings->lineNumbers = false;
+    w_.readings->readOnly = true;
+    w_.readings->layout.height = SizeRule::fixed(122);
+    w_.readings->onCancel = [this] { panel_.root().focus(w_.code); };
+    w_.readings->visible = false;
 
     auto& right = body.emplace<ui::Node>("music.settings");
     right.layout.dir = Dir::Column;
@@ -545,11 +554,24 @@ void MusicEditor::refresh() {
         "Read an audio item's source interval before effects. Choose Turning tape or Follow the "
         "hits to try it.";
     enable(*w_.material, ready);
-    w_.preview->setText(playing ? "Stop" : "Preview");
+    const bool analysis = checked_ && str(result_, "kind") == "analysis";
+    const auto show = [](ui::Node& node, bool visible) {
+        if (node.visible == visible) return;
+        node.visible = visible;
+        node.relayout();
+    };
+    show(*w_.phrase, !analysis);
+    show(*w_.readings, analysis);
+    show(*w_.report, checked_ && result_.find("report") && !analysis);
+    show(*w_.cost, !analysis);
+    w_.preview->setText(playing ? "Stop" : analysis ? "Report…" : "Preview");
+    w_.preview->hint.name =
+        ui::shortcutLabel(analysis ? "Open the full score report (Ctrl+Enter)"
+                                   : "Preview the full score on outputs 1 and 2  (Ctrl+Enter)");
     w_.preview->setTextColor(playing ? "playing" : "");
     w_.write->setText(busy ? "Working…" : draft_.item ? "New take" : "Create item");
-    enable(*w_.write, ready && !draft_.source.empty());
-    enable(*w_.loop, ready);
+    enable(*w_.write, ready && !analysis && !draft_.source.empty());
+    enable(*w_.loop, ready && !analysis);
     enable(*w_.preview, (ready && !draft_.source.empty()) || playing);
     enable(*w_.examples, !busy);
     enable(*w_.menu, !busy);
@@ -668,7 +690,7 @@ void MusicEditor::controls(const Value& list) {
                     set(actual);
                 }
                 if ((g == ui::Gesture::End || g == ui::Gesture::Set) &&
-                    std::exchange(dragging_, false))
+                    std::exchange(dragging_, false) && str(result_, "kind") != "analysis")
                     request({Action::Preview});
             };
             field.onBlur = field.onSubmit = [this, low, high, normalized, &knob, &field,
@@ -923,6 +945,34 @@ void MusicEditor::costs() {
     popup(*w_.cost, std::move(entries));
 }
 
+void MusicEditor::showReport() {
+    const auto* report = result_.find("report");
+    if (!checked_ || !report) return;
+    auto content = std::make_unique<ui::Node>("music.report.window");
+    content->layout.dir = Dir::Column;
+    content->layout.width = SizeRule::fixed(696);
+    content->layout.height = SizeRule::fixed(416);
+    content->layout.padding = ui::Insets::all(12);
+    content->layout.gap = 9;
+    auto& heading = row(*content, "music.report.header", 26);
+    auto& title = label(heading, "music.report.title", "Score report", true);
+    title.layout.width = SizeRule::fraction();
+    auto& text = content->emplace<ui::TextArea>("music.report.text", musicReport(*report));
+    text.lineNumbers = false;
+    text.readOnly = true;
+    auto close = [this] { panel_.root().closePopup(); };
+    text.onCancel = close;
+    auto& raw = heading.emplace<ui::Toggle>(
+        "music.report.raw", "JSON", "playing", [&text, report = *report](bool on) {
+            text.setText(on ? json::writeCanonical(report, 86) : musicReport(report));
+            text.setCaret(0);
+        });
+    raw.layout.width = SizeRule::fixed(72);
+    button(heading, "music.report.close", "Close", close, 74);
+    panel_.root().openPopup(std::move(content), w_.code->bounds(), ui::Placement::Center);
+    panel_.root().focus(&text);
+}
+
 void MusicEditor::cancel() {
     if (!job_) return;
     // A completion can already be queued for this frame, including a preview
@@ -948,6 +998,8 @@ void MusicEditor::stop() {
 }
 
 bool MusicEditor::shortcut(const ui::KeyEvent& e) {
+    if (panel_.root().focused() == w_.readings && (e.key == SDLK_Z || e.key == SDLK_Y))
+        return false;
     if (!(e.mods & ui::kCtrl) || (e.mods & ui::kAlt)) return false;
     if (e.key == SDLK_Z || e.key == SDLK_Y) {
         restore(e.key == SDLK_Y || (e.mods & ui::kShift));
@@ -1019,6 +1071,10 @@ void MusicEditor::request(Request r) {
     if (publishing() || !w_.code) return;
     follow();
     if (conflict_ || draft_.source.empty()) return;
+    if (checked_ && str(result_, "kind") == "analysis") {
+        if (r.action == Action::Preview) return showReport();
+        if (r.action == Action::Write) return;
+    }
     // A write owns its own revision immediately, even if a check was in
     // flight. A later edit schedules a new check, never cancels a write.
     if (r.action == Action::Preview && loop_ && r.event == 0)
@@ -1130,6 +1186,11 @@ void MusicEditor::checked(const Value& report) {
     origin_ = report.find("position")->asDouble();
     w_.phrase->setScore(report);
     w_.code->setMarks({});
+    if (str(report, "kind") == "analysis") {
+        w_.summary->setText("Score report");
+        w_.readings->setText(musicReport(*report.find("report")));
+        return status("Add a note to hear a phrase, or open Report for all values.");
+    }
     const bool midi = str(report, "kind") == "midi";
     const auto count = report.find("events")->asInt();
     w_.summary->setText((midi ? "MIDI    " : "Audio    ") + std::to_string(count) +

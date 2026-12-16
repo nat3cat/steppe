@@ -43,6 +43,11 @@ class TextArea : public Node {
     // invalidate() after a change.
     bool lua = false;
     static constexpr std::size_t kLuaMaxBytes = 256 * 1024;
+    // A viewer: focus, navigation, selection, scrolling, copy and Escape work
+    // as ever, and nothing the user does changes the text or calls onChange,
+    // onUndoPoint or onSubmit. The editing keys are still consumed, so they do
+    // not reach the app's shortcuts; Tab moves the focus. setText() still works.
+    bool readOnly = false;
 
     const std::string& text() const { return text_; }
     // Replaces the text (no onChange); the caret stays at the same line and

@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "gui_fixture.h"
+#include "image_checks.h"
 #include "music_editor.h"
 #include "product_fixture.h"
 #include "supple/ui/controls.h"
@@ -130,6 +131,7 @@ TEST_CASE("music editor: choose a phrase, write a track and keep both takes") {
     CHECK(f.code().lua);
     CHECK(f.text("music.phrase") == "6");
     CHECK(f.text("music.ctrl.1.label") == "Ring");
+    gui::test::snapshot(f.r(), "music-score.png");
     CHECK(f.node("music.live").enabled);
     CHECK(f.music->draftKey().empty());
     CHECK(f.app->head().version == start);
@@ -461,6 +463,55 @@ TEST_CASE("music editor: new at another destination offers to move an unwritten 
     CHECK(f.item()["position"].asDouble() == 16.25);
     CHECK(f.item()["track"].asString() == other);
 }
+TEST_CASE("music editor: inspect a recording without a score and keep the report with a phrase") {
+    Studio f(false, true);
+    if (!f.music) return;
+    auto made =
+        f.exec("music.write",
+               Value::object({{"new_track", true}, {"source", "play(sine(pitch),0,'A4',2,.3)"}}));
+    f.state.selectedItems = {made["item"].asString()};
+    f.actions->invoke("ui.music.sample");
+    f.settle();
+    const auto version = f.app->head().version;
+    const std::string analysis = "report('Chord', pitches(.02))";
+    f.type(analysis);
+    f.settle();
+    INFO(f.text("music.status"));
+    CHECK(f.text("music.preview") == "Report…");
+    CHECK_FALSE(f.node("music.write").enabled);
+    CHECK(f.node("music.readings").visible);
+    CHECK(f.text("music.readings").find("A4") != std::string::npos);
+    CHECK(f.text("music.readings").find("440.00 Hz") != std::string::npos);
+    f.click("music.preview");
+    f.frame();
+    auto& text = dynamic_cast<ui::TextArea&>(f.node("music.report.text"));
+    gui::test::snapshot(f.r(), "music-report.png");
+    CHECK(text.readOnly);
+    CHECK(text.text().find("Chord") != std::string::npos);
+    f.r().key(SDLK_A, ui::kCtrl);
+    f.r().text("accidental edit");
+    f.r().key(SDLK_Z, ui::kCtrl);
+    CHECK(text.text().find("440.00 Hz") != std::string::npos);
+    f.click("music.report.raw");
+    CHECK(text.text().find("\"midi\"") != std::string::npos);
+    f.r().key(SDLK_ESCAPE);
+    f.frame();
+    CHECK_FALSE(f.r().find("music.report.window"));
+    CHECK(f.code().text() == analysis);
+    f.type(analysis + " note(0,'A4',1)");
+    f.settle();
+    CHECK(f.node("music.report").visible);
+    CHECK(f.node("music.write").enabled);
+    CHECK(f.text("music.preview") == "Preview");
+    CHECK(f.node("music.phrase").visible);
+    f.click("music.report");
+    f.frame();
+    CHECK(f.text("music.report.text").find("A4") != std::string::npos);
+    f.click("music.report.close");
+    f.frame();
+    CHECK(f.app->head().version == version);
+}
+
 TEST_CASE("music editor: turn a recording into a new performance and keep the original interval") {
     Studio f(true);
     if (!f.music) return;

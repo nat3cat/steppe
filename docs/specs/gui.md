@@ -2547,6 +2547,14 @@ waits for a drag or an edit in a value field to finish. Temporary jobs are relea
 pickup or abandonment. See [music code](music-code.md) for the command
 contract and its preview and track boundaries.
 
+An optional **Report** opens a read-only view of the score's measurements
+and a JSON toggle. Display detected attacks and spectral peaks in musical
+units. A check with measurements only shows the readings in place of the note
+strip. In this case the Preview action opens Report and writing a take is
+disabled. `TextArea::readOnly` preserves navigation, selection and copy.
+It blocks mutations, composition, undo and submission. Owner calls to
+`setText` still replace the contents.
+
 Keep one draft outside the widget tree, pinned to a project generation,
 branch, destination and active take. Changing selection never moves a
 draft. When asked to start elsewhere offer to keep, move or replace it.

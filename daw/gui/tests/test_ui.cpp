@@ -1248,6 +1248,159 @@ TEST_CASE("a text area's Lua colours move no glyph, mark, caret or selection") {
     }
 }
 
+TEST_CASE("a read-only text area navigates, selects and copies, and changes nothing") {
+    REQUIRE_GL();
+    Root root(*fixture().window, fixture().fonts, Theme::dark());
+    auto content = std::make_unique<Node>("root");
+    content->layout.dir = Layout::Dir::Column;
+    const std::string source = "local a = 1\n  play(a)\nend";
+    auto& area = content->emplace<TextArea>("area", source);
+    area.layout.height = SizeRule::fraction();
+    area.lineNumbers = false;
+    area.readOnly = true;
+    auto& next = content->emplace<TextField>("next");
+    next.layout.height = SizeRule::fixed(24);
+    int edits = 0, cancels = 0;
+    area.onChange = [&](const std::string&) { ++edits; };
+    area.onUndoPoint = [&] { ++edits; };
+    area.onSubmit = [&](const std::string&) { ++edits; };
+    std::vector<int> unhandled;
+    root.onUnhandledKey = [&](const KeyEvent& e) {
+        unhandled.push_back(e.key);
+        return false;
+    };
+    root.setContent(std::move(content));
+    root.frame(false);
+    using Selection = std::pair<std::size_t, std::size_t>;
+
+    // The pointer: a click focuses, three select the line, a drag selects.
+    const Rect b = area.bounds();
+    const Point top{b.x + 6, b.y + 10};
+    root.pointer({PointerEvent::Type::Down, top, 1, 3});
+    root.pointer({PointerEvent::Type::Up, top, 1, 3});
+    CHECK(root.focused() == &area);
+    CHECK(area.selection() == Selection{0, 12});
+    root.pointer({PointerEvent::Type::Down, top, 1});
+    root.pointer({PointerEvent::Type::Move, {b.right() - 2, b.bottom() - 2}});
+    root.pointer({PointerEvent::Type::Up, {b.right() - 2, b.bottom() - 2}, 1});
+    CHECK(area.selection() == Selection{0, source.size()});
+
+    // The keyboard: motion by line and word, with a selection, and copy.
+    root.key(SDLK_HOME, kCtrl);
+    root.key(SDLK_DOWN);
+    root.key(SDLK_HOME);
+    CHECK(area.caretLineColumn() == std::pair{2, 3});
+    root.key(SDLK_RIGHT, kCtrl | kShift);
+    CHECK(area.selection() == Selection{14, 18});
+    root.key(SDLK_C, kCtrl);
+    CHECK(root.clipboard() == "play");
+
+    // No edit, with a selection or without; the keys go no further.
+    for (const bool selected : {true, false}) {
+        CAPTURE(selected);
+        root.key(SDLK_HOME, kCtrl);
+        root.key(SDLK_RIGHT, selected ? kShift : 0u);
+        const auto before = area.selection();
+        root.text("x");
+        for (const unsigned mods : {0u, +kShift, +kCtrl, kCtrl | kShift})
+            for (const int key : {SDLK_BACKSPACE, SDLK_DELETE, SDLK_RETURN, SDLK_KP_ENTER})
+                root.key(key, mods);
+        for (const int key : {SDLK_X, SDLK_V, SDLK_Z, SDLK_Y}) root.key(key, kCtrl);
+        root.key(SDLK_Z, kCtrl | kShift);
+        CHECK(area.text() == source);
+        CHECK(area.selection() == before);
+    }
+    CHECK(root.clipboard() == "play");  // cut copies nothing either
+    CHECK(edits == 0);
+    root.key(SDLK_A, kCtrl);
+    CHECK(area.selection() == Selection{0, source.size()});
+    CHECK(unhandled.empty());
+
+    // Other chords go on to the app, as from an editor.
+    root.key(SDLK_S, kCtrl);
+    CHECK(unhandled == std::vector<int>{SDLK_S});
+    // Tab leaves the area instead of indenting.
+    root.key(SDLK_TAB);
+    CHECK(root.focused() == &next);
+    root.key(SDLK_TAB, kShift);
+    CHECK(root.focused() == &area);
+    // Escape is the owner's.
+    unhandled.clear();
+    area.onCancel = [&] { ++cancels; };
+    root.key(SDLK_ESCAPE);
+    CHECK(cancels == 1);
+    CHECK(unhandled.empty());
+
+    // The owner replaces the text; there is nothing to undo.
+    area.setCaret(14);
+    area.setText("one\n  two");
+    CHECK(area.text() == "one\n  two");
+    CHECK(area.caretLineColumn() == std::pair{2, 3});
+    root.key(SDLK_Z, kCtrl);
+    CHECK(area.text() == "one\n  two");
+    CHECK(edits == 0);
+}
+
+TEST_CASE("a text area made read-only keeps its undo for when it is editable again") {
+    TextArea area("area", "a");
+    area.setCaret(1);
+    area.onText("b");
+    REQUIRE(area.text() == "ab");
+    area.readOnly = true;
+    CHECK(area.onKey({SDLK_Z, kCtrl}));
+    CHECK(area.text() == "ab");
+    area.readOnly = false;
+    CHECK(area.onKey({SDLK_Z, kCtrl}));
+    CHECK(area.text() == "a");
+    area.readOnly = true;
+    CHECK(area.onKey({SDLK_Y, kCtrl}));
+    CHECK(area.text() == "a");
+}
+
+TEST_CASE("a read-only text area paints as an editor does, scrolls, and shows no composition") {
+    REQUIRE_GL();
+    const Theme dark = Theme::dark();
+    std::string source;
+    for (int i = 0; i < 40; ++i) source += "play(" + std::to_string(i) + ") -- note\n";
+    using Setup = std::function<void(Root&, TextArea&)>;
+    const Setup select = [](Root& root, TextArea& area) {
+        root.focus(&area);
+        area.setCaret(2);
+        area.setCaret(30, true);
+    };
+    const Setup wheel = [&](Root& root, TextArea& area) {
+        select(root, area);
+        PointerEvent e{PointerEvent::Type::Wheel, {100, 100}};
+        e.wheelY = -2;
+        root.pointer(e);
+        CHECK(area.selection() == std::pair<std::size_t, std::size_t>{2, 30});
+    };
+    const Setup end = [](Root& root, TextArea& area) {
+        root.focus(&area);
+        root.key(SDLK_END, kCtrl);
+    };
+    auto viewer = [](const Setup& setup) -> Setup {
+        return [setup](Root& root, TextArea& area) {
+            area.readOnly = true;
+            setup(root, area);
+        };
+    };
+    for (const bool lua : {false, true}) {
+        CAPTURE(lua);
+        const gui::Image still = paintArea(dark, source, lua, viewer(select));
+        for (const Setup& setup : {select, wheel, end})
+            CHECK(pixelDistance(paintArea(dark, source, lua, setup),
+                                paintArea(dark, source, lua, viewer(setup))) == 0);
+        CHECK(pixelDistance(still, paintArea(dark, source, lua, viewer(wheel))) > 0);
+        CHECK(pixelDistance(still, paintArea(dark, source, lua, viewer(end))) > 0);
+        const Setup compose = [&](Root& root, TextArea& area) {
+            select(root, area);
+            root.composition("にほ", 2);
+        };
+        CHECK(pixelDistance(still, paintArea(dark, source, lua, viewer(compose))) == 0);
+    }
+}
+
 TEST_CASE("the pointer's shape is the cursor of the node under it, its parents or a drag") {
     if (!fixture().ok) return;
     Root root(*fixture().window, fixture().fonts, Theme::dark());

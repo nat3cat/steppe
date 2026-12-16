@@ -436,6 +436,7 @@ void TextArea::snapshot(bool typing) {
 }
 
 void TextArea::undo(bool redo) {
+    if (readOnly) return;
     auto& from = redo ? redo_ : undo_;
     auto& to = redo ? undo_ : redo_;
     if (from.empty()) return;
@@ -456,6 +457,7 @@ void TextArea::undo(bool redo) {
 }
 
 void TextArea::replace(std::size_t from, std::size_t to, std::string_view with, bool typing) {
+    if (readOnly) return;
     snapshot(typing);
     text_.replace(from, to - from, with);
     reindex();
@@ -593,7 +595,7 @@ bool TextArea::onKey(const KeyEvent& e) {
         case SDLK_RETURN:
         case SDLK_KP_ENTER: {
             if (ctrl) {
-                if (auto callback = onSubmit) {
+                if (auto callback = onSubmit; callback && !readOnly) {
                     const std::string text = text_;
                     callback(text);
                 }
@@ -607,7 +609,7 @@ bool TextArea::onKey(const KeyEvent& e) {
             return true;
         }
         case SDLK_TAB:
-            if (ctrl) return false;  // focus traversal stays with the app
+            if (ctrl || readOnly) return false;  // focus traversal stays with the app
             replace(s0, s1, "  ", true);
             return true;
         case SDLK_ESCAPE:
@@ -631,13 +633,13 @@ bool TextArea::onKey(const KeyEvent& e) {
                 if (r && s1 > s0) r->setClipboard(text_.substr(s0, s1 - s0));
                 return true;
             case SDLK_X:
-                if (r && s1 > s0) {
+                if (r && s1 > s0 && !readOnly) {
                     r->setClipboard(text_.substr(s0, s1 - s0));
                     replace(s0, s1, "", false);
                 }
                 return true;
             case SDLK_V:
-                if (r) {
+                if (r && !readOnly) {
                     std::string paste = r->clipboard();
                     std::erase(paste, '\r');
                     if (!paste.empty()) replace(s0, s1, paste, false);
@@ -664,6 +666,7 @@ bool TextArea::onText(std::string_view text) {
 }
 
 bool TextArea::onComposition(std::string_view text, int cursor) {
+    if (readOnly) text = {};
     composing_ = std::string(text);
     composingCursor_ = std::clamp(cursor, 0, static_cast<int>(composing_.size()));
     invalidate();

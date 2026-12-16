@@ -747,6 +747,14 @@ catches your ear. **Reverse** brings in the same sound backwards. Use
 the hits** from Examples for bass notes in the rhythm of your recording.
 The **Material** menu lets you try a different recording.
 
+For a different kind of instrument, try **Afterimage**. Choose a pitched
+recording and move **Listen** from the first strike into the ringing tail.
+Each position gives you a new keyboard sound made from the frequencies in
+that quarter second. Choose **Report** above the notes to see the likely
+pitches and measured overtones. A bass note and its octave can be hard to
+tell apart. Listen as you move the control. The exported instrument keeps
+the measured tuning and levels, so you can play it without the recording.
+
 A written take remembers the selected audio. Changing the original item
 later leaves that sound alone. Material reads the original recording at
 its own speed, starting at the source offset and wrapping once for a loop.

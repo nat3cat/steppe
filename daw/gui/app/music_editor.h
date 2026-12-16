@@ -65,8 +65,8 @@ class MusicEditor {
         ui::Label *title = nullptr, *info = nullptr, *status = nullptr, *summary = nullptr;
         ui::Button *target = nullptr, *preview = nullptr, *write = nullptr, *voice = nullptr,
                    *live = nullptr, *examples = nullptr, *menu = nullptr, *cost = nullptr,
-                   *material = nullptr;
-        ui::TextArea* code = nullptr;
+                   *material = nullptr, *report = nullptr;
+        ui::TextArea *code = nullptr, *readings = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
         ui::ScrollView* controls = nullptr;
         ui::Toggle* loop = nullptr;
@@ -106,6 +106,7 @@ class MusicEditor {
     void voices();
     void live();
     void costs();
+    void showReport();
 
     bool publishing() const;
     bool shortcut(const ui::KeyEvent& e);
