@@ -6,6 +6,7 @@
 // never see it.
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "supple/engine/realtime.h"
 
@@ -73,19 +74,31 @@ void Engine::mixAudition(float* const* out, std::uint32_t frames) SUPPLE_RT {
     // (Engine::start refuses); a stopping engine is silent from here.
     const bool audible = start_.deviceOutputs_ >= 2 &&
                          !shared_.shutdown.shutdownRequested_.load(std::memory_order_acquire);
+    // Frames left to play: a loop has no end. A voice is never empty
+    // (audition() makes that a stop), so a loop's position is always in it.
+    auto remaining = [](const AuditionPlay& p) {
+        return p.voice->loop ? std::numeric_limits<std::size_t>::max()
+                             : p.voice->frames() - p.position;
+    };
+    // `n` frames, at most remaining(p); a loop may wrap several times.
     auto add = [&](AuditionPlay& p, std::uint32_t n, auto gain) {
         const AuditionVoice& v = *p.voice;
         const std::vector<float>& r = v.right.empty() ? v.left : v.right;
-        for (std::uint32_t i = 0; i < n; ++i) {
-            const float g = gain(i);
-            out[0][i] += g * v.left[p.position + i];
-            out[1][i] += g * r[p.position + i];
+        for (std::uint32_t at = 0; at < n;) {
+            const auto k =
+                static_cast<std::uint32_t>(std::min<std::size_t>(n - at, v.frames() - p.position));
+            for (std::uint32_t i = 0; i < k; ++i) {
+                const float g = gain(at + i);
+                out[0][at + i] += g * v.left[p.position + i];
+                out[1][at + i] += g * r[p.position + i];
+            }
+            at += k;
+            p.position += k;
+            if (v.loop && p.position == v.frames()) p.position = 0;
         }
-        p.position += n;
     };
     if (callback().auditionFade_.voice) {
-        const std::size_t left =
-            callback().auditionFade_.voice->frames() - callback().auditionFade_.position;
+        const std::size_t left = remaining(callback().auditionFade_);
         const auto n = static_cast<std::uint32_t>(
             std::min<std::size_t>({frames, left, callback().auditionFadeLeft_}));
         if (audible) {
@@ -100,13 +113,15 @@ void Engine::mixAudition(float* const* out, std::uint32_t frames) SUPPLE_RT {
     }
     bool ended = false;
     if (callback().auditionPlay_.voice) {
-        const std::size_t left =
-            callback().auditionPlay_.voice->frames() - callback().auditionPlay_.position;
+        const std::size_t left = remaining(callback().auditionPlay_);
         const auto n = static_cast<std::uint32_t>(std::min<std::size_t>(frames, left));
-        if (audible)
+        if (audible) {
             add(callback().auditionPlay_, n, [](std::uint32_t) { return 1.0f; });
-        else
-            callback().auditionPlay_.position += n;
+        } else {
+            AuditionPlay& p = callback().auditionPlay_;
+            p.position += n;
+            if (p.voice->loop) p.position %= p.voice->frames();
+        }
         if (n == left) {
             callback().auditionPlay_ = {};
             ended = true;

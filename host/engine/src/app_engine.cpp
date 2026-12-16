@@ -1103,6 +1103,48 @@ void EngineApp::setMetronome(const MetronomeSettings& m) {
 
 // --- file audition (ADR-0094) ---------------------------------------------------------------
 
+namespace {
+// The cap bounds the source audio and the resampled voice alike, so it
+// counts at the higher of the source's and the device's rates (the
+// resampler's round(n * device / source) frames stay within it).
+std::int64_t auditionCap(std::int64_t maxFrames, double sourceRate, double deviceRate) {
+    return static_cast<std::int64_t>(
+        std::floor(static_cast<double>(std::max<std::int64_t>(0, maxFrames)) *
+                   std::min(1.0, sourceRate / deviceRate)));
+}
+}  // namespace
+
+Result<PreparedAudition> prepareAudition(audio::AudioData audio, double deviceRate,
+                                         std::int64_t maxFrames, bool loop) {
+    const auto usable = [](double rate) { return std::isfinite(rate) && rate > 0; };
+    if (!usable(audio.sampleRate) || !usable(deviceRate))
+        return Error("audition.audio", "the audio's or the device's sample rate is not usable", {},
+                     "give positive, finite rates; the device's is the running engine's");
+    // The callback reads both channels up to the first's length.
+    const std::size_t frames = audio.frames();
+    if (audio.channels.empty() ||
+        std::any_of(audio.channels.begin(), audio.channels.end(),
+                    [&](const auto& channel) { return channel.size() != frames; }))
+        return Error("audition.audio", "the audio has no channels, or channels of unequal length",
+                     {}, "give planar audio with the same frame count in each channel");
+    const std::int64_t cap = auditionCap(maxFrames, audio.sampleRate, deviceRate);
+    if (loop && (audio.truncated || static_cast<std::int64_t>(frames) > cap))
+        return Error("audition.loop", "the audio is too long to loop: only its start would repeat",
+                     {}, "play it once, or loop a shorter section");
+    PreparedAudition out;
+    out.deviceRate = deviceRate;
+    out.info.sampleRate = audio.sampleRate;
+    out.info.channels = static_cast<int>(audio.channels.size());
+    out.info.truncated = static_cast<std::int64_t>(frames) > cap;
+    if (out.info.truncated)
+        for (auto& channel : audio.channels) channel.resize(static_cast<std::size_t>(cap));
+    out.info.seconds = audio.seconds();
+    auto voice = auditionVoice(std::move(audio), deviceRate, loop);
+    if (!voice) return std::move(voice).error();
+    out.voice = std::move(*voice);
+    return out;
+}
+
 Result<AuditionInfo> EngineApp::playAudition(const fs::path& given) {
     if (!engine_)
         return Error("engine.stopped", "the engine is not running", {}, "engine.start first");
@@ -1113,13 +1155,9 @@ Result<AuditionInfo> EngineApp::playAudition(const fs::path& given) {
                      "give a WAV, FLAC or MP3 file: an absolute path, or a name in the "
                      "project's media folder");
     stopAudition();
-    // The cap bounds the decoded file and the resampled voice alike, so it
-    // counts at the higher of the file's and the device's rates (the
-    // resampler's round(n * device / file) frames stay within it).
     const double deviceRate = engine_->config().sampleRate;
-    const auto cap = static_cast<std::int64_t>(
-        std::floor(static_cast<double>(std::max<std::int64_t>(0, options_.auditionMaxFrames)) *
-                   std::min(1.0, inspected->sampleRate / deviceRate)));
+    const std::int64_t cap =
+        auditionCap(options_.auditionMaxFrames, inspected->sampleRate, deviceRate);
     AuditionInfo info;
     info.path = path.string();
     info.sampleRate = inspected->sampleRate;
@@ -1135,7 +1173,26 @@ Result<AuditionInfo> EngineApp::playAudition(const fs::path& given) {
     return info;
 }
 
+Result<AuditionInfo> EngineApp::playPreparedAudition(const PreparedAudition& prepared,
+                                                     std::string label) {
+    if (!engine_)
+        return Error("engine.stopped", "the engine is not running", {}, "engine.start first");
+    // The device it was resampled for (it may have restarted at another rate).
+    const double deviceRate = engine_->config().sampleRate;
+    if (!prepared.voice || prepared.deviceRate != deviceRate)
+        return Error("audition.rate", "the audio was not prepared for the device's sample rate", {},
+                     "prepare it again at the running engine's rate");
+    stopAudition();
+    AuditionInfo info = prepared.info;
+    info.path = std::move(label);
+    auditionRate_ = deviceRate;
+    auditionVoice_ = engine_->audition(prepared.voice);
+    if (auditionVoice_ != 0) auditionInfo_ = info;  // 0: no frames, nothing plays
+    return info;
+}
+
 void EngineApp::stopAudition() {
+    ++auditionSerial_;
     if (auditionLoader_) auditionLoader_->cancel();
     auditionRequest_ = 0;
     auditionDecoding_ = false;

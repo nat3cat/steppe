@@ -253,14 +253,16 @@ struct BackendConfig {
 
 // A file audition (ADR-0094): decoded audio at the device's rate, played on
 // outputs 1/2 after the project's output and outside it. Immutable once
-// published. `right` empty: mono, played on both.
+// published. `right` empty: mono, played on both. `loop`: its first frame
+// follows its last until a stop or a replacement; otherwise it plays once.
 struct AuditionVoice {
     std::vector<float> left, right;
+    bool loop = false;
     std::size_t frames() const { return left.size(); }
 };
 // What the callback plays (Engine::auditionState): the voice's serial (0:
-// none) and its frame, and the serial of the last request it took (a voice
-// published and not yet taken is newer).
+// none) and its frame (within one cycle of a loop), and the serial of the last
+// request it took (a voice published and not yet taken is newer).
 struct AuditionState {
     std::uint64_t serial = 0;
     bool playing = false;
@@ -851,7 +853,8 @@ class Engine {
     // File audition (ADR-0094). Main thread: `voice` plays from its first
     // sample at the next cycle, on outputs 1/2 after the project's output,
     // in either executor, stopped or playing; what played fades out over
-    // 5 ms. Null or empty stops. Returns the voice's serial (0 for a stop).
+    // 5 ms (a looping voice keeps wrapping under the fade). Null or empty
+    // stops. Returns the voice's serial (0 for a stop).
     // A stop of the engine drops it; renders, recordings and meters never
     // contain it.
     std::uint64_t audition(std::shared_ptr<const AuditionVoice> voice);

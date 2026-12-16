@@ -2553,6 +2553,32 @@ reads each frame (`playing` from `audition.play` until the end, `decoding`
 before the first sound). `stopAudition` runs when the engine halts and when a
 project is replaced.
 
+Audio made in memory plays the same way without a file.
+`prepareAudition(audio, deviceRate, maxFrames, loop = false)` (any thread but the audio
+thread, no engine needed) takes `AudioData` to a `PreparedAudition`: the voice
+(first two channels, the same cap and resampler), the rate it was made for and
+its `AuditionInfo`. It refuses unusable rates, no channels and channels of
+unequal length (`audition.audio`). `EngineApp::playPreparedAudition(prepared,
+label)` (main thread) replaces what plays, a file still decoding included, and
+publishes the voice at once (never `decoding`); `label` stands as `path` in
+the info and in `auditionStatus()`. It is refused with `engine.stopped`, or
+with `audition.rate` when the device no longer runs at the prepared rate; a
+refusal leaves what plays alone. `audition.stop`, the voice's end, the engine
+halting and a project replaced end it as they do a file.
+
+With `loop` the voice (`AuditionVoice::loop`; files never set it) has no end:
+the callback plays its first frame right after its last, at any frame of a
+cycle and as often as a cycle needs, until one of the others above ends it.
+Nothing is crossfaded at the wrap, and the 5 ms fade of a stop or a
+replacement wraps too. A replacement starts at its first frame.
+`auditionStatus()` gives `position` and `seconds` within one pass; the main
+thread is not notified of a wrap. A pass is the voice's whole frames at the
+device's rate, so audio at another rate loops within half a device frame of
+its own length, and the resampler, which takes silence beyond both ends, can
+leave a short dip at the wrap: audio at the device's rate loops exactly.
+Audio longer than the cap, or already `truncated`, is refused
+(`audition.loop`), since only its start would repeat.
+
 **Meters**. Per strip, the peak and the mean square of the strip's signal
 **after the fader and after the pan law, before the Console 9 encode**
 (`sum × pan matrix × faderGain` — what a user expects at unity: a −6 dBFS

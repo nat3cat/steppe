@@ -358,6 +358,364 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
     app->stopEngine();
 }
 
+TEST_CASE("audition: audio made in memory is prepared without an engine") {
+    audio::AudioData sound;
+    sound.sampleRate = 48000;
+    sound.channels = {{0.1f, 0.2f, 0.3f, 0.4f}, {0.5f, 0.6f, 0.7f, 0.8f}, {1, 1, 1, 1}};
+
+    // At the device's rate: the first two channels, sample for sample.
+    auto same = requireValue(prepareAudition(sound, 48000));
+    CHECK(same.voice->left == sound.channels[0]);
+    CHECK(same.voice->right == sound.channels[1]);
+    CHECK(same.deviceRate == 48000);
+    CHECK(same.info.path.empty());
+    CHECK(same.info.channels == 3);
+    CHECK(same.info.sampleRate == 48000);
+    CHECK(same.info.seconds == doctest::Approx(4 / 48000.0));
+    CHECK_FALSE(same.info.truncated);
+
+    // One channel stays mono.
+    audio::AudioData mono = sound;
+    mono.channels.resize(1);
+    CHECK(requireValue(prepareAudition(mono, 48000)).voice->right.empty());
+
+    // The cap counts at the higher of the two rates, on either side.
+    for (const double rate : {24000.0, 96000.0}) {
+        CAPTURE(rate);
+        audio::AudioData longer;
+        longer.sampleRate = rate;
+        longer.channels.assign(2, std::vector<float>(1000));
+        for (std::size_t i = 0; i < 1000; ++i)
+            longer.channels[0][i] = 0.5f * static_cast<float>(std::sin(0.01 * double(i)));
+        auto capped = requireValue(prepareAudition(longer, 48000, 400));
+        const std::size_t kept = rate < 48000 ? 200 : 400;
+        CHECK(capped.info.truncated);
+        CHECK(capped.info.seconds == doctest::Approx(static_cast<double>(kept) / rate));
+        CHECK(capped.voice->frames() <= 400);
+        for (auto& channel : longer.channels) channel.resize(kept);
+        const auto expected = requireValue(audio::resample(longer, 48000));
+        CHECK(capped.voice->left == expected.channels[0]);
+        CHECK(capped.voice->right == expected.channels[1]);
+    }
+
+    // What the callback could not read safely is refused, at equal rates too.
+    auto refused = [](audio::AudioData audio, double rate) {
+        return requireError(prepareAudition(std::move(audio), rate)).code;
+    };
+    audio::AudioData ragged = sound;
+    ragged.channels[1].pop_back();
+    CHECK(refused(ragged, 48000) == "audition.audio");
+    audio::AudioData none;
+    CHECK(refused(none, 48000) == "audition.audio");
+    CHECK(refused(sound, 0) == "audition.audio");
+    audio::AudioData unrated = sound;
+    unrated.sampleRate = 0;
+    CHECK(refused(unrated, 48000) == "audition.audio");
+}
+
+TEST_CASE("audition: prepared audio plays under its label and shares the file audition's bus") {
+    const fs::path root = supple::test::uniqueTempDir("supple-audition-memory-");
+    struct Cleanup {
+        fs::path dir;
+        ~Cleanup() { fs::remove_all(dir); }
+    } cleanup{root};
+    AppOptions o;
+    o.workdir = root;
+    o.chainDir = root / "chains";
+    o.presetDir = root / "presets";
+    o.templateDir = root / "templates";
+    o.projectTemplateDir = root / "project-templates";
+    o.pluginPath = {kFixture};
+    auto app = requireValue(EngineApp::create(o, model::Project::linear()));
+    auto sound = [](std::size_t frames) {
+        const auto ramp = rampVoice(frames);
+        audio::AudioData data;
+        data.sampleRate = 48000;
+        data.channels = {ramp->left, ramp->right};
+        return data;
+    };
+    const auto prepared = requireValue(prepareAudition(sound(1000), 48000));
+
+    // Headless with the engine stopped: refused, and nothing is remembered.
+    CHECK(requireError(app->playPreparedAudition(prepared, "music:1")).code == "engine.stopped");
+    CHECK_FALSE(app->auditionStatus().playing);
+
+    constexpr std::int64_t kCaptured = 64;
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = kCaptured * kBlock});
+    const BackendConfig config{.sampleRate = 48000, .blockSize = kBlock, .outputs = 4};
+    REQUIRE(app->startEngine(backend, config, {.anticipative = false}).ok());
+    backend.run(2);
+
+    // Published at once, with no decode to wait for.
+    const auto info = requireValue(app->playPreparedAudition(prepared, "music:1"));
+    CHECK(info.path == "music:1");
+    CHECK(info.seconds == doctest::Approx(1000 / 48000.0));
+    CHECK(info.channels == 2);
+    auto status = app->auditionStatus();
+    CHECK(status.playing);
+    CHECK_FALSE(status.decoding);
+    CHECK(status.path == "music:1");
+    CHECK(status.position == 0);
+    backend.run(1);
+    app->tick();
+    CHECK(app->auditionStatus().position == doctest::Approx(kBlock / 48000.0));
+    backend.run(3);  // 1000 frames end in the fourth cycle
+    app->tick();
+    CHECK_FALSE(app->auditionStatus().playing);
+    CHECK(app->auditionStatus().path.empty());
+    const auto& out = backend.capture().channels;
+    for (std::size_t c = 0; c < 4; ++c) {
+        CAPTURE(c);
+        std::size_t wrong = 6 * kBlock;
+        for (std::size_t i = 0; i < 6 * kBlock && wrong == 6 * kBlock; ++i) {
+            const bool heard = c < 2 && i >= 2 * kBlock && i < 2 * kBlock + 1000;
+            const auto& voice = c == 0 ? prepared.voice->left : prepared.voice->right;
+            if (out[c][i] != (heard ? voice[i - 2 * kBlock] : 0.0f)) wrong = i;
+        }
+        CHECK(wrong == 6 * kBlock);  // the first frame that differs
+    }
+
+    // It plays again; audio for another rate is refused and leaves it alone.
+    REQUIRE(app->playPreparedAudition(prepared, "music:2"));
+    const auto other = requireValue(prepareAudition(sound(1000), 44100));
+    CHECK(requireError(app->playPreparedAudition(other, "music:3")).code == "audition.rate");
+    CHECK(requireError(app->playPreparedAudition({}, "music:3")).code == "audition.rate");
+    CHECK(app->auditionStatus().path == "music:2");
+    app->stopAudition();
+    CHECK_FALSE(app->auditionStatus().playing);
+
+    // It replaces a file, whose decode then never takes the bus back; a file
+    // replaces it in turn.
+    const fs::path wav = root / "tone.wav";
+    REQUIRE(audio::writeWav(wav, sound(5000)));
+    REQUIRE(app->playAudition(wav));
+    CHECK(app->auditionStatus().decoding);
+    REQUIRE(app->playPreparedAudition(prepared, "music:4"));
+    CHECK_FALSE(app->auditionStatus().decoding);
+    app->tick();
+    CHECK(app->auditionStatus().path == "music:4");
+    REQUIRE(app->playAudition(wav));
+    CHECK(app->auditionStatus().decoding);
+    CHECK(app->auditionStatus().path == wav.string());
+
+    // No frames: accepted as an empty file is, and nothing plays.
+    const auto empty = requireValue(prepareAudition(sound(0), 48000));
+    REQUIRE(app->playPreparedAudition(empty, "music:5"));
+    CHECK_FALSE(app->auditionStatus().playing);
+
+    // The engine stopping ends it, and the rate is checked again after a
+    // restart: the same voice is no longer the device's.
+    REQUIRE(app->playPreparedAudition(prepared, "music:6"));
+    app->stopEngine();
+    CHECK_FALSE(app->auditionStatus().playing);
+    DummyBackend faster({.mode = DummyBackend::Mode::Manual});
+    REQUIRE(app->startEngine(faster, {.sampleRate = 96000, .blockSize = kBlock, .outputs = 4},
+                             {.anticipative = false})
+                .ok());
+    CHECK(requireError(app->playPreparedAudition(prepared, "music:6")).code == "audition.rate");
+    CHECK_FALSE(app->auditionStatus().playing);
+    app->stopEngine();
+}
+
+TEST_CASE("audition: a looping voice wraps at its last frame, however short its cycle" *
+          doctest::description("rt")) {
+    const model::Session silent = model::Session::create(model::Project::linear());
+    const std::int64_t at = 3;
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        // Not a multiple of the block, one block exactly, several wraps in a
+        // callback, and a single frame.
+        for (const std::size_t length : {1000, 256, 7, 1})
+            for (const bool stereo : {true, false}) {
+                CAPTURE(options.anticipative);
+                CAPTURE(length);
+                CAPTURE(stereo);
+                const auto voice = rampVoice(length, stereo);
+                voice->loop = true;
+                const auto& right = stereo ? voice->right : voice->left;
+                std::uint64_t serial = 0;
+                std::vector<AuditionState> states;
+                const auto out = run(silent, options, false, [&](Engine& e, std::int64_t c) {
+                    if (c == at) serial = e.audition(voice);
+                    states.push_back(e.auditionState());
+                });
+                const std::size_t from = at * kBlock;
+                for (std::size_t c = 0; c < 4; ++c) {
+                    CAPTURE(c);
+                    std::size_t wrong = out[c].size();
+                    for (std::size_t i = 0; i < out[c].size() && wrong == out[c].size(); ++i) {
+                        float expected = 0;
+                        if (c < 2 && i >= from)
+                            expected = (c == 0 ? voice->left : right)[(i - from) % length];
+                        if (out[c][i] != expected) wrong = i;
+                    }
+                    CHECK(wrong == out[c].size());  // the first frame that differs
+                }
+                // It never ends, and its frame stays within the cycle.
+                REQUIRE(states.size() == kCycles);
+                for (std::int64_t c = at + 1; c < kCycles; ++c) {
+                    CAPTURE(c);
+                    const AuditionState& s = states[static_cast<std::size_t>(c)];
+                    CHECK(s.playing);
+                    CHECK(s.serial == serial);
+                    CHECK(s.position == static_cast<std::int64_t>(static_cast<std::size_t>(c - at) *
+                                                                  kBlock % length));
+                }
+            }
+}
+
+TEST_CASE("audition: a looping voice keeps wrapping under the fade of a stop or a replacement" *
+          doctest::description("rt")) {
+    const model::Session silent = model::Session::create(model::Project::linear());
+    const std::int64_t at = 4, change = 12;
+    const std::size_t from = change * kBlock, played = (change - at) * kBlock;
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        // 2100: the cycle ends 52 frames into the fade; 7: it wraps 34 times.
+        for (const std::size_t length : {2100, 7})
+            for (const bool replace : {false, true}) {
+                CAPTURE(options.anticipative);
+                CAPTURE(length);
+                CAPTURE(replace);
+                const auto first = rampVoice(length), second = rampVoice(3000);
+                first->loop = true;  // what replaces it plays once
+                AuditionState last;
+                const auto out = run(silent, options, false, [&](Engine& e, std::int64_t c) {
+                    if (c == at) e.audition(first);
+                    if (c == change) e.audition(replace ? second : nullptr);
+                    last = e.auditionState();
+                });
+                for (std::size_t c = 0; c < 2; ++c) {
+                    CAPTURE(c);
+                    const auto& old = c == 0 ? first->left : first->right;
+                    const auto& next = c == 0 ? second->left : second->right;
+                    std::size_t wrong = out[c].size();
+                    for (std::size_t i = from; i < out[c].size() && wrong == out[c].size(); ++i) {
+                        const std::size_t k = i - from;
+                        float expected = 0;
+                        if (k < kFade)
+                            expected +=
+                                (1.0f - static_cast<float>(k + 1) / static_cast<float>(kFade)) *
+                                old[(played + k) % length];
+                        if (replace && k < next.size()) expected += next[k];
+                        if (out[c][i] != expected) wrong = i;
+                    }
+                    CHECK(wrong == out[c].size());  // the first frame that differs
+                }
+                CHECK_FALSE(last.playing);
+            }
+}
+
+TEST_CASE("audition: a looping voice is freed once its fade is over, or the engine stops" *
+          doctest::description("rt")) {
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128});
+    REQUIRE(engine.load(model::Session::create(model::Project::linear())));
+    auto publish = [&engine = engine] {
+        auto voice = rampVoice(50);
+        voice->loop = true;
+        std::weak_ptr<AuditionVoice> watch = voice;
+        engine.audition(std::move(voice));
+        return watch;
+    };
+    const auto first = publish();
+    backend.run(20);
+    engine.service();
+    CHECK_FALSE(first.expired());  // many cycles on, still playing
+    const auto second = publish();
+    backend.run(1);
+    engine.service();
+    CHECK_FALSE(first.expired());  // 128 of its 240 fade frames
+    backend.run(1);
+    engine.service();
+    CHECK(first.expired());
+    CHECK_FALSE(second.expired());
+    engine.audition(nullptr);
+    backend.run(2);
+    engine.service();
+    CHECK(second.expired());
+    const auto third = publish();
+    backend.run(1);
+    CHECK(engine.auditionState().playing);
+    engine.stop();
+    CHECK(third.expired());
+    CHECK_FALSE(engine.auditionState().playing);
+}
+
+TEST_CASE("audition: prepared audio loops only when asked, and only when it is whole") {
+    const auto ramp = rampVoice(1000);
+    audio::AudioData sound;
+    sound.sampleRate = 48000;
+    sound.channels = {ramp->left, ramp->right};
+    CHECK_FALSE(requireValue(prepareAudition(sound, 48000)).voice->loop);
+    CHECK_FALSE(requireValue(auditionVoice(sound, 48000)).get()->loop);  // a file's
+
+    // Exactly the cap loops whole; one frame more is refused, where playing
+    // it once keeps its start.
+    const auto looped = requireValue(prepareAudition(sound, 48000, 1000, true));
+    CHECK(looped.voice->loop);
+    CHECK(looped.voice->left == sound.channels[0]);
+    CHECK(looped.voice->right == sound.channels[1]);
+    CHECK_FALSE(looped.info.truncated);
+    const auto error = requireError(prepareAudition(sound, 48000, 999, true));
+    CHECK(error.code == "audition.loop");
+    CHECK_FALSE(error.hint.empty());
+    CHECK(requireValue(prepareAudition(sound, 48000, 999)).info.truncated);
+    // The cap counts at the device's rate when that is the higher.
+    CHECK(requireError(prepareAudition(sound, 96000, 1999, true)).code == "audition.loop");
+    CHECK(requireValue(prepareAudition(sound, 96000, 2000, true)).voice->frames() == 2000);
+    audio::AudioData head = sound;
+    head.truncated = true;  // cut before it came here
+    CHECK(requireError(prepareAudition(head, 48000, 1000, true)).code == "audition.loop");
+
+    const fs::path root = supple::test::uniqueTempDir("supple-audition-loop-");
+    struct Cleanup {
+        fs::path dir;
+        ~Cleanup() { fs::remove_all(dir); }
+    } cleanup{root};
+    AppOptions o;
+    o.workdir = root;
+    o.chainDir = root / "chains";
+    o.presetDir = root / "presets";
+    o.templateDir = root / "templates";
+    o.projectTemplateDir = root / "project-templates";
+    o.pluginPath = {kFixture};
+    auto app = requireValue(EngineApp::create(o, model::Project::linear()));
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = kBlock, .outputs = 2},
+                             {.anticipative = false})
+                .ok());
+    REQUIRE(app->playPreparedAudition(looped, "music:loop"));
+    CHECK(app->auditionStatus().position == 0);
+    for (std::size_t c = 1; c <= 20; ++c) {
+        CAPTURE(c);
+        backend.run(1);
+        app->tick();
+        const auto status = app->auditionStatus();
+        CHECK(status.playing);
+        CHECK(status.path == "music:loop");
+        CHECK(status.seconds == doctest::Approx(1000 / 48000.0));
+        CHECK(status.position == doctest::Approx(static_cast<double>(c * kBlock % 1000) / 48000.0));
+        CHECK(status.position < status.seconds);
+    }
+    app->stopAudition();
+    CHECK_FALSE(app->auditionStatus().playing);
+    // Replaced by audio that plays once, it ends with that.
+    REQUIRE(app->playPreparedAudition(looped, "music:loop"));
+    backend.run(5);
+    REQUIRE(app->playPreparedAudition(requireValue(prepareAudition(sound, 48000)), "music:once"));
+    backend.run(1);
+    CHECK(app->auditionStatus().path == "music:once");
+    CHECK(app->auditionStatus().position == doctest::Approx(kBlock / 48000.0));
+    backend.run(3);
+    CHECK_FALSE(app->auditionStatus().playing);
+    // Nothing to repeat: accepted, and nothing plays.
+    audio::AudioData empty = sound;
+    for (auto& channel : empty.channels) channel.clear();
+    REQUIRE(app->playPreparedAudition(requireValue(prepareAudition(empty, 48000, 1000, true)),
+                                      "music:empty"));
+    CHECK_FALSE(app->auditionStatus().playing);
+    app->stopEngine();
+}
+
 TEST_CASE("audition: a cancel or a newer request ends the file's decode between chunks") {
     // A read asks whether to stop before each chunk (16384 frames); this
     // file has three. The cancel, or the newer request, is made from the

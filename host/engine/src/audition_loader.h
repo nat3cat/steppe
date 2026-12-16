@@ -14,6 +14,24 @@
 #include "supple/engine/realtime.h"
 
 namespace supple::engine {
+// `data`'s first two channels at the device's `rate`, as the engine plays
+// them, once or looping. Off the audio thread; shared by files and audio made
+// in memory.
+inline Result<std::shared_ptr<const AuditionVoice>> auditionVoice(audio::AudioData data,
+                                                                  double rate, bool loop = false) {
+    if (data.channels.size() > 2) data.channels.resize(2);
+    if (data.sampleRate != rate) {
+        auto resampled = audio::resample(data, rate);
+        if (!resampled) return std::move(resampled).error();
+        data = std::move(*resampled);
+    }
+    auto voice = std::make_shared<AuditionVoice>();
+    voice->loop = loop;
+    if (!data.channels.empty()) voice->left = std::move(data.channels[0]);
+    if (data.channels.size() > 1) voice->right = std::move(data.channels[1]);
+    return std::shared_ptr<const AuditionVoice>(std::move(voice));
+}
+
 // The file audition's decoder (ADR-0094): one worker, one replaceable
 // request, one finished voice. It reads the file's start (readAudioHead,
 // its first two channels) and resamples it to the device's rate, off the
@@ -84,16 +102,9 @@ class AuditionLoader {
         auto data = audio::readAudioHead(
             r.path, {.maxFrames = r.maxFrames, .maxChannels = 2, .stop = stop});
         if (!data) return std::move(data).error();
-        if (data->sampleRate != r.rate) {
-            if (stop()) return Error("audio.cancelled", "the read was cancelled");
-            auto resampled = audio::resample(*data, r.rate);
-            if (!resampled) return std::move(resampled).error();
-            data = std::move(resampled);
-        }
-        auto voice = std::make_shared<AuditionVoice>();
-        if (!data->channels.empty()) voice->left = std::move(data->channels[0]);
-        if (data->channels.size() > 1) voice->right = std::move(data->channels[1]);
-        return std::shared_ptr<const AuditionVoice>(std::move(voice));
+        if (data->sampleRate != r.rate && stop())
+            return Error("audio.cancelled", "the read was cancelled");
+        return auditionVoice(std::move(*data), r.rate);
     }
     void run() {
         for (;;) {
