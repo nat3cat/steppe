@@ -986,3 +986,27 @@ TEST_CASE("following at compile, measured (prints; decides nothing)" * doctest::
         }
     }
 }
+
+TEST_CASE("a take instrument releases the original pitch on time after following is switched off" *
+          doctest::description("rt")) {
+    Project p;
+    followingClip(p, "none", "voice keys; 1: [D3 F3 A3]:h r:h", "1: key D minor {Dm}:w");
+    const auto item = layFollowing(p, 2, model::ClipFollow::Key);
+    const auto take = *p.app->head().items.find(item)->activeTake;
+    p.runArgs("fx.add",
+              json::Value::object({{"take", take.str()}, {"plugin", "com.suppleaudio.test.sine"}}));
+    p.run("fx.remove", R"({"fx":"fx_1"})");
+    p.runArgs("context.write", contextText("1: key C minor {Fm}:w\n2: {Fm}:w\n3: {Fm}:w"));
+    const auto before = p.app->head();
+    p.runArgs("take.set", json::Value::object({{"take", take.str()}, {"follow", "none"}}));
+    const auto after = p.app->head();
+    for (const std::uint32_t block : {128u, 1024u}) {
+        CAPTURE(block);
+        const auto frames = (10 * kBeat / block) * block;
+        const auto held = playLive(before, p.app->projectDir(), kInCallback, block, frames, {});
+        const auto live = playLive(before, p.app->projectDir(), kInCallback, block, frames,
+                                   {{5 * kBeat / block, {}, {}, &after}});
+        endsAt(live, 5., 6.);
+        sameAsHeld(live, held, frames);
+    }
+}

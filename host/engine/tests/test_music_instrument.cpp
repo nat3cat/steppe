@@ -2389,4 +2389,23 @@ TEST_CASE("music instruments: a turn protects its knob in either merge direction
     }
 }
 
+TEST_CASE("music instruments: a take's offline instrument leaves turns bound to the track") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto args = k.keys();
+    args["source"] = kTurned;
+    auto made = k.run("music.instrument", args);
+    const auto fx = made["fx"];
+    auto own = k.run("fx.add", Value::object({{"take", made["take"]}, {"plugin", made["plugin"]}}));
+    auto owner = Value::object({{"item", made["item"]}, {"knobs", true}});
+    CHECK(k.run("midi.notes", owner)["turn_fx"] == own["fx"]);
+    k.run("fx.set", Value::object({{"fx", own["fx"]}, {"offline", true}}));
+    CHECK(k.run("midi.notes", owner)["turn_fx"] == fx);
+    const auto rename = revision(k, fx, {replaceText("\"Air\"", "\"Sky\"")});
+    CHECK(requireError(k.call("music.instrument", rename)).code == "music.connected");
+    k.run("history.undo");
+    k.run("music.instrument", rename);
+    CHECK(k.run("midi.notes", owner)["turn_fx"] == own["fx"]);
+}
+
 }  // namespace

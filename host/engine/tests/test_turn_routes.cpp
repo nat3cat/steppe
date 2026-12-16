@@ -326,4 +326,56 @@ TEST_CASE("turn routes: editing a held unison keeps the right strike and its ori
     }
 }
 
+TEST_CASE("turn routes: a batched edit changes gates while preserving held layers") {
+    if (!fs::exists(kPlayer)) return;
+    using Array = json::Array;
+    const auto resize = [](int i, double length) {
+        return Value::object({{"op", "resize"}, {"notes", Array{i}}, {"length", length}});
+    };
+    const auto removeQuiet = Value::object({{"op", "remove"}, {"notes", Array{0}}});
+    const auto moveQuiet = [](double beats) {
+        return Value::object({{"op", "move"}, {"notes", Array{1}}, {"beats", beats}});
+    };
+    for (int trial = 0; trial < 5; ++trial) {
+        CAPTURE(trial);
+        Turned t;
+        const auto patch = t.run("fx.patch.get", {{"fx", t.fx}})["patch"];
+        t.run("fx.add", {{"track", t.track},
+                         {"index", 0},
+                         {"plugin", t.plugin},
+                         {"patch", Value::object({{"params", *patch.find("params")}})}});
+        const auto apply = [&](Array ops) {
+            t.run("midi.edit", {{"item", t.item}, {"ops", std::move(ops)}});
+        };
+        const bool seek = trial == 4;
+        if (seek) {
+            // The short note starts before the seek. Its orphan release
+            // must not stop the later A on the second player.
+            apply({moveQuiet(-.25), resize(1, 1.), resize(0, 1.)});
+        } else {
+            apply({moveQuiet(-1.)});
+            apply({resize(0, trial == 3 ? 1.5 : .25), resize(1, 1.75)});
+        }
+        REQUIRE(t.app->startEngine(t.backend, {.sampleRate = 48000, .blockSize = 128},
+                                   {.anticipative = false, .workers = 0}));
+        if (seek) t.app->engine()->seek(.25);
+        t.run("transport.play", {});
+        t.backend.run(96);
+        // Strike 0 has ended already in the first three cases.
+        if (trial == 0) apply({resize(0, 1.)});
+        if (trial == 1) apply({removeQuiet, resize(1, 1.5)});
+        if (trial == 2) apply({resize(0, 1.6), resize(1, 1.)});
+        if (trial == 3) apply({removeQuiet, resize(1, 1.25)});
+        t.backend.run(360);
+        const std::size_t offset = t.app->engine()->outputLatency();
+        t.app->stopEngine();
+        const auto& live = t.backend.capture().channels;
+        constexpr double lengths[] = {1.75, 1.5, 1., 1.25, 1.25};
+        const auto last = offset + static_cast<std::size_t>(lengths[trial] * kBeat);
+        const auto expected = seek ? .04 : .4;
+        CHECK(heldPeak(live, last - 11000) == doctest::Approx(expected).epsilon(.001));
+        CHECK(heldPeak(live, last) == 0);
+    }
+}
+
 }  // namespace

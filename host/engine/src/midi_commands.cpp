@@ -500,9 +500,6 @@ Status applyOp(const MidiOp& op, std::size_t at, std::vector<Working>& notes, st
                 auto& work = notes[index];
                 if (!knob)
                     work.note.turns.clear();
-                else if (clear)
-                    std::erase_if(work.note.turns,
-                                  [&](const auto& turn) { return *turn.knob == *knob; });
                 else
                     SUPPLE_TRY(setTurn(work.note, knob, op.amount.value_or(op.delta.value_or(0.)),
                                        op.delta.has_value(), here));

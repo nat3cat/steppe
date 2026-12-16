@@ -586,7 +586,11 @@ void finishTrackMidi(Node& node) SUPPLE_RT {
             if (kind != MidiSlot::Kind::Routed) {
                 auto off = e;
                 off.noteId = -1;
-                emit(off, instrumentId(kind, input, -1), {}, kind == MidiSlot::Kind::Timeline);
+                // A timeline release without an onset (for example, after
+                // a seek) still has its compiled id at the note target.
+                // A slotless release on the bus would end every unison.
+                const bool timeline = kind == MidiSlot::Kind::Timeline;
+                emit(off, instrumentId(kind, input, -1), !timeline, timeline);
             }
             continue;
         }

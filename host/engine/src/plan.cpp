@@ -56,7 +56,7 @@ const NoteSource* rebindStrike(const Stage& old, const Stage& next, std::int32_t
     };
     // Bound the merge to the player's maximum polyphony. In larger
     // unisons keep the exact matches only, including repeated equal rows.
-    constexpr std::size_t limit = 64;
+    constexpr auto limit = NoteSource::kUnisonLimit;
     if (was.size() > limit || now.size() > limit) {
         const auto [a, z] = std::equal_range(was.begin(), was.end(), from, less);
         const auto [b, e] = std::equal_range(now.begin(), now.end(), from, less);
@@ -66,21 +66,48 @@ const NoteSource* rebindStrike(const Stage& old, const Stage& next, std::int32_t
         const auto nth = i - a;
         return nth < e - b ? &b[nth] : nullptr;
     }
-    std::array<const NoteSource*, limit> added;
-    std::size_t removed = 0, count = 0, rank = limit;
-    auto b = now.begin();
-    for (const auto& a : was) {
-        while (b != now.end() && less(*b, a)) added[count++] = &*b++;
-        if (b != now.end() && !less(a, *b)) {
-            if (a.id == id) return &*b;
-            ++b;
-        } else {
-            if (a.id == id) rank = removed;
-            ++removed;
+    // Removing one unison and shortening its neighbour in a single
+    // edit must preserve the neighbour. First match unchanged notes,
+    // then equal touches (changed gate), then equal gates (changed
+    // touch). Only genuine ties fall back to canonical order.
+    std::array<bool, limit> usedOld{}, usedNew{};
+    const auto pair = [&](auto order, auto before) -> const NoteSource* {
+        std::size_t l = 0, r = 0;
+        while (l < was.size() && r < now.size()) {
+            const auto i = order(was, l), j = order(now, r);
+            if (usedOld[i]) {
+                ++l;
+                continue;
+            }
+            if (usedNew[j]) {
+                ++r;
+                continue;
+            }
+            if (before(was[i], now[j])) {
+                ++l;
+                continue;
+            }
+            if (before(now[j], was[i])) {
+                ++r;
+                continue;
+            }
+            if (was[i].id == id) return &now[j];
+            usedOld[i] = usedNew[j] = true;
+            ++l;
+            ++r;
         }
-    }
-    while (b != now.end()) added[count++] = &*b++;
-    return rank < count ? added[rank] : nullptr;
+        return nullptr;
+    };
+    const auto normal = [](const auto&, std::size_t i) { return i; };
+    const auto touch = [](const auto& notes, std::size_t i) { return notes[i].touchOrder; };
+    const auto gate = [](const NoteSource& a, const NoteSource& b) {
+        if (!a.written || !b.written) return !a.written && b.written;
+        return a.written->length < b.written->length;
+    };
+    if (auto* found = pair(normal, less)) return found;
+    if (auto* found = pair(touch, NoteSource::touchLess)) return found;
+    if (auto* found = pair(normal, gate)) return found;
+    return pair(normal, [](const auto&, const auto&) { return false; });
 }
 
 namespace {
@@ -590,7 +617,6 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
                             } else if (carried.sourceId >= 0) {
                                 if (const auto* found = rebindStrike(os, st, carried.sourceId)) {
                                     carried.sourceId = found->id;
-                                    carried.origin = found->origin;
                                 } else {
                                     carried.release = true;
                                 }

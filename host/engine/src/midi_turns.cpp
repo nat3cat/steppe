@@ -94,8 +94,10 @@ std::set<midi::Knob> channelTurns(const model::Session& s, model::Id track) {
             for (const auto& id : row.value->takes) {
                 const auto* take = s.takes.find(id);
                 if (!take || !take->source || take->source->kind != model::Kind::Midi) continue;
-                if (std::any_of(take->chain.begin(), take->chain.end(),
-                                [&](auto fx) { return isMusicInstrument(s.fx.find(fx)->plugin); }))
+                if (std::any_of(take->chain.begin(), take->chain.end(), [&](auto fx) {
+                        const auto* effect = s.fx.find(fx);
+                        return effect && !effect->offline && isMusicInstrument(effect->plugin);
+                    }))
                     continue;
                 if (!seen.insert(*take->source).second) continue;
                 const auto* source = s.midi.find(*take->source);

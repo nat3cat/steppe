@@ -173,6 +173,7 @@ TEST_CASE_FIXTURE(TurnRig, "midi turns: a refused edit says why and changes noth
         {turn("[0]", renamed, R"("amount":0.5)"), "midi.turn", op},
         {turn("[1,0]", wider, R"("delta":0.5)"), "midi.turn", op},
         {turn("[0]", wider, R"("amount":0)"), "midi.turn", op},
+        {turn("[0]", wider, R"("clear":true)"), "midi.turn", op},
         // Past the knob's range.
         {turn("[0]", kGrit, R"("amount":1.5)"), "midi.turn", op},
         {turn("[0]", kTone, R"("amount":-12.5)"), "midi.turn", op},
@@ -227,7 +228,7 @@ TEST_CASE_FIXTURE(TurnRig, "midi turns: a refused edit says why and changes noth
     }
 
     // Clearing a knob the note does not turn leaves its own alone.
-    edit(turn("[0]", wider, R"("clear":true)"));
+    edit(turn("[0]", kTone, R"("clear":true)"));
     CHECK(stored() == before);
 }
 

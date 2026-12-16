@@ -631,7 +631,18 @@ struct NoteSource {
     std::uint32_t ordinal = 0;
     std::int32_t id = -1;
     bool unison = false;
+    // Within a run of equal addresses the index itself is in note
+    // order. Its touchOrder fields give the order with gate ignored.
+    std::uint8_t touchOrder = 0;
+    static constexpr std::size_t kUnisonLimit = 64;
     const midi::Note* written = nullptr;  // owned by Plan::sourceNotes, invisible to the plug-in
+    static bool touchLess(const NoteSource& a, const NoteSource& b) {
+        if (!a.written || !b.written) return !a.written && b.written;
+        const auto& x = *a.written;
+        const auto& y = *b.written;
+        return std::tie(x.velocity, x.offVelocity, x.turns) <
+               std::tie(y.velocity, y.offVelocity, y.turns);
+    }
     auto addressWithoutOrdinal() const {
         return std::tuple_cat(origin.address(), std::tuple{port, channel, origin.addressKey(key)});
     }

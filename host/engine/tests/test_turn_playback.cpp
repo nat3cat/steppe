@@ -95,4 +95,30 @@ TEST_CASE("turn playback: the last crowded strike fits whole or leaves its neigh
         }
     }
 }
+TEST_CASE("turn playback: oversized unisons preserve exact duplicate ordinals only") {
+    Stage old, next;
+    midi::Note quiet{0, 10, 0, 60, 1, 0}, loud{0, 10, 0, 60, 100, 0};
+    auto add = [](Stage& stage, const midi::Note& n) {
+        NoteSource row;
+        row.written = &n;
+        row.unison = true;
+        row.ordinal = static_cast<std::uint32_t>(stage.noteSources.size());
+        row.id = static_cast<std::int32_t>(row.ordinal);
+        stage.noteSources.push_back(row);
+        stage.noteSourceIndex.push_back(row);
+    };
+    add(old, quiet);
+    for (int i = 0; i < 70; ++i) {
+        add(old, loud);
+        if (i < 68) add(next, loud);
+    }
+    CHECK_FALSE(rebindStrike(old, next, 0));
+    for (int i = 1; i <= 68; ++i) {
+        const auto* to = rebindStrike(old, next, i);
+        REQUIRE(to);
+        CHECK(to->id == i - 1);
+    }
+    CHECK_FALSE(rebindStrike(old, next, 69));
+    CHECK_FALSE(rebindStrike(old, next, 70));
+}
 }  // namespace

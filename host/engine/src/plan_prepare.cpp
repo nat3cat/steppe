@@ -1202,13 +1202,6 @@ void prepareNoteSources(Plan& p, const Session& s) {
             if (timed.event.kind == host::Event::Kind::NoteOff && timed.event.noteId >= 0 &&
                 static_cast<std::size_t>(timed.event.noteId) < st.noteSources.size())
                 st.noteSources[static_cast<std::size_t>(timed.event.noteId)].end = timed.sample;
-        for (std::size_t k = 0; k < arrivals.size(); ++k) {
-            const auto index = arrivals[k].second;
-            const auto id = events[ons[index]].event.noteId;
-            st.noteSources[static_cast<std::size_t>(id)].unison =
-                ordinals[index] != 0 ||
-                (k + 1 < arrivals.size() && arrivals[k + 1].first == arrivals[k].first);
-        }
         for (const auto& source : st.noteSources)
             if (source.id >= 0) st.noteSourceIndex.push_back(source);
         std::sort(st.noteSourceIndex.begin(), st.noteSourceIndex.end(),
@@ -1220,6 +1213,28 @@ void prepareNoteSources(Plan& p, const Session& s) {
                       if (!a.written != !b.written) return !a.written;
                       return a.ordinal < b.ordinal;
                   });
+        // Precompute the second order needed for gate-only edits. On a
+        // swap both orders can be merged linearly without a sort on audio.
+        auto& sorted = st.noteSourceIndex;
+        for (std::size_t first = 0, end = 0; first < sorted.size(); first = end) {
+            end = first + 1;
+            while (end < sorted.size() &&
+                   sorted[first].addressWithoutOrdinal() == sorted[end].addressWithoutOrdinal())
+                ++end;
+            const auto n = end - first;
+            if (n == 1) continue;
+            for (auto k = first; k < end; ++k)
+                st.noteSources[static_cast<std::size_t>(sorted[k].id)].unison = true;
+            if (n > NoteSource::kUnisonLimit) continue;
+            std::array<std::uint8_t, NoteSource::kUnisonLimit> order;
+            for (std::size_t i = 0; i < n; ++i) order[i] = static_cast<std::uint8_t>(i);
+            std::sort(
+                order.begin(), order.begin() + static_cast<std::ptrdiff_t>(n), [&](auto i, auto j) {
+                    const auto &a = sorted[first + i], &b = sorted[first + j];
+                    return NoteSource::touchLess(a, b) || (i < j && !NoteSource::touchLess(b, a));
+                });
+            for (std::size_t i = 0; i < n; ++i) sorted[first + i].touchOrder = order[i];
+        }
     };
     std::vector<TimedEvent> withClips;
     // A clip's notes continue the timeline's ids (compileClipPlayers). They
