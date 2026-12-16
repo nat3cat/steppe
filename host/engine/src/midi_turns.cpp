@@ -61,11 +61,19 @@ std::vector<TurnPlayer> turnPlayers(EngineApp& app, const model::Session& s, mod
                 if (!bus) return players;
                 continue;
             }
-            auto schema = app.fxSchema(fx);
-            if (!schema) continue;
-            auto list = app.fxParams(fx);
-            if (!list) continue;
             auto& player = players.emplace_back(TurnPlayer{id, {}});
+            auto schema = app.fxSchema(fx);
+            if (!schema) {
+                player.unavailable = schema.error();
+                if (!bus) return players;
+                continue;
+            }
+            auto list = app.fxParams(fx);
+            if (!list) {
+                player.unavailable = list.error();
+                if (!bus) return players;
+                continue;
+            }
             const auto* stored = fx.patch ? fx.patch->find("params") : nullptr;
             for (const auto& [knob, param] : turnParams(*schema, *list)) {
                 const auto* base = stored ? stored->find(knob.key) : nullptr;
@@ -89,8 +97,9 @@ void describeKnobs(EngineApp& app, const model::Session& s, model::Id owner, mod
     result["turn_players"] = Value::array();
     for (const auto& player : players) {
         const auto& plugin = s.fx.find(player.fx)->plugin;
-        result["turn_players"].push_back(
-            Value::object({{"fx", player.fx.str()}, {"name", plugin.name}}));
+        auto info = Value::object({{"fx", player.fx.str()}, {"name", plugin.name}});
+        if (player.unavailable) info["unavailable"] = player.unavailable->message;
+        result["turn_players"].push_back(std::move(info));
         for (const auto& [knob, base] : player.knobs) {
             if (!seen.insert(knob).second) continue;
             result["knobs"].push_back(Value::object(

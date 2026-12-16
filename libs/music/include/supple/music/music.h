@@ -246,6 +246,11 @@ Result<Program> compile(std::string_view source, const Context& context,
                         const std::function<bool()>& cancelled = {});
 // An empty name selects the only instrument in the score.
 Result<Instrument> instrument(const Program& program, std::string_view name = {});
+// For inspecting the metadata of an existing instrument only. Require the
+// identical generated script. Do not render test notes on a missing sample.
+// Installation always uses instrument() with the actual recording.
+Result<Instrument> matchInstrument(const Program& program, std::string_view name,
+                                   std::string_view installed);
 // Self-contained Lua for the selected live voice. Control decisions are fixed,
 // knobs remain playable and sample() uses the separately supplied recording.
 // The source declares a local named voice and schedules no phrase.

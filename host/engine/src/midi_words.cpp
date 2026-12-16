@@ -18,6 +18,15 @@ Result<NoteWords> noteWords(EngineApp& app, const model::Session& s,
         return Error("midi.word", "this instrument does not play these notes", "/fx",
                      "choose an fx from turn_players in midi.notes with knobs:true");
 
+    if (player->unavailable) {
+        const auto& error = *player->unavailable;
+        if (error.code == "track.frozen" || error.code == "plugin.disabled")
+            return Error(error).at("/fx");
+        return Error("music.instrument",
+                     "cannot read the instrument on " + player->fx.str() + ": " + error.message,
+                     "/fx",
+                     "bring the original instrument into this studio or choose another layer");
+    }
     auto voice = music_code::installedWords(app.scriptDir(), s.fx.find(player->fx)->plugin);
     if (!voice) return voice.error();
     NoteWords out;

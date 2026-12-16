@@ -205,6 +205,25 @@ TEST_CASE_FIXTURE(WordRig, "midi words: each layer keeps its own meaning for one
     run("midi.edit", say(item, "cry", {0, 1}, glassFx));
     CHECK(turns(item) == Turns{"Air 0.3", "Air 0.3"});
 
+    SUBCASE("a disabled layer still owns the first word") {
+        run("plugin.override", Value::object({{"plugin", pane["plugin"]}, {"mode", "disable"}}));
+        notes = run("midi.notes", Value::object({{"item", item}, {"knobs", true}}));
+        CHECK(notes["turn_fx"] == paneFx);
+        REQUIRE(notes["turn_players"].size() == 2);
+        CHECK(notes["turn_players"].at(0).find("unavailable"));
+        refuses(item, "plugin.disabled");
+        refuses(item, "plugin.disabled", paneFx);
+        CHECK(words(item, glassFx) == second);
+        run("midi.edit", say(item, "mm", {0}, glassFx));
+        CHECK(turns(item) == Turns{"Lip -0.1", "Air 0.3"});
+    }
+    SUBCASE("a frozen player cannot be mistaken for a plain channel") {
+        run("track.freeze", Value::object({{"track", pane["track"]}}));
+        refuses(item, "track.frozen");
+        refuses(item, "track.frozen", glassFx);
+        run("track.unfreeze", Value::object({{"track", pane["track"]}}));
+        CHECK(words(item) == first);
+    }
     SUBCASE("a bypassed layer leaves the next player") {
         run("fx.set", Value::object({{"fx", paneFx}, {"bypass", true}}));
         notes = run("midi.notes", Value::object({{"item", item}, {"knobs", true}}));
@@ -229,6 +248,70 @@ TEST_CASE_FIXTURE(WordRig, "midi words: each layer keeps its own meaning for one
         run("midi.edit", say(item, "mm", {0}));
         CHECK(turns(item) == Turns{"Lip -0.1", "Air 0.3"});
     }
+}
+
+TEST_CASE("midi words: a new studio cannot silently change the default layer") {
+    if (!fs::exists(kPlayer)) return;
+    engine_fixture::ProcessTempDir dest("steppe-word-studio-", true);
+    Value pane;
+    std::string layer;
+    {
+        WordRig donor;
+        pane = donor.make(kPane, "Pane");
+        SUBCASE("without any other player") {}
+        SUBCASE("with a second player that also knows mm") {
+            auto glass = donor.make(kGlass, "Glass");
+            layer = donor
+                        .run("fx.add", Value::object({{"track", pane["track"]},
+                                                      {"index", 1},
+                                                      {"plugin", glass["plugin"]}}))["fx"]
+                        .asString();
+            const auto from = donor.library(glass["fx"]);
+            fs::create_directories(dest.path / "scripts");
+            fs::copy(from, dest.path / "scripts" / from.filename(), fs::copy_options::recursive);
+        }
+        donor.run("project.save", Value::object({{"path", "words.json"}}));
+        fs::copy_file(donor.root.path / "words.json", dest.path / "words.json");
+    }
+    const auto item = pane["item"];
+    auto studio = makeApp(dest.path, true);
+    engine_fixture::EngineRegistry registry;
+    cmd::Dispatcher receiver{registry, *studio};
+    REQUIRE(receiver.execute({"project.open", Value::object({{"path", "words.json"}}), kTest}));
+    auto notes = requireValue(
+        receiver.execute({"midi.notes", Value::object({{"item", item}, {"knobs", true}}), kTest}));
+    CHECK(notes["turn_fx"] == pane["fx"]);
+    REQUIRE(notes["turn_players"].size() == (layer.empty() ? 1 : 2));
+    CHECK(notes["turn_players"].at(0).find("unavailable"));
+    const auto version = studio->head().version;
+    for (const auto& fx : {std::string{}, pane["fx"].asString()}) {
+        auto read = receiver.execute({"midi.words", WordRig::ask(item, fx), kTest});
+        REQUIRE_FALSE(read);
+        CHECK(read.error().code == "music.instrument");
+        auto write = receiver.execute({"midi.edit", WordRig::say(item, "mm", {0}, fx), kTest});
+        REQUIRE_FALSE(write);
+        CHECK(write.error().code == "music.instrument");
+    }
+    CHECK(studio->head().version == version);
+    if (!layer.empty()) {
+        auto read =
+            requireValue(receiver.execute({"midi.words", WordRig::ask(item, layer), kTest}));
+        CHECK(read["instrument"] == "Glass");
+        CHECK(read["words"]["mm"].asArray().at(0)["amount"] == -.1);
+    }
+}
+
+TEST_CASE_FIXTURE(WordRig, "midi words: the name of a knob is never a sampler declaration") {
+    if (!fs::exists(kPlayer)) return;
+    auto made = make(R"lua(
+local x = knob("    AudioFile material = audioFile(",.5,0,1)
+local v = instrument("Trap",sine(pitch)*x*adsr(.002,0,1,.02),
+                     {words={loud={["    AudioFile material = audioFile("]=.3}}})
+play(v,0,69,1)
+)lua",
+                     "Trap");
+    auto vocab = words(made["item"]);
+    CHECK(vocab["words"]["loud"].asArray().at(0)["amount"] == .3);
 }
 
 TEST_CASE_FIXTURE(WordRig, "midi words: a pooled launcher clip shares the item's words and notes") {
@@ -275,7 +358,9 @@ TEST_CASE_FIXTURE(WordRig,
 local start = knob("Material", 0, 0, .4)
 local lift = knob("Lift", .5, 0, 1)
 local at = start + t*pitch/440
-local k = instrument("Flywheel", (sample(at, 1)*.5 + sample(at, 2)*.5)*lift,
+-- A probe played on a silent stand-in would divide by zero.
+local relative = (sample(at, 1)*.5 + sample(at, 2)*.5) / abs(sample(.012))
+local k = instrument("Flywheel", relative*lift,
                      {words={late={Material=.2}, soft={Lift=-.25}}})
 play(k,0,69,1,.5)
 play(k,1,72,1,.5)

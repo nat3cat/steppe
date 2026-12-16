@@ -1648,10 +1648,13 @@ and naming. All `edit` unless marked (q) query or (a) action.
 - <a id="turns-on-notes"></a>**Turns on notes** (ADR-0133, ADR-0141). `midi.notes {item, knobs:true}` includes
   available controls in `knobs`. Each entry gives the effect in `fx`,
   the stored or default value in `base`, and a `knob` object with
-  `key`, `name`, `min` and `max`. The first active player supplies
-  `turn_fx` and the base for any matching layers. When there is a player,
+  `key`, `name`, `min` and `max`. The first eligible player supplies
+  `turn_fx`. The first available player with each knob supplies its base.
   `turn_players` lists every eligible `{fx,name}` in playing order, even
-  those with identical knobs. These are saved settings.
+  those with identical knobs. A player whose controls could not be read
+  keeps its place and adds an `unavailable` message. Asking for its words
+  fails. Select another layer explicitly to use its vocabulary.
+  These are saved settings.
   Automation and modulation can move them during playback. Independently
   of this query option, a note with turns includes `turns`, an array
   of `{knob, amount}` pairs. The same array works on `midi.edit`'s

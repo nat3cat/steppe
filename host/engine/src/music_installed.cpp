@@ -192,18 +192,21 @@ Status readable(const Value& patch) {
     return {};
 }
 
+}  // namespace
+
 // A playing plug-in reports the last value sent by automation, including
 // just after stop. Keep the stored base for those parameters. The other
 // knobs can still be ahead of the model while a gesture is in flight.
-Status storedLevels(EngineApp& app, const model::Session& s, Id id, const model::FxInstance& base,
-                    Value& patch, std::vector<std::string>& warnings) {
+Status restoreKnobBases(EngineApp& app, const model::Session& s, Id id,
+                        const model::FxInstance& base, Value& patch,
+                        std::vector<std::string>* warnings) {
     std::set<std::string> automated;
     for (const auto& row : s.envelopes) {
         const auto& env = *row.value;
         if (env.target.object == id && env.active) automated.insert(env.target.param);
     }
-    if (!automated.empty())
-        warnings.push_back(
+    if (warnings && !automated.empty())
+        warnings->push_back(
             "The voice uses its saved knob settings. Automation stays on the track.");
     if (const auto* live = app.instanceOf(id); live && live->info().id == base.plugin.id)
         for (const auto& [param, key] : app.instances().automatedKeys(id)) automated.insert(key);
@@ -228,16 +231,16 @@ Status storedLevels(EngineApp& app, const model::Session& s, Id id, const model:
             }
         }
     }
+    if (!warnings) return {};
     for (const auto& m : s.modulations)
         if (m.value->target.object == id && m.value->enabled) {
-            warnings.push_back("External modulation stays in the project.");
+            warnings->push_back("External modulation stays in the project.");
             break;
         }
     if (base.wet != 100 || base.oversampling != 1 || base.bypass || base.parallel)
-        warnings.push_back("Mix, bypass and oversampling settings stay on the track.");
+        warnings->push_back("Mix, bypass and oversampling settings stay on the track.");
     return {};
 }
-}  // namespace
 
 Result<Installed> captureInstrument(EngineApp& app, Id fx) {
     const auto s = app.view();
@@ -255,7 +258,7 @@ Result<Installed> captureInstrument(EngineApp& app, Id fx) {
     auto patch = effect.patch ? std::move(*effect.patch) : Value();
     if (patch.isObject()) SUPPLE_TRY(readable(patch));
     std::vector<std::string> warnings;
-    SUPPLE_TRY(storedLevels(app, s, fx, *present, patch, warnings));
+    SUPPLE_TRY(restoreKnobBases(app, s, fx, *present, patch, &warnings));
     auto hash = "sha256:" + sha256Hex(effect.plugin.id + "\n" + json::writeCanonical(patch));
     return Installed{fx,
                      app.scriptDir(),
@@ -355,7 +358,8 @@ Result<Definition> definitionOf(const fs::path& library, const std::string& name
 }
 
 bool readsMaterial(const Definition& definition) {
-    return definition.script.find("    AudioFile material = audioFile(") != std::string::npos;
+    return definition.script.find("\n    AudioFile material = audioFile(\"Material\")") !=
+           std::string::npos;
 }
 
 Result<Definition> identify(const Installed& installed) {
@@ -407,8 +411,9 @@ Result<PlayerWords> installedWords(const fs::path& library, const model::PluginR
         definition->file.sound = std::move(dummy);
     }
     PlayerWords words;
-    auto voice = validateVoice(definition->file, {}, nullptr, &words);
-    if (!voice || voice->id != plugin.id || voice->source != definition->script)
+    const WordLookup lookup{definition->script, words};
+    auto voice = validateVoice(definition->file, {}, nullptr, &lookup);
+    if (!voice || voice->id != plugin.id)
         return unavailable("the instrument source and the installed script no longer agree");
     return words;
 }

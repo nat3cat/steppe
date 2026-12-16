@@ -49,6 +49,11 @@ struct Installed {
     json::Value patch;
     std::vector<std::string> warnings;
 };
+// Restore the underlying settings of automated knobs in a captured patch.
+// Include warnings when reading a voice separately from its track.
+Status restoreKnobBases(EngineApp& app, const model::Session& s, Id id,
+                        const model::FxInstance& base, json::Value& patch,
+                        std::vector<std::string>* warnings = nullptr);
 Result<Installed> captureInstrument(EngineApp& app, Id fx);
 Result<std::string> prepareOrigin(const fs::path& library, const music::Instrument& voice,
                                   std::string code, const std::function<bool()>& cancelled);
@@ -66,9 +71,15 @@ std::string sampleSelector(const std::string& script, std::string_view digest);
 Result<std::shared_ptr<const VoiceFile>> readSample(VoiceCache& cache, const fs::path& library,
                                                     std::string_view selector,
                                                     const std::function<bool()>& cancelled);
+// Looking up definitions requires an exact script match in place of the
+// sound check. A stand-in recording may not be playable.
+struct WordLookup {
+    std::string_view script;
+    PlayerWords& result;
+};
 Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<bool()>& cancelled,
                                         const music::Instrument* original = nullptr,
-                                        PlayerWords* words = nullptr);
+                                        const WordLookup* lookup = nullptr);
 Status loadVoiceAudio(VoiceFile& file, std::vector<std::uint8_t> wav,
                       const model::MediaSource& media, const std::function<bool()>& cancelled);
 std::shared_ptr<VoiceCache> makeVoiceCache();

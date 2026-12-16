@@ -84,7 +84,8 @@ Result<fs::path> filename(const std::string& path, bool writing) {
 // the performance, an analysis or the rest of the donor's program. The
 // sandbox and its normal work limits also apply to the initial read.
 Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<bool()>& cancelled,
-                                        const music::Instrument* original, PlayerWords* words) {
+                                        const music::Instrument* original,
+                                        const WordLookup* lookup) {
     const time::TimeMap tempo;
     music::Context context{tempo, {}, 48000, 0, 4, file.seed, {}};
     context.allowInstrumentOnly = true;
@@ -104,7 +105,11 @@ Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<boo
     auto code = music::voiceSource(*program, file.instrument);
     if (!code || (original && *code != file.source))
         return damaged("cannot extract this instrument");
-    auto voice = music::instrument(*program, file.instrument);
+    const auto inspect = [&](const music::Program& p) {
+        return lookup ? music::matchInstrument(p, file.instrument, lookup->script)
+                      : music::instrument(p, file.instrument);
+    };
+    auto voice = inspect(*program);
     if (!voice) return voice.error();
     if (installed) {
         file.panel = instrumentPanel(*voice, score);
@@ -117,7 +122,7 @@ Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<boo
     if (*code != file.source) {
         auto normalized = music::compile(*code, context, cancelled);
         if (!normalized) return normalized.error();
-        auto rebuilt = music::instrument(*normalized, file.instrument);
+        auto rebuilt = inspect(*normalized);
         if (!rebuilt || rebuilt->source != voice->source)
             return damaged("cannot reproduce this voice");
         file.source = std::move(*code);
@@ -126,13 +131,14 @@ Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<boo
     if (original && voice->source != original->source)
         return Error("music.voice", "the extracted voice would sound different", "/instrument",
                      "keep the original program and simplify the voice before trying again");
-    if (words) {
-        words->instrument = file.instrument;
+    if (lookup) {
+        auto& words = lookup->result;
+        words.instrument = file.instrument;
         auto found = score.instrumentWords.find(file.instrument);
         if (found != score.instrumentWords.end()) {
             NoteKnobs knobs{*voice, score};
             for (const auto& [name, turns] : found->second) {
-                auto& out = words->words[name];
+                auto& out = words.words[name];
                 for (const auto& turn : turns) out.push_back(knobs.copy(turn));
             }
         }

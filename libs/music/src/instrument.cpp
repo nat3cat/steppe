@@ -560,31 +560,14 @@ Result<int> detail::liveVoice(const Plan& plan, std::string_view& name) {
     return id;
 }
 
-Result<Instrument> instrument(const Program& program, std::string_view name) {
-    const auto& plan = *program.plan_;
-    auto id = liveVoice(plan, name);
-    if (!id) return id.error();
-    const auto& voice = plan.voices[*id];
-    // A script can type-check and still fail at the onset of every key
-    // (for example division by t). Exercise this graph before installation.
+namespace {
+Instrument generate(const Plan& plan, const Voice& voice, std::string_view name) {
     Instrument out;
     out.name = name;
     out.keyboard = plan.score.keyboards.at(out.name);
-    auto probe = singleNote(plan, voice, out.keyboard, 69, .8, 768, 1024);
     if (const auto keys = plan.score.instrumentKeys.find(out.name);
         keys != plan.score.instrumentKeys.end())
         out.mappedKeys = keys->second;
-    const bool mapped = std::any_of(voice.nodes.begin(), voice.nodes.end(),
-                                    [](const Node& n) { return n.op == Op::ByKey; });
-    for (int key = 0; key < 128; ++key) {
-        if (!voice.keys.test(key) || (!mapped && key != 69)) continue;
-        probe->score.events.front().pitch = key;
-        if (auto sound = render(Program{probe}); !sound) {
-            auto error = sound.error();
-            if (mapped) error.message += " on MIDI key " + to_string(key);
-            return error;
-        }
-    }
     Writer writer;
     for (size_t i = 0; i < voice.nodes.size(); ++i) {
         const auto& n = voice.nodes[i];
@@ -611,6 +594,42 @@ struct MusicVoice : Instrument {
     out.script = "music_" + digest;
     out.source = front + out.id + back;
     return out;
+}
+}  // namespace
+
+Result<Instrument> matchInstrument(const Program& program, std::string_view name,
+                                   std::string_view installed) {
+    const auto& plan = detail::Inspector::plan(program);
+    auto id = liveVoice(plan, name);
+    if (!id) return id.error();
+    auto result = generate(plan, plan.voices[*id], name);
+    if (result.source != installed)
+        return Error("music.instrument", "this voice does not match the installed script",
+                     "/instrument", "check the installed instrument and its source");
+    return result;
+}
+
+Result<Instrument> instrument(const Program& program, std::string_view name) {
+    const auto& plan = *program.plan_;
+    auto id = liveVoice(plan, name);
+    if (!id) return id.error();
+    const auto& voice = plan.voices[*id];
+    // A script can type-check and still fail at the onset of every key
+    // (for example division by t). Exercise this graph before installation.
+    auto probe =
+        singleNote(plan, voice, plan.score.keyboards.at(std::string(name)), 69, .8, 768, 1024);
+    const bool mapped = std::any_of(voice.nodes.begin(), voice.nodes.end(),
+                                    [](const Node& n) { return n.op == Op::ByKey; });
+    for (int key = 0; key < 128; ++key) {
+        if (!voice.keys.test(key) || (!mapped && key != 69)) continue;
+        probe->score.events.front().pitch = key;
+        if (auto sound = render(Program{probe}); !sound) {
+            auto error = sound.error();
+            if (mapped) error.message += " on MIDI key " + to_string(key);
+            return error;
+        }
+    }
+    return generate(plan, voice, name);
 }
 
 }  // namespace supple::music

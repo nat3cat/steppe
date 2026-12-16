@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include "supple/host/clap_host.h"
@@ -23,6 +24,9 @@ TurnParams turnParams(const json::Value& schema, std::span<const host::ParamInfo
 struct TurnPlayer {
     model::Id fx;
     std::map<midi::Knob, double> knobs;
+    // Keep the slot even if a studio lacks this layer. A different
+    // musician can mean something else by the very same word.
+    std::optional<Error> unavailable = {};
 };
 
 // The take has priority. The first stage with a note port is the direct target.
