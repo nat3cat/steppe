@@ -240,7 +240,11 @@ if(SUPPLE_BUILD_TESTS)
     add_test(NAME engine.mcp-music-demo
       COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/docs/demos/house-on-the-water/make_session.py
               $<TARGET_FILE:${PRODUCT_SLUG}-engine>)
-    set_tests_properties(engine.mcp-music-demo PROPERTIES LABELS "engine;slow" TIMEOUT 300)
+    add_test(NAME engine.mcp-music-porcelain
+      COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/docs/demos/porcelain/make_session.py
+              $<TARGET_FILE:${PRODUCT_SLUG}-engine>)
+    set_tests_properties(engine.mcp-music-demo engine.mcp-music-porcelain PROPERTIES
+      LABELS "engine;slow" TIMEOUT 300)
   endif()
   # Phase 4 acceptance: an arrangement built and rendered over MCP with the
   # stock synth (dev and GCC debug presets only: a full synth render).

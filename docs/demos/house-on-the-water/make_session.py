@@ -3,20 +3,16 @@
 """Build an editable session using a private MCP engine. All sound comes from the Lua scores."""
 from __future__ import annotations
 
-import argparse
-from contextlib import contextmanager
-from pathlib import Path
 import hashlib
+from pathlib import Path
 import shutil
 import sys
-import tempfile
 import textwrap
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(HERE.parents[2] / "tests/integration"))
-from mcp_stdio import Connection, mirrored, spawn
-from processes import remove_tree, stop
+sys.path.insert(0, str(HERE.parent))
+from music_session import build_demo, session
 
 TITLE = "A House on the Water"
 LENGTH = 38
@@ -29,36 +25,6 @@ PARTS = {
     "Gull": ("#a489bb", 57),
 }
 BOUNDS = dict(bounds="custom", start_beat=0, end_beat=LENGTH, tail_s=0)
-
-
-@contextmanager
-def temporary(parent=None):
-    # The helper retries cleanup on Windows while a child releases its files.
-    path = Path(tempfile.mkdtemp(dir=parent))
-    try:
-        yield path
-    finally:
-        remove_tree(path)
-
-
-@contextmanager
-def session(engine: Path, path: Path, *, create: bool):
-    with temporary() as folder:
-        server = spawn([engine, "--mcp", "--workdir", folder])
-        try:
-            client = Connection(server, 240)
-            client.initialize("house-on-the-water")
-            client.tool("project_save" if create else "project_open", {"path": str(path)})
-
-            def command(name, /, **args):
-                method = "query" if name == "music.get" else "exec"
-                result = mirrored(client.tool(method, dict(command=name, args=args)))
-                return result.get("result", result)
-
-            yield command
-            client.close()
-        finally:
-            stop(server, timeout=5, graceful=False)
 
 
 def score(name: str) -> str:
@@ -174,34 +140,9 @@ def verify(engine: Path, path: Path, original, items, ensemble):
         # Switching to inspect another branch leaves the saved session on main.
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("engine", type=Path, help="path to the headless engine")
-    parser.add_argument("output", nargs="?", type=Path, help="new project folder")
-    args = parser.parse_args()
-    engine = args.engine.resolve(strict=True)
-
-    def build(folder: Path):
-        path = folder / "house-on-the-water.json"
-        verify(engine, path, *make(engine, path))
-
-    if args.output:
-        output = args.output.absolute()
-        if output.exists():
-            parser.error(f"choose a new folder, {output} already exists")
-        output.parent.mkdir(parents=True, exist_ok=True)
-        # Verify the entire session before publishing it. A failed run can be retried.
-        with temporary(output.parent) as folder:
-            build(folder)
-            if output.exists():
-                parser.error(f"choose a new folder, {output} already exists")
-            folder.rename(output)
-        print(output / "house-on-the-water.json")
-        print(output / "house-on-the-water.wav")
-    else:
-        with temporary() as folder:
-            build(folder)
+def build(engine: Path, path: Path):
+    verify(engine, path, *make(engine, path))
 
 
 if __name__ == "__main__":
-    main()
+    build_demo("house-on-the-water", build, __doc__)

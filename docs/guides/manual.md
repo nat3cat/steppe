@@ -792,6 +792,11 @@ a new take. The earlier answer stays available. You can also use the
 **MIDI part** menu with a **Material** recording, so the pianist plays
 an instrument made from a sound in the song.
 
+For an example, open [Porcelain](../demos/porcelain/). The **Partner**
+track reads the pianist's notes and pedal, then answers with sounds from
+**Cup**. Switch to the **Short-pedal** branch. The fingers play exactly
+the same notes. Listen to what happens in the first pause.
+
 ### Follow a sound through an instrument
 
 Right-click a note in the strip. The code gives way to the sound of

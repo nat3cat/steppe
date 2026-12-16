@@ -17,10 +17,10 @@ MAX_FRAME = 16 * 1024 * 1024  # rpc::kMaxMessageBytes, without the newline
 Message = dict[str, Any]
 
 
-def spawn(argv: list[str]) -> subprocess.Popen:
+def spawn(argv: list[str], *, env: dict[str, str] | None = None) -> subprocess.Popen:
     """A stdio MCP server or proxy, unbuffered so frames are read as they arrive."""
     return subprocess.Popen([str(part) for part in argv], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, env=env)
 
 
 def wait_for_socket(server: subprocess.Popen, socket: Path, attempts: int, what: str) -> None:

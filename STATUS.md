@@ -64,7 +64,10 @@ WASAPI/ASIO/WinMM, Win32).
   revise one or more expressions and keep tuned controls. Ctrl+drag a
   digit in the editor to tune it and hear the selected note again.
   [A House on the Water](docs/demos/house-on-the-water/) builds a complete
-  example session with both a mix and a one-program arrangement. Named voices
+  example session with both a mix and a one-program arrangement.
+  [Porcelain](docs/demos/porcelain/) pairs a MIDI performance and a recording
+  in two takes on the same 64 notes. Both sessions reopen, regenerate and
+  render under test in a second engine with an empty library. Named voices
   become Script Player instruments with keyboard and piano-roll control.
   Try a key without a phrase. A voice can use stereo signals, pads with
   individual slices and tails, or grains with independent starting times.
