@@ -226,6 +226,12 @@ struct Path {
             stage.id = prefix + std::to_string(id + 1);
             stage.op = operation(n.op);
             stage.alternatives = alternatives(n);
+            if (n.op == Op::Harmonics) {
+                const auto& h = plan.spectra[static_cast<std::size_t>(n.x)];
+                stage.harmonics.reserve(h.count);
+                for (int j = 0; j < h.count; ++j)
+                    stage.harmonics.push_back({h.weights[2 * j], h.weights[2 * j + 1]});
+            }
             stage.label =
                 n.op == Op::Knob ? p.score.controls[static_cast<int>(n.x)].name : stage.op;
             if (n.op == Op::Pitch) stage.unit = "Hz";

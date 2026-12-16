@@ -67,6 +67,36 @@ def main():
             assert all(.01 < mirrored(p)["peak"] < 1 for p in (mark, away))
             assert mark["content"][1]["data"] != away["content"][1]["data"]
 
+            # Soften just the second hand. Every page uses the same strike.
+            def hands(**kwargs):
+                banks = []
+                first = 1
+                while True:
+                    page = mirrored(run("trace", **kwargs, detail=True, first=first, bins=8))
+                    banks.extend(s for s in page["stages"] if s["op"] == "harmonics")
+                    if "next" not in page:
+                        return banks
+                    first = page["next"]
+
+            opened = dict(listen, controls={"Palm": 1})
+            banks = hands(**opened)
+            assert [len(b["harmonics"]) for b in banks] == [34] * 3
+            draw = dict(stage=banks[1]["id"], op="harmonics",
+                        levels=[dict(harmonic=2, level=0), dict(harmonic=3, level=.011)])
+            trial = run("preview", **opened, swap=draw)
+            change = mirrored(trial)["stage_edit"]
+            assert change["instruments"] == ["Ovation"] and change["events"] == 0
+            applied = dict(opened, patch=change["patch"])
+            assert trial["content"][1]["data"] == run("preview", **applied)["content"][1]["data"]
+            fresh = hands(**applied)
+            for old, new in zip(banks, fresh):
+                assert (old["harmonics"] != new["harmonics"]) == (old is banks[1])
+            assert fresh[1]["harmonics"][1]["level"] == 0
+            assert abs(fresh[1]["harmonics"][2]["level"] - .011) < 1e-12
+            stale = mcp.tool("exec", {"command": "music.preview",
+                                      "args": dict(applied, swap=draw)}, refused=True)
+            assert stale["structuredContent"]["code"] == "music.trace.stale"
+
             # Start in a named project so its media can be checked independently.
             path = str(Path(folder) / "score.json")
             mcp.tool("project_save", {"path": path})

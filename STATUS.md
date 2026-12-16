@@ -111,6 +111,8 @@ WASAPI/ASIO/WinMM, Win32).
   string across a duet, as a written score and a MIDI performance.
   `cycle` measures a short sound as sine and cosine weights. Play them
   with `harmonics` on any key. The portable voice keeps the weights.
+  Read each harmonic in `music.trace` and try new levels on the whole
+  note. A checked patch can change several written weights together.
   [A Show of Hands](docs/demos/show-of-hands/) makes a band from a clap.
   Change the clap and fifteen scores can take on its sound in one edit.
   A recording or key strike can excite a resonator with moving pitch and

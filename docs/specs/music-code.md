@@ -898,6 +898,30 @@ the instrument.
   `music.stage`. A loop that constructs multiple oscillators from one
   call needs an explicit code edit. See [ADR-0145](../decisions/0145-changing-a-stage.md).
 
+#### Change the levels of individual harmonics
+
+For each `harmonics` stage, `music.trace` returns `harmonics` in order
+from the fundamental. Each entry gives `sine`, `cosine` and `level`.
+Level is their Euclidean length before the high-frequency rolloff on
+this key. An unrepresentable length is null. Reading these values also
+works on tables that the score calculates.
+
+To try new levels, use `swap:{stage,op:"harmonics",levels:[{harmonic,level}]}`.
+Give one or more distinct existing harmonic numbers, starting at 1.
+Levels are absolute linear amplitudes from 0 to 1000000. The trial
+preserves each phase. Raising a silent harmonic starts a positive sine.
+Omitted harmonics keep both weights. Repeating the existing levels,
+repeating a number or giving levels for another operation fails with
+`music.harmonics`.
+
+The same dry preview, scope check and `stage_edit` apply. Only a list of
+numbers or pairs written directly as the second argument can be edited.
+The patch can span several lines. It keeps the text between weights,
+including comments. A formula, variable, or loop that changes several
+oscillators is refused with `music.stage`. The player can open the
+exported instrument to edit its fixed weights independently of the score.
+See [ADR-0147](../decisions/0147-draw-harmonics.md).
+
 ### In-mix preview
 
 [ADR-0123](../decisions/0123-gesture-audition.md) covers the private

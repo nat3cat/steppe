@@ -978,6 +978,25 @@ recording. It carries three readings of one clap. On A3 (`key:57`),
 compare `word:"mark"` with `word:"away"` at the same touch. Turn **Palm**
 to move between the second and third readings.
 
+To hear which overtone gives that second hand its bite, set
+`controls:{"Palm":1}`. Find the second `harmonics` row in `music.trace`
+with `detail:true` (follow `next` as `first`). Read its `harmonics`
+from the fundamental up. Try the same key with this `music.preview`
+argument. Replace the stage ID with the one you found.
+
+```json
+{"swap":{"stage":"<its id>","op":"harmonics",
+         "levels":[{"harmonic":2,"level":0},{"harmonic":3,"level":0.011}]}}
+```
+
+The second harmonic goes quiet. The third keeps its phase at a new
+linear level. A silent harmonic starts as a sine if you raise it again.
+Use the returned `stage_edit.patch` to keep the change, after checking
+which notes and instruments it affects. The levels are the weights you
+wrote, before the high notes lose their upper harmonics. You can read
+them on a calculated table too. To edit a calculated sound, change the
+formula or open its exported instrument with those weights written out.
+
 - `cycle(start, duration [, count, channel])` treats the given seconds
   as one repetition. For a steady A at 220 Hz, try `1/220` as the
   duration. For noise, tune the length by ear. Put the whole cycle

@@ -10,6 +10,7 @@ namespace supple::engine::music_code {
 enum class Operation { Check, Trace, Preview, Write, Instrument, Automate };
 struct StageSwap {
     std::string stage, op;
+    std::optional<std::vector<music::HarmonicLevel>> levels;
 };
 struct ScoreArgs {
     std::optional<std::string> source, name, track, item, input, library, libraryHash;

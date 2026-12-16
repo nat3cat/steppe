@@ -250,6 +250,15 @@ schema::Schema<Args> argsSchema(Operation operation) {
                           "Omit a sum input by its mute address or skip a stage with bypass true. "
                           "From music.trace."));
         using Swap = music_code::StageSwap;
+        using Level = music::HarmonicLevel;
+        auto level =
+            schema::object<Level>("music_harmonic_level")
+                .field("harmonic", &Level::harmonic,
+                       schema::integerOf<int>().min(1).max(64).doc("1 is the fundamental."))
+                .field("level", &Level::level,
+                       schema::number().min(0).max(1.e6).doc(
+                           "Linear amplitude. Keeps phase or starts a silent harmonic as a sine."))
+                .build();
         builder.field("swap", &Args::swap,
                       schema::object<Swap>("music_swap")
                           .field("stage", &Swap::stage,
@@ -257,10 +266,14 @@ schema::Schema<Args> argsSchema(Operation operation) {
                                      "Stage id from music.trace on this event or key."))
                           .field("op", &Swap::op,
                                  schema::string().minLength(1).maxLength(16).doc(
-                                     "An alternative from that stage. Hear this strike with the "
-                                     "oscillator or filter changed. "
+                                     "An alternative from that stage, or harmonics with levels. "
+                                     "Hear the new strike. "
                                      "Returns stage_edit with a checked patch and all affected "
                                      "instruments and note count."))
+                          .field("levels", &Swap::levels,
+                                 schema::arrayOf(level).minItems(1).maxItems(64).doc(
+                                     "Only for harmonics. Set each chosen harmonic once in a "
+                                     "literal list of weights. Omitted harmonics stay as written."))
                           .build());
         builder.field("preview", &Args::preview).defaultValue(true);
         builder.field("include_audio", &Args::includeAudio);

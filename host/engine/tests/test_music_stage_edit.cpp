@@ -273,4 +273,78 @@ play(lowpass(saw(pitch),r,1)+sine(l),0,60,.2))lua";
     CHECK(*port.find("source") == right);
     CHECK(port.find("value")->asDouble() == 620.);
 }
+
+TEST_CASE("music stage edit: draw several harmonics on one strike, save and undo") {
+    Studio r;
+    const std::string text = R"lua(local h=harmonics(pitch, {
+  .25, -0.6, -- leave the phase alone
+  {0,.1}, 0})
+local v=instrument("Bell", h*adsr(.01,.1,.4,.18))
+play(v,0,57,.5) play(v,1,60,1))lua";
+    r.ask("music.write", Value::object({{"track", "tr_1"}, {"length", 3}, {"source", text}}));
+    auto strike = Value::object({{"item", "it_1"}, {"event", 2}});
+    const auto head = r.app->head().version;
+    auto original = r.preview(strike);
+    auto voice = r.stage(strike, "harmonics");
+    REQUIRE(voice.find("harmonics"));
+    auto h = voice["harmonics"];
+    REQUIRE(h.size() == 4);
+    CHECK(h.at(1) == Value::object({{"sine", -.6}, {"cosine", 0.}, {"level", .6}}));
+    CHECK(h.at(2) == Value::object({{"sine", 0.}, {"cosine", .1}, {"level", .1}}));
+    auto args = strike;
+    args["swap"] = swapTo(voice, "harmonics");
+    args["swap"]["levels"] =
+        requireValue(json::parse(R"([{"harmonic":4,"level":0.1},{"harmonic":2,"level":0.2}])"));
+    args["job"] = true;
+    auto done = r.ask("job.wait", r.preview(args));
+    REQUIRE(done["status"] == "done");
+    auto trial = done["result"];
+    CHECK(trial["path"] != original["path"]);
+    auto edit = trial["stage_edit"];
+    CHECK(edit["events"] == 2);
+    CHECK(edit["instruments"] == json::Array{"Bell"});
+    auto applied = strike;
+    applied["patch"] = edit["patch"];
+    CHECK(r.preview(applied)["path"] == trial["path"]);
+    auto next = r.stage(applied, "harmonics")["harmonics"];
+    CHECK(next.at(1) == Value::object({{"sine", -.2}, {"cosine", 0.}, {"level", .2}}));
+    CHECK(next.at(2) == h.at(2));
+    CHECK(next.at(3) == Value::object({{"sine", .1}, {"cosine", 0.}, {"level", .1}}));
+    CHECK(r.app->head().version == head);
+    r.ask("music.write", Value::object({{"item", "it_1"}, {"patch", edit["patch"]}}));
+    CHECK(r.app->head().version == head + 1);
+    CHECK(r.preview(strike)["path"] == trial["path"]);
+    CHECK(r.stage(strike, "harmonics")["id"] != voice["id"]);
+    r.run("history.undo", "{}");
+    CHECK(r.preview(strike)["path"] == original["path"]);
+}
+
+TEST_CASE("music stage edit: only a harmonic bank takes levels, with one per chosen number") {
+    Studio r;
+    auto args = Value::object(
+        {{"source", "play(harmonics(pitch,{1,.5})+sine(pitch),0,60,1)"}, {"event", 1}});
+    auto stage = r.stage(args, "harmonics");
+    auto sine = r.stage(args, "sine");
+    CHECK_FALSE(sine.find("harmonics"));
+    const auto head = r.app->head().version;
+    auto refuses = [&](Value swap, std::string path) {
+        auto request = args;
+        request["swap"] = swap;
+        auto e = requireError(r.bus->execute({"music.preview", request, origin}));
+        CHECK(e.path == "/args/swap/" + path);
+        CHECK_FALSE(e.hint.empty());
+    };
+    auto swap = swapTo(stage, "harmonics");
+    refuses(swap, "levels");
+    swap["levels"] =
+        requireValue(json::parse(R"([{"harmonic":1,"level":0.7},{"harmonic":1,"level":0}])"));
+    refuses(swap, "levels/1/harmonic");
+    swap["levels"] = requireValue(json::parse(R"([{"harmonic":3,"level":0.7}])"));
+    refuses(swap, "levels/0/harmonic");
+    swap["stage"] = sine["id"];
+    refuses(swap, "op");
+    swap["op"] = "square";
+    refuses(swap, "levels");
+    CHECK(r.app->head().version == head);
+}
 }  // namespace

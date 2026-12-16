@@ -872,7 +872,8 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `without` | string |  |  |  | Omit a sum input by its mute address or skip a stage with bypass true. From music.trace. |
 | `swap` | object |  |  |  |  |
 | `swap.stage` | string |  |  |  | Stage id from music.trace on this event or key. |
-| `swap.op` | string |  |  |  | An alternative from that stage. Hear this strike with the oscillator or filter changed. Returns stage_edit with a checked patch and all affected instruments and note count. |
+| `swap.op` | string |  |  |  | An alternative from that stage, or harmonics with levels. Hear the new strike. Returns stage_edit with a checked patch and all affected instruments and note count. |
+| `swap.levels` | array |  |  |  | Only for harmonics. Set each chosen harmonic once in a literal list of weights. Omitted harmonics stay as written. |
 | `preview` | boolean |  |  | true |  |
 | `include_audio` | boolean |  |  |  |  |
 | `loop` | boolean |  |  | false | Repeat an in-memory audition until stopped or replaced. |

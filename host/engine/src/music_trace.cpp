@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "music_trace.h"
+#include <cmath>
 
 namespace supple::engine::music_code {
 json::Value describeTurn(const music::Turn& turn) {
@@ -32,6 +33,17 @@ Value describeStage(const music::TraceStage& s) {
         auto choices = Value::array();
         for (const auto& op : s.alternatives) choices.push_back(op);
         row["alternatives"] = std::move(choices);
+    }
+    if (!s.harmonics.empty()) {
+        auto series = Value::array();
+        for (const auto& h : s.harmonics) {
+            const auto level = std::hypot(h.sine, h.cosine);
+            series.push_back(
+                Value::object({{"sine", h.sine},
+                               {"cosine", h.cosine},
+                               {"level", std::isfinite(level) ? Value(level) : Value()}}));
+        }
+        row["harmonics"] = std::move(series);
     }
     if (s.right) row["right"] = *s.right;
     if (s.turn) row["turn"] = describeTurn(*s.turn);

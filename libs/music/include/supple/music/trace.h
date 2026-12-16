@@ -4,6 +4,7 @@
 #pragma once
 #include <supple/music/music.h>
 #include <bitset>
+#include <span>
 #include <variant>
 
 namespace supple::music {
@@ -31,6 +32,10 @@ struct TraceInput {
     // groups them together. They may use different knobs from Score::controls.
     TraceSource source, rightSource;
 };
+struct Harmonic {
+    double sine, cosine;
+    bool operator==(const Harmonic&) const = default;
+};
 struct TraceStage {
     std::string id, op, label, unit;
     int line = 0, uses = 0;
@@ -47,6 +52,8 @@ struct TraceStage {
     // Operations with the same inlets. Only trying one establishes whether
     // the program spells this particular stage in one editable place.
     std::vector<std::string> alternatives = {};
+    // Written weights, before pitch-dependent attenuation. Only for harmonics().
+    std::vector<Harmonic> harmonics = {};
 };
 struct TraceWindow {
     std::int64_t first, frames;  // zero-based, relative to note-on
@@ -81,6 +88,14 @@ struct StageTrial {
 Result<StageTrial> tryStage(std::string_view source, const Context&, const Strike&,
                             std::string_view address, std::string_view operation,
                             const std::function<bool()>& cancelled = {});
+
+struct HarmonicLevel {
+    int harmonic;  // 1 is the fundamental
+    double level;  // linear amplitude, preserving the phase of a nonzero weight
+};
+Result<StageTrial> tryHarmonics(std::string_view source, const Context&, const Strike&,
+                                std::string_view address, std::span<const HarmonicLevel>,
+                                const std::function<bool()>& cancelled = {});
 
 // Trace the first sample at or after the requested time in seconds, measured
 // from note-on. Up to 128 min/max bins share the note axis or a window

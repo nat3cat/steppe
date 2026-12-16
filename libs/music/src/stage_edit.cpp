@@ -2,14 +2,17 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/lua/source.h>
 #include "compiler.h"
+#include "harmonic_edit.h"
 #include "observer.h"
 
 namespace supple::music {
 namespace {
+using detail::Harmonics;
 using detail::Inspector;
 using detail::Node;
 using detail::Op;
 using detail::Plan;
+using detail::StageToken;
 struct Choice {
     Op op;
     std::string_view name;
@@ -57,21 +60,36 @@ std::vector<Token> calls(std::string_view source, const Node& n, std::string_vie
 // Check the graph *before* identical expressions are shared. Two adjacent
 // sine(pitch) calls can be one oscillator in the player. Changing one can
 // legitimately split that oscillator or make it join a different one.
-bool exact(const Plan& a, const Plan& b, int id, Op op, const Token& at, int shift) {
+bool exact(const Plan& a, const Plan& b, int id, Op op, const Harmonics* shape,
+           std::span<const StageToken> changes) {
     const auto& nodes = a.wiring->nodes;
     if (nodes.size() != b.wiring->nodes.size() || a.voices.size() != b.voices.size() ||
-        a.score.events.size() != b.score.events.size() || !detail::sameArrangement(a, b))
+        a.score.events.size() != b.score.events.size() || !detail::samePerformance(a, b))
         return false;
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         auto expected = nodes[i];
-        if (static_cast<int>(i) == id || static_cast<int>(i) == nodes[id].partner) expected.op = op;
-        if (expected != b.wiring->nodes[i]) return false;
+        const bool target = static_cast<int>(i) == id || static_cast<int>(i) == nodes[id].partner;
+        if (target) expected.op = op;
+        const auto& actual = b.wiring->nodes[i];
+        if (expected.op == Op::Harmonics) {
+            if (actual.op != Op::Harmonics) return false;
+            // Identical spectra share a table. An edit can split or
+            // reunite them and renumber every later table in the plan.
+            const auto& wanted =
+                target && shape ? *shape : a.spectra[static_cast<std::size_t>(expected.x)];
+            if (wanted != b.spectra[static_cast<std::size_t>(actual.x)]) return false;
+            expected.x = actual.x;
+        }
+        if (expected != actual) return false;
     }
     for (std::size_t i = 0; i < a.voices.size(); ++i)
         if (a.voices[i].original != b.voices[i].original) return false;
     for (std::size_t i = 0; i < a.score.events.size(); ++i) {
         auto e = a.score.events[i];
-        if (e.line == at.loc.line && e.column > at.loc.column) e.column += shift;
+        const auto column = e.column;
+        for (const auto& [at, after] : changes)
+            if (e.line == at.loc.line && column > at.loc.column)
+                e.column += static_cast<int>(after.size()) - static_cast<int>(at.end - at.begin);
         if (e != b.score.events[i]) return false;
     }
     return true;
@@ -100,9 +118,11 @@ std::vector<std::string> detail::alternatives(const Node& n) {
     return names;
 }
 
-Result<StageTrial> tryStage(std::string_view source, const Context& context, const Strike& strike,
-                            std::string_view address, std::string_view operation,
-                            const std::function<bool()>& cancelled) {
+namespace {
+Result<StageTrial> changeStage(std::string_view source, const Context& context,
+                               const Strike& strike, std::string_view address,
+                               std::string_view operation, std::span<const HarmonicLevel> levels,
+                               const std::function<bool()>& cancelled) {
     // Compare what is written. A temporary word can otherwise mask a
     // change to the selected event. Apply it only to the proven trial.
     auto written = context;
@@ -119,12 +139,19 @@ Result<StageTrial> tryStage(std::string_view source, const Context& context, con
         if (c.op == n.op) name = c.name;
         if (c.name == operation) op = c.op;
     }
-    if (op == n.op)
+    std::optional<Harmonics> shape;
+    if (operation == "harmonics" && op == Op::Harmonics) {
+        name = operation;
+        auto changed = detail::changeLevels(a.spectra[static_cast<std::size_t>(n.x)], levels);
+        if (!changed) return changed.error();
+        shape = *changed;
+    } else if (op == n.op)
         return Error("music.stage", "this operation isn't an alternative for this stage",
                      "/swap/op", "choose one of the alternatives in music.trace");
     auto refuse = [&](std::string message) {
         return Error("music.stage", std::move(message), "/swap/stage",
-                     "edit the code or put the call on a line of its own")
+                     shape ? "edit the weights in the code or open the exported instrument"
+                           : "edit the code or put the call on a line of its own")
             .withLoc({n.line, 1});
     };
     auto matches = calls(source, n, name);
@@ -134,27 +161,61 @@ Result<StageTrial> tryStage(std::string_view source, const Context& context, con
         return refuse("too many calls to " + std::string(name) + " on this line");
     // Lua supplies a line, not a byte column. Prove a replacement by
     // compiling each candidate in its own bounded VM, one at a time.
+    bool literal = false;
     for (const auto& token : matches) {
         if (cancelled && cancelled())
             return Error("job.cancelled", "music compilation cancelled", {}, "retry when ready");
+        std::vector<StageToken> changes;
+        if (shape) {
+            changes = detail::harmonicTokens(source, token,
+                                             a.spectra[static_cast<std::size_t>(n.x)], *shape);
+            if (changes.empty()) continue;
+            literal = true;
+        } else
+            changes.push_back({token, std::string(operation)});
+        // Multiple weights still make a single source patch. Keep
+        // everything between them, including comments and line endings.
+        const auto& first = changes.front().at;
+        auto pos = first.begin;
+        std::string after;
+        for (const auto& [at, replacement] : changes) {
+            after += source.substr(pos, at.begin - pos);
+            after += replacement;
+            pos = at.end;
+        }
+        const auto before = source.substr(first.begin, pos - first.begin);
         std::string edited(source);
-        edited.replace(token.begin, name.size(), operation);
+        edited.replace(first.begin, before.size(), after);
         auto trial = detail::buildPlan(edited, written, cancelled);
         if (!trial) {
             if (trial.error().code == "job.cancelled") return trial.error();
             continue;
         }
         const auto& b = *trial;
-        if (!exact(a, b, *id, op, token,
-                   static_cast<int>(operation.size()) - static_cast<int>(name.size())))
-            continue;
+        if (!exact(a, b, *id, op, shape ? &*shape : nullptr, changes)) continue;
         if (a.score.work <= kWorkLimit && b.score.work > kWorkLimit)
             return refuse("the new sound would put the score over the render limit");
-        StageEdit edit{token.loc, std::string(name), std::string(operation), 0, {}};
+        StageEdit edit{first.loc, std::string(before), std::move(after), 0, {}};
         countUses(a, *id, edit);
         if (context.tryWord) SUPPLE_TRY(detail::tryWord(trial->score, *context.tryWord));
         return StageTrial{Inspector::finish(std::move(*trial)), std::move(edit)};
     }
+    if (shape && !literal)
+        return refuse("these harmonics need a list of numbers written directly in the call");
     return refuse("changing this call would also change something else or stop the score playing");
+}
+}  // namespace
+
+Result<StageTrial> tryStage(std::string_view source, const Context& context, const Strike& strike,
+                            std::string_view address, std::string_view operation,
+                            const std::function<bool()>& cancelled) {
+    return changeStage(source, context, strike, address, operation, {}, cancelled);
+}
+
+Result<StageTrial> tryHarmonics(std::string_view source, const Context& context,
+                                const Strike& strike, std::string_view address,
+                                std::span<const HarmonicLevel> levels,
+                                const std::function<bool()>& cancelled) {
+    return changeStage(source, context, strike, address, "harmonics", levels, cancelled);
 }
 }  // namespace supple::music

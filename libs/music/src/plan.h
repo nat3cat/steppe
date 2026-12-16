@@ -142,18 +142,22 @@ struct Plan {
 // A proposed source edit must preserve the performance settings. Check
 // events and wiring separately for the particular edit. The source hash
 // and text a program sends to report() can legitimately change.
-inline bool sameArrangement(const Plan& a, const Plan& b) {
+inline bool samePerformance(const Plan& a, const Plan& b) {
     const auto& x = a.score;
     const auto& y = b.score;
     return x.frames == y.frames && !y.midi && y.curve.empty() && x.master == y.master &&
            x.controls == y.controls && x.instruments == y.instruments &&
            x.keyboards == y.keyboards && x.instrumentMaterial == y.instrumentMaterial &&
            x.instrumentKeys == y.instrumentKeys && x.instrumentWords == y.instrumentWords &&
-           a.instruments == b.instruments && a.maps == b.maps && a.spectra == b.spectra &&
-           a.eventVoice == b.eventVoice && a.unison == b.unison && a.noteOff == b.noteOff &&
-           a.separateSend == b.separateSend && a.masterSet == b.masterSet &&
-           a.echoTime == b.echoTime && a.echoFeedback == b.echoFeedback && a.echoWet == b.echoWet &&
-           a.roomTime == b.roomTime && a.roomWet == b.roomWet;
+           a.instruments == b.instruments && a.maps == b.maps && a.eventVoice == b.eventVoice &&
+           a.unison == b.unison && a.noteOff == b.noteOff && a.separateSend == b.separateSend &&
+           a.masterSet == b.masterSet && a.echoTime == b.echoTime &&
+           a.echoFeedback == b.echoFeedback && a.echoWet == b.echoWet && a.roomTime == b.roomTime &&
+           a.roomWet == b.roomWet;
+}
+
+inline bool sameArrangement(const Plan& a, const Plan& b) {
+    return samePerformance(a, b) && a.spectra == b.spectra;
 }
 
 // Use exactly the same word on a scored note and a single-key audition.

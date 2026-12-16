@@ -78,6 +78,9 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
     if (a.swap && (a.tap || a.without || a.mix || drawing || (!a.key && !a.event)))
         return Error("music.trace", "changing a stage needs one dry strike", "/swap",
                      "give an event or key without tap, without, mix or a lane");
+    if (a.swap && (a.swap->op == "harmonics") != a.swap->levels.has_value())
+        return Error("music.harmonics", "levels go with the harmonics operation", "/swap/levels",
+                     "give levels for harmonics only, one entry per changed harmonic");
     if (op == Operation::Trace || a.tap || a.without) {
         if ((!a.event && !a.key) || a.mix || drawing || (a.tap && a.without))
             return Error(
@@ -396,8 +399,11 @@ Result<music::Program> compileScore(Request& work, const ScoreArgs& args, Operat
             music::WordTrial{static_cast<std::size_t>(*args.event - 1), *args.word,
                              op == Operation::Preview && !args.tap && !args.without && !args.swap};
     if (args.swap) {
-        auto trial = music::tryStage(recipe.source, c, args.strike(), args.swap->stage,
-                                     args.swap->op, cancelled);
+        auto trial = args.swap->levels
+                         ? music::tryHarmonics(recipe.source, c, args.strike(), args.swap->stage,
+                                               *args.swap->levels, cancelled)
+                         : music::tryStage(recipe.source, c, args.strike(), args.swap->stage,
+                                           args.swap->op, cancelled);
         if (!trial) return trial.error();
         if (stageEdit) *stageEdit = std::move(trial->edit);
         return std::move(trial->program);
