@@ -145,8 +145,9 @@ cc(43,1,4,{channel=2})
 )");
     const auto& base = *p.score().midi;
     auto played = base;
-    std::erase_if(played.controls,
-                  [](const auto& p) { return p.number == 32 || p.number == 38 || p.number == 11; });
+    std::erase_if(played.controls, [](const auto& msg) {
+        return msg.number == 32 || msg.number == 38 || msg.number == 11;
+    });
     k.c.edits.emplace(base, played);
     const auto next = "note(0,60,1) cc(0,0,7) cc(6,0,17) cc(11,0,96) cc(43,0,80,{channel=2})";
     auto kept = k.run(next);
