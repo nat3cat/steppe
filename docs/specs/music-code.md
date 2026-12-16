@@ -392,7 +392,7 @@ setting a control to its current default returns it to following the code.
 
 | Action | Result |
 | --- | --- |
-| `music.check` | Timing, controls, instrument sizes, the 32 most expensive voice groups and the render budget. `outline:true` includes the first 1024 events in program order. `at` traces a beat in the visible item through its source mapping and returns a count and up to 64 active events. Both event IDs and source lines start at 1. |
+| `music.check` | Timing, controls, instrument sizes, the 32 most expensive voice groups and the render budget. `outline:true` includes the first 1024 events in program order. `at` traces a beat in the visible item through its source mapping and returns a count and up to 64 active events. For audio and MIDI it includes `source_frame` and `source_beat` in the written phrase. The beat is −1 outside the source. Both event IDs and source lines start at 1. |
 | `music.trace` | Measure one dry event or key by source operation. See [Inside one note](#inside-one-note). |
 | `music.preview` | Score alone, one dry `event`, an instrument `key` or the proposed change in the arrangement. By default a synchronous call returns an inline audio descriptor for MCP and a 48 kHz MP3 in `renders/auditions`. `preview:false` selects project-rate float WAV. `play:true` uses a prepared in-memory audition on the running device, optionally in a loop. A subsequent audition or Stop supersedes a pending one. |
 | `music.write` | New item on a channel, new channel with an item, or new active take on an existing item. Each write is one undo step. Earlier takes, including hand edits, remain available. |

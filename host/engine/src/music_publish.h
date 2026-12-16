@@ -66,7 +66,11 @@ json::Value describePart(const model::Session& s, const model::MusicPart& part,
                          bool justCaptured = false, PartHashes* currentParts = nullptr);
 
 // Source timing shared by event traces and the audition cursor.
-std::int64_t sourceFrame(const Request& work, const music::Score& score, double beat);
+struct SourceLocation {
+    std::int64_t frame;
+    double beat;
+};
+SourceLocation sourceLocation(const Request& work, const music::Score& score, double beat);
 std::function<double(double)> scoreClock(const Request& work, const music::Score& score,
                                          std::optional<int> event);
 

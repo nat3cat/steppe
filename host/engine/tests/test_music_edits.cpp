@@ -225,6 +225,7 @@ TEST_CASE_FIXTURE(EditsRig, "music edits: a longer played loop sets the playhead
         CHECK(check["active"].at(0).find("pitch")->asInt() == 72);
         CHECK(check["active"].at(0).find("by_hand")->asBool());
         CHECK(check["source_frame"].asInt() == (beat == 4.1 ? 98400 : 102000));
+        CHECK(check["source_beat"].asDouble() == doctest::Approx(beat == 4.1 ? 4.1 : 4.25));
     }
     auto made = keep(it, "{}");
     CHECK(made["edits"]["period"] == 4.5);

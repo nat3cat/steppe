@@ -75,6 +75,7 @@ TEST_CASE(
     CHECK(check["position"].asDouble() == doctest::Approx(0));
     CHECK(check["length"].asDouble() == 2);
     CHECK(check["active_count"].asInt() == 1);
+    CHECK(check["source_beat"].asDouble() == doctest::Approx(.5));
     CHECK(check["active"].at(0).find("beat")->asDouble() == .25);
     const auto split = mix("split");
     r.run("music.write", kItem);
@@ -141,6 +142,7 @@ TEST_CASE("music: a piano-roll split and its loop keep the correct source beats"
     auto check = r.run("music.check", R"({"item":"it_2","at":2})");
     REQUIRE(check["active_count"].asInt() == 1);
     CHECK(check["active"].at(0).find("pitch")->asInt() == 64);
+    CHECK(check["source_beat"].asDouble() == doctest::Approx(1.25));
     CHECK(r.app->head().takes.find(*model::Id::parse("tk_3"))->startOffset == 1.25);
 }
 

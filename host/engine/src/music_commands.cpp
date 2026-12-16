@@ -357,7 +357,8 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
         }
     }
     if (at) {
-        const auto frame = music_code::sourceFrame(work, score, *at);
+        const auto [frame, beat] = music_code::sourceLocation(work, score, *at);
+        out["source_beat"] = beat;
         out["source_frame"] = frame;
         Value active = Value::array();
         int count = 0;

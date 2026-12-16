@@ -135,27 +135,33 @@ struct SourceClock {
         }
         return pos;
     }
+    double audioBeat(std::int64_t pos) const {
+        if (pos < 0 || pos >= frames) return -1;
+        return std::max(0., map->beatAt(map->secondsAt(origin) + double(pos) / rate) - origin);
+    }
     double cursor(double seconds) const {
         const auto from = map->secondsAt(start);
         const auto elapsed =
             clock ? songSecondsAt(*clock, seconds * rate, from, rate) - from : seconds;
         if (!warp) return beatAt(map->beatAt(from + elapsed) - start);
-        const auto pos = audioFrame(elapsed);
-        if (pos < 0 || pos >= frames) return -1;
-        return std::max(0., map->beatAt(map->secondsAt(origin) + double(pos) / rate) - origin);
+        return audioBeat(audioFrame(elapsed));
     }
 };
 }  // namespace
 
-std::int64_t sourceFrame(const Request& work, const music::Score& score, double beat) {
+SourceLocation sourceLocation(const Request& work, const music::Score& score, double beat) {
     const SourceClock clock(work, score);
     const auto& map = *clock.map;
-    if (clock.warp)
-        return clock.audioFrame(map.secondsAt(clock.start + beat) - map.secondsAt(clock.start));
+    if (clock.warp) {
+        const auto frame =
+            clock.audioFrame(map.secondsAt(clock.start + beat) - map.secondsAt(clock.start));
+        return {frame, clock.audioBeat(frame)};
+    }
     const auto pos = clock.beatAt(beat);
-    if (pos < 0 || pos >= clock.length) return -1;
-    return time::samplesAt(map.secondsAt(clock.origin + pos), clock.rate) -
-           time::samplesAt(map.secondsAt(clock.origin), clock.rate);
+    if (pos < 0 || pos >= clock.length) return {-1, -1.};
+    return {time::samplesAt(map.secondsAt(clock.origin + pos), clock.rate) -
+                time::samplesAt(map.secondsAt(clock.origin), clock.rate),
+            pos};
 }
 
 std::function<double(double)> scoreClock(const Request& work, const music::Score& score,
