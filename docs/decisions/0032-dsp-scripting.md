@@ -130,6 +130,13 @@ hosts that forbid executable memory. Diagnostics are JSON (`code`, `message`,
 (2026-10-14: the interpreter turned out not to serve as that fallback; see
 "Final review" below.)
 
+**Concurrent checks (2026-12-16).** Compiles can overlap, including
+when a musician closes an instrument check and starts another one.
+MIR 1.0's x86-64 generator initializes a shared instruction table on
+every context and reads it during generation. Serialize the MIR phase
+through eager linking, with the lock outside its error jump. Parsing,
+analysis and playback of the resulting hooks remain independent.
+
 Back-edges in audio code count against a per-call budget; a script that
 exceeds it is stopped, its output silenced and its status set, instead of
 hanging the audio thread.

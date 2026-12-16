@@ -24,8 +24,10 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <latch>
 #include <limits>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 #include "runner.h"
@@ -512,6 +514,33 @@ TEST_CASE("the bundled sampler compiles in either engine without opening user fi
     CHECK(firstError(api + sampler + sampler + script) == "script.include.duplicate");
     CHECK(firstError(api + "#include <../supple/sampler.h>\n" + script) ==
           "script.unsupported.include");
+}
+
+TEST_CASE("concurrent instrument checks build independent working programs") {
+    // A cancelled instrument check can still be compiling when the next
+    // check starts. Under TSan, exercise initialization against both itself
+    // and the machine-code generation that reads MIR's instruction tables.
+    std::array<std::shared_ptr<const scriptc::Program>, 3> programs;
+    std::array<std::thread, 3> workers;
+    std::latch ready{3};
+    for (std::size_t i = 0; i < workers.size(); ++i)
+        workers[i] = std::thread([&, i] {
+            ready.arrive_and_wait();
+            programs[i] = scriptc::compile(kGain).program;
+        });
+    for (auto& worker : workers) worker.join();
+    for (std::size_t i = 0; i < programs.size(); ++i) {
+        REQUIRE(programs[i]);
+        JitRunner run(programs[i]);
+        run.prepare();
+        const double gain = -3.0 * static_cast<double>(i);
+        run.set(0, gain);
+        run.update();
+        Audio audio(2, 24);
+        audio.data[0][3] = .5;
+        run.process(audio, 24);
+        CHECK(audio.data[0][3] == doctest::Approx(.5 * std::pow(10., gain * .05)));
+    }
 }
 
 TEST_CASE("a gain script compiles and applies its gain") {

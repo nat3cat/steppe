@@ -16,6 +16,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <new>
 #include <set>
 
@@ -1858,6 +1859,13 @@ bool Codegen::generateProgram() {
     d.sourceSlots = model.sourceSlots;
     d.interpreted = options_.interpret;
 
+    // MIR 1.0 rewrites a shared instruction table in MIR_gen_init on x86-64
+    // and reads it throughout generation. Different contexts can collide.
+    // Cover the MIR phase, including eager linking. Take the lock outside
+    // the jump target so an error returns through its destructor. Compiled
+    // hooks never enter this code.
+    static std::mutex mirBackend;
+    const std::lock_guard lock(mirBackend);
     std::jmp_buf jump;
     tMirJump = &jump;
     ctx_ = MIR_init();
