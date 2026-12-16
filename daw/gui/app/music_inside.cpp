@@ -480,6 +480,9 @@ void MusicInside::display(const Value& path) {
         title += "    " + MusicKeyboard::pitchName(static_cast<int>(path.find("key")->asInt()));
         title_->setMark("Test key", "accent");
     }
+    const auto* event = path.find("solo");
+    const auto word = str(event ? *event : path, "word");
+    if (!word.empty()) title += "    (" + word + ")";
     title_->setText(title + "    ·    " + timeLabel(v.seconds));
     v.rows.clear();
     v.selected = -1;

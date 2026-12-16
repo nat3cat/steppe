@@ -149,6 +149,8 @@ class MusicEditor {
                    *inspect = nullptr, *midiLane = nullptr, *addPhrase = nullptr;
         ui::TextArea *code = nullptr, *readings = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
+        ui::Node* words = nullptr;
+        ui::Button *word = nullptr, *previousWord = nullptr, *nextWord = nullptr;
         ui::ScrollView* controls = nullptr;
         ui::Toggle *loop = nullptr, *mix = nullptr, *cover = nullptr, *keep = nullptr;
         ui::Label *liveLabel = nullptr, *laneInfo = nullptr, *editInfo = nullptr;
@@ -215,6 +217,12 @@ class MusicEditor {
     void insertFunctions(std::string text);
     void menu();
     void voices();
+    const Value* words() const;
+    void wordWidgets(ui::Node& right);
+    void wordDisplay(bool enabled);
+    void chooseWord(std::string name);
+    void stepWord(int amount);
+    void wordMenu();
     void live();
     void showProgram();
     enum class VoiceDialog { Open, Save, Locate };
@@ -296,7 +304,7 @@ class MusicEditor {
     std::optional<double> locate_;
     double sampleRate_ = 0;
     Value examples_, gestures_, result_, knobs_;
-    std::string status_, voice_, playing_, midiLane_;
+    std::string status_, voice_, word_, playing_, midiLane_;
     bool canResetLane_ = false;
 };
 }  // namespace supple::gui

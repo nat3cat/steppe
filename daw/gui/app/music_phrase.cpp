@@ -87,15 +87,9 @@ void MusicPhrase::setScore(const json::Value& check,
              pitch, voice, at, at + e.find("length")->asDouble(),
              at + (e.find("ring") ? e.find("ring")->asDouble() : e.find("length")->asDouble()),
              name, std::min(1.f, gain * 3)});
-        if (const auto* turns = e.find("turn")) {
-            auto& text = notes_.back().turns;
-            for (const auto& [label, turn] : turns->asObject()) {
-                const auto delta = turn.find("amount")->asDouble();
-                text += "    " + label + (delta < 0 ? " −" : " +") +
-                        music_ui::number(std::abs(delta), 6);
-                if (turn.find("clamped")->asBool()) text += " (at limit)";
-            }
-        }
+        if (const auto* word = e.find("word"))
+            notes_.back().turns = "    (" + word->asString() + ")";
+        if (const auto* turns = e.find("turn")) notes_.back().turns += music_ui::turnText(*turns);
     }
     voices_ = static_cast<int>(voices.size());
     more_ = check.find("events")->asInt() > static_cast<std::int64_t>(notes_.size());

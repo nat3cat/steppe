@@ -174,7 +174,10 @@ void MusicEditor::addTestPhrase() {
     const auto note = [&](double at, int pitch, double length, double accent) {
         phrase += "play(voice, " + number(at * scale, 6) + ", \"" +
                   MusicKeyboard::pitchName(pitch) + "\", " + number(length * scale, 6) + ", " +
-                  number(.22 * accent, 3) + ", 0, " + number(accent) + ")\n";
+                  (word_.empty() ? number(.22 * accent, 3) + ", 0, " + number(accent)
+                                 : "{word=\"" + word_ + "\", gain=" + number(.22 * accent, 3) +
+                                       ", velocity=" + number(accent) + "}") +
+                  ")\n";
     };
     note(0, root, .6, .84);
     note(.75, key(3, 1), .18, .48);

@@ -767,7 +767,7 @@ you can open separately. Start with **Mouth** at bar 13.
   to the passage. Revise it or turn Keep off to make a clean take.
   Keep is unavailable if the original notes are missing. Changes stay
   at their played times, so check them after inserting an intro.
-- Try the little keyboard below **Playable instrument**. Click towards
+- Try the little keyboard below the instrument name. Click towards
   the bottom of a key for a harder strike. Drag across keys to hear them
   in turn. When the keyboard has focus, Left and Right try the next
   playable note. Up and Down change the range. Space repeats the note.
@@ -775,6 +775,13 @@ you can open separately. Start with **Mouth** at bar 13.
   writing a phrase. To let your touch change the tone at a steady level,
   use `velocity` in the sound and give `instrument` a third argument
   such as `{gain=.3, voices=12, dynamics="articulation"}`.
+- In a four-beat bar choose **Examples → Pane**. Play C4. Use the
+  arrows beside **Word** to go from a glass tap to a singing vowel or
+  a breath of air. The menu shows which knobs each word turns. Choose
+  **Plain key** to hear the starting sound again. So far the tune is
+  untouched. Now try changing `A4:q(ah)` to `A4:q(frost)` in the code.
+  Click that note in the strip and choose **Inside note** to see what
+  changed. The other notes keep their words.
 - **Make playable…** turns a named sound into an instrument. Choose **New
   track with piano-roll notes** to play and change the phrase, or **New
   instrument track** to play it yourself. This needs Script Player. The
@@ -880,7 +887,8 @@ in a new song. Choose **Item → New music code…**, then **Library… →
 Open instrument…**. Play a low A. Turn **Ripple** up and play it again.
 To keep playing, choose **Make playable… → New instrument track**.
 Choose **Add phrase** to put five notes in the code starting on the key
-you picked. Try changing one pitch or dragging a duration. Undo removes
+you picked. If the instrument has words, choose one above the keys first
+to give all five notes that sound. Change one pitch or drag a duration. Undo removes
 the test phrase in one step. You can also write a note yourself with
 `play(voice, 0, "A2", 2)` and press Preview.
 

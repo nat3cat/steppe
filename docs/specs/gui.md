@@ -2870,6 +2870,16 @@ waits for a drag or an edit in a value field to finish. Temporary jobs are relea
 pickup or abandonment. See [music code](music-code.md) for the command
 contract and its preview and track boundaries.
 
+When the selected instrument defines words, show **Word** with its
+keyboard. Offer the plain key and each word with its knob changes. The
+two arrow buttons step through the same list and wrap. Choosing one
+auditions it on the selected key, reusing the last touch for that key.
+Keep that choice on subsequent test keys and their signal paths. Reset
+it when switching instruments or when the definition disappears. The
+choice is local to the editor. It leaves the written notes, draft and
+project history alone. **Add phrase** includes the chosen word in each
+new strike. Show the word on the strike in the strip and signal path.
+
 **Inside note** opens a signal path in place of the source. Start with
 the most recent audio event or test key, defaulting to the first event
 or a mapped key when there is no phrase. A right-click on the strip

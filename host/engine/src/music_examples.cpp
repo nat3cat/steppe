@@ -494,6 +494,37 @@ for _, n in ipairs({
 end
 echo(seconds(0.75), 0.4, 0.29)
 room(2.55, 0.29))lua"},
+    {"Pane", "A glass learns four words. Try them on the same key.",
+     R"lua(-- A glass learns four words. Try each on the same key.
+local throat = knob("Throat", .04, 0, 1)
+local vowel = knob("Vowel", .08, 0, 1)
+local fog = knob("Fog", .016, 0, .5)
+local f = pitch * 2^((-1.8*decay(.046) + .13*attack(.2)*sine(5.2))*throat/12)
+local glass = sine(f)*decay(.73) + .41*sine(f*2.72)*decay(.092)
+            + .17*sine(f*4.13)*decay(.042)
+local sung = .35*sine(f) + formant(f, max(f, 405+316*vowel), 216)
+           + .47*formant(f, 940+435*vowel, 240)
+local air = bandpass(noise(), 1860, .8)*fog*(.4 + decay(.086))
+local sound = glass*(1-throat) + sung*throat*attack(.043) + air
+local pane = instrument("Pane", sound*adsr(.003,.1,.74,.29), {
+    gain=.21, words={
+        ping={}, oh={Throat=.92}, ah={Throat=.92,Vowel=.83},
+        frost={Throat=.43,Fog=.12}
+    }
+})
+-- @example
+local tune
+if bar(2) >= 3 then
+    tune = phrase("1: mf C#4:e(ping) G#4:e(oh) A4:q(ah) p [E4 B4]:q(frost) r:*")
+else
+    tune = phrase("1: C#4:x(ping) r:*")
+end
+for _, n in ipairs(tune) do
+    n.beat = n.beat*beats/4
+    n.duration = n.duration*beats/4
+end
+play(pane, tune, {gain=.26})
+room(1.9,.27))lua"},
     {"Countersteps", "Editable MIDI in two registers", R"lua(-- The preview plays a reference voice.
 -- Write to a track with an instrument to hear your own.
 local reach = control("Reach", 3, 1, 7)

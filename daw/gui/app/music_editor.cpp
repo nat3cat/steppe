@@ -315,6 +315,7 @@ void MusicEditor::load(Draft draft, bool keepFile) {
     alert_.clear();
     takeRev_ = itemRev_ = sourceRev_ = 0;
     voice_.clear();
+    word_.clear();
     conflict_ = !valid();
     version_ = app_.head().version;
     followSources();
@@ -648,6 +649,7 @@ Status MusicEditor::show() {
     w_.liveLabel->layout.height = SizeRule::fixed(20);
     w_.voice = &button(right, "music.voice", "", [this] { voices(); });
     w_.voice->layout.height = SizeRule::fixed(26);
+    wordWidgets(right);
     w_.keys = &right.emplace<MusicKeyboard>();
     wireInspector();
     w_.live = &button(right, "music.live", "Make playable…", [this] { live(); });
@@ -813,7 +815,9 @@ void MusicEditor::refresh() {
     show(*w_.voice, showInstrument);
     w_.live->setText(revising ? "Make a copy…" : "Make playable…");
     show(*w_.live, showInstrument);
-    show(*w_.liveLabel, gesture || showInstrument);
+    const bool hasWords = showInstrument && words();
+    show(*w_.words, hasWords);
+    show(*w_.liveLabel, gesture || (showInstrument && !hasWords));
     show(*w_.keep, edited);
     enable(*w_.keep, ready && draft_.canKeep);
     w_.keep->setOn(draft_.keepEdits);
@@ -903,6 +907,7 @@ void MusicEditor::refresh() {
     // A click can commit a numeric field on blur. Keep the last map
     // interactive until its replacement arrives, and validate before sound.
     enable(*w_.keys, ready && !voice_.empty() && draft_.source == checkedSource_);
+    if (hasWords) wordDisplay(w_.keys->enabled);
     if (!w_.keys->enabled || !w_.keys->visible) w_.keys->endGesture();
     enable(*w_.live, ready && instrument && count <= maxNodes);
     enable(*w_.cost, checked_ && !busy && result_.find("voice_costs") &&
@@ -1137,6 +1142,7 @@ void MusicEditor::showProgram() {
     w_.code->setCaret(0);
     panel_.root().focus(w_.code);
     voice_.clear();
+    word_.clear();
     controls(Value::array());
     changed();
     schedule(Clock::now());
@@ -1264,6 +1270,7 @@ void MusicEditor::voices() {
     std::vector<ui::MenuItem> items;
     for (const auto& name : result_.find("instruments")->asArray()) {
         auto option = entry(name.asString(), [this, text = name.asString()] {
+            if (voice_ != text) word_.clear();
             voice_ = text;
             if (draft_.instrument) draft_.instrument->preferred = text;
             refresh();
@@ -1588,6 +1595,7 @@ void MusicEditor::addStrike(Value& args, const Request& r) const {
         args["instrument"] = voice_;
         args["key"] = r.key;
         args["velocity"] = r.velocity;
+        if (!word_.empty()) args["word"] = word_;
     }
     if (r.event > 0) args["event"] = r.event;
 }
@@ -1721,12 +1729,14 @@ void MusicEditor::checked(const Value& report) {
     const auto& names = report.find("instruments")->asArray();
     // A temporary single-voice result while typing may be a rename.
     // Never let that fallback decide which of several voices replaces an FX.
+    const auto previousVoice = voice_;
     if (draft_.instrument) voice_ = draft_.instrument->preferred;
     if (std::none_of(names.begin(), names.end(),
                      [this](const auto& s) { return s.asString() == voice_; }))
         voice_ = names.empty() || (draft_.instrument && names.size() != 1)
                      ? ""
                      : names.front().asString();
+    if (voice_ != previousVoice || !words() || !words()->find(word_)) word_.clear();
     w_.phrase->setScore(report, tempo_);
     midiSelect();
     w_.code->setMarks({});
@@ -1825,6 +1835,11 @@ void MusicEditor::completed(const Job& job, const Value& result) {
                                                            : "Full score";
             info +=
                 peak == 0 ? "    Silent" : "    Peak " + number(20 * std::log10(peak), 3) + " dBFS";
+            const auto& hit = solo ? *solo : result;
+            if (const auto* name = hit.find("word")) {
+                info += "    (" + name->asString() + ")";
+                if (const auto* turns = hit.find("turn")) info += turnText(*turns);
+            }
             if (const auto* trim = result.find("listen_gain_db")) {
                 info = std::string(job.request.tap.empty() ? "Without    " : "Tap    ") + info;
                 if (trim->asDouble() < -.001)

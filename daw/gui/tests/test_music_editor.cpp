@@ -4691,4 +4691,135 @@ TEST_CASE("music scores: a missing part leaves a changed recording visible and v
         REQUIRE(f.node("music.scores.part").visible);
     }
 }
+
+TEST_CASE("music words: try a word on a key, then on the next key, and hear what it moved") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    CHECK_FALSE(f.node("music.words").visible);
+    f.click("music.examples");
+    f.choose("Pane");
+    f.settle();
+    const auto& words = f.node("music.words");
+    REQUIRE(words.visible);
+    CHECK(f.text("music.word").find("Plain key") != std::string::npos);
+    const auto source = f.code().text();
+    const auto version = f.app->head().version;
+    const auto draft = f.music->draftKey();
+    f.click("music.word");
+    f.frame();
+    const auto entries = ui::menuItems(f.node("music.menu"));
+    REQUIRE(entries.size() == 5);
+    CHECK(entries.front().checked);
+    CHECK(entries[1].label == "ah");
+    CHECK(entries[1].shortcut.find("Vowel +0.83") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-words-menu.png");
+    f.choose("oh");
+    f.settle();
+    INFO(f.diagnostic("music.status"));
+    REQUIRE(f.app->auditionStatus().playing);
+    CHECK(f.text("music.word").find("oh") != std::string::npos);
+    CHECK(f.node("music.status").hint.name.find("(oh)") != std::string::npos);
+    CHECK(f.node("music.status").hint.name.find("Throat +0.92") != std::string::npos);
+    const auto heard = f.node("music.status").hint.name;
+    f.click("music.word.next");
+    f.settle();
+    CHECK(f.text("music.word").find("ping") != std::string::npos);
+    CHECK(f.node("music.status").hint.name.find("(ping)") != std::string::npos);
+    f.click("music.word.previous");
+    f.settle();
+    CHECK(f.node("music.status").hint.name == heard);
+    f.r().focus(&f.node("music.keys"));
+    f.r().key(SDLK_RIGHT, 0);
+    f.settle();
+    CHECK(f.node("music.status").hint.name.find("(oh)") != std::string::npos);
+    CHECK(f.node("music.status").hint.name.find("C#4") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-words.png");
+    f.click("music.inside");
+    f.settle();
+    CHECK(f.text("music.trace.title").find("(oh)") != std::string::npos);
+    f.click("music.word.previous");
+    f.settle();
+    CHECK(f.text("music.trace.title").find("(frost)") != std::string::npos);
+    CHECK(f.node("music.status").hint.name.find("Fog +0.12") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-words-inside.png");
+    CHECK(f.music->draftKey() == draft);
+    CHECK(f.code().text() == source);
+    CHECK(f.app->head().version == version);
+}
+
+TEST_CASE(
+    "music words: the note explains its own word and a changed voice forgets the old choice") {
+    Studio f(true, true);
+    if (!f.music) return;
+    f.create();
+    const auto source = R"lua(local lip=knob("Lip",.53,0,1)
+local v=instrument("Pipe",lip*sine(pitch),{words={cry={Lip=.5},aa={}}})
+instrument("Bell",lip*sine(2*pitch),{words={cry={Lip=-.1}}})
+play(v,phrase("1: C3:h(aa) C5:h(cry)")))lua";
+    f.type(source);
+    f.settle();
+    REQUIRE(f.node("music.words").visible);
+    CHECK(f.node("music.words").bounds().bottom() <= f.node("music.keys").bounds().y);
+    CHECK(f.node("music.controls").bounds().h >= 52);
+    const auto b = f.node("music.phrase").bounds();
+    const ui::Point p{b.x + b.w * .6f, b.y + 28};
+    const auto caption = f.node("music.phrase").hintAt(p).name;
+    CHECK(caption.find("(cry)") != std::string::npos);
+    CHECK(caption.find("Lip +0.5 (at limit)") != std::string::npos);
+    f.click("music.word.previous");
+    f.settle();
+    CHECK(f.text("music.word").find("cry") != std::string::npos);
+    CHECK(f.node("music.word").hint.name.find("at limit") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-words-small.png");
+    f.click("music.voice");
+    f.choose("Bell");
+    f.settle();
+    CHECK(f.text("music.word").find("Plain key") != std::string::npos);
+    f.click("music.word");
+    f.choose("cry");
+    f.settle();
+    CHECK(f.node("music.word").hint.name.find("−0.1") != std::string::npos);
+    f.type("instrument('Bell',sine(pitch),{words={ring={}}})");
+    f.settle();
+    CHECK(f.text("music.word").find("Plain key") != std::string::npos);
+    f.click("music.word.next");
+    f.settle();
+    CHECK(f.text("music.word").find("ring") != std::string::npos);
+    f.type("instrument('Bell',sine(pitch))");
+    f.settle();
+    CHECK_FALSE(f.node("music.words").visible);
+    f.r().focus(&f.node("music.keys"));
+    f.r().key(SDLK_SPACE, 0);
+    f.settle();
+    CHECK(f.node("music.status").hint.name.find("Velocity") != std::string::npos);
+}
+
+TEST_CASE("music words: a portable instrument can write the selected word into a test phrase") {
+    Studio f(true);
+    if (!f.music) return;
+    const auto file = f.dir / "Pane.instrument";
+    f.exec("music.instrument", Value::object({{"source", R"(local lip=knob("Lip",.3,0,1)
+instrument("Pane",lip*sine(pitch),{words={mm={Lip=.25}}}))"},
+                                              {"target", "file"},
+                                              {"path", file.string()}}));
+    f.music->chooseInstrument = [&](std::string, auto answer) { answer(file.string()); };
+    f.create();
+    f.click("music.library");
+    f.frame();
+    f.click("music.shelf.instrument");
+    f.settle();
+    const auto fromFile = f.code().text();
+    REQUIRE(f.node("music.words").visible);
+    f.click("music.word.next");
+    f.settle();
+    f.click("music.add-phrase");
+    f.settle();
+    CHECK(f.code().text().find("word=\"mm\"") != std::string::npos);
+    CHECK(f.text("music.phrase") == "5");
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    CHECK(f.code().text() == fromFile);
+}
+
 }  // namespace

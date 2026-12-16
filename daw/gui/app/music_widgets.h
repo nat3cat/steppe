@@ -27,6 +27,17 @@ inline std::string number(double n, int digits = 0) {
                    : std::to_chars(buffer, std::end(buffer), n);
     return {buffer, out.ptr};
 }
+inline std::string turnText(const Value& turns, std::size_t maxBytes = std::string::npos) {
+    std::string text;
+    for (const auto& [name, turn] : turns.asObject()) {
+        const auto delta = turn.find("amount")->asDouble();
+        auto piece = "    " + name + (delta < 0 ? " −" : " +") + number(std::abs(delta), 6);
+        if (turn.find("clamped")->asBool()) piece += " (at limit)";
+        if (text.size() + piece.size() > maxBytes) return text + "    …";
+        text += piece;
+    }
+    return text;
+}
 inline bool parse(const std::string& text, double& n) {
     const auto* end = text.data() + text.size();
     const auto got = fromChars(text.data(), end, n);

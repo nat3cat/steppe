@@ -568,6 +568,9 @@ playable instrument for all fourteen syllables.
 
 ### Give the instrument its own words
 
+Try **Pane** in `music.examples`. In the editor choose **Examples → Pane**
+and use the arrows beside **Word** to hear four shapes on the same key.
+
 A note on this little pipe can be round, bright or breathy. Try changing
 the first `oh` to `ah`. Then replace the rest in the middle with
 `B4:e(oh)`. The chord still breathes in the same place.
