@@ -112,7 +112,8 @@ struct Instrument {
 
 namespace detail {
 struct Plan;
-}
+struct Inspector;
+}  // namespace detail
 
 // An independent strike on a named voice. The keyboard uses the initial
 // live patch's level and articulation, without score effects or master.
@@ -130,6 +131,7 @@ class Program {
   private:
     std::shared_ptr<const detail::Plan> plan_;
     explicit Program(std::shared_ptr<const detail::Plan> plan) : plan_(std::move(plan)) {}
+    friend struct detail::Inspector;
     friend Result<Instrument> instrument(const Program&, std::string_view);
     friend Result<Program> compile(std::string_view, const Context&, const std::function<bool()>&);
     friend Result<audio::AudioData> renderKey(const Program&, const KeyPress&,

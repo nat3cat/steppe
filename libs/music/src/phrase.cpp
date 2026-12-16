@@ -301,6 +301,7 @@ int schedulePhrase(lua_State* L, bool midi) {
     if (count > 16384 || (p.voice.empty() && count > 16384 - b.plan.score.events.size()))
         return fail(L, "music.limit", "use at most 16384 events per item");
     if (!single) {
+        chargeTable(L, list);
         lua_pushnil(L);
         while (lua_next(L, list)) {
             if (!lua_isinteger(L, -2) || lua_tointeger(L, -2) < 1 ||

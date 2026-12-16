@@ -3,7 +3,7 @@
 // Lower a single voice into the same DSP language that musicians can edit.
 // Only numeric literals, quoted labels and fixed expressions leave the graph.
 // In particular, no Lua text ever appears in a script, even in a comment.
-#include "plan.h"
+#include "observer.h"
 
 #include <supple/base/sha256.h>
 #include <supple/product.h>
@@ -397,6 +397,7 @@ std::shared_ptr<Plan> singleNote(const Plan& plan, const Voice& voice, int key, 
     p->score.sampleRate = plan.score.sampleRate;
     p->score.frames = frames;
     p->score.controls = plan.score.controls;
+    p->wiring = plan.wiring;
     p->input = plan.input;
     p->maps = plan.maps;
     p->seed = plan.seed;
@@ -410,9 +411,7 @@ std::shared_ptr<Plan> singleNote(const Plan& plan, const Voice& voice, int key, 
 }
 }  // namespace
 
-Result<audio::AudioData> renderKey(const Program& program, const KeyPress& press,
-                                   const std::function<bool()>& cancelled) {
-    const auto& plan = *program.plan_;
+Result<std::shared_ptr<detail::Plan>> detail::keyPlan(const Plan& plan, const KeyPress& press) {
     std::string_view name = press.instrument;
     auto id = selectVoice(plan, name);
     if (!id) return id.error();
@@ -434,8 +433,16 @@ Result<audio::AudioData> renderKey(const Program& program, const KeyPress& press
     if (frames > 12000000 || static_cast<std::uint64_t>(frames) * voice.nodes.size() > kWorkLimit)
         return Error("music.limit", "key plus release exceeds the preview budget", "/hold",
                      "shorten the hold or envelope, or simplify this voice");
-    return render(Program{singleNote(plan, voice, press.key, press.velocity, gate, frames)},
-                  cancelled);
+    auto note = singleNote(plan, voice, press.key, press.velocity, gate, frames);
+    note->score.events.front().instrument = name;
+    return note;
+}
+
+Result<audio::AudioData> renderKey(const Program& program, const KeyPress& press,
+                                   const std::function<bool()>& cancelled) {
+    auto plan = detail::keyPlan(*program.plan_, press);
+    if (!plan) return plan.error();
+    return render(Program{std::move(*plan)}, cancelled);
 }
 
 Result<Instrument> instrument(const Program& program, std::string_view name) {

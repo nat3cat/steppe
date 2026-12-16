@@ -8,6 +8,7 @@
 #include "music_library.h"
 #include "music_mix.h"
 #include "music_publish.h"
+#include "music_trace.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/cmd/inline_audio.h"
@@ -21,7 +22,7 @@ namespace {
 using music_code::Request;
 using Value = json::Value;
 
-enum class Operation { Check, Preview, Write, Instrument, Automate };
+enum class Operation { Check, Trace, Preview, Write, Instrument, Automate };
 struct Args {
     std::optional<std::string> source, name, track, item, input, library, libraryHash;
     std::optional<std::string> env, automation, expectHash;
@@ -29,6 +30,10 @@ struct Args {
     std::optional<double> position, length, at;
     std::optional<int> bar, seed, event, key;
     std::optional<double> hold, velocity;
+    std::optional<std::string> tap, without;
+    bool detail = false;
+    int first = 1, limit = 16, bins = 0;
+    double seconds = 0;
     bool outline = false, newTrack = false, recall = false;
     std::optional<std::map<std::string, double>> controls;
     bool job = false, preview = true, play = false, loop = false, copyNotes = false;
@@ -76,7 +81,8 @@ schema::Schema<Args> argsSchema(Operation operation) {
                       "Audio item for sampling, hits, levels, partials and pitches. Omit to keep "
                       "the saved input. "
                       "Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input."));
-    if (operation == Operation::Instrument || operation == Operation::Preview)
+    if (operation == Operation::Instrument || operation == Operation::Preview ||
+        operation == Operation::Trace)
         builder.field("instrument", &Args::instrument,
                       schema::string().minLength(1).maxLength(64).doc(
                           "The voice name. Omit for a single named instrument."));
@@ -125,12 +131,7 @@ schema::Schema<Args> argsSchema(Operation operation) {
                       schema::number().min(0).doc(
                           "Trace notes or inspect a curve at this item-relative beat."));
     }
-    if (operation == Operation::Preview) {
-        builder
-            .field("mix", &Args::mix,
-                   schema::boolean().doc("Audition in the arrangement on item, track or new_track. "
-                                         "Always on for a lane."))
-            .defaultValue(false);
+    if (operation == Operation::Preview || operation == Operation::Trace) {
         builder.field(
             "event", &Args::event,
             schema::integerOf<int>().min(1).doc("Solo a dry event from music.check, 1-based."));
@@ -142,6 +143,46 @@ schema::Schema<Args> argsSchema(Operation operation) {
         builder.field("hold", &Args::hold,
                       schema::number().min(.01).max(8).doc(
                           "Seconds to hold key before release, default 0.35."));
+    }
+    if (operation == Operation::Trace) {
+        builder
+            .field("bins", &Args::bins,
+                   schema::integerOf<int>().min(0).max(128).doc(
+                       "Waveform bins per stage. Each gives minimum, maximum and first sample."))
+            .defaultValue(0);
+        builder
+            .field("seconds", &Args::seconds,
+                   schema::number().min(0).doc("Read each stage this many seconds after note-on."))
+            .defaultValue(0.);
+        builder
+            .field(
+                "detail", &Args::detail,
+                schema::boolean().doc("Show all operations, including constants and arithmetic."))
+            .defaultValue(false);
+        builder
+            .field("first", &Args::first,
+                   schema::integerOf<int>().min(1).max(1024).doc("First row in the path, from 1."))
+            .defaultValue(1);
+        builder
+            .field("limit", &Args::limit,
+                   schema::integerOf<int>().min(1).max(64).doc(
+                       "Rows to return. Use next for another page."))
+            .defaultValue(16);
+    }
+    if (operation == Operation::Preview) {
+        builder
+            .field("mix", &Args::mix,
+                   schema::boolean().doc("Audition in the arrangement on item, track or new_track. "
+                                         "Always on for a lane."))
+            .defaultValue(false);
+        builder.field(
+            "tap", &Args::tap,
+            schema::string().minLength(1).maxLength(48).doc(
+                "Hear a stage id with listen true from music.trace for this event or key."));
+        builder.field("without", &Args::without,
+                      schema::string().minLength(1).maxLength(48).doc(
+                          "Omit a sum input by its mute address or skip a stage with bypass true. "
+                          "From music.trace."));
         builder.field("preview", &Args::preview).defaultValue(true);
         builder.field("include_audio", &Args::includeAudio);
         builder
@@ -188,7 +229,13 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
     Request work;
     const bool drawing = a.env || a.automation;
     const bool placing = op == Operation::Write || (a.mix && !drawing);
-    if (op == Operation::Preview) {
+    if (op == Operation::Trace || a.tap || a.without) {
+        if ((!a.event && !a.key) || a.mix || drawing || (a.tap && a.without))
+            return Error(
+                "music.trace", "choose one dry strike and at most one comparison", "/event",
+                "give event or key, with no mix or lane. Listen with tap or without separately");
+    }
+    if (op == Operation::Preview || op == Operation::Trace) {
         if (!a.key && (a.instrument || a.hold || a.velocity))
             return Error("music.key", "an instrument strike needs a key", "/key",
                          "choose a MIDI key from 0 to 127, or omit instrument, hold and velocity");
@@ -559,22 +606,49 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
         }
         return output;
     }
+    const auto strike = [&]() -> music::Strike {
+        if (args.event) return static_cast<std::size_t>(*args.event - 1);
+        return music::KeyPress{*args.key, args.instrument.value_or(""), args.velocity.value_or(1),
+                               args.hold.value_or(.35)};
+    };
+    const auto describeKey = [&](Value& report) {
+        report["kind"] = "audio";
+        report["key"] = *args.key;
+        report["hold"] = args.hold.value_or(.35);
+        report["velocity"] = args.velocity.value_or(1);
+        report["instrument"] = args.instrument ? *args.instrument : score.instruments.front();
+    };
+    if (op == Operation::Trace) {
+        auto path = music::trace(*program, strike(), args.bins, args.seconds, cancelled);
+        if (!path) return path.error();
+        auto& report = output.result;
+        report = music_code::describePath(*path, args.detail, args.first, args.limit);
+        if (args.key)
+            describeKey(report);
+        else
+            report["solo"] = describeEvent(path->event, *args.event - 1);
+        return output;
+    }
     if (op == Operation::Preview) {
         auto report = describe(work, score, {});
         auto hear = [&]() -> Result<audio::AudioData> {
             if (work.mix) return music_code::mixPreview(work, *program, report, cancelled);
+            if (args.tap || args.without) {
+                auto heard = music::compare(*program, strike(),
+                                            args.tap ? music::Listen::Tap : music::Listen::Without,
+                                            args.tap ? *args.tap : *args.without, cancelled);
+                if (!heard) return heard.error();
+                report[args.tap ? "tap" : "without"] = args.tap ? *args.tap : *args.without;
+                report["listen_gain_db"] = 20. * std::log10(heard->gain);
+                report["dc_removed"] = heard->dcRemoved;
+                if (args.key) describeKey(report);
+                return std::move(heard->audio);
+            }
             if (args.event) return music::renderEvent(*program, *args.event - 1, cancelled);
             if (!args.key) return music::render(*program, cancelled);
-            const music::KeyPress press{*args.key, args.instrument.value_or(""),
-                                        args.velocity.value_or(1), args.hold.value_or(.35)};
-            auto sound = music::renderKey(*program, press, cancelled);
+            auto sound = music::renderKey(*program, std::get<music::KeyPress>(strike()), cancelled);
             if (!sound) return sound.error();
-            report["kind"] = "audio";
-            report["key"] = press.key;
-            report["hold"] = press.hold;
-            report["velocity"] = press.velocity;
-            report["instrument"] =
-                press.instrument.empty() ? score.instruments.front() : press.instrument;
+            describeKey(report);
             return sound;
         };
         auto sound = hear();
@@ -653,16 +727,18 @@ Result<Value> perform(Operation op, const Args& args, Context& ctx,
         return finish(host, dispatcher, ctx.origin(), *work, std::move(*result));
     }
     auto& jobs = ctx.service<cmd::JobManager>();
-    const bool local = ctx.origin().type == cmd::Origin::Type::Ui &&
-                       ctx.origin().client == "music" &&
-                       (op == Operation::Check || op == Operation::Preview);
+    const bool local =
+        ctx.origin().type == cmd::Origin::Type::Ui && ctx.origin().client == "music" &&
+        (op == Operation::Check || op == Operation::Preview || op == Operation::Trace);
     const auto job = jobs.create(local ? cmd::JobManager::Retention::Transient
                                        : cmd::JobManager::Retention::Public);
     auto cancel = jobs.cancellationFlag(job);
     host.startJob([&host, &jobs, &dispatcher, job, op, args, work = std::move(*work),
                    origin = ctx.origin(), cancel](StopToken stop) mutable {
         (void)jobs.progress(job, .05,
-                            op == Operation::Check ? "Checking score" : "Generating performance");
+                            op == Operation::Check   ? "Checking score"
+                            : op == Operation::Trace ? "Tracing note"
+                                                     : "Generating performance");
         if (work.mix) {
             work.mix->settings.cancelFlag = cancel;
             work.mix->settings.stopToken = stop;
@@ -696,12 +772,13 @@ void registerMusicCommands(cmd::Registry& registry) {
     music_code::registerLibrary(registry);
     music_code::registerCommit(registry);
     music_code::registerCurveCommit(registry);
-    for (const auto op : {Operation::Check, Operation::Preview, Operation::Write,
+    for (const auto op : {Operation::Check, Operation::Trace, Operation::Preview, Operation::Write,
                           Operation::Instrument, Operation::Automate}) {
         const bool previewing = op == Operation::Preview, writing = op == Operation::Write;
         Command<Args, Value> command(op == Operation::Automate     ? "music.automate"
                                      : op == Operation::Instrument ? "music.instrument"
                                      : writing                     ? "music.write"
+                                     : op == Operation::Trace      ? "music.trace"
                                      : previewing                  ? "music.preview"
                                                                    : "music.check",
                                      Kind::Action);
@@ -772,6 +849,20 @@ void registerMusicCommands(cmd::Registry& registry) {
                  j(R"json({"track":"tr_1","source":"play(sine(pitch)*decay(.15),0,'D5',1)"})json"),
                  j(R"({"item":"it_1","take":"tk_1","source":"md_1","kind":"audio","position":0.0,"length":4.0})"),
                  "song"}};
+        } else if (op == Operation::Trace) {
+            command.summary = "Inspect the sound path, source lines and levels inside one note.";
+            command.description +=
+                "Choose one dry event by its 1-based outline number, or a test key on a named "
+                "instrument. Give seconds from note-on for sample readings and bins for waveforms. "
+                "Stages run from inputs to output. Set detail true for every operation. "
+                "Level readings precede the note gain and pan. To compare with music.preview "
+                "on the same strike, give tap the id of a stage with listen true. Or give "
+                "without the id of a stage with bypass true or an input's mute address. "
+                "No project edit or audio file.";
+            command.examples = {
+                {"Follow a strike into a resonant filter",
+                 j(R"json({"source":"play(lowpass(saw(pitch),850,2),0,'D4',1)","event":1,"seconds":0.1})json"),
+                 Value("<any>"), "empty"}};
         } else if (previewing) {
             command.summary = "Hear a Lua music score before editing, with inline audio.";
             command.errors.push_back({"audition.loop", "the audition would be truncated",
@@ -780,6 +871,8 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "MP3 at 48 kHz by default. preview false gives project-rate float WAV. "
                 "Dry by default, with a neutral voice for MIDI. Try one instrument with key "
                 "and optional velocity and hold, without installing or scheduling it. "
+                "For one event or key, use tap or without from music.trace to listen inside it. "
+                "listen_gain_db and dc_removed describe the audition treatment. "
                 "To hear the arrangement with "
                 "the proposed take, set mix true and give item, track or new_track. MIDI then "
                 "needs an instrument on the track. Give env or automation_item to hear a "

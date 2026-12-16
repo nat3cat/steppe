@@ -571,7 +571,7 @@ Result:
 
 Hear a Lua music score before editing, with inline audio.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. MP3 at 48 kHz by default. preview false gives project-rate float WAV. Dry by default, with a neutral voice for MIDI. Try one instrument with key and optional velocity and hold, without installing or scheduling it. To hear the arrangement with the proposed take, set mix true and give item, track or new_track. MIDI then needs an instrument on the track. Give env or automation_item to hear a drawing in the mix. No project edits. peak is linear before encoding. include_audio defaults to true except for jobs or play. Preview files go in renders/auditions. With play true, audition the source on the running device instead. Stop with audition.stop or replace with another audition.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. MP3 at 48 kHz by default. preview false gives project-rate float WAV. Dry by default, with a neutral voice for MIDI. Try one instrument with key and optional velocity and hold, without installing or scheduling it. For one event or key, use tap or without from music.trace to listen inside it. listen_gain_db and dc_removed describe the audition treatment. To hear the arrangement with the proposed take, set mix true and give item, track or new_track. MIDI then needs an instrument on the track. Give env or automation_item to hear a drawing in the mix. No project edits. peak is linear before encoding. include_audio defaults to true except for jobs or play. Preview files go in renders/auditions. With play true, audition the source on the running device instead. Stop with audition.stop or replace with another audition.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -596,11 +596,13 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `seed` | integer |  | 0.0.. |  | Default 1. |
 | `controls` | object |  |  |  | Values by control name. |
 | `recall` | boolean |  |  | false | Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. |
-| `mix` | boolean |  |  | false | Audition in the arrangement on item, track or new_track. Always on for a lane. |
 | `event` | integer |  | 1.0.. |  | Solo a dry event from music.check, 1-based. |
 | `key` | integer |  | 0.0..127.0 |  | Try a MIDI key on one named instrument, even without a phrase. |
 | `velocity` | number |  | 0.0..1.0 |  | Strike velocity with key, default 1. |
 | `hold` | number |  | 0.01..8.0 |  | Seconds to hold key before release, default 0.35. |
+| `mix` | boolean |  |  | false | Audition in the arrangement on item, track or new_track. Always on for a lane. |
+| `tap` | string |  |  |  | Hear a stage id with listen true from music.trace for this event or key. |
+| `without` | string |  |  |  | Omit a sum input by its mute address or skip a stage with bypass true. From music.trace. |
 | `preview` | boolean |  |  | true |  |
 | `include_audio` | boolean |  |  |  |  |
 | `loop` | boolean |  |  | false | Repeat an in-memory audition until stopped or replaced. |
@@ -646,6 +648,73 @@ Result:
   "source": "instrument('Kit',sine(by_key({C2=110,D2=340}))*decay(.05)*oneshot(.3))",
   "key": 38,
   "hold": 0.02
+}
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
+## `music.trace@1`
+
+Inspect the sound path, source lines and levels inside one note.
+
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. Choose one dry event by its 1-based outline number, or a test key on a named instrument. Give seconds from note-on for sample readings and bins for waveforms. Stages run from inputs to output. Set detail true for every operation. Level readings precede the note gain and pan. To compare with music.preview on the same strike, give tap the id of a stage with listen true. Or give without the id of a stage with bypass true or an input's mute address. No project edit or audio file.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
+| `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
+| `library_hash` | string |  |  |  |  |
+| `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
+| `instrument` | string |  |  |  | The voice name. Omit for a single named instrument. |
+| `position` | number |  | 0.0.. |  | Start in quarter beats. |
+| `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
+| `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
+| `seed` | integer |  | 0.0.. |  | Default 1. |
+| `controls` | object |  |  |  | Values by control name. |
+| `recall` | boolean |  |  | false | Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. |
+| `event` | integer |  | 1.0.. |  | Solo a dry event from music.check, 1-based. |
+| `key` | integer |  | 0.0..127.0 |  | Try a MIDI key on one named instrument, even without a phrase. |
+| `velocity` | number |  | 0.0..1.0 |  | Strike velocity with key, default 1. |
+| `hold` | number |  | 0.01..8.0 |  | Seconds to hold key before release, default 0.35. |
+| `bins` | integer |  | 0.0..128.0 | 0 | Waveform bins per stage. Each gives minimum, maximum and first sample. |
+| `seconds` | number |  | 0.0.. | 0.0 | Read each stage this many seconds after note-on. |
+| `detail` | boolean |  |  | false | Show all operations, including constants and arithmetic. |
+| `first` | integer |  | 1.0..1024.0 | 1 | First row in the path, from 1. |
+| `limit` | integer |  | 1.0..64.0 | 16 | Rows to return. Use next for another page. |
+| `job` | boolean |  |  | false |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `music.*`: invalid program, timing, target or signal Hint: check the source line, controls and the available item span
+- `job.cancelled`: a background render was cancelled Hint: run again when ready
+
+### Examples
+
+**Follow a strike into a resonant filter** (`empty`)
+
+```json
+{
+  "source": "play(lowpass(saw(pitch),850,2),0,'D4',1)",
+  "event": 1,
+  "seconds": 0.1
 }
 
 ```

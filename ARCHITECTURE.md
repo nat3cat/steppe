@@ -60,7 +60,7 @@ such as opening dialogs are not all engine commands.
 | audio | `libs/everyconsole` | Six other Airwindows console encode/decode curves (Original, Sin/Asin, Console 6/7, BShifty, Console Zero), Native and level-matched Unity staging; reference null tests | ADR-0106 |
 | perception | `libs/core-analysis` | loudness (BS.1770/R128), spectral, harmonic, envelope, stereo, comparison, masking; compact reports | `docs/specs/core-analysis.md` |
 | tuning | `libs/optimize` | CMA-ES for the patch optimizer | `docs/specs/optimizer.md` |
-| music code | `libs/music` (`music-code`), `host/engine/src/music_*` | offline score compiler, signal graphs and DSP script generation. The engine commits a performance and its recipe together | ADR-0121, `docs/specs/music-code.md` |
+| music code | `libs/music` (`music-code`), `host/engine/src/music_*` | offline score compiler, signal graphs and DSP script generation. The engine commits a performance and its recipe together | ADR-0121 to ADR-0124, `docs/specs/music-code.md` |
 | control | `libs/command-bus`, `libs/control-protocol`, `mcp/` | registry, dispatch, shared CLI and error encoding; JSON-RPC over Unix socket; MCP adapter | ADR-0007, `docs/specs/command-bus.md` |
 | Lua source | `libs/lua-source` | single-pass scanner shared by the text editor, music library and notation diagnostics | `docs/specs/music-code.md` |
 | scripting | `libs/lua-bus` (vendored PUC Lua 5.4) | sandboxed Lua scripts on the bus: generated bindings, `q.batch` transactions, `q.on` subscriptions; `script.run` | ADR-0006 |

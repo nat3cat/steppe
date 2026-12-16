@@ -56,6 +56,7 @@ struct Node {
     double x = 0, y = 0, z = 0, w = 0;
     int line = 0;
     int c = -1;
+    int partner = -1;  // other side of one stereo operation, before interning
 };
 
 struct KeyMap {
@@ -64,6 +65,7 @@ struct KeyMap {
 };
 
 struct Voice {
+    int original = -1;  // root in Wiring
     std::vector<Node> nodes;
     double release = 0;
     double minimum = 0;            // a pad can keep ringing after a short key press
@@ -78,7 +80,14 @@ struct Voice {
     std::bitset<128> keys = std::bitset<128>().set();
 };
 
+// Keep construction sites once, including distinct uses folded by voice().
+struct Wiring {
+    std::vector<Node> nodes;
+    std::string sourceHash;
+};
+
 struct Plan {
+    std::shared_ptr<const Wiring> wiring;
     Score score;
     std::shared_ptr<const audio::AudioData> input;
     std::vector<Voice> voices;

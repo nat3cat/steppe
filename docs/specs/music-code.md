@@ -155,6 +155,7 @@ The offline score reports peaks without limiting them.
 | --- | --- |
 | UTF-8 source | 1 to 65,536 bytes, no NUL |
 | Lua | 8 MiB, at most 4 KiB per string allocation, 2 million VM instructions |
+| Table scans | 4,194,304 total allocated slots visited by the bindings, including holes and deleted entries |
 | Controls and named instruments | 64 controls, 32 instruments, names of 1 to 64 UTF-8 bytes |
 | Signal graph | 32,768 constructed nodes, 1,024 per lowered voice, 131,072 across voices |
 | Playable voice | 192 lowered nodes and up to 64 simultaneous voices |
@@ -195,6 +196,7 @@ draft temporarily remove a control without forgetting its setting.
 | Action | Result |
 | --- | --- |
 | `music.check` | Timing, controls, instrument sizes, the 32 most expensive voice groups and the render budget. `outline:true` includes the first 1024 events in program order. `at` traces a beat in the visible item through its source mapping and returns a count and up to 64 active events. Both event IDs and source lines start at 1. |
+| `music.trace` | Measure one dry event or key by source operation. See [Inside one note](#inside-one-note). |
 | `music.preview` | Score alone, one dry `event`, an instrument `key` or the proposed change in the arrangement. By default a synchronous call returns an inline audio descriptor for MCP and a 48 kHz MP3 in `renders/auditions`. `preview:false` selects project-rate float WAV. `play:true` uses a prepared in-memory audition on the running device, optionally in a loop. A subsequent audition or Stop supersedes a pending one. |
 | `music.write` | New item on a channel, new channel with an item, or new active take on an existing item. Each write is one undo step. Earlier takes, including hand edits, remain available. |
 | `music.automate` | Draw a new item over an `env` or regenerate an `automation_item`. The lane and the points are described below. |
@@ -206,6 +208,69 @@ A posted completion publishes on the model thread after open transactions
 close. A background preview returns a file path or starts playback. Inline
 audio is for synchronous file previews. The editor owns transient jobs for
 checks and listens. Writes and installations use public jobs.
+
+### Inside one note
+
+`music.trace` takes the same program, material and score context as a dry
+preview. Supply exactly one one-based `event` or a test `key` with optional
+`instrument`, `hold` and `velocity`. A MIDI event would trace the reference
+voice, so it is refused. The event keeps its original phase, random
+streams, unison index, offset, duration and release. A test key starts at
+zero with live patch defaults. Both omit room and echo. No project change,
+preview file or inline audio is produced by tracing. See
+[ADR-0124](../decisions/0124-inside-a-note.md).
+
+- The result identifies the `solo` event or test key. `peak` at the top level
+  measures the complete dry note after the event gain, pan, master and end
+  taper. `frames`, `seconds` and `sample_rate` describe its extent.
+- `stages` run in construction order. Show sound sources, filters, envelopes,
+  playable controls, sum inputs and output by default. `detail:true` includes
+  the arithmetic between them. Use one-based `first` (default 1), `limit`
+  (1–64, default 16), `total` and `next` for paging.
+- Each row has an opaque `id`, `op`, `label`, source `line`, number of
+  `uses`, `output` and `stereo` flags, and input IDs with names and values.
+  The ID covers the source and wiring, so changing a knob can preserve
+  it. Reuse only with the same strike and draft. An incompatible address
+  returns `music.trace.stale`. Two separately written operations keep
+  distinct IDs even when the optimized evaluator shares their results.
+- Stage levels `peak`, `rms` and `mean` measure the raw signal before
+  event scaling and taper. They include both channels. Request `seconds`
+  from note-on for a reading at the first sample at or after that time,
+  clamped at the last sample. Read `cursor` for the actual time. `value`
+  is the left or mono sample, `right` the second sample when present.
+  Input units follow the receiving operation.
+- `bins` (0–128) requests up to one interval per sample. Entries are
+  `[minimum, maximum, first]` triples on a shared axis. Extrema include
+  both channels and the first value uses the left channel. Keep only
+  these summaries and per-block working storage during measurement.
+  Large pages can reach hundreds of KiB with 128 bins. Omit bins for
+  text clients that only need the levels and cursor values.
+- `sound` marks a path from a sound generator through audio inputs to
+  the output. `listen` also requires measured movement above a threshold
+  based on 20 Hz, finite levels and peak no higher than 1e6. A periodic
+  oscillator below 20 Hz throughout the note cannot qualify on the
+  strength of sharp edges alone. An envelope,
+  cutoff or sample address is read as data. The per-strike frame and work
+  budgets apply to construction sites before common expressions are shared.
+
+Use `music.preview` with the same strike and one of these choices.
+
+- `tap` takes the ID of a stage with `listen:true`. Monitor the raw
+  output through this note's level, pan and end taper. Remove per-channel
+  mean above 12% of RMS only if it persists into the final quarter of
+  the strike (same sign and over 35% of the whole mean's magnitude).
+  Apply a 2 ms entrance ramp on each corrected channel. Limit
+  the peak to the dry note's peak clamped to 0.03125–0.5. Refuse a
+  control-only or silent tap with `music.trace.control`.
+- `without` takes the ID of a filter or `tanh` with `bypass:true`, or a
+  `mute` address on one audio input to a sum or difference. Return the
+  whole changed note, with a peak ceiling of 0.95. Keep every other use
+  of a muted input, and process both sides of a stereo operation together.
+
+These are dry comparisons and cannot be combined with `mix`. They never
+raise the level. `listen_gain_db` and `dc_removed` describe any treatment.
+The flags are absent on ordinary previews. Neither choice is stored in
+a recipe.
 
 ### In-mix preview
 

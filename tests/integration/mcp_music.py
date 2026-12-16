@@ -170,6 +170,23 @@ def main():
                            refused=True)
             assert bad["structuredContent"]["code"] == "music.limit"
             assert saved(original)["recipe"]["source"] == examples()[0]
+            # Listen before the filter on the actual note. An ordinary
+            # control can be read but must never start a player.
+            bell = {"source": "play(lowpass(saw(pitch),500),0,69,1)", "event": 1}
+            path_info = mirrored(run("trace", **bell, bins=12, seconds=.02))
+            pitch, saw, filtered = path_info["stages"]
+            assert pitch["value"] == 440 and not pitch["listen"]
+            assert saw["listen"] and len(saw["bins"]) == 12 and filtered["bypass"]
+            inside = run("preview", **bell, tap=saw["id"], preview=False)
+            assert inside["content"][1]["mimeType"] == "audio/wav"
+            raw = mirrored(run("preview", **bell, without=filtered["id"], preview=False))
+            edit = mirrored(run("preview", source="play(saw(pitch),0,69,1)", event=1,
+                                preview=False))
+            assert raw["path"] == edit["path"] and not raw["dc_removed"]
+            refused = mcp.tool("exec", {"command": "music.preview",
+                                        "args": dict(bell, tap=pitch["id"])}, refused=True)
+            assert refused["structuredContent"]["code"] == "music.trace.control"
+
             # The two players trade the same notes at different speeds. Both
             # the reveal and the stolen phrase come from the written bars.
             demo = Path(__file__).resolve().parents[2] / "docs/demos/stolen-eighth.lua"

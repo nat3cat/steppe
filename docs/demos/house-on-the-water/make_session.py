@@ -116,6 +116,33 @@ def make(engine: Path, path: Path):
         return original, items, ensemble
 
 
+def compare_edits(run, items):
+    """A listening switch has to sound like the corresponding edit to the score."""
+    def listen(item, **changes):
+        result = run("music.preview", item=item, event=1, preview=False,
+                     include_audio=False, **changes)
+        if result.get("listen_gain_db", 0) or result.get("dc_removed") or not 0 < result["peak"] < 1:
+            raise AssertionError("this quiet strike should need no listening trim")
+        return hashlib.sha256(Path(result["path"]).read_bytes()).digest()
+
+    reed = items["Gannet"]
+    stages = run("music.trace", item=reed, event=1, limit=64)["stages"]
+    throat = next(row for row in stages if row["op"] == "add")["inputs"][1]["mute"]
+    dry = listen(reed, without=throat)
+    if dry == listen(reed) or dry != listen(reed, controls={"Open": 0}):
+        raise AssertionError("removing the resonance should close the vowel")
+
+    kit = items["Flint"]
+    code = score("Flint")
+    line = next(i for i, text in enumerate(code.splitlines(), 1) if "local hairs" in text)
+    stages = run("music.trace", item=kit, event=1, limit=64)["stages"]
+    brush = next(row["id"] for row in stages if row["line"] == line and row["bypass"])
+    edit = code.replace("highpass(brush, 2900 + velocity * 4200)", "brush")
+    raw = listen(kit, without=brush)
+    if raw == listen(kit) or raw != listen(kit, source=edit):
+        raise AssertionError("bypass changed the brush's random movement")
+
+
 def verify(engine: Path, path: Path, original, items, ensemble):
     with session(engine, path, create=False) as run:
         source = run("music.get", item=original)["recipe"]["output_hash"]
@@ -130,6 +157,7 @@ def verify(engine: Path, path: Path, original, items, ensemble):
             strike = run("music.preview", item=item, key=PARTS[name][1], include_audio=False)
             if not 0 < strike["peak"] < 1:
                 raise AssertionError(f"{name} key audition peak is {strike['peak']}")
+        compare_edits(run, items)
         mix = run("render.mix", name=TITLE, format="wav", bit_depth=32, analyze="summary", **BOUNDS)
         shutil.copyfile(mix["path"], path.with_suffix(".wav"))
         print(mix["analysis"]["summary"])

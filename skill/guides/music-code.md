@@ -345,6 +345,7 @@ Accepted scale names are `major`, `minor`, `harmonic_minor`, `melodic_minor`, `d
 | Source text | 1 to 65,536 UTF-8 bytes without NUL |
 | Lua memory | 8 MiB total, 4 KiB per string allocation including Lua overhead |
 | Lua VM instructions | 2,000,000 |
+| Tables read by music functions | 4,194,304 slots scanned in total. Rebuild large emptied tables before reusing them, since they keep their old storage. |
 | Signal nodes created | 32,768 |
 | Nodes per voice | 1,024 |
 | Nodes across distinct voices | 131,072 |
@@ -665,6 +666,32 @@ end
   `expect_hash` with `music.library.save`. If it has changed, compare the
   new source with your draft or save under another name. Project undo
   leaves files in the library alone.
+
+## Listen inside a note
+
+Suppose the third note sounds sharp at the front. You can hear what went
+into its filter, what came out, and the whole note with the filter bypassed.
+The change lasts for one preview. Your score stays intact.
+
+1. Find the strike with `music.check` and `outline:true`. Run `music.trace`
+   with the same item and `event:3`. For a fresh strike, substitute `key:60`
+   and the instrument name. A test key has its own touch and random sounds.
+2. Read `stages` from source to output. A filter's `inputs` give the signal,
+   cutoff in Hz and Q when present. Pass `seconds:0.025` to measure 25 ms
+   into the attack. Add `bins:64` to see how it changes across the note.
+3. Call `music.preview` with the same strike and `tap` set to a stage ID
+   with `listen:true`. Try the oscillator first, then the filter. Pitch and
+   envelopes are readings. You cannot send their numbers to the speakers.
+4. Compare with the complete dry note by dropping `tap`. Give `without` the
+   filter's ID if it has `bypass:true`. At an addition or subtraction, give
+   `without` an input's `mute` address to leave out just that part. Other
+   uses of the signal still play.
+
+The stages show raw levels. You hear them at the strike's level and pan,
+without room or echo. A loud tap or bypass can be turned down for listening.
+Check `listen_gain_db` and `dc_removed`. For all the arithmetic use
+`detail:true`. Continue at `first:next` using the returned page number.
+Trace again after editing the program.
 
 ## Find a note or an expensive voice
 

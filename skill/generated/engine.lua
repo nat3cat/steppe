@@ -1563,15 +1563,41 @@ q = nil
 ---@field seed? integer Default 1.
 ---@field controls? table<string, number> Values by control name.
 ---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
----@field mix? boolean Audition in the arrangement on item, track or new_track. Always on for a lane. (default: false)
 ---@field event? integer Solo a dry event from music.check, 1-based.
 ---@field key? integer Try a MIDI key on one named instrument, even without a phrase.
 ---@field velocity? number Strike velocity with key, default 1.
 ---@field hold? number Seconds to hold key before release, default 0.35.
+---@field mix? boolean Audition in the arrangement on item, track or new_track. Always on for a lane. (default: false)
+---@field tap? string Hear a stage id with listen true from music.trace for this event or key.
+---@field without? string Omit a sum input by its mute address or skip a stage with bypass true. From music.trace.
 ---@field preview? boolean (default: true)
 ---@field include_audio? boolean
 ---@field loop? boolean Repeat an in-memory audition until stopped or replaced. (default: false)
 ---@field play? boolean Audition in memory on the running device. No file or inline data. (default: false)
+---@field job? boolean (default: false)
+
+---@class Steppe.music_trace_args
+---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field library? string A saved program name instead of source. Choose material with input.
+---@field library_hash? string
+---@field item? string an item with music on its active take id, e.g. "it_1".
+---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
+---@field instrument? string The voice name. Omit for a single named instrument.
+---@field position? number Start in quarter beats.
+---@field bar? integer Start bar, from 1.
+---@field length? number Quarter beats including tails, default 4.
+---@field seed? integer Default 1.
+---@field controls? table<string, number> Values by control name.
+---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
+---@field event? integer Solo a dry event from music.check, 1-based.
+---@field key? integer Try a MIDI key on one named instrument, even without a phrase.
+---@field velocity? number Strike velocity with key, default 1.
+---@field hold? number Seconds to hold key before release, default 0.35.
+---@field bins? integer Waveform bins per stage. Each gives minimum, maximum and first sample. (default: 0)
+---@field seconds? number Read each stage this many seconds after note-on. (default: 0.0)
+---@field detail? boolean Show all operations, including constants and arithmetic. (default: false)
+---@field first? integer First row in the path, from 1. (default: 1)
+---@field limit? integer Rows to return. Use next for another page. (default: 16)
 ---@field job? boolean (default: false)
 
 ---@class Steppe.music_write_args
@@ -3122,6 +3148,7 @@ q = nil
 ---@field get fun(args?: Steppe.music_get_args): table Read the source of a take or automation item without running it.
 ---@field instrument fun(args?: Steppe.music_instrument_args): table Turn one named voice into a playable, polyphonic DSP instrument.
 ---@field preview fun(args?: Steppe.music_preview_args): table Hear a Lua music score before editing, with inline audio.
+---@field trace fun(args?: Steppe.music_trace_args): table Inspect the sound path, source lines and levels inside one note.
 ---@field write fun(args?: Steppe.music_write_args): table Generate an audio or MIDI item, or another take on a music item.
 
 ---@class Steppe.music.automation

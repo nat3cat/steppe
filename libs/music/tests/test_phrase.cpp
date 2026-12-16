@@ -307,7 +307,7 @@ note(0,60,1)
 )",
                                                  s.context));
     CHECK(err.code == "music.limit");
-    CHECK(err.message.find("empty lists") != std::string::npos);
+    CHECK(err.message.find("table slots") != std::string::npos);
     const auto visit = requireError(music::compile(R"(
 local a,b={beat=0,key=42,duration=1,voice='a'},{beat=0,key=43,duration=1,voice='b'}
 local t={a}
@@ -316,5 +316,28 @@ for i=1,65 do note(t,{voice='a'}) end
 )",
                                                    s.context));
     CHECK(visit.code == "music.limit");
+}
+TEST_CASE("music: retained table capacity counts in every Lua binding which walks a table") {
+    Song s;
+    for (const std::string body :
+         {"local x={} clear(x) x[1]={beat=0,key=60,duration=1} for i=1,16000 do note(x) end",
+          "local x={beat=0,key=60,duration=1} clear(x) for i=1,16000 do note(x) end",
+          "local x={pan=.5} clear(x) local v=sine(440) for i=1,16000 do emit(v,0,.01,x) end",
+          "local x={} clear(x) x[60]=0 for i=1,32 do by_key(x) end",
+          "local x={} clear(x) local t={} for i=1,1000 do t[i]=x end report('r',t)",
+          "local x={beat=0,key=60,duration=1} clear(x) local l={} for i=1,16000 do l[i]=x end "
+          "l[16001]={beat=0,key=60,duration=1,voice='a'} for i=1,4 do note(l,{voice='a'}) end"}) {
+        CAPTURE(body);
+        auto e =
+            requireError(music::compile("local function clear(x) for i=1,200000 do x[i]=1 end "
+                                        "for i=1,200000 do x[i]=nil end end " +
+                                            body,
+                                        s.context));
+        CHECK(e.code == "music.limit");
+        CHECK(e.message.find("table slots") != std::string::npos);
+    }
+    CHECK(s.run("for i=1,256 do note({}) end note(0,60,1)").score().events.size() == 1);
+    CHECK(requireError(music::compile("for i=1,257 do note({}) end", s.context)).code ==
+          "music.limit");
 }
 }  // namespace

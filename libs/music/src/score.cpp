@@ -31,6 +31,7 @@ int Builder::voice(lua_State* L, int root) {
         if (n.c >= 0) stack.push_back(n.c);
     }
     auto& result = plan.voices.emplace_back();
+    result.original = root;
     result.nodes.reserve(use.size());
     // Intern equivalent subexpressions within this voice. Two oscillators
     // with the same inputs evolve identically from note-on. Two random
@@ -213,6 +214,7 @@ int byKey(lua_State* L) {
     KeyMap mapping;
     const bool fallback = !lua_isnoneornil(L, 2);
     if (fallback) mapping.values.fill(number(L, 2));
+    chargeTable(L, 1);
     lua_pushnil(L);
     while (lua_next(L, 1)) {
         const int key = pitch(L, lua_gettop(L) - 1);
@@ -294,6 +296,7 @@ bool options(lua_State* L, int slot, std::initializer_list<const char*> fields,
     if (!lua_istable(L, slot)) return false;
     if (lua_gettop(L) != slot)
         fail(L, "music.arguments", "use one options table or positional values, never both");
+    chargeTable(L, slot);
     lua_pushnil(L);
     while (lua_next(L, slot)) {
         if (lua_type(L, -2) != LUA_TSTRING) fail(L, "music.arguments", example);

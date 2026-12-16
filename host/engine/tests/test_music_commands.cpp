@@ -1049,4 +1049,102 @@ TEST_CASE("music: preview a single mapped key without a phrase or a library writ
     CHECK(requireError(r.call("music.preview", json::writeCompact(args))).code == "music.key");
     CHECK(r.app->head().version == version);
 }
+TEST_CASE("music: trace pages and key comparisons share the audition path without a take") {
+    engine::DummyBackend backend(
+        {.mode = engine::DummyBackend::Mode::Manual, .captureFrames = 4096});
+    Rig r;
+    REQUIRE(r.app->startEngine(backend, {.sampleRate = 44100, .blockSize = 256},
+                               {.anticipative = false}));
+    const auto version = r.app->head().version;
+    auto call = [&](std::string name, Value args) {
+        return requireValue(r.bus->execute({std::move(name), std::move(args), origin}));
+    };
+    const auto key =
+        Value::object({{"source", "local v=instrument('Horn',highpass(saw(pitch),120))"},
+                       {"key", 69},
+                       {"hold", .2},
+                       {"velocity", .8}});
+    auto request = key;
+    request["limit"] = 1;
+    request["bins"] = 32;
+    auto page = call("music.trace", request);
+    CHECK(page["instrument"] == "Horn");
+    CHECK(page["key"].asInt() == 69);
+    CHECK(page["total"].asInt() == 3);
+    CHECK(page["next"].asInt() == 2);
+    const auto& pitch = page["stages"].at(0);
+    CHECK(pitch.find("op")->asString() == "pitch");
+    CHECK(pitch.find("value")->asDouble() == 440);
+    CHECK_FALSE(pitch.find("listen")->asBool());
+    CHECK_FALSE(r.app->auditionStatus().playing);
+    request["first"] = 2;
+    request["limit"] = 2;
+    request["job"] = true;
+    auto job = call("music.trace", request);
+    auto result = call("job.wait", job);
+    REQUIRE(result["status"] == "done");
+    const auto& path = result["result"];
+    CHECK_FALSE(path.find("next"));
+    REQUIRE(path.find("stages")->size() == 2);
+    const auto& filter = path.find("stages")->at(1);
+    CHECK(filter.find("op")->asString() == "highpass");
+    CHECK(filter.find("bins")->size() == 32);
+    REQUIRE(filter.find("bypass")->asBool());
+    auto audition = key;
+    audition["play"] = true;
+    audition["tap"] = *pitch.find("id");
+    CHECK(requireError(r.bus->execute({"music.preview", audition, origin})).code ==
+          "music.trace.control");
+    CHECK_FALSE(r.app->auditionStatus().playing);
+    audition.asObject().erase("tap");
+    audition["without"] = *filter.find("id");
+    auto bypass = call("music.preview", audition);
+    CHECK(bypass["peak"].asDouble() > .1);
+    CHECK(bypass["listen_gain_db"].asDouble() == 0);
+    CHECK(bypass["audition"].asString() == r.app->auditionStatus().path);
+    backend.run(4);
+    CHECK(r.app->auditionStatus().playing);
+    auto bad = audition;
+    bad["source"] = key.find("source")->asString() + " -- a revision";
+    CHECK(requireError(r.bus->execute({"music.preview", bad, origin})).code == "music.trace.stale");
+    CHECK(r.app->auditionStatus().path == bypass["audition"].asString());
+    CHECK(r.app->head().version == version);
+    CHECK_FALSE(fs::exists(r.app->rendersDir() / "auditions"));
+    r.app->stopEngine();
+}
+
+TEST_CASE("music: a saved strike traces the source that actually played") {
+    Rig r;
+    r.run("music.write", kBell);
+    const auto saved = r.run("music.get", kItem);
+    const auto version = r.app->head().version;
+    auto path = r.run("music.trace", R"({"item":"it_1","event":1,"detail":true,"seconds":0.1})");
+    CHECK(path["solo"]["event"].asInt() == 1);
+    CHECK(path["solo"]["line"].asInt() == 3);
+    CHECK(path["instrument"] == "Glass");
+    CHECK(path["cursor"].asDouble() == doctest::Approx(.1));
+    auto strike = Value::object(
+        {{"item", "it_1"}, {"event", 1}, {"preview", false}, {"include_audio", false}});
+    for (const auto& row : path["stages"].asArray())
+        if (row.find("op")->asString() == "sine") strike["tap"] = *row.find("id");
+    REQUIRE(strike.find("tap"));
+    const auto tapped = r.run("music.preview", json::writeCompact(strike));
+    CHECK(fs::is_regular_file(tapped.find("path")->asString()));
+    CHECK(tapped.find("peak")->asDouble() > .01);
+    CHECK(tapped.find("frames")->asInt() == path["frames"].asInt());
+    for (const auto* args :
+         {R"({"item":"it_1"})", R"({"item":"it_1","key":60,"event":1})",
+          R"({"item":"it_1","event":2})", R"({"item":"it_1","event":1,"seconds":80})",
+          R"json({"source":"note(0,60,1)","event":1})json"}) {
+        CAPTURE(args);
+        CHECK_FALSE(r.call("music.trace", args));
+    }
+    strike["without"] = *strike.find("tap");
+    CHECK_FALSE(r.call("music.preview", json::writeCompact(strike)));
+    strike.asObject().erase("without");
+    strike["mix"] = true;
+    CHECK_FALSE(r.call("music.preview", json::writeCompact(strike)));
+    CHECK(r.run("music.get", kItem) == saved);
+    CHECK(r.app->head().version == version);
+}
 }  // namespace

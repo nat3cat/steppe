@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "compiler.h"
 
+#include <supple/base/sha256.h>
 #include <supple/json/pointer.h>
 #include <supple/json/utf8.h>
 #include <algorithm>
@@ -26,6 +27,14 @@ int fail(lua_State* L, Error error) {
     builder(L).sourceError = std::move(error);
     lua_pushliteral(L, "music source error");
     return lua_error(L);
+}
+void chargeTable(lua_State* L, int index) {
+    auto& b = builder(L);
+    const auto slots = tableSlots(L, index);
+    if (slots > b.tableBudget)
+        fail(L, "music.limit",
+             "too many table slots scanned. Rebuild sparse or emptied tables before reusing them");
+    b.tableBudget -= slots;
 }
 void arity(lua_State* L, int least, int most, const char* example) {
     if (lua_gettop(L) < least || lua_gettop(L) > most) fail(L, "music.arguments", example);
@@ -97,7 +106,10 @@ int pushOperation(lua_State* L, Node n) {
     }
     const auto left = node(L, n);
     if (!stereo) return pushSignal(L, left);
-    return pushSignal(L, node(L, {Op::Stereo, left, node(L, right)}));
+    const auto other = node(L, right);
+    builder(L).nodes[left].partner = other;
+    builder(L).nodes[other].partner = left;
+    return pushSignal(L, node(L, {Op::Stereo, left, other}));
 }
 
 namespace {
@@ -481,6 +493,7 @@ Result<Program> compile(std::string_view source, const Context& c,
                      "or simplify the busiest voices")
             .withLoc({first.line, 1});
     }
+    b.plan.wiring = std::make_shared<const Wiring>(Wiring{std::move(b.nodes), sha256Hex(source)});
     return Program(std::make_shared<const Plan>(std::move(b.plan)));
 }
 

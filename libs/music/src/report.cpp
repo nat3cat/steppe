@@ -56,6 +56,7 @@ Value snapshot(lua_State* L, int index, int depth) {
     if (size > 4096 - b.reportEntries) fail(L, "music.limit", "use a shorter list in report()");
     auto value = size ? Value(json::Array(size)) : Value::object();
     std::size_t fields = 0;
+    chargeTable(L, index);
     lua_pushnil(L);
     while (lua_next(L, index)) {
         ++fields;

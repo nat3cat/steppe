@@ -17,6 +17,7 @@ struct Builder {
     std::string_view source;
     int lines = 1;
     notation::PhraseBudget phraseBudget;
+    std::size_t tableBudget = 4 * 1024 * 1024;
     std::size_t phrases = 0, emptyLists = 0, noteVisits = 0;
     std::map<std::string, SourceLoc, std::less<>> literals;
     std::optional<Error> sourceError;
@@ -67,6 +68,8 @@ struct Builder {
 
 inline Builder& builder(lua_State* L) { return **static_cast<Builder**>(lua_getextraspace(L)); }
 int line(lua_State* L);
+std::size_t tableSlots(lua_State* state, int index);
+void chargeTable(lua_State* L, int index);
 int fail(lua_State* L, const char* code, const char* message);
 int fail(lua_State* L, Error error);
 void arity(lua_State* L, int least, int most, const char* example);

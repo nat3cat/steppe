@@ -142,3 +142,4 @@ current state.
 | [0121](0121-music-code.md) | Music code on the timeline | Accepted |
 | [0122](0122-music-source-library.md) | A personal library of music programs | Accepted |
 | [0123](0123-gesture-audition.md) | Draw automation and hear a draft in the mix | Accepted |
+| [0124](0124-inside-a-note.md) | Listen inside a note | Accepted |

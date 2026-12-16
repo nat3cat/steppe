@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-#include "plan.h"
+#include "observer.h"
 
 #include <algorithm>
 #include <array>
@@ -250,8 +250,17 @@ struct Player {
 
     Status play(size_t index, audio::AudioData& audio, const std::function<bool()>& cancelled,
                 bool solo = false, audio::AudioData* sends = nullptr) {
+        return perform<false>(index, &audio, cancelled, solo, sends, nullptr);
+    }
+
+    // A comparison keeps every upstream computation in the same order.
+    // Only the wire at this site changes. With a normal render the compiler
+    // drops the observation path, including all per-sample checks.
+    template <bool inspect>
+    Status perform(size_t index, audio::AudioData* audio, const std::function<bool()>& cancelled,
+                   bool solo, audio::AudioData* sends, Observation* view) {
         const auto& event = plan.score.events[index];
-        const auto& nodes = plan.voices[plan.eventVoice[index]].nodes;
+        const auto& nodes = inspect ? view->nodes : plan.voices[plan.eventVoice[index]].nodes;
         const auto& root = nodes.back();
         const auto mono = static_cast<int>(nodes.size()) - 1;
         const auto l = root.op == Op::Stereo ? root.a : mono;
@@ -280,10 +289,27 @@ struct Player {
                 return Error("job.cancelled", "music render cancelled", {}, "retry when ready");
             const int count = static_cast<int>(std::min<std::int64_t>(kBlock, length - offset));
             for (int j = 0; j < static_cast<int>(nodes.size()); ++j) {
+                if constexpr (inspect) {
+                    if (j == view->first || j == view->second) {
+                        const auto& n = nodes[j];
+                        const bool omitFirst = view->change == Observation::Change::MuteA;
+                        const auto& input = values[omitFirst ? n.b : n.a];
+                        if (omitFirst && n.op == Op::Sub) {
+                            for (int i = 0; i < count; ++i) values[j][i] = -input[i];
+                        } else
+                            std::copy_n(input.begin(), count, values[j].begin());
+                        continue;
+                    }
+                }
                 if (!block(event, nodes[j], j, count))
                     return Error("music.signal", "a signal produced a non-finite sample", "/source",
                                  "check division, powers and exponential ranges")
                         .withLoc({nodes[j].line, 1});
+                if constexpr (inspect) {
+                    if (view->collect && nodes[j].op != Op::Stereo)
+                        view->collect(j, offset,
+                                      {values[j].data(), static_cast<std::size_t>(count)});
+                }
             }
             for (int i = 0; i < count; ++i) {
                 const auto frame = (solo ? 0 : event.start) + offset + i;
@@ -296,8 +322,13 @@ struct Player {
                     return Error("music.signal", "signal magnitude exceeds 1e6", "/source",
                                  "scale the voice to approximately -1..1")
                         .withLoc({event.line, 1});
-                audio.channels[0][frame] += static_cast<float>(x * left);
-                audio.channels[1][frame] += static_cast<float>(y * right);
+                if constexpr (inspect) {
+                    view->peak =
+                        std::max(view->peak, std::max(std::abs(x * left), std::abs(y * right)));
+                    if (!audio) continue;
+                }
+                audio->channels[0][frame] += static_cast<float>(x * left);
+                audio->channels[1][frame] += static_cast<float>(y * right);
                 if (sends) {
                     sends->channels[0][frame] += static_cast<float>(x * left * event.send);
                     sends->channels[1][frame] += static_cast<float>(y * right * event.send);
@@ -383,6 +414,11 @@ Status effects(const Plan& p, audio::AudioData& out, const std::function<bool()>
     return {};
 }
 }  // namespace
+
+Status detail::observe(const Plan& plan, std::size_t event, Observation& view,
+                       audio::AudioData* audio, const std::function<bool()>& cancelled) {
+    return Player(plan).perform<true>(event, audio, cancelled, true, nullptr, &view);
+}
 
 Result<audio::AudioData> renderEvent(const Program& program, size_t index,
                                      const std::function<bool()>& cancelled) {
