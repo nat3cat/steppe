@@ -211,3 +211,66 @@ reports, 4096 values including tables and 32 KiB of text including names.
 The snapshots never enter the recipe. A check with reports and no events
 or named instruments returns `kind:"analysis"` and `renderable:false`.
 Preview and take creation require events.
+
+## The source library
+
+[ADR-0122](../decisions/0122-music-source-library.md) defines the ownership
+rules. The app and a standalone engine normally share the user's
+`music-code` directory under the product data folder. An explicit
+`--workdir` isolates it under that directory. An embedding host can supply
+`AppOptions::musicDir`. Source files and Script Player instruments have
+separate homes.
+
+- `music.library.list` and `music.library.get` are queries. List uses an
+  optional substring `search` with ASCII case folding, bytewise name order
+  and a page size of 1 to 128, default 64. Pass `next` as `after` for the
+  next page. Unreadable programs consume a slot and appear under `skipped`.
+  Get returns the source, settings and whole-file SHA-256, including the
+  settings header and any byte-order mark in the hash.
+- `music.library.save` is an action. Supply a name and either `source` or
+  an `item` with music on its active take. With an item it copies the source,
+  length, seed and changed controls. The material flag records only whether
+  a recording was used. None of these operations runs the program, changes
+  the session or clears redo.
+- Identical saves can reuse a file. Replacing different contents requires
+  `expect_hash` matching the current file. On a guarded replacement from
+  source, omitted settings keep their old values. An explicit `controls`
+  map replaces the previous map. Unknown header fields survive. The previous
+  bytes go into `.history/<hex-digest>.lua` before atomic replacement.
+  If a directory sync fails after publication, re-read and verify the
+  bytes. A matching file returns its hash with a `warning` about durability.
+  Project undo does not touch the folder.
+- Wherever a music action accepts `source` it also accepts `library` instead.
+  The host resolves a file once, before starting any worker. An optional
+  `library_hash` refuses a changed revision. Explicit arguments override
+  saved settings. Saved controls that have disappeared or no longer fit
+  their ranges revert to the program's defaults. With an existing item the
+  period and recording come from that take. The caller can change the
+  recording explicitly with `input`. All written takes are self-contained
+  with respect to the library.
+
+### Program files
+
+Names are 1 to 96 UTF-8 bytes without the `.lua` extension. Avoid path
+punctuation, control characters, leading or trailing dots and spaces,
+reserved device names and differences in case alone. Saves check ASCII case
+collisions. The library accepts regular files directly in its folder and
+rejects symbolic links for files, the library itself and its history folder.
+
+The file is UTF-8, optionally with a BOM. A first line starting with
+`-- @music ` contains one JSON object. The header line is at most 32 KiB,
+followed by a newline and 1 to 65536 bytes of source. A plain file without
+this header uses the defaults. A minimal header looks like this.
+
+```lua
+-- @music {"schema":"supple.music-source/1.0","language":"lua/1"}
+```
+
+Optional fields are `about` (single line, 256 UTF-8 bytes), `length`
+(4 beats), `seed` (1), `controls` (up to 64 name/value pairs, initially
+empty) and `material` (false). Get strips the header before returning text.
+With `part:"functions"` it returns just the nonblank prefix before the first
+standalone `-- @example` line, omitting that line. Surrounding spaces or
+tabs and LF or CRLF work. Markers inside strings and long comments are
+ignored. The split does not check whether the prefix defines valid functions.
+The full text, including any example, remains available by default.

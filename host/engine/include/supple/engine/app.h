@@ -75,6 +75,8 @@ struct AppOptions {
     // DSP scripts (ADR-0032): <scriptDir>/<name>/<name>.cpp, each a plugin of
     // the script player. Empty = <workdir>/scripts.
     std::filesystem::path scriptDir;
+    // Editable score library. Empty = <workdir>/music-code.
+    std::filesystem::path musicDir;
     // Modular racks' module library (ADR-0062): <moduleDir>/<name>/<name>.cpp,
     // each a module type. Empty = <workdir>/modules.
     std::filesystem::path moduleDir;

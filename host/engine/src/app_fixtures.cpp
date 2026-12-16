@@ -69,6 +69,10 @@ void EngineApp::setupFixture(cmd::Dispatcher& d, std::string_view fixture) {
         assert(r && "fixture command failed");
         (void)r;
     };
+    if (fixture == "music_library") {
+        run("music.library.save", R"json({"name":"First motif","source":"note(0,'D4',1)"})json");
+        return;
+    }
     if (fixture == "song_with_music") {
         setupFixture(d, "song");
         run("music.write", R"json({"track":"tr_1","source":"note(0,60,1)"})json");

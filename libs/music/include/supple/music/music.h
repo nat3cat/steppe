@@ -36,6 +36,8 @@ struct Context {
     std::function<Result<std::vector<double>>(const audio::AudioData&, double,
                                               const std::function<bool()>&)>
         detectHits = {};
+    // Trusted as data only. Ignore saved library settings that no longer fit.
+    std::map<std::string, double> defaults = {};
 };
 
 struct Control {

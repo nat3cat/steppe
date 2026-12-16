@@ -64,6 +64,31 @@ def main():
                     assert meta["reference_voice"]
                 if not index:
                     original = item
+            # Opening or inserting a score copies text. Agent and editor can
+            # agree on the exact revision even when another writer is active.
+            rain = next(s for s in starters if s["name"] == "Rain glass")
+            library = mirrored(run("library.save", name="Rain", source=rain["source"],
+                                   seed=9, length=5, about="A little bell"))
+            listing = mirrored(mcp.tool("query", {"command": "music.library.list",
+                                                    "args": {"search": "rain"}}))
+            entry = listing["entries"][0]
+            assert entry["hash"] == library["hash"] and entry["has_functions"]
+            prefix = mirrored(mcp.tool("query", {"command": "music.library.get",
+                                                   "args": {"name": "Rain", "part": "functions"}}))
+            assert "rainGlass" in prefix["source"] and "@example" not in prefix["source"]
+            use = dict(library="Rain", library_hash=entry["hash"])
+            heard = mirrored(run("preview", preview=False, **use))
+            copy = mirrored(run("write", new_track=True, **use))
+            recipe = saved(copy["item"])["recipe"]
+            assert recipe["seed"] == 9 and recipe["length"] == 5
+            assert recipe["source"] == rain["source"]
+            digest = hashlib.sha256(Path(heard["path"]).read_bytes()).hexdigest()
+            assert recipe["output_hash"] == "sha256:" + digest
+            mirrored(run("library.save", name="Rain", item=original, expect_hash=entry["hash"]))
+            stale = mcp.tool("exec", {"command": "music.write",
+                                     "args": dict(new_track=True, **use)}, refused=True)
+            assert stale["structuredContent"]["code"] == "music.library.changed"
+            assert saved(copy["item"])["recipe"] == recipe
             # The same starter can turn the first performance into another
             # instrument, or use the timing of that performance for MIDI.
             probe = mirrored(run("check", input=original, source=(

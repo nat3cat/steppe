@@ -151,6 +151,7 @@ int play(const cmd::Registry& registry, const std::vector<std::string>& args) {
     }
     options.workdir = project.parent_path();
     options.renderPresetDir = userRenderPresetDir();
+    options.musicDir = paths::data(true) / std::string(product::kSlug) / "music-code";
     // --plugin-path first, then the stock plugins built beside this binary, then the defaults.
     if (auto stock = host::stockPluginDir()) options.pluginPath.push_back(*stock);
     for (auto& p : host::defaultSearchPath()) options.pluginPath.push_back(p);
@@ -240,6 +241,7 @@ int frontendMain(int argc, char** argv) {
         if (options.workdir.empty()) {
             options.workdir = project.empty() ? defaultWorkdir() : project.parent_path();
             options.renderPresetDir = userRenderPresetDir();
+            options.musicDir = paths::data(true) / std::string(product::kSlug) / "music-code";
             options.diagnosticsDir = supple::diagnostics::defaultDirectory();
         }
         if (auto stock = host::stockPluginDir()) options.pluginPath.push_back(*stock);
@@ -383,6 +385,7 @@ int frontendMain(int argc, char** argv) {
     if (options.workdir.empty()) {
         options.workdir = project.empty() ? defaultWorkdir() : project.parent_path();
         options.renderPresetDir = userRenderPresetDir();
+        options.musicDir = paths::data(true) / std::string(product::kSlug) / "music-code";
     }
     if (auto stock = host::stockPluginDir()) options.pluginPath.push_back(*stock);
     for (auto& p : host::defaultSearchPath()) options.pluginPath.push_back(p);

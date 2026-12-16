@@ -4,6 +4,7 @@
 // changes the project. The GUI uses the background form of these actions.
 #include <algorithm>
 #include <cmath>
+#include "music_library.h"
 #include "music_publish.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -22,7 +23,7 @@ using Value = json::Value;
 
 enum class Operation { Check, Preview, Write, Instrument };
 struct Args {
-    std::optional<std::string> source, name, track, item, input;
+    std::optional<std::string> source, name, track, item, input, library, libraryHash;
     std::optional<double> position, length, at;
     std::optional<int> bar, seed, event;
     bool outline = false, newTrack = false, recall = false;
@@ -38,6 +39,12 @@ schema::Schema<Args> argsSchema(Operation operation) {
     builder.field("source", &Args::source,
                   schema::string().minLength(1).maxLength(65536).doc(
                       "Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)"));
+    builder.field("library", &Args::library,
+                  schema::string().minLength(1).maxLength(96).doc(
+                      "A saved program name instead of source. Choose material with input."));
+    builder.field("library_hash", &Args::libraryHash,
+                  schema::string().pattern("^sha256:[a-f0-9]{64}$",
+                                           "the expected hash of the named program"));
     builder.field("item", &Args::item, idArg("it", "an item with music on its active take"));
     builder.field("input", &Args::input,
                   schema::string().minLength(1).maxLength(32).doc(
@@ -130,8 +137,25 @@ Result<Id> musicItem(const model::Session& s, const std::string& text) {
     return *id;
 }
 
-Result<Request> request(EngineApp& host, const Args& a, Operation op) {
+Result<Request> request(EngineApp& host, Args a, Operation op) {
     Request work;
+    if (a.library) {
+        if (a.source)
+            return Error("music.source", "two music sources", "/library", "give library or source");
+        auto entry = music_code::readLibraryScore(host, *a.library);
+        if (!entry) return entry.error();
+        if (a.libraryHash && *a.libraryHash != entry->hash)
+            return Error("music.library.changed", "the saved music program has changed",
+                         "/library_hash", "inspect the current program with music.library.get");
+        a.source = std::move(entry->source);
+        if (!a.seed) a.seed = entry->seed;
+        if (!a.item && !a.length) a.length = entry->length;
+        if (!a.item && !a.name) a.name = *a.library;
+        work.defaults = std::move(entry->controls);
+        work.libraryHash = std::move(entry->hash);
+    } else if (a.libraryHash)
+        return Error("music.library.name", "library_hash needs a program name", "/library",
+                     "give library with its hash, or omit both");
     work.snapshot = host.view();
     auto& s = work.snapshot;
     work.target = renderTarget(host);
@@ -165,12 +189,12 @@ Result<Request> request(EngineApp& host, const Args& a, Operation op) {
         work.recipe.seed = saved.seed;
         work.recipe.input = saved.input;
         work.recipe.source = saved.source;
-        if (!a.recall && (!a.source || *a.source == saved.source))
+        if (!a.library && !a.recall && (!a.source || *a.source == saved.source))
             for (const auto& c : saved.controls) work.controls.emplace(c.name, c.value);
     } else {
         if (!a.source)
             return Error("music.source", "a score needs a source", "/source",
-                         "provide Lua source or the item to read");
+                         "supply source, library or an existing music item");
         if (a.position && a.bar)
             return Error("music.position", "two starts supplied", "/position",
                          "give position or bar");
@@ -289,6 +313,7 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
                                                  {"value", c.value},
                                                  {"signal", c.signal}}));
     for (const auto& label : score.instruments) out["instruments"].push_back(label);
+    if (!work.libraryHash.empty()) out["library_hash"] = work.libraryHash;
     if (work.item) {
         const auto& it = *work.snapshot.items.find(*work.item);
         out["item_position"] = model::itemSpan(work.snapshot, it).startBeat;
@@ -388,7 +413,8 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
         op == Operation::Instrument || op == Operation::Check,
         args.recall,
         *input,
-        detectTransients};
+        detectTransients,
+        work.defaults};
     auto program = music::compile(recipe.source, c, cancelled);
     if (!program) return program.error();
     const auto& score = program->score();
@@ -564,6 +590,7 @@ Result<Value> perform(Operation op, const Args& args, Context& ctx,
 void registerMusicCommands(cmd::Registry& registry) {
     const auto inputCache = music_code::makeInputCache();
     music_code::registerExamples(registry);
+    music_code::registerLibrary(registry);
     music_code::registerCommit(registry);
     for (const auto op :
          {Operation::Check, Operation::Preview, Operation::Write, Operation::Instrument}) {
@@ -578,7 +605,9 @@ void registerMusicCommands(cmd::Registry& registry) {
         command.description =
             "A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and "
             "optionally "
-            "length (quarter beats, default 4), seed, controls by name and bar or position. Or "
+            "length (quarter beats, default 4), seed, controls by name and bar or position. "
+            "Use library instead of source to copy a saved program and recall compatible "
+            "settings, with explicit arguments taking priority. Or "
             "give item for its active music take. The full saved period uses the current "
             "tempo and harmony at the source origin, before trimming and looping. With unchanged "
             "source, controls override the saved values. New source starts from its own defaults. "

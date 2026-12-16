@@ -13,7 +13,7 @@ struct Request {
     fs::path projectDir, mediaDir, previews;
     std::optional<Id> track, item, previous;
     std::optional<Id> inputRef, inputMedia;
-    std::string inputNotice;
+    std::string inputNotice, libraryHash;
     std::shared_ptr<InputCache> inputCache;
     std::optional<model::Take> playback;
     bool newTrack = false;
@@ -23,7 +23,7 @@ struct Request {
     std::int64_t auditionFrames = 0;
     std::uint64_t auditionTicket = 0;
     model::MusicRecipe recipe;
-    std::map<std::string, double> controls;
+    std::map<std::string, double> controls, defaults;
 };
 
 std::shared_ptr<InputCache> makeInputCache();

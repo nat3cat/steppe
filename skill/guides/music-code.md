@@ -363,6 +363,46 @@ vary, the copy preserves the accents and uses one articulation. Check
 track effects and automate the returned parameter keys just like any other
 instrument.
 
+## Keep the instrument and change the music
+
+Here is an instrument you can lend to another score. The break between the
+sound and its example is a single line containing only `-- @example`.
+
+```lua
+local function thumbPiano(bright)
+    local bar = sine(pitch) + .38 * sine(pitch * 2.013) * decay(.18)
+    local strike = bandpass(noise(), 2400, 2) * decay(.012)
+    return (bar + bright * strike) * attack(.001) * decay(.32)
+end
+
+-- @example
+local thumb = instrument("Tine", thumbPiano(knob("Nail", .6, 0, 1)))
+for i, key in ipairs({"E4", "C5", "G4", "A4"}) do
+    play(thumb, (i-1) * .61, key, 1.8, .28)
+end
+```
+
+- Save the program with `music.library.save`. Give it a `name` such as
+  `"Tine"` and the `source` above, or give the `item` of a take you like.
+  Add an `about` line to remind yourself how to play it. Save accepts an
+  unfinished draft. The library holds source and settings. Script Player
+  instruments installed by `music.instrument` live separately.
+- In MCP, `query` for `music.library.list` with optional `search`. Read
+  `entries` and follow `next` with `after`. Query `music.library.get`
+  with `{"name":"Tine","part":"functions"}` for just the definition. Copy it
+  into a score and try `play(thumbPiano(.9), 0, "A3", 2)`. Keep knob names,
+  effect settings and demo notes below the marker so combining functions
+  doesn't create duplicates. Check for colliding local names after pasting.
+- Preview the full example through `exec` with `music.preview` and
+  `{"library":"Tine","controls":{"Nail":0.8}}`. Supply `input` if a program
+  needs a recording. Use the same settings and pass the entry's `hash` as
+  `library_hash` to `music.write` with `new_track:true`. Each take keeps a
+  copy, so future revisions cannot change what it plays.
+- To revise the file itself, get the complete source first, then send
+  `expect_hash` with `music.library.save`. If it has changed, compare the
+  new source with your draft or save under another name. Project undo
+  leaves files in the library alone.
+
 ## Find a note or an expensive voice
 
 - Pass `outline:true` to `music.check` for the first 1024 events in score

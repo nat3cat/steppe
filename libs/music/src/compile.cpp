@@ -114,6 +114,9 @@ int control(lua_State* L) {
         if (c.name == label)
             return fail(L, "music.control", "declare each control once, outside the loop");
     double value = initial;
+    if (auto it = b.context.defaults.find(label);
+        it != b.context.defaults.end() && it->second >= low && it->second <= high)
+        value = it->second;
     if (auto it = b.context.controls.find(label); it != b.context.controls.end())
         value = it->second;
     if (b.context.recall && (value < low || value > high)) value = initial;

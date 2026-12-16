@@ -1440,6 +1440,8 @@ q = nil
 
 ---@class Steppe.music_check_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field library? string A saved program name instead of source. Choose material with input.
+---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range.
 ---@field position? number Start in quarter beats.
@@ -1476,6 +1478,8 @@ q = nil
 
 ---@class Steppe.music_instrument_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field library? string A saved program name instead of source. Choose material with input.
+---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range.
 ---@field instrument? string The voice name. Omit for a single named instrument.
@@ -1489,8 +1493,30 @@ q = nil
 ---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
 ---@field job? boolean (default: false)
 
+---@class Steppe.music_library_get_args
+---@field name string Program name without .lua.
+---@field part? string (default: "all")
+
+---@class Steppe.music_library_list_args
+---@field search? string Part of a name, ignoring ASCII case. (default: "")
+---@field after? string Continue after the previous next value. (default: "")
+---@field limit? integer (default: 64)
+
+---@class Steppe.music_library_save_args
+---@field name string Program name without .lua.
+---@field source? string
+---@field item? string copy this take's program and settings without the recording id, e.g. "it_1".
+---@field about? string
+---@field length? number
+---@field seed? integer
+---@field controls? table<string, number>
+---@field material? boolean Suggest choosing a recording. No binding is saved.
+---@field expect_hash? string
+
 ---@class Steppe.music_preview_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field library? string A saved program name instead of source. Choose material with input.
+---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range.
 ---@field position? number Start in quarter beats.
@@ -1508,6 +1534,8 @@ q = nil
 
 ---@class Steppe.music_write_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field library? string A saved program name instead of source. Choose material with input.
+---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range.
 ---@field new_track? boolean Create a channel and its first item in one undo step. (default: false)
@@ -3052,6 +3080,11 @@ q = nil
 ---@field instrument fun(args?: Steppe.music_instrument_args): table Turn one named voice into a playable, polyphonic DSP instrument.
 ---@field preview fun(args?: Steppe.music_preview_args): table Hear a Lua music score before editing, with inline audio.
 ---@field write fun(args?: Steppe.music_write_args): table Generate an audio or MIDI item, or another take on a music item.
+
+---@class Steppe.music.library
+---@field get fun(args: Steppe.music_library_get_args): table Read editable music source and settings, or just its functions.
+---@field list fun(args?: Steppe.music_library_list_args): table Browse saved music programs without running them.
+---@field save fun(args: Steppe.music_library_save_args): table Save a reusable Lua score or an active take’s program to the library.
 
 ---@class Steppe.plugin
 ---@field list fun(args?: Steppe.plugin_list_args): Steppe.plugin_list_result List scanned plugins; filter matches id, name, or vendor.

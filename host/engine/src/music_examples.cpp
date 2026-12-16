@@ -15,16 +15,19 @@ struct Example {
 constexpr Example kExamples[] = {
     {"Rain glass", "A struck bell that bends into tune",
      R"lua(-- Two rims of a glass, just out of tune
+local function rainGlass(ring, edge, fall)
+    local f = pitch * (1 + fall * decay(0.035))
+    local rim = sine(f) + 0.6 * sine(f * 1.005)
+    local tap = sine(f * 2.76) + 0.4 * sine(f * 5.4)
+    return (rim + edge * tap * decay(0.09))
+        * attack(0.003) * decay(ring)
+end
+
+-- @example
 local ring = knob("Ring", 0.38, 0.08, 1.2)
 local edge = knob("Edge", 0.45, 0, 1)
 local fall = knob("Drop", 0.03, 0, 0.2)
-
-local f = pitch * (1 + fall * decay(0.035))
-local rim = sine(f) + 0.6 * sine(f * 1.005)
-local tap = sine(f * 2.76) + 0.4 * sine(f * 5.4)
-local glass = instrument("Rain glass",
-    (rim + edge * tap * decay(0.09))
-    * attack(0.003) * decay(ring))
+local glass = instrument("Rain glass", rainGlass(ring, edge, fall))
 
 -- A little answer to the first three drops
 local tones = { "D4", "A4", "E5", "F5", "A4", "C5" }
