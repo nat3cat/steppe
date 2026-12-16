@@ -27,7 +27,8 @@ struct Args {
     std::optional<std::string> env, automation, expectHash;
     bool cover = false, mix = false;
     std::optional<double> position, length, at;
-    std::optional<int> bar, seed, event;
+    std::optional<int> bar, seed, event, key;
+    std::optional<double> hold, velocity;
     bool outline = false, newTrack = false, recall = false;
     std::optional<std::map<std::string, double>> controls;
     bool job = false, preview = true, play = false, loop = false, copyNotes = false;
@@ -75,10 +76,11 @@ schema::Schema<Args> argsSchema(Operation operation) {
                       "Audio item for sampling, hits, levels, partials and pitches. Omit to keep "
                       "the saved input. "
                       "Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input."));
-    if (operation == Operation::Instrument) {
+    if (operation == Operation::Instrument || operation == Operation::Preview)
         builder.field("instrument", &Args::instrument,
                       schema::string().minLength(1).maxLength(64).doc(
                           "The voice name. Omit for a single named instrument."));
+    if (operation == Operation::Instrument) {
         builder
             .field("target", &Args::target,
                    schema::string().pattern("^(source|library|track)$", "source, library or track"))
@@ -132,6 +134,14 @@ schema::Schema<Args> argsSchema(Operation operation) {
         builder.field(
             "event", &Args::event,
             schema::integerOf<int>().min(1).doc("Solo a dry event from music.check, 1-based."));
+        builder.field("key", &Args::key,
+                      schema::integerOf<int>().min(0).max(127).doc(
+                          "Try a MIDI key on one named instrument, even without a phrase."));
+        builder.field("velocity", &Args::velocity,
+                      schema::number().min(0).max(1).doc("Strike velocity with key, default 1."));
+        builder.field("hold", &Args::hold,
+                      schema::number().min(.01).max(8).doc(
+                          "Seconds to hold key before release, default 0.35."));
         builder.field("preview", &Args::preview).defaultValue(true);
         builder.field("include_audio", &Args::includeAudio);
         builder
@@ -178,6 +188,14 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
     Request work;
     const bool drawing = a.env || a.automation;
     const bool placing = op == Operation::Write || (a.mix && !drawing);
+    if (op == Operation::Preview) {
+        if (!a.key && (a.instrument || a.hold || a.velocity))
+            return Error("music.key", "an instrument strike needs a key", "/key",
+                         "choose a MIDI key from 0 to 127, or omit instrument, hold and velocity");
+        if (a.key && (a.mix || drawing || a.event))
+            return Error("music.key", "key is a dry instrument preview", "/key",
+                         "give key without event, mix or a lane");
+    }
     if (op == Operation::Preview && !a.mix && (a.track || a.newTrack))
         return Error("music.destination", "a track is only heard in the mix", "/mix",
                      "set mix to true or omit the track for a dry preview");
@@ -340,6 +358,7 @@ Value describeEvent(const music::Event& e, size_t index) {
                           {"length", e.duration},
                           {"pitch", e.pitch},
                           {"cents", e.cents},
+                          {"offset", e.offset},
                           {"send", e.send},
                           {"gain", e.gain},
                           {"pan", e.pan},
@@ -479,8 +498,8 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
         recipe.length,
         recipe.seed,
         work.controls,
-        op == Operation::Check || op == Operation::Instrument || args.event.has_value(),
-        op == Operation::Instrument || op == Operation::Check,
+        op == Operation::Check || op == Operation::Instrument || args.event || args.key,
+        op == Operation::Instrument || op == Operation::Check || args.key,
         args.recall,
         *input,
         detectTransients,
@@ -515,6 +534,15 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
         report["instrument_nodes"] = Value::object();
         for (const auto& [name, count] : score.instrumentNodes)
             report["instrument_nodes"][name] = static_cast<std::int64_t>(count);
+        if (!score.instrumentKeys.empty()) {
+            auto keys = Value::object();
+            for (const auto& [name, pitches] : score.instrumentKeys) {
+                auto list = Value::array();
+                for (int pitch : pitches) list.push_back(pitch);
+                keys[name] = std::move(list);
+            }
+            report["instrument_keys"] = std::move(keys);
+        }
         report["node_samples"] = static_cast<std::int64_t>(score.work);
         report["render_budget"] = static_cast<std::int64_t>(music::kWorkLimit);
         report["renderable"] =
@@ -533,12 +561,27 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
     }
     if (op == Operation::Preview) {
         auto report = describe(work, score, {});
-        auto sound = work.mix     ? music_code::mixPreview(work, *program, report, cancelled)
-                     : args.event ? music::renderEvent(*program, *args.event - 1, cancelled)
-                                  : music::render(*program, cancelled);
+        auto hear = [&]() -> Result<audio::AudioData> {
+            if (work.mix) return music_code::mixPreview(work, *program, report, cancelled);
+            if (args.event) return music::renderEvent(*program, *args.event - 1, cancelled);
+            if (!args.key) return music::render(*program, cancelled);
+            const music::KeyPress press{*args.key, args.instrument.value_or(""),
+                                        args.velocity.value_or(1), args.hold.value_or(.35)};
+            auto sound = music::renderKey(*program, press, cancelled);
+            if (!sound) return sound.error();
+            report["kind"] = "audio";
+            report["key"] = press.key;
+            report["hold"] = press.hold;
+            report["velocity"] = press.velocity;
+            report["instrument"] =
+                press.instrument.empty() ? score.instruments.front() : press.instrument;
+            return sound;
+        };
+        auto sound = hear();
         if (!sound) return sound.error();
-        if (args.event) {
+        if (args.event)
             report["solo"] = describeEvent(score.events[*args.event - 1], *args.event - 1);
+        if (args.key || args.event) {
             report["frames"] = static_cast<std::int64_t>(sound->frames());
             report["seconds"] = sound->seconds();
         }
@@ -547,7 +590,8 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
             auto ready =
                 prepareAudition(std::move(*sound), work.deviceRate, work.auditionFrames, args.loop);
             if (!ready) return ready.error();
-            ready->info.scoreBeatAt = music_code::scoreClock(work, score, args.event);
+            if (!args.key)
+                ready->info.scoreBeatAt = music_code::scoreClock(work, score, args.event);
             output.audition = std::move(*ready);
             report["loop"] = args.loop;
             output.result = std::move(report);
@@ -703,7 +747,9 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "script without replacing edits. track also adds a new channel with this "
                 "instrument. copy_notes adds editable MIDI of the named voice, folding gain "
                 "into velocity. The channel and notes undo together. The library script stays. "
-                "Only connected knobs become parameters. Echo, room and event pans stay in "
+                "Only connected knobs become parameters. by_key maps and stereo signals travel "
+                "with the voice. Nonzero sample offsets cannot be copied as MIDI. "
+                "Echo, room and event pans stay in "
                 "the original score. Track creation requires Script Player. A voice reading "
                 "sample() reports requires_material. Installation saves the selected interval "
                 "beside the script and returns properties.material for the new instance.";
@@ -732,7 +778,9 @@ void registerMusicCommands(cmd::Registry& registry) {
                                       "shorten the score or set loop false"});
             command.description +=
                 "MP3 at 48 kHz by default. preview false gives project-rate float WAV. "
-                "Dry by default, with a neutral voice for MIDI. To hear the arrangement with "
+                "Dry by default, with a neutral voice for MIDI. Try one instrument with key "
+                "and optional velocity and hold, without installing or scheduling it. "
+                "To hear the arrangement with "
                 "the proposed take, set mix true and give item, track or new_track. MIDI then "
                 "needs an instrument on the track. Give env or automation_item to hear a "
                 "drawing in the mix. No project edits. peak is linear before encoding. "
@@ -743,13 +791,18 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.examples = {
                 {"Audition a struck sine",
                  j(R"json({"source":"emit(sine(550)*decay(.16),0,1)","length":1})json"),
+                 Value("<any>"), "empty"},
+                {"Tap a mapped pad",
+                 j(R"json({"source":"instrument('Kit',sine(by_key({C2=110,D2=340}))*decay(.05)*oneshot(.3))","key":38,"hold":0.02})json"),
                  Value("<any>"), "empty"}};
         } else {
             command.summary = "Compile a music score, list controls and trace notes at a beat.";
             command.description +=
                 "No audio render. at is a relative beat. active lists up to 64 "
                 "sounding events, including release but excluding shared echo and room tails. "
-                "Line numbers start at 1. report(name, value) adds results under report, even "
+                "Line numbers start at 1. instrument_keys lists playable MIDI keys for voices "
+                "with sparse by_key maps. Try one with music.preview and key. "
+                "report(name, value) adds results under report, even "
                 "with no notes. With input, try report('Chord', pitches(0)) or "
                 "report('Attacks', hits(.5, .1)). Give env or automation_item to check a drawing "
                 "and inspect points, lane, blocked and the value at an optional beat.";

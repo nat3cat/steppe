@@ -12,12 +12,12 @@ from mcp_stdio import Connection, mirrored, spawn
 from processes import stop
 
 
-def examples(gestures=False):
+def examples(gestures=False, material=False):
     guide = Path(__file__).resolve().parents[2] / "skill/guides/music-code.md"
-    fence = "~~~" if gestures else "```"
+    fence = "~~~~" if material else "~~~" if gestures else "```"
     snippets = re.findall(rf"^{fence}lua\n(.*?)^{fence}$", guide.read_text(encoding="utf-8"),
                           flags=re.MULTILINE | re.DOTALL)
-    assert len(snippets) >= (1 if gestures else 4), "missing music code guide examples"
+    assert len(snippets) >= (1 if gestures or material else 4), "missing music code guide examples"
     return snippets
 
 
@@ -97,7 +97,10 @@ def main():
                 "report('Notes', pitches(0)) report('Hits', hits(.5, .1))")))
             assert probe["kind"] == "analysis" and not probe["renderable"]
             assert probe["report"]["Notes"] and probe["report"]["Hits"]
-            for name in ("Turning tape", "Follow the hits", "Afterimage"):
+            for code in examples(material=True):
+                grain = mirrored(run("preview", source=code, input=original, preview=False))
+                assert 0 < grain["peak"] < 1, grain
+            for name in ("Turning tape", "Follow the hits", "Afterimage", "Pocket kit", "Pollen"):
                 score = next(s["source"] for s in starters if s["name"] == name)
                 params = dict(input=original, source=score)
                 check = mirrored(run("check", **params))
@@ -108,6 +111,18 @@ def main():
                 if name == "Turning tape":
                     live = mirrored(run("instrument", item=made["item"]))
                     assert live["requires_material"] and "AudioFile" in live["source"]
+                elif name == "Pocket kit":
+                    keys = check["instrument_keys"][name]
+                    assert keys == list(range(36, 44))
+                    live = mirrored(run("instrument", item=made["item"]))
+                    assert live["mapped_keys"] == keys and live["requires_material"]
+                    pad = run("preview", item=made["item"], key=36, hold=.02, velocity=.8)
+                    assert pad["content"][1]["type"] == "audio" and mirrored(pad)["peak"] > 0
+                elif name == "Pollen":
+                    parts = mirrored(run("check", item=made["item"], outline=True))
+                    assert parts["events"] == 68
+                    assert any(e["offset"] > 0 for e in parts["outline"])
+                    assert mirrored(run("instrument", item=made["item"]))["live_offset"] == 0
                 elif name == "Afterimage":
                     assert made["kind"] == "audio" and check["report"]["Overtones"]
                     live = mirrored(run("instrument", item=made["item"]))

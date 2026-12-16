@@ -44,6 +44,66 @@ No score text executes on a device thread. A short note probes for invalid
 samples before export. Playing a key can change articulation, polyphony and
 the random stream relative to the original performance.
 
+### Keys, time and stereo placement
+
+`by_key(table [, fallback])` freezes a table of finite numbers indexed
+by MIDI key or pitch name. Choose the nearest MIDI key before fine tuning
+or bend. Two spellings for the same key are an error. With a fallback,
+all 128 keys exist. Without one, the voice is limited to the intersection
+of all its maps. An empty intersection fails compilation. A strike on
+a missing key gives `music.key`. Use `play` for a restricted voice.
+`emit` assumes MIDI key 69 for a full keyboard. `music.check` lists
+restricted voices in `instrument_keys`, with ascending integer keys.
+`music.instrument` returns `mapped_keys` for a restricted voice.
+
+`oneshot(seconds)` holds at unity and fades out over the last 2 ms.
+Its length can be a fixed number or a direct `by_key` map. Every value
+must be 0.002 to 30 seconds. A short tap still gets its full one-shot.
+With several such envelopes, render the graph until the latest of
+the key release plus its ADSR tail and the individual one-shot ends.
+The score boundary takes precedence. The compiler counts that entire
+interval in the work estimate. A held note can outlast a one-shot.
+
+The optional arguments to `play` and `emit` accept either positional
+values or one table with any of `gain`, `pan`, `velocity`, `send` and
+`offset`. The last is available only by name. A number in `0..86400`
+sets the `offset` signal for the strike, in seconds, with a default of
+zero. A nonzero value requires a voice that reads it. Both `outline` and
+`active` include the offset. A live voice reads zero. Copying nonzero
+offsets into MIDI would lose the choice of slice and fails with
+`music.offset`. The corresponding table for `note` accepts `velocity`
+and `channel`. Unknown fields and mixtures of the two forms fail.
+
+`stereo(left, right)` joins two mono expressions. `channels(sound)`
+returns the two components, repeating a mono signal on both sides.
+Arithmetic, oscillators, sample positions, filters and signal functions
+operate channel by channel. A mono operand shared on the two sides has
+one state. `pan(sound, position)` applies constant-power gains
+`sqrt(1-position)` and `sqrt(1+position)` to the two channels. The
+position can be a mono signal and is clamped to −1 through 1. An event's
+own pan applies a second balance after the instrument. Only placement
+inside the instrument travels to Script Player.
+
+`renderKey` sounds a named voice in isolation. `music.preview` accepts
+`key` (0 to 127) and optional `instrument`, `velocity` (0 to 1, default
+1) and `hold` (0.01 to 8 seconds, default 0.35). The name is optional
+when there is only one voice. This path works without events and without
+Script Player. It uses the starting patch's gain of 0.25 times velocity,
+the same velocity for articulation and at least 2 ms of release. It
+ignores the phrase, master, shared effects and item end. It has its own
+frame and work limits. The response includes the chosen name and strike
+settings, duration and peak. The audition has no score playhead. A key
+cannot be combined with an event, mix or automation lane.
+
+Before generating a script with a key map, probe the onset of each
+playable key. The script reads constant tables once per processing block.
+An unmapped key is silent. The host allocates a voice first, so a strike
+can still steal a ringing note at maximum polyphony. Restricted keyboards
+start with 16 voices, others with eight. Copies raise this for overlapping
+notes as needed, up to 64. The live script limits each voice to ±4 on
+each output to contain extreme signals while allowing peaks above unity.
+The offline score reports peaks without limiting them.
+
 ## Bounds and errors
 
 | Resource | Bound per program |
@@ -53,6 +113,7 @@ the random stream relative to the original performance.
 | Controls and named instruments | 64 controls, 32 instruments, names of 1 to 64 UTF-8 bytes |
 | Signal graph | 32,768 constructed nodes, 1,024 per lowered voice, 131,072 across voices |
 | Playable voice | 192 lowered nodes and up to 64 simultaneous voices |
+| Key maps | 32 calls, each covering at most 128 keys |
 | Events | 16,384 |
 | Duration and rate | Above 0 through 4096 beats at 8,000 through 384,000 Hz |
 | Audio render | 1 to 12 million frames and at most 800 million node samples |
@@ -88,7 +149,7 @@ draft temporarily remove a control without forgetting its setting.
 | Action | Result |
 | --- | --- |
 | `music.check` | Timing, controls, instrument sizes, the 32 most expensive voice groups and the render budget. `outline:true` includes the first 1024 events in program order. `at` traces a beat in the visible item through its source mapping and returns a count and up to 64 active events. Both event IDs and source lines start at 1. |
-| `music.preview` | Score alone, one dry `event` or the proposed change in the arrangement. By default a synchronous call returns an inline audio descriptor for MCP and a 48 kHz MP3 in `renders/auditions`. `preview:false` selects project-rate float WAV. `play:true` uses a prepared in-memory audition on the running device, optionally in a loop. A subsequent audition or Stop supersedes a pending one. |
+| `music.preview` | Score alone, one dry `event`, an instrument `key` or the proposed change in the arrangement. By default a synchronous call returns an inline audio descriptor for MCP and a 48 kHz MP3 in `renders/auditions`. `preview:false` selects project-rate float WAV. `play:true` uses a prepared in-memory audition on the running device, optionally in a loop. A subsequent audition or Stop supersedes a pending one. |
 | `music.write` | New item on a channel, new channel with an item, or new active take on an existing item. Each write is one undo step. Earlier takes, including hand edits, remain available. |
 | `music.automate` | Draw a new item over an `env` or regenerate an `automation_item`. The lane and the points are described below. |
 | `music.instrument` | Checked DSP source, a library installation or a new channel running Script Player. `copy_notes:true` on a new channel copies just the notes of the named voice to independent MIDI. |

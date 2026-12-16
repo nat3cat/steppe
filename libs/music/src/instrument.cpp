@@ -9,6 +9,7 @@
 #include <supple/product.h>
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <set>
 
 namespace supple::music {
@@ -85,7 +86,7 @@ constexpr auto kEnvelope = R"dsp(
 
 struct Writer {
     string params, state, reset, setup, body;
-    bool velocity = false;
+    bool velocity = false, byKey = false;
     bool edge = false, envelope = false;
     int noise = 0;
     std::set<string> keys{"output_gain", "voice_limit", "key_dynamics", "articulation", "material"};
@@ -100,6 +101,11 @@ struct Writer {
     string expression(const Plan& plan, const Node& n, const string& i, Instrument& out) {
         const auto a = "n" + to_string(n.a), b = "n" + to_string(n.b);
         switch (n.op) {
+            case Op::Stereo:
+                return {};  // stereo operands go directly to the two outputs
+            case Op::Balance:
+                return a + " * sqrt(1.0 " + (n.x < 0 ? "- " : "+ ") + "clamp(" + b +
+                       ", -1.0, 1.0))";
             case Op::Number:
                 return real(n.x);
             case Op::Time:
@@ -109,6 +115,27 @@ struct Writer {
             case Op::Velocity:
                 velocity = true;
                 return "articulationValue";
+            case Op::Offset:
+                // A played key has no independent per-strike time offset.
+                // Keep a named knob or a by_key lookup in the expression
+                // when a live voice needs an adjustable or mapped start.
+                out.usesOffset = true;
+                return "0.0";
+            case Op::ByKey: {
+                byKey = true;
+                const auto& m = plan.maps[static_cast<std::size_t>(n.x)];
+                params += "    Array<double, 128> map" + i + " = {";
+                for (int k = 0; k < 128; ++k) {
+                    if (k) params += ", ";
+                    params += real(m.values[k]);
+                }
+                params += "};\n";
+                setup += "            const double mapped" + i + " = map" + i + "[playedKey];\n";
+                return "mapped" + i;
+            }
+            case Op::OneShot:
+                return "clamp((" + (n.a >= 0 ? a : real(n.x)) +
+                       " - t) / min(remaining, 0.002), 0.0, 1.0)";
             case Op::Sample: {
                 if (!out.material) {
                     out.material = plan.input;
@@ -241,7 +268,37 @@ struct Writer {
 
     string script(const Voice& voice) {
         const string tail = real(std::max(.002, voice.release));
-        const string root = "n" + to_string(voice.nodes.size() - 1);
+        const auto& output = voice.nodes.back();
+        const bool stereo = output.op == Op::Stereo;
+        const string root =
+            "n" + to_string(stereo ? output.a : static_cast<int>(voice.nodes.size() - 1));
+        const string right = stereo ? "z" : "y";
+        const string suffix = " * min(1.0, remaining / 0.002) * outputGain.at(i);\n";
+        string release = "s.gate + " + tail;
+        if (voice.minimum > 0) release = "max(" + real(voice.minimum) + ", " + release + ")";
+        if (!voice.mappedShots.empty()) {
+            setup += "            double ring = " + real(voice.minimum) + ";\n";
+            for (int index : voice.mappedShots)
+                setup += "            ring = max(ring, mapped" + to_string(index) + ");\n";
+            release = "max(ring, s.gate + " + tail + ")";
+        }
+        if (byKey) {
+            string guard =
+                "            const int playedKey = voiceKey(v);\n"
+                "            if (playedKey < 0 || playedKey > 127) { voiceFinished(v); continue; "
+                "}\n";
+            if (!voice.keys.all()) {
+                params += "    Array<int, 128> allowed = {";
+                for (int k = 0; k < 128; ++k) {
+                    if (k) params += ", ";
+                    params += voice.keys.test(k) ? "1" : "0";
+                }
+                params += "};\n";
+                guard +=
+                    "            if (allowed[playedKey] == 0) { voiceFinished(v); continue; }\n";
+            }
+            setup = guard + setup;
+        }
         if (noise) {
             params += "    int hits = 0;\n";
             reset = "        hits = (hits + 1) % 1000003;\n" + reset;
@@ -260,8 +317,11 @@ struct Writer {
 )dsp";
         } else
             setup += "            const double gain = velocity * voiceVolume(v);\n";
-        return params +
-               R"dsp(    Param voiceLimit = integer("Voices", 1, 64, 8).help("Maximum simultaneous notes.");
+        // Leave headroom for an extra pad tap. The player allocates a
+        // voice before the patch can dismiss a key outside its map.
+        const auto voiceLimit = voice.keys.all() ? "8" : "16";
+        return params + R"dsp(    Param voiceLimit = integer("Voices", 1, 64, )dsp" + voiceLimit +
+               R"dsp().help("Maximum simultaneous notes.");
     Param outputGain = continuous("Output gain", 0, 1, 0.25)
                            .smoothed(10).help("Gain per voice at full key velocity.");
 
@@ -293,21 +353,22 @@ struct Writer {
             const double right = gain * sqrt(2.0 * pan);
             for (int i = 0; i < io.frames; ++i) {
                 const double t = s.age / rate;
-                const double remaining = s.gate < 0.0 ? 1.0 : s.gate + )dsp" +
-               tail + R"dsp( - t;
+                const double remaining = s.gate < 0.0 ? 1.0 : )dsp" +
+               release + R"dsp( - t;
                 if (remaining <= 0.0) {
                     voiceFinished(v);
                     break;
                 }
 )dsp" + body +
-               "                const double y = " + root +
-               R"dsp( * min(1.0, remaining / 0.002) * outputGain.at(i);
-                if (!isFinite(y)) {
+               "                const double y = " + root + suffix +
+               (stereo ? "                const double z = n" + to_string(output.b) + suffix : "") +
+               "                if (!isFinite(y)" + (stereo ? " || !isFinite(z)" : "") + R"dsp() {
                     voiceFinished(v);
                     break;
                 }
-                io[0][i] += clamp(y * left, -1.0, 1.0);
-                if (io.channels > 1) io[1][i] += clamp(y * right, -1.0, 1.0);
+                io[0][i] += clamp(y * left, -4.0, 4.0);
+                if (io.channels > 1) io[1][i] += clamp()dsp" +
+               right + R"dsp( * right, -4.0, 4.0);
                 s.age += 1.0;
             }
         }
@@ -316,10 +377,8 @@ struct Writer {
 )dsp";
     }
 };
-}  // namespace
 
-Result<Instrument> instrument(const Program& program, std::string_view name) {
-    const auto& plan = *program.plan_;
+Result<int> selectVoice(const Plan& plan, std::string_view& name) {
     if (plan.instruments.empty())
         return Error("music.instrument", "this score has no named instrument", "/source",
                      "name a voice with instrument('Bell', sine(pitch)*decay(.2))");
@@ -329,7 +388,61 @@ Result<Instrument> instrument(const Program& program, std::string_view name) {
         return Error("music.instrument",
                      name.empty() ? "choose one of the instruments" : "no such instrument",
                      "/instrument", "give an instrument name from music.check");
-    const auto& voice = plan.voices[it->second];
+    return it->second;
+}
+
+std::shared_ptr<Plan> singleNote(const Plan& plan, const Voice& voice, int key, double velocity,
+                                 std::int64_t gate, std::int64_t frames) {
+    auto p = std::make_shared<Plan>();
+    p->score.sampleRate = plan.score.sampleRate;
+    p->score.frames = frames;
+    p->score.controls = plan.score.controls;
+    p->input = plan.input;
+    p->maps = plan.maps;
+    p->seed = plan.seed;
+    p->score.events.push_back(
+        {0, 1, key, .25 * velocity, 0, velocity, voice.nodes.back().line, {}, 0, frames});
+    p->voices.push_back(voice);
+    p->eventVoice = {0};
+    p->unison = {0};
+    p->noteOff = {gate};
+    return p;
+}
+}  // namespace
+
+Result<audio::AudioData> renderKey(const Program& program, const KeyPress& press,
+                                   const std::function<bool()>& cancelled) {
+    const auto& plan = *program.plan_;
+    std::string_view name = press.instrument;
+    auto id = selectVoice(plan, name);
+    if (!id) return id.error();
+    const auto& voice = plan.voices[*id];
+    if (press.key < 0 || press.key > 127 || !voice.keys.test(press.key))
+        return Error(
+            "music.key", "this key is outside the instrument's map", "/key",
+            "use a MIDI key from instrument_keys in music.check, or 0..127 for a full keyboard");
+    if (!(press.velocity >= 0 && press.velocity <= 1))
+        return Error("music.key", "strike velocity is outside 0..1", "/velocity",
+                     "use 1 for a full strike");
+    if (!(press.hold >= .01 && press.hold <= 8))
+        return Error("music.key", "key hold is outside .01..8 seconds", "/hold",
+                     "give the time before release, in seconds");
+    const double rate = plan.score.sampleRate;
+    const auto gate = time::samplesAt(press.hold, rate);
+    const auto frames = std::max(time::samplesAt(voice.sustainFor(press.key, plan.maps), rate),
+                                 gate + time::samplesAt(std::max(.002, voice.release), rate));
+    if (frames > 12000000 || static_cast<std::uint64_t>(frames) * voice.nodes.size() > kWorkLimit)
+        return Error("music.limit", "key plus release exceeds the preview budget", "/hold",
+                     "shorten the hold or envelope, or simplify this voice");
+    return render(Program{singleNote(plan, voice, press.key, press.velocity, gate, frames)},
+                  cancelled);
+}
+
+Result<Instrument> instrument(const Program& program, std::string_view name) {
+    const auto& plan = *program.plan_;
+    auto id = selectVoice(plan, name);
+    if (!id) return id.error();
+    const auto& voice = plan.voices[*id];
     if (voice.nodes.size() > kLiveNodeLimit)
         return Error("music.instrument", "the voice is too complex for a live instrument",
                      "/source", "reuse subexpressions or simplify to 192 signal nodes per voice");
@@ -341,26 +454,30 @@ Result<Instrument> instrument(const Program& program, std::string_view name) {
     if (!displayable(name)) return invalid();
     // A script can type-check and still fail at the onset of every key
     // (for example division by t). Exercise this graph before installation.
-    auto probe = std::make_shared<Plan>();
-    probe->score.sampleRate = plan.score.sampleRate;
-    probe->score.frames = 1024;
-    probe->score.controls = plan.score.controls;
-    probe->input = plan.input;
-    probe->score.events.push_back({0, 1, 69, .25, 0, .8, voice.nodes.back().line, {}, 0, 1024});
-    probe->voices.push_back(voice);
-    probe->eventVoice = {0};
-    probe->unison = {0};
-    probe->noteOff = {768};
-    if (auto sound = render(Program{probe}); !sound) return sound.error();
+    auto probe = singleNote(plan, voice, 69, .8, 768, 1024);
     Instrument out;
     out.name = name;
+    if (const auto keys = plan.score.instrumentKeys.find(out.name);
+        keys != plan.score.instrumentKeys.end())
+        out.mappedKeys = keys->second;
+    const bool mapped = std::any_of(voice.nodes.begin(), voice.nodes.end(),
+                                    [](const Node& n) { return n.op == Op::ByKey; });
+    for (int key = 0; key < 128; ++key) {
+        if (!voice.keys.test(key) || (!mapped && key != 69)) continue;
+        probe->score.events.front().pitch = key;
+        if (auto sound = render(Program{probe}); !sound) {
+            auto error = sound.error();
+            if (mapped) error.message += " on MIDI key " + to_string(key);
+            return error;
+        }
+    }
     Writer writer;
     for (size_t i = 0; i < voice.nodes.size(); ++i) {
         const auto& n = voice.nodes[i];
         if (n.op == Op::Knob && !displayable(plan.score.controls[static_cast<int>(n.x)].name))
             return invalid();
         const auto expr = writer.expression(plan, n, to_string(i), out);
-        writer.emit("const double n" + to_string(i) + " = " + expr + ";");
+        if (n.op != Op::Stereo) writer.emit("const double n" + to_string(i) + " = " + expr + ";");
     }
     // The score and unused controls do not affect a voice's identity. All
     // live defaults and the generated implementation do.

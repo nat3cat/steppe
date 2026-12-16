@@ -1006,4 +1006,47 @@ TEST_CASE(
     CHECK_FALSE(r.run("audition.get").find("score_beat"));
     r.app->stopEngine();
 }
+TEST_CASE("music: preview a single mapped key without a phrase or a library write") {
+    Rig r;
+    const auto version = r.app->head().version;
+    const auto source = "instrument('Tiles',by_key({F2=.33,C2=.5})*velocity*oneshot(.18))";
+    auto args = Value::object({{"source", source}});
+    auto info = r.run("music.check", json::writeCompact(args));
+    const auto& keys = info["instrument_keys"]["Tiles"].asArray();
+    REQUIRE(keys.size() == 2);
+    CHECK(keys[0].asInt() == 36);
+    CHECK(keys[1].asInt() == 41);
+    args["key"] = 36;
+    args["hold"] = .05;
+    args["velocity"] = .5;
+    args["preview"] = false;
+    auto solo = r.run("music.preview", json::writeCompact(args));
+    CHECK(solo["instrument"].asString() == "Tiles");
+    CHECK(solo["key"].asInt() == 36);
+    CHECK(solo["hold"].asDouble() == .05);
+    CHECK(solo["velocity"].asDouble() == .5);
+    CHECK(solo["peak"].asDouble() == doctest::Approx(.03125));
+    CHECK(solo["seconds"].asDouble() == doctest::Approx(.18));
+    CHECK(solo["frames"].asInt() == 8640);
+    CHECK(solo["inline_audio"].size() == 1);
+    CHECK_FALSE(solo["reference_voice"].asBool());
+    for (const auto key : {"event", "mix", "env", "instrument", "key"}) {
+        auto invalid = args;
+        if (std::string_view(key) == "event")
+            invalid[key] = 1;
+        else if (std::string_view(key) == "mix")
+            invalid[key] = true;
+        else if (std::string_view(key) == "env")
+            invalid[key] = "en_1";
+        else if (std::string_view(key) == "instrument")
+            invalid[key] = "Missing";
+        else
+            invalid[key] = 37;
+        const auto e = requireError(r.call("music.preview", json::writeCompact(invalid)));
+        CHECK(e.code == (std::string_view(key) == "instrument" ? "music.instrument" : "music.key"));
+    }
+    args.asObject().erase("key");
+    CHECK(requireError(r.call("music.preview", json::writeCompact(args))).code == "music.key");
+    CHECK(r.app->head().version == version);
+}
 }  // namespace

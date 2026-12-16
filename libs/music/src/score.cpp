@@ -7,6 +7,7 @@
 #include <bit>
 #include <climits>
 #include <cmath>
+#include <initializer_list>
 #include <tuple>
 
 namespace supple::music::detail {
@@ -45,6 +46,13 @@ int Builder::voice(lua_State* L, int root) {
         if (n.b >= 0) n.b = use.at(n.b);
         if (n.c >= 0) n.c = use.at(n.c);
         if (n.op == Op::Adsr) result.release = std::max(result.release, n.w);
+        if (n.op == Op::OneShot) result.minimum = std::max(result.minimum, n.x);
+        if (n.op == Op::Offset) result.usesOffset = true;
+        if (n.op == Op::ByKey) {
+            result.keys &= plan.maps[static_cast<std::size_t>(n.x)].keys;
+            if (result.keys.none())
+                return fail(L, "music.key", "these by_key maps have no key in common");
+        }
         local = static_cast<int>(result.nodes.size());
         if (n.op != Op::Noise && n.op != Op::Drift) {
             const auto [it, fresh] = shared.emplace(key(n), local);
@@ -53,6 +61,7 @@ int Builder::voice(lua_State* L, int root) {
                 continue;
             }
         }
+        if (n.op == Op::OneShot && n.a >= 0) result.mappedShots.push_back(n.a);
         result.nodes.push_back(n);
     }
     return compiled[root] = static_cast<int>(plan.voices.size()) - 1;
@@ -194,6 +203,64 @@ int scale(lua_State* L) {
     return pushPitches(L, pitches);
 }
 
+int byKey(lua_State* L) {
+    arity(L, 1, 2, "use by_key({C2=0, [38]=0.25} [, fallback])");
+    if (!lua_istable(L, 1))
+        return fail(L, "music.arguments", "by_key needs a table indexed by note name or MIDI key");
+    auto& maps = builder(L).plan.maps;
+    if (++builder(L).keyMaps > 32)
+        return fail(L, "music.limit", "use at most 32 by_key maps, declared outside note loops");
+    KeyMap mapping;
+    const bool fallback = !lua_isnoneornil(L, 2);
+    if (fallback) mapping.values.fill(number(L, 2));
+    lua_pushnil(L);
+    while (lua_next(L, 1)) {
+        const int key = pitch(L, lua_gettop(L) - 1);
+        if (mapping.keys.test(key))
+            return fail(L, "music.key", "two by_key entries name the same MIDI key");
+        mapping.keys.set(key);
+        mapping.values[key] = number(L, lua_gettop(L));
+        lua_pop(L, 1);
+    }
+    if (mapping.keys.none())
+        return fail(L, "music.key", "give by_key at least one pitch and value");
+    if (fallback) mapping.keys.set();
+    // Freeze the table now. Equal maps can share a node, even if the author
+    // used different spellings for a key. Preserve the sign of numeric zero.
+    auto found = std::find_if(maps.begin(), maps.end(), [&](const auto& m) {
+        return m.keys == mapping.keys &&
+               std::equal(m.values.begin(), m.values.end(), mapping.values.begin(),
+                          [](double left, double right) {
+                              return std::bit_cast<std::uint64_t>(left) ==
+                                     std::bit_cast<std::uint64_t>(right);
+                          });
+    });
+    const auto index = found - maps.begin();
+    if (found == maps.end()) maps.push_back(std::move(mapping));
+    return pushSignal(L, node(L, {Op::ByKey, -1, -1, static_cast<double>(index)}));
+}
+
+int oneShot(lua_State* L) {
+    arity(L, 1, 1, "use oneshot(seconds)");
+    if (lua_type(L, 1) == LUA_TUSERDATA) {
+        const int id = signal(L, 1);
+        const auto& b = builder(L);
+        if (b.nodes[id].op != Op::ByKey)
+            return fail(L, "music.key", "give oneshot a fixed length or a by_key map of seconds");
+        const auto& map = b.plan.maps[static_cast<std::size_t>(b.nodes[id].x)];
+        for (int key = 0; key < 128; ++key) {
+            if (map.keys.test(key) && (map.values[key] < .002 || map.values[key] > 30)) {
+                const auto why = "oneshot length on MIDI key " + std::to_string(key) +
+                                 " must be .002..30 seconds";
+                return fail(L, "music.key", why.c_str());
+            }
+        }
+        return pushSignal(L, node(L, {Op::OneShot, id}));
+    }
+    const auto seconds = range(L, 1, .002, 30., "oneshot length must be .002..30 seconds");
+    return pushSignal(L, node(L, {Op::OneShot, -1, -1, seconds}));
+}
+
 int instrument(lua_State* L) {
     arity(L, 2, 2, "use instrument(name, signal)");
     auto& b = builder(L);
@@ -205,10 +272,46 @@ int instrument(lua_State* L) {
         return fail(L, "music.instrument", "give each instrument one distinct name");
     const int id = b.voice(L, root);
     b.plan.instruments.emplace(label, id);
-    b.plan.score.instrumentNodes.emplace(label, b.plan.voices[id].nodes.size());
+    const auto& voice = b.plan.voices[id];
+    b.plan.score.instrumentNodes.emplace(label, voice.nodes.size());
+    if (!voice.keys.all()) {
+        auto& keys = b.plan.score.instrumentKeys[label];
+        for (int i = 0; i < 128; ++i)
+            if (voice.keys.test(i)) keys.push_back(i);
+    }
     b.labels.emplace(root, label);
     b.plan.score.instruments.push_back(label);
     return pushSignal(L, root);
+}
+
+// Unpack the optional table into the same slots as positional arguments.
+// Reading in declaration order also makes errors independent of Lua's
+// table traversal order. Reject misspellings instead of dropping a value.
+bool options(lua_State* L, int slot, std::initializer_list<const char*> fields,
+             const char* example) {
+    if (!lua_istable(L, slot)) return false;
+    if (lua_gettop(L) != slot)
+        fail(L, "music.arguments", "use one options table or positional values, never both");
+    lua_pushnil(L);
+    while (lua_next(L, slot)) {
+        if (lua_type(L, -2) != LUA_TSTRING) fail(L, "music.arguments", example);
+        std::size_t n = 0;
+        const char* key = lua_tolstring(L, -2, &n);
+        const std::string_view name{key, n};
+        if (std::find(fields.begin(), fields.end(), name) == fields.end()) {
+            // Spell out the typo when it is safe to show as an identifier.
+            if (n && n <= 64 &&
+                name.find_first_not_of(
+                    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") == name.npos)
+                fail(L, "music.arguments",
+                     ("unknown option '" + std::string(name) + "'. " + example).c_str());
+            fail(L, "music.arguments", example);
+        }
+        lua_pop(L, 1);
+    }
+    for (const auto* field : fields) lua_getfield(L, slot, field);
+    lua_remove(L, slot);
+    return true;
 }
 
 int schedule(lua_State* L) {
@@ -232,6 +335,12 @@ int schedule(lua_State* L) {
     const double semitones = midi ? pitch(L, i + 1) : pitched ? tunedPitch(L, i + 1) : 69.;
     const int key = static_cast<int>(std::round(semitones));
     const int j = i + (pitched ? 2 : 1);
+    bool named = false;
+    if (midi)
+        options(L, j + 1, {"velocity", "channel"}, "note options are velocity and channel");
+    else
+        named = options(L, j + 1, {"gain", "pan", "velocity", "send", "offset"},
+                        "play and emit options are gain, pan, velocity, send and offset");
     const double duration = beat(L, j);
     const double end = at + duration;
     if (duration <= 0 || end > b.context.length + 1e-9)
@@ -277,9 +386,24 @@ int schedule(lua_State* L) {
         event.velocity = supplied(j + 3) ? range(L, j + 3, 0, 1, "velocity must be 0..1") : 1;
         if (supplied(j + 4)) event.send = range(L, j + 4, 0, 1, "effect send must be 0..1");
         if (event.send != 1) b.plan.separateSend = true;
+        if (named && supplied(j + 5)) {
+            event.offset = range(L, j + 5, 0, 86400, "offset must be 0..86400 seconds");
+            if (event.offset != 0 && !b.plan.voices[voice].usesOffset)
+                return fail(L, "music.offset",
+                            "the voice does not use offset; try sample(offset + t)");
+        }
     }
     const auto& graph = b.plan.voices[voice];
-    event.end = std::min(score.frames, off + time::samplesAt(graph.release, score.sampleRate));
+    if (!pitched && !graph.keys.all())
+        return fail(L, "music.key", "use play with an explicit key for a mapped voice");
+    if (!graph.keys.test(key)) {
+        const auto message =
+            "MIDI key " + std::to_string(key) + " is not in this voice's by_key map";
+        return fail(L, "music.key", message.c_str());
+    }
+    const auto release = off + time::samplesAt(graph.release, score.sampleRate);
+    const auto shot = first + time::samplesAt(graph.sustainFor(key, b.plan.maps), score.sampleRate);
+    event.end = std::min(score.frames, std::max(release, shot));
 
     b.plan.unison.push_back(b.unisons[{first, key}]++);
     b.plan.eventVoice.push_back(voice);
@@ -319,6 +443,8 @@ void bindScore(lua_State* L) {
     lua_register(L, "beat_at", beatAt);
     lua_register(L, "bar", beatOfBar);
     lua_register(L, "bpm", bpm);
+    lua_register(L, "by_key", byKey);
+    lua_register(L, "oneshot", oneShot);
     lua_register(L, "instrument", instrument);
     lua_register(L, "master", master);
     lua_register(L, "echo", echo);

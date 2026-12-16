@@ -40,7 +40,7 @@ The project stays as it was.
 A script works with two kinds of values.
 
 - **Score values** are ordinary Lua numbers, strings, and tables. Loops, conditionals, `control()`, and helper calls run once at compile time to decide timings, pitches, and counts.
-- **Signals** are opaque graph nodes returned by oscillators, filters, envelopes, `knob()`, and built-in voice inputs (`t`, `pitch`, `velocity`). Arithmetic operators (`+`, `-`, `*`, `/`, `^`, unary `-`) combine signals with signals or finite Lua numbers.
+- **Signals** are opaque graph nodes returned by oscillators, filters, envelopes, `knob()`, `by_key()`, stereo helpers, and built-in voice inputs (`t`, `pitch`, `velocity`, `offset`). Arithmetic operators (`+`, `-`, `*`, `/`, `^`, unary `-`) combine signals with signals or finite Lua numbers.
 
 Each distinct root signal passed to `play()` or `emit()` is lowered once into a voice graph and executed natively in 256-sample blocks. Binding a voice to a local variable and passing that same handle to every note reuses one compiled graph. Referencing a node twice inside one expression (such as `local n = noise()` then `n - n`, or sharing one `adsr` across filter cutoff and amplitude) evaluates that node once per note.
 
@@ -49,11 +49,11 @@ The sandbox exposes `assert`, `error`, `ipairs`, `select`, `type`, `tonumber`, a
 ## Units and timing
 
 - **Beats** are item-relative quarter beats starting at `0`. Every event needs a positive duration with `beat + duration <= beats`. Audio needs at least one frame and MIDI needs one tick.
-- **Seconds** apply to `t`, `attack()`, `decay()`, `adsr()`, `echo()`, `room()`, and the return value of `seconds()`. Convert musical durations to seconds with `seconds(dur_beats)` (or `seconds(dur_beats, start_beat)`) so delays and envelopes follow the project tempo map.
+- **Seconds** apply to `t`, `offset`, `attack()`, `decay()`, `adsr()`, `oneshot()`, `echo()`, `room()`, and the return value of `seconds()`. Convert musical durations to seconds with `seconds(dur_beats)` (or `seconds(dur_beats, start_beat)`) so delays and envelopes follow the project tempo map.
 - **Frequency and pitch** use Hz for oscillators and filters (`sine(440)`), and either MIDI integers `0..127` or pitch strings (`"C4"`, `"Eb3"`, `"F#5"`, `"n60"`) for `play()`, `note()`, `midi()`, `hz()`, and `scale()`. `play()` and `hz()` also take fractional keys. For example, `69.25` is 25 cents sharp of concert A. Middle C is `"C4"` (`60`) and concert A is `"A4"` (`69`, `440` Hz).
-- **Gain and pan** belong to `play()` and `emit()`. Default `gain` is `0.25` (range `0..4`) and default `pan` is `0` (range `-1..1`, left to right). Panning uses constant power (`left = gain * sqrt(1 - pan)`, `right = gain * sqrt(1 + pan)`). Output receives no automatic normalization, so keep summed peaks inside `-1..1`.
-- **Envelope tails** behave differently for `adsr()` and `decay()`. An `adsr()` holds until note-off (`beat + duration`) and extends the event render window by its release time, clipped at the item end `beats`. A `decay()` starts at `t = 0` and ends at note-off, so include its ring time in the event duration. Every event gets a 2 ms linear end taper to prevent clicks while keeping sharp attacks.
-- **MIDI and audio** stay in separate programs. Schedule at least one event to hear or write a score. A named instrument by itself is enough to check or export. Use `play` and `emit` for audio or `note` for MIDI. Keep `knob`, `instrument`, `master`, `echo`, and `room` in audio programs. MIDI notes quantize at 960 PPQ with 1-based channels `1..16` and velocities `1..127`.
+- **Gain and pan** apply on `play()` and `emit()`, and signal `pan()` balances a voice inside its graph. Default `gain` is `0.25` (range `0..4`) and default `pan` is `0` (range `-1..1`, left to right). Both event and signal panning use constant power (`left = gain * sqrt(1 - pan)`, `right = gain * sqrt(1 + pan)`). Output receives no automatic normalization, so keep summed peaks inside `-1..1`.
+- **Envelope tails** behave differently for `adsr()`, `oneshot()`, and `decay()`. An `adsr()` holds until note-off (`beat + duration`) and extends the event render window by its release time, clipped at the item end `beats`. A `oneshot()` holds from `t = 0` for its fixed or per-key duration, fades out over its final 2 ms, and extends short hits to at least that length, clipped at `beats`. A `decay()` starts at `t = 0` and ends at note-off unless extended by `adsr()` or `oneshot()`, so include its ring time in the event duration when used alone. Every event gets a 2 ms linear end taper to prevent clicks while keeping sharp attacks.
+- **MIDI and audio** stay in separate programs. Schedule at least one event to hear or write a score. A named instrument by itself is enough to check, export, or strike with `music.preview` and `key`. Use `play` and `emit` for audio or `note` for MIDI. Keep `knob`, `instrument`, `master`, `echo`, and `room` in audio programs. MIDI notes quantize at 960 PPQ with 1-based channels `1..16` and velocities `1..127`.
 - **Global stereo effects** (`echo()`, `room()`) process the stereo mix of the individual effect sends inside the item length, with `echo()` feeding `room()`. Both add their wet signal on top of the dry mix. Calling either function again replaces its previous settings.
 
 ## Examples
@@ -199,6 +199,7 @@ room(2.2, 0.28)
 | `t` | signal | Elapsed time since event start in seconds |
 | `pitch` | signal | Event frequency in Hz (`440` for `emit()`) |
 | `velocity` | signal | Articulation from 0 to 1, independent of mix gain. Defaults to 1 |
+| `offset` | signal | Per-hit time offset in seconds from `play()` or `emit()` options. Defaults to 0 |
 | `control(name, init, min, max)` | number | Declares a score-time control and returns its finite value |
 | `knob(name, init, min, max)` | signal | Declares a signal-time control and returns a signal node |
 
@@ -219,11 +220,18 @@ All frequency and cutoff arguments are in Hz and accept signals or finite number
 | `attack(tau)` | seconds | Exponential rise `1 - exp(-t / max(1e-9, tau))` |
 | `decay(tau)` | seconds | Exponential fall `exp(-t / max(1e-9, tau))` |
 | `adsr(a, d, s, r)` | finite numbers | Linear ADSR (`a`, `d`, `r` in `0..60` s, `s` in `0..1`), extends event by `r` s |
+| `oneshot(sec)` | `0.002..30` s or `by_key` map | One-shot gate (`1`, then 2 ms end fade), extends event to at least `sec` |
+| `by_key(table [, fallback])` | pitch-keyed table, optional number | Number at the event's nearest MIDI key. Sparse without `fallback` |
+| `stereo(left, right)` | two mono signals | Stereo pair carried through math, oscillators, filters, envelopes, and `sample()` |
+| `channels(sig)` | signal | Returns mono `left, right` (duplicates mono input) |
+| `pan(sig, pos)` | signal, mono `-1..1` | Constant-power stereo balance inside the voice graph |
 | `lowpass(sig, hz [, Q])` | signal, Hz, resonance | One pole by default. With Q, a resonant lowpass |
 | `highpass(sig, hz [, Q])` | signal, Hz, resonance | One pole by default. With Q, a resonant highpass |
 | `bandpass(sig, hz [, Q])` | signal, Hz, resonance | Resonant bandpass with Q defaulting to 1 |
 
 Resonant filters accept signal-rate Q and clamp it to `0.1..80`. More Q makes a narrower peak. For a changing vowel try two bandpasses on a shared sawtooth and move their centre frequencies separately.
+
+Stereo pairs evaluate left and right independently while sharing mono inputs, so computing shared envelopes or read positions in mono avoids duplicating nodes. Split a stereo pair with `local left, right = channels(sig)` before feeding one side into `stereo()`, and pass a mono position signal to `pan()`. Signal `pan()` lives inside the voice graph, can follow `by_key()`, a `knob()`, or modulation, and travels into a live Script Player instrument. Event `pan` on `play()` or `emit()` places one scheduled hit and stays in the audio score. When both are used, their left and right gains multiply.
 
 ### Signal math
 
@@ -231,14 +239,14 @@ Signal operators `+`, `-`, `*`, `/`, `^`, and unary `-` work with signals and fi
 
 ### Scheduling and effects
 
-For `play`, `emit` and `note`, pass `nil` for any optional argument to keep its default. The last two arguments to `play` and `emit` default to 1. `velocity` supplies the voice with a value from 0 to 1. `send` sets how much of that strike reaches the shared effects, from dry at 0 to full at 1.
+After `dur`, `play`, `emit`, and `note` accept either positional optional arguments (passing `nil` to keep a default) or one named options table. Mixing positional values and a table in one call, or misspelling an option name, raises an error. For `play` and `emit`, the table keys are `gain` (`0..4`, default `0.25`), `pan` (`-1..1`, default `0`), `velocity` (`0..1`, default `1`), `send` (`0..1`, default `1`), and `offset` (`0..86400` s, default `0`). `send` sets how much of that strike reaches the shared effects, from dry at 0 to full at 1. `offset` is set through the table and supplies the voice's `offset` signal, so a nonzero `offset` requires a voice that reads `offset`. For `note`, the table keys are `velocity` (`1..127`, default `96`) and `channel` (`1..16`, default `1`).
 
 | Function | Arguments and defaults | Notes |
 |---|---|---|
 | `instrument(name, sig)` | `name` (1..64 UTF-8 bytes), signal | Names a voice once and returns `sig` |
-| `play(sig, beat, pitch, dur [, gain, pan, velocity, send])` | `gain = 0.25` (`0..4`), `pan = 0` (`-1..1`) | Pitched stereo audio event |
-| `emit(sig, beat, dur [, gain, pan, velocity, send])` | `gain = 0.25` (`0..4`), `pan = 0` (`-1..1`) | Unpitched audio event (`pitch = 440` Hz) |
-| `note(beat, pitch, dur [, vel, ch])` | `vel = 96` (`1..127`), `ch = 1` (`1..16`) | MIDI note at 960 PPQ |
+| `play(sig, beat, pitch, dur [, ... or opts])` | `gain = 0.25`, `pan = 0`, `velocity = 1`, `send = 1`, `offset = 0` | Pitched stereo audio event |
+| `emit(sig, beat, dur [, ... or opts])` | `gain = 0.25`, `pan = 0`, `velocity = 1`, `send = 1`, `offset = 0` | Unpitched audio event (`pitch = 440` Hz) |
+| `note(beat, pitch, dur [, vel, ch or opts])` | `velocity = 96` (`1..127`), `channel = 1` (`1..16`) | MIDI note at 960 PPQ |
 | `master(gain)` | `gain` `0..4`, default 1 | Linear gain for the whole performance, including sends |
 | `echo(sec, fb, wet)` | `sec` `0.001..8`, `fb` `-0.99..0.99`, `wet` `0..1` | Stereo ping-pong delay (last call wins) |
 | `room(sec, wet)` | `sec` `0.05..30`, `wet` `0..1` | Diffuse 8-line stereo reverb after `echo` (last call wins) |
@@ -274,7 +282,8 @@ Accepted scale names are `major`, `minor`, `harmonic_minor`, `melodic_minor`, `d
 | Nodes per voice | 1,024 |
 | Nodes across distinct voices | 131,072 |
 | Named instruments | 32 |
-| Nodes in one playable instrument | 192 after sharing repeated expressions |
+| `by_key` calls | 32 per program (declare outside note loops) |
+| Nodes in one playable instrument | 192 after sharing repeated expressions (stereo branches count both sides) |
 | Controls (`control` + `knob`) | 64 |
 | Control or instrument name | 1 to 64 UTF-8 bytes without NUL |
 | Events per item | 16,384 |
@@ -295,8 +304,10 @@ Try the scores **Turning tape** and **Follow the hits** from `music.examples`.
 - `sample(t)` plays from the start. `sample(t * pitch / hz("C4"))` plays
   at the original speed on C4 and twice as fast on C5. For backwards
   playback use `sample((input_frames-1)/input_rate - t)`. The optional
-  second argument picks the mean (0), left (1) or right (2). Outside
-  the recording you hear silence.
+  second argument picks the mean (0), left (1) or right (2). Combine left
+  and right with `stereo(sample(x, 1), sample(x, 2))` to keep a stereo
+  recording intact, and use `sample(offset + t)` when each hit starts at
+  a different point. Outside the recording you hear silence.
 - `local rms, peak = level(0.4, 0.1)` measures the 100 ms starting at
   400 ms. The default window is 20 ms. For example, set the brightness
   of a new voice from the RMS of the previous phrase.
@@ -416,17 +427,135 @@ Script Player on the plug-in search path. The new track and its notes are
 independent. Keep the generated script with the project when sharing it.
 
 A sampler reports `requires_material:true`. The library and track targets
-save its excerpt as a WAV beside the script. A new track gets the absolute
-path in `properties.material`. When adding an instance manually, select
-that WAV in the Material field. Keep both the script and the WAV when
-moving the live instrument to another machine and relink the recording.
+save its excerpt (up to 600 seconds) as a WAV beside the script. A new track
+gets the absolute path in `properties.material`. When adding an instance
+manually, select that WAV in the Material field. Keep both the script and
+the WAV when moving the live instrument to another machine and relink the
+recording.
 
-Only the chosen voice goes to the keyboard. The room and echo belong to the
-score. A piano-roll note carries one velocity. If both gain and articulation
-vary, the copy preserves the accents and uses one articulation. Check
-`warnings` for details about dynamics, tuning, pan or voice stealing. Add
-track effects and automate the returned parameter keys just like any other
-instrument.
+Only the chosen voice goes to the keyboard. Stereo signals, signal `pan()`,
+`by_key()` maps, and `oneshot()` tails travel with the voice, and
+`music.instrument` probes every mapped key before installation. A sparse
+voice reports its playable keys in `mapped_keys`, while a chromatic voice
+omits that field. Score effects (`echo()` and `room()`) and event `pan`
+stay in the audio score. Per-event `offset` has no MIDI counterpart, so a
+live voice reading `offset` compiles it as `0` and reports `live_offset:0`.
+Calling `music.instrument` with `copy_notes:true` refuses when the chosen
+voice has any sounding note with a nonzero `offset`. Map fixed slices with
+`by_key()`, or export without `copy_notes` and use a `knob()` for a live
+start position. A piano-roll note carries one velocity. If both gain and
+articulation vary, the copy preserves the accents and uses one articulation.
+Check `warnings` for details about dynamics, tuning, pan or voice stealing.
+Add track effects and automate the returned parameter keys just like any
+other instrument.
+
+### Try a note before installing
+
+Pass `key` (`0..127`) to `music.preview` to strike one note on a named
+instrument, even when the program schedules no events and before installing
+a plug-in. Pass `instrument` when the program names more than one voice,
+plus optional `velocity` (`0..1`, default `1`) and `hold` (`0.01..8` s,
+default `0.35`).
+
+```jsonl
+{"command":"music.preview","args":{"item":"it_1","key":50,"velocity":0.75,"hold":0.05}}
+```
+
+A key preview plays dry using the initial live patch (`gain = 0.25 * velocity`,
+centered event pan, `offset = 0`), independent of `master()`, `echo()`, and
+`room()`. It cannot be combined with `mix`, `event`, or a lane, and `play:true`
+auditions the strike on the audio device. Run `music.check` first to read
+`instrument_keys` for any sparse voice and pick a mapped MIDI key.
+
+### Mapped kits, per-key tails, and stereo voices
+
+`by_key(table [, fallback])` turns a table of pitch names (`"C2"`, `"C#2"`,
+`"Db3"`) or integer MIDI keys (`[36]`, `[38]`) into a signal. Values are
+finite numbers frozen at compile time. Fractional pitches in `play()` look
+up the nearest integer MIDI key while keeping their fine-tuned `pitch` in Hz.
+Supplying `fallback` fills every unlisted key in `0..127` and keeps the voice
+chromatic. Omitting `fallback` makes the map sparse, limiting the voice to
+the listed keys.
+
+When a voice uses several sparse `by_key()` maps, its playable keys are the
+intersection of those maps (maps with a `fallback` add no restriction). If
+sparse maps share no key, compilation fails. Sparse voices require `play()`
+with a mapped key (`emit()` fails because it carries no key), and unmapped
+keys are silent in Script Player. `music.check` lists each sparse voice's
+keys under `instrument_keys`, and `music.instrument` returns them in
+`mapped_keys`.
+
+Pass a `by_key` map directly to `oneshot(lengths)` to give every pad its own
+ring duration (`0.002..30` s). A short tap still plays the full pad tail, and
+keeping `dur` short lets each hit pay `node_samples` only for its own key's
+duration.
+
+Here is a five-note handpan with per-key ring lengths, stereo detuning, and
+per-key placement inside the voice. Save it to the library, try one of its
+mapped keys (such as `key:50` or `key:64`) with `music.preview`, or export it
+to a Script Player track.
+
+```lua
+local function handpan(brightness, width)
+    local rings = by_key({ D3 = 1.1, A3 = 0.75, C4 = 0.65, D4 = 0.55, E4 = 0.45 })
+    local seats = by_key({ D3 = 0, A3 = -0.6, C4 = 0.6, D4 = -0.28, E4 = 0.28 })
+    local tone = sine(stereo(pitch, pitch * 1.003))
+    local over = sine(pitch * 2) * 0.42 * decay(0.18)
+               + sine(pitch * 3.01) * 0.18 * velocity * decay(0.06)
+    local env = attack(0.004) * decay(rings * 0.45) * oneshot(rings)
+    return pan((tone + brightness * over) * env, seats * width)
+end
+
+-- @example
+local shine = knob("Shine", 0.55, 0, 1)
+local width = knob("Width", 0.8, 0, 1)
+local drum = instrument("Handpan", handpan(shine, width))
+
+local pattern = {
+    { 0.0, "D3", 0.24, 0.90 },
+    { 0.5, "A3", 0.18, 0.60 },
+    { 1.0, "C4", 0.20, 0.75 },
+    { 1.5, "D4", 0.18, 0.65 },
+    { 2.0, "E4", 0.20, 0.85 },
+    { 2.5, "C4", 0.16, 0.55 },
+    { 3.0, "A3", 0.18, 0.70 },
+}
+
+for _, step in ipairs(pattern) do
+    play(drum, step[1], step[2], 0.08, { gain = step[3], velocity = step[4] })
+end
+room(1.4, 0.18)
+```
+
+For larger starters built around a recording, inspect **Pocket kit** (eight
+drum pads cut from `hits()` with `by_key()` starts, trims, lengths, and
+panning) and **Pollen** (a stereo grain cloud driven by `offset` and
+`oneshot()`) in `music.examples`.
+
+### Grain clouds and per-hit offsets
+
+Build a grain voice once outside the scheduling loop and read `offset` so
+hundreds of grains share one compiled graph. Supply an `input` recording when
+checking or previewing a sampler cloud.
+
+~~~~lua
+local x = offset + t
+local window = sin(pi * t / 0.12)^2 * oneshot(0.12)
+local grain = instrument("Grain",
+    stereo(sample(x, 1), sample(x, 2)) * window)
+play(grain, 0, "C4", 0.05, { offset = 0.25, gain = 0.25 })
+~~~~
+
+Each grain pays `(end - start) * nodes` against the 800,000,000 `node_samples`
+budget, and `oneshot()` sets the minimum grain length even when `dur` is tiny.
+If a dense cloud grows costly or exceeds the budget, run `music.check` to read
+`node_samples`, `render_budget`, and `voice_costs`. Keep the read position
+`offset + t` and the window envelope in mono before combining with `stereo()`
+so those nodes evaluate once per grain. Shorten the `oneshot()` length, lower
+grain density, simplify filters or oscillators inside the grain, move shared
+filtering onto track FX, or split a long cloud across shorter items. For heavy
+renders that fit inside the budget, pass `job:true` to `music.preview` or
+`music.write`.
 
 ## Keep the instrument and change the music
 
@@ -472,14 +601,18 @@ end
 ## Find a note or an expensive voice
 
 - Pass `outline:true` to `music.check` for the first 1024 events in score
-  order. Use `at:2.75` to ask what is sounding 2¾ beats into the item.
-  Pass an event's one-based `event` to `music.preview` to hear it alone
-  with its own random stream. The `line` tells you where it was scheduled.
-- The check returns `node_samples`, `render_budget` and `voice_costs`.
-  If the performance is too expensive, shorten the busiest voice or move
-  one layer to its own item. Halving a long tail can save more than removing
-  several oscillators from a short attack. `instrument_nodes` shows whether
-  a named voice fits the live limit.
+  order (including each event's `offset`). Use `at:2.75` to ask what is
+  sounding 2¾ beats into the item. Read `instrument_keys` to see the valid
+  MIDI keys for any sparse voice. Pass an event's one-based `event` to
+  `music.preview` to hear it alone with its own random stream. The `line`
+  tells you where it was scheduled.
+- The check returns `node_samples`, `render_budget` and `voice_costs`, even
+  when a score exceeds the render budget. If the performance is too expensive,
+  shorten note durations, releases, or `oneshot()` lengths, simplify the
+  busiest voice, or move one layer to its own item. Halving a long tail or
+  giving each drum pad its own `oneshot(by_key(...))` length can save more
+  than removing several oscillators from a short attack. `instrument_nodes`
+  shows whether a named voice fits the 192-node live limit.
 - When changing the code, pass `controls` as a map of names to values.
   Add `recall:true` to apply only values still in range for a declared
   control. Otherwise an unknown name or invalid value is an error.
@@ -501,4 +634,7 @@ end
 - **Scheduling past `beats` or too short to quantize.** `beat + duration` must stay `<= beats`, and very short durations can round to zero frames or zero ticks at 960 PPQ.
 - **Calling unavailable Lua libraries.** `pairs()`, `print()`, `table.insert()`, `string.format()`, and `math.random()` are absent in the sandbox. Use `ipairs()`, numeric `for` loops, `t[#t + 1] = v`, and `rand()`.
 - **Expecting velocity to scale audio automatically.** Use `velocity` in a voice expression to control a partial or filter. Use `gain` to change the final level.
-- **Giving `decay()` too short a duration.** `decay()` cuts off at `beat + duration` (only `adsr()` extends the render window for its release). Size `duration` to cover the decay tail within `beats`.
+- **Giving `decay()` too short a duration.** `decay()` cuts off at `beat + duration` unless extended by `adsr()` or `oneshot()`. Size `duration` to cover the decay tail within `beats`, or multiply by `oneshot()`.
+- **Calling `emit()` or an unmapped key on a sparse `by_key()` voice.** Without a `fallback`, `by_key()` limits the voice to its listed keys and `emit()` carries no key. Use `play()` with a mapped key from `instrument_keys`, or supply a `fallback` number.
+- **Using `offset` without reading it, or copying offset notes to MIDI.** Passing a nonzero `{offset=...}` requires a voice that references the `offset` signal, and `music.instrument` with `copy_notes:true` refuses nonzero offsets. Map fixed keyboard slices with `by_key()`, or export the voice without `copy_notes`.
+- **Nesting stereo pairs or passing stereo to `pan()` position.** `stereo()` requires two mono signals and `pan()` requires a mono position. Split an existing pair with `local left, right = channels(sig)` first.

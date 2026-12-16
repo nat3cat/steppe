@@ -545,4 +545,231 @@ TEST_CASE("music: a curve has one bounded target and points in time order") {
     bad("curve(1,1)", "music.context");
 }
 
+TEST_CASE("music: named dynamics are interchangeable with positional arguments") {
+    Rig r;
+    auto named = r.hear(R"(
+        local touch = {send=0.3, velocity=.4, gain=.8, pan=-.1}
+        play(sine(pitch)*velocity,0,63,1,touch)
+        emit(noise()*velocity,1,1,{pan=.35})
+        emit(1,2,1,{})
+        room(1.3,.5)
+    )");
+    auto plain = r.hear(R"(
+        play(sine(pitch)*velocity,0,63,1,.8,-.1,.4,.3)
+        emit(noise()*velocity,1,1,nil,.35)
+        emit(1,2,1)
+        room(1.3,.5)
+    )");
+    CHECK(named.channels == plain.channels);
+    auto midi = r.program("note(0,'E4',1,{channel=2,velocity=87}) note(1,64,1,{})");
+    REQUIRE(midi.score().midi);
+    const auto& events = midi.score().midi->notes;
+    REQUIRE(events.size() == 2);
+    CHECK(events[0].channel == 1);
+    CHECK(events[0].velocity == 87);
+    CHECK(events[1].channel == 0);
+    CHECK(events[1].velocity == 96);
+    for (auto bad : {"note(0,60,1,{pan=1})", "emit(1,0,1,{.5})", "play(t,0,60,1,{gian=.1})",
+                     "play(t,0,60,1,{pan=.2},.2)", "emit(t,0,1,{['pan\\0extra']=1})",
+                     "note(0,'A4',1,{velocity=128})", "emit(t,0,1,{send=1.1})"}) {
+        CAPTURE(bad);
+        auto e = requireError(music::compile(std::string("\n") + bad, r.context));
+        CHECK(e.code == "music.arguments");
+        REQUIRE(e.loc);
+        CHECK(e.loc->line == 2);
+    }
+}
+
+TEST_CASE("music: per-key numbers are frozen, intersected, and independent of phrase order") {
+    Rig r;
+    auto a = r.program(R"(
+        local starts = {["C#3"]=.25,[47]=.125,[55]=.75}
+        local amp = by_key(starts)
+        starts[47]=1
+        local kit = instrument("Stamp",amp*by_key({[47]=1,Db3=.5}))
+        play(kit,0,47.25,.1,{gain=1})
+        play(kit,1,"Db3",.1,{gain=1})
+    )");
+    const auto s = requireValue(music::render(a));
+    CHECK(s.channels[0][0] == .125f);
+    CHECK(s.channels[0][24000] == .125f);
+    const std::vector<int> keys{47, 49};
+    CHECK(a.score().instrumentKeys.at("Stamp") == keys);
+    const auto voice = requireValue(music::instrument(a));
+    CHECK(voice.mappedKeys == keys);
+    auto second = r.program(R"(
+        local unused = by_key({C1=1})
+        local v=instrument("Stamp",
+           by_key({G3=.75,[47]=.125,Db3=.25})*by_key({['C#3']=.5,[47]=1}))
+        play(v,.5,'B2',.2)
+    )");
+    CHECK(voice.id == requireValue(music::instrument(second)).id);
+    auto changed = r.program(
+        "local v=instrument('Stamp',by_key({G3=.75,[47]=.2,Db3=.25})*by_key({Db3=.5,[47]=1})) "
+        "play(v,1,47,.2)");
+    CHECK(voice.id != requireValue(music::instrument(changed)).id);
+    auto chromatic = r.program("local k=by_key({C2=.3},.4) play(k,0,36,1) emit(k,1,1)");
+    CHECK(chromatic.score().instrumentKeys.empty());
+    auto rendered = requireValue(music::render(chromatic));
+    CHECK(rendered.channels[0][0] == doctest::Approx(.075));
+    CHECK(rendered.channels[0][24000] == doctest::Approx(.1));
+}
+
+TEST_CASE("music: one-shot envelopes outlast short key presses and obey the item cut") {
+    Rig r;
+    auto hit = r.program("play(oneshot(.2),0,41,.01,{gain=.8})");
+    const auto& e = hit.score().events.at(0);
+    CHECK(e.duration == .01);
+    CHECK(e.end == 9600);
+    CHECK(hit.score().work == 9600);
+    const auto full = requireValue(music::render(hit));
+    CHECK(full.channels[0][9300] == doctest::Approx(.8));
+    CHECK(full.channels[0][9551] == doctest::Approx(.4));
+    CHECK(full.channels[0][9599] == 0);
+    CHECK(full.channels == r.hear("emit(oneshot(.2),0,.8,.8)").channels);
+    CHECK(requireValue(music::renderEvent(hit, 0)).frames() == 9600);
+    auto two = r.program("emit(oneshot(.2)+adsr(.002,.01,.4,.5),3.95,.02)");
+    CHECK(two.score().events[0].end == two.score().frames);
+    CHECK(r.program("emit(oneshot(.2)+adsr(.002,.01,.4,.5),0,.1)").score().events[0].end == 26400);
+}
+
+TEST_CASE("music: 300 different input offsets use one named graph and can be soloed exactly") {
+    Rig r;
+    auto sound = std::make_shared<audio::AudioData>();
+    sound->sampleRate = 24000;
+    sound->channels.resize(1);
+    for (int i = 0; i < 12000; ++i)
+        sound->channels[0].push_back(static_cast<float>(std::sin(.071 * i)));
+    r.context.input = sound;
+    auto p = r.program(R"(
+        local grain=instrument("Grain", sample(t+offset)*oneshot(.003))
+        for i=0,299 do
+          play(grain,i*.01,60,.002,{gain=.4, offset=i/1000})
+        end
+    )");
+    auto old = r.program(R"(
+        for i=0,299 do
+           play(sample(t+i/1000)*oneshot(.003),i*.01,60,.002,.4)
+        end
+    )");
+    REQUIRE(p.score().costs.size() == 1);
+    CHECK(p.score().costs[0].instrument == "Grain");
+    CHECK(p.score().costs[0].events == 300);
+    CHECK(p.score().events[150].offset == .15);
+    CHECK(requireValue(music::render(p)).channels == requireValue(music::render(old)).channels);
+    CHECK(requireValue(music::renderEvent(p, 113)).channels ==
+          requireValue(music::renderEvent(old, 113)).channels);
+}
+
+TEST_CASE("music: bad key maps and ambiguous strikes fail on the line that made them") {
+    Rig r;
+    for (auto source :
+         {"emit(by_key({}),0,1)", "play(by_key({[131]=.25}),0,60,1)",
+          "play(by_key({Db3=1,['C#3']=.1}),0,49,1)", "play(by_key({C4=1})*by_key({D4=1}),0,60,1)",
+          "play(by_key({C4=1}),0,62,1)", "emit(by_key({A4=1}),0,1)", "emit(by_key({C2=t},0),0,1)",
+          "emit(oneshot(-.1),0,1)", "emit(oneshot(40),0,1)", "emit(1,0,1,{offset=.25})",
+          "play(offset,0,60,1,{offset=-.2})"}) {
+        CAPTURE(source);
+        auto error = requireError(music::compile(std::string("\n\n") + source, r.context));
+        REQUIRE(error.loc);
+        CHECK(error.loc->line == 3);
+    }
+    CHECK(requireError(music::compile("for i=1,33 do by_key({A4=i}) end", r.context)).code ==
+          "music.limit");
+}
+TEST_CASE("music: play an arbitrary key on the initial patch, independent of a score") {
+    Rig r;
+    r.context.allowInstrumentOnly = true;
+    const auto patch = r.program(R"(
+        local m = by_key({C2=1,D2=.5})
+        instrument("Head", m * velocity * oneshot(.2))
+    )");
+    CHECK(patch.score().events.empty());
+    const auto a = requireValue(music::renderKey(patch, {36, "", 1, .05}));
+    CHECK(a.frames() == 9600);
+    CHECK(a.channels[0][3500] == doctest::Approx(.25));
+    const auto soft = requireValue(music::renderKey(patch, {38, "Head", .5, .05}));
+    CHECK(soft.channels[0][3500] == doctest::Approx(.03125));
+    for (int key : {-1, 37, 128})
+        CHECK(requireError(music::renderKey(patch, {key})).code == "music.key");
+    for (auto p : {music::KeyPress{36, "", .2, 0}, music::KeyPress{36, "", 1.1, .3}})
+        CHECK(requireError(music::renderKey(patch, p)).code == "music.key");
+    const auto full = r.program(R"(
+        local buzz = instrument("Buzz",saw(pitch))
+        local keys = instrument("Keys", sine(pitch) * adsr(.01,.1,1,.25))
+        play(buzz, 0, 35, 3, 1)
+        master(0)
+        room(2,.4)
+    )");
+    CHECK(requireError(music::renderKey(full, {60})).code == "music.instrument");
+    CHECK(requireError(music::renderKey(full, {60, "NotHere"})).code == "music.instrument");
+    auto b = requireValue(music::renderKey(full, {60, "Keys", 1, .25}));
+    auto example = r.program("play(sine(pitch)*adsr(.01,.1,1,.25), 0, 60, .5)");
+    CHECK(b.frames() == 24000);
+    CHECK(b.channels == requireValue(music::renderEvent(example, 0)).channels);
+    CHECK(requireError(music::renderKey(full, {64, "Buzz"}, [] { return true; })).code ==
+          "job.cancelled");
+    CHECK(requireError(music::compile("note(0,60,1,{veolcity=12})", r.context))
+              .message.find("veolcity") != std::string::npos);
+}
+TEST_CASE("music: a one-shot length for each pad governs its tail and budget") {
+    Rig r;
+    auto kit = r.program(R"(
+        local hit = instrument("Clay",oneshot(by_key({C2=.025,E2=.32})))
+        play(hit, 0, 36, .01)
+        play(hit, 1, 40, .01)
+    )");
+    const auto& s = kit.score();
+    REQUIRE(s.events.size() == 2);
+    CHECK(s.events[0].end == 1200);
+    CHECK(s.events[1].end == 24000 + 15360);
+    CHECK(s.work == 2 * (1200 + 15360));
+    CHECK(requireValue(music::renderKey(kit, {36, "", 1, .01})).frames() == 1200);
+    CHECK(requireValue(music::renderKey(kit, {40, "", 1, .01})).frames() == 15360);
+    CHECK(requireValue(music::renderEvent(kit, 1)).channels ==
+          requireValue(music::renderKey(kit, {40, "", 1, .01})).channels);
+    const auto both = r.program(
+        "play(oneshot(by_key({C2=.05},.2))+oneshot(by_key({C2=.08},.1)) + oneshot(.03),0,36,.02)");
+    CHECK(both.score().events[0].end == 3840);
+    for (auto bad : {"t", "knob('Time',.1,0,1)", "by_key({C2=.2, F2=0})", "by_key({C2=.2},31)"}) {
+        std::string source = "play(oneshot(" + std::string(bad) + "),0,36,.01)";
+        CHECK(requireError(music::compile(source, r.context)).code == "music.key");
+    }
+}
+TEST_CASE("music: stereo signals carry their two channels through arithmetic, filters and sends") {
+    Rig r;
+    const auto pair = r.hear(R"(
+        local x = sine(stereo(230,322))
+        local p = stereo(300,900)
+        local v = lowpass(0.2 + tanh(x) * decay(.4),p,stereo(2,.5))
+        local l,r = channels(v)
+        emit(stereo(-r,l) * adsr(.01,.1,.7,.2),0,1)
+    )");
+    const auto a =
+        r.hear("emit(-lowpass(.2+tanh(sine(322))*decay(.4),900,.5)*adsr(.01,.1,.7,.2),0,1)");
+    const auto b =
+        r.hear("emit(lowpass(.2+tanh(sine(230))*decay(.4),300,2)*adsr(.01,.1,.7,.2),0,1)");
+    CHECK(pair.channels[0] == a.channels[0]);
+    CHECK(pair.channels[1] == b.channels[0]);
+    CHECK(pair.channels[0] != pair.channels[1]);
+    CHECK(r.hear("local n=noise() local l,r=channels(n) emit(stereo(l,r),0,1) room(.3,.4)")
+              .channels == r.hear("emit(noise(),0,1) room(.3,.4)").channels);
+    auto pan = r.hear("emit(pan(1,4*t-1),0,1,1)");
+    CHECK(pan.channels[0][0] == doctest::Approx(std::sqrt(2.)));
+    CHECK(pan.channels[1][0] == 0);
+    CHECK(pan.channels[0][12000] == doctest::Approx(1));
+    CHECK(pan.channels[1][12000] == doctest::Approx(1));
+    auto spread = r.hear("emit(pan(stereo(.5,-1),-10),0,1,1)");
+    CHECK(spread.channels[0][0] == doctest::Approx(std::sqrt(.5)));
+    CHECK(spread.channels[1][0] == 0);
+    const auto point = "echo(.05,.3,.5) room(.6,.25)";
+    auto wet = r.hear(std::string("emit(pan(.5,-1),0,.05,{send=.5}) ") + point);
+    auto placed = r.hear(std::string("emit(.5,0,.05,{pan=-1,send=.5}) ") + point);
+    CHECK(wet.channels == placed.channels);
+    CHECK(requireError(music::compile("emit(stereo(1,stereo(2,1)),0,1)", r.context)).code ==
+          "music.stereo");
+    CHECK(requireError(music::compile("emit(pan(1,stereo(-1,1)),0,1)", r.context)).code ==
+          "music.stereo");
+    CHECK(requireError(music::render(r.program("emit(stereo(1,2e7),0,1)"))).code == "music.signal");
+}
 }  // namespace

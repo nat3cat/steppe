@@ -71,6 +71,7 @@ struct Event {
     std::int64_t start, end;  // relative frames [start,end), including release
     double cents = 0;         // fine tuning from the nearest MIDI key
     double send = 1;          // amount sent to the shared echo and room
+    double offset = 0;        // per-hit time in seconds, available to the offset signal
 };
 
 struct VoiceCost {
@@ -86,6 +87,7 @@ struct Score {
     std::vector<Event> events;
     std::vector<std::string> instruments;
     std::map<std::string, std::size_t> instrumentNodes;
+    std::map<std::string, std::vector<int>> instrumentKeys;  // sparse voices only
     std::optional<midi::Sequence> midi;
     std::vector<CurvePoint> curve;  // local automation points, mutually exclusive with notes
     std::uint64_t work = 0;
@@ -102,6 +104,8 @@ struct Instrument {
     std::string name, id, script, source;
     std::map<std::string, std::string> parameters;
     bool usesVelocity = false;
+    bool usesOffset = false;
+    std::vector<int> mappedKeys;  // empty for a chromatic instrument
     // A sample-reading instrument needs this audio on the 'material' property.
     std::shared_ptr<const audio::AudioData> material;
 };
@@ -109,6 +113,15 @@ struct Instrument {
 namespace detail {
 struct Plan;
 }
+
+// An independent strike on a named voice. The keyboard uses the initial
+// live patch's level and articulation, without score effects or master.
+struct KeyPress {
+    int key;
+    std::string instrument = {};
+    double velocity = 1;
+    double hold = .35;  // seconds
+};
 
 class Program {
   public:
@@ -119,6 +132,8 @@ class Program {
     explicit Program(std::shared_ptr<const detail::Plan> plan) : plan_(std::move(plan)) {}
     friend Result<Instrument> instrument(const Program&, std::string_view);
     friend Result<Program> compile(std::string_view, const Context&, const std::function<bool()>&);
+    friend Result<audio::AudioData> renderKey(const Program&, const KeyPress&,
+                                              const std::function<bool()>&);
     friend Result<audio::AudioData> renderEvent(const Program&, std::size_t,
                                                 const std::function<bool()>&);
     friend Result<audio::AudioData> render(const Program&, const std::function<bool()>&);
@@ -128,6 +143,9 @@ Result<Program> compile(std::string_view source, const Context& context,
                         const std::function<bool()>& cancelled = {});
 // An empty name selects the only instrument in the score.
 Result<Instrument> instrument(const Program& program, std::string_view name = {});
+// Strike an arbitrary key. No scheduled notes or installed plug-in needed.
+Result<audio::AudioData> renderKey(const Program& program, const KeyPress& press,
+                                   const std::function<bool()>& cancelled = {});
 // Play one dry event from onset to release, retaining its original noise
 // stream and articulation. The index is zero-based in score().events.
 Result<audio::AudioData> renderEvent(const Program& program, std::size_t index,

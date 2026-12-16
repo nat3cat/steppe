@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <supple/music/music.h>
+#include <algorithm>
+#include <array>
+#include <bitset>
 
 namespace supple::music::detail {
 
@@ -9,9 +12,14 @@ namespace supple::music::detail {
 // output, with local indices. Shared nodes are evaluated once per note.
 enum class Op {
     Number,
+    Stereo,  // pair of mono roots, never a sample-rate operand
+    Balance,
     Time,
     Pitch,
     Velocity,
+    Offset,
+    ByKey,
+    OneShot,
     Knob,
     Sample,
     Add,
@@ -50,15 +58,31 @@ struct Node {
     int c = -1;
 };
 
+struct KeyMap {
+    std::array<double, 128> values{};
+    std::bitset<128> keys;
+};
+
 struct Voice {
     std::vector<Node> nodes;
     double release = 0;
+    double minimum = 0;            // a pad can keep ringing after a short key press
+    std::vector<int> mappedShots;  // local nodes for key-dependent minimums
+    double sustainFor(int key, const std::vector<KeyMap>& maps) const {
+        double duration = minimum;
+        for (int i : mappedShots)
+            duration = std::max(duration, maps[static_cast<std::size_t>(nodes[i].x)].values[key]);
+        return duration;
+    }
+    bool usesOffset = false;
+    std::bitset<128> keys = std::bitset<128>().set();
 };
 
 struct Plan {
     Score score;
     std::shared_ptr<const audio::AudioData> input;
     std::vector<Voice> voices;
+    std::vector<KeyMap> maps;
     std::map<std::string, int> instruments;
     std::vector<int> eventVoice;
     std::vector<std::uint32_t> unison;

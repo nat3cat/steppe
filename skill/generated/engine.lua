@@ -1554,6 +1554,7 @@ q = nil
 ---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
 ---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
+---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field new_track? boolean Use a new channel for this performance. (default: false)
 ---@field track? string a channel for a new performance id, e.g. "tr_1".
 ---@field position? number Start in quarter beats.
@@ -1564,6 +1565,9 @@ q = nil
 ---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
 ---@field mix? boolean Audition in the arrangement on item, track or new_track. Always on for a lane. (default: false)
 ---@field event? integer Solo a dry event from music.check, 1-based.
+---@field key? integer Try a MIDI key on one named instrument, even without a phrase.
+---@field velocity? number Strike velocity with key, default 1.
+---@field hold? number Seconds to hold key before release, default 0.35.
 ---@field preview? boolean (default: true)
 ---@field include_audio? boolean
 ---@field loop? boolean Repeat an in-memory audition until stopped or replaced. (default: false)

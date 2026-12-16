@@ -82,6 +82,11 @@ struct Player {
         };
         const auto seconds = [&](int i) { return (offset + i) / rate; };
         switch (n.op) {
+            case Op::Stereo:
+                return true;  // its two operands are the voice outputs
+            case Op::Balance:
+                map([&](int i) { return a[i] * std::sqrt(1 + n.x * std::clamp(b[i], -1., 1.)); });
+                break;
             case Op::Number:
                 fill(n.x);
                 break;
@@ -94,6 +99,24 @@ struct Player {
             case Op::Velocity:
                 fill(note.velocity);
                 break;
+            case Op::Offset:
+                fill(note.offset);
+                break;
+            case Op::ByKey:
+                fill(plan.maps[static_cast<std::size_t>(n.x)].values[note.pitch]);
+                break;
+            case Op::OneShot: {
+                const auto length = time::samplesAt(n.a >= 0 ? a[0] : n.x, rate);
+                const auto end = note.end - note.start;
+                // The output has its own short taper. Account for it here
+                // so that a hit ends the same way on a short and a long key.
+                map([&](int i) {
+                    const auto frame = offset + i + 1;
+                    const double fade = std::max(1., std::min(.002 * rate, double(end - frame)));
+                    return std::clamp(double(length - frame) / fade, 0., 1.);
+                });
+                break;
+            }
             case Op::Sample:
                 map([&](int i) { return readMaterial(*plan.input, a[i], static_cast<int>(n.x)); });
                 break;
@@ -229,6 +252,10 @@ struct Player {
                 bool solo = false, audio::AudioData* sends = nullptr) {
         const auto& event = plan.score.events[index];
         const auto& nodes = plan.voices[plan.eventVoice[index]].nodes;
+        const auto& root = nodes.back();
+        const auto mono = static_cast<int>(nodes.size()) - 1;
+        const auto l = root.op == Op::Stereo ? root.a : mono;
+        const auto r = root.op == Op::Stereo ? root.b : mono;
         states.assign(nodes.size(), {});
         values.resize(nodes.size());
         // Keep a hit stable when an earlier note or a tonal partial is added.
@@ -262,17 +289,18 @@ struct Player {
                 const auto frame = (solo ? 0 : event.start) + offset + i;
                 // Short end taper even on an un-enveloped oscillator. Preserve
                 // sharp attacks for drums and the first few samples of noise.
-                const double value =
-                    values.back()[i] * std::min(1., (length - 1 - offset - i) / (.002 * rate));
-                if (std::abs(value) > 1e6)
+                const auto taper = std::min(1., (length - 1 - offset - i) / (.002 * rate));
+                const auto x = values[l][i] * taper;
+                const auto y = values[r][i] * taper;
+                if (std::max(std::abs(x), std::abs(y)) > 1e6)
                     return Error("music.signal", "signal magnitude exceeds 1e6", "/source",
                                  "scale the voice to approximately -1..1")
                         .withLoc({event.line, 1});
-                audio.channels[0][frame] += static_cast<float>(value * left);
-                audio.channels[1][frame] += static_cast<float>(value * right);
+                audio.channels[0][frame] += static_cast<float>(x * left);
+                audio.channels[1][frame] += static_cast<float>(y * right);
                 if (sends) {
-                    sends->channels[0][frame] += static_cast<float>(value * left * event.send);
-                    sends->channels[1][frame] += static_cast<float>(value * right * event.send);
+                    sends->channels[0][frame] += static_cast<float>(x * left * event.send);
+                    sends->channels[1][frame] += static_cast<float>(y * right * event.send);
                 }
             }
         }

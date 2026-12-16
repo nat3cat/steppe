@@ -109,7 +109,7 @@ Kind: `edit`. Exposure: `internal`.
 
 Compile a music score, list controls and trace notes at a beat.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. No audio render. at is a relative beat. active lists up to 64 sounding events, including release but excluding shared echo and room tails. Line numbers start at 1. report(name, value) adds results under report, even with no notes. With input, try report('Chord', pitches(0)) or report('Attacks', hits(.5, .1)). Give env or automation_item to check a drawing and inspect points, lane, blocked and the value at an optional beat.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. No audio render. at is a relative beat. active lists up to 64 sounding events, including release but excluding shared echo and room tails. Line numbers start at 1. instrument_keys lists playable MIDI keys for voices with sparse by_key maps. Try one with music.preview and key. report(name, value) adds results under report, even with no notes. With input, try report('Chord', pitches(0)) or report('Attacks', hits(.5, .1)). Give env or automation_item to check a drawing and inspect points, lane, blocked and the value at an optional beat.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -356,7 +356,7 @@ Result:
 
 Turn one named voice into a playable, polyphonic DSP instrument.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. target source (default) returns checked DSP text. library installs a distinct script without replacing edits. track also adds a new channel with this instrument. copy_notes adds editable MIDI of the named voice, folding gain into velocity. The channel and notes undo together. The library script stays. Only connected knobs become parameters. Echo, room and event pans stay in the original score. Track creation requires Script Player. A voice reading sample() reports requires_material. Installation saves the selected interval beside the script and returns properties.material for the new instance.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. target source (default) returns checked DSP text. library installs a distinct script without replacing edits. track also adds a new channel with this instrument. copy_notes adds editable MIDI of the named voice, folding gain into velocity. The channel and notes undo together. The library script stays. Only connected knobs become parameters. by_key maps and stereo signals travel with the voice. Nonzero sample offsets cannot be copied as MIDI. Echo, room and event pans stay in the original score. Track creation requires Script Player. A voice reading sample() reports requires_material. Installation saves the selected interval beside the script and returns properties.material for the new instance.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -554,7 +554,7 @@ Result:
 
 Hear a Lua music score before editing, with inline audio.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. MP3 at 48 kHz by default. preview false gives project-rate float WAV. Dry by default, with a neutral voice for MIDI. To hear the arrangement with the proposed take, set mix true and give item, track or new_track. MIDI then needs an instrument on the track. Give env or automation_item to hear a drawing in the mix. No project edits. peak is linear before encoding. include_audio defaults to true except for jobs or play. Preview files go in renders/auditions. With play true, audition the source on the running device instead. Stop with audition.stop or replace with another audition.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. MP3 at 48 kHz by default. preview false gives project-rate float WAV. Dry by default, with a neutral voice for MIDI. Try one instrument with key and optional velocity and hold, without installing or scheduling it. To hear the arrangement with the proposed take, set mix true and give item, track or new_track. MIDI then needs an instrument on the track. Give env or automation_item to hear a drawing in the mix. No project edits. peak is linear before encoding. include_audio defaults to true except for jobs or play. Preview files go in renders/auditions. With play true, audition the source on the running device instead. Stop with audition.stop or replace with another audition.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -570,6 +570,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `automation_item` | string |  |  |  | Regenerate this automation item. id, e.g. "ai_1". |
 | `cover` | boolean |  |  | false | Allow an item to mask a varying envelope. Underlying points remain intact. |
 | `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
+| `instrument` | string |  |  |  | The voice name. Omit for a single named instrument. |
 | `new_track` | boolean |  |  | false | Use a new channel for this performance. |
 | `track` | string |  |  |  | a channel for a new performance id, e.g. "tr_1". |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
@@ -580,6 +581,9 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `recall` | boolean |  |  | false | Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. |
 | `mix` | boolean |  |  | false | Audition in the arrangement on item, track or new_track. Always on for a lane. |
 | `event` | integer |  | 1.0.. |  | Solo a dry event from music.check, 1-based. |
+| `key` | integer |  | 0.0..127.0 |  | Try a MIDI key on one named instrument, even without a phrase. |
+| `velocity` | number |  | 0.0..1.0 |  | Strike velocity with key, default 1. |
+| `hold` | number |  | 0.01..8.0 |  | Seconds to hold key before release, default 0.35. |
 | `preview` | boolean |  |  | true |  |
 | `include_audio` | boolean |  |  |  |  |
 | `loop` | boolean |  |  | false | Repeat an in-memory audition until stopped or replaced. |
@@ -607,6 +611,24 @@ Kind: `action`. Exposure: `mcp-exec`.
 {
   "source": "emit(sine(550)*decay(.16),0,1)",
   "length": 1
+}
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
+**Tap a mapped pad** (`empty`)
+
+```json
+{
+  "source": "instrument('Kit',sine(by_key({C2=110,D2=340}))*decay(.05)*oneshot(.3))",
+  "key": 38,
+  "hold": 0.02
 }
 
 ```

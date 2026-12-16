@@ -23,7 +23,7 @@ struct Builder {
     std::size_t memory = 0;
     std::size_t measuredFrames = 0;
     std::size_t spectrumFrames = 0;
-    int windows = 0;
+    int windows = 0, keyMaps = 0;
     std::size_t reportEntries = 0, reportBytes = 0;
     int instructions = 0;
     int midiVoice = -1;
@@ -58,6 +58,7 @@ std::string name(lua_State* L, int index);
 int node(lua_State* L, Node n);
 int signal(lua_State* L, int index);
 int pushSignal(lua_State* L, int id);
+int pushOperation(lua_State* L, Node n);
 void bindScore(lua_State* L);
 void bindInput(lua_State* L);
 void bindCurve(lua_State* L);

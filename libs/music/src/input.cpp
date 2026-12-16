@@ -28,7 +28,7 @@ int sample(lua_State* L) {
     const double channel = lua_isnoneornil(L, 2) ? 0 : number(L, 2);
     if (channel != 0 && channel != 1 && channel != 2)
         return luaL_argerror(L, 2, "choose 0 for mono, 1 for left or 2 for right");
-    return pushSignal(L, node(L, {Op::Sample, signal(L, 1), -1, channel}));
+    return pushOperation(L, {Op::Sample, signal(L, 1), -1, channel});
 }
 
 struct Level {

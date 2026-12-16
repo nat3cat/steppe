@@ -67,6 +67,34 @@ int pushSignal(lua_State* L, int id) {
     return 1;
 }
 
+// Pairs are a construction-time convenience. Lower each operator on its
+// two channels independently, sharing all mono inputs. At render time
+// only the final root can be a pair, and there is no per-node width test.
+int pushOperation(lua_State* L, Node n) {
+    Node right = n;
+    bool stereo = false;
+    auto split = [&](int& a, int& b) {
+        if (a < 0) return;
+        const auto& input = builder(L).nodes[a];
+        if (input.op == Op::Stereo) {
+            a = input.a;
+            b = input.b;
+            stereo = true;
+        }
+    };
+    split(n.a, right.a);
+    split(n.b, right.b);
+    split(n.c, right.c);
+    if (n.op == Op::Balance) {
+        n.x = -1;
+        right.x = 1;
+        stereo = true;
+    }
+    const auto left = node(L, n);
+    if (!stereo) return pushSignal(L, left);
+    return pushSignal(L, node(L, {Op::Stereo, left, node(L, right)}));
+}
+
 namespace {
 constexpr size_t kBytes = 8 * 1024 * 1024;
 constexpr int kHookStep = 1000;
@@ -139,6 +167,21 @@ int operation(lua_State* L) {
     const auto op = static_cast<Op>(lua_tointeger(L, lua_upvalueindex(1)));
     Node n{op};
     switch (op) {
+        case Op::Stereo:
+            arity(L, 2, 2, "use stereo(left, right)");
+            n.a = signal(L, 1);
+            n.b = signal(L, 2);
+            if (builder(L).nodes[n.a].op == Op::Stereo || builder(L).nodes[n.b].op == Op::Stereo)
+                return fail(L, "music.stereo",
+                            "stereo needs two mono signals. Split a pair with channels(signal)");
+            return pushSignal(L, node(L, n));
+        case Op::Balance:
+            arity(L, 2, 2, "use pan(signal, position)");
+            n.a = signal(L, 1);
+            n.b = signal(L, 2);
+            if (builder(L).nodes[n.b].op == Op::Stereo)
+                return fail(L, "music.stereo", "pan needs one position from -1 to 1");
+            break;
         case Op::Noise:
             arity(L, 0, 0, "use noise()");
             break;
@@ -181,7 +224,15 @@ int operation(lua_State* L) {
             n.a = signal(L, 1);
             break;
     }
-    return pushSignal(L, node(L, n));
+    return pushOperation(L, n);
+}
+int channels(lua_State* L) {
+    arity(L, 1, 1, "use local left, right = channels(signal)");
+    const int id = signal(L, 1);
+    const auto& n = builder(L).nodes[id];
+    pushSignal(L, n.op == Op::Stereo ? n.a : id);
+    pushSignal(L, n.op == Op::Stereo ? n.b : id);
+    return 2;
 }
 void bindOp(lua_State* L, const char* key, Op op, bool method = false) {
     lua_pushinteger(L, static_cast<int>(op));
@@ -200,6 +251,10 @@ void bindSignals(lua_State* L) {
     bindOp(L, "__pow", Op::Pow, true);
     bindOp(L, "__unm", Op::Neg, true);
     lua_pop(L, 1);
+    lua_pushcfunction(L, channels);
+    lua_setglobal(L, "channels");
+    bindOp(L, "stereo", Op::Stereo);
+    bindOp(L, "pan", Op::Balance);
     bindOp(L, "sine", Op::Sine);
     bindOp(L, "saw", Op::Saw);
     bindOp(L, "triangle", Op::Triangle);
@@ -225,6 +280,8 @@ void bindSignals(lua_State* L) {
     lua_setglobal(L, "pitch");
     pushSignal(L, node(L, {Op::Velocity}));
     lua_setglobal(L, "velocity");
+    pushSignal(L, node(L, {Op::Offset}));
+    lua_setglobal(L, "offset");
     lua_pushnumber(L, std::numbers::pi);
     lua_setglobal(L, "pi");
     lua_pushnumber(L, 2 * std::numbers::pi);
@@ -413,8 +470,9 @@ Result<Program> compile(std::string_view source, const Context& c,
                          std::to_string(kWorkLimit) + "). " + who + " uses " +
                          std::to_string(first.samples),
                      "/source",
-                     "use music.check to compare voices, then shorten notes or simplify the "
-                     "busiest voices")
+                     "compare voices with music.check, then shorten notes, releases or oneshot "
+                     "lengths, "
+                     "or simplify the busiest voices")
             .withLoc({first.line, 1});
     }
     return Program(std::make_shared<const Plan>(std::move(b.plan)));

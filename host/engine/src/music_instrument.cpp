@@ -17,6 +17,14 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
                          const std::string& target, bool copyNotes, double length) {
     auto voice = music::instrument(program, name);
     if (!voice) return voice.error();
+    if (copyNotes && voice->usesOffset) {
+        for (const auto& event : program.score().events)
+            if (event.instrument == voice->name && event.gain > 0 && event.offset != 0)
+                return Error("music.offset", "MIDI cannot carry the sample offset of each strike",
+                             "/copy_notes",
+                             "map slices with by_key or make an instrument without copying notes")
+                    .withLoc({event.line, 1});
+    }
     SUPPLE_TRY(dsp_commands::checkInstrument(voice->source, voice->id));
     Live live;
     live.instrument = std::move(*voice);
@@ -50,7 +58,8 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
     int count = 0, polyphony = 0;
     std::sort(edges.begin(), edges.end());
     for (const auto& edge : edges) polyphony = std::max(polyphony, count += edge.second);
-    live.params["voice_limit"] = std::clamp(polyphony, 8, 64);
+    live.params["voice_limit"] =
+        std::clamp(polyphony, live.instrument.mappedKeys.empty() ? 8 : 16, 64);
     live.params["output_gain"] = std::min(1., peak * program.score().master);
     if (polyphony > 64)
         live.warnings.push_back("More than 64 simultaneous voices. Older notes will be stolen.");
@@ -119,6 +128,12 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
                                {"script", voice.script},
                                {"parameters", Value::object()}});
     for (const auto& [name, key] : voice.parameters) out["parameters"][name] = key;
+    if (!voice.mappedKeys.empty()) {
+        auto keys = Value::array();
+        for (int key : voice.mappedKeys) keys.push_back(key);
+        out["mapped_keys"] = std::move(keys);
+    }
+    if (voice.usesOffset) out["live_offset"] = 0.;
     if (voice.material) {
         out["requires_material"] = true;
         out["material_seconds"] = voice.material->seconds();

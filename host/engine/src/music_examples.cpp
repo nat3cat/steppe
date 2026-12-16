@@ -230,6 +230,86 @@ for i, step in ipairs({1, 3, 5, 2, 4, 3}) do
     play(air, at, key, beats/5, 0.34, rand(-0.6,0.6))
 end
 room(1.9, 0.26))lua"},
+    {"Pocket kit", "Cut eight drum pads from the attacks of a recording",
+     R"lua(-- A little drum machine, starting on C2. Choose Material to
+-- replace the wooden blocks with attacks from a recording.
+local function pocketKit(speed, spread)
+    local sound, gate
+    if input_frames > 0 then
+        local found = hits(0.5, 0.08)
+        local starts, lengths, trims = {}, {}, {}
+        for i = 1, 8 do
+            local key = 35 + i
+            -- Spread the pads across the whole performance.
+            local n = 1 + math.floor((i-1) * math.max(1, (#found-1)/7))
+            local p = found[n]
+            local at = p and p.seconds or (i-1) * input_seconds / 8
+            local stop = p and found[n+1]
+            local width = (stop and stop.seconds or input_seconds) - at
+            local _, peak = level(at, 0.18)
+            starts[key] = at
+            lengths[key] = math.max(0.01, math.min(width, 0.24))
+            trims[key] = 0.8 / math.max(peak, 0.1)
+        end
+        local x = t * speed
+        local length = by_key(lengths)
+        local edge = max(0, min(1, (length-x)*300))
+        sound = sample(by_key(starts) + x) * by_key(trims) * edge
+        gate = oneshot(length)
+    else
+        local f = by_key({C2=82,["C#2"]=230,D2=750,Eb2=165,
+                          E2=415,F2=310,["F#2"]=494,G2=622})
+        local block = sine(f*speed*(1+0.8*decay(0.009)))
+        sound = block + noise()*decay(0.005)
+        gate = oneshot(0.25)
+    end
+    local side = by_key({C2=0,["C#2"]=-0.2,D2=0.5,Eb2=0.2,
+                         E2=-0.7,F2=-0.4,["F#2"]=0.4,G2=0.7})
+    return pan(sound * gate * decay(0.07), side * spread)
+end
+
+-- @example
+local tune = knob("Tune", 1, 0.5, 2)
+local width = knob("Width", 0.75, 0, 1)
+local kit = instrument("Pocket kit", pocketKit(tune, width))
+for i, pad in ipairs({1,0,3,5, 2,0,3,0, 1,4,3,6, 2,0,8,7}) do
+    if pad > 0 then
+        local at = (i-1) * beats/16
+        play(kit, at, 35+pad, beats/32, {gain=pad<3 and 0.48 or 0.3})
+    end
+end
+room(0.62, 0.14))lua"},
+    {"Pollen", "Scatter stereo grains along a path through a recording",
+     R"lua(-- A cloud of grains. With Material, the cloud drifts through
+-- a recording. Each grain gets a start time of its own.
+local function pollen()
+    local x = offset + t * pitch/hz("C4")
+    local signal
+    if input_frames > 0 then
+        signal = stereo(sample(x, 1), sample(x, 2))
+        local _, peak = level(0, input_seconds)
+        signal = signal / math.max(peak, 0.08)
+    else
+        signal = sine(stereo(pitch, pitch*1.008))
+            + 0.35 * sin(tau*3*pitch*(t + offset))
+    end
+    return signal * sin(pi*t/0.16)^2 * oneshot(0.16)
+end
+
+-- @example
+local spread = control("Scatter", 0.05, 0, 0.25)
+local count = math.floor(control("Density", 68, 12, 160))
+local grain = instrument("Pollen", pollen())
+local keys = {48, 55, 60, 62, 67, 72}
+local size = input_frames > 0 and math.max(0, input_seconds-0.24) or 1
+for i = 0, count-1 do
+    local u = i/count
+    local start = math.max(0, math.min(1, u + rand(-spread, spread)))
+    local key = keys[1 + math.floor(rand(#keys))]
+    play(grain, u*beats, key, math.min(0.04, beats/count),
+        {offset=start*size, gain=0.118, pan=rand(-0.9,0.9)})
+end
+room(1.8, 0.22))lua"},
     {"Countersteps", "Editable MIDI in two registers", R"lua(-- The preview plays a reference voice.
 -- Write to a track with an instrument to hear your own.
 local reach = control("Reach", 3, 1, 7)
