@@ -2548,7 +2548,8 @@ block regeneration. Check the recipe hash returned by `music.automate`
 before adopting its revision, including a first write. If another client
 replaced it before the window polled, keep the draft in conflict.
 
-The source uses `TextArea::lua` for optional syntax colours. The default
+The source uses `TextArea::lua` for optional syntax colours. It shares the
+Lua scanner with the music library and phrase diagnostics. The default
 path is unchanged. The highlighter falls back to plain text past 256 KiB.
 `TextArea::onUndoPoint` lets the panel group typing with the other draft
 edits. `Root::onShortcut` gives the panel first refusal for Ctrl+Enter and

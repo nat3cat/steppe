@@ -51,7 +51,7 @@ supple_add_library(gui-ui
   SOURCES ui/src/theme.cpp ui/src/canvas.cpp ui/src/node.cpp ui/src/root.cpp ui/src/widgets.cpp ui/src/gl.cpp
           ui/src/text_field.cpp ui/src/text_area.cpp ui/src/controls.cpp ui/src/list.cpp ui/src/popup.cpp ui/src/scroll_view.cpp ui/src/forms.cpp
   DEPS supple::gui-platform supple::core-json
-  PRIVATE_DEPS SDL3::SDL3 gui-nanovg)
+  PRIVATE_DEPS SDL3::SDL3 gui-nanovg supple::lua-source)
 target_include_directories(gui-ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui/include)
 
 # Actions, keymaps, macros (gui.md §6): no GL, testable without a window.

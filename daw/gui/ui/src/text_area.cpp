@@ -3,6 +3,7 @@
 #include "supple/ui/text_area.h"
 
 #include <SDL3/SDL_keycode.h>
+#include <supple/lua/source.h>
 
 #include <algorithm>
 #include <cctype>
@@ -52,49 +53,12 @@ std::size_t prevWord(const std::string& s, std::size_t i) {
 constexpr float kPad = 6.0f;
 constexpr auto kBurst = std::chrono::milliseconds(1000);
 
-// Lua's lexical classes, independent of the locale. A byte of a UTF-8
-// character counts as a letter, so no token starts or ends inside one.
-bool luaDigit(char c) { return c >= '0' && c <= '9'; }
-bool luaLetter(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' ||
-           (static_cast<unsigned char>(c) & 0x80);
-}
-bool luaSpace(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
-
 bool luaKeyword(std::string_view word) {
     static constexpr std::string_view kWords[] = {
         "and",      "break",  "do",   "else", "elseif", "end",  "false", "for",
         "function", "goto",   "if",   "in",   "local",  "nil",  "not",   "or",
         "repeat",   "return", "then", "true", "until",  "while"};
     return std::find(std::begin(kWords), std::end(kWords), word) != std::end(kWords);
-}
-
-// The end of the long bracket ([[…]], [=[…]=]) that opens at `i`, the end of
-// the text when it is not closed; `i` when none opens there.
-std::size_t luaLongBracket(const std::string& s, std::size_t i) {
-    if (i >= s.size() || s[i] != '[') return i;
-    std::size_t open = i + 1;
-    while (open < s.size() && s[open] == '=') ++open;
-    if (open >= s.size() || s[open] != '[') return i;
-    const std::string close = "]" + std::string(open - i - 1, '=') + "]";
-    const std::size_t at = s.find(close, open + 1);
-    return at == std::string::npos ? s.size() : at + close.size();
-}
-
-// The end of the quoted string that opens at `i`: past its closing quote, or
-// at the end of the line when it is not closed.
-std::size_t luaQuoted(const std::string& s, std::size_t i) {
-    const char quote = s[i++];
-    while (i < s.size() && s[i] != '\n') {
-        if (s[i] == quote) return i + 1;
-        if (s[i++] != '\\' || i >= s.size()) continue;
-        const char escaped = s[i++];  // a quote or a newline here does not end the string
-        if (escaped == 'z')           // \z skips the space after it, newlines too
-            while (i < s.size() && luaSpace(s[i])) ++i;
-        else if (escaped == '\r' && i < s.size() && s[i] == '\n')
-            ++i;
-    }
-    return i;
 }
 
 // A syntax colour, drawn toward the ink: quieter, and it reads on both themes.
@@ -125,59 +89,39 @@ void TextArea::lexLua() {
     if (!spansStale_) return;
     spansStale_ = false;
     spans_.clear();
-    const std::string& s = text_;
-    if (s.size() > kLuaMaxBytes) return;
-    std::size_t i = 0;
-    auto add = [&](std::size_t end, Syntax kind) {
-        spans_.push_back({i, end, kind});
-        i = end;
+    if (text_.size() > kLuaMaxBytes) return;
+    const std::string_view s = text_;
+    // A call: its arguments, a table or a string follow the name on the line.
+    auto called = [s](std::size_t at) {
+        while (at < s.size() && (s[at] == ' ' || s[at] == '\t')) ++at;
+        const char after = at < s.size() ? s[at] : '\0';
+        return after == '(' || after == '{' || after == '"' || after == '\'' ||
+               (after == '[' && at + 1 < s.size() && (s[at + 1] == '[' || s[at + 1] == '='));
     };
-    while (i < s.size()) {
-        const char ch = s[i];
-        const char next = i + 1 < s.size() ? s[i + 1] : '\0';
-        if (ch == '-' && next == '-') {
-            std::size_t end = luaLongBracket(s, i + 2);
-            if (end == i + 2) end = std::min(s.find('\n', i), s.size());
-            add(end, Syntax::Comment);
-        } else if (ch == '"' || ch == '\'') {
-            add(luaQuoted(s, i), Syntax::String);
-        } else if (ch == '[') {
-            if (const std::size_t end = luaLongBracket(s, i); end != i)
-                add(end, Syntax::String);
-            else
-                ++i;
-        } else if (luaDigit(ch) || (ch == '.' && luaDigit(next))) {
-            const bool hex = ch == '0' && (next == 'x' || next == 'X');
-            std::size_t end = i + 1;
-            while (end < s.size()) {
-                const char lower = static_cast<char>(s[end - 1] | 0x20);
-                const bool exponent = lower == (hex ? 'p' : 'e');
-                if (!luaDigit(s[end]) && !luaLetter(s[end]) && s[end] != '.' &&
-                    !(exponent && (s[end] == '+' || s[end] == '-')))
-                    break;
-                ++end;
-            }
-            add(end, Syntax::Number);
-        } else if (ch == '.') {
-            while (i < s.size() && s[i] == '.') ++i;  // "..5" joins, it is not ".5"
-        } else if (luaLetter(ch)) {
-            std::size_t end = i + 1;
-            while (end < s.size() && (luaLetter(s[end]) || luaDigit(s[end]))) ++end;
-            if (luaKeyword(std::string_view(s).substr(i, end - i))) {
-                add(end, Syntax::Keyword);
-                continue;
-            }
-            // A call: its arguments, a table or a string follow on the line.
-            std::size_t at = end;
-            while (at < s.size() && (s[at] == ' ' || s[at] == '\t')) ++at;
-            const char after = at < s.size() ? s[at] : '\0';
-            if (after == '(' || after == '{' || after == '"' || after == '\'' ||
-                (after == '[' && at + 1 < s.size() && (s[at + 1] == '[' || s[at + 1] == '=')))
-                add(end, Syntax::Call);
-            else
-                i = end;
-        } else {
-            ++i;
+    using supple::lua::source::Kind;
+    supple::lua::source::Scanner scanner(text_);
+    while (const auto token = scanner.next()) {
+        auto add = [&](Syntax kind) { spans_.push_back({token->begin, token->end, kind}); };
+        switch (token->kind) {
+            case Kind::Name:
+                if (luaKeyword(s.substr(token->begin, token->end - token->begin)))
+                    add(Syntax::Keyword);
+                else if (called(token->end))
+                    add(Syntax::Call);
+                break;
+            case Kind::Number:
+                add(Syntax::Number);
+                break;
+            case Kind::String:
+            case Kind::LongString:
+                add(Syntax::String);
+                break;
+            case Kind::Comment:
+            case Kind::LongComment:
+                add(Syntax::Comment);
+                break;
+            case Kind::Symbol:
+                break;
         }
     }
 }

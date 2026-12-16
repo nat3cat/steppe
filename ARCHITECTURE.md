@@ -62,6 +62,7 @@ such as opening dialogs are not all engine commands.
 | tuning | `libs/optimize` | CMA-ES for the patch optimizer | `docs/specs/optimizer.md` |
 | music code | `libs/music` (`music-code`), `host/engine/src/music_*` | offline score compiler, signal graphs and DSP script generation. The engine commits a performance and its recipe together | ADR-0121, `docs/specs/music-code.md` |
 | control | `libs/command-bus`, `libs/control-protocol`, `mcp/` | registry, dispatch, shared CLI and error encoding; JSON-RPC over Unix socket; MCP adapter | ADR-0007, `docs/specs/command-bus.md` |
+| Lua source | `libs/lua-source` | single-pass scanner shared by the text editor, music library and notation diagnostics | `docs/specs/music-code.md` |
 | scripting | `libs/lua-bus` (vendored PUC Lua 5.4) | sandboxed Lua scripts on the bus: generated bindings, `q.batch` transactions, `q.on` subscriptions; `script.run` | ADR-0006 |
 | diagnostics | `libs/diagnostics-context`, `libs/diagnostics-capture`, `libs/image-identity` (both GPL, DAW only), `host/diagnostics` | the execution table (which owned thread has which role, later which plug-in entry each instance is in) and the crash-report supervisor that reads it from outside the failing process; local reports only | ADR-0083, `docs/specs/diagnostics.md` |
 | image | `libs/rgba-png` (GPL, DAW only) | shared private top-to-bottom RGBA8 PNG encoder (filter 0, system zlib) for GUI snapshots and `dsp.preview`, written as atomic files | `docs/specs/gui.md`, `docs/specs/sandbox.md` |

@@ -14,6 +14,7 @@
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/json/utf8.h"
+#include "supple/lua/source.h"
 
 namespace supple::engine::music_code {
 namespace {
@@ -114,51 +115,15 @@ const auto& headerSchema() {
 std::size_t functionsEnd(std::string_view s) {
     constexpr std::string_view marker = "-- @example";
     if (s.find(marker) == s.npos) return 0;
-    auto longEnd = [&](std::size_t at) {
-        if (at >= s.size() || s[at] != '[') return at;
-        const auto open = s.find_first_not_of('=', at + 1);
-        if (open == s.npos || s[open] != '[') return at;
-        const auto width = open - at + 1;
-        for (auto pos = s.find(']', open + 1); pos != s.npos; pos = s.find(']', pos + 1)) {
-            const auto end = s.find_first_not_of('=', pos + 1);
-            if (end == s.npos) break;
-            if (s[end] == ']' && end - pos + 1 == width) return end + 1;
-        }
-        return s.size();
-    };
-    std::size_t line = 0;
-    for (std::size_t i = 0; i < s.size();) {
-        if (s[i] == '\n' || s[i] == '\r') {
-            line = ++i;
-        } else if (s[i] == '\'' || s[i] == '"') {
-            const char quote = s[i++];
-            while (i < s.size()) {
-                const char ch = s[i++];
-                if (ch == quote || ch == '\n' || ch == '\r') break;
-                if (ch != '\\' || i == s.size()) continue;
-                const char escape = s[i++];
-                if (escape == 'z') {
-                    while (i < s.size() && (s[i] == ' ' || (s[i] >= '\t' && s[i] <= '\r'))) ++i;
-                } else if (escape == '\r' && i < s.size() && s[i] == '\n')
-                    ++i;
-            }
-        } else if (s.substr(i, 2) == "--") {
-            const auto end = longEnd(i + 2);
-            if (end != i + 2) {
-                i = end;
-                continue;
-            }
-            const auto eol = std::min(s.size(), s.find_first_of("\r\n", i));
-            if (s.substr(i, marker.size()) == marker &&
-                s.substr(line, i - line).find_first_not_of(" \t") == s.npos &&
-                s.substr(i + marker.size(), eol - i - marker.size()).find_first_not_of(" \t") ==
-                    s.npos)
-                return s.substr(0, line).find_first_not_of(" \t\r\n") == s.npos ? 0 : line;
-            i = eol;
-        } else if (const auto end = longEnd(i); end != i)
-            i = end;
-        else
-            ++i;
+    lua::source::Scanner scan(s);
+    while (const auto token = scan.next()) {
+        if (token->kind != lua::source::Kind::Comment) continue;
+        const auto comment = s.substr(token->begin, token->end - token->begin);
+        const auto line = token->begin - static_cast<std::size_t>(token->loc.column - 1);
+        if (comment.starts_with(marker) &&
+            comment.find_first_not_of(" \t", marker.size()) == s.npos &&
+            s.substr(line, token->begin - line).find_first_not_of(" \t") == s.npos)
+            return s.substr(0, line).find_first_not_of(" \t\r\n") == s.npos ? 0 : line;
     }
     return 0;
 }

@@ -41,6 +41,7 @@ MIT_LIBRARIES = {"core-base", "core-json", "core-schema", "core-params",
 # checks the link graph of the targets it can see; this checks the files, which also covers
 # a plug-in built in isolation. Keep the target names there equal to these.
 GPL_ONLY_LIBRARIES = {
+    "lua-source": ("supple/lua/source.h",),
     "music-code": ("supple/music/",),
     "diagnostics-context": ("supple/diagctx/", "diagctx::"),
     "diagnostics-capture": ("supple/diagcap/",),
