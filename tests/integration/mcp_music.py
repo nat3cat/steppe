@@ -291,6 +291,12 @@ def main():
             pitch, saw, filtered = path_info["stages"]
             assert pitch["value"] == 440 and not pitch["listen"]
             assert saw["listen"] and len(saw["bins"]) == 12 and filtered["bypass"]
+            close = mirrored(run("trace", **bell, bins=48, seconds=.02, window_seconds=.001))
+            assert close["peak"] == path_info["peak"]
+            assert close["window"] == {"first_frame": 936, "frames": 48}
+            for wide, stage in zip(path_info["stages"], close["stages"]):
+                assert stage["id"] == wide["id"]
+                assert stage["bins"][24][2] == wide["value"]
             inside = run("preview", **bell, tap=saw["id"], preview=False)
             assert inside["content"][1]["mimeType"] == "audio/wav"
             raw = mirrored(run("preview", **bell, without=filtered["id"], preview=False))

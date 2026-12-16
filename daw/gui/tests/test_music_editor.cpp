@@ -5820,4 +5820,102 @@ TEST_CASE("music stage: with audio off the inspector never offers an unheard edi
     CHECK(f.code().text() == stageTune);
 }
 
+TEST_CASE(
+    "music stage: close up the same three cycles during a trial without restarting the note") {
+    for (bool small : {true, false}) {
+        CAPTURE(small);
+        InsideStudio f(small);
+        if (!f.music) return;
+        f.inspect();
+        const auto key = f.music->draftKey();
+        const auto head = f.app->head().version;
+        f.reach("Sine");
+        CHECK(f.text("music.trace.zoom") == "Zoom");
+        f.click("music.trace.zoom");
+        f.settle();
+        CHECK(f.text("music.trace.zoom") == "Full note");
+        const auto read = f.text("music.trace.rows");
+        INFO(read);
+        CHECK(read.starts_with("Sine"));
+        CHECK(read.find("150 ms") != std::string::npos);
+        if (!small) gui::test::snapshot(f.r(), "music-stage-sine.png");
+        f.compare();
+        f.click("music.trace.option.3");
+        f.settle();
+        REQUIRE(f.app->auditionStatus().playing);
+        REQUIRE(f.node("music.trace.use").enabled);
+        CHECK(f.text("music.trace.rows").starts_with("Square"));
+        CHECK(f.text("music.trace.rows").find("150 ms") != std::string::npos);
+        const auto scope = f.text("music.trace.info");
+        if (small) gui::test::snapshot(f.r(), "music-stage-square.png");
+
+        f.r().key(SDLK_RIGHTBRACKET, 0);
+        f.settle();
+        CHECK(f.app->auditionStatus().playing);
+        const auto later = f.text("music.trace.rows");
+        CHECK(later.starts_with("Square"));
+        CHECK(later.find("161.") != std::string::npos);
+        CHECK(f.text("music.trace.info") == scope);
+        CHECK(f.node("music.trace.use").enabled);
+        f.r().key(SDLK_LEFTBRACKET, 0);
+        f.settle();
+        CHECK(f.text("music.trace.rows").find("150 ms") != std::string::npos);
+
+        // Zoom and audition can complete in either order.
+        f.r().key(SDLK_Z, 0);
+        f.r().key(SDLK_D, 0);
+        f.settle();
+        CHECK(f.text("music.trace.zoom") == "Zoom");
+        CHECK_FALSE(f.node("music.trace.use").enabled);
+        f.r().key(SDLK_RIGHT, 0);
+        f.r().key(SDLK_Z, 0);
+        f.settle();
+        CHECK(f.text("music.trace.rows").starts_with("Triangle"));
+        CHECK(f.text("music.trace.zoom") == "Full note");
+        f.r().key(SDLK_D, 0);
+        f.settle();
+        CHECK(f.text("music.trace.rows").starts_with("Sine"));
+        f.r().key(SDLK_Z, 0);
+        f.r().key(SDLK_Z, 0);
+        f.r().key(SDLK_LEFT, 0);
+        f.settle();
+        CHECK(f.music->draftKey() == key);
+        CHECK(f.app->head().version == head);
+        REQUIRE(f.text("music.trace.rows").starts_with("Square"));
+        f.click("music.trace.use");
+        f.settle();
+        CHECK(f.code().text().find("square(pitch)") != std::string::npos);
+        f.r().key(SDLK_Z, ui::kCtrl);
+        f.settle();
+        CHECK(f.code().text() == stageTune);
+        CHECK(f.app->head().version == head);
+    }
+}
+
+TEST_CASE("music stage: click anywhere on the ruler and keep that moment across the two paths") {
+    InsideStudio f(true, false);
+    if (!f.music) return;
+    f.inspect("play(sine(pitch)*decay(.1),0,69,2)");
+    f.reach("Sine");
+    const auto b = f.node("music.trace.rows").bounds();
+    const auto x = b.x + 195 + (b.w - 195 - 83) * .75f;
+    const ui::Point point{x, b.y + 9};
+    f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = point, .button = 1});
+    f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = point, .button = 1});
+    f.r().pointer({.type = ui::PointerEvent::Type::Move, .pos = {b.x + 10, b.y + 9}});
+    f.settle();
+    CHECK(f.text("music.trace.zoom") == "Full note");
+    const auto read = f.text("music.trace.rows");
+    INFO(read);
+    CHECK(read.find("750 ms") != std::string::npos);
+    f.click("music.trace.detail");
+    f.settle();
+    CHECK(f.text("music.trace.zoom") == "Full note");
+    CHECK(f.text("music.trace.rows") == read);
+    f.click("music.trace.zoom");
+    f.settle();
+    CHECK(f.text("music.trace.zoom") == "Zoom");
+    CHECK(f.text("music.trace.rows").find("0 ms") != std::string::npos);
+    CHECK_FALSE(f.app->auditionStatus().playing);
+}
 }  // namespace

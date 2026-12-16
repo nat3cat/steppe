@@ -1724,6 +1724,7 @@ q = nil
 ---@field hold? number Seconds to hold key before release, default 0.35.
 ---@field bins? integer Waveform bins per stage. Each gives minimum, maximum and first sample. (default: 0)
 ---@field seconds? number Read each stage this many seconds after note-on. (default: 0.0)
+---@field window_seconds? number With bins, zoom in around seconds. Zero shows the full strike. Levels always measure the full strike. (default: 0.0)
 ---@field detail? boolean Show all operations, including constants and arithmetic. (default: false)
 ---@field first? integer First row in the path, from 1. (default: 1)
 ---@field limit? integer Rows to return. Use next for another page. (default: 16)

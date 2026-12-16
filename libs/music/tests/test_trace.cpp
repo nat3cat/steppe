@@ -6,6 +6,7 @@
 #include <supple/test/result.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 using namespace supple;
@@ -75,6 +76,89 @@ double peakOf(const audio::AudioData& audio) {
     for (const auto& channel : audio.channels)
         for (float x : channel) peak = std::max(peak, std::abs(static_cast<double>(x)));
     return peak;
+}
+
+TEST_CASE("trace: waveform extrema follow values outside the unit interval") {
+    Rig r;
+    const auto p = r.program("play(sine(-pitch),0,69,1)");
+    for (const auto span : {0., .01}) {
+        const auto trace = requireValue(music::trace(p, kFirst, 5, .05, {}, span));
+        for (const auto op : {"pitch", "neg"}) {
+            const auto row = stage(trace, op);
+            REQUIRE(row.bins.size() == 5);
+            for (const auto& bin : row.bins) {
+                CHECK(bin.low == row.value);
+                CHECK(bin.high == row.value);
+                CHECK(std::abs(bin.value) == 440.);
+            }
+        }
+    }
+}
+
+TEST_CASE("trace: a close-up measures the actual frames of the full stereo performance") {
+    Rig r;
+    const auto p = r.program(
+        "local v=lowpass(stereo(noise(),saw(189)),730) * decay(.21)\n"
+        "emit(v,0,1,.1)");
+    const auto full = look(p, kFirst, 128);
+    REQUIRE_FALSE(full.window);
+    const auto original = output(full);
+    REQUIRE(original.stereo);
+    const auto frames = full.event.end - full.event.start;
+    const auto rate = full.sampleRate;
+    const auto see = [&](double at, double span, int bins = 128) {
+        return requireValue(music::trace(p, kFirst, bins, at / rate, {}, span / rate));
+    };
+    for (const auto frame : {0., 4094.5, static_cast<double>(frames)}) {
+        CAPTURE(frame);
+        const auto detail = see(frame, 17);
+        const auto row = output(detail);
+        REQUIRE(detail.window);
+        CHECK(detail.seconds == full.seconds);
+        CHECK(detail.peak == full.peak);
+        CHECK(row.id == original.id);
+        CHECK(row.listen == original.listen);
+        CHECK(row.rms == original.rms);
+        CHECK(row.mean == original.mean);
+        CHECK(row.peak == original.peak);
+        CHECK(detail.window->frames == 17);
+        const auto first = frame == 0 ? 0 : frame < 4095 ? 4087 : frames - 17;
+        CHECK(detail.window->first == first);
+        REQUIRE(row.bins.size() == 17);
+        for (int i = 0; i < 17; ++i) {
+            const auto actual = output(look(p, kFirst, 0, (first + i) / rate));
+            REQUIRE(actual.right);
+            const auto& bin = row.bins[i];
+            CHECK(bin.value == actual.value);
+            CHECK(bin.low == std::min(actual.value, *actual.right));
+            CHECK(bin.high == std::max(actual.value, *actual.right));
+        }
+        const auto reduced = output(see(frame, 17, 5));
+        REQUIRE(reduced.bins.size() == 5);
+        for (int i = 0; i < 5; ++i) {
+            const auto start = (i * 17 + 4) / 5;
+            const auto end = ((i + 1) * 17 + 4) / 5;
+            const auto& bin = reduced.bins[i];
+            CHECK(bin.value == row.bins[start].value);
+            auto lo = bin.value, hi = bin.value;
+            for (int j = start; j < end; ++j) {
+                lo = std::min(lo, row.bins[j].low);
+                hi = std::max(hi, row.bins[j].high);
+            }
+            CHECK(bin.low == lo);
+            CHECK(bin.high == hi);
+        }
+    }
+    CHECK(see(300, .01).window->frames == 1);
+    CHECK(see(300, 3.05).window->frames == 4);
+    CHECK(see(300, 1e30).window->frames == frames);
+    CHECK(see(300, 32).window->first == 284);
+    (void)requireError(music::trace(p, kFirst, 64, 0, {}, -.1));
+    (void)requireError(music::trace(p, kFirst, 0, 0, {}, .1));
+    (void)requireError(music::trace(p, kFirst, 64, 0, {}, std::numeric_limits<double>::infinity()));
+    CHECK(requireError(music::trace(
+                           p, kFirst, 128, 0, [] { return true; }, .001))
+              .code == "job.cancelled");
 }
 
 TEST_CASE("trace: levels precede the event gain and taper, and bins share the note's axis") {

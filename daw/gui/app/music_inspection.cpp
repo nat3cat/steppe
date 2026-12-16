@@ -14,7 +14,14 @@ using namespace music_ui;
 bool MusicEditor::inspecting() const { return w_.inside && w_.inside->visible; }
 
 void MusicEditor::wireInspector() {
-    w_.inside->onPage = [this] { trace(); };
+    w_.inside->onPage = [this] { trace(true); };
+    // A closer view should never interrupt a playing note or withdraw the
+    // trial edit. Refresh the written path first for the next comparison.
+    w_.inside->onWindow = [this] {
+        if (!inspecting() || !checked_ || conflict_ || !valid()) return;
+        cancelTrace();
+        measurePath();
+    };
     w_.inside->onTry = [this](std::string stage, std::string operation) {
         auto r = strike_;
         r.stage = std::move(stage);
@@ -116,7 +123,7 @@ void MusicEditor::cancelTrace() {
     traceJob_.clear();
 }
 
-void MusicEditor::trace() {
+void MusicEditor::trace(bool paging) {
     cancelTrace();
     if (!inspecting() || !checked_ || conflict_ || !valid()) return;
     const auto events = result_.find("events")->asInt();
@@ -128,7 +135,7 @@ void MusicEditor::trace() {
         strike_ = {Action::Preview, 1};
     w_.phrase->setSelectedEvent(strike_.event);
     refresh();
-    w_.inside->pending();
+    w_.inside->pending(paging);
     measurePath();
 }
 
@@ -138,6 +145,7 @@ void MusicEditor::measurePath(const Value* patch) {
     addStrike(*args, strike_);
     if (patch) (*args)["patch"] = *patch;
     (*args)["bins"] = 128;
+    w_.inside->setWindow(*args);
     (*args)["detail"] = w_.inside->detail();
     (*args)["first"] = w_.inside->first();
     (*args)["limit"] = 64;
@@ -163,9 +171,10 @@ void MusicEditor::pollTrace() {
         w_.inside->failed(str(*error, "message") + "    " + str(*error, "hint"));
         return;
     }
-    if (str(*work, "status") == "done")
+    if (str(*work, "status") == "done") {
         w_.inside->display(*work->find("result"));
-    else
+        if (const auto* patch = w_.inside->trialPatch()) measurePath(patch);
+    } else
         w_.inside->failed("Measurement cancelled");
 }
 
@@ -179,7 +188,8 @@ void MusicEditor::heardStage(const Job& job, const Value& result, std::string& i
     w_.inside->heard(edit, r.noteWord.has_value());
     if (!edit) return;
     info = "Trying " + r.operation + "    ·    " + info;
-    measurePath(edit->find("patch"));
+    // A pending zoom will pick up the latest trial when it completes.
+    if (traceJob_.empty()) measurePath(edit->find("patch"));
 }
 
 // The inspector discards its offer on every new measurement, strike or

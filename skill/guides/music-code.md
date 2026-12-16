@@ -1338,6 +1338,10 @@ The change lasts for one preview. Your score stays intact.
 2. Read `stages` from source to output. A filter's `inputs` give the signal,
    cutoff in Hz and Q when present. Pass `seconds:0.025` to measure 25 ms
    into the attack. Add `bins:64` to see how it changes across the note.
+   If a fast oscillator fills every bin, add `window_seconds:0.01` to
+   look at just 10 ms around that point. Each bin gives the minimum,
+   maximum and first sample. `window.first_frame` counts from note-on.
+   The levels and the stage IDs still cover the full performance.
    On a resonator, `strike` has `at_start:true` because the value that set
    it ringing was sampled at the beginning of the note.
 3. Call `music.preview` with the same strike and `tap` set to a stage ID

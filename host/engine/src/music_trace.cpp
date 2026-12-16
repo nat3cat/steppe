@@ -78,6 +78,9 @@ Value describePath(const music::Trace& trace, bool detail, int first, int limit)
                                  {"first", first},
                                  {"total", count},
                                  {"stages", std::move(page)}});
+    if (trace.window)
+        result["window"] =
+            Value::object({{"first_frame", trace.window->first}, {"frames", trace.window->frames}});
     if (count - first >= limit) result["next"] = first + limit;
     return result;
 }

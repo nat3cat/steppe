@@ -38,10 +38,14 @@ struct TraceStage {
     // the program spells this particular stage in one editable place.
     std::vector<std::string> alternatives = {};
 };
+struct TraceWindow {
+    std::int64_t first, frames;  // zero-based, relative to note-on
+};
 struct Trace {
     Event event;
     double sampleRate = 0, seconds = 0, peak = 0, cursor = 0;
-    std::vector<TraceStage> stages;  // source order, operands before users
+    std::vector<TraceStage> stages;     // source order, operands before users
+    std::optional<TraceWindow> window;  // extent when a window was requested
 };
 struct Comparison {
     audio::AudioData audio;
@@ -69,9 +73,11 @@ Result<StageTrial> tryStage(std::string_view source, const Context&, const Strik
                             const std::function<bool()>& cancelled = {});
 
 // Trace the first sample at or after the requested time in seconds, measured
-// from note-on. Up to 128 optional min/max bins per stage share that axis.
+// from note-on. Up to 128 min/max bins share the note axis or a window
+// centred on that sample. Measuring a smaller window still visits every
+// sample and keeps the levels, addresses and listening decisions intact.
 Result<Trace> trace(const Program&, const Strike&, int bins = 0, double seconds = 0,
-                    const std::function<bool()>& cancelled = {});
+                    const std::function<bool()>& cancelled = {}, double windowSeconds = 0);
 // Listen at one stage, bypass it, or mute one edge into a sum. Addresses
 // are opaque. Audio keeps the level, pan and taper of the strike.
 Result<Comparison> compare(const Program&, const Strike&, Listen, std::string_view address,

@@ -397,7 +397,7 @@ struct Meter {
     std::vector<TraceBin> bins;
 
     void collect(std::int64_t first, std::span<const double> block, std::int64_t length,
-                 std::int64_t cursor) {
+                 std::int64_t cursor, TraceWindow window = {}) {
         if (first == 0 && !block.empty()) onset = block.front();
         count += static_cast<std::int64_t>(block.size());
         std::int64_t i = first;
@@ -421,13 +421,17 @@ struct Meter {
             if (i) difference += delta * delta;
             last = x;
             if (i == cursor) value = sample;
-            if (!bins.empty()) {
-                const auto bin =
-                    static_cast<std::size_t>(i * static_cast<std::int64_t>(bins.size()) / length);
+            if (!bins.empty() && i >= window.first && i < window.first + window.frames) {
+                const auto bin = static_cast<std::size_t>(
+                    (i - window.first) * static_cast<std::int64_t>(bins.size()) / window.frames);
                 auto& b = bins[bin];
-                if (b.low > b.high) b.value = sample;
-                b.low = std::min(b.low, sample);
-                b.high = std::max(b.high, sample);
+                // Frequencies, knob values and intermediate audio need not fit in ±1.
+                if (b.low > b.high) {
+                    b = {sample, sample, sample};
+                } else {
+                    b.low = std::min(b.low, sample);
+                    b.high = std::max(b.high, sample);
+                }
             }
             ++i;
         }
@@ -479,7 +483,7 @@ Result<int> detail::stageOrigin(const Program& program, const Strike& strike,
 }
 
 Result<Trace> trace(const Program& program, const Strike& strike, int bins, double seconds,
-                    const std::function<bool()>& cancelled) {
+                    const std::function<bool()>& cancelled, double windowSeconds) {
     if (bins < 0 || bins > 128)
         return Error("music.trace", "invalid waveform resolution", "/bins", "use 0..128 bins");
     auto selected = select(program, strike);
@@ -494,11 +498,22 @@ Result<Trace> trace(const Program& program, const Strike& strike, int bins, doub
                      "give seconds from the onset, within the strike and release");
     const auto cursor = std::min(
         path.frames - 1, static_cast<std::int64_t>(std::ceil(std::nextafter(seconds * rate, 0.))));
+    if (!std::isfinite(windowSeconds) || windowSeconds < 0 || (windowSeconds && !bins))
+        return Error("music.trace", "invalid waveform window", "/window_seconds",
+                     "give a duration in seconds with 1..128 bins, or omit the window");
+    TraceWindow window{0, path.frames};
+    if (windowSeconds > 0 && windowSeconds < path.frames / rate) {
+        const auto requested = std::ceil(std::nextafter(windowSeconds * rate, 0.));
+        window.frames =
+            std::clamp<std::int64_t>(static_cast<std::int64_t>(requested), 1, path.frames);
+        window.first =
+            std::clamp<std::int64_t>(cursor - window.frames / 2, 0, path.frames - window.frames);
+    }
     std::vector<Meter> readings(path.view.nodes.size());
-    const auto width = std::min<std::int64_t>(bins, path.frames);
+    const auto width = std::min<std::int64_t>(bins, window.frames);
     for (auto& m : readings) m.bins.resize(static_cast<std::size_t>(width), {1, -1, 0});
     path.view.collect = [&](int j, std::int64_t first, std::span<const double> block) {
-        readings[j].collect(first, block, path.frames, cursor);
+        readings[j].collect(first, block, path.frames, cursor, window);
     };
     SUPPLE_TRY(observe(plan, path.index, path.view, nullptr, cancelled));
     const auto moving = path.moving([&](int input) { return readings[input].peak; });
@@ -542,7 +557,13 @@ Result<Trace> trace(const Program& program, const Strike& strike, int bins, doub
             ++slot;
         }
     }
-    return Trace{event, rate, length / rate, path.view.peak, cursor / rate, std::move(path.stages)};
+    return Trace{event,
+                 rate,
+                 length / rate,
+                 path.view.peak,
+                 cursor / rate,
+                 std::move(path.stages),
+                 windowSeconds > 0 ? std::optional{window} : std::nullopt};
 }
 
 namespace {

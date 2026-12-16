@@ -278,7 +278,7 @@ class MusicEditor {
     void showCode();
     void inspect(Request strike);
     void cancelTrace();
-    void trace();
+    void trace(bool paging = false);
     void pollTrace();
     void measurePath(const Value* patch = nullptr);
     void useStage(Value edit);

@@ -2976,6 +2976,15 @@ sample of the interval, its time and the unit when known. Show the
 unscaled peak and RMS of sound, and distinguish control signals.
 **All steps** includes the intermediate calculations.
 
+**Zoom** (Z) or clicking the time ruler requests a few periods of
+the struck pitch around the indicated point. Use `window_seconds`
+and `seconds`. Label the start from note-on and ticks from that
+start. Show the first sample of each interval joined to the next,
+with its min/max range. Keep the full note's level scale. Bracket keys
+step by a window. **Full note** (Z) restores the whole axis. Changing
+the view leaves playback, comparison choices and draft history alone.
+Use the same window when tracing a trial or another page of signals.
+
 Space or a double-click plays the selected tap through `music.preview`.
 D plays the dry strike. B bypasses a filter or shaper. A and B mute the
 corresponding use at a sum or difference. Respect the command's listening

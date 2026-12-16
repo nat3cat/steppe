@@ -775,6 +775,15 @@ preview file or inline audio is produced by tracing. See
   these summaries and per-block working storage during measurement.
   Large pages can reach hundreds of KiB with 128 bins. Omit bins for
   text clients that only need the levels and cursor values.
+- With bins, `window_seconds` limits their time span. Zero or omitted
+  keeps the full strike. Round a positive duration up to at least one
+  sample and at most the note's length. Centre the window at the cursor
+  (the later middle sample for an even width) and slide the whole window
+  inside the note at either edge. Return `window` with zero-based
+  `first_frame` and `frames` when a positive span is requested. For
+  frame offset `i` in that window the zero-based bin index is
+  `floor(i * bins_returned / window.frames)`. Measure from note-on as
+  usual. Stage levels, listening flags and addresses are unchanged.
 - `sound` marks a path from a sound generator through audio inputs to
   the output. `listen` also requires measured movement above a threshold
   based on 20 Hz, finite levels and peak no higher than 1e6. A periodic

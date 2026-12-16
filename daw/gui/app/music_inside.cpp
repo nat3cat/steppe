@@ -23,7 +23,7 @@ struct Stage {
     std::string id, name, context, a, b, muteA, muteB, unit, inputs;
     bool sound = false, listen = false, bypass = false, output = false;
     int line = 0, uses = 0;
-    double peak = 0, rms = 0;
+    double peak = 0, rms = 0, value = 0;
     std::vector<Bin> bins;
     std::vector<std::string> options;
 };
@@ -96,6 +96,7 @@ Stage readStage(const Value& v) {
     s.output = v.find("output")->asBool();
     s.peak = v.find("peak")->asDouble();
     s.rms = v.find("rms")->asDouble();
+    s.value = v.find("value")->asDouble();
     s.line = static_cast<int>(v.find("line")->asInt());
     s.uses = static_cast<int>(v.find("uses")->asInt());
     if (const auto* inputs = v.find("inputs")) {
@@ -139,6 +140,14 @@ struct MusicInside::Stages final : ui::Node {
     bool pending = false, detail = false;
     float wheel = 0;
     double seconds = 0, cursor = -1, head = -1;
+    // The requested window can move while the old bins are still on screen.
+    double at = 0, zoomSeconds = 0, cycle = 0;
+    double rate = 0, centre = 0;
+    std::int64_t firstFrame = 0, frames = 0;
+    bool close = false;
+    double start() const { return firstFrame / rate; }
+    double duration() const { return frames / rate; }
+    double headHere() const { return head < 0 ? -1. : (head * seconds - start()) / duration(); }
     std::string message;
     explicit Stages(MusicInside& parent)
         : Node("music.trace.rows", ui::Role::Custom), pane(parent) {
@@ -182,7 +191,9 @@ std::string MusicInside::Stages::valueText() const {
     const auto* s = current();
     if (!s) return message;
     if (!trial.empty()) s = &trial[selected];
-    const double t = cursor >= 0 ? cursor : head >= 0 ? head : 0;
+    const double now = headHere();
+    const bool atCursor = close && cursor < 0 && (now < 0 || now > 1);
+    const double t = cursor >= 0 ? cursor : std::clamp(now, 0., 1.);
     std::string info = s->name;
     if (!s->inputs.empty()) info += "    " + s->inputs;
     if (s->uses > 1) info += "    ·    Used " + std::to_string(s->uses) + " times";
@@ -190,8 +201,12 @@ std::string MusicInside::Stages::valueText() const {
         const auto n = s->bins.size();
         const auto i = std::min(n - 1, static_cast<std::size_t>(t * static_cast<double>(n)));
         const auto& bin = s->bins[i];
-        info += "    ·    " + timeLabel(seconds * static_cast<double>(i) / static_cast<double>(n));
-        info += "    " + number(bin.first, 5);
+        const auto frame = firstFrame + (frames * static_cast<std::int64_t>(i) +
+                                         static_cast<std::int64_t>(n) - 1) /
+                                            static_cast<std::int64_t>(n);
+        const auto when = atCursor ? centre : frame / rate;
+        info += "    ·    " + (close ? number(when * 1000, 7) + " ms" : timeLabel(when));
+        info += "    " + number(atCursor ? s->value : bin.first, 5);
         if (!s->unit.empty()) info += " " + s->unit;
     }
     if (s->sound)
@@ -225,14 +240,23 @@ void MusicInside::Stages::paint(ui::Canvas& c) {
     for (int i = 0; i <= 4; ++i) {
         const auto x = wave.x + wave.w * .25f * i;
         const float pos = i == 0 ? x : i == 4 ? x - 70 : x - 35;
-        if (wave.w >= 285 || i % 2 == 0)
-            c.text({pos, b.y, 70, kRuler}, timeLabel(seconds * i * .25), Font::Ui, 11, quiet,
+        if (wave.w >= (close ? 370 : 285) || i % 2 == 0) {
+            const auto label = !close   ? timeLabel(seconds * i * .25)
+                               : i == 0 ? number(start() * 1000, 6) + " ms"
+                                        : "+" + timeLabel(duration() * i * .25);
+            c.text({pos, b.y, 70, kRuler}, label, Font::Ui, 11, close ? accent : quiet,
                    ui::kMiddle | (i == 0   ? ui::kLeft
                                   : i == 4 ? ui::kRight
                                            : ui::kCenter));
+        }
         c.line({x, b.y + kRuler}, {x, b.bottom()}, rule.withAlpha(.58f));
     }
     c.line({b.x, b.y + kRuler}, {b.right(), b.y + kRuler}, rule);
+    if (close) {
+        const auto x = wave.x + static_cast<float>(start() / seconds) * wave.w;
+        const auto w = std::max(3.f, static_cast<float>(duration() / seconds) * wave.w);
+        c.fillRect({std::min(x, wave.right() - w), b.y + kRuler - 3, w, 3}, accent);
+    }
     top = std::clamp(top, 0, lastTop());
     const auto& painted = trial.empty() ? rows : trial;
     const auto* active = current() ? &painted[selected] : nullptr;
@@ -277,12 +301,23 @@ void MusicInside::Stages::paint(ui::Canvas& c) {
             const float amplitude = kRow * .34f;
             const auto color = tone.withAlpha(opacity * (chosen ? .97f : .82f));
             float start = wave.x;
+            float previous = 0;
             for (const auto& bin : s.bins) {
                 const auto hi = mid - amplitude * static_cast<float>(bin.high / s.peak);
                 const auto lo = mid - amplitude * static_cast<float>(bin.low / s.peak);
-                c.fillRect(
-                    {start, hi - .5f, std::max(1.f, width - .35f), std::max(1.f, lo - hi + 1)},
-                    color);
+                if (close) {
+                    const auto sample = mid - amplitude * static_cast<float>(bin.first / s.peak);
+                    if (start > wave.x)
+                        c.line({start - width, previous}, {start, sample}, color,
+                               chosen ? 1.7f : 1.4f);
+                    // Retain the extremes of both channels between readings.
+                    if (hi < lo) c.line({start, hi}, {start, lo}, color.withAlpha(.48f * opacity));
+                    previous = sample;
+                } else {
+                    c.fillRect(
+                        {start, hi - .5f, std::max(1.f, width - .35f), std::max(1.f, lo - hi + 1)},
+                        color);
+                }
                 start += width;
             }
         }
@@ -290,11 +325,11 @@ void MusicInside::Stages::paint(ui::Canvas& c) {
                s.sound ? text : quiet, right);
     }
     auto marker = [&](double position, ui::Color color) {
-        if (position < 0) return;
+        if (position < 0 || position > 1) return;
         const auto x = wave.x + static_cast<float>(position) * wave.w;
         c.line({x, b.y + kRuler}, {x, b.bottom()}, color);
     };
-    marker(head, theme.color("playing"));
+    marker(headHere(), theme.color("playing"));
     marker(cursor, ink.withAlpha(.79f));
     if (lastTop()) {
         const auto height = b.h - kRuler;
@@ -326,7 +361,9 @@ bool MusicInside::Stages::onPointer(const ui::PointerEvent& e) {
     cursor = pos.x >= wave.x && pos.x <= wave.right()
                  ? static_cast<double>((pos.x - wave.x) / wave.w)
                  : -1.;
-    if (hover >= 0 && !pending && e.type == Type::Down && e.button == 1) {
+    if (cursor >= 0 && pos.y < b.y + kRuler && !pending && e.type == Type::Down && e.button == 1) {
+        pane.zoom(start() + cursor * duration());
+    } else if (hover >= 0 && !pending && e.type == Type::Down && e.button == 1) {
         select(hover);
         if (pos.x <= b.x + 36)
             pane.jump();
@@ -344,6 +381,18 @@ bool MusicInside::onKey(const ui::KeyEvent& e) { return stages_->key(e); }
 
 bool MusicInside::Stages::key(const ui::KeyEvent& e) {
     if (e.mods) return false;
+    if (e.key == SDLK_Z) {
+        if (!e.repeat) pane.zoom();
+        return true;
+    }
+    if (close && (e.key == SDLK_LEFTBRACKET || e.key == SDLK_RIGHTBRACKET)) {
+        if (!e.repeat) {
+            const auto next =
+                firstFrame + frames / 2 + (e.key == SDLK_LEFTBRACKET ? -frames : frames);
+            pane.zoom(std::max(0., next / rate));
+        }
+        return true;
+    }
     if (pane.choices_->visible) {
         switch (e.key) {
             case SDLK_LEFT:
@@ -433,6 +482,7 @@ MusicInside::MusicInside() : Node("music.trace") {
     count_->layout.width = SizeRule::content();
     back_ = &button(header, "music.trace.prev", "←", [this] { move(stages_->first - kPage); }, 28);
     next_ = &button(header, "music.trace.next", "→", [this] { move(stages_->first + kPage); }, 28);
+    zoom_ = &button(header, "music.trace.zoom", "Zoom", [this] { zoom(); }, 82);
     details_ = &button(
         header, "music.trace.detail", "All steps",
         [this] {
@@ -491,7 +541,8 @@ void MusicInside::reset() {
     v.top = v.total = 0;
     v.wheel = 0;
     v.cursor = v.head = -1;
-    v.seconds = 0;
+    v.seconds = v.zoomSeconds = 0;
+    v.close = false;
     v.pending = false;
     v.rows.clear();
     v.message.clear();
@@ -501,8 +552,41 @@ void MusicInside::reset() {
     v.invalidate();
 }
 
-void MusicInside::pending() {
+void MusicInside::zoom(double at) {
+    auto& v = *stages_;
+    if (v.pending || !v.current() || !onWindow || !zoom_->enabled) return;
+    if (at < 0 && v.zoomSeconds > 0) {
+        v.zoomSeconds = 0;
+    } else {
+        if (at < 0) {
+            if (v.cursor >= 0)
+                at = v.cursor * v.seconds;
+            else if (v.head >= 0)
+                at = v.head * v.seconds;
+            else
+                at = std::min(.15, v.seconds / 3);
+        }
+        v.at = std::clamp(at, 0., v.seconds);
+        v.zoomSeconds = std::min(v.seconds * .25, 3 * v.cycle);
+    }
+    if (root()) root()->focus(stages_);
+    update();
+    onWindow();
+}
+
+void MusicInside::setWindow(Value& args) const {
+    if (stages_->zoomSeconds <= 0) return;
+    args["seconds"] = stages_->at;
+    args["window_seconds"] = stages_->zoomSeconds;
+}
+
+const Value* MusicInside::trialPatch() const {
+    return choices_->visible && edit_.isObject() ? edit_.find("patch") : nullptr;
+}
+
+void MusicInside::pending(bool paging) {
     leave();
+    if (!paging) stages_->zoomSeconds = 0;
     stages_->pending = true;
     stages_->message = "Measuring the strike…";
     stages_->head = -1;
@@ -521,6 +605,13 @@ void MusicInside::display(const Value& path) {
     auto& v = *stages_;
     const auto old = v.current() ? v.current()->id : std::string();
     v.seconds = path.find("seconds")->asDouble();
+    v.rate = path.find("sample_rate")->asDouble();
+    v.centre = path.find("cursor")->asDouble();
+    const auto* window = path.find("window");
+    v.close = window != nullptr;
+    v.firstFrame = window ? window->find("first_frame")->asInt() : 0;
+    v.frames = (window ? *window : path).find("frames")->asInt();
+    v.trial.clear();
     v.total = static_cast<int>(path.find("total")->asInt());
     v.first = static_cast<int>(path.find("first")->asInt());
     v.pending = false;
@@ -537,6 +628,8 @@ void MusicInside::display(const Value& path) {
         title_->setMark("Test key", "accent");
     }
     const auto* event = path.find("solo");
+    const auto pitch = (event ? event->find("pitch") : path.find("key"))->asInt();
+    v.cycle = std::exp2((69. - pitch) / 12.) / 440.;
     const auto word = str(event ? *event : path, "word");
     if (!word.empty()) title += "    (" + word + ")";
     title_->setText(title + "    ·    " + timeLabel(v.seconds));
@@ -584,7 +677,7 @@ void MusicInside::playhead(double fraction) {
 void MusicInside::move(int page) {
     stages_->first = std::max(1, page);
     stages_->top = 0;
-    pending();
+    pending(true);
     if (onPage) onPage();
 }
 
@@ -733,6 +826,12 @@ void MusicInside::update() {
     const auto& v = *stages_;
     const auto* s = v.current();
     const bool ready = s && !v.pending;
+    enable(*zoom_, ready && v.seconds * v.rate >= 8);
+    zoom_->setText(v.zoomSeconds > 0 ? "Full note" : "Zoom");
+    zoom_->hint.name =
+        v.zoomSeconds > 0
+            ? "Z    See the full note again. [ and ] move to the previous and next window."
+            : "Z    See a few cycles. Click the time ruler to choose the moment.";
     enable(*details_, !v.pending && s);
     details_->setText(v.detail ? "Sound path" : "All steps");
     const bool paged = v.total > kPage;

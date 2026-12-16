@@ -208,6 +208,12 @@ schema::Schema<Args> argsSchema(Operation operation) {
                    schema::number().min(0).doc("Read each stage this many seconds after note-on."))
             .defaultValue(0.);
         builder
+            .field("window_seconds", &Args::windowSeconds,
+                   schema::number().min(0).doc(
+                       "With bins, zoom in around seconds. Zero shows the full strike. "
+                       "Levels always measure the full strike."))
+            .defaultValue(0.);
+        builder
             .field(
                 "detail", &Args::detail,
                 schema::boolean().doc("Show all operations, including constants and arithmetic."))
@@ -573,7 +579,8 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         }
     };
     if (op == Operation::Trace) {
-        auto path = music::trace(*program, args.strike(), args.bins, args.seconds, cancelled);
+        auto path = music::trace(*program, args.strike(), args.bins, args.seconds, cancelled,
+                                 args.windowSeconds);
         if (!path) return path.error();
         auto& report = output.result;
         report = music_code::describePath(*path, args.detail, args.first, args.limit);
@@ -888,6 +895,7 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "Choose one dry event by its 1-based outline number, or a test key on a named "
                 "instrument. Give word to compare another gesture on that event or key. "
                 "Give seconds from note-on for sample readings and bins for waveforms. "
+                "Use window_seconds to see a few cycles near the cursor. "
                 "Stages run from inputs to output. Read the corresponding code in lines. "
                 "Set detail true for every operation. "
                 "Level readings precede the note gain and pan. A resonate stage measures "

@@ -984,6 +984,11 @@ little keyboard. **Test key** means you’re hearing a new strike.
   same instant. Each row fills its own height. The peak numbers tell you
   which one was louder. A hollow dot is a reading, such as a pitch or an
   envelope. **All steps** shows the arithmetic too.
+- For a closer look, click a time on the ruler or press **Z**. You can
+  see the corners of a square wave soften as it goes through a filter.
+  **[** and **]** move one window earlier or later. Try a different
+  waveform while looking at the same instant. You still hear the full
+  note. Press **Z** again to see it all.
 - Press **Enter** to open the line that made the selected sound, or
   **Escape** in the list to return to your previous place.
 
