@@ -849,6 +849,10 @@ reads a MIDI part, you can update the recording while keeping the old
 notes. A missing lead leaves the saved audio intact. Open the score
 and choose a new item under **Material** to change it.
 
+Try [The Landing](../demos/the-landing/). Play from bar 7 and undo
+once. The singer gives the same long note both times. The bass comes
+in under her the second time. Redo to hear it wait for her breath.
+
 An echo can have an answer of its own. After an update, look for a count
 of scores still listening to an earlier take. Choose **All scores** to
 find them and decide which ones should change.

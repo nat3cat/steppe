@@ -57,8 +57,10 @@ WASAPI/ASIO/WinMM, Win32).
   updates chosen scores and drawings in one undo step. **Music scores**
   finds a passage at the playhead, sets a control across sections or
   updates answers to an edited MIDI part or a new recording from the
-  arrangement. New takes of the same kind keep
-  their effects and automation.
+  arrangement. New takes of the same kind keep their effects and
+  automation. [The Landing](docs/demos/the-landing/) follows a new vocal
+  take with sampled echoes, a reed, edited MIDI and a volume curve.
+  The session carries all six voices and one step of undo history.
   A score can read the notes, controller changes and pedal timing of a
   MIDI item alongside a recording. A saved answer keeps its own copy.
   Programs can write pedals, controller ramps and MIDI expression.

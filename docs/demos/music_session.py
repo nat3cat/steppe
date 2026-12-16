@@ -28,7 +28,7 @@ def temporary(parent=None):
 
 
 @contextmanager
-def session(engine: Path, path: Path, *, create: bool):
+def session(engine: Path, path: Path, *, create: bool, plugin_path: Path | None = None):
     with temporary() as folder:
         env = os.environ.copy()
         for key in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME",
@@ -36,7 +36,10 @@ def session(engine: Path, path: Path, *, create: bool):
             directory = folder / key
             directory.mkdir(mode=0o700)
             env[key] = str(directory)
-        server = spawn([engine, "--mcp", "--workdir", folder], env=env)
+        args = [engine, "--mcp", "--workdir", folder]
+        if plugin_path is not None:
+            args.extend(["--plugin-path", plugin_path])
+        server = spawn(args, env=env)
         try:
             client = Connection(server, 240)
             client.initialize(path.stem)
