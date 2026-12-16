@@ -1621,14 +1621,17 @@ and naming. All `edit` unless marked (q) query or (a) action.
   `item.mix-to-track {items}` (background action, one undo step: the items
   through their channels' strips, decoded as a fresh buss hears them, onto a
   new muted channel; engine.md).
-- **MIDI**: `midi.write {item | {track, at}, notation, replace: bool}` (the item or
-  clip keeps its length; notation that runs past it is kept but does not play, and
-  the warning `midi.beyond_length` says so),
-  `midi.get {item, format: notation|events}` (q), `midi.edit {item, ops:
-  [{select: {pitch, range, channel}, set|shift|transpose|quantize|velocity}]}`
-  (with the scale ops `transpose_degrees`, `snap_to_scale` and `fit_to_chord`: see
-  the context track),
-  `midi.quantize`, `midi.humanize {seed}`; Standard MIDI Files are read by
+- **MIDI**. Start a new part with `item.add {track, position, notation}`.
+  Replace the notes of an existing MIDI item or clip with
+  `midi.write {item, notation}`. This keeps its length. Notes past the end
+  remain in the source but do not play (`midi.beyond_length`). Replacing
+  notes that carry knob turns requires `discard_turns:true`.
+  Read notation with `midi.get {item}` and individual notes with
+  `midi.notes {item}`. Both take `sounding:true` for the performance.
+  `midi.edit {item, ops}` uses operations such as
+  `{op:"move", notes:[0], beats:0.25}`, `resize`, `velocity` and `quantize`.
+  For `transpose_degrees`, `snap_to_scale` and `fit_to_chord`, see the
+  context track. Standard MIDI Files are read by
   `item.add {midi_file}` (notes keep their beats and follow the project's
   tempo) and written by `item.export`. `midi.edit` note indices are a set per operation: repeated
   indices edit each original note once. `quantize` snaps a note to the project's grid at
