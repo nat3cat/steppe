@@ -378,4 +378,44 @@ TEST_CASE("turn routes: a batched edit changes gates while preserving held layer
     }
 }
 
+TEST_CASE("turn routes: moving both touches past the same value never closes the long gate") {
+    if (!fs::exists(kPlayer)) return;
+    for (bool velocity : {false, true}) {
+        CAPTURE(velocity);
+        Turned t;
+        using Array = json::Array;
+        const auto apply = [&](Array ops) {
+            t.run("midi.edit", {{"item", t.item}, {"ops", std::move(ops)}});
+        };
+        const auto knob =
+            *t.run("midi.notes", {{"item", t.item}, {"knobs", true}})["knobs"].at(0).find("knob");
+        apply({Value::object({{"op", "move"}, {"notes", Array{1}}, {"beats", -1}})});
+        apply(
+            {Value::object({{"op", "resize"}, {"notes", Array{1}}, {"length", 1.75}}),
+             Value::object({{"op", "turn"}, {"notes", Array{1}}, {"knob", knob}, {"amount", .4}})});
+        if (velocity) {
+            apply({Value::object({{"op", "turn"}, {"notes", Array{0, 1}}, {"clear", true}}),
+                   Value::object({{"op", "velocity"}, {"notes", Array{0}}, {"velocity", 60}}),
+                   Value::object({{"op", "velocity"}, {"notes", Array{1}}, {"velocity", 80}})});
+        }
+        const auto reference = t.render(2);
+        REQUIRE(t.app->startEngine(t.backend, {.sampleRate = 48000, .blockSize = 128},
+                                   {.anticipative = false, .workers = 0}));
+        t.run("transport.play", {});
+        t.backend.run(140);  // the .5-beat strike has released
+        if (velocity)
+            apply({Value::object(
+                {{"op", "velocity"}, {"notes", Array{0, 1}}, {"velocity_delta", 20}})});
+        else
+            apply({Value::object(
+                {{"op", "turn"}, {"notes", Array{0, 1}}, {"knob", knob}, {"delta", .8}})});
+        t.backend.run(360);
+        const std::size_t offset = t.app->engine()->outputLatency();
+        t.app->stopEngine();
+        const auto& live = t.backend.capture().channels;
+        REQUIRE(heldPeak(reference, kBeat) > .05);
+        CHECK(furthest(live, offset + kBeat, reference, kBeat, kBeat) < 1e-6);
+        CHECK(heldPeak(live, offset + kPass) == 0);
+    }
+}
 }  // namespace

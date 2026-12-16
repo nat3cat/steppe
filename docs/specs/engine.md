@@ -4768,10 +4768,13 @@ sends and hardware outputs carry no instrument-specific changes.
 
 When a playing note changes, find the group at its original address
 (including its written key for a following take). Within a unison,
-match unchanged notes first by gate, velocities and turns. Then pair
-equal velocities and turns (a gate edit), equal gates (a change in touch)
-and finally any remaining notes in canonical order. Shortening or deleting one note can
-therefore move its neighbour in the list without releasing that neighbour.
+match unchanged notes first by gate, velocities and turns. If the group
+keeps the same set of gate lengths, pair the remaining notes by gate.
+This preserves the long note when a drag gives a short note its former
+velocity or turn. If the gates changed, first pair equal velocities and
+turns, then equal gates. Pair any remaining ties in canonical order.
+Shortening or deleting one note can therefore move its neighbour in the
+list without releasing that neighbour.
 Use the same rule in the MIDI send pool. For more than 64 simultaneous
 strikes at one address, carry only exact matches. A sorted index prepared
 off the audio thread keeps the search bounded.

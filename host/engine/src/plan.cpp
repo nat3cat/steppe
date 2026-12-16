@@ -22,8 +22,8 @@ std::uint64_t chunkRingAllocations() { return gChunkRings.load(std::memory_order
 void countChunkRing() { gChunkRings.fetch_add(1, std::memory_order_relaxed); }
 
 // A plan can change between a note-on and its release. Most strikes have
-// a unique address. For unisons, preserve unchanged notes first, then
-// pair the remaining edits in canonical order. An offset or velocity
+// a unique address. For unisons, preserve unchanged notes first and
+// use the remaining gates and touches to pair edits. An offset or velocity
 // edit takes effect at the next attack, while the new gate applies now.
 const NoteSource* rebindStrike(const Stage& old, const Stage& next, std::int32_t id) SUPPLE_RT {
     if (id < 0 || static_cast<std::size_t>(id) >= old.noteSources.size()) return nullptr;
@@ -67,9 +67,10 @@ const NoteSource* rebindStrike(const Stage& old, const Stage& next, std::int32_t
         return nth < e - b ? &b[nth] : nullptr;
     }
     // Removing one unison and shortening its neighbour in a single
-    // edit must preserve the neighbour. First match unchanged notes,
-    // then equal touches (changed gate), then equal gates (changed
-    // touch). Only genuine ties fall back to canonical order.
+    // edit must preserve the neighbour. When the gates themselves have
+    // stayed put, prefer them. A velocity or turn drag can put the short
+    // strike at exactly the long one's former value, even after the
+    // short strike has ended.
     std::array<bool, limit> usedOld{}, usedNew{};
     const auto pair = [&](auto order, auto before) -> const NoteSource* {
         std::size_t l = 0, r = 0;
@@ -105,7 +106,12 @@ const NoteSource* rebindStrike(const Stage& old, const Stage& next, std::int32_t
         return a.written->length < b.written->length;
     };
     if (auto* found = pair(normal, less)) return found;
-    if (auto* found = pair(touch, NoteSource::touchLess)) return found;
+    const bool sameGates =
+        std::equal(was.begin(), was.end(), now.begin(), now.end(),
+                   [&](const auto& a, const auto& b) { return !gate(a, b) && !gate(b, a); });
+    if (!sameGates) {
+        if (auto* found = pair(touch, NoteSource::touchLess)) return found;
+    }
     if (auto* found = pair(normal, gate)) return found;
     return pair(normal, [](const auto&, const auto&) { return false; });
 }
