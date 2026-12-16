@@ -322,6 +322,7 @@ All frequency and cutoff arguments are in Hz and accept signals or finite number
 | `lowpass(sig, hz [, Q])` | signal, Hz, resonance | One pole by default. With Q, a resonant lowpass |
 | `highpass(sig, hz [, Q])` | signal, Hz, resonance | One pole by default. With Q, a resonant highpass |
 | `bandpass(sig, hz [, Q])` | signal, Hz, resonance | Resonant bandpass with Q defaulting to 1 |
+| `resonate(x, hz, ring [, strike])` | drive, Hz, seconds, starting level | One vibrating mode. A key can strike it and a recording can keep it ringing |
 
 Resonant filters accept signal-rate Q and clamp it to `0.1..80`. More Q makes a narrower peak. For a changing vowel try two bandpasses on a shared sawtooth and move their centre frequencies separately.
 
@@ -389,6 +390,56 @@ Accepted scale names are `major`, `minor`, `harmonic_minor`, `melodic_minor`, `d
 | Item length | `(0, 4096]` beats. Rendering audio or auditioning MIDI also requires `1..12,000,000` frames |
 | Sample rate | `8,000..384,000` Hz |
 | Voice sample magnitude | Finite and `<= 1e6` before gain and pan |
+
+## Bend a string while it rings
+
+Pluck a D and lower it a semitone without a second attack. The second
+mode is a little sharp of an octave and dies out sooner. Listen first
+to the high edge of each note, then to the low note left behind.
+
+```lua
+local ring = knob("Ring", 2.4, 0.2, 6)
+local fall = min(1, max(0, (t - 0.14) / 0.23))
+local f = pitch * 2 ^ (-fall / 12)
+local low = resonate(0, f, ring, velocity)
+local edge = resonate(0, 2.01*f, 0.52, velocity*0.38)
+local wire = instrument("Slack", (low + edge) * oneshot(1.1))
+play(wire, 0, "D4", 0.15, {gain=0.34, velocity=0.9})
+play(wire, 1.8, "A3", 0.15, {gain=0.34, velocity=0.63})
+```
+
+- `strike` is the starting level of the ring. The voice reads it once
+  at note-on. Omit it for a string moved solely by its surroundings.
+- `ring` is the number of seconds to fall by 60 dB with no new drive.
+  It can change mid-note. The range is 5 ms to 60 seconds. Use
+  `oneshot` for a ringing pad or give an `adsr` enough release.
+- `hz` moves the pitch without starting the ring again. The low limit
+  is 10 Hz. New energy fades out from 45% to 49% of the sample rate.
+  All four arguments accept signals and stereo pairs.
+
+### Let another sound play the strings
+
+Pass a recording as `input` and try the following source. One note stays
+open on each string while the claps, consonants or key noises in the
+recording pass through it. Change the first chord in the song and check
+again to retune the strings.
+
+~~~~lua
+local x = highpass(sample(t), 100)
+local air = knob("Air", 22, 0, 120)
+local string = instrument("Wire", tanh(resonate(x*air, pitch, 1.6)))
+local keys = chord_at(0, 3) or chord("Dm9", 3)
+for i, key in ipairs(keys) do
+    play(string, 0, key, beats, 0.8/#keys)
+end
+~~~~
+
+A long sine at the right pitch builds up to roughly its own level.
+A brief noisy hit often needs much more drive. Set **Air** by ear and
+keep an eye on the peak. To hear both a finger and the room, try
+**Lintel** in `music.examples`. Each played key starts the recording
+from the beginning. In the example score, `offset` keeps the strings
+with the performance as the chord changes.
 
 ## Write a pedal and a swell
 
@@ -920,6 +971,8 @@ The change lasts for one preview. Your score stays intact.
 2. Read `stages` from source to output. A filter's `inputs` give the signal,
    cutoff in Hz and Q when present. Pass `seconds:0.025` to measure 25 ms
    into the attack. Add `bins:64` to see how it changes across the note.
+   On a resonator, `strike` has `at_start:true` because the value that set
+   it ringing was sampled at the beginning of the note.
 3. Call `music.preview` with the same strike and `tap` set to a stage ID
    with `listen:true`. Try the oscillator first, then the filter. Pitch and
    envelopes are readings. You cannot send their numbers to the speakers.

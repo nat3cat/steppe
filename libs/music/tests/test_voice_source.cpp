@@ -420,4 +420,22 @@ TEST_CASE("music voice source: selection must identify a named voice") {
     requireError(music::voiceSource(r.program("emit(sine(440), 0, 1)")));
     requireError(music::voiceSource(r.program("note(0, 60, 1)")));
 }
+
+TEST_CASE("music voice source: a ringing mode keeps its drive, tuning and initial blow") {
+    Rig r;
+    r.context.controls = {{"Ring", 3.18}};
+    auto p = r.program(R"lua(
+local sustain=knob("Ring",1.7,.1,5)
+local wire=resonate(saw(pitch)*decay(.02),pitch,sustain)
+local hit=by_key({[36]=.2,[52]=-.24,[80]=1})
+local bell=resonate(wire,stereo(pitch,pitch*1.007),sustain*.7,
+                    stereo(velocity*hit,hit*decay(.05)))
+instrument("Struck",bell*oneshot(.16))
+instrument("Bow",wire*adsr(.02,.03,.7,.1))
+instrument("Wood",resonate(0,660,.5,.53)+resonate(0,660,.5,-.1))
+)lua");
+    roundTripAll(p);
+    CHECK(roundTrip(p, "Struck").find("resonate(") != std::string::npos);
+}
+
 }  // namespace

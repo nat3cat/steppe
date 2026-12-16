@@ -210,6 +210,42 @@ struct Player {
                 });
                 break;
             }
+            case Op::Resonate: {
+                // One damped rotating mode. Its radius is the stored level.
+                // Varying the angle retunes it without changing that level.
+                // Cache within this block so a steady pitch costs two trig
+                // calls per block, while a bend still moves every sample.
+                const auto& ring = values[n.c];
+                double previousHz = -1, previousRing = -1;
+                double c = 0, s = 0, edge = 0, r = 0;
+                map([&](int i) {
+                    const double hz = std::clamp(b[i], 10., .49 * rate);
+                    const double seconds60 = std::clamp(ring[i], .005, 60.);
+                    if (hz != previousHz) {
+                        const double cycles = hz / rate;
+                        c = std::cos(kTau * cycles);
+                        s = std::sin(kTau * cycles);
+                        edge = std::clamp((.49 - cycles) * 25., 0., 1.);
+                        previousHz = hz;
+                    }
+                    if (seconds60 != previousRing) {
+                        r = std::exp(-6.907755278982137 / (seconds60 * rate));
+                        previousRing = seconds60;
+                    }
+                    if (offset + i == 0) {
+                        if (n.d >= 0) state.second = -values[n.d][i] * edge;
+                    } else {
+                        const double real = state.memory;
+                        state.memory = r * (c * real - s * state.second);
+                        state.second = r * (s * real + c * state.second);
+                    }
+                    state.memory += 2. * (1. - r) * edge * a[i];
+                    if (std::abs(state.memory) < 1e-30) state.memory = 0;
+                    if (std::abs(state.second) < 1e-30) state.second = 0;
+                    return state.memory;
+                });
+                break;
+            }
             case Op::Bandpass:
             case Op::ResonantLowpass:
             case Op::ResonantHighpass: {

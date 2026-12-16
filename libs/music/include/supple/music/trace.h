@@ -18,7 +18,8 @@ struct TraceInput {
     double value = 0;
     std::string rightId;  // other operand of a lifted stereo operation, when different
     std::optional<double> right;
-    std::string mute;  // address of this use only, empty if not removable
+    std::string mute;      // address of this use only, empty if not removable
+    bool atStart = false;  // value and right were sampled at the onset, not the cursor
 };
 struct TraceStage {
     std::string id, op, label, unit;

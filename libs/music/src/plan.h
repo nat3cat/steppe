@@ -48,15 +48,19 @@ enum class Op {
     Highpass,
     Bandpass,
     ResonantLowpass,
-    ResonantHighpass
+    ResonantHighpass,
+    Resonate
 };
 struct Node {
     Op op;
     int a = -1, b = -1;
     double x = 0, y = 0, z = 0, w = 0;
     int line = 0;
-    int c = -1;
+    int c = -1, d = -1;
     int partner = -1;  // other side of one stereo operation, before interning
+
+    static constexpr int kInputs = 4;
+    std::array<int, kInputs> inputs() const { return {a, b, c, d}; }
 };
 
 struct KeyMap {

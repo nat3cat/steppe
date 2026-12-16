@@ -105,7 +105,7 @@ struct Source {
           needsSignal(nodes.size()),
           refs(nodes.size()) {
         for (const auto& node : nodes) {
-            for (int arg : {node.a, node.b, node.c})
+            for (int arg : node.inputs())
                 if (arg >= 0) ++uses[arg];
             // Lua would fold arithmetic on plain numbers. Retain a signal
             // for unary minus or one side of a binary operation.
@@ -132,10 +132,10 @@ struct Source {
     // Inline only a suffix of still-adjacent statements, in the order in
     // which Lua evaluates the arguments. A number first becomes a signal
     // *inside* a call, after the argument expressions have been evaluated.
-    std::array<string, 3> arguments(const Node& n, bool arithmetic) {
-        const std::array<int, 3> ids{n.a, n.b, n.c};
-        std::array<string, 3> args;
-        for (int j = 2; j >= 0; --j) {
+    std::array<string, Node::kInputs> arguments(const Node& n, bool arithmetic) {
+        const auto ids = n.inputs();
+        std::array<string, Node::kInputs> args;
+        for (int j = Node::kInputs - 1; j >= 0; --j) {
             const auto id = ids[j];
             if (id < 0 || lines.empty() || lines.back().id != id || nodes[id].op != Op::Number ||
                 needsSignal[id])
@@ -145,11 +145,11 @@ struct Source {
             names.erase(lines.back().lhs);
             lines.pop_back();
         }
-        for (int j = 0; j < 3; ++j)
+        for (int j = 0; j < Node::kInputs; ++j)
             if (ids[j] >= 0) args[j] = refs[ids[j]];
         if (n.op == Op::Pow && args[0].starts_with('-')) args[0] = "(" + args[0] + ")";
         std::size_t width = 0;
-        for (int j = 2; j >= 0; --j) {
+        for (int j = Node::kInputs - 1; j >= 0; --j) {
             const auto id = ids[j];
             if (id < 0 || lines.empty() || lines.back().id != id || uses[id] != 1) continue;
             const auto& line = lines.back();
@@ -183,7 +183,7 @@ struct Source {
         }
         const auto op = infix(n.op);
         const bool arithmetic = !op.empty() || n.op == Op::Neg;
-        const auto [a, b, c] = arguments(n, arithmetic);
+        const auto [a, b, c, d] = arguments(n, arithmetic);
         auto set = [&](const string& base, string text) {
             refs[i] = label(base);
             lines.push_back({i, refs[i], std::move(text), arithmetic});
@@ -304,6 +304,10 @@ struct Source {
             case Op::Highpass:
             case Op::ResonantHighpass:
                 filter("highpass");
+                break;
+            case Op::Resonate:
+                set("mode",
+                    "resonate(" + a + ", " + b + ", " + c + (d.empty() ? "" : ", " + d) + ")");
                 break;
             case Op::Bandpass:
                 filter("bandpass");

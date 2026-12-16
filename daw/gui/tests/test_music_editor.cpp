@@ -3191,4 +3191,36 @@ TEST_CASE("music editor: installed voice recovers when the current settings matc
     CHECK(f.read(fx)["source"].asString().find("triangle(pitch)") != std::string::npos);
 }
 
+TEST_CASE("music editor: hear what excited a resonator and read the strike at note-on") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.type(R"(local bow = saw(pitch) * decay(.03)
+local tap = velocity * decay(.006)
+instrument("Wire", resonate(bow, pitch, 1.8, tap)))");
+    f.settle();
+    const auto version = f.app->head().version;
+    f.click("music.inside");
+    f.settle();
+    f.r().key(SDLK_END, 0);
+    f.frame();
+    const auto row = f.text("music.trace.rows");
+    INFO(row);
+    REQUIRE(row.starts_with("Resonator"));
+    CHECK(row.find("Ring 1.8 s") != std::string::npos);
+    CHECK(row.find("Strike 1") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-inside-wire.png");
+    f.r().key(SDLK_SPACE, 0);
+    f.settle();
+    const auto ring = f.app->auditionStatus().path;
+    REQUIRE_FALSE(ring.empty());
+    f.r().key(SDLK_B, 0);
+    f.settle();
+    auto drive = f.app->auditionStatus().path;
+    CHECK_FALSE(drive.empty());
+    CHECK(ring != drive);
+    CHECK(f.app->head().version == version);
+    CHECK(f.app->head().items.empty());
+}
+
 }  // namespace

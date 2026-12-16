@@ -5,4 +5,4 @@ supple_add_library(music-code
   DEPS supple::notation supple::timeline supple::audio-file supple::core-json
   PRIVATE_DEPS supple::lua supple::lua-source supple::core-analysis supple::product-info)
 supple_hot_sources(src/render.cpp src/trace.cpp)
-supple_add_tests(music-code SOURCES tests/test_music.cpp tests/test_phrase.cpp tests/test_part.cpp tests/test_edits.cpp tests/test_controllers.cpp tests/test_trace.cpp tests/test_voice_source.cpp)
+supple_add_tests(music-code SOURCES tests/test_music.cpp tests/test_phrase.cpp tests/test_part.cpp tests/test_edits.cpp tests/test_controllers.cpp tests/test_trace.cpp tests/test_voice_source.cpp tests/test_resonate.cpp)

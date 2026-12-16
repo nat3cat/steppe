@@ -1178,12 +1178,14 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "Connected parameters must keep their name, key and range. "
                 "copy_notes adds editable MIDI on a new track, folding gain "
                 "into velocity. The channel and notes undo together. The library script stays. "
-                "Only connected knobs become parameters. by_key maps and stereo signals travel "
+                "Only connected knobs become parameters. by_key maps, resonate and stereo signals "
+                "travel "
                 "with the voice. Nonzero sample offsets cannot be copied as MIDI. "
                 "Echo, room and event pans stay in "
                 "the original score. Track creation requires Script Player. A voice reading "
                 "sample() reports requires_material. Installation saves the selected interval "
                 "beside the script and returns properties.material for the new instance. "
+                "Pass sample_input as input to borrow the recording independently. "
                 "file creates a portable instrument at path, including the selected recording "
                 "when sampled, with no library or project edit.";
             command.examples = {
@@ -1212,11 +1214,16 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "instrument. Give seconds from note-on for sample readings and bins for waveforms. "
                 "Stages run from inputs to output. Read the corresponding code in lines. "
                 "Set detail true for every operation. "
-                "Level readings precede the note gain and pan. To compare with music.preview "
+                "Level readings precede the note gain and pan. A resonate stage measures "
+                "its strike at note-on and frequency and ring at the cursor. "
+                "To compare with music.preview "
                 "on the same strike, give tap the id of a stage with listen true. Or give "
                 "without the id of a stage with bypass true or an input's mute address. "
                 "No project edit or audio file.";
             command.examples = {
+                {"Hear what set the string ringing",
+                 j(R"json({"source":"play(resonate(saw(pitch)*decay(.03),pitch,1.8,velocity),0,'C3',2)","event":1,"seconds":0.15})json"),
+                 Value("<any>"), "empty"},
                 {"Follow a strike into a resonant filter",
                  j(R"json({"source":"play(lowpass(saw(pitch),850,2),0,'D4',1)","event":1,"seconds":0.1})json"),
                  Value("<any>"), "empty"}};

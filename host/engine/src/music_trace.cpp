@@ -28,6 +28,7 @@ Value describeStage(const music::TraceStage& s) {
         for (const auto& link : s.inputs) {
             auto input =
                 Value::object({{"id", link.id}, {"name", link.name}, {"value", link.value}});
+            if (link.atStart) input["at_start"] = true;
             if (!link.unit.empty()) input["unit"] = link.unit;
             if (link.right) {
                 input["right"] = *link.right;

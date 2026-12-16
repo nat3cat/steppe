@@ -941,6 +941,13 @@ catches your ear. **Reverse** brings in the same sound backwards. Use
 the hits** from Examples for bass notes in the rhythm of your recording.
 The **Material** menu lets you try a different recording.
 
+Choose **Lintel** and try a handclap, a drum loop or a speaking voice.
+Turn **Touch** down to zero. Each hit in the recording sets strings
+ringing in the current chord. **Ring** controls how long the strings
+remember each hit. Turn **Air** down and **Touch** back up to pluck
+them yourself. To hear what one string adds, right-click its note and
+select **Resonator**. Compare **Listen here** and **Bypass**.
+
 To make a kit, choose **Pocket kit**. The first eight keys from C2 play
 separate attacks from the recording. A dot marks each playable key.
 When the recording has few attacks the remaining keys start at even

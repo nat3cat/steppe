@@ -88,6 +88,8 @@ std::string_view operation(Op op) {
             return "highpass";
         case Op::Bandpass:
             return "bandpass";
+        case Op::Resonate:
+            return "resonate";
     }
     return {};
 }
@@ -95,7 +97,8 @@ bool oscillator(Op op) {
     return op == Op::Sine || op == Op::Saw || op == Op::Square || op == Op::Triangle;
 }
 bool generator(Op op) {
-    return oscillator(op) || op == Op::Noise || op == Op::Sample || op == Op::Sin || op == Op::Cos;
+    return oscillator(op) || op == Op::Resonate || op == Op::Noise || op == Op::Sample ||
+           op == Op::Sin || op == Op::Cos;
 }
 bool filter(Op op) {
     return op == Op::Lowpass || op == Op::Highpass || op == Op::Bandpass ||
@@ -113,6 +116,12 @@ Port port(Op op, int slot) {
     if (op == Op::Sin || op == Op::Cos) return {"phase", "rad", false};
     if (op == Op::Sample) return {"position", "s", false};
     if (op == Op::Attack || op == Op::Decay || op == Op::OneShot) return {"time", "s", false};
+    if (op == Op::Resonate) {
+        if (slot == 0) return {"excitation", "", true};
+        if (slot == 1) return {"frequency", "Hz", false};
+        if (slot == 2) return {"ring", "s", false};
+        return {"strike", "", false};
+    }
     if (filter(op)) {
         if (slot == 1) return {"cutoff", "Hz", false};
         if (slot == 2) return {"Q", "", false};
@@ -154,7 +163,7 @@ struct Path {
             stack.pop_back();
             if (!selected.emplace(id, -1).second) continue;
             const auto& n = wiring.nodes[id];
-            for (int child : {n.a, n.b, n.c})
+            for (int child : n.inputs())
                 if (child >= 0) stack.push_back(child);
         }
         auto& nodes = view.nodes;
@@ -164,13 +173,14 @@ struct Path {
         std::string signature = wiring.sourceHash;
         for (auto [id, at] : selected) {
             auto n = wiring.nodes[id];
-            for (int* child : {&n.a, &n.b, &n.c, &n.partner})
+            for (int* child : {&n.a, &n.b, &n.c, &n.d, &n.partner})
                 *child = selected.contains(*child) ? selected.at(*child) : -1;
             nodes.push_back(n);
             signature += operation(n.op);
             signature += std::to_string(id);  // distinct sites in a loop can share a line
             for (int field : {n.line, n.a, n.b, n.c, n.partner})
                 signature += "," + std::to_string(field);
+            if (n.d >= 0) signature += ",d" + std::to_string(n.d);
         }
         const auto prefix = sha256Hex(signature).substr(0, 20) + ":";
         classify();
@@ -206,6 +216,14 @@ struct Path {
                               (audible[pair.second] || silent[pair.second]) &&
                               (audible[pair.first] || audible[pair.second]);
             stage.bypass = stage.sound && (filter(n.op) || n.op == Op::Tanh);
+            // A struck mode can ring with no audio input. Only offer to
+            // substitute the excitation if it really carries sound.
+            if (stage.sound && n.op == Op::Resonate) {
+                const int left = n.a, right = n.partner < 0 ? left : nodes[n.partner].a;
+                stage.bypass = (audible[left] || silent[left]) &&
+                               (audible[right] || silent[right]) &&
+                               (audible[left] || audible[right]);
+            }
         }
         stages[owner.back()].output = true;
         for (std::size_t j = 0; j < members.size(); ++j) inputs(j);
@@ -228,7 +246,7 @@ struct Path {
                         (n.op == Op::Mul && (silent[n.a] || silent[n.b])) ||
                         (sum(n.op) && silent[n.a] && silent[n.b]);
             int slot = 0;
-            for (int child : {n.a, n.b, n.c}) {
+            for (int child : n.inputs()) {
                 if (child >= 0 && port(n.op, slot).signal && carrier[child]) carrier[i] = true;
                 ++slot;
             }
@@ -238,7 +256,7 @@ struct Path {
             if (!audible[i]) continue;
             const auto& n = nodes[i];
             int slot = 0;
-            for (int child : {n.a, n.b, n.c}) {
+            for (int child : n.inputs()) {
                 if (child >= 0 && port(n.op, slot).signal && carrier[child]) audible[child] = true;
                 ++slot;
             }
@@ -253,9 +271,11 @@ struct Path {
             if (!audible[i]) continue;
             // A slow square or saw has sharp edges. First differences
             // alone mistake those clicks for a tone.
-            result[i] = generator(n.op) && (!oscillator(n.op) || peak(n.a) >= 20.);
+            result[i] = n.op == Op::Resonate
+                            ? peak(n.b) >= 20.
+                            : generator(n.op) && (!oscillator(n.op) || peak(n.a) >= 20.);
             int slot = 0;
-            for (int child : {n.a, n.b, n.c}) {
+            for (int child : n.inputs()) {
                 if (child >= 0 && port(n.op, slot).signal && result[child]) result[i] = true;
                 ++slot;
             }
@@ -271,7 +291,7 @@ struct Path {
                         n.op == Op::OneShot || n.op == Op::Knob || n.op == Op::Pitch ||
                         n.op == Op::Velocity || n.op == Op::Offset;
         int slot = 0;
-        for (int child : {n.a, n.b, n.c}) {
+        for (int child : n.inputs()) {
             if (child < 0) {
                 ++slot;
                 continue;
@@ -285,7 +305,7 @@ struct Path {
             input.id = previous.id;
             if (n.partner >= 0) {
                 const auto& right = view.nodes[n.partner];
-                const auto other = slot == 0 ? right.a : slot == 1 ? right.b : right.c;
+                const auto other = right.inputs()[slot];
                 if (other != child) {
                     auto& otherStage = stages[owner[other]];
                     input.rightId = otherStage.id;
@@ -350,12 +370,13 @@ Status checkWork(const Path& path) {
 // by a later operation. Scale only in the unusual case of very large inputs.
 struct Meter {
     double scale = 1, sum = 0, energy = 0, difference = 0, last = 0, value = 0, peak = 0;
-    double tail = 0;
+    double tail = 0, onset = 0;
     std::int64_t count = 0;
     std::vector<TraceBin> bins;
 
     void collect(std::int64_t first, std::span<const double> block, std::int64_t length,
                  std::int64_t cursor) {
+        if (first == 0 && !block.empty()) onset = block.front();
         count += static_cast<std::int64_t>(block.size());
         std::int64_t i = first;
         for (const auto sample : block) {
@@ -471,14 +492,15 @@ Result<Trace> trace(const Program& program, const Strike& strike, int bins, doub
         }
         const auto& n = path.view.nodes[pair.operation];
         std::size_t slot = 0;
-        for (int child : {n.a, n.b, n.c}) {
+        for (int child : n.inputs()) {
             if (child < 0) continue;
             auto& input = stage.inputs[slot];
-            input.value = readings[child].value;
+            input.atStart = n.op == Op::Resonate && slot == 3;
+            input.value = input.atStart ? readings[child].onset : readings[child].value;
             if (!input.rightId.empty()) {
                 const auto& right = path.view.nodes[n.partner];
-                const auto other = slot == 0 ? right.a : slot == 1 ? right.b : right.c;
-                input.right = readings[other].value;
+                const auto other = right.inputs()[slot];
+                input.right = input.atStart ? readings[other].onset : readings[other].value;
             }
             ++slot;
         }

@@ -99,6 +99,7 @@ int pushOperation(lua_State* L, Node n) {
     split(n.a, right.a);
     split(n.b, right.b);
     split(n.c, right.c);
+    split(n.d, right.d);
     if (n.op == Op::Balance) {
         n.x = -1;
         right.x = 1;
@@ -210,6 +211,13 @@ int operation(lua_State* L) {
             n.z = range(L, 3, 0, 1, "sustain must be 0..1");
             n.w = range(L, 4, 0, 60, "release must be 0..60 seconds");
             break;
+        case Op::Resonate:
+            arity(L, 3, 4, "use resonate(excitation, frequency_hz, ring_seconds [, strike])");
+            n.a = signal(L, 1);
+            n.b = signal(L, 2);
+            n.c = signal(L, 3);
+            if (!lua_isnoneornil(L, 4)) n.d = signal(L, 4);
+            break;
         case Op::Lowpass:
         case Op::Highpass:
         case Op::Bandpass:
@@ -288,6 +296,7 @@ void bindSignals(lua_State* L) {
     bindOp(L, "attack", Op::Attack);
     bindOp(L, "decay", Op::Decay);
     bindOp(L, "adsr", Op::Adsr);
+    bindOp(L, "resonate", Op::Resonate);
     bindOp(L, "bandpass", Op::Bandpass);
     bindOp(L, "lowpass", Op::Lowpass);
     bindOp(L, "highpass", Op::Highpass);

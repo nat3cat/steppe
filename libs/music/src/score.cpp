@@ -26,9 +26,8 @@ int Builder::voice(lua_State* L, int root) {
             return fail(L, "music.limit",
                         "use at most 1024 nodes per voice and 131072 across distinct voices");
         const auto& n = nodes[id];
-        if (n.a >= 0) stack.push_back(n.a);
-        if (n.b >= 0) stack.push_back(n.b);
-        if (n.c >= 0) stack.push_back(n.c);
+        for (int child : n.inputs())
+            if (child >= 0) stack.push_back(child);
     }
     auto& result = plan.voices.emplace_back();
     result.original = root;
@@ -38,7 +37,7 @@ int Builder::voice(lua_State* L, int root) {
     // sources must stay independent. Preserve signed zeros in constants.
     const auto key = [](const Node& n) {
         const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
-        return std::tuple{n.op, n.a, n.b, n.c, bits(n.x), bits(n.y), bits(n.z), bits(n.w)};
+        return std::tuple{n.op, n.inputs(), bits(n.x), bits(n.y), bits(n.z), bits(n.w)};
     };
     std::map<decltype(key(nodes.front())), int> shared;
     for (auto& [id, local] : use) {
@@ -46,6 +45,7 @@ int Builder::voice(lua_State* L, int root) {
         if (n.a >= 0) n.a = use.at(n.a);
         if (n.b >= 0) n.b = use.at(n.b);
         if (n.c >= 0) n.c = use.at(n.c);
+        if (n.d >= 0) n.d = use.at(n.d);
         if (n.op == Op::Adsr) result.release = std::max(result.release, n.w);
         if (n.op == Op::OneShot) result.minimum = std::max(result.minimum, n.x);
         if (n.op == Op::Offset) result.usesOffset = true;

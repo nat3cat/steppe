@@ -88,10 +88,49 @@ constexpr auto kEnvelope = R"dsp(
     }
 )dsp";
 
+// Match Player::block in render.cpp. Cache the coefficients on each
+// ringing mode, including when several keys are bending independently.
+constexpr auto kMode = R"dsp(    struct Mode {
+        double re = 0.0, im = 0.0;
+        double hz = 0.0, ring = 0.0;
+        double c = 0.0, s = 0.0, edge = 0.0, r = 0.0;
+    };
+
+    double resonate(Mode& m, double input, double frequency, double seconds60,
+                    double strike, bool first, double rate) {
+        const double hz = clamp(frequency, 10.0, 0.49 * rate);
+        const double ring = clamp(seconds60, 0.005, 60.0);
+        if (first || hz != m.hz) {
+            const double cycles = hz / rate;
+            m.c = cos(twoPi * cycles);
+            m.s = sin(twoPi * cycles);
+            m.edge = clamp((0.49 - cycles) * 25.0, 0.0, 1.0);
+            m.hz = hz;
+        }
+        if (first || ring != m.ring) {
+            m.r = exp(-6.907755278982137 / (ring * rate));
+            m.ring = ring;
+        }
+        if (first) {
+            m.re = 0.0;
+            m.im = -strike * m.edge;
+        } else {
+            const double x = m.re;
+            m.re = m.r * (m.c * x - m.s * m.im);
+            m.im = m.r * (m.s * x + m.c * m.im);
+        }
+        m.re += 2.0 * (1.0 - m.r) * m.edge * input;
+        if (abs(m.re) < 1e-30) m.re = 0.0;
+        if (abs(m.im) < 1e-30) m.im = 0.0;
+        return m.re;
+    }
+
+)dsp";
+
 struct Writer {
     string params, state, reset, setup, body;
     bool velocity = false, byKey = false;
-    bool edge = false, envelope = false;
+    bool edge = false, envelope = false, mode = false;
     int noise = 0;
     std::set<string> keys{"output_gain", "voice_limit", "key_dynamics", "articulation", "material"};
 
@@ -240,6 +279,13 @@ struct Writer {
                 envelope = true;
                 return "envelope(t, s.gate, " + real(n.x) + ", " + real(n.y) + ", " + real(n.z) +
                        ", " + real(n.w) + ")";
+            case Op::Resonate: {
+                mode = true;
+                state += "        Mode mode" + i + ";\n";
+                const auto strike = n.d < 0 ? "0.0" : "n" + to_string(n.d);
+                return "resonate(s.mode" + i + ", " + a + ", " + b + ", n" + to_string(n.c) + ", " +
+                       strike + ", s.age == 0.0, rate)";
+            }
             case Op::Bandpass:
             case Op::ResonantLowpass:
             case Op::ResonantHighpass: {
@@ -345,7 +391,8 @@ struct Writer {
                label("Output gain") + R"dsp(, 0, 1, )dsp" + real(keyboard.gain) + R"dsp()
                            .smoothed(10).help("Gain per voice at full key velocity.");
 
-    struct Voice {
+)dsp" + (mode ? kMode : "") +
+               R"dsp(    struct Voice {
         double age = 0.0;
         double gate = -1.0;
 )dsp" + state + R"dsp(    };

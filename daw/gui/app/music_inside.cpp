@@ -42,6 +42,7 @@ std::string nameOf(const Value& v) {
                                                                           {"highpass", "High-pass"},
                                                                           {"lowpass", "Low-pass"},
                                                                           {"bandpass", "Band-pass"},
+                                                                          {"resonate", "Resonator"},
                                                                           {"tanh", "Saturation"},
                                                                           {"sample", "Recording"},
                                                                           {"adsr", "ADSR"},
@@ -85,8 +86,10 @@ Stage readStage(const Value& v) {
                 (i == 0 ? s.muteA : s.muteB) = str(in, "mute");
                 (i == 0 ? s.a : s.b) = str(in, "id");
             }
-            if (!s.context.empty()) continue;
             const auto value = in.find("value")->asDouble();
+            if (name == "ring") s.inputs = "Ring " + timeLabel(value);
+            if (name == "strike") s.inputs += "    Strike " + number(value, 3);
+            if (!s.context.empty()) continue;
             if (unit == "Hz") s.context = number(value, 4) + " Hz";
             if (unit == "s") s.context = timeLabel(value);
             if (name == "pan") s.context = number(value, 3);

@@ -2007,4 +2007,54 @@ TEST_CASE("music instruments: a keyboard control survives a relabel in either me
     CHECK(currentSettings(k, fx)["params"]["output_gain_2"].asDouble() == doctest::Approx(.25));
 }
 
+TEST_CASE("music instruments: played keys drive and retune a ringing body at the song rate") {
+    if (!fs::exists(kPlayer)) return;
+    for (int rate : {44100, 48000, 96000}) {
+        CAPTURE(rate);
+        Keys k;
+        auto project = model::Project::linear();
+        project.sampleRate = rate;
+        REQUIRE(k.app->newProject(project));
+        const auto rec = recordSlices(k);
+        // The two modes share a moving drive. Different pitch, damping and
+        // initial state on each side catch miswired stereo or shared state.
+        auto args = Value::object({{"input", rec}, {"length", 2}, {"source", R"lua(
+local down = min(1, max(0, (t-.08)*12))
+local f = pitch*(1-.0561256873*down)
+local ring = knob('Ring',1.32,.2,5)
+local body = resonate(sample(t)*2,stereo(f,f*1.004),ring-.4*down,
+                      stereo(velocity,-velocity*.2))
+local overtone = resonate(.4*sine(pitch*2)*decay(.13),f*2,ring*.6)
+local bar=instrument('Silver',(body+overtone)*oneshot(.37),{gain=.39})
+)lua"}});
+        auto key = args;
+        key["key"] = 57;
+        key["velocity"] = 87. / 127.;
+        key["hold"] = .05;
+        key["preview"] = false;
+        key["include_audio"] = false;
+        auto name = k.run("music.preview", key)["path"].asString();
+        auto heard = requireValue(audio::readAudio(name));
+        REQUIRE(heard.sampleRate == rate);
+        const auto frames = static_cast<size_t>(37 * rate / 100);
+        REQUIRE(heard.frames() == frames);
+        args["target"] = "track";
+        auto made = k.run("music.instrument", args);
+        CHECK(made["editable"] == true);
+        const auto current = readVoice(k, made["fx"]);
+        CHECK(current.find("source")->asString().find("resonate(") != std::string::npos);
+        k.run("music.write", Value::object({{"track", made["track"]},
+                                            {"source", "note(0,57,.1,87) note(1,57,.1,87)"}}));
+        const auto played = k.mix("silver");
+        REQUIRE(played[0].size() == static_cast<size_t>(rate));
+        REQUIRE(loudest(played[0], 0, frames) > .1);
+        // The taper at the final key release can differ by one frame.
+        for (auto at : {size_t{0}, static_cast<size_t>(rate / 2)}) {
+            CHECK(furthest(played, at, heard.channels, frames - static_cast<size_t>(rate / 400)) <
+                  1e-5);
+            CHECK(loudest(played[0], at + frames + 2, at + static_cast<size_t>(rate / 2)) == 0);
+        }
+    }
+}
+
 }  // namespace

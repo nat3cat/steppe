@@ -235,6 +235,41 @@ notes as needed, up to 64. The live script limits each voice to ±4 on
 each output to contain extreme signals while allowing peaks above unity.
 The offline score reports peaks without limiting them.
 
+### A ringing body
+
+`resonate(excitation, hz, ring_seconds [, strike])` returns one ringing
+mode. All operands accept numbers, mono signals or stereo pairs. Broadcast
+mono inputs as for arithmetic. A note starts with fresh state. Read
+`strike` once at the first frame, defaulting to zero. Frequency, ring and
+excitation can change at each frame. The note's existing gate, release,
+one-shot and item edge determine the end of the sound.
+
+Let `F` be the sample rate. Use double precision with the following rule
+on each side. `z` has real and imaginary components.
+
+```text
+f = clamp(hz, 10, 0.49 * F) / F
+g = clamp((0.49 - f) / 0.04, 0, 1)
+r = exp(-ln(1000) / (clamp(ring_seconds, 0.005, 60) * F))
+first frame    z = -i * strike * g
+later frames   z = r * exp(i * 2π * f) * z
+every frame    z = z + 2 * (1 - r) * g * excitation
+output         real(z)
+```
+
+Snap components smaller than 1e-30 in absolute value to zero. New energy
+fades out near Nyquist. Energy already in the mode keeps rotating. At
+fixed settings below the fade, a strike gives a sine falling by 60 dB
+over the specified seconds. A steady on-pitch sine with many cycles per
+decay approaches its original amplitude. A single mode is bounded by the
+larger of the strike magnitude and twice the peak drive. The bound holds
+through changes of pitch and damping. Sums can exceed it.
+
+Use the same recurrence in Script Player and on the score. Preserve the
+fourth operand through stereo splitting, common expression sharing and
+independent source extraction. [ADR-0131](../decisions/0131-ringing-modes.md)
+describes the choice of one mode and two ways to excite it.
+
 ## Bounds and errors
 
 | Resource | Bound per program |
@@ -436,7 +471,10 @@ preview file or inline audio is produced by tracing. See
   from note-on for a reading at the first sample at or after that time,
   clamped at the last sample. Read `cursor` for the actual time. `value`
   is the left or mono sample, `right` the second sample when present.
-  Input units follow the receiving operation.
+  Input units follow the receiving operation. A resonator reports
+  `excitation`, `frequency` in Hz, `ring` in seconds and the optional
+  `strike`. The strike input has `at_start:true` and reports the value
+  used at note-on even if the cursor has moved.
 - `lines` maps the source line numbers on the current page to exact
   lines without line endings. Include each once, up to a total of 8192
   bytes. If a line does not fit, skip it and set `lines_omitted:true`.
@@ -463,7 +501,8 @@ Use `music.preview` with the same strike and one of these choices.
   Apply a 2 ms entrance ramp on each corrected channel. Limit
   the peak to the dry note's peak clamped to 0.03125–0.5. Refuse a
   control-only or silent tap with `music.trace.control`.
-- `without` takes the ID of a filter or `tanh` with `bypass:true`, or a
+- `without` takes the ID of a filter, driven resonator or `tanh`
+  with `bypass:true`, or a
   `mute` address on one audio input to a sum or difference. Return the
   whole changed note, with a peak ceiling of 0.95. Keep every other use
   of a muted input, and process both sides of a stereo operation together.

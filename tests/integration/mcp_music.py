@@ -133,7 +133,7 @@ def main():
             for code in examples(material=True):
                 grain = mirrored(run("preview", source=code, input=original, preview=False))
                 assert 0 < grain["peak"] < 1, grain
-            for name in ("Turning tape", "Follow the hits", "Afterimage", "Pocket kit", "Pollen"):
+            for name in ("Turning tape", "Follow the hits", "Afterimage", "Pocket kit", "Pollen", "Lintel"):
                 score = next(s["source"] for s in starters if s["name"] == name)
                 params = dict(input=original, source=score)
                 check = mirrored(run("check", **params))
@@ -168,6 +168,22 @@ def main():
                     after = saved(reply["item"])["recipe"]
                     assert after["source"] == draft
                     assert mirrored(run("check", item=reply["item"]))["input"]["hash"] == after["input"]["hash"]
+                elif name == "Lintel":
+                    live = mirrored(run("instrument", item=made["item"]))
+                    assert live["requires_material"] and "resonate(" in live["source"]
+                    sounding = mirrored(run("trace", item=made["item"], event=1, seconds=.075))
+                    modes = [s for s in sounding["stages"] if s["op"] == "resonate"]
+                    assert len(modes) == 3 and all(s["bypass"] for s in modes)
+                    inputs = modes[0]["inputs"]
+                    assert [i["name"] for i in inputs] == ["excitation", "frequency", "ring", "strike"]
+                    assert inputs[3]["at_start"] and abs(inputs[3]["value"] - .78 * .54) < 1e-6
+                    portable = Path(folder) / "lintel.instrument"
+                    exported = mirrored(run("instrument", item=made["item"], target="file", path=str(portable)))
+                    assert exported["includes_recording"]
+                    preview = run("preview", item=made["item"], key=57, hold=.21)
+                    again = run("preview", voice_file=str(portable), key=57, hold=.21)
+                    assert preview["content"][1]["data"] == again["content"][1]["data"]
+                    portable.unlink()
                 elif name == "Pollen":
                     parts = mirrored(run("check", item=made["item"], outline=True))
                     assert parts["events"] == 68

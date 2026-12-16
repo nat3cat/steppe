@@ -411,6 +411,50 @@ for i = 0, count-1 do
         {offset=start*size, gain=0.118, pan=rand(-0.9,0.9)})
 end
 room(1.8, 0.22))lua"},
+    {"Lintel", "Let a recording play strings tuned to the song's chords",
+     R"lua(-- Open strings. Put a clap or drum loop in Material.
+-- Turn Touch down to hear just the recording playing the chord.
+local function wire()
+    local ring = knob("Ring", 1.8, 0.08, 7)
+    local touch = knob("Touch", 0.54, 0, 1)
+    local air = knob("Air", 0.5, 0, 1)
+    local x
+    if input_frames > 0 then
+        local _, peak = level(0, input_seconds)
+        x = highpass(sample(offset + t), 85) * 120 / math.max(0.1, peak)
+    else
+        -- Give the empty instrument three diminishing taps.
+        local taps = decay(0.012)
+        for i, at in ipairs({0.31, 0.47}) do
+            taps = taps + (0.95/i) * exp(-145*abs(t-at))
+        end
+        x = noise() * taps * 86
+    end
+    local f = pitch * (1 + 0.009 * decay(0.07))
+    local hit = velocity * touch
+    local a = resonate(x*air, f, ring, hit)
+    local b = resonate(x*air, f*2.003, ring*0.6, hit)
+    local c = resonate(x*air, f*3.014, ring*0.3, hit)
+    return tanh(a + 0.46*b + 0.24*c) * adsr(0.001, 0, 1, 0.34)
+end
+
+-- @example
+local harp = instrument("Lintel", wire())
+for section = 0, 1 do
+    local start = section * beats/2
+    local keys = chord_at(start, 3)
+        or chord(section == 0 and "Dm9" or "Bbmaj9", 3)
+    local count = math.min(6, #keys)
+    for i = 1, count do
+        local step = section == 0 and i or count + 1 - i
+        local shift = (step-1) * math.min(0.065, beats/32)
+        local at = start + shift
+        play(harp, at, keys[i], beats/2 - shift, {
+            gain=0.92/count, velocity=0.78, pan=(i-(count+1)/2)*0.26,
+            offset=input_frames > 0 and seconds(at) or 0 })
+    end
+end
+room(1.9, 0.19))lua"},
     {"Countersteps", "Editable MIDI in two registers", R"lua(-- The preview plays a reference voice.
 -- Write to a track with an instrument to hear your own.
 local reach = control("Reach", 3, 1, 7)

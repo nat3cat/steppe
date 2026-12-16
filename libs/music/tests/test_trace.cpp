@@ -440,4 +440,50 @@ TEST_CASE("trace: the silent side of a stereo sum does not prevent a mute") {
     }
 }
 
+TEST_CASE("trace: a ringing body exposes the sound that set it going") {
+    Rig r;
+    const auto source = [](std::string mode) {
+        return "local x=stereo(sine(440),saw(302)) * decay(.074)\n"
+               "local hit=stereo(velocity,velocity*.25)*decay(.003)\n"
+               "local v=instrument('Glass'," +
+               mode +
+               "*oneshot(.4))\n"
+               "play(v,0,69,.1,{gain=.27,velocity=.6})";
+    };
+    auto p = r.program(source("resonate(x,pitch,.8,hit)"));
+    auto mode = stage(look(p, kFirst, 12, .03), "resonate");
+    CHECK(mode.stereo);
+    CHECK(mode.sound);
+    CHECK(mode.listen);
+    REQUIRE(mode.bypass);
+    CHECK(mode.compact);
+    REQUIRE(mode.inputs.size() == 4);
+    CHECK(mode.inputs[0].name == "excitation");
+    CHECK(mode.inputs[1].name == "frequency");
+    CHECK(mode.inputs[1].unit == "Hz");
+    CHECK(mode.inputs[1].value == doctest::Approx(440.));
+    CHECK(mode.inputs[2].name == "ring");
+    CHECK(mode.inputs[2].unit == "s");
+    CHECK(mode.inputs[2].value == doctest::Approx(.8));
+    CHECK(mode.inputs[3].name == "strike");
+    CHECK(mode.inputs[3].atStart);
+    CHECK_FALSE(mode.inputs[2].atStart);
+    CHECK(mode.inputs[3].value == doctest::Approx(.6));
+    REQUIRE(mode.inputs[3].right);
+    CHECK(*mode.inputs[3].right == doctest::Approx(.15));
+    CHECK_FALSE(stage(look(p), "pitch").listen);
+    CHECK(without(p, mode.id).channels == r.hear(source("x")).channels);
+    const music::KeyPress key{69, "Glass", .4, .02};
+    CHECK(bypassed(p, "resonate", 0, key).channels == r.hear(source("x"), key).channels);
+    auto dry = stage(look(r.program("emit(resonate(0,390,.6,.4),0,1)")), "resonate");
+    CHECK(dry.sound);
+    CHECK(dry.listen);
+    CHECK_FALSE(dry.bypass);
+    auto steady = stage(look(r.program("emit(resonate(pitch,440,.1,.2),0,1)")), "resonate");
+    CHECK_FALSE(steady.bypass);
+    auto driven = stage(look(r.program("emit(resonate(sine(440),440,.2),0,1)")), "resonate");
+    CHECK(driven.bypass);
+    CHECK(driven.inputs.size() == 3);
+}
+
 }  // namespace
