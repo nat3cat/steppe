@@ -2509,7 +2509,9 @@ comparison and editing still work.
 project edit before Apply. A word that would combine two strikes
 is refused even if the preview hasn't finished. An unchanged proposal
 needs no edit. A change of project, branch, version, item, displayed
-pass or selection invalidates the proposal.
+pass, plug-in load override or selection invalidates the proposal.
+A plug-in load change refreshes the available voices and knobs while
+preserving the selected notes and the notation draft.
 
 The turn lane (`midi.turn`, height 76) draws a point at each note's
 onset. Notes at one tick step up to eight units to the right per

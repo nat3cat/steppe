@@ -61,9 +61,12 @@ std::pair<std::optional<Id>, std::optional<Id>> routeNodes(const Session& s,
 // node keeps its source rack and the rack's home channel (ADR-0096), so a
 // stem carries the modulation as the mix does. They are dependencies, not
 // heard: the render taps the target.
-Session upstreamSession(const Session& source, Id target) {
+Session upstreamSession(const Session& source, Id target, bool auditionNotes = false) {
     if (target == model::kMaster) return source;
     Session s = source;
+    const auto excluded = [&](const model::Route& r) {
+        return auditionNotes && r.midi && r.to.track == target;
+    };
     std::set<Id> keep{target};
     bool changed = true;
     while (changed) {
@@ -74,6 +77,7 @@ Session upstreamSession(const Session& source, Id target) {
                 changed |= keep.insert(entry.id).second;
         }
         for (const auto& entry : source.routes) {
+            if (excluded(*entry.value)) continue;
             const auto [from, to] = routeNodes(source, *entry.value);
             if (from && to && keep.count(*to)) changed |= keep.insert(*from).second;
             // A rack send follows its home channel's mute (ADR-0075).
@@ -144,7 +148,8 @@ Session upstreamSession(const Session& source, Id target) {
     model::IdMap<model::Route>::Builder routes(source.routes);
     for (const auto& entry : source.routes) {
         const auto [from, to] = routeNodes(source, *entry.value);
-        if (!from || !to || !keep.count(*from) || !keep.count(*to)) routes.erase(entry.id);
+        if (excluded(*entry.value) || !from || !to || !keep.count(*from) || !keep.count(*to))
+            routes.erase(entry.id);
     }
     s.routes = routes.build();
     model::IdMap<model::Rack>::Builder racks(source.racks);
@@ -1165,7 +1170,7 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
     if (minimumFrames > (std::int64_t(1) << 28))
         return Error("engine.too_long", "playrate-expanded render exceeds the frame budget",
                      "/end_seconds", "shorten the timeline range or increase the master playrate");
-    Session selectedSession = opt.track ? upstreamSession(s, *opt.track) : s;
+    Session selectedSession = opt.track ? upstreamSession(s, *opt.track, opt.auditionNotes) : s;
     if (opt.throughMaster) {
         if (!s.tracks.contains(*opt.throughMaster) || *opt.throughMaster == model::kMaster)
             return Error("track.unknown", "through-master stem track does not exist", "/track",
@@ -1319,6 +1324,18 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
         if (it == p.nodes.end())
             return Error("track.unknown", "track is absent from the render plan", "/track",
                          "use an existing track id from track.list");
+        if (opt.auditionNotes && !opt.freezeTrack) {
+            // Keep faders, including VCA gain and automation. Other members
+            // of the same group (e.g. an upstream sidechain) keep their own
+            // mute gates. Only the auditioned strip needs to be audible.
+            it->mute = false;
+            it->autoMute = {};
+            for (auto& chain : it->takeChains) chain.mute = {};
+            for (auto& vca : it->vcas.values) {
+                vca.mute = false;
+                vca.gate = {};
+            }
+        }
         selected = &*it;
         // An analysis tap is isolated from the session's current solo state.
         for (Node& node : p.nodes) node.soloSilenced = false;

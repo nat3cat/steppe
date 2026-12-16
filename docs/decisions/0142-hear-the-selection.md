@@ -64,3 +64,21 @@ On the long F in *The Kept Seat*, the player had backed Seam off by
 base. Keeping the other turns leaves the quieter wheel strike under
 the vowel. In a fresh studio both trials matched the corresponding
 previews after Apply, sample for sample. Undo restored the first F.
+
+## What the selection includes
+
+Keep what shapes the chosen notes, including the fader, VCA gain,
+audio inputs and sidechains. Leave incoming MIDI sends out. They may
+play entirely different notes through this instrument. Lift the mute
+gates on the selected strip, including its take, group and mute
+automation. Keep gates on other members of the same group. A pass
+hears any sustain or effects left by earlier passes of the chosen
+notes. A note held over the start from the preceding cycle can be
+the only thing the item plays.
+
+Check plug-in load preferences again before starting a device
+audition. A musician can disable a layer without editing the song.
+Similarly, the last value a gain envelope sent can remain in the
+plug-in after the musician has removed that envelope. Use the stored
+knob underneath it, or the whole stored state when a plug-in only
+offers an opaque block of settings.

@@ -545,6 +545,7 @@ Status MidiEditor::open(const std::string& item) {
 void MidiEditor::close() {
     closeWords();
     wordLayers_.clear();
+    wordPathIssue_.clear();
     if (eventList_) eventList_->activate(false);
     if (textDirty_) compileText(true);
     state_.item.clear();
@@ -693,7 +694,8 @@ void MidiEditor::openLanesMenu() {
                 applyLanes();
             });
     }
-    if (!state_.audio && !wordLayers_.empty()) add("Try a word…", false, [this] { openWords(); });
+    if (!state_.audio && (!wordLayers_.empty() || !wordPathIssue_.empty()))
+        add("Try a word…", false, [this] { openWords(); });
     // The CC lane shows one controller: picking another switches it, picking
     // the shown one hides the lane.
     for (const auto& [number, name] : kCcs) {
@@ -2548,7 +2550,8 @@ void MidiEditor::openNoteMenu(ui::Point at, double itemBeat) {
         m.run = std::move(run);
         items.push_back(std::move(m));
     };
-    if (!wordLayers_.empty()) add("Try a word…", "ui.midi.words", any, [this] { openWords(); });
+    if (!wordLayers_.empty() || !wordPathIssue_.empty())
+        add("Try a word…", "ui.midi.words", any, [this] { openWords(); });
     add("Delete", "ui.midi.notes.delete", any, [this] { removeSelected(); });
     add("Copy", "ui.midi.notes.copy", any, [this] { copySelected(); });
     add("Cut", "ui.midi.notes.cut", any, [this] { cutSelected(); });
@@ -2612,6 +2615,13 @@ void MidiEditor::follow(std::optional<std::chrono::steady_clock::time_point> pas
         if (replaced || !text_ || !text_->focused() || !textDirty_ || state_.turnedNotes ||
             turnDraft_)
             reloadText();
+    } else if (!state_.audio && loadVersion_ != app_.loadOverridesVersion()) {
+        // A plug-in may now block or accept these notes. Their indices and
+        // the notation draft are unchanged by a loading preference.
+        if (!reload()) {
+            close();
+            return;
+        }
     }
     // The pause after typing is counted in the passes' time, from the first
     // pass after the last keystroke (in the app, the pass that keystroke woke).

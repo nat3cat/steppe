@@ -1279,7 +1279,7 @@ q = nil
 
 ---@class Steppe.midi_notes_args
 ---@field item string Item or clip id, e.g. "it_1" or "cl_1".
----@field knobs? boolean Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when available. turn_players lists the instruments in playing order for midi.words. Any turn whose knob is absent stays on the note but is inactive. (default: false)
+---@field knobs? boolean Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when available. turn_players lists the instruments in playing order for midi.words. turn_warning explains where an unavailable plug-in prevented checking the remaining layers. Any turn whose knob is absent stays on the note but is inactive. (default: false)
 ---@field sounding? boolean Add each note's sounding pitch as `sounds` (a following take's notes as they play; the first pass of a looped item, and differs_by_pass when later passes differ). `pitch` stays the written one. A clip is refused: midi.sounding_clip. (default: false)
 
 ---@class Steppe.midi_outputs_set_args
@@ -1299,7 +1299,7 @@ q = nil
 ---@field word? string Try a word from midi.words on the selection.
 ---@field fx? string Layer defining the word. All matching layers hear the turns. id, e.g. "fx_1".
 ---@field keep_others? boolean Keep offsets on vocabulary knobs omitted by this word. (default: false)
----@field pass? integer Timeline loop pass, starting at zero.
+---@field pass? integer Loop pass from zero, or -1 for notes held across the opening edge.
 ---@field tail_seconds? number Release in song seconds, stopping before the next repetition. (default: 0.6)
 ---@field play? boolean (default: false)
 ---@field preview? boolean MP3 by default. False returns project-rate float WAV. (default: true)

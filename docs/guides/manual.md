@@ -1193,6 +1193,11 @@ Up and Down try the words in order. Space stops the sound. Escape
 closes the window without applying anything. If audio is off you can
 still read the changes and apply a word.
 
+You'll hear the selection through its track, even with the track
+or its group muted. The fader and effects still count. Other notes and
+incoming MIDI sends stay out. Play the song to hear the returns and
+master effects too.
+
 The instrument supplies the words. The piano roll keeps the amounts,
 so changing the instrument’s definition of *ah* later leaves these
 notes alone. Knobs outside its vocabulary always keep your turns.

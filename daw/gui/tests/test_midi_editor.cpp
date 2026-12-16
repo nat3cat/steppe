@@ -6624,6 +6624,37 @@ TEST_CASE("word popup: hear A and B, keep a hand turn, apply and hear it as the 
     CHECK(f.notes() == notes);
 }
 
+TEST_CASE(
+    "word popup: changing the plug-in load mode invalidates a trial without losing the note") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    WordFixture f;
+    if (!f.ok) return;
+    auto loading = [&](const char* mode) {
+        f.exec("plugin.override", json::writeCompact(json::Value::object(
+                                      {{"plugin", f.made["plugin"]}, {"mode", mode}})));
+    };
+    f.openWords({0});
+    f.choose("ah");
+    const auto version = f.app->head().version;
+    loading("disable");
+    f.press("midi.words.apply");
+    CHECK(f.app->head().version == version);
+    CHECK(f.editor->state().selected == std::set<std::size_t>{0});
+    CHECK(f.press("midi.words.close"));
+    f.openWords({0});
+    CHECK(f.list().count() == 0);
+    CHECK(f.root->find("midi.words.message")->valueText().find("disabled") != std::string::npos);
+    CHECK(f.press("midi.words.close"));
+    loading("normal");
+    f.frame();
+    CHECK(f.editor->state().selected == std::set<std::size_t>{0});
+    f.openWords({0});
+    CHECK(f.list().count() == kWordRows.size());
+    f.choose("ah");
+    CHECK(f.press("midi.words.apply"));
+    CHECK(f.offsets(0) == Amounts{{"Sing", .28}, {"Vowel", .35}, {"Hand", .1}});
+}
+
 TEST_CASE("word popup: a word already on the note can be heard without an empty edit") {
     if (!std::filesystem::exists(kTurnPlayer)) return;
     Hearing f;

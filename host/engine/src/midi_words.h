@@ -22,6 +22,6 @@ struct NoteWords {
     Result<std::vector<TurnSetting>> spell(const std::string& word, bool keepOthers) const;
 };
 
-Result<NoteWords> noteWords(EngineApp& app, const model::Session& s,
-                            std::span<const TurnPlayer> players, std::string_view fx);
+Result<NoteWords> noteWords(EngineApp& app, const model::Session& s, const TurnPath& path,
+                            std::string_view fx);
 }  // namespace supple::engine::detail

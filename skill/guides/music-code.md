@@ -658,6 +658,10 @@ Omit `word` to hear it as played. Try `"keep_others":true` to hear
 *ah* with the Air turn left in. You hear the take, all the track’s
 layers, its automation and fader. A clip launches at beat zero. On a
 looped item, give `pass` to choose a repetition, starting at zero.
+Use `-1` for a note already ringing from the previous cycle at the
+item's start. The preview lifts mute gates on the selected track and
+leaves out incoming MIDI sends. If `midi.notes` gives `turn_warning`,
+check that plug-in before choosing a later layer.
 Check `changed`, `peak` and any `warnings`. Use `preview:false` for a
 float WAV. To keep *ah*, put the same choice in an edit.
 

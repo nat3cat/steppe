@@ -75,6 +75,7 @@ class MidiEditor::WordPanel final : public ui::Node {
           bus_(editor.dispatcher_),
           version_(version),
           generation_(app_.projectGeneration()),
+          loadVersion_(app_.loadOverridesVersion()),
           branch_(app_.versions().branch()),
           item_(editor.state_.item),
           selected_(editor.state_.selected),
@@ -250,7 +251,8 @@ class MidiEditor::WordPanel final : public ui::Node {
     bool current() const {
         const auto& roll = editor_.state_;
         return !stale_ && version_ == app_.head().version &&
-               generation_ == app_.projectGeneration() && branch_ == app_.versions().branch() &&
+               generation_ == app_.projectGeneration() &&
+               loadVersion_ == app_.loadOverridesVersion() && branch_ == app_.versions().branch() &&
                item_ == roll.item && selected_ == roll.selected && (!pass_ || *pass_ == roll.pass);
     }
     void layerMenu() {
@@ -477,7 +479,7 @@ class MidiEditor::WordPanel final : public ui::Node {
     MidiEditor& editor_;
     engine::EngineApp& app_;
     cmd::Dispatcher& bus_;
-    const std::uint64_t version_, generation_;
+    const std::uint64_t version_, generation_, loadVersion_;
     const std::string branch_, item_;
     const std::set<std::size_t> selected_;
     const std::vector<Layer> layers_;
@@ -504,6 +506,7 @@ void MidiEditor::openWords() {
     const auto version = beginGesture();
     if (!isOpen() || state_.selected.empty() || *state_.selected.rbegin() >= state_.notes.size())
         return refuse("Select the notes you want to try a word on.");
+    if (wordLayers_.empty() && !wordPathIssue_.empty()) return refuse(wordPathIssue_);
     if (wordLayers_.empty()) return refuse("Choose notes on a track with a music instrument.");
     const auto owner = midiOwner(app_.head(), state_.item);
     if (!owner || !owner->source) return;

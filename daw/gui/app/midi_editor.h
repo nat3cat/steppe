@@ -574,6 +574,8 @@ class MidiEditor {
         std::string fx, name;
     };
     std::vector<Layer> wordLayers_;
+    std::string wordPathIssue_;
+    std::uint64_t loadVersion_ = 0;
     class WordPanel;
     WordPanel* words_ = nullptr;
     void openWords();

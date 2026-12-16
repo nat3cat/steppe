@@ -29,9 +29,13 @@ struct TurnPlayer {
     std::optional<Error> unavailable = {};
 };
 
-// The take has priority. The first stage with a note port is the direct target.
-std::vector<TurnPlayer> turnPlayers(EngineApp& app, const model::Session& s, model::Id owner,
-                                    model::Id take);
+// The take has priority. The first stage with a note port is the direct
+// target. If a stage's ports are unknown only the earlier layers are known.
+struct TurnPath {
+    std::vector<TurnPlayer> layers;
+    std::optional<Error> blocked;
+};
+TurnPath turnPlayers(EngineApp& app, const model::Session& s, model::Id owner, model::Id take);
 void describeKnobs(EngineApp& app, const model::Session& s, model::Id owner, model::Id take,
                    json::Value& result);
 std::set<midi::Knob> channelTurns(const model::Session& s, model::Id track);

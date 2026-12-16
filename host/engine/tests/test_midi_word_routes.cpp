@@ -396,4 +396,35 @@ play(k,1,72,1,.5)
     CHECK(turns(item) == Turns{"Material 0.2", ""});
 }
 
+TEST_CASE_FIXTURE(WordRig,
+                  "midi words: an unavailable note receiver cannot expose the next vocabulary") {
+    if (!fs::exists(kPlayer)) return;
+    auto made = make(kPane, "Pane");
+    std::string plugin;
+    SUBCASE("an instrument") {
+        plugin = "com.suppleaudio.test.sine";
+        run("track.set", Value::object({{"track", made["track"]}, {"chain_midi", "instrument"}}));
+    }
+    SUBCASE("a note processor replacing notes on the bus") {
+        plugin = "com.suppleaudio.test.note-echo";
+    }
+    run("fx.add", Value::object({{"track", made["track"]}, {"plugin", plugin}, {"index", 0}}));
+    auto owner = made["item"];
+    auto names = ask(owner);
+    names["knobs"] = true;
+    REQUIRE_FALSE(run("midi.notes", names).find("turn_players"));
+    REQUIRE(words(owner)["words"].size() == 0);
+    run("plugin.override", Value::object({{"plugin", plugin}, {"mode", "disable"}}));
+    const auto version = app->head().version;
+    auto behind = run("midi.notes", names);
+    CHECK_FALSE(behind.find("turn_players"));
+    CHECK(behind.find("turn_warning"));
+    CHECK(refusal("midi.words", ask(owner)).code == "plugin.disabled");
+    CHECK(refusal("midi.words", ask(owner, made["fx"].asString())).code == "plugin.disabled");
+    CHECK(refusal("midi.edit", say(owner, "mm", {0})).code == "plugin.disabled");
+    CHECK(app->head().version == version);
+    run("plugin.override", Value::object({{"plugin", plugin}, {"mode", "normal"}}));
+    CHECK(words(owner)["words"].size() == 0);
+}
+
 }  // namespace

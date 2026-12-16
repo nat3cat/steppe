@@ -413,6 +413,9 @@ struct OfflineSettings {
     unsigned threads = 0;
     // Select one track's output without its sends or master processing.
     std::optional<model::Id> track;
+    // An isolated audition of a private note selection. Ignore mute gates
+    // on this tap and exclude other tracks' MIDI sends into the player.
+    bool auditionNotes = false;
     // Internal freeze capture: full graph schedule, pre-fader main + auxiliaries.
     std::optional<model::Id> freezeTrack;
     bool freezeProbe = false;            // prepare and return scheduling metadata only

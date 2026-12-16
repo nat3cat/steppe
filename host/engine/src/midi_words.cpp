@@ -9,11 +9,13 @@
 
 namespace supple::engine::detail {
 
-Result<NoteWords> noteWords(EngineApp& app, const model::Session& s,
-                            std::span<const TurnPlayer> players, std::string_view fx) {
-    if (players.empty() && fx.empty()) return NoteWords{};
+Result<NoteWords> noteWords(EngineApp& app, const model::Session& s, const TurnPath& path,
+                            std::string_view fx) {
+    const auto& players = path.layers;
     auto player = std::find_if(players.begin(), players.end(),
                                [&](const auto& p) { return fx.empty() || p.fx.str() == fx; });
+    if (player == players.end() && path.blocked) return Error(*path.blocked).at("/fx");
+    if (players.empty() && fx.empty()) return NoteWords{};
     if (player == players.end())
         return Error("midi.word", "this instrument does not play these notes", "/fx",
                      "choose an fx from turn_players in midi.notes with knobs:true");

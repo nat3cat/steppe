@@ -28,50 +28,51 @@ TurnParams turnParams(const json::Value& schema, std::span<const host::ParamInfo
     return result;
 }
 
-std::vector<TurnPlayer> turnPlayers(EngineApp& app, const model::Session& s, model::Id owner,
-                                    model::Id take) {
-    std::vector<TurnPlayer> players;
+TurnPath turnPlayers(EngineApp& app, const model::Session& s, model::Id owner, model::Id take) {
+    TurnPath result;
     const auto track =
         owner.kind == model::Kind::Clip ? s.clips.find(owner)->track : s.items.find(owner)->track;
     const auto& tc = s.takes.find(take)->chain;
     const auto& chain = s.tracks.find(track)->chain;
     // Ordinary piano rolls never need to load a plug-in for this query.
     const auto generated = [&](model::Id id) { return isMusicInstrument(s.fx.find(id)->plugin); };
-    if (std::none_of(tc.begin(), tc.end(), generated) &&
-        std::none_of(chain.begin(), chain.end(), generated))
-        return players;
+    auto remaining = std::count_if(tc.begin(), tc.end(), generated) +
+                     std::count_if(chain.begin(), chain.end(), generated);
     for (const auto* path : {&tc, &chain}) {
         const bool bus = path == &chain && s.tracks.find(track)->chainMidi == model::ChainMidi::Bus;
         for (auto id : *path) {
+            if (!remaining) return result;
             const auto& fx = *s.fx.find(id);
+            const bool music = generated(id);
+            if (music) --remaining;
             if (fx.offline) continue;
-            if (!generated(id)) {
-                if (bus) {
-                    if (!fx.bypass && fx.midiOutput == model::MidiOutputMode::Replace) {
-                        const auto sends = app.fxOutputsNotes(id, fx);
-                        if (sends && *sends) return players;
-                    }
-                } else {
-                    const auto accepts = app.fxAcceptsNotes(id, fx);
-                    if (accepts && *accepts) return players;
+            if (!music) {
+                if (bus && (fx.bypass || fx.midiOutput != model::MidiOutputMode::Replace)) continue;
+                // A missing synth or note processor may be the stage that
+                // consumed or replaced the notes in the original studio.
+                auto stops = bus ? app.fxOutputsNotes(id, fx) : app.fxAcceptsNotes(id, fx);
+                if (!stops) {
+                    result.blocked = std::move(stops).error();
+                    return result;
                 }
+                if (*stops) return result;
                 continue;
             }
             if (fx.bypass) {
-                if (!bus) return players;
+                if (!bus) return result;
                 continue;
             }
-            auto& player = players.emplace_back(TurnPlayer{id, {}});
+            auto& player = result.layers.emplace_back(TurnPlayer{id, {}});
             auto schema = app.fxSchema(fx);
             if (!schema) {
                 player.unavailable = schema.error();
-                if (!bus) return players;
+                if (!bus) return result;
                 continue;
             }
             auto list = app.fxParams(fx);
             if (!list) {
                 player.unavailable = list.error();
-                if (!bus) return players;
+                if (!bus) return result;
                 continue;
             }
             const auto* stored = fx.patch ? fx.patch->find("params") : nullptr;
@@ -80,10 +81,10 @@ std::vector<TurnPlayer> turnPlayers(EngineApp& app, const model::Session& s, mod
                 player.knobs.emplace(knob,
                                      base && base->isNumber() ? base->asDouble() : param.initial);
             }
-            if (!bus) return players;
+            if (!bus) return result;
         }
     }
-    return players;
+    return result;
 }
 
 void describeKnobs(EngineApp& app, const model::Session& s, model::Id owner, model::Id take,
@@ -91,7 +92,9 @@ void describeKnobs(EngineApp& app, const model::Session& s, model::Id owner, mod
     using Value = json::Value;
     result["knobs"] = Value::array();
     std::set<midi::Knob> seen;
-    const auto players = turnPlayers(app, s, owner, take);
+    const auto path = turnPlayers(app, s, owner, take);
+    if (path.blocked) result["turn_warning"] = path.blocked->message;
+    const auto& players = path.layers;
     if (players.empty()) return;
     result["turn_fx"] = players.front().fx.str();
     result["turn_players"] = Value::array();

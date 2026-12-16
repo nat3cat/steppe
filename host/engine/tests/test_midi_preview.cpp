@@ -444,9 +444,129 @@ TEST_CASE_FIXTURE(PreviewRig, "midi preview: reject bad requests without touchin
     refuses(select(item, {0}), "track.frozen");
 }
 
+TEST_CASE("midi preview: a gain envelope leaves no ghost gain when it is turned off") {
+    bool remove = false;
+    SUBCASE("disable") {}
+    SUBCASE("remove") { remove = true; }
+    for (const bool plain : {false, true}) {
+        CAPTURE(plain);
+        engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
+        music_fixture::Rig r;
+        r.run("fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
+        r.run("music.write", R"lua({"track":"tr_1","source":"note(0,69,1)","length":2})lua");
+        if (plain)
+            r.run("fx.add", R"({"track":"tr_1","plugin":"Test Raw Gain","index":1})");
+        else
+            r.run(
+                "fx.add",
+                R"({"track":"tr_1","plugin":"Test Gain","index":1,"patch":{"params":{"gain":-3}}})");
+        auto sound = [&] {
+            auto reply =
+                r.run("midi.preview",
+                      R"({"item":"it_1","notes":[0],"preview":false,"include_audio":false})");
+            return requireValue(audio::readAudio(reply["path"].asString())).channels;
+        };
+        auto before = sound();
+        REQUIRE(peakOf(before) > .01);
+        if (plain)
+            r.run("env.add", R"({"fx":"fx_2","param":"0","points":[{"beat":0,"value":0.5}]})");
+        else
+            r.run("env.add", R"({"fx":"fx_2","param":"gain","points":[{"beat":0,"value":-24}]})");
+        REQUIRE(r.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                                   {.anticipative = false}));
+        r.run("transport.play");
+        backend.run(10);
+        r.run("transport.stop");
+        backend.run(1);
+        CHECK(peakOf(sound()) < peakOf(before) * .3);
+        if (remove)
+            r.run("env.remove", R"({"env":"en_1"})");
+        else
+            r.run("env.set", R"({"env":"en_1","active":false})");
+        auto now = sound();
+        CHECK(peakOf(now) == doctest::Approx(peakOf(before)));
+        CHECK(furthest(now, before, before.front().size()) == 0);
+        r.app->stopEngine();
+    }
+}
+
+TEST_CASE_FIXTURE(PreviewRig,
+                  "midi preview: the player's mutes stay in the song, not the audition") {
+    if (!fs::exists(kPlayer)) return;
+    auto args = select(item, {0}, "mm");
+    run("group.add", Value::object({{"name", "Voices"}, {"members", json::Array{made["track"]}}}));
+    run("group.add", R"({"name":"Band"})");
+    run("vca.add", R"({"group":"gr_1","volume_db":-5})");
+    run("vca.add", R"({"group":"gr_2","volume_db":-2,"followers":["gr_1"]})");
+    auto before = hear(args);
+    REQUIRE(peakOf(before) > .01);
+    SUBCASE("the group's mute") { run("vca.set", R"({"group":"gr_1","mute":true})"); }
+    SUBCASE("its parent's mute") { run("vca.set", R"({"group":"gr_2","mute":true})"); }
+    SUBCASE("the take's mute lane") {
+        run("fx.add", Value::object({{"take", made["take"]}, {"plugin", "Test Sine"}}));
+        args = select(item, {0});
+        auto heard = hear(args);
+        auto lane = j(R"({"param":"mute","points":[{"beat":0,"value":1}]})");
+        lane["take"] = made["take"];
+        run("env.add", lane);
+        REQUIRE(peakOf(heard) > .01);
+        CHECK(furthest(hear(args), heard, heard.front().size()) == 0);
+        return;
+    }
+    SUBCASE("the channel's mute lane") {
+        auto lane = j(R"({"param":"mute","points":[{"beat":0,"value":1}]})");
+        lane["track"] = made["track"];
+        run("env.add", lane);
+    }
+    SUBCASE("the group's mute lane") {
+        run("env.add", R"({"group":"gr_1","param":"mute","points":[{"beat":0,"value":1}]})");
+    }
+    CHECK(furthest(hear(args), before, before.front().size()) == 0);
+}
+
+TEST_CASE_FIXTURE(PreviewRig, "midi preview: an incoming MIDI send cannot add a second singer") {
+    if (!fs::exists(kPlayer)) return;
+    const auto args = select(item, {0});
+    const auto before = hear(args);
+    const auto other = run("track.add", R"({"name":"Countermelody"})")["track"];
+    run("music.write",
+        Value::object({{"track", other}, {"source", "note(0,81,1)"}, {"length", 2}}));
+    run("route.add",
+        Value::object({{"from", other}, {"to", made["track"]}, {"midi", Value::object()}}));
+    CHECK(furthest(hear(args), before, before.front().size()) == 0);
+}
+
+TEST_CASE_FIXTURE(PreviewRig,
+                  "midi preview: a note from the preceding cycle is heard at the item edge") {
+    if (!fs::exists(kPlayer)) return;
+    const auto id = *model::Id::parse(made["take"].asString());
+    const auto midi = *app->head().takes.find(id)->source;
+    auto change = requireValue(app->beginTransaction(kTest, "Ring over a loop"));
+    app->txn().modify<model::MidiSource>(midi, [](auto& src) {
+        auto& seq = src.sequence;
+        seq.notes.resize(1);
+        seq.notes[0].start = 3 * seq.ppq;
+        seq.notes[0].length = 2 * seq.ppq;
+        seq.length = 4 * seq.ppq;
+    });
+    REQUIRE(app->commitTransaction(change));
+    run("item.set", Value::object({{"item", item}, {"loop", true}, {"length", 2}}));
+    auto args = select(item, {0}, "mm");
+    args["tail_seconds"] = 0;
+    auto answer = run("midi.preview", args);
+    CHECK(answer["pass"] == -1);
+    CHECK(answer["start_beat"].asDouble() == 0);
+    CHECK(answer["frames"] == 24000);
+    CHECK(answer["peak"].asDouble() > .01);
+    args["pass"] = -1;
+    CHECK(hear(args) == hear(select(item, {0}, "mm", j(R"({"tail_seconds":0})"))));
+    args["pass"] = 0;
+    refuses(args, "midi.preview");
+}
+
 TEST_CASE("midi preview: only the current audition can start after rendering") {
-    for (const std::string change :
-         {"unchanged", "stop", "another preview", "cancel", "edit", "switch", "project"}) {
+    for (const std::string change : {"unchanged", "stop", "another preview", "cancel", "edit",
+                                     "switch", "project", "override"}) {
         CAPTURE(change);
         engine::DummyBackend backend(
             {.mode = engine::DummyBackend::Mode::Manual, .captureFrames = 4096});
@@ -468,6 +588,8 @@ TEST_CASE("midi preview: only the current audition can start after rendering") {
             r.run("music.preview", R"lua({"source":"emit(sine(400),0,0.5)","play":true})lua");
         if (change == "cancel") REQUIRE(r.bus->jobs().cancel(job));
         if (change == "edit") r.run("track.set", R"({"track":"tr_1","mute":true})");
+        if (change == "override")
+            r.run("plugin.override", R"({"plugin":"Test Sine","mode":"disable"})");
         if (change == "switch") r.run("branch.create", R"({"name":"agent/test/audition"})");
         if (change == "project") r.run("project.new");
         r.bus->flushJobEvents();

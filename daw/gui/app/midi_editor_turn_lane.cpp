@@ -80,6 +80,8 @@ std::string signedTurn(double value) { return (value > 0 ? "+" : "") + number(va
 
 void MidiEditor::collectKnobs(const Value& result) {
     wordLayers_.clear();
+    wordPathIssue_ = music_ui::str(result, "turn_warning");
+    loadVersion_ = app_.loadOverridesVersion();
     if (const auto* players = result.find("turn_players"))
         for (const auto& p : players->asArray())
             wordLayers_.push_back({music_ui::str(p, "fx"), music_ui::str(p, "name")});
@@ -149,7 +151,7 @@ void MidiEditor::openTurnMenu(ui::Point at) {
         if (current()) pickLane(nullptr);
     };
     menu.push_back(std::move(velocity));
-    if (!wordLayers_.empty()) {
+    if (!wordLayers_.empty() || !wordPathIssue_.empty()) {
         ui::MenuItem words;
         words.label = "Try a word…";
         words.enabled = !state_.selected.empty();

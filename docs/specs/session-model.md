@@ -1654,6 +1654,10 @@ and naming. All `edit` unless marked (q) query or (a) action.
   those with identical knobs. A player whose controls could not be read
   keeps its place and adds an `unavailable` message. Asking for its words
   fails. Select another layer explicitly to use its vocabulary.
+  An unavailable plug-in earlier in the chain may have received or
+  replaced the notes. In that case `turn_warning` describes the problem,
+  only the known preceding layers are listed and the word commands
+  report the underlying error for a choice beyond that point.
   These are saved settings.
   Automation and modulation can move them during playback. Independently
   of this query option, a note with turns includes `turns`, an array
@@ -1698,14 +1702,18 @@ and naming. All `edit` unless marked (q) query or (a) action.
     history and the original turn amounts untouched.
     - The preview unmutes the item or clip and its track, silences other
       items on that track and takes the offline track output after the
-      fader. This includes take effects, track layers, the channel's
-      automation and any required inputs. It excludes downstream sends
-      and master processing. A track with no instrument can be silent.
-      Unfreeze before auditioning.
+      fader. It lifts take, track and VCA mutes on that strip, including
+      mute automation, and ignores incoming MIDI sends. It keeps take
+      effects, track layers, faders, other automation and audio inputs.
+      Downstream sends and master processing are excluded. A track
+      with no instrument can be silent. Unfreeze before auditioning.
     - A timeline item starts processing at its beginning. Trim the result
       to the first attack, including notes chased at the item edge. Give
       a zero-based loop `pass` or use the first one containing the entire
-      selection. A clip launches once at song beat zero from the start
+      selection. Pass `-1` is a held note crossing the opening edge from
+      the preceding cycle. Earlier passes of the selected notes can
+      leave tails or ring under sustain, as on the track. A clip
+      launches once at song beat zero from the start
       of its play window and refuses `pass`. Stop at the last selected
       note's end plus `tail_seconds` (0 to 4 song seconds, default 0.6)
       or the next repetition, whichever comes first. Refuse a selection
@@ -1722,9 +1730,9 @@ and naming. All `edit` unless marked (q) query or (a) action.
       bus and returns `audition` and `truncated` instead of a file.
     - `job:true` returns a background job. Jobs and device playback
       refuse `include_audio:true`. Only the most recently requested
-      audition can play, on the same project, branch and version.
-      Stop or a later request can give `midi.superseded`, a song change
-      `midi.stale`. Replacing the project can cancel the job.
+      audition can play, on the same project, branch and version with
+      the same plug-in load overrides. Stop or a later request can give
+      `midi.superseded`. A song or override change gives `midi.stale`. Replacing the project can cancel the job.
   - `midi.get` and Standard MIDI File export leave out turns. They
     report `ignored_turns` when any notes carry them. Unisons that
     differed only in their turns can collapse. `midi.write` refuses to

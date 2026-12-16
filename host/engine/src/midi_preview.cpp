@@ -35,7 +35,7 @@ struct Work {
     OfflineSettings settings;
     double onset = 0, deviceRate = 0;
     std::int64_t auditionFrames = 0;
-    std::uint64_t ticket = 0;
+    std::uint64_t ticket = 0, overridesVersion = 0;
     fs::path previews;
     Value report;
 };
@@ -70,7 +70,6 @@ Result<Passage> itemPass(const model::Session& song, Id id, std::size_t count,
                                             song.timeMap->beatAt(span.endSec), limit + 1);
     std::map<int, Passage> passes;
     for (const auto& n : heard) {
-        if (n.pass < 0) continue;
         auto& period = passes[n.pass];
         period.pass = n.pass;
         period.add(std::max(span.startBeat, n.songBeat), n.endBeat);
@@ -82,7 +81,9 @@ Result<Passage> itemPass(const model::Session& song, Id id, std::size_t count,
             p.next = after->second.first;
         else if (heard.size() > limit)
             break;
-        return p;
+        // Two or more notes may already be sounding at the cut. If
+        // another pass begins there too, it leaves no isolated window.
+        if (p.next > p.first) return p;
     }
     if (heard.size() > limit)
         return Error("midi.preview", "too many repetitions to find this pass", "/pass",
@@ -94,9 +95,11 @@ Result<Passage> clipPass(const model::Clip& clip, const model::Take& take,
                          const midi::Sequence& seq) {
     // As in clip_player.cpp, launch from the loop window's beginning. A
     // clip has no absolute position, so launch it once at project beat 0.
-    const double from = clip.loop.on ? clip.loop.start : 0.;
-    const double window = clip.loop.on ? std::min(clip.length, clip.loop.length) : clip.length;
-    const model::SourceBeatMapping mapping{take.startOffset, take.playrate, 0};
+    const bool looping = clip.loop.on && clip.loop.length > 0;
+    const double from = looping ? clip.loop.start : 0.;
+    const double window = looping ? std::min(clip.length, clip.loop.length) : clip.length;
+    const model::SourceBeatMapping mapping{take.startOffset, take.playrate > 0 ? take.playrate : 1.,
+                                           0};
     Passage p;
     for (const auto& n : seq.notes) {
         const auto beat = [&](std::int64_t tick) {
@@ -115,12 +118,22 @@ Status captureChain(EngineApp& app, const model::Session& song, model::EditTxn& 
     for (auto id : chain) {
         const auto& original = *song.fx.find(id);
         if (original.offline || original.bypass) continue;
+        // An opaque plug-in cannot give us just its unautomated
+        // parameters. Prefer the project's own state over a snapshot
+        // contaminated by the last value an envelope sent.
+        if (const auto* live = app.instanceOf(id);
+            live && !live->info().semantic && !app.instances().automatedKeys(id).empty())
+            continue;
         auto effect = original;
         std::shared_ptr<const model::Blob> blob;
         SUPPLE_TRY(captureLiveState(app, id, effect, blob));
         if (blob) local.putBlob(*effect.state, std::move(blob));
-        if (effect.patch && isMusicInstrument(effect.plugin))
-            SUPPLE_TRY(music_code::restoreKnobBases(app, song, id, original, *effect.patch));
+        // An old or orphaned automation key may no longer occur in the
+        // patch. In that case use the complete stored patch, as offline
+        // playback does, and let the renderer warn about the lane.
+        if (effect.patch && effect.patch != original.patch &&
+            !music_code::restoreKnobBases(app, song, id, original, *effect.patch))
+            continue;
         local.put<model::FxInstance>(id, std::move(effect));
     }
     return {};
@@ -135,9 +148,6 @@ Result<Work> prepare(EngineApp& app, const Args& a) {
     const auto& channel = *s.tracks.find(track);
     const auto& take = *s.takes.find(picked.take);
     const auto* clip = s.clips.find(picked.item);
-    if (channel.freeze)
-        return Error("midi.preview", "the track plays a frozen recording", "/item",
-                     "unfreeze this track to hear its notes");
     if (clip && a.pass)
         return Error("midi.preview", "pass is for a looped timeline item", "/pass",
                      "omit pass to launch this clip from its beginning");
@@ -145,6 +155,7 @@ Result<Work> prepare(EngineApp& app, const Args& a) {
     w.target = renderTarget(app);
     auto& cfg = w.settings;
     cfg.track = track;
+    cfg.auditionNotes = true;
     cfg.projectDir = app.projectDir();
     cfg.modules = app.modules();
     cfg.threads = 1;
@@ -203,6 +214,7 @@ Result<Work> prepare(EngineApp& app, const Args& a) {
     w.catalogue.assign(plugins->begin(), plugins->end());
     w.identity = app.options().identity;
     w.overrides = app.loadOverrides();
+    w.overridesVersion = app.loadOverridesVersion();
     w.report = Value::object({{"item", a.item},
                               {"track", track.str()},
                               {"start_beat", span->first},
@@ -284,6 +296,7 @@ Result<ResultAudio> evaluate(const Work& w, const Args& args,
 Result<Value> deliver(EngineApp& app, const Work& w, ResultAudio&& result) {
     if (result.playback) {
         if (w.target.generation != app.projectGeneration() ||
+            w.overridesVersion != app.loadOverridesVersion() ||
             w.target.branch != app.versions().branch() || w.snapshot.version != app.view().version)
             return Error("midi.stale", "the song changed during the audition", "/item",
                          "read the notes again before listening");
@@ -349,8 +362,9 @@ void registerMidiPreview(cmd::Registry& registry) {
     c.summary = "Hear selected notes on their own track, optionally trying a word.";
     c.tags = {"midi", "music"};
     c.description =
-        "Hear these notes alone through their take and track, all layers, controllers "
-        "and automation, without editing the song. Omits sends and master processing. A clip "
+        "Hear selected notes through their take and track, with layers, controllers, faders "
+        "and automation. Ignores mute gates on that track and incoming MIDI sends. "
+        "Omits downstream sends and master processing. A clip "
         "launches once at beat zero. Uses the first pass containing the selection unless you give "
         "pass. Give a word as in midi.edit to try it, or omit word to hear the current turns. "
         "play true uses the running device, otherwise returns a preview file. job true renders "
@@ -372,7 +386,8 @@ void registerMidiPreview(cmd::Registry& registry) {
                    schema::boolean().doc("Keep offsets on vocabulary knobs omitted by this word."))
             .defaultValue(false)
             .field("pass", &Args::pass,
-                   schema::integerOf<int>().min(0).doc("Timeline loop pass, starting at zero."))
+                   schema::integerOf<int>().min(-1).doc(
+                       "Loop pass from zero, or -1 for notes held across the opening edge."))
             .field("tail_seconds", &Args::tail,
                    schema::number().range(0., 4.).doc(
                        "Release in song seconds, stopping before the next repetition."))

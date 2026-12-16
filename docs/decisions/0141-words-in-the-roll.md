@@ -63,3 +63,8 @@ also delays edits. Installation still tests the actual sound.
 
 [ADR-0142](0142-hear-the-selection.md) describes hearing a proposed
 word on the track before applying it.
+
+When an earlier plug-in is missing, it can be impossible to tell
+whether the original notes even reached a later instrument. Stop
+listing players there and explain the gap. A word can still come
+from a layer whose position on the note path is known.

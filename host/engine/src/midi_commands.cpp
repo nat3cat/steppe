@@ -264,7 +264,8 @@ Status spellWords(EditArgs& edit, EngineApp& app, const model::Session& s, const
         if (!op.word || op.settings)
             return Error("midi.word", "choose one word for the selected notes", here + "/word",
                          "use a name from midi.words");
-        const auto fx = op.fx.value_or(players.empty() ? "" : players.front().fx.str());
+        const auto fx =
+            op.fx.value_or(players.layers.empty() ? "" : players.layers.front().fx.str());
         auto found = vocabularies.find(fx);
         if (found == vocabularies.end()) {
             auto words = detail::noteWords(app, s, players, fx);
@@ -1158,7 +1159,8 @@ void registerMidiCommands(cmd::Registry& registry) {
                        schema::boolean().doc(
                            "Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when "
                            "available. turn_players lists the instruments in playing order for "
-                           "midi.words. "
+                           "midi.words. turn_warning explains where an unavailable plug-in "
+                           "prevented checking the remaining layers. "
                            "Any turn whose knob is absent stays on the note but is inactive."))
                 .defaultValue(false)
                 .field("sounding", &NotesArgs::sounding,
@@ -1204,7 +1206,8 @@ void registerMidiCommands(cmd::Registry& registry) {
             "Use a name from words with midi.edit op word. Each word lists signed offsets "
             "in the player's units. knobs lists the whole vocabulary's knobs. "
             "The default player is turn_fx from midi.notes with knobs:true. Choose fx for "
-            "another layer. A roll without words returns empty words and knobs. "
+            "another layer. A roll without words returns empty words and knobs. If a plug-in "
+            "on the note path cannot be checked, only earlier layers are available. "
             "Checks the installed voice in the music sandbox without reading its recording. "
             "Does not guess the names of existing gestures from their amounts.";
         c.tags = {"midi", "music"};

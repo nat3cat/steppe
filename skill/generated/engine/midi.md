@@ -383,7 +383,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `item` | string |  |  |  | Item or clip id, e.g. "it_1" or "cl_1". |
-| `knobs` | boolean |  |  | false | Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when available. turn_players lists the instruments in playing order for midi.words. Any turn whose knob is absent stays on the note but is inactive. |
+| `knobs` | boolean |  |  | false | Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when available. turn_players lists the instruments in playing order for midi.words. turn_warning explains where an unavailable plug-in prevented checking the remaining layers. Any turn whose knob is absent stays on the note but is inactive. |
 | `sounding` | boolean |  |  | false | Add each note's sounding pitch as `sounds` (a following take's notes as they play; the first pass of a looped item, and differs_by_pass when later passes differ). `pitch` stays the written one. A clip is refused: midi.sounding_clip. |
 
 ### Result
@@ -538,7 +538,7 @@ Result:
 
 Hear selected notes on their own track, optionally trying a word.
 
-Hear these notes alone through their take and track, all layers, controllers and automation, without editing the song. Omits sends and master processing. A clip launches once at beat zero. Uses the first pass containing the selection unless you give pass. Give a word as in midi.edit to try it, or omit word to hear the current turns. play true uses the running device, otherwise returns a preview file. job true renders in the background. Returns peak, seconds, frames, changed note count and any warnings.
+Hear selected notes through their take and track, with layers, controllers, faders and automation. Ignores mute gates on that track and incoming MIDI sends. Omits downstream sends and master processing. A clip launches once at beat zero. Uses the first pass containing the selection unless you give pass. Give a word as in midi.edit to try it, or omit word to hear the current turns. play true uses the running device, otherwise returns a preview file. job true renders in the background. Returns peak, seconds, frames, changed note count and any warnings.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -551,7 +551,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `word` | string |  |  |  | Try a word from midi.words on the selection. |
 | `fx` | string |  |  |  | Layer defining the word. All matching layers hear the turns. id, e.g. "fx_1". |
 | `keep_others` | boolean |  |  | false | Keep offsets on vocabulary knobs omitted by this word. |
-| `pass` | integer |  | 0.0.. |  | Timeline loop pass, starting at zero. |
+| `pass` | integer |  | -1.0.. |  | Loop pass from zero, or -1 for notes held across the opening edge. |
 | `tail_seconds` | number |  | 0.0..4.0 | 0.6 | Release in song seconds, stopping before the next repetition. |
 | `play` | boolean |  |  | false |  |
 | `preview` | boolean |  |  | true | MP3 by default. False returns project-rate float WAV. |
@@ -610,7 +610,7 @@ Result:
 
 Read a playing instrument's words and the knobs they change on notes.
 
-Use a name from words with midi.edit op word. Each word lists signed offsets in the player's units. knobs lists the whole vocabulary's knobs. The default player is turn_fx from midi.notes with knobs:true. Choose fx for another layer. A roll without words returns empty words and knobs. Checks the installed voice in the music sandbox without reading its recording. Does not guess the names of existing gestures from their amounts.
+Use a name from words with midi.edit op word. Each word lists signed offsets in the player's units. knobs lists the whole vocabulary's knobs. The default player is turn_fx from midi.notes with knobs:true. Choose fx for another layer. A roll without words returns empty words and knobs. If a plug-in on the note path cannot be checked, only earlier layers are available. Checks the installed voice in the music sandbox without reading its recording. Does not guess the names of existing gestures from their amounts.
 
 Kind: `query`. Exposure: `mcp-exec`.
 
