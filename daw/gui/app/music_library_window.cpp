@@ -270,6 +270,7 @@ void MusicEditor::openProgram(Value program, bool keepLength) {
     draft_.values.clear();
     for (const auto& [key, value] : program["controls"].asObject())
         draft_.values[key] = value.asDouble();
+    showCode();
     w_.code->setText(draft_.source);
     w_.code->setCaret(0);
     panel_.root().focus(w_.code);
@@ -291,6 +292,7 @@ void MusicEditor::insertFunctions(std::string text) {
         return status("These functions would take the draft over 64 KiB. Copy a smaller section.");
     remember();
     draft_.source.insert(0, text);
+    showCode();
     w_.code->setText(draft_.source);
     w_.code->setCaret(text.size());
     panel_.root().focus(w_.code);

@@ -25,6 +25,7 @@ struct MenuItem;
 namespace supple::gui {
 class MusicPhrase;
 class MusicKeyboard;
+class MusicInside;
 
 // One pinned draft. It outlives the panel's widget tree. A project, branch or
 // active-take change never silently retargets a draft, even if ids are reused.
@@ -79,7 +80,7 @@ class MusicEditor {
         ui::Label *title = nullptr, *info = nullptr, *status = nullptr, *summary = nullptr;
         ui::Button *target = nullptr, *preview = nullptr, *write = nullptr, *voice = nullptr,
                    *live = nullptr, *examples = nullptr, *library = nullptr, *menu = nullptr,
-                   *cost = nullptr, *material = nullptr, *report = nullptr;
+                   *cost = nullptr, *material = nullptr, *report = nullptr, *inspect = nullptr;
         ui::TextArea *code = nullptr, *readings = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
         ui::ScrollView* controls = nullptr;
@@ -88,6 +89,7 @@ class MusicEditor {
         ui::Button* copy = nullptr;
         MusicPhrase* phrase = nullptr;
         MusicKeyboard* keys = nullptr;
+        MusicInside* inside = nullptr;
     } w_;
     enum class Action { Check, Preview, Write, Library, Keyboard, Phrase };
     struct Request {
@@ -95,6 +97,8 @@ class MusicEditor {
         int event = 0;
         int key = -1;
         double velocity = 1;
+        std::string tap = {}, without = {};
+        bool followStrike = false;
     };
     struct Job {
         std::string id;
@@ -150,6 +154,16 @@ class MusicEditor {
     void resumeCheck();
     bool adjustingControls() const;
     void request(Request request);
+    std::optional<Value> arguments();
+    void addStrike(Value& args, const Request& request) const;
+    void wireInspector();
+    bool inspecting() const;
+    void showCode();
+    void inspect(Request strike);
+    void cancelTrace();
+    void trace();
+    void pollTrace();
+    void hearChange();
     void run(Request request);
     void stop();
     void cancel();
@@ -171,7 +185,8 @@ class MusicEditor {
     std::string alert_;
     bool checkAlert_ = false, pendingControls_ = false;
     bool emptyWrite_ = false;
-    Request audition_;
+    Request audition_, strike_{Action::Preview};
+    std::string traceJob_;
     std::string checkedSource_;
     std::uint64_t takeRev_ = 0, itemRev_ = 0, sourceRev_ = 0;
     std::uint64_t inputItemRev_ = 0, inputTakeRev_ = 0;

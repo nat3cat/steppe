@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "music_editor.h"
+
+#include "music_inside.h"
+#include "music_keyboard.h"
+#include "music_phrase.h"
+#include "music_widgets.h"
+#include "supple/ui/text_area.h"
+
+namespace supple::gui {
+using namespace music_ui;
+
+bool MusicEditor::inspecting() const { return w_.inside && w_.inside->visible; }
+
+void MusicEditor::wireInspector() {
+    w_.inside->onPage = [this] { trace(); };
+    w_.inside->onSource = [this](int line) {
+        if (line)
+            jump(line);
+        else
+            showCode();
+    };
+    w_.inside->onListen = [this](MusicInside::Listen how, std::string address) {
+        auto r = strike_;
+        if (how == MusicInside::Listen::Tap) r.tap = std::move(address);
+        if (how == MusicInside::Listen::Without) r.without = std::move(address);
+        request(std::move(r));
+    };
+    w_.phrase->onInspect = [this](int event, int) { inspect({Action::Preview, event}); };
+    w_.phrase->onListen = [this](int event, int line) {
+        strike_ = {Action::Preview, event};
+        if (inspecting())
+            inspect(strike_);
+        else
+            jump(line);
+        if (event > 0) request(strike_);
+    };
+    w_.keys->onPlay = [this](int key, double velocity) {
+        strike_ = {Action::Preview, 0, key, velocity};
+        if (inspecting()) {
+            if (checked_) {
+                w_.inside->reset();
+                trace();
+            }
+            hearChange();
+        } else
+            request(strike_);
+    };
+}
+
+void MusicEditor::hearChange() {
+    Request r{Action::Preview};
+    r.followStrike = inspecting();
+    request(std::move(r));
+}
+
+void MusicEditor::showCode() {
+    if (!inspecting()) return;
+    cancelTrace();
+    w_.inside->reset();
+    w_.inside->visible = false;
+    w_.code->visible = true;
+    w_.code->relayout();
+    w_.phrase->setSelectedEvent(0);
+    panel_.root().focus(w_.code);
+    refresh();
+}
+
+void MusicEditor::inspect(Request strike) {
+    if (!w_.inside || !checked_ || publishing() || conflict_ || draft_.env ||
+        str(result_, "kind") != "audio")
+        return;
+    strike_ = std::move(strike);
+    w_.code->visible = false;
+    w_.inside->visible = true;
+    w_.inside->reset();
+    w_.inside->relayout();
+    panel_.root().focus(w_.inside->list());
+    refresh();
+    trace();
+}
+
+// Measuring a note does not replace or reserve an audition. A preview may
+// finish before the waveforms, and a trace must not take the device from it.
+void MusicEditor::cancelTrace() {
+    if (traceJob_.empty()) return;
+    bus_.jobs().release(traceJob_);
+    traceJob_.clear();
+}
+
+void MusicEditor::trace() {
+    cancelTrace();
+    if (!inspecting() || !checked_ || conflict_ || !valid()) return;
+    const auto events = result_.find("events")->asInt();
+    if (!events || (strike_.key >= 0 && !voice_.empty())) {
+        int key = strike_.key;
+        if (key < 0 || !w_.keys->mapped(key)) key = w_.keys->selected();
+        strike_ = {Action::Preview, 0, key, strike_.velocity};
+    } else if (!strike_.event || strike_.event > events)
+        strike_ = {Action::Preview, 1};
+    w_.phrase->setSelectedEvent(strike_.event);
+    w_.inside->pending();
+    auto args = arguments();
+    if (!args) return;
+    addStrike(*args, strike_);
+    (*args)["bins"] = 128;
+    (*args)["detail"] = w_.inside->detail();
+    (*args)["first"] = w_.inside->first();
+    (*args)["limit"] = 64;
+    auto result = bus_.execute({"music.trace", std::move(*args), kOrigin});
+    if (!result) return w_.inside->failed(result.error().message);
+    traceJob_ = str(*result, "job");
+}
+
+void MusicEditor::pollTrace() {
+    if (traceJob_.empty()) return;
+    auto work = bus_.jobs().status(traceJob_);
+    if (work && str(*work, "status") == "running") return;
+    cancelTrace();
+    if (!inspecting()) return;
+    if (!work) return w_.inside->failed(work.error().message);
+    if (const auto* error = work->find("error")) {
+        w_.inside->failed(str(*error, "message"));
+        return status(str(*error, "hint"));
+    }
+    if (str(*work, "status") == "done")
+        w_.inside->display(*work->find("result"));
+    else
+        w_.inside->failed("Measurement cancelled");
+}
+
+}  // namespace supple::gui

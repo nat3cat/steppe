@@ -1,0 +1,558 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "music_inside.h"
+
+#include <SDL3/SDL_keycode.h>
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+#include "music_keyboard.h"
+#include "music_widgets.h"
+
+namespace supple::gui {
+namespace {
+using namespace music_ui;
+constexpr float kRuler = 26, kRow = 29;
+constexpr int kPage = 64;
+struct Bin {
+    double low, high, first;
+};
+struct Stage {
+    std::string id, name, context, a, b, muteA, muteB, unit, inputs;
+    bool sound = false, listen = false, bypass = false, output = false;
+    int line = 0, uses = 0;
+    double peak = 0, rms = 0;
+    std::vector<Bin> bins;
+};
+
+std::string db(double x) {
+    if (x <= 1.e-8) return "–";
+    const auto level = std::round(200. * std::log10(x)) * .1;
+    return number(level == 0 ? 0 : level, 4);
+}
+std::string timeLabel(double t) {
+    return t < 1 ? number(t * 1000, 4) + " ms" : number(t, 4) + " s";
+}
+std::string nameOf(const Value& v) {
+    static const std::map<std::string, std::string, std::less<>> names = {{"mul", "Multiply"},
+                                                                          {"add", "Sum"},
+                                                                          {"sub", "Difference"},
+                                                                          {"div", "Divide"},
+                                                                          {"highpass", "High-pass"},
+                                                                          {"lowpass", "Low-pass"},
+                                                                          {"bandpass", "Band-pass"},
+                                                                          {"tanh", "Saturation"},
+                                                                          {"sample", "Recording"},
+                                                                          {"adsr", "ADSR"},
+                                                                          {"oneshot", "One-shot"},
+                                                                          {"by_key", "Key map"},
+                                                                          {"t", "Time"},
+                                                                          {"sine", "Sine"},
+                                                                          {"saw", "Saw"},
+                                                                          {"triangle", "Triangle"},
+                                                                          {"square", "Square"},
+                                                                          {"pan", "Pan"},
+                                                                          {"noise", "Noise"},
+                                                                          {"decay", "Decay"},
+                                                                          {"attack", "Attack"},
+                                                                          {"pitch", "Pitch"},
+                                                                          {"velocity", "Velocity"},
+                                                                          {"drift", "Drift"},
+                                                                          {"stereo", "Stereo"}};
+    auto op = str(v, "op");
+    if (const auto it = names.find(op); it != names.end()) return it->second;
+    return str(v, "label");
+}
+Stage readStage(const Value& v) {
+    Stage s;
+    s.id = str(v, "id");
+    s.name = nameOf(v);
+    s.unit = str(v, "unit");
+    s.sound = v.find("sound")->asBool();
+    s.listen = v.find("listen")->asBool();
+    s.bypass = v.find("bypass")->asBool();
+    s.output = v.find("output")->asBool();
+    s.peak = v.find("peak")->asDouble();
+    s.rms = v.find("rms")->asDouble();
+    s.line = static_cast<int>(v.find("line")->asInt());
+    s.uses = static_cast<int>(v.find("uses")->asInt());
+    if (const auto* inputs = v.find("inputs")) {
+        for (std::size_t i = 0; i < inputs->size(); ++i) {
+            const auto& in = inputs->at(i);
+            const auto name = str(in, "name"), unit = str(in, "unit");
+            if (in.find("mute")) {
+                (i == 0 ? s.muteA : s.muteB) = str(in, "mute");
+                (i == 0 ? s.a : s.b) = str(in, "id");
+            }
+            if (!s.context.empty()) continue;
+            const auto value = in.find("value")->asDouble();
+            if (unit == "Hz") s.context = number(value, 4) + " Hz";
+            if (unit == "s") s.context = timeLabel(value);
+            if (name == "pan") s.context = number(value, 3);
+        }
+    }
+    if (const auto* bins = v.find("bins"))
+        for (const auto& b : bins->asArray())
+            s.bins.push_back({b.at(0).asDouble(), b.at(1).asDouble(), b.at(2).asDouble()});
+    if (!s.muteA.empty()) s.context = "A + B";
+    if (!s.muteA.empty() && str(v, "op") == "sub") s.context = "A − B";
+    if (s.output && s.context.empty()) s.context = "Output";
+    return s;
+}
+void show(ui::Node& node, bool visible) {
+    if (node.visible == visible) return;
+    node.visible = visible;
+    node.relayout();
+}
+}  // namespace
+
+// A single time axis for the whole page. Waveforms are scaled independently
+// so that quiet details stay visible. The numbers are the unscaled peaks.
+struct MusicInside::Stages final : ui::Node {
+    MusicInside& pane;
+    std::vector<Stage> rows;
+    int selected = -1, first = 1, total = 0, top = 0, hover = -1;
+    bool pending = false, detail = false;
+    float wheel = 0;
+    double seconds = 0, cursor = -1, head = -1;
+    std::string message;
+    explicit Stages(MusicInside& parent)
+        : Node("music.trace.rows", ui::Role::Custom), pane(parent) {
+        focusable = interactive = true;
+        hint.name = "Signal path";
+    }
+    const Stage* current() const {
+        return selected >= 0 && selected < static_cast<int>(rows.size()) ? &rows[selected]
+                                                                         : nullptr;
+    }
+    int shown() const { return std::max(1, static_cast<int>((bounds().h - kRuler) / kRow)); }
+    int lastTop() const { return std::max(0, static_cast<int>(rows.size()) - shown()); }
+    void select(int index) {
+        if (rows.empty()) return;
+        selected = std::clamp(index, 0, static_cast<int>(rows.size()) - 1);
+        top = std::clamp(top, std::max(0, selected - shown() + 1), selected);
+        pane.update();
+        invalidate();
+    }
+    ui::Rect axis() const {
+        const auto b = bounds();
+        const float l = b.w < 610 ? 195 : 248;
+        return {b.x + l, b.y, std::max(1.f, b.w - l - 83), b.h};
+    }
+    void paint(ui::Canvas& canvas) override;
+    bool onPointer(const ui::PointerEvent& e) override;
+    bool onKey(const ui::KeyEvent& e) override;
+    std::string valueText() const override;
+    void onHover(bool on) override {
+        if (!on) {
+            hover = -1;
+            cursor = -1;
+            pane.update();
+            invalidate();
+        }
+    }
+};
+
+std::string MusicInside::Stages::valueText() const {
+    const auto* s = current();
+    if (!s) return message;
+    const double t = cursor >= 0 ? cursor : head >= 0 ? head : 0;
+    std::string info = s->name;
+    if (!s->inputs.empty()) info += "    " + s->inputs;
+    if (s->uses > 1) info += "    ·    Used " + std::to_string(s->uses) + " times";
+    if (!s->bins.empty()) {
+        const auto n = s->bins.size();
+        const auto i = std::min(n - 1, static_cast<std::size_t>(t * static_cast<double>(n)));
+        const auto& bin = s->bins[i];
+        info += "    ·    " + timeLabel(seconds * static_cast<double>(i) / static_cast<double>(n));
+        info += "    " + number(bin.first, 5);
+        if (!s->unit.empty()) info += " " + s->unit;
+    }
+    if (s->sound)
+        info += "    ·    RMS " + db(s->rms) + " dB";
+    else
+        info += "    ·    Reading only";
+    return info;
+}
+
+void MusicInside::Stages::paint(ui::Canvas& c) {
+    const auto b = bounds();
+    if (b.empty()) return;
+    c.save();
+    c.clip(b);
+    const auto& theme = c.theme();
+    const auto ink = theme.color("ink"), quiet = theme.color("ink-quiet"),
+               accent = theme.color("accent");
+    const auto rule = theme.color("rule"), paper = theme.color("well");
+    c.fillRound(b, 5, paper);
+    if (rows.empty()) {
+        c.text(b, message, ui::Font::Ui, 13, quiet, ui::kMiddle | ui::kCenter);
+        c.restore();
+        return;
+    }
+    using ui::Font;
+    constexpr int right = ui::kMiddle | ui::kRight;
+    const auto wave = axis();
+    c.text({b.x + 10, b.y, 40, kRuler}, "Line", Font::Ui, 11, quiet);
+    c.text({b.x + 54, b.y, 115, kRuler}, "Signal", Font::Ui, 11, quiet);
+    c.text({wave.right() + 5, b.y, 65, kRuler}, "Peak dB", Font::Ui, 11, quiet, right);
+    for (int i = 0; i <= 4; ++i) {
+        const auto x = wave.x + wave.w * .25f * i;
+        const float pos = i == 0 ? x : i == 4 ? x - 70 : x - 35;
+        if (wave.w >= 285 || i % 2 == 0)
+            c.text({pos, b.y, 70, kRuler}, timeLabel(seconds * i * .25), Font::Ui, 11, quiet,
+                   ui::kMiddle | (i == 0   ? ui::kLeft
+                                  : i == 4 ? ui::kRight
+                                           : ui::kCenter));
+        c.line({x, b.y + kRuler}, {x, b.bottom()}, rule.withAlpha(.58f));
+    }
+    c.line({b.x, b.y + kRuler}, {b.right(), b.y + kRuler}, rule);
+    top = std::clamp(top, 0, lastTop());
+    const auto* active = current();
+    const float opacity = pending ? .4f : 1.f;
+    const int end = std::min(static_cast<int>(rows.size()), top + shown());
+    for (int i = top; i < end; ++i) {
+        const auto& s = rows[i];
+        const float y = b.y + kRuler + kRow * (i - top), mid = y + kRow * .5f;
+        const bool chosen = i == selected;
+        const auto tone = chosen ? accent : theme.color(s.sound ? "track-teal" : "track-violet");
+        const auto text = (chosen ? accent : ink).withAlpha(opacity);
+        if (chosen || i == hover)
+            c.fillRect({b.x + 1, y, b.w - 2, kRow},
+                       chosen ? accent.withAlpha(.105f) : ink.withAlpha(.055f));
+        if (chosen) c.fillRect({b.x, y + 2, 2, kRow - 4}, accent);
+        if (s.line)
+            c.text({b.x + 4, y, 30, kRow}, std::to_string(s.line), Font::Mono, 11,
+                   chosen ? accent : quiet, right);
+        const bool a = active && !active->a.empty() && s.id == active->a;
+        const bool d = active && !active->b.empty() && s.id == active->b;
+        if (a || d)
+            c.text({b.x + 38, y, 16, kRow},
+                   a && d ? "AB"
+                   : a    ? "A"
+                          : "B",
+                   Font::UiBold, 11, accent, ui::kCenter | ui::kMiddle);
+        else if (s.sound)
+            c.fillCircle({b.x + 45, mid}, 3, tone.withAlpha(opacity));
+        else
+            c.strokeCircle({b.x + 45, mid}, 2.5f, tone.withAlpha(opacity));
+        const float labelWidth = b.w < 610 ? 77 : 111;
+        c.text({b.x + 55, y, labelWidth, kRow}, s.name, chosen ? Font::UiBold : Font::Ui, 12, text);
+        const float x = b.x + 57 + labelWidth;
+        std::string context = s.context;
+        if (context.empty() && s.uses > 1) context = "×" + std::to_string(s.uses);
+        if (context.empty() && !s.bins.empty() && !s.sound)
+            context = number(s.bins.front().first, 4) + (s.unit.empty() ? "" : " " + s.unit);
+        c.text({x, y, wave.x - x - 8, kRow}, context, Font::Ui, 11, quiet, right);
+        c.line({wave.x, mid}, {wave.right(), mid}, rule.withAlpha(.75f));
+        if (s.peak > 0 && !s.bins.empty()) {
+            const float width = wave.w / static_cast<float>(s.bins.size());
+            const float amplitude = kRow * .34f;
+            const auto color = tone.withAlpha(opacity * (chosen ? .97f : .82f));
+            float start = wave.x;
+            for (const auto& bin : s.bins) {
+                const auto hi = mid - amplitude * static_cast<float>(bin.high / s.peak);
+                const auto lo = mid - amplitude * static_cast<float>(bin.low / s.peak);
+                c.fillRect(
+                    {start, hi - .5f, std::max(1.f, width - .35f), std::max(1.f, lo - hi + 1)},
+                    color);
+                start += width;
+            }
+        }
+        c.text({wave.right() + 6, y, 64, kRow}, s.sound ? db(s.peak) : "–", Font::Mono, 11,
+               s.sound ? text : quiet, right);
+    }
+    auto marker = [&](double position, ui::Color color) {
+        if (position < 0) return;
+        const auto x = wave.x + static_cast<float>(position) * wave.w;
+        c.line({x, b.y + kRuler}, {x, b.bottom()}, color);
+    };
+    marker(head, theme.color("playing"));
+    marker(cursor, ink.withAlpha(.79f));
+    if (lastTop()) {
+        const auto height = b.h - kRuler;
+        const float size = height * shown() / static_cast<float>(rows.size());
+        const float y = b.y + kRuler + (height - size) * top / lastTop();
+        c.fillRound({b.right() - 6, y, 4, size}, 2, quiet.withAlpha(.6f));
+    }
+    if (focused()) c.strokeRound(b.inset(.5f), 5, accent.withAlpha(.55f));
+    c.restore();
+}
+
+bool MusicInside::Stages::onPointer(const ui::PointerEvent& e) {
+    using Type = ui::PointerEvent::Type;
+    if (rows.empty()) return false;
+    if (e.type == Type::Wheel) {
+        wheel += std::clamp(e.wheelY, -12.f, 12.f) * 2;
+        const int move = static_cast<int>(wheel);
+        wheel -= static_cast<float>(move);
+        top = std::clamp(top - move, 0, lastTop());
+        hover = -1;
+        invalidate();
+        return true;
+    }
+    const auto b = bounds(), wave = axis();
+    const auto pos = e.pos;
+    const auto index = top + static_cast<int>(std::floor((pos.y - b.y - kRuler) / kRow));
+    hover =
+        index >= top && index < static_cast<int>(rows.size()) && index < top + shown() ? index : -1;
+    cursor = pos.x >= wave.x && pos.x <= wave.right()
+                 ? static_cast<double>((pos.x - wave.x) / wave.w)
+                 : -1.;
+    if (hover >= 0 && !pending && e.type == Type::Down && e.button == 1) {
+        select(hover);
+        if (pos.x <= b.x + 36)
+            pane.jump();
+        else if (e.clicks >= 2)
+            pane.play(Listen::Tap);
+    } else
+        pane.update();
+    invalidate();
+    return true;
+}
+
+bool MusicInside::Stages::onKey(const ui::KeyEvent& e) {
+    if (e.mods) return false;
+    if (e.key == SDLK_ESCAPE) {
+        if (pane.onSource) pane.onSource(0);
+        return true;
+    }
+    if (pending || !current()) return false;
+    switch (e.key) {
+        case SDLK_UP:
+            select(selected - 1);
+            break;
+        case SDLK_DOWN:
+            select(selected + 1);
+            break;
+        case SDLK_PAGEUP:
+            select(selected - shown());
+            break;
+        case SDLK_PAGEDOWN:
+            select(selected + shown());
+            break;
+        case SDLK_HOME:
+            select(0);
+            break;
+        case SDLK_END:
+            select(static_cast<int>(rows.size()) - 1);
+            break;
+        case SDLK_SPACE:
+            if (!e.repeat) pane.play(Listen::Tap);
+            break;
+        case SDLK_D:
+            if (!e.repeat) pane.play(Listen::Dry);
+            break;
+        case SDLK_B:
+            if (!e.repeat) pane.play(Listen::Without, current()->muteB.empty() ? 0 : 1);
+            break;
+        case SDLK_A:
+            if (!e.repeat && !current()->muteA.empty()) pane.play(Listen::Without, 0);
+            break;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+            if (!e.repeat) pane.jump();
+            break;
+        default:
+            return false;
+    }
+    return true;
+}
+
+MusicInside::MusicInside() : Node("music.trace") {
+    layout.dir = Dir::Column;
+    layout.gap = 5;
+    auto& header = row(*this, "music.trace.header", 26, 6);
+    title_ = &label(header, "music.trace.title", "", true);
+    title_->layout.width = SizeRule::fraction();
+    count_ = &label(header, "music.trace.count", "");
+    count_->layout.width = SizeRule::content();
+    back_ =
+        &button(header, "music.trace.prev", "Prev", [this] { move(stages_->first - kPage); }, 52);
+    next_ =
+        &button(header, "music.trace.next", "Next", [this] { move(stages_->first + kPage); }, 52);
+    details_ = &button(
+        header, "music.trace.detail", "All steps",
+        [this] {
+            stages_->detail = !stages_->detail;
+            move(1);
+        },
+        104);
+    details_->hint.name = "Include control signals and every calculation in this strike";
+    stages_ = &emplace<Stages>(*this);
+    info_ = &label(*this, "music.trace.info", "");
+    info_->layout.height = SizeRule::fixed(18);
+    auto& footer = row(*this, "music.trace.controls", 28, 6);
+    dry_ = &button(footer, "music.trace.dry", "Dry note", [this] { play(Listen::Dry); }, 88);
+    dry_->hint.name = "D    The whole strike without echo or room";
+    tap_ = &button(footer, "music.trace.tap", "Listen here", [this] { play(Listen::Tap); }, 108);
+    tap_->setTextColor("accent");
+    tap_->hint.name = "Space    Listen to this point at the strike's level or quieter";
+    without_ =
+        &button(footer, "music.trace.without", "Bypass", [this] { play(Listen::Without); }, 84);
+    second_ =
+        &button(footer, "music.trace.second", "Mute B", [this] { play(Listen::Without, 1); }, 84);
+    second_->hint.name = "B    Listen to the whole note with only this use of B muted";
+    footer.emplace<ui::Node>("music.trace.space").layout.width = SizeRule::fraction();
+    line_ = &button(footer, "music.trace.line", "Source", [this] { jump(); }, 92);
+    line_->hint.name = "Enter    Go to the operation in the code";
+    visible = false;
+    reset();
+}
+
+ui::Node* MusicInside::list() const { return stages_; }
+bool MusicInside::detail() const { return stages_->detail; }
+int MusicInside::first() const { return stages_->first; }
+
+void MusicInside::reset() {
+    auto& v = *stages_;
+    v.selected = v.hover = -1;
+    v.first = 1;
+    v.top = v.total = 0;
+    v.wheel = 0;
+    v.cursor = v.head = -1;
+    v.seconds = 0;
+    v.pending = false;
+    v.rows.clear();
+    v.message.clear();
+    title_->setText("Inside a note");
+    title_->setMark({});
+    update();
+    v.invalidate();
+}
+
+void MusicInside::pending() {
+    stages_->pending = true;
+    stages_->message = "Measuring the strike…";
+    stages_->head = -1;
+    stages_->invalidate();
+    update();
+}
+
+void MusicInside::failed(std::string message) {
+    reset();
+    stages_->message = std::move(message);
+    stages_->invalidate();
+    update();
+}
+
+void MusicInside::display(const Value& path) {
+    auto& v = *stages_;
+    const auto old = v.current() ? v.current()->id : std::string();
+    v.seconds = path.find("seconds")->asDouble();
+    v.total = static_cast<int>(path.find("total")->asInt());
+    v.first = static_cast<int>(path.find("first")->asInt());
+    v.pending = false;
+    v.message.clear();
+    std::string title = str(path, "instrument");
+    if (title.empty()) title = "Voice";
+    if (const auto* hit = path.find("solo")) {
+        const auto key = static_cast<int>(hit->find("pitch")->asInt());
+        title += "    " + MusicKeyboard::pitchName(key) + "    ·    Beat " +
+                 number(hit->find("beat")->asDouble(), 5);
+        title_->setMark({});
+    } else {
+        title += "    " + MusicKeyboard::pitchName(static_cast<int>(path.find("key")->asInt()));
+        title_->setMark("Test key", "accent");
+    }
+    title_->setText(title + "    ·    " + timeLabel(v.seconds));
+    v.rows.clear();
+    v.selected = -1;
+    int preferred = -1;
+    for (const auto& row : path.find("stages")->asArray()) {
+        const auto i = static_cast<int>(v.rows.size());
+        const auto& s = v.rows.emplace_back(readStage(row));
+        if (s.id == old) v.selected = i;
+        if (s.listen && (preferred < 0 || (s.bypass && !v.rows[preferred].bypass))) preferred = i;
+    }
+    // A mute should still identify the part when a short window has
+    // scrolled its row off the top. An operand can also be on an earlier page.
+    const auto describe = [&](const std::string& id) {
+        for (const auto& s : v.rows)
+            if (s.id == id) return s.name + (s.line ? "  L" + std::to_string(s.line) : "");
+        return std::string("earlier page");
+    };
+    for (auto& s : v.rows)
+        if (!s.muteA.empty()) s.inputs = "A   " + describe(s.a) + "     B   " + describe(s.b);
+    if (v.rows.empty()) {
+        if (v.first != 1) {
+            move(1);
+            return;
+        }
+        failed("No stages found for this strike");
+        return;
+    }
+    if (v.selected < 0) {
+        v.top = 0;
+        v.selected = std::max(0, preferred);
+    }
+    v.select(v.selected);
+}
+
+void MusicInside::playhead(double fraction) {
+    if (stages_->head == fraction) return;
+    stages_->head = fraction;
+    stages_->invalidate();
+    if (stages_->cursor < 0 && !stages_->pending) info_->setText(stages_->valueText());
+}
+
+void MusicInside::move(int page) {
+    stages_->first = std::max(1, page);
+    stages_->top = 0;
+    pending();
+    if (onPage) onPage();
+}
+
+void MusicInside::play(Listen how, int slot) {
+    const auto* s = stages_->current();
+    if (!s || stages_->pending || !onListen) return;
+    std::string address;
+    if (how == Listen::Tap) {
+        if (!s->listen) return;
+        address = s->id;
+    } else if (how == Listen::Without) {
+        address = s->bypass ? s->id : (slot == 0 ? s->muteA : s->muteB);
+        if (address.empty()) return;
+    }
+    onListen(how, std::move(address));
+}
+
+void MusicInside::jump() {
+    const auto* s = stages_->current();
+    if (s && s->line && !stages_->pending && onSource) onSource(s->line);
+}
+
+void MusicInside::update() {
+    const auto& v = *stages_;
+    const auto* s = v.current();
+    const bool ready = s && !v.pending;
+    enable(*details_, !v.pending && s);
+    details_->setText(v.detail ? "Sound path" : "All steps");
+    const bool paged = v.total > kPage;
+    show(*back_, paged);
+    show(*next_, paged);
+    enable(*back_, !v.pending && v.first > 1);
+    enable(*next_, !v.pending && v.first + kPage <= v.total);
+    std::string count;
+    if (paged)
+        count = std::to_string(v.first) + "–" +
+                std::to_string(std::min(v.first + kPage - 1, v.total)) + " of ";
+    if (v.total) count += std::to_string(v.total) + (v.total == 1 ? " step" : " steps");
+    count_->setText(std::move(count));
+    enable(*dry_, ready);
+    enable(*tap_, ready && s->listen);
+    enable(*line_, ready && s->line);
+    line_->setText(s && s->line ? "Line " + std::to_string(s->line) : "Source");
+    const bool sum = s && !s->muteA.empty();
+    show(*without_, s && (sum || s->bypass));
+    show(*second_, sum);
+    enable(*without_, ready);
+    enable(*second_, ready);
+    without_->setText(sum ? "Mute A" : "Bypass");
+    without_->hint.name = sum ? "A    Listen to the whole note with only this use of A muted"
+                              : "B    Listen to the note with this operation bypassed";
+    info_->setText(v.pending ? v.message : v.valueText());
+}
+
+}  // namespace supple::gui

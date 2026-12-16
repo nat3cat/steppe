@@ -17,11 +17,16 @@ class MusicPhrase final : public ui::Node {
   public:
     MusicPhrase();
     std::function<void(int event, int line)> onListen;
+    // A right-click on an audio note. MIDI and automation have no inside to show.
+    std::function<void(int event, int line)> onInspect;
     void setScore(const json::Value& check,
                   std::shared_ptr<const model::SessionTimeMap> tempo = {});
     void setPending(bool waiting);
     void setPlayhead(double beat);
     void setLine(int line);
+    // Rings one audio note by its one-based number, 0 for none. Numbers belong
+    // to one score, so setScore clears it. Calls nothing back.
+    void setSelectedEvent(int event);
     void paint(ui::Canvas& canvas) override;
     bool onPointer(const ui::PointerEvent& e) override;
     void onHover(bool hovered) override;
@@ -52,10 +57,10 @@ class MusicPhrase final : public ui::Node {
     std::string unit_;
     std::shared_ptr<const model::SessionTimeMap> tempo_;
     double floor_ = 0, ceiling_ = 1, origin_ = 0;
-    bool waiting_ = false, instrument_ = false;
+    bool waiting_ = false, instrument_ = false, audio_ = false;
     double beats_ = 1, head_ = -1;
     int low_ = 0, high_ = 0, voices_ = 0;
-    int hover_ = -1, line_ = -1;
+    int hover_ = -1, line_ = -1, selected_ = 0;
     bool more_ = false;
 };
 

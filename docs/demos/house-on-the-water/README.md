@@ -40,6 +40,13 @@ project plays without extra plug-ins, an interpreter or this checkout.
    program, one random sequence and one room. This is another performance
    of the piece. Switch back to **main** for separate faders and takes.
 
+For a closer listen, right-click the first Gannet note. Start on
+**Recording** and press Space. Go down through the two high-pass filters
+and try the second band-pass on its own. At **Sum**, alternate **B** and
+**D** to hear how much of the reed comes from that second resonance.
+Muting B here sounds exactly like turning **Open** down to zero. Press
+Enter to see how the two parts fit together.
+
 On any part, **Library → Save current draft…** keeps a copy of its code. The line
 `-- @example` separates the sound from the performance so you can borrow
 the instrument with **Insert functions**. Choose a recording as Material

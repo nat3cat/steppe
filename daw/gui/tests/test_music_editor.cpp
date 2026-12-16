@@ -1440,4 +1440,199 @@ play(sine(pitch), part))");
     CHECK(f.code().marks().front().column == 4);
     CHECK(f.app->head().items.empty());
 }
+
+TEST_CASE("music editor: inside a played note the ear can follow it back to the filter") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    const auto version = f.app->head().version;
+    const std::string source = R"(local open=knob("Open",.64,0,1)
+local bow=saw(pitch) * .5
+local air=highpass(noise(), 3800) * .13
+local reed=lowpass(bow+air, 350+open*1400)
+local v=instrument("Reed",tanh(reed*2.4)*attack(.014)*decay(.2))
+play(v,0,"C3",1)
+play(v,2,"C5",1.5))";
+    f.type(source);
+    f.frame();
+    auto job = f.music->jobId();
+    REQUIRE_FALSE(job.empty());
+    f.settle();
+    CHECK_FALSE(f.dispatcher->jobs().status(job));
+    REQUIRE(f.node("music.inside").visible);
+    const auto b = f.node("music.phrase").bounds();
+    const ui::Point p{b.x + b.w * .6f, b.y + 28};
+    CHECK(f.node("music.phrase").hintAt(p).name.find("Right-click") != std::string::npos);
+    f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = p, .button = 3});
+    f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = p, .button = 3});
+    job = f.music->jobId();
+    REQUIRE_FALSE(job.empty());
+    f.settle();
+    CHECK_FALSE(f.dispatcher->jobs().status(job));
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    REQUIRE(f.node("music.trace").visible);
+    CHECK_FALSE(f.code().visible);
+    CHECK(f.text("music.trace.title").find("C5") != std::string::npos);
+    CHECK(f.text("music.trace.title").find("Beat 2") != std::string::npos);
+    CHECK(f.r().focused() == &f.node("music.trace.rows"));
+    REQUIRE(f.text("music.trace.rows").find("High-pass") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-inside.png");
+    f.r().key(SDLK_SPACE, 0);
+    job = f.music->jobId();
+    f.settle();
+    CHECK_FALSE(f.dispatcher->jobs().status(job));
+    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.node("music.status").hint.name.find("Tap") != std::string::npos);
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.75));
+    f.manualBackend->run(40);
+    f.app->tick();
+    f.frame();
+    gui::test::snapshot(f.r(), "music-tap.png");
+    f.r().key(SDLK_B, 0);
+    f.settle();
+    CHECK(f.node("music.status").hint.name.find("Without") != std::string::npos);
+    f.r().key(SDLK_D, 0);
+    f.settle();
+    CHECK(f.node("music.status").hint.name.starts_with("Dry note"));
+    f.r().key(SDLK_RETURN, 0);
+    f.frame();
+    CHECK(f.code().visible);
+    CHECK(f.r().focused() == &f.code());
+    CHECK(f.code().caretLineColumn().first == 3);
+    CHECK(f.app->head().version == version);
+    CHECK(f.code().text() == source);
+    CHECK(f.app->head().items.empty());
+}
+
+TEST_CASE("music editor: inside a key, mute only one contribution and keep the dry voice") {
+    Studio f(true, true);
+    if (!f.music) return;
+    f.create();
+    f.type(R"(local body = sine(pitch)*decay(.11)
+local edge = .3*sine(pitch*2.4)*decay(.032)
+local v = instrument("Cup", body + edge))");
+    f.settle();
+    f.click("music.inside");
+    f.settle();
+    REQUIRE(f.node("music.trace").visible);
+    CHECK(f.text("music.trace.title").find("C4") != std::string::npos);
+    f.r().key(SDLK_END, 0);
+    f.frame();
+    CHECK(f.text("music.trace.rows").starts_with("Sum"));
+    REQUIRE(f.node("music.trace.without").visible);
+    CHECK(f.text("music.trace.without") == "Mute A");
+    CHECK(f.text("music.trace.second") == "Mute B");
+    gui::test::snapshot(f.r(), "music-inside-light.png");
+    f.click("music.trace.second");
+    f.settle();
+    auto a = f.app->auditionStatus().path;
+    REQUIRE_FALSE(a.empty());
+    f.click("music.trace.without");
+    f.settle();
+    const auto b = f.app->auditionStatus().path;
+    REQUIRE_FALSE(b.empty());
+    CHECK(a != b);
+    f.r().focus(&f.node("music.keys"));
+    f.r().key(SDLK_RIGHT, 0);
+    f.settle();
+    CHECK(f.text("music.trace.title").find("C#4") != std::string::npos);
+    CHECK(f.app->auditionStatus().path != b);
+    f.click("music.trace.detail");
+    f.settle();
+    CHECK(f.text("music.trace.detail") == "Sound path");
+    f.r().focus(&f.node("music.trace.rows"));
+    f.r().key(SDLK_HOME, 0);
+    f.frame();
+    CHECK_FALSE(f.node("music.trace.tap").enabled);
+    const auto before = f.app->auditionStatus().path;
+    f.r().key(SDLK_SPACE, 0);
+    f.settle();
+    CHECK(f.app->auditionStatus().path == before);
+    f.r().key(SDLK_ESCAPE, 0);
+    f.frame();
+    CHECK(f.code().visible);
+    CHECK_FALSE(f.node("music.trace").visible);
+}
+
+TEST_CASE("music editor: inside follows control changes and gives up a superseded result") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.type(R"(local n=control('Root',36,36,60)
+local v=instrument('Tile',sine(by_key({[math.floor(n)]=330})) * oneshot(.28)))");
+    f.settle();
+    f.click("music.inside");
+    f.settle();
+    REQUIRE(f.text("music.trace.title").find("C2") != std::string::npos);
+    f.fill("music.ctrl.1.value", "60");
+    f.r().key(SDLK_RETURN, 0);
+    f.settle();
+    CHECK(f.text("music.trace.title").find("C4") != std::string::npos);
+    f.click("music.vary");
+    f.settle();
+    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.node("music.status").hint.name.find("C4") != std::string::npos);
+    f.click("music.trace.detail");
+    const auto old = f.music->jobId();
+    REQUIRE_FALSE(old.empty());
+    f.click("music.inside");
+    CHECK_FALSE(f.dispatcher->jobs().status(old));
+    f.settle();
+    CHECK(f.code().visible);
+    CHECK_FALSE(f.node("music.trace").visible);
+    f.click("music.inside");
+    auto abandoned = f.music->jobId();
+    REQUIRE_FALSE(abandoned.empty());
+    f.panel->close();
+    CHECK_FALSE(f.dispatcher->jobs().status(abandoned));
+    CHECK(f.music->jobId().empty());
+    CHECK_FALSE(f.music->draftKey().empty());
+    CHECK(f.app->head().items.empty());
+}
+TEST_CASE("music editor: inside has pages and works without a playback device") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.type(R"(local n=control('Partials',60,1,64)
+local s=sine(110)
+for i=2,n do s=s+sine(110*i)/i end
+emit(s,0,.5))");
+    f.settle();
+    f.click("music.inside");
+    f.settle();
+    CHECK(f.node("music.trace.next").visible);
+    CHECK_FALSE(f.node("music.trace.prev").enabled);
+    f.click("music.trace.next");
+    f.settle();
+    CHECK(f.node("music.trace.prev").enabled);
+    CHECK(f.text("music.trace.count").starts_with("65"));
+    f.fill("music.ctrl.1.value", "2");
+    f.r().focus(&f.node("music.trace.rows"));
+    f.settle();
+    CHECK_FALSE(f.node("music.trace.next").visible);
+    f.r().key(SDLK_END, 0);
+    f.frame();
+    CHECK(f.text("music.trace.info").find("L3") != std::string::npos);
+    f.click("music.trace.tap");
+    f.settle();
+    CHECK(f.text("music.status").find("engine") != std::string::npos);
+    CHECK(f.node("music.trace.line").enabled);
+    f.click("music.trace.line");
+    f.frame();
+    CHECK(f.code().caretLineColumn().first == 3);
+    CHECK(f.code().visible);
+}
+TEST_CASE("music editor: MIDI and readings have no misleading path through the reference voice") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    for (const auto& text : {"note(0,60,1)", "report('v',3)"}) {
+        f.type(text);
+        f.settle();
+        CHECK_FALSE(f.node("music.inside").visible);
+        CHECK_FALSE(f.node("music.trace").visible);
+        CHECK(f.code().visible);
+    }
+}
+
 }  // namespace

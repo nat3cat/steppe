@@ -755,6 +755,26 @@ supplies the reed, drums, bass, bows and backwards swells.
   shared effects stay on the original recording. Save the generated script
   along with the project when taking a live instrument to another machine.
 
+### Follow a sound through an instrument
+
+Right-click a note in the strip. The code gives way to the sound of
+that one strike, from its first oscillator or recording to the output.
+Choose a row and press **Space** to hear it. Press **D** for the whole dry
+note. Echo and room stay out of both. To try a different pitch, play the
+little keyboard. **Test key** means you’re hearing a new strike.
+
+- On a filter or saturation row press **B** to hear the note with that
+  step bypassed. On a sum press **A** or **B** to leave out one input.
+  This affects just the connection you chose, even when the same sound
+  goes somewhere else too.
+- Move across the waveforms to see what each sound was doing at the
+  same instant. Each row fills its own height. The peak numbers tell you
+  which one was louder. A hollow dot is a reading, such as a pitch or an
+  envelope. **All steps** shows the arithmetic too.
+- Press **Enter** to open the line that made the selected sound, or
+  **Escape** in the list to return to your previous place. The buttons
+  let you hear an idea. To keep it, change the code and write a take.
+
 ### Make room for a voice
 
 Show the backing track’s **Volume** lane. Right-click the lane at the

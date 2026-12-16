@@ -18,6 +18,7 @@ class MusicKeyboard final : public ui::Node {
     void setPlaying(int key);
     void endGesture();
     void onHover(bool hovered) override;
+    bool mapped(int key) const;
     int selected() const { return selected_; }
     std::string valueText() const override;
     ui::Hint hintAt(ui::Point point) const override;
@@ -29,7 +30,6 @@ class MusicKeyboard final : public ui::Node {
     static std::string pitchName(int key);
 
   private:
-    bool mapped(int key) const;
     int next(int from, int step) const;
     int hit(ui::Point point) const;
     ui::Rect keyRect(int key) const;

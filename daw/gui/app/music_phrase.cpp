@@ -29,7 +29,9 @@ void MusicPhrase::setScore(const json::Value& check,
     tempo_ = std::move(tempo);
     more_ = waiting_ = false;
     instrument_ = check.find("instruments") && check.find("instruments")->size() > 0;
+    audio_ = music_ui::str(check, "kind") == "audio";
     hover_ = -1;
+    selected_ = 0;
     head_ = -1;
     invalidate();
     if (const auto* lane = check.find("lane"); lane && check.find("points")) {
@@ -100,6 +102,12 @@ void MusicPhrase::setPlayhead(double beat) {
 void MusicPhrase::setLine(int line) {
     if (line_ == line) return;
     line_ = line;
+    invalidate();
+}
+
+void MusicPhrase::setSelectedEvent(int event) {
+    if (selected_ == event) return;
+    selected_ = event;
     invalidate();
 }
 
@@ -266,6 +274,14 @@ void MusicPhrase::paint(ui::Canvas& c) {
         c.fillRound({r.x, r.y, std::min(5.f, r.w), r.h}, 2, color);
         if (line_ == n.line || i == hover_) c.strokeRound(r, 2, color);
     }
+    // Outside the bar and over its neighbours: a line's highlight is on the edge.
+    if (audio_ && selected_ > 0)
+        for (const auto& n : notes_) {
+            if (n.number != selected_) continue;
+            const auto r = bar(n);
+            c.strokeRound({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, 4, theme.color("ink"), 1.5f);
+            break;
+        }
     if (waiting_) c.fillRound(b, 5, theme.color("well").withAlpha(.34f));
     if (head_ >= 0 && head_ < beats_) {
         const float x = x0 + width * static_cast<float>(head_ / beats_);
@@ -293,10 +309,21 @@ bool MusicPhrase::onPointer(const ui::PointerEvent& e) {
             onListen(0, points_[note].line);
         else
             onListen(notes_[note].number, notes_[note].line);
+    } else if (e.type == Type::Down && e.button == 3 && note >= 0 && audio_ && points_.empty() &&
+               onInspect) {
+        onInspect(notes_[note].number, notes_[note].line);
     }
     return true;
 }
-ui::Hint MusicPhrase::hintAt(ui::Point point) const { return {caption(hit(point)), {}}; }
+
+ui::Hint MusicPhrase::hintAt(ui::Point point) const {
+    const int note = hit(point);
+    auto text = caption(note);
+    if (note >= 0 && audio_ && points_.empty() && onInspect)
+        text += "    Right-click to look inside";
+    return {std::move(text), {}};
+}
+
 std::string MusicPhrase::valueText() const {
     return std::to_string(points_.empty() ? notes_.size() : points_.size());
 }

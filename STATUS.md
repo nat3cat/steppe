@@ -52,8 +52,9 @@ WASAPI/ASIO/WinMM, Win32).
   and MCP compile Lua scores to stereo audio or editable MIDI, audition a
   phrase or an isolated event, and keep the program on a take. Piano-roll
   notation becomes a list of notes that a score can reshape and play.
-  `music.trace` follows a strike from the signal source to the output.
-  Preview at a stage, bypass a filter or mute one input to a sum.
+  Right-click a note or call `music.trace` to follow a strike from its
+  source to the output. Compare taps, bypass a filter or mute one input
+  to a sum. The code stays intact while you listen.
   [A House on the Water](docs/demos/house-on-the-water/) builds a complete
   example session with both a mix and a one-program arrangement. Named voices
   become Script Player instruments with keyboard and piano-roll control.

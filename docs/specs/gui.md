@@ -2585,6 +2585,31 @@ waits for a drag or an edit in a value field to finish. Temporary jobs are relea
 pickup or abandonment. See [music code](music-code.md) for the command
 contract and its preview and track boundaries.
 
+**Inside note** opens a signal path in place of the source. Start with
+the most recent audio event or test key, defaulting to the first event
+or a mapped key when there is no phrase. A right-click on the strip
+selects a strike without playing it. A primary click while inspecting
+selects it and plays the dry strike. Ring the selected event. A test
+key carries an explicit label and no event ring. A MIDI reference,
+analysis or drawing has no sound path here.
+
+Use a separate transient `music.trace` job for the selected strike.
+Release obsolete work on a new selection, draft revision, conflict or
+close. Measurement never reserves the audition channel. Draw up to
+64 stages on a page, each with up to 128 min/max bins on a shared
+time axis. Fit each row to its own peak. At the cursor show the first
+sample of the interval, its time and the unit when known. Show the
+unscaled peak and RMS of sound, and distinguish control signals.
+**All steps** includes the intermediate calculations.
+
+Space or a double-click plays the selected tap through `music.preview`.
+D plays the dry strike. B bypasses a filter or shaper. A and B mute the
+corresponding use at a sum or difference. Respect the command's listening
+flags, show any attenuation and DC correction, and keep the code and
+undo history intact. A changed setting gets a fresh measurement. Enter
+or clicking the line number returns to the source site. Escape in the
+path returns to the code without moving the caret.
+
 A selected named instrument has a two-octave audition keyboard.
 Use `instrument_keys` to mark sparse maps and skip holes both when
 stepping between pitches and when paging to the next range. Drag or
