@@ -48,7 +48,7 @@ WASAPI/ASIO/WinMM, Win32).
   per-branch undo, diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches, and crash recovery of
   unsaved projects and recordings.
-- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0128). The editor
+- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0129). The editor
   and MCP compile Lua scores to stereo audio or editable MIDI, audition a
   phrase or an isolated event, and keep the program on a take. Piano-roll
   notation becomes a list of notes that a score can reshape and play.
@@ -71,7 +71,8 @@ WASAPI/ASIO/WinMM, Win32).
   become Script Player instruments with keyboard and piano-roll control.
   A portable `.instrument` file holds one independent voice, its knob
   settings and any recording it reads. Writing a take from the file
-  brings the recording into the project.
+  brings the recording into the project. Music commands can reopen a
+  generated instrument from its track with the player's current settings.
   Set how touch changes tone and level, then try a key without a phrase.
   A voice can use stereo signals, pads with
   individual slices and tails, or grains with independent starting times.

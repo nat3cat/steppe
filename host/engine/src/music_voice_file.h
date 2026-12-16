@@ -12,6 +12,23 @@ struct VoiceFile {
     std::vector<std::uint8_t> wav;
     model::MediaSource media;
 };
+// The dispatcher captures the settings once. Only the worker reads the
+// generated script, the matching standalone voice and its local sample.
+struct Installed {
+    Id fx;
+    fs::path library;
+    std::string script, plugin, hash;
+    json::Value patch;
+};
+Result<Installed> captureInstrument(EngineApp& app, Id fx);
+Status storeOrigin(const fs::path& library, const music::Instrument& voice,
+                   const std::string& code);
+Result<std::shared_ptr<const VoiceFile>> readInstrument(const Installed& installed,
+                                                        const std::function<bool()>& cancelled);
+Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<bool()>& cancelled,
+                                        const music::Instrument* original = nullptr);
+Status loadVoiceAudio(VoiceFile& file, std::vector<std::uint8_t> wav,
+                      const model::MediaSource& media, const std::function<bool()>& cancelled);
 struct VoiceCache;
 std::shared_ptr<VoiceCache> makeVoiceCache();
 

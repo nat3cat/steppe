@@ -686,6 +686,27 @@ in a new project.
 4. Use the new `item` for later edits. Its take now has the program and
    its own copy of any recording. You can put the instrument file away.
 
+### Start with the sound on a track
+
+The player has turned **Ripple** down and made the keys more sensitive.
+Get the `fx` of that instance. Run `music.check` with
+`{"fx":"fx_1","include_source":true}`. Look for the new setting in
+`source` and the key response in `instrument_keyboard`. Pass the returned
+`fx_hash` with `fx` on each subsequent call. A change to the instrument
+then stops the operation so you can check again.
+
+Try `music.preview` with `fx` and `key`. Append `play(voice,0,57,2)`
+to the returned source to make a new take with `music.write`, `fx`
+and `new_track:true`. Or call `music.instrument` with `fx`, `target:"file"`
+and a new path to take the current settings to another studio. As with
+any sampler export, this shares the full selected audio. Channel effects,
+automation and the performance stay in the song.
+
+This works for generated instruments installed with `editable:true`.
+Keep their script folder together. If an older instrument lacks the
+separate source, install it again from the original program. A sampler
+needs its own installed recording.
+
 ### Try a note before installing
 
 Pass `key` (`0..127`) to `music.preview` to strike one note on a named

@@ -28,7 +28,7 @@ struct Args {
     std::optional<std::string> source, name, track, item, input, library, libraryHash;
     std::optional<std::string> env, automation, expectHash, edits, expectMidiHash;
     std::optional<std::string> part, expectPartHash;
-    std::optional<std::string> voiceFile, voiceHash, path;
+    std::optional<std::string> voiceFile, voiceHash, path, fx, fxHash;
     std::optional<std::vector<music_code::Replacement>> patch;
     std::optional<std::vector<std::string>> codeLanes;
     bool cover = false, mix = false, includeSource = false;
@@ -101,6 +101,13 @@ schema::Schema<Args> argsSchema(Operation operation) {
                   schema::string().pattern("^sha256:[a-f0-9]{64}$",
                                            "the expected hash of the named program"));
     if (operation != Operation::Automate) {
+        builder.field("fx", &Args::fx,
+                      idArg("fx",
+                            "A music instrument on a track. Read its independent voice, current "
+                            "knob values, keyboard response and recording."));
+        builder.field("fx_hash", &Args::fxHash,
+                      schema::string().pattern("^sha256:[a-f0-9]{64}$",
+                                               "Guard fx with the hash returned by music.check."));
         builder.field("voice_file", &Args::voiceFile,
                       schema::string().minLength(1).doc(
                           "Absolute path to a portable .instrument file. Reads the independent "
@@ -300,6 +307,13 @@ Result<Id> musicItem(const model::Session& s, const std::string& text) {
 Result<Request> request(EngineApp& host, Args a, Operation op) {
     Request work;
     const bool drawing = a.env || a.automation;
+    const bool voice = a.voiceFile || a.fx;
+    if (a.fxHash && !a.fx)
+        return Error("music.instrument", "fx_hash needs an instrument", "/fx_hash",
+                     "give fx or omit the hash");
+    if (a.fx && (a.voiceFile || drawing || a.library))
+        return Error("music.instrument", "choose one source for the voice", "/fx",
+                     "give fx without an instrument file, lane or library program");
     if (a.voiceHash && !a.voiceFile)
         return Error("music.voice", "voice_hash needs an instrument file", "/voice_hash",
                      "give voice_file or omit the hash");
@@ -362,6 +376,16 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
     work.snapshot = host.view();
     auto& s = work.snapshot;
     work.target = renderTarget(host);
+    if (a.fx) {
+        auto id = existing<model::FxInstance>(s, *a.fx, "/fx");
+        if (!id) return id.error();
+        auto instrument = music_code::captureInstrument(host, *id);
+        if (!instrument) return instrument.error();
+        if (a.fxHash && *a.fxHash != instrument->hash)
+            return Error("music.stale", "the instrument on the track has changed", "/fx_hash",
+                         "inspect the current settings with music.check before revising it");
+        work.installed = std::move(*instrument);
+    }
     work.projectDir = host.projectDir();
     work.mediaDir = host.mediaDir();
     work.previews = host.rendersDir() / "auditions";
@@ -404,9 +428,9 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
             if (!id) return id.error();
             envelope = *id;
         }
-        if (!a.source && !a.voiceFile)
+        if (!a.source && !voice)
             return Error("music.source", "a score needs a source", "/source",
-                         "supply source, library, voice_file or an existing music item");
+                         "supply source, library, voice_file, fx or an existing music item");
         if (a.position && a.bar)
             return Error("music.position", "two starts supplied", "/position",
                          "give position or bar");
@@ -431,12 +455,12 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
                          a.automation ? "/automation_item" : "/item",
                          "the saved result still plays. Use music.get to inspect it");
         work.recipe.seed = prior->seed;
-        // With explicit code, a file supplies its recording only. If it
+        // With explicit code, a voice supplies its recording only. If it
         // has no recording, keep the take's own binding.
-        if (!a.voiceFile || a.source) work.recipe.input = prior->input;
+        if (!voice || a.source) work.recipe.input = prior->input;
         work.recipe.part = prior->part;
         work.recipe.source = prior->source;
-        if (!a.library && (!a.voiceFile || a.source) && !a.recall &&
+        if (!a.library && (!voice || a.source) && !a.recall &&
             (!a.source || *a.source == prior->source)) {
             for (const auto& c : prior->controls) {
                 if (!a.patch)
@@ -462,9 +486,9 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
             music_code::bindLane(work, *envelope, automation, op == Operation::Automate, a.cover));
     // An embedded recording can replace a missing take input. Resolve
     // the old one only once the file has been read on the worker.
-    if (!a.voiceFile || a.input) SUPPLE_TRY(music_code::bindInput(work, a.input));
+    if (!voice || a.input) SUPPLE_TRY(music_code::bindInput(work, a.input));
     if (a.source) work.recipe.source = *a.source;
-    if (a.patch && !a.voiceFile) {
+    if (a.patch && !voice) {
         auto edited = music_code::patch(work.recipe.source, *a.patch);
         if (!edited) return edited.error();
         work.recipe.source = std::move(*edited);
@@ -672,9 +696,10 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
                         const std::function<bool()>& cancelled = {}) {
     const auto& s = work.snapshot;
     const auto& recipe = work.recipe;
-    if (args.voiceFile) {
-        auto file =
-            music_code::readVoiceFile(*work.voiceCache, *args.voiceFile, args.voiceHash, cancelled);
+    if (args.voiceFile || work.installed) {
+        auto file = work.installed ? music_code::readInstrument(*work.installed, cancelled)
+                                   : music_code::readVoiceFile(*work.voiceCache, *args.voiceFile,
+                                                               args.voiceHash, cancelled);
         if (!file) return file.error();
         work.voiceFile = *file;
         if (!args.source) work.recipe.source = (*file)->source;
@@ -963,7 +988,9 @@ Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Or
     }
     if (result && edits) (*result)["edits"] = std::move(*edits);
     if (result && work.partInfo) (*result)["part"] = *work.partInfo;
-    if (result && work.voiceFile && !result->find("voice_hash"))
+    if (result && work.installed)
+        (*result)["fx_hash"] = work.installed->hash;
+    else if (result && work.voiceFile && !result->find("voice_hash"))
         (*result)["voice_hash"] = work.voiceFile->hash;
     return result;
 }
@@ -1199,7 +1226,9 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.description +=
                 " Read a portable .instrument with voice_file. Check with include_source "
                 "to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file "
-                "for its recording and guard the file with voice_hash.";
+                "for its recording and guard the file with voice_hash. Or give fx to read "
+                "a generated instrument on a track with its current settings. Use fx_hash "
+                "to guard a later request against changes.";
         command.run = [op, inputCache, voiceCache](const Args& args, Context& ctx) {
             return perform(op, args, ctx, inputCache, voiceCache);
         };

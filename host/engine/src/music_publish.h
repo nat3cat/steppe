@@ -30,6 +30,7 @@ struct Request {
     std::shared_ptr<InputCache> inputCache;
     std::shared_ptr<VoiceCache> voiceCache;
     std::shared_ptr<const VoiceFile> voiceFile;
+    std::optional<Installed> installed;
     std::shared_ptr<Mix> mix;
     std::optional<model::Take> playback;
     bool newTrack = false;
@@ -95,6 +96,7 @@ struct Live {
     std::string target;
     std::vector<std::uint8_t> material;
     std::string materialHash;
+    std::string origin;
     std::optional<Export> file;
     std::optional<model::MidiSource> phrase;
     json::Value params = json::Value::object();

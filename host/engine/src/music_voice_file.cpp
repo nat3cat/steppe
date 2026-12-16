@@ -77,21 +77,25 @@ Result<fs::path> filename(const std::string& path, bool writing) {
     return file;
 }
 
+}  // namespace
+
 // Validate an isolated voice in an empty song. A file cannot smuggle in
 // the performance, an analysis or the rest of the donor's program. The
 // sandbox and its normal work limits also apply to the initial read.
-Status checkVoice(VoiceFile& file, const std::function<bool()>& cancelled,
-                  const music::Instrument* original = nullptr) {
+Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<bool()>& cancelled,
+                                        const music::Instrument* original) {
     const time::TimeMap tempo;
     music::Context context{tempo, {}, 48000, 0, 4, file.seed, {}};
     context.allowInstrumentOnly = true;
     context.input = file.sound;
+    const bool installed = file.instrument.empty();
     auto program = music::compile(file.source, context, cancelled);
     if (!program) {
         if (program.error().code == "job.cancelled") return program.error();
         return damaged("cannot read this instrument: " + program.error().message);
     }
     const auto& score = program->score();
+    if (installed && score.instruments.size() == 1) file.instrument = score.instruments.front();
     if (score.instruments.size() != 1 || score.instruments.front() != file.instrument ||
         !score.events.empty() || score.midi || !score.curve.empty() || score.report.size() ||
         score.hitCount || score.master != 1)
@@ -117,44 +121,57 @@ Status checkVoice(VoiceFile& file, const std::function<bool()>& cancelled,
     if (original && voice->source != original->source)
         return Error("music.voice", "the extracted voice would sound different", "/instrument",
                      "keep the original program and simplify the voice before trying again");
-    return {};
+    return voice;
 }
 
-Status decodeAudio(VoiceFile& file, const Material& material,
-                   const std::function<bool()>& cancelled) {
+Status loadVoiceAudio(VoiceFile& file, std::vector<std::uint8_t> wav,
+                      const model::MediaSource& media, const std::function<bool()>& cancelled) {
     auto bad = [] { return damaged("the embedded recording is damaged or incomplete"); };
-    if (material.frames > 600 * material.rate) return bad();
-    auto header = audio::wavHeader(material.frames, material.channels, material.rate,
-                                   audio::SampleFormat::Float32);
-    if (!header) return bad();
-    const auto bytes = header->size() + 4u * material.frames * material.channels;
-    if (material.wav.size() != ((bytes + 2) / 3) * 4) return bad();
-    auto decoded = base64Decode(material.wav);
-    if (!decoded || decoded->size() != bytes ||
-        !std::equal(header->begin(), header->end(), decoded->begin()))
+    if (media.frames < 1 || media.frames > 12000000 || media.channels < 1 || media.channels > 2 ||
+        !(media.sampleRate >= 8000 && media.sampleRate <= 384000) ||
+        static_cast<double>(media.frames) > 600 * media.sampleRate)
+        return bad();
+    auto header =
+        audio::wavHeader(media.frames, media.channels, static_cast<std::uint32_t>(media.sampleRate),
+                         audio::SampleFormat::Float32);
+    if (!header || wav.size() != header->size() + 4u * media.frames * media.channels ||
+        !std::equal(header->begin(), header->end(), wav.begin()))
         return bad();
     SUPPLE_TRY(stopIfRequested(cancelled));
-    if ("sha256:" + sha256Hex(*decoded) != material.hash) return bad();
+    if ("sha256:" + sha256Hex(wav) != media.hash) return bad();
     SUPPLE_TRY(stopIfRequested(cancelled));
-    auto audio = audio::readAudio(*decoded);
-    if (!audio || audio->truncated ||
-        audio->frames() != static_cast<std::size_t>(material.frames) ||
-        audio->channelCount() != static_cast<std::size_t>(material.channels) ||
-        audio->sampleRate != material.rate)
+    auto audio = audio::readAudio(wav);
+    if (!audio || audio->truncated || audio->frames() != static_cast<std::size_t>(media.frames) ||
+        audio->channelCount() != static_cast<std::size_t>(media.channels) ||
+        audio->sampleRate != media.sampleRate)
         return bad();
     for (const auto& channel : audio->channels)
         if (!std::all_of(channel.begin(), channel.end(),
                          [](float value) { return std::isfinite(value); }))
             return bad();
-    file.media = {"music-" + material.hash.substr(7) + ".wav",
-                  material.hash,
-                  "wav",
-                  audio->sampleRate,
-                  material.channels,
-                  material.frames};
+    file.media = media;
     file.sound = std::make_shared<const audio::AudioData>(std::move(*audio));
-    file.wav = std::move(*decoded);
+    file.wav = std::move(wav);
     return {};
+}
+
+namespace {
+Status decodeAudio(VoiceFile& file, const Material& material,
+                   const std::function<bool()>& cancelled) {
+    const auto bad = [] { return damaged("the embedded recording is damaged or incomplete"); };
+    const auto frames = material.frames;
+    if (frames > 600 * material.rate) return bad();
+    auto header =
+        audio::wavHeader(frames, material.channels, material.rate, audio::SampleFormat::Float32);
+    if (!header) return bad();
+    const auto bytes = header->size() + 4u * frames * material.channels;
+    if (material.wav.size() != ((bytes + 2) / 3) * 4) return bad();
+    auto decoded = base64Decode(material.wav);
+    if (!decoded) return bad();
+    return loadVoiceAudio(file, std::move(*decoded),
+                          {"music-" + material.hash.substr(7) + ".wav", material.hash, "wav",
+                           static_cast<double>(material.rate), material.channels, frames},
+                          cancelled);
 }
 
 Result<Document> decode(std::string_view bytes) {
@@ -214,7 +231,7 @@ Result<std::shared_ptr<const VoiceFile>> readVoiceFile(VoiceCache& cache, const 
     file.instrument = std::move(doc.instrument);
     file.seed = doc.seed;
     if (doc.material) SUPPLE_TRY(decodeAudio(file, *doc.material, cancelled));
-    SUPPLE_TRY(checkVoice(file, cancelled));
+    SUPPLE_TRY(validateVoice(file, cancelled));
     auto ready = std::make_shared<const VoiceFile>(std::move(file));
     {
         std::lock_guard lock(cache.mutex);
@@ -234,7 +251,7 @@ Result<Export> encodeVoiceFile(const std::string& path, const music::Instrument&
     file.source = std::move(source);
     file.seed = seed;
     file.sound = voice.material;
-    SUPPLE_TRY(checkVoice(file, cancelled, &voice));
+    SUPPLE_TRY(validateVoice(file, cancelled, &voice));
     Document doc{std::string(kSchema),
                  std::string(music::kLanguage),
                  file.instrument,

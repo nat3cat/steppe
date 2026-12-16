@@ -620,6 +620,41 @@ same edit as the take. Reuse a matching file. The internal commit can
 carry the input media description for replay. Neither the recipe nor
 project history needs the exchange file or any of the donor's objects.
 
+### Open the voice on a track
+
+Use `fx` in place of `voice_file` on the same five commands. This reads
+a generated instance, including any controls the player turned after
+installation. The isolated program includes these values as knob and
+keyboard defaults. The live instrument has no score seed. Start with 1
+unless the caller supplies a seed. The program can be auditioned,
+inspected, extended with a phrase, written into a take or exported to
+a new instrument file. Reading the voice leaves its track untouched.
+
+Capture the current semantic patch on the model thread, using the running
+instance where available. An untouched synth may use the defaults in its
+installed voice with no patch in the project. Return `fx_hash`, a
+`sha256:` digest of plug-in identity and captured patch. Passing an old
+hash gives `music.stale`. Check the instance again before a project
+edit, device audition, library installation or file creation, including
+on background completion. Track gain, effects, routing, MIDI, envelopes
+and modulation assignments are outside the voice.
+
+New track and library installations write the separate `voice.lua`
+beside the generated script, with exclusive creation. Installation
+reports `editable`. If the independent code exceeds the source limit or
+cannot be saved, retain a playable installation and warn. The source
+belongs to the script. Instances with different settings or recordings
+can share it. The script and source must still agree when the voice is
+read. Rebuild the plug-in in isolation and require identical DSP and ID
+before applying the captured parameters by semantic key.
+
+For a sampler accept only the matching hash-named WAV in the local
+script's folder. Require ordinary files and verify the digest, float
+format, dimensions, duration and samples as on file import. Refuse a
+relinked or missing sample. Reinstall from the score or a portable file
+to recover a missing source. Project playback is independent of the
+presence of `voice.lua`. See [ADR-0129](../decisions/0129-instrument-revisions.md).
+
 ## Working from a MIDI part
 
 [ADR-0126](../decisions/0126-a-played-part.md) defines the copy that

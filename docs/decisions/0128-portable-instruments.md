@@ -4,6 +4,8 @@
 [ADR-0121](0121-music-code.md) and
 [ADR-0122](0122-music-source-library.md).
 
+[ADR-0129](0129-instrument-revisions.md) adds recovery from a live instance.
+
 ## The musical problem
 
 A producer wants the reed in the second verse. It plays a short stretch

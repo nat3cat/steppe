@@ -1476,6 +1476,8 @@ q = nil
 ---@field expect_midi_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
+---@field fx? string A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1".
+---@field fx_hash? string
 ---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
 ---@field voice_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
@@ -1529,6 +1531,8 @@ q = nil
 ---@field expect_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
+---@field fx? string A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1".
+---@field fx_hash? string
 ---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
 ---@field voice_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
@@ -1578,6 +1582,8 @@ q = nil
 ---@field expect_midi_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
+---@field fx? string A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1".
+---@field fx_hash? string
 ---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
 ---@field voice_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
@@ -1615,6 +1621,8 @@ q = nil
 ---@field expect_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
+---@field fx? string A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1".
+---@field fx_hash? string
 ---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
 ---@field voice_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
@@ -1648,6 +1656,8 @@ q = nil
 ---@field expect_midi_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
+---@field fx? string A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1".
+---@field fx_hash? string
 ---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
 ---@field voice_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".

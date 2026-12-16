@@ -145,3 +145,6 @@ current state.
 | [0124](0124-inside-a-note.md) | Listen inside a note | Accepted |
 | [0125](0125-keeping-a-performance.md) | Keep a player's edits when the score changes | Accepted |
 | [0126](0126-a-played-part.md) | Give a score a copy of a played MIDI part | Accepted |
+| [0127](0127-controller-lanes.md) | Give the player a whole controller lane | Accepted |
+| [0128](0128-portable-instruments.md) | Take the instrument to another song | Accepted |
+| [0129](0129-instrument-revisions.md) | Reopen the instrument a player shaped | Accepted |

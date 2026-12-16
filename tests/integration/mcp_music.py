@@ -45,12 +45,15 @@ def main():
             assert keyboard["instruments"] == ["Water Piano"] and keyboard["events"] == 0
             assert [c["name"] for c in keyboard["controls"]] == [
                 "Hammer", "Splash", "Ripple", "Current", "Ring"]
+            assert keyboard["instrument_keyboard"]["Water Piano"] == {
+                "gain": .25, "voices": 8, "dynamics": "both", "articulation": 1}
             original = dict(source=(house / "water-piano.lua").read_text(encoding="utf-8"),
                             seed=1, length=32)
             for key in (38, 69, 80):
                 strike = dict(key=key, velocity=.65, hold=.35)
                 placed = run("preview", **water, **strike)
                 assert 0 < mirrored(placed)["peak"] < 1
+                assert mirrored(placed)["keyboard"] == keyboard["instrument_keyboard"]["Water Piano"]
                 assert placed["content"][1]["data"] == run(
                     "preview", **original, **strike)["content"][1]["data"]
 

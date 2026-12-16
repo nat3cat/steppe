@@ -45,6 +45,14 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
         live.material = std::move(*wav);
         live.materialHash = sha256Hex(live.material);
     }
+    if (target == "library" || target == "track") {
+        auto code = music::voiceSource(program, live.instrument.name);
+        if (code)
+            live.origin = std::move(*code);
+        else
+            live.warnings.push_back(
+                "The independent voice is too large to save. Keep the score to revise this sound.");
+    }
     if (!copyNotes) return live;
     // A MIDI note has one velocity. Allocate it to the dimension which
     // varies in the phrase, and put the constant dimension on the patch.
@@ -182,6 +190,19 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
         if (!file) return file.error();
         out["properties"] = Value::object({{"material", file->string()}});
     }
+    bool editable = false;
+    if (!live.origin.empty()) {
+        auto saved = storeOrigin(host.scriptDir(), voice, live.origin);
+        editable = static_cast<bool>(saved);
+        if (!saved)
+            live.warnings.push_back("The instrument was installed without editable source. " +
+                                    saved.error().message);
+    }
+    out["editable"] = editable;
+    if (!live.warnings.empty()) {
+        out["warnings"] = Value::array();
+        for (const auto& warning : live.warnings) out["warnings"].push_back(warning);
+    }
     out["listed"] = *listed;
     out["path"] = path.string();
     if (live.target == "library") return out;
@@ -215,10 +236,6 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
             out["item"] = (*item)["item"];
             out["take"] = (*item)["take"];
             out["notes"] = static_cast<std::int64_t>(notes.midi->sequence.notes.size());
-            if (!live.warnings.empty()) {
-                out["warnings"] = Value::array();
-                for (const auto& warning : live.warnings) out["warnings"].push_back(warning);
-            }
         }
         return out;
     });

@@ -3,9 +3,11 @@
 #include <doctest/doctest.h>
 #include <supple/audio/audio_file.h>
 #include <supple/base/files.h>
+#include <supple/base/sha256.h>
 #include <supple/test/result.h>
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include "engine_fixture.h"
 
 namespace {
@@ -33,10 +35,12 @@ struct Keys {
     EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
-    explicit Keys(bool usePlayer = true, const std::string& prefix = "supple-music-instrument-")
+    explicit Keys(bool usePlayer = true, const std::string& prefix = "supple-music-instrument-",
+                  std::function<void()> jobFinished = {})
         : dir(prefix) {
         AppOptions opts;
         opts.workdir = dir.path;
+        opts.jobFinishedHook = std::move(jobFinished);
         opts.pluginPath = {usePlayer ? kPlayer : fs::path(FIXTURE_CLAP_PATH)};
         app = createApp(opts, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
@@ -731,4 +735,313 @@ TEST_CASE("music instruments: authored key settings sound alike in a preview and
     }
 }
 
+TEST_CASE("music instruments: an adjusted instance becomes a file with its current sound") {
+    if (!fs::exists(kPlayer)) {
+        MESSAGE("no Script Player in this configuration");
+        return;
+    }
+    bool sampler = false, copied = false;
+    SUBCASE("synth") {}
+    SUBCASE("sampler") { sampler = true; }
+    SUBCASE("sampler whose levels came from copied notes") { sampler = copied = true; }
+    CAPTURE(sampler);
+    CAPTURE(copied);
+    const std::string signal =
+        sampler ? "sample(shape+t*pitch/440)*velocity" : "sine(pitch)*decay(shape)*velocity";
+    const auto source = "local shape=knob('Shape',.1,.05,.5)\nlocal v=instrument('Carry'," +
+                        signal +
+                        "*adsr(.002,.04,.6,.05),"
+                        "{gain=.35,voices=12,dynamics='both',articulation=.7})\n"
+                        "play(v,.25,69,.2,{gain=.4,velocity=.6})";
+    // Three overlapping keys at different strengths, so a limit of two is heard.
+    const auto play = [](Keys& k, const Value& track) {
+        k.run("music.write",
+              Value::object(
+                  {{"track", track},
+                   {"source", "note(.25,60,.8,80) note(.5,69,.8,110) note(.75,64,.8,50)"}}));
+    };
+    const auto params = [](Keys& k, const Value& fx) {
+        return k.run("fx.patch.get", Value::object({{"fx", fx}}))["patch"]["params"];
+    };
+
+    ProcessTempDir folder{"supple-music-adjusted-"};
+    const auto path = folder.path / "adjusted.instrument";
+    Value adjusted;
+    std::string recording;
+    std::vector<std::vector<float>> reference;
+    {
+        Keys donor;
+        auto args =
+            Value::object({{"source", source}, {"target", "track"}, {"copy_notes", copied}});
+        std::string input;
+        if (sampler) args["input"] = input = recordSlices(donor);
+        auto made = donor.run("music.instrument", args);
+        if (sampler) {
+            recording = made["properties"]["material"].asString();
+            REQUIRE(fs::is_regular_file(recording));
+            // Only the installed WAV is left to supply the file's recording.
+            donor.run("item.remove", Value::object({{"item", input}}));
+        }
+        if (copied) donor.run("item.remove", Value::object({{"item", made["item"]}}));
+        play(donor, made["track"]);
+        const auto authored = donor.mix("authored");
+
+        auto set = Value::object({{"fx", made["fx"]}, {"values", Value::object({{"shape", .28}})}});
+        if (!copied) {
+            set["values"]["output_gain"] = .5;
+            auto rest = Value::object(
+                {{"voice_limit", 2}, {"key_dynamics", "level"}, {"articulation", .45}});
+            donor.run("fx.patch.merge",
+                      Value::object({{"fx", made["fx"]},
+                                     {"patch", Value::object({{"params", std::move(rest)}})}}));
+        }
+        donor.run("fx.param.set", set);
+        adjusted = params(donor, made["fx"]);
+        CHECK(adjusted["shape"].asDouble() == doctest::Approx(.28));
+        // Copying chose its own levels, which are the instance's current ones.
+        CHECK(adjusted["output_gain"].asDouble() == doctest::Approx(copied ? .4 : .5));
+        CHECK(adjusted["voice_limit"].asDouble() == (copied ? 12 : 2));
+        CHECK(adjusted["key_dynamics"] == "level");
+        CHECK(adjusted["articulation"].asDouble() == doctest::Approx(copied ? .6 : .45));
+        reference = donor.mix("adjusted");
+        REQUIRE(reference.size() == 2);
+        REQUIRE(loudest(reference[0], 6000, 48000) > .01);
+        REQUIRE(furthest(authored, 0, reference, 48000) > .01);
+
+        const auto before = donor.app->head().version;
+        donor.run("music.instrument",
+                  Value::object({{"fx", made["fx"]}, {"target", "file"}, {"path", path.string()}}));
+        CHECK(donor.app->head().version == before);
+        REQUIRE(fs::is_regular_file(path));
+    }
+    if (sampler) REQUIRE_FALSE(fs::exists(recording));
+
+    Keys clean(true, "supple-music-adjusted-studio-");
+    auto made = clean.run("music.instrument",
+                          Value::object({{"voice_file", path.string()}, {"target", "track"}}));
+    const auto arrived = params(clean, made["fx"]);
+    for (const auto& expected : adjusted.asObject()) {
+        CAPTURE(expected.key);
+        const auto* value = arrived.find(expected.key);
+        REQUIRE(value);
+        if (expected.value.isNumber())
+            CHECK(value->asDouble() == doctest::Approx(expected.value.asDouble()));
+        else
+            CHECK(*value == expected.value);
+    }
+    play(clean, made["track"]);
+    CHECK(furthest(clean.mix("arrived"), 0, reference, 48000) < 1e-5);
+}
+
+TEST_CASE("music instruments: reopening a channel only reveals that voice and its sound") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto install = k.keys();
+    install["copy_notes"] = false;
+    install["source"] = kKeys + "-- my personal notes\nlocal x=control('Bells',1,0,100)";
+    auto a = k.run("music.instrument", install);
+    REQUIRE(a["editable"] == true);
+    auto b = k.run("music.instrument", install);
+    CHECK(a["plugin"] == b["plugin"]);
+    CHECK(a["fx"] != b["fx"]);
+    const auto before = k.app->head().version;
+    auto source = Value::object({{"fx", a["fx"]}, {"include_source", true}});
+    auto check = k.run("music.check", source);
+    const auto text = check["source"].asString();
+    CHECK(text.find("Glass") != text.npos);
+    CHECK(text.find("my personal") == text.npos);
+    CHECK(text.find("Bells") == text.npos);
+    CHECK(text.find("Hiss") == text.npos);
+    CHECK(text.find("play(") == text.npos);
+    CHECK(check["events"] == 0);
+    CHECK_FALSE(check.find("voice_hash"));
+    REQUIRE(check["fx_hash"].asString().starts_with("sha256:"));
+    auto locked = Value::object({{"fx", a["fx"]}, {"fx_hash", check["fx_hash"]}});
+    auto peek = locked;
+    peek["key"] = 58;
+    CHECK(k.run("music.trace", peek)["fx_hash"] == check["fx_hash"]);
+    peek["preview"] = false;
+    peek["include_audio"] = false;
+    CHECK(k.run("music.preview", peek)["fx_hash"] == check["fx_hash"]);
+    CHECK(k.run("music.instrument", locked)["plugin"] == a["plugin"]);
+    CHECK(k.app->head().version == before);
+    k.run("fx.param.set",
+          Value::object({{"fx", a["fx"]}, {"values", Value::object({{"ring", .38}})}}));
+    auto edited = k.run("music.check", source);
+    CHECK(edited["source"] != check["source"]);
+    CHECK(edited["fx_hash"] != check["fx_hash"]);
+    source["fx"] = b["fx"];
+    CHECK(k.run("music.check", source)["source"] == check["source"]);
+    const auto changed = k.app->head().version;
+    for (auto action :
+         {"music.check", "music.trace", "music.preview", "music.instrument", "music.write"}) {
+        CAPTURE(action);
+        auto args = locked;
+        if (std::string_view(action) == "music.preview" ||
+            std::string_view(action) == "music.trace")
+            args["key"] = 69;
+        if (std::string_view(action) == "music.write") args["new_track"] = true;
+        const auto error = requireError(k.call(action, args));
+        CHECK(error.code == "music.stale");
+        CHECK(error.path == "/args/fx_hash");
+    }
+    CHECK(k.app->head().version == changed);
+    // Save/open after patching and use the same independent voice again.
+    auto project = Value::object({{"path", (k.dir.path / "glass.json").string()}});
+    k.run("project.save", project);
+    k.run("project.open", project);
+    source["fx"] = a["fx"];
+    auto again = k.run("music.check", source);
+    CHECK(again["fx_hash"] == edited["fx_hash"]);
+    CHECK(again["source"] == edited["source"]);
+    auto phrase = Value::object({{"fx", a["fx"]},
+                                 {"fx_hash", again["fx_hash"]},
+                                 {"source", again["source"].asString() + "\nplay(voice,0,60,.5)"},
+                                 {"new_track", true}});
+    auto wrote = k.run("music.write", phrase);
+    CHECK(wrote["fx_hash"] == again["fx_hash"]);
+    CHECK(k.run("music.get", Value::object({{"item", wrote["item"]}}))["recipe"]["source"] ==
+          phrase["source"]);
+}
+
+TEST_CASE("music instruments: a sampler can supply a recording and a score without the donor") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    const auto recorded = recordSlices(k);
+    auto made = k.run("music.instrument",
+                      Value::object({{"source", kKit}, {"input", recorded}, {"target", "track"}}));
+    k.run("item.remove", Value::object({{"item", recorded}}));
+    const fs::path sample = made["properties"]["material"].asString();
+    auto args = Value::object({{"fx", made["fx"]}, {"include_source", true}});
+    auto info = k.run("music.check", args);
+    CHECK(info["input"]["hash"] == requireValue(sha256File(sample)));
+    args.asObject().erase("include_source");
+    args["new_track"] = true;
+    args["source"] = info["source"].asString() + "\nplay(voice,0,36,.5)";
+    auto item = k.run("music.write", args);
+    const auto take = Value::object({{"item", item["item"]}});
+    auto before = k.run("music.get", take)["recipe"];
+    CHECK(before["input"]["hash"] == info["input"]["hash"]);
+    k.run("fx.remove", Value::object({{"fx", made["fx"]}}));
+    REQUIRE(fs::remove(sample));
+    k.run("music.write", take);
+    CHECK(k.run("music.get", take)["recipe"]["output_hash"] == before["output_hash"]);
+}
+
+TEST_CASE("music instruments: refuse another script or a relinked library recording") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    const auto input = recordSlices(k);
+    auto install = Value::object({{"source", kKit}, {"input", input}, {"target", "track"}});
+    auto made = k.run("music.instrument", install);
+    const fs::path script = made["path"].asString();
+    const auto origin = script.parent_path() / "voice.lua";
+    const fs::path sample = made["properties"]["material"].asString();
+    const auto destination = k.dir.path / "kit.instrument";
+    auto args =
+        Value::object({{"fx", made["fx"]}, {"target", "file"}, {"path", destination.string()}});
+    SUBCASE("missing origin") { REQUIRE(fs::remove(origin)); }
+    SUBCASE("different script") { REQUIRE(writeFileAtomic(script, "// a change")); }
+    SUBCASE("another voice") {
+        const auto other = "instrument('Kit',sample(t)*oneshot(.1))";
+        REQUIRE(writeFileAtomic(origin, other));
+        install["target"] = "library";
+        auto saved = k.run("music.instrument", install);
+        CHECK(saved["editable"] == false);
+        CHECK(saved.find("warnings"));
+        CHECK(requireValue(readTextFile(origin)) == other);
+    }
+    SUBCASE("unknown sample") { REQUIRE(writeFileAtomic(sample, "expired")); }
+    SUBCASE("missing sample") { REQUIRE(fs::remove(sample)); }
+    SUBCASE("symlink to the same bytes") {
+        fs::path copy = k.dir.path / "elsewhere.wav";
+        fs::rename(sample, copy);
+        std::error_code ec;
+        fs::create_symlink(copy, sample, ec);
+        if (ec) {
+            MESSAGE("cannot create symlinks here");
+            return;
+        }
+    }
+    SUBCASE("a working patch points to a recording elsewhere") {
+        auto outside = k.dir.path / sample.filename();
+        fs::copy_file(sample, outside);
+        k.run("fx.patch.merge",
+              Value::object(
+                  {{"fx", made["fx"]},
+                   {"patch", Value::object({{"properties",
+                                             Value::object({{"material", outside.string()}})}})}}));
+    }
+    const auto before = k.app->head().version;
+    auto error = requireError(k.call("music.instrument", args));
+    CHECK(error.path == "/args/fx");
+    CHECK_FALSE(error.hint.empty());
+    CHECK(k.app->head().version == before);
+    CHECK_FALSE(fs::exists(destination));
+}
+
+TEST_CASE("music instruments: an edit before job publication leaves no stale instrument file") {
+    if (!fs::exists(kPlayer)) return;
+    std::promise<void> done;
+    Keys k(true, "supple-music-stale-", [&] { done.set_value(); });
+    auto made = k.run("music.instrument", k.keys());
+    auto path = k.dir.path / "mine.instrument";
+    auto args = Value::object(
+        {{"fx", made["fx"]}, {"target", "file"}, {"path", path.string()}, {"job", true}});
+    auto job = k.run("music.instrument", args);
+    done.get_future().wait();
+    k.run("fx.param.set",
+          Value::object({{"fx", made["fx"]}, {"values", Value::object({{"ring", .33}})}}));
+    k.bus->flushJobEvents();
+    auto state = requireValue(k.bus->jobs().status(job["job"].asString()));
+    INFO(json::writeCompact(state));
+    CHECK(state["status"] == "failed");
+    CHECK(state["error"]["code"] == "music.stale");
+    CHECK_FALSE(fs::exists(path));
+}
+TEST_CASE("music instruments: capture what is in the plug-in before the model consumes it") {
+    if (!fs::exists(kPlayer)) return;
+    std::promise<void> done;
+    Keys k(true, "supple-music-in-flight-", [&] { done.set_value(); });
+    auto a = k.run("music.instrument", k.keys());
+    auto source = Value::object({{"fx", a["fx"]}, {"include_source", true}});
+    const auto id = *model::Id::parse(a["fx"].asString());
+    const auto before = k.app->head().version;
+    auto original = k.run("music.check", source);
+    REQUIRE(k.app->startEngine(k.backend, {.sampleRate = 48000, .blockSize = 128},
+                               {.anticipative = false}));
+    auto* instance = k.app->instanceOf(id);
+    REQUIRE(instance);
+    auto patch = requireValue(json::parse(requireValue(instance->getPatch(false))));
+    patch["params"]["ring"] = .68;
+    REQUIRE(instance->setPatch(json::writeCompact(patch), CLAP_SUPPLE_SET_REPLACE));
+    auto live = k.run("music.check", source);
+    CHECK(live["fx_hash"] != original["fx_hash"]);
+    REQUIRE(live["controls"].size() == 1);
+    CHECK(live["controls"].at(0).find("initial")->asDouble() == doctest::Approx(.68));
+    auto destination = k.dir.path / "sounding.instrument";
+    auto send = Value::object({{"fx", a["fx"]},
+                               {"fx_hash", live["fx_hash"]},
+                               {"target", "file"},
+                               {"path", destination.string()}});
+    k.run("music.instrument", send);
+    auto copy =
+        k.run("music.check",
+              Value::object({{"voice_file", destination.string()}, {"include_source", true}}));
+    CHECK(copy["source"] == live["source"]);
+    auto late = k.dir.path / "late.instrument";
+    send["path"] = late.string();
+    send["job"] = true;
+    auto job = k.run("music.instrument", send);
+    done.get_future().wait();
+    patch["params"]["ring"] = .35;
+    REQUIRE(instance->setPatch(json::writeCompact(patch), CLAP_SUPPLE_SET_REPLACE));
+    k.bus->flushJobEvents();
+    auto state = requireValue(k.bus->jobs().status(job["job"].asString()));
+    CHECK(state["status"] == "failed");
+    CHECK(state["error"]["code"] == "music.stale");
+    CHECK_FALSE(fs::exists(late));
+    CHECK(k.app->head().version == before);
+    k.app->stopEngine();
+}
 }  // namespace
