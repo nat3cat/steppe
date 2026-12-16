@@ -68,7 +68,7 @@ struct Work {
     std::shared_ptr<const rack::Catalog> modules;  // racks' module types
     std::shared_ptr<Artifact> artifact;
     std::map<fs::path, std::pair<std::uintmax_t, fs::file_time_type>> stamps;
-    bool named = false;
+    bool relativeMedia = false;
 };
 Result<std::map<fs::path, std::string>> inputHashes(const Work& work) {
     std::set<Id> needed;
@@ -227,7 +227,7 @@ Status render(Work& work, const std::vector<host::PluginInfo>& catalogue,
         if (!hash) return hash.error();
         work.commit.media.push_back(
             {group.items.front(),
-             {work.named ? name : (work.mediaDir / name).string(), *hash, "wav",
+             {work.relativeMedia ? name : (work.mediaDir / name).string(), *hash, "wav",
               audio->audio.sampleRate, static_cast<int>(audio->audio.channelCount()),
               static_cast<std::int64_t>(audio->audio.frames())}});
     }
@@ -389,7 +389,8 @@ void registerConsolidateCommands(cmd::Registry& registry) {
         work.projectDir = app.projectDir();
         work.modules = app.modules();
         work.mediaDir = app.mediaDir();
-        work.named = !app.projectPath().empty();
+        // The first save moves scratch media and removes the old folder.
+        work.relativeMedia = !app.projectDir().empty();
         static std::atomic<std::uint64_t> serial{0};
         const auto name =
             "consolidate-" +

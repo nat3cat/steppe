@@ -165,7 +165,7 @@ struct Work {
     fs::path projectDir, mediaDir;
     std::shared_ptr<const rack::Catalog> modules;  // racks' module types
     std::shared_ptr<Artifact> artifact;
-    bool named = false;
+    bool relativeMedia = false;
 };
 
 Status render(Work& work, const std::vector<host::PluginInfo>& catalogue,
@@ -204,7 +204,7 @@ Status render(Work& work, const std::vector<host::PluginInfo>& catalogue,
     SUPPLE_TRY(audio::writeWav(work.artifact->file, audio->audio));
     auto hash = sha256File(work.artifact->file);
     if (!hash) return hash.error();
-    work.commit.media = {work.named ? name : (work.mediaDir / name).string(),
+    work.commit.media = {work.relativeMedia ? name : (work.mediaDir / name).string(),
                          *hash,
                          "wav",
                          audio->audio.sampleRate,
@@ -368,7 +368,8 @@ void registerMixCommands(cmd::Registry& registry) {
         work.projectDir = app.projectDir();
         work.modules = app.modules();
         work.mediaDir = app.mediaDir();
-        work.named = !app.projectPath().empty();
+        // The first save moves scratch media and removes the old folder.
+        work.relativeMedia = !app.projectDir().empty();
         static std::atomic<std::uint64_t> serial{0};
         const auto name =
             "mix-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +

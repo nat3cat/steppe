@@ -69,7 +69,7 @@ struct Work {
     RenderTarget target;
     std::filesystem::path directory, output;
     std::shared_ptr<Artifact> artifact;
-    bool named = false;
+    bool relativeMedia = false;
     std::int64_t shift = 0;
     std::map<std::filesystem::path, std::string> inputs;
 };
@@ -115,7 +115,8 @@ Result<Work> prepare(EngineApp& app, Id track) {
     work.commit.expected = model::freezeDependencyHash(s, track);
     work.target = renderTarget(app);
     work.directory = app.mediaDir();
-    work.named = !app.projectPath().empty();
+    // The first save moves scratch media and removes the old folder.
+    work.relativeMedia = !app.projectDir().empty();
     work.settings.projectDir = app.projectDir();
     work.settings.modules = app.modules();
     work.settings.freezeTrack = track;
@@ -181,7 +182,7 @@ Status render(Work& work, const std::vector<host::PluginInfo>& catalogue,
     auto hash = sha256File(work.artifact->path);
     if (!hash) return hash.error();
     auto& c = work.commit;
-    c.media = {work.named ? work.output.filename().string() : work.output.string(),
+    c.media = {work.relativeMedia ? work.output.filename().string() : work.output.string(),
                *hash,
                "wav",
                rendered->audio.sampleRate,

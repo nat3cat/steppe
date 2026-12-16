@@ -11,6 +11,7 @@
 #include "engine_fixture.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
+#include "supple/base/sha256.h"
 #include "supple/engine/app.h"
 #include "supple/midi/midi.h"
 #include "supple/model/follow.h"
@@ -30,9 +31,10 @@ struct Fixture {
     EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
-    explicit Fixture(bool seedSong = true) {
+    explicit Fixture(bool seedSong = true, bool scratch = false) {
         AppOptions options;
         options.workdir = dir;
+        if (scratch) options.scratchDir = dir / "unsaved";
         options.pluginPath = {FIXTURE_CLAP_PATH};
         options.jobFinishedHook = [&] {
             std::lock_guard lock(mutex);
@@ -966,4 +968,33 @@ TEST_CASE("item.mix-to-track prints a modulated take FX as it plays (M5, F10)") 
                     doctest::Approx(double(stem.channels[c][i])).epsilon(1e-5));
     // The source keeps its route: mix-to-track leaves the item as it is.
     CHECK(f.app->head().modulations.size() == 1);
+}
+
+TEST_CASE("scratch media from a freeze, mix or consolidation survives first save and reopen") {
+    Fixture f(false, true);
+    f.run("music.write",
+          R"json({"new_track":true,"length":2,"source":"emit(sine(220),0,2,.2)"})json");
+    SUBCASE("freeze") { f.run("track.freeze", R"({"track":"tr_1"})"); }
+    SUBCASE("consolidate") { f.finish(f.run("item.consolidate", R"({"items":["it_1"]})")); }
+    SUBCASE("mix to track") { f.finish(f.run("item.mix-to-track", R"({"items":["it_1"]})")); }
+    auto checkMedia = [&]() {
+        const auto& s = f.app->head();
+        REQUIRE(s.media.size() >= 2);
+        for (const auto& row : s.media) {
+            const std::filesystem::path path = row.value->path;
+            CAPTURE(path);
+            REQUIRE(path.is_relative());
+            CHECK(requireValue(sha256File(f.app->mediaDir() / path)) == row.value->hash);
+        }
+    };
+    checkMedia();
+    auto oldFolder = f.app->mediaDir();
+    auto args = json::writeCompact(
+        json::Value::object({{"path", (f.dir / "song" / "song.json").string()}}));
+    f.run("project.save", args);
+    CHECK_FALSE(std::filesystem::exists(oldFolder));
+    checkMedia();
+    f.run("project.open", args);
+    checkMedia();
+    f.run("render.mix", R"({"name":"after-first-save","end_beat":2})");
 }
