@@ -34,6 +34,10 @@ std::string db(double x) {
 std::string timeLabel(double t) {
     return t < 1 ? number(t * 1000, 4) + " ms" : number(t, 4) + " s";
 }
+std::string reading(double value) {
+    // Keep a filter frequency like 13200 readable in the narrow value column.
+    return number(value, std::abs(value) >= 10000 ? 6 : 4);
+}
 std::string nameOf(const Value& v) {
     static const std::map<std::string, std::string, std::less<>> names = {{"mul", "Multiply"},
                                                                           {"add", "Sum"},
@@ -97,7 +101,7 @@ Stage readStage(const Value& v) {
             if (name == "ring") s.inputs = "Ring " + timeLabel(value);
             if (name == "strike") s.inputs += "    Strike " + number(value, 3);
             if (!s.context.empty()) continue;
-            if (unit == "Hz") s.context = number(value, 4) + " Hz";
+            if (unit == "Hz") s.context = reading(value) + " Hz";
             if (unit == "s") s.context = timeLabel(value);
             if (name == "pan") s.context = number(value, 3);
         }
@@ -252,7 +256,7 @@ void MusicInside::Stages::paint(ui::Canvas& c) {
         std::string context = s.context;
         if (context.empty() && s.uses > 1) context = "×" + std::to_string(s.uses);
         if (context.empty() && !s.bins.empty() && !s.sound)
-            context = number(s.bins.front().first, 4) + (s.unit.empty() ? "" : " " + s.unit);
+            context = reading(s.bins.front().first) + (s.unit.empty() ? "" : " " + s.unit);
         c.text({x, y, wave.x - x - 8, kRow}, context, Font::Ui, 11, quiet, right);
         c.line({wave.x, mid}, {wave.right(), mid}, rule.withAlpha(.75f));
         if (s.peak > 0 && !s.bins.empty()) {

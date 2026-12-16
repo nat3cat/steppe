@@ -3248,6 +3248,8 @@ play(v,2,"C5",1.5,{turn={Open=.5,Cutoff=1200}}))");
     const auto label = f.text("music.trace.rows");
     CHECK(label.find("0.6 + 0.5") != std::string::npos);
     CHECK(label.find("At limit") != std::string::npos);
+    f.r().key(SDLK_DOWN);
+    CHECK(f.text("music.trace.rows").find("12000 + 1200") != std::string::npos);
     gui::test::snapshot(f.r(), "music-inside-turn.png");
 }
 }  // namespace
