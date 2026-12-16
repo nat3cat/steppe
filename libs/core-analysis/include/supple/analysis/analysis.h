@@ -62,6 +62,18 @@ struct SpectralReport {
     std::vector<double> centroidTrack;  // ≤ 200 points (full detail)
 };
 
+// A short mono or stereo window for sound design and accompaniment.
+// The peak of a stationary full-scale sine is 1. Stereo uses mean power.
+struct Tone {
+    double hz = 0, amplitude = 0;
+};
+struct WindowSpectrum {
+    std::vector<Tone> partials;  // up to 64, strongest first
+    std::vector<Tone> pitches;   // up to 16 likely fundamentals, strongest first
+};
+inline constexpr std::size_t kSpectrumFrames = 131072;
+Result<WindowSpectrum> windowSpectrum(const Signal& window);
+
 struct HarmonicReport {
     bool pitched = false;
     double voicedPct = 0.0;

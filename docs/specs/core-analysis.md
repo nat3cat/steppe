@@ -183,6 +183,30 @@ The onset detector uses its own shorter window.
 - Unpitched material returns `pitched: false` and omits the pitch-dependent
   values (no invented numbers).
 
+### 3.1. Short windows for sound design and accompaniment
+
+`windowSpectrum(Signal)` is a separate offline measurement. A score can
+request many short windows without running the full descriptor analysis.
+It accepts mono or stereo at 8–384 kHz and 0–131072 finite frames. Fewer
+than 32 frames, or a weighted RMS below 0.00001, yields empty lists.
+
+For each channel subtract its Blackman-weighted mean, apply the taper
+and zero-pad to the next power of two at least twice the window length.
+Combine **power** across channels so opposite polarity does not erase a
+tone. Locate maxima above both the broadband floor (25 × median bin
+power) and 0.8% of the strongest amplitude, with a minimum frequency
+of 18 Hz and at least two periods in the window. Fit a parabola to
+three log-power bins around each maximum. Scale by the taper's coherent
+gain so a sustained full-scale sine has amplitude 1.
+
+Return up to 64 partials and 16 plausible fundamental frequencies.
+Each list is ordered by decreasing amplitude, with lower frequency
+breaking ties. The latter uses observed peaks in MIDI range, a level
+gate and a check for lower notes with matching harmonics. Close notes
+can merge. Notes an octave apart can be ambiguous. This call makes no
+claim about note boundaries or the presence of a missing fundamental.
+The full analysis report and its monophonic pitch track are unchanged.
+
 ## 4. Envelope and dynamics
 
 - **Envelope:** RMS of the mono downmix over 5 ms windows, 1 ms hop.
