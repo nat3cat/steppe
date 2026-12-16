@@ -115,6 +115,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
         warnings->push_back({"project.modules", std::move(message), moduleFolder.string()});
     }
     harvestRan();  // what this project ran in process counts for the run
+    observedFx_ = {};
     pool_ = std::make_unique<InstancePool>(
         [this](const model::PluginRef& ref) { return findPlugin(ref.id); }, options_.identity);
     pool_->setMainThreadWake(mainWake_);

@@ -541,7 +541,7 @@ int frontendMain(int argc, char** argv) {
         routing.open(anchor);
     };
     racks.openEditor = [&](model::Id fx) { return pluginWindows.toggle(fx); };
-    musicEditor.openEditor = racks.openEditor;
+    musicEditor.openEditor = [&](model::Id fx) { return pluginWindows.open(fx); };
     racks.spaceTap = [&] { (void)appActions.run("transport.toggle"); };
     racks.favouritesFile = gui::Favourites::defaultFile(product::kSlug);
     gui::Mixer mixer(root, appActions, dispatcher, **app, meterFeed);

@@ -435,8 +435,34 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
         CHECK(windows.isOpen(fx));
         CHECK(windows.count() == 1);
         CHECK(after->editorOpen());
+        // A revised instrument can keep its FX ID while changing plug-ins.
+        // Reuse the window and follow the title and editor through undo.
+        const auto title = [&]() -> std::string {
+            int count = 0;
+            SDL_Window** all = SDL_GetWindows(&count);
+            REQUIRE(count == 1);
+            std::string result = SDL_GetWindowTitle(all[0]);
+            SDL_free(all);
+            return result;
+        };
+        const std::string firstTitle = title();
+        const auto other = *model::Id::parse(
+            run("fx.add", json::Value::object({{"track", trackId}, {"plugin", "Sorrel"}}))["fx"]
+                .asString());
+        const auto edit = requireValue(app->beginTransaction(origin, "Replace plug-in"));
+        app->txn().put<model::FxInstance>(fx, *app->head().fx.find(other));
+        REQUIRE(app->commitTransaction(edit));
+        pump(200);
+        REQUIRE(app->instanceOf(fx));
+        CHECK(app->instanceOf(fx)->editorOpen());
+        CHECK(title().starts_with("Sorrel"));
+        REQUIRE(app->undo());
+        pump(200);
+        REQUIRE(app->instanceOf(fx));
+        CHECK(app->instanceOf(fx)->editorOpen());
+        CHECK(title() == firstTitle);
         windows.closeAll();
-        CHECK_FALSE(after->editorOpen());
+        CHECK_FALSE(app->instanceOf(fx)->editorOpen());
     }
     run("engine.stop", json::Value::object());
     std::filesystem::remove_all(options.workdir);

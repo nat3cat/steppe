@@ -490,7 +490,8 @@ FxWindow::FxWindow(engine::EngineApp& app, cmd::Dispatcher& dispatcher, ui::Root
       mainBrowser_(std::make_unique<PluginBrowser>(app, dispatcher, mainRoot, favouritesFile_)),
       sideBrowser_(std::make_unique<PluginBrowser>(app, dispatcher, mainRoot, favouritesFile_)),
       watchers_(app),
-      pluginParams_(app) {}
+      pluginParams_(app),
+      followed_(app.head().fx) {}
 
 bool FxWindow::shows(model::Id fx) const {
     if (!page_) return false;
@@ -601,6 +602,7 @@ Status FxWindow::open(model::Id track) {
         params_->openLearn = hooks_.openLearn;
         params_->sourceItems = hooks_.sourceItems;
     }
+    followPlugins();
     root().closePopups();
     track_ = track;
     pendingChain_ = "main";
@@ -856,9 +858,10 @@ void FxWindow::openMidiOutputMenu(model::Id fx, const ui::Rect& anchor) {
         {"Replace the MIDI it hears", "", [set] { set("replace"); }, true, false, !merge});
     items.push_back(
         {"Merge with the MIDI it hears", "", [set] { set("merge"); }, true, false, merge});
+    menuFx_ = fx;
     root().openPopup(
         ui::makeMenu("fx.midiout.menu", std::move(items), [this] { root().closePopup(); }), anchor,
-        ui::Placement::Below);
+        ui::Placement::Below, [this] { menuFx_ = {}; });
 }
 
 void FxWindow::openChainMidiMenu(const ui::Rect& anchor) {
@@ -938,7 +941,9 @@ void FxWindow::tick() {
             root().releaseWithin(page_);
         }
         projectGeneration_ = app_.projectGeneration();
+        followed_ = app_.head().fx;  // its ids are other effects
     }
+    followPlugins();
     mainBrowser_->tick();
     sideBrowser_->tick();
     if (browser_) browser_->tick();
@@ -981,6 +986,31 @@ void FxWindow::tick() {
                 if (auto* label = dynamic_cast<ui::Label*>(body_->find(prefix + id)))
                     label->setText(text);
         }
+}
+
+// An effect keeps its id when its plug-in is replaced (or that is undone), so
+// a control made for the old plug-in would write into the new one: its popups
+// and preset prompt close, a drag or text edit on its parameters is dropped,
+// and the page is rebuilt. A wet drag goes on (refresh() waits for it): wet is
+// the effect's own, whichever plug-in it holds.
+void FxWindow::followPlugins() {
+    const model::Session& now = app_.head();
+    if (now.fx.sameStorage(followed_)) return;
+    const auto before = std::exchange(followed_, now.fx);
+    if (!page_) return;
+    const auto replaced = [&](model::Id fx) {
+        const model::FxInstance *was = before.find(fx), *is = now.fx.find(fx);
+        return was && is &&
+               (was->plugin.id != is->plugin.id || was->plugin.format != is->plugin.format);
+    };
+    const bool params = tab_ == Tab::Params && replaced(selected_);
+    if (params || replaced(menuFx_)) root().closePopups();
+    if (replaced(presetFx_)) hidePresetPrompt();
+    if (params) root().releaseWithin(body_);
+    const auto order = rowOrder();
+    if (!params && std::none_of(order.begin(), order.end(), replaced)) return;
+    touchedSerial_ = ~std::uint64_t{0};  // the last touched parameter's name
+    refresh();
 }
 
 void FxWindow::select(model::Id fx) {
@@ -1554,9 +1584,10 @@ void FxWindow::openPinsMenu(model::Id fx, const ui::Rect& anchor) {
         };
         items.push_back(std::move(m));
     }
+    menuFx_ = fx;
     root().openPopup(
         ui::makeMenu("fx.pins.menu", std::move(items), [this] { root().closePopup(); }), anchor,
-        ui::Placement::Below);
+        ui::Placement::Below, [this] { menuFx_ = {}; });
 }
 
 void FxWindow::buildParams(ui::Node& body) {
@@ -1812,8 +1843,12 @@ void FxWindow::presetMenu(model::Id fx) {
         std::find(input.begin(), input.end(), fx) != input.end() ? "ifx." : "fx.";
     const auto* button = root().find(prefix + "presets." + fx.str());
     presetMenuOpen_ = true;
+    menuFx_ = fx;
     root().openPopup(std::move(menu), button ? button->bounds() : ui::Rect{}, ui::Placement::Below,
-                     [this] { presetMenuOpen_ = false; });
+                     [this] {
+                         presetMenuOpen_ = false;
+                         menuFx_ = {};
+                     });
 }
 
 void FxWindow::promptSavePreset(model::Id fx) {

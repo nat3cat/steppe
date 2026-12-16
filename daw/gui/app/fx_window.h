@@ -98,10 +98,14 @@ class FxWindow {
     std::optional<std::chrono::steady_clock::time_point> nextDeadline() const;
     // Tests: the chain's Rack devices (racks that feed the track).
     std::vector<RackDevice*> rackDevices() const { return devices_; }
-    // Before dispatching floating input: project commands may have run earlier
-    // in the same SDL event batch, before the next frame's regular tick.
+    // Before dispatching floating input: commands may have replaced the
+    // project or an effect's plug-in earlier in the same SDL event batch,
+    // before the next frame's regular tick.
     void syncProject() {
-        if (app_.projectGeneration() != projectGeneration_) tick();
+        if (app_.projectGeneration() != projectGeneration_)
+            tick();
+        else
+            followPlugins();
     }
     void refresh();
     void setStatus(std::string message);
@@ -185,6 +189,8 @@ class FxWindow {
     void savePreset();
     bool disabledFx(model::Id fx) const;  // its plug-in is one this run has disabled
     void openEditor(model::Id fx);
+    // Drops what was made for a plug-in its effect no longer holds.
+    void followPlugins();
 
     engine::EngineApp& app_;
     cmd::Dispatcher& dispatcher_;
@@ -227,6 +233,7 @@ class FxWindow {
     ui::Node* savePrompt_ = nullptr;
     ui::TextField* saveName_ = nullptr;
     bool presetMenuOpen_ = false;
+    model::Id menuFx_;           // the effect an open presets, pins or MIDI out menu is for
     model::Id presetFx_;         // the effect the preset name field saves
     std::string presetReplace_;  // a name that exists: saving it again replaces it
     ui::Node* presetPrompt_ = nullptr;
@@ -242,6 +249,7 @@ class FxWindow {
     racks::PluginParamCache pluginParams_;  // the names of plug-in parameters they drive
     std::optional<std::chrono::steady_clock::time_point> nextFollow_;
     std::uint64_t touchedSerial_ = 0;
+    model::IdMap<model::FxInstance> followed_;  // the effects from the last refresh
     std::uint64_t shownVersion_ = ~std::uint64_t{0};
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
 };

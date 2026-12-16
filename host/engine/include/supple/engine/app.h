@@ -1272,6 +1272,7 @@ class EngineApp : public cmd::Host {
     host::ScanReport scanReport_;
     std::string pluginScanJob_;
     std::unique_ptr<InstancePool> pool_;
+    model::IdMap<model::FxInstance> observedFx_;  // also follows the head while stopped
     std::shared_ptr<const rack::Catalog> modules_;
     MediaCache media_;
     std::map<std::string, std::filesystem::path> renders_;

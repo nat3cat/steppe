@@ -66,8 +66,11 @@ std::optional<views::EnvScale> PluginScales::operator()(const model::Envelope& e
     }
     if (env.target.object.kind != model::Kind::Fx) return std::nullopt;
     const auto key = std::make_pair(env.target.object, env.target.param);
+    const model::FxInstance* fx = app_ ? app_->head().fx.find(env.target.object) : nullptr;
+    static const model::PluginRef missing;
+    const auto& plugin = fx ? fx->plugin : missing;
     auto it = cache_.find(key);
-    if (it == cache_.end()) {
+    if (it == cache_.end() || it->second.first != plugin) {
         std::shared_ptr<const params::DescribedParam> found;
         auto args = json::Value::object({{"fx", env.target.object.str()}, {"full", true}});
         auto described = dispatcher_.execute(
@@ -90,12 +93,12 @@ std::optional<views::EnvScale> PluginScales::operator()(const model::Envelope& e
         if (entry)
             if (auto spec = params::fromDescription(env.target.param, *entry); spec)
                 found = std::shared_ptr<const params::DescribedParam>(std::move(*spec));
-        it = cache_.emplace(key, std::move(found)).first;
+        it = cache_.insert_or_assign(key, std::make_pair(plugin, std::move(found))).first;
     }
-    if (!it->second) return std::nullopt;
+    if (!it->second.second) return std::nullopt;
     views::EnvScale scale;
     scale.kind = views::EnvScale::Kind::Plugin;
-    scale.param = it->second;
+    scale.param = it->second.second;
     if (app_)
         if (auto* instance = app_->instanceOf(env.target.object))
             scale.normalizedInterpolation =

@@ -3366,6 +3366,66 @@ TEST_CASE_FIXTURE(AppRig, "an output overflow recovers only the FX whose outputs
     app->stopEngine();
 }
 
+TEST_CASE_FIXTURE(AppRig, "an FX replacement retires the old editor and its unfinished gestures") {
+    run("track.add", R"({"name":"Editor"})");
+    run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");
+    const auto fx = *model::Id::parse("fx_1");
+    const auto original = *app->head().fx.find(fx);
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    startInCallback(*app, backend);
+    bool stopped = false;
+    SUBCASE("while the old plan is playing") {
+        REQUIRE(app->transport("play"));
+        backend.run(1);
+    }
+    SUBCASE("after engine.stop, while the editor can still send an idle flush") {
+        app->stopEngine();
+        stopped = true;
+    }
+    auto* instance = app->instanceOf(fx);
+    REQUIRE(instance);
+    if (stopped) instance->deactivate();
+    REQUIRE(instance->loadState(std::array<std::uint8_t, 4>{30, 0, 0, 0}));
+    REQUIRE(instance->openEditor({nativeWindowKind(), 0x123456789abULL}, 1));
+    app->touchParam(fx, "7");
+    if (!stopped) backend.run(1);
+    const auto edit = requireValue(app->beginTransaction(kTest, "Replace instrument"));
+    model::FxInstance next;
+    next.plugin.id = "com.suppleaudio.test.gain";
+    next.plugin.name = "Test Gain";
+    app->txn().put<model::FxInstance>(fx, next);
+    REQUIRE(app->commitTransaction(edit));
+    CHECK_FALSE(app->lastTouched());
+    if (stopped) {
+        CHECK_FALSE(app->instanceOf(fx));
+    } else {
+        REQUIRE(app->instanceOf(fx));
+        CHECK(app->instanceOf(fx)->info().id == next.plugin.id);
+        backend.run(1);
+    }
+    const auto revision = app->head().version;
+    app->tick();
+    CHECK(app->head().version == revision);
+    CHECK(*app->head().fx.find(fx) == next);
+    REQUIRE(app->undo());
+    CHECK(*app->head().fx.find(fx) == original);
+    if (!stopped) {
+        REQUIRE(app->instanceOf(fx));
+        CHECK(app->instanceOf(fx)->info().id == original.plugin.id);
+        backend.run(1);
+    }
+    REQUIRE(app->redo());
+    CHECK(*app->head().fx.find(fx) == next);
+    app->stopEngine();
+    if (!stopped) {
+        REQUIRE(app->instanceOf(fx));
+        run("fx.remove", R"({"fx":"fx_1"})");
+        CHECK_FALSE(app->instanceOf(fx));
+        REQUIRE(app->undo());
+        CHECK(*app->head().fx.find(fx) == next);
+    }
+}
+
 TEST_CASE_FIXTURE(AppRig, "app rejects plug-in outputs from a replaced plan and a removed FX") {
     run("track.add", R"({"name":"Editor"})");
     REQUIRE(d.execute(

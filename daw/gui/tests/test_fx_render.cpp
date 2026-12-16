@@ -30,6 +30,7 @@
 #include "mod_source.h"
 #include "plugin_browser.h"
 #include "plugin_drag.h"
+#include "plugin_scales.h"
 #include "rack_controls.h"
 #include "render_dialog.h"
 #include "side_browser.h"
@@ -261,6 +262,38 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         }
         FAIL("no plugin named " << name);
         return {};
+    }
+    model::Id addFx(model::Id track, const char* name) {
+        auto made =
+            requireValue(run("fx.add", args({{"track", track.str()}, {"plugin", pluginId(name)}})));
+        return *model::Id::parse(made["fx"].asString());
+    }
+    // Gives `effect` another plug-in, at its defaults, in one edit of the model.
+    void replacePlugin(model::Id effect, const char* name) {
+        const std::string id = pluginId(name);
+        const auto edit = requireValue(app->beginTransaction(kTestOrigin, "Replace plug-in"));
+        app->txn().modify<model::FxInstance>(effect, [&](model::FxInstance& x) {
+            x.plugin = model::PluginRef{};
+            x.plugin.id = id;
+            x.plugin.name = name;
+            x.patch.reset();
+            x.state.reset();
+            x.params.clear();
+        });
+        REQUIRE(app->commitTransaction(edit));
+    }
+    // The Parameters tab's slider for `key`, scrolled into view.
+    ui::Slider* paramSlider(const std::string& key) {
+        frame();
+        auto* slider = dynamic_cast<ui::Slider*>(uiRoot().find("fx.param." + key));
+        REQUIRE(slider);
+        for (ui::Node* n = slider->parent(); n; n = n->parent())
+            if (auto* view = dynamic_cast<ui::ScrollView*>(n)) {
+                view->scrollTo(view->scroll() + slider->bounds().y - view->bounds().y - 20);
+                break;
+            }
+        frame();
+        return slider;
     }
 };
 
@@ -1730,6 +1763,217 @@ TEST_CASE("FX drags survive model refresh and separate drags have separate undo 
     REQUIRE(f.run("track.remove", f.args({{"track", track.str()}})));
     f.fx->tick();
     CHECK_FALSE(f.uiRoot().find("fx.param.gain"));
+}
+
+// Sundew and Sorrel both have "attack" (to 250 ms and to 50 ms), so a write
+// meant for one is taken by the other.
+TEST_CASE("replacing an FX plug-in ends a parameter drag without writing to the new one") {
+    Fixture f;
+    if (!f.ok || !f.stockPlugins()) return;
+    const auto track = f.addTrack("Drag");
+    const auto effect = f.addFx(track, "Sundew");
+    REQUIRE(
+        f.run("modulate", f.args({{"target", f.args({{"fx", effect.str()}, {"param", "attack"}})},
+                                  {"source", "lfo"}})));
+    const auto route = f.app->head().modulations.begin()->id;
+    REQUIRE(f.fx->open(track));
+    f.fx->select(effect);
+    f.fx->showParamsTab();
+    auto title = [&] { return f.uiRoot().find("fx.params.title")->valueText(); };
+    auto send = [&](ui::PointerEvent::Type type, ui::Point at) {
+        f.uiRoot().pointer({type, at, 1});
+    };
+    // Presses attack's slider (or its modulation bar), runs `change`, then
+    // moves and releases: nothing may reach the model after the change.
+    auto interrupted = [&](bool depth, bool sync, const std::function<void()>& change) {
+        auto* slider = f.paramSlider("attack");
+        REQUIRE(slider->modulation());
+        const auto b = slider->bounds();
+        const bool left = slider->value() > 0.5;  // the bar's end away from the cap
+        const float end = left ? b.x + ui::Slider::kInset + 6 : b.right() - ui::Slider::kInset - 6;
+        const ui::Point at = depth ? ui::Point{end, b.y + b.h / 2 + 4.5f}
+                                   : ui::Point{b.x + b.w / 2, b.y + b.h / 2 - 3};
+        const ui::Point to{at.x + (left ? 40.0f : -40.0f), at.y};
+        send(ui::PointerEvent::Type::Down, at);
+        REQUIRE(slider->dragging() != depth);
+        REQUIRE(slider->depthDragging() == depth);
+        change();
+        if (sync)
+            f.fx->syncProject();
+        else
+            f.fx->tick();
+        const auto version = f.app->head().version;
+        send(ui::PointerEvent::Type::Move, to);
+        send(ui::PointerEvent::Type::Up, to);
+        f.fx->tick();
+        f.frame();
+        CHECK(f.app->head().version == version);
+        CHECK(f.uiRoot().focused() == nullptr);  // the arrow keys would write too
+    };
+    for (const bool sync : {true, false})
+        for (const bool depth : {false, true}) {
+            INFO("sync " << sync << ", depth " << depth);
+            REQUIRE(title() == "Sundew");
+            interrupted(depth, sync, [&] { f.replacePlugin(effect, "Sorrel"); });
+            CHECK(title() == "Sorrel");
+            interrupted(depth, sync, [&] { REQUIRE(f.app->undo()); });
+            CHECK(title() == "Sundew");
+        }
+    CHECK(f.app->head().modulations.find(route)->depth == doctest::Approx(0.25));
+
+    // The rebuilt slider drags the new plug-in.
+    f.replacePlugin(effect, "Sorrel");
+    f.fx->syncProject();
+    auto* slider = f.paramSlider("attack");
+    const auto b = slider->bounds();
+    const float y = b.y + b.h / 2 - 3;
+    const auto history = f.historyCount();
+    send(ui::PointerEvent::Type::Down, {b.x + 20, y});
+    send(ui::PointerEvent::Type::Move, {b.x + 120, y});
+    send(ui::PointerEvent::Type::Up, {b.x + 120, y});
+    CHECK(f.historyCount() == history + 1);
+}
+
+TEST_CASE("replacing another FX plug-in leaves a parameter drag and its menu alone") {
+    Fixture f;
+    if (!f.ok || !f.stockPlugins()) return;
+    const auto track = f.addTrack("Pair");
+    const auto effect = f.addFx(track, "Sundew"), other = f.addFx(track, "Hickory");
+    REQUIRE(f.fx->open(track));
+    f.fx->select(effect);
+    f.fx->showParamsTab();
+    auto* slider = f.paramSlider("attack");
+    const auto b = slider->bounds();
+    const float y = b.y + b.h / 2;
+    f.uiRoot().pointer({ui::PointerEvent::Type::Down, {b.x + 20, y}, 1});
+    f.replacePlugin(other, "Yarrow");
+    f.fx->syncProject();
+    f.fx->tick();
+    REQUIRE(f.uiRoot().find("fx.param.attack") == slider);
+    CHECK(slider->dragging());
+    const auto version = f.app->head().version;
+    f.uiRoot().pointer({ui::PointerEvent::Type::Move, {b.x + 120, y}, 1});
+    CHECK(f.app->head().version != version);
+    f.uiRoot().pointer({ui::PointerEvent::Type::Up, {b.x + 120, y}, 1});
+    f.fx->tick();
+
+    const auto at = f.paramSlider("attack")->bounds();
+    f.uiRoot().pointer({ui::PointerEvent::Type::Down, {at.x + 20, at.y + at.h / 2}, 3});
+    f.uiRoot().pointer({ui::PointerEvent::Type::Up, {at.x + 20, at.y + at.h / 2}, 3});
+    REQUIRE(f.panel->root().find("fx.param.menu"));
+    f.replacePlugin(other, "Hickory");
+    f.fx->syncProject();
+    CHECK(f.panel->root().find("fx.param.menu"));
+    f.replacePlugin(effect, "Sorrel");
+    f.fx->syncProject();
+    CHECK_FALSE(f.panel->root().popupOpen());
+}
+
+TEST_CASE("replacing an FX plug-in closes its learn dialog, presets and unsent text") {
+    Fixture f;
+    if (!f.ok || !f.stockPlugins()) return;
+    gui::FxWindow::Hooks hooks;
+    hooks.openLearn = [&](gui::LearnRequest request) {
+        gui::openLearnDialog(f.panel->root(), *f.actions, *f.app, std::move(request));
+    };
+    f.fx =
+        std::make_unique<gui::FxWindow>(*f.app, *f.dispatcher, *f.root, *f.panel, std::move(hooks),
+                                        gui::Favourites::defaultFile(gui::test::slug()));
+    const auto track = f.addTrack("Popups");
+    const auto effect = f.addFx(track, "Sundew"), other = f.addFx(track, "Hickory");
+    REQUIRE(f.fx->open(track));
+    auto& root = f.panel->root();
+
+    // On the Chain tab: the presets menu, then the preset's name field.
+    REQUIRE(f.click("fx.presets." + effect.str()));
+    REQUIRE(root.find("fx.preset.menu"));
+    f.replacePlugin(other, "Yarrow");
+    f.fx->syncProject();
+    CHECK(root.find("fx.preset.menu"));  // another effect's plug-in
+    f.replacePlugin(effect, "Sorrel");
+    f.fx->syncProject();
+    CHECK_FALSE(root.popupOpen());
+    f.frame();
+    CHECK(root.find("fx.name." + effect.str())->valueText() == "Sorrel");
+    REQUIRE(f.click("fx.presets." + effect.str()));
+    f.key("End");
+    f.key("Return");
+    REQUIRE(root.find("fx.preset.prompt")->visible);
+    f.type("Old settings");
+    REQUIRE(f.app->undo());
+    f.fx->syncProject();
+    CHECK_FALSE(root.find("fx.preset.prompt")->visible);
+    CHECK(root.find("fx.name." + effect.str())->valueText() == "Sundew");
+
+    // On the Parameters tab: the MIDI learn dialog, then a value half typed.
+    f.fx->select(effect);
+    f.fx->showParamsTab();
+    f.paramSlider("attack");
+    REQUIRE(f.click("fx.param.learn.attack"));
+    REQUIRE(root.find("learn"));
+    REQUIRE(f.app->learning());
+    f.replacePlugin(effect, "Sorrel");
+    f.fx->syncProject();
+    CHECK_FALSE(root.popupOpen());
+    CHECK_FALSE(f.app->learning());
+    CHECK_FALSE(f.actions->learnSink);
+    f.paramSlider("attack");
+    root.focus(root.find("fx.param.text.attack"));
+    f.key("Ctrl+A");
+    f.type("7");
+    REQUIRE(f.app->undo());
+    f.fx->syncProject();
+    const auto version = f.app->head().version;
+    f.key("Return");
+    CHECK(f.app->head().version == version);
+    CHECK(f.app->head().fx.find(effect)->learn.empty());
+}
+
+TEST_CASE("replacing an FX plug-in under a wet drag keeps the drag and then shows the new one") {
+    Fixture f;
+    if (!f.ok || !f.stockPlugins()) return;
+    const auto track = f.addTrack("Wet");
+    const auto effect = f.addFx(track, "Sundew");
+    REQUIRE(f.fx->open(track));
+    f.frame();
+    auto& root = f.panel->root();
+    auto* wet = dynamic_cast<ui::Slider*>(root.find("fx.wet." + effect.str()));
+    REQUIRE(wet);
+    const auto b = wet->bounds();
+    const float y = b.y + b.h / 2;
+    root.pointer({ui::PointerEvent::Type::Down, {b.right() - 12, y}, 1});
+    f.replacePlugin(effect, "Sorrel");
+    f.fx->syncProject();
+    f.fx->tick();
+    REQUIRE(root.find("fx.wet." + effect.str()) == wet);
+    root.pointer({ui::PointerEvent::Type::Move, {b.x + 12, y}, 1});
+    root.pointer({ui::PointerEvent::Type::Up, {b.x + 12, y}, 1});
+    f.fx->tick();
+    CHECK(f.app->head().fx.find(effect)->wet < 10);
+    CHECK(root.find("fx.name." + effect.str())->valueText() == "Sorrel");
+}
+
+TEST_CASE("a plug-in parameter's scale follows the plug-in its effect holds") {
+    Fixture f;
+    if (!f.ok || !f.stockPlugins()) return;
+    const auto effect = f.addFx(f.addTrack("Scales"), "Sundew");
+    gui::PluginScales scales(*f.dispatcher, f.app.get());
+    model::Envelope attack, hold;
+    attack.target = {effect, "attack"};
+    hold.target = {effect, "hold"};  // Sorrel's alone: no lane is remembered too
+    auto check = [&](double max, bool holds) {
+        const auto scale = scales(attack);
+        REQUIRE(scale);
+        CHECK(scale->param->spec.max == doctest::Approx(max));
+        CHECK(scales(hold).has_value() == holds);
+    };
+    check(250, false);
+    f.replacePlugin(effect, "Sorrel");
+    check(50, true);
+    REQUIRE(f.app->undo());
+    check(250, false);
+    REQUIRE(f.app->redo());
+    check(50, true);
 }
 
 TEST_CASE("plugin browser refresh after close does not retain destroyed labels") {

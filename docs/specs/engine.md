@@ -1897,7 +1897,11 @@ Plan compilation and retirement reuse resources and bound per-compile work.
   object it last configured an instance from, skipping canonical patch
   serialization when the exact same object pointer returns. It clears that
   cached reference when recreating the instance or acknowledging plug-in-originated
-  patch or state changes.
+  patch or state changes. A change of plug-in ID or format under the
+  same effect ID retires the instance when the project head changes, even
+  while source preparation is pending or the engine is stopped. Its native
+  editor closes and pending output, learn and touch gestures for that ID are
+  discarded. A playing instance survives until its last plan is retired.
 - **Linear compile indexing.** `prepare` snapshots restarting instances from
   `InstancePool::restartingInstances` once in sorted order (`restartLookups`
   counts visits in tests), builds note ordinals by sorting each stage's

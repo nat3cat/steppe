@@ -1725,6 +1725,14 @@ refreshing the new project, even when its ids match the old ones. The input
 boundary checks the generation too, closing stale overlays before another
 floating-window event in the same SDL batch can invoke them.
 
+When the plug-in changes under an existing effect ID, the FX window also
+discards that plug-in's parameter and modulation drags, pending typed values,
+menus and preset prompts before dispatch. Wet level belongs to the effect,
+so a wet drag continues. The lane views look up parameter ranges again, even
+for keys with the same spelling. An open native editor follows the replacement
+in its existing window with the new title when possible. The window closes
+if the engine has no instance to show. Undo and redo follow the same rules.
+
 
 Native editor parents are tagged X11 XIDs, Cocoa NSViews or Win32 HWNDs
 (ADR-0040). Local CLAP and VST3 views embed into an SDL editor container.

@@ -228,6 +228,33 @@ void EngineApp::setModules(std::shared_ptr<const rack::Catalog> catalog) {
 }
 
 void EngineApp::headChanged() {
+    // The engine can be stopped or waiting for media. An editor and pending
+    // gestures still belong to the old plug-in until we explicitly retire it.
+    // The pool keeps a processing instance alive through its last plan.
+    if (!observedFx_.sameStorage(head().fx)) {
+        bool replaced = false;
+        for (const auto& e : observedFx_) {
+            const auto* next = head().fx.find(e.id);
+            if (next && next->plugin.id == e.value->plugin.id &&
+                next->plugin.format == e.value->plugin.format)
+                continue;
+            // A stopped pool never collects old plans. Also retire removals
+            // there, before a branch can introduce another plug-in at this ID.
+            if (!next && engine_) continue;
+            pool_->restart(e.id);
+            const auto belongs = [&](const auto& entry) { return entry.first.first == e.id; };
+            std::erase_if(outputGestures_, belongs);
+            std::erase_if(learnState_, belongs);
+            std::erase_if(learnCommits_, belongs);
+            std::erase_if(pendingOutputs_, [&](const auto& o) { return o.fx == e.id; });
+            std::erase(pendingDirtyStates_, e.id);
+            if (touched_ && touched_->fx == e.id) touched_.reset();
+            reportedFailures_.erase(e.id);
+            replaced = true;
+        }
+        observedFx_ = head().fx;
+        if (replaced && !engine_) pool_->prune(head());
+    }
     for (const auto& e : head().fx)
         if (model::frozenOwner(head(), e.id)) scratch_.erase(e.value->plugin.id);
     playrateEnvelope_ = model::activePlayrateEnvelope(head());

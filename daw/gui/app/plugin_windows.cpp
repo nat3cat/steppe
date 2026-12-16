@@ -42,6 +42,14 @@ std::uint32_t pluginSize(float size, const Window& window) {
     return static_cast<std::uint32_t>(
         std::max(1L, std::lround(static_cast<double>(size) * editorUnits(window))));
 }
+std::string editorTitle(const model::Session& s, model::Id fx) {
+    const auto* info = s.fx.find(fx);
+    if (!info) return fx.str();
+    std::string title = info->plugin.name.empty() ? info->plugin.id : info->plugin.name;
+    if (auto track = model::trackOfFx(s, fx); track && s.tracks.find(*track))
+        title += " — " + views::objectName(s, *track);
+    return title;
+}
 bool floats(const host::Instance& instance) {
     return nativeWindowKind() == NativeWindow::Kind::Cocoa && instance.isolated();
 }
@@ -291,7 +299,7 @@ Status PluginWindows::open(model::Id fx) {
     for (std::size_t index = 0; index < editors_.size(); ++index) {
         Editor& e = editors_[index];
         if (e.fx == fx) {
-            if (app_.instanceOf(fx) != e.instance) {
+            if (app_.instanceOf(fx) != e.instance || !e.instance->editorOpen()) {
                 drop(index);
                 return open(fx);
             }
@@ -312,9 +320,7 @@ Status PluginWindows::open(model::Id fx) {
     if (!instance)
         return Error("gui.editor", "the effect is not running", "",
                      "start the engine (engine.start) to open its editor");
-    std::string title = info->plugin.name.empty() ? info->plugin.id : info->plugin.name;
-    if (auto track = model::trackOfFx(s, fx); track && s.tracks.find(*track))
-        title += " — " + views::objectName(s, *track);
+    const auto title = editorTitle(s, fx);
     Editor editor;
     editor.fx = fx;
     editor.instance = instance;
@@ -363,6 +369,7 @@ bool PluginWindows::reattach(Editor& editor) {
     if (editor.window) {
         if (size->width > 0 && size->height > 0)
             setEditorSize(*editor.window, size->width, size->height);
+        editor.window->setTitle(editorTitle(app_.head(), *editor.fx));
         editor.window->setResizable(size->resizable);
     }
     return true;
@@ -503,14 +510,18 @@ int PluginWindows::service() {
     for (std::size_t i = editors_.size(); i-- > 0;) {
         Editor& e = editors_[i];
         auto* current = e.fx ? app_.instanceOf(*e.fx) : e.instance;
-        if (e.fx && current && current != e.instance && floats(*current) != !e.window) {
+        // Two replacements can reuse a freed address before the next service.
+        // A plug-in-initiated close is consumed below by takeEditorRequests().
+        const bool replaced =
+            e.fx && (current != e.instance || (current && !current->editorOpen()));
+        if (replaced && current && floats(*current) != !e.window) {
             const auto fx = *e.fx;
             drop(i);
             auto reopened = open(fx);
             if (!reopened && onError) onError(reopened.error());
             continue;
         }
-        if (e.fx && current != e.instance && !reattach(e)) {
+        if (replaced && !reattach(e)) {
             remember(e);
             editors_.erase(editors_.begin() + static_cast<std::ptrdiff_t>(i));
             restoreContext();
