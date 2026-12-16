@@ -2985,6 +2985,30 @@ step by a window. **Full note** (Z) restores the whole axis. Changing
 the view leaves playback, comparison choices and draft history alone.
 Use the same window when tracing a trial or another page of signals.
 
+**Wires** (W) centres the selected signal between its inputs and its
+direct uses. Request `connections:true`. Show the measurement time
+from note-on, the values at each input, any knobs upstream, the output
+waveform and the source lines. Keep the selected window. Show left
+and right connections separately where they differ. Scroll long
+columns independently.
+
+Click a connection to centre the stage at its other end. With the
+keyboard, Left and Right choose a column, Up and Down move within it
+and Enter follows the highlighted connection. Home, End and the page
+keys move within the same column. For a step outside the current list
+fetch one **All steps** page by step number. **Back** (Backspace)
+retraces up to 128 moves on this strike. **List** (W or Escape) returns
+to the stages with the current one selected. Following wires is silent.
+Viewing a comparison in **Wires** keeps it open. Following a connection
+from it ends the comparison and follows the corresponding written wire.
+
+Right-click an input or press K with it highlighted to list the knobs
+that feed it. With no input highlighted **Knobs…** lists those behind
+the whole stage. Choosing a name scrolls its slider into view and
+focuses it. Recheck and audition ordinary control edits on the same
+strike. Keep the measurement window where possible. If the new note
+ends before the cursor, measure the full note again.
+
 Space or a double-click plays the selected tap through `music.preview`.
 D plays the dry strike. B bypasses a filter or shaper. A and B mute the
 corresponding use at a sum or difference. Respect the command's listening

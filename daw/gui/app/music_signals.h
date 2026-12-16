@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+
+#pragma once
+#include "music_widgets.h"
+
+#include <string>
+#include <vector>
+
+namespace supple::gui::music_ui {
+
+struct Wire {
+    std::string id, port, name, reading, knobs;
+    std::vector<std::string> controls;
+    int step = 0, line = 0;
+    bool control = false;
+    std::string description() const;
+};
+struct Bin {
+    double low, high, first;
+};
+struct Stage {
+    std::string id, name, context, a, b, muteA, muteB, unit, inputs;
+    bool sound = false, listen = false, bypass = false, output = false;
+    int line = 0, uses = 0;
+    double peak = 0, rms = 0, value = 0;
+    std::vector<Bin> bins;
+    std::vector<std::string> options;
+    int step = 0;
+    std::vector<Wire> incoming, outgoing;
+    std::vector<std::string> controls;
+};
+
+std::string db(double x);
+std::string timeLabel(double t);
+std::string reading(double value);
+std::string operationName(std::string_view op);
+Stage readStage(const Value& row);
+void drawWave(ui::Canvas&, const Stage&, ui::Rect, ui::Color, bool close, bool chosen = true,
+              float opacity = 1);
+
+struct WireView {
+    int picked = -1, hover = -1;
+    int offset[2]{};
+    int highlighted() const { return hover >= 0 ? hover : picked; }
+    static const Wire* wire(const Stage&, int index);
+    void paint(ui::Canvas&, ui::Rect bounds, const Stage&, double at, double duration, double head,
+               bool close, bool pending);
+    void scroll(const Stage&, ui::Rect bounds, ui::Point pt, float distance);
+    int hit(const Stage&, ui::Rect bounds, ui::Point pt) const;
+    bool navigate(const Stage&, ui::Rect bounds, int key);
+};
+}  // namespace supple::gui::music_ui

@@ -6,6 +6,8 @@
 #include "music_keyboard.h"
 #include "music_phrase.h"
 #include "music_widgets.h"
+#include "supple/ui/popup.h"
+#include "supple/ui/scroll_view.h"
 #include "supple/ui/text_area.h"
 
 namespace supple::gui {
@@ -15,6 +17,33 @@ bool MusicEditor::inspecting() const { return w_.inside && w_.inside->visible; }
 
 void MusicEditor::wireInspector() {
     w_.inside->onPage = [this] { trace(true); };
+    w_.inside->onKnobs = [this](ui::Node& button, const std::vector<std::string>& names) {
+        std::vector<ui::MenuItem> menu;
+        for (const auto& name : names) {
+            ui::MenuItem entry;
+            entry.label = name;
+            entry.run = [this, name, check = checkRevision_] {
+                if (!inspecting() || !checked_ || check != checkRevision_ || conflict_ || !valid())
+                    return;
+                int index = 0;
+                auto& view = *w_.controls;
+                for (const auto& c : knobs_.asArray()) {
+                    const auto id = "music.ctrl." + std::to_string(++index);
+                    if (str(c, "name") != name) continue;
+                    auto* knob = view.content().find(id);
+                    auto* title = view.content().find(id + ".row");
+                    if (!knob || !title) return;
+                    if (title->bounds().y < view.bounds().y ||
+                        knob->bounds().bottom() > view.bounds().bottom())
+                        view.scrollTo(view.scroll() + title->bounds().y - view.bounds().y);
+                    panel_.root().focus(knob);
+                    return;
+                }
+            };
+            menu.push_back(std::move(entry));
+        }
+        popup(button, std::move(menu));
+    };
     // A closer view should never interrupt a playing note or withdraw the
     // trial edit. Refresh the written path first for the next comparison.
     w_.inside->onWindow = [this] {
@@ -123,7 +152,7 @@ void MusicEditor::cancelTrace() {
     traceJob_.clear();
 }
 
-void MusicEditor::trace(bool paging) {
+void MusicEditor::trace(bool sameStrike) {
     cancelTrace();
     if (!inspecting() || !checked_ || conflict_ || !valid()) return;
     const auto events = result_.find("events")->asInt();
@@ -135,7 +164,7 @@ void MusicEditor::trace(bool paging) {
         strike_ = {Action::Preview, 1};
     w_.phrase->setSelectedEvent(strike_.event);
     refresh();
-    w_.inside->pending(paging);
+    w_.inside->pending(sameStrike);
     measurePath();
 }
 
@@ -145,6 +174,7 @@ void MusicEditor::measurePath(const Value* patch) {
     addStrike(*args, strike_);
     if (patch) (*args)["patch"] = *patch;
     (*args)["bins"] = 128;
+    (*args)["connections"] = true;
     w_.inside->setWindow(*args);
     (*args)["detail"] = w_.inside->detail();
     (*args)["first"] = w_.inside->first();
@@ -168,6 +198,11 @@ void MusicEditor::pollTrace() {
     if (trial) return w_.inside->measured(work ? work->find("result") : nullptr);
     if (!work) return w_.inside->failed(work.error().message);
     if (const auto* error = work->find("error")) {
+        // A control can shorten a note past the point under inspection.
+        // Fall back to the whole note, without requesting an audition.
+        if (str(*error, "code") == "music.trace" && str(*error, "path").ends_with("/seconds") &&
+            w_.inside->resetWindow())
+            return measurePath();
         w_.inside->failed(str(*error, "message") + "    " + str(*error, "hint"));
         return;
     }

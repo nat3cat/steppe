@@ -5,9 +5,9 @@
 #include <SDL3/SDL_keycode.h>
 #include <algorithm>
 #include <cmath>
-#include <map>
 
 #include "music_keyboard.h"
+#include "music_signals.h"
 #include "music_widgets.h"
 #include "supple/ui/root.h"
 
@@ -16,114 +16,6 @@ namespace {
 using namespace music_ui;
 constexpr float kRuler = 26, kRow = 29;
 constexpr int kPage = 64;
-struct Bin {
-    double low, high, first;
-};
-struct Stage {
-    std::string id, name, context, a, b, muteA, muteB, unit, inputs;
-    bool sound = false, listen = false, bypass = false, output = false;
-    int line = 0, uses = 0;
-    double peak = 0, rms = 0, value = 0;
-    std::vector<Bin> bins;
-    std::vector<std::string> options;
-};
-
-std::string db(double x) {
-    if (x <= 1.e-8) return "–";
-    const auto level = std::round(200. * std::log10(x)) * .1;
-    return number(level == 0 ? 0 : level, 4);
-}
-std::string timeLabel(double t) {
-    return t < 1 ? number(t * 1000, 4) + " ms" : number(t, 4) + " s";
-}
-std::string reading(double value) {
-    // Keep a filter frequency like 13200 readable in the narrow value column.
-    return number(value, std::abs(value) >= 10000 ? 6 : 4);
-}
-std::string operationName(std::string_view op) {
-    static const std::map<std::string, std::string, std::less<>> names = {{"mul", "Multiply"},
-                                                                          {"add", "Sum"},
-                                                                          {"sub", "Difference"},
-                                                                          {"div", "Divide"},
-                                                                          {"highpass", "High-pass"},
-                                                                          {"lowpass", "Low-pass"},
-                                                                          {"bandpass", "Band-pass"},
-                                                                          {"resonate", "Resonator"},
-                                                                          {"formant", "Formant"},
-                                                                          {"tanh", "Saturation"},
-                                                                          {"sample", "Recording"},
-                                                                          {"adsr", "ADSR"},
-                                                                          {"oneshot", "One-shot"},
-                                                                          {"by_key", "Key map"},
-                                                                          {"t", "Time"},
-                                                                          {"travel", "Travel"},
-                                                                          {"wrap", "Wrap"},
-                                                                          {"sine", "Sine"},
-                                                                          {"saw", "Saw"},
-                                                                          {"triangle", "Triangle"},
-                                                                          {"square", "Square"},
-                                                                          {"pan", "Pan"},
-                                                                          {"noise", "Noise"},
-                                                                          {"decay", "Decay"},
-                                                                          {"attack", "Attack"},
-                                                                          {"pitch", "Pitch"},
-                                                                          {"velocity", "Velocity"},
-                                                                          {"drift", "Drift"},
-                                                                          {"stereo", "Stereo"}};
-    if (const auto it = names.find(op); it != names.end()) return it->second;
-    return {};
-}
-Stage readStage(const Value& v) {
-    Stage s;
-    s.id = str(v, "id");
-    auto op = str(v, "op");
-    s.name = operationName(op);
-    if (s.name.empty()) s.name = str(v, "label");
-    if (const auto* choices = v.find("alternatives")) {
-        s.options.push_back(op);
-        for (const auto& option : choices->asArray()) s.options.push_back(option.asString());
-    }
-    s.unit = str(v, "unit");
-    if (const auto* turn = v.find("turn")) {
-        const auto delta = turn->find("amount")->asDouble();
-        s.inputs = number(turn->find("base")->asDouble(), 6) + (delta < 0 ? " − " : " + ") +
-                   number(std::abs(delta), 6) + " → " + number(turn->find("value")->asDouble(), 6);
-        if (turn->find("clamped")->asBool()) s.inputs += "    At limit";
-    }
-    s.sound = v.find("sound")->asBool();
-    s.listen = v.find("listen")->asBool();
-    s.bypass = v.find("bypass")->asBool();
-    s.output = v.find("output")->asBool();
-    s.peak = v.find("peak")->asDouble();
-    s.rms = v.find("rms")->asDouble();
-    s.value = v.find("value")->asDouble();
-    s.line = static_cast<int>(v.find("line")->asInt());
-    s.uses = static_cast<int>(v.find("uses")->asInt());
-    if (const auto* inputs = v.find("inputs")) {
-        for (std::size_t i = 0; i < inputs->size(); ++i) {
-            const auto& in = inputs->at(i);
-            const auto name = str(in, "name"), unit = str(in, "unit");
-            if (in.find("mute")) {
-                (i == 0 ? s.muteA : s.muteB) = str(in, "mute");
-                (i == 0 ? s.a : s.b) = str(in, "id");
-            }
-            const auto value = in.find("value")->asDouble();
-            if (name == "ring") s.inputs = "Ring " + timeLabel(value);
-            if (name == "strike") s.inputs += "    Strike " + number(value, 3);
-            if (!s.context.empty()) continue;
-            if (unit == "Hz") s.context = reading(value) + " Hz";
-            if (unit == "s") s.context = timeLabel(value);
-            if (name == "pan") s.context = number(value, 3);
-        }
-    }
-    if (const auto* bins = v.find("bins"))
-        for (const auto& b : bins->asArray())
-            s.bins.push_back({b.at(0).asDouble(), b.at(1).asDouble(), b.at(2).asDouble()});
-    if (!s.muteA.empty()) s.context = "A + B";
-    if (!s.muteA.empty() && str(v, "op") == "sub") s.context = "A − B";
-    if (s.output && s.context.empty()) s.context = "Output";
-    return s;
-}
 void show(ui::Node& node, bool visible) {
     if (node.visible == visible) return;
     node.visible = visible;
@@ -136,6 +28,17 @@ void show(ui::Node& node, bool visible) {
 struct MusicInside::Stages final : ui::Node {
     MusicInside& pane;
     std::vector<Stage> rows, trial;
+    WireView map;
+    struct Place {
+        std::string id;
+        int step;
+    };
+    std::vector<Place> trail;
+    std::string destination;
+    bool wiring = false;
+    void follow(int index);
+    void back();
+    void reach(Place target);
     int selected = -1, first = 1, total = 0, top = 0, hover = -1;
     bool pending = false, detail = false;
     float wheel = 0;
@@ -157,6 +60,14 @@ struct MusicInside::Stages final : ui::Node {
         return selected >= 0 && selected < static_cast<int>(rows.size()) ? &rows[selected]
                                                                          : nullptr;
     }
+    const std::vector<std::string>& knobs() const {
+        const auto& s = painted();
+        const auto input = map.highlighted();
+        if (input >= 0 && input < static_cast<int>(s.incoming.size()))
+            return s.incoming[input].controls;
+        return s.controls;
+    }
+    const Stage& painted() const { return (trial.empty() ? rows : trial)[selected]; }
     int shown() const { return std::max(1, static_cast<int>((bounds().h - kRuler) / kRow)); }
     int lastTop() const { return std::max(0, static_cast<int>(rows.size()) - shown()); }
     void select(int index) {
@@ -179,7 +90,7 @@ struct MusicInside::Stages final : ui::Node {
     std::string valueText() const override;
     void onHover(bool on) override {
         if (!on) {
-            hover = -1;
+            hover = map.hover = -1;
             cursor = -1;
             pane.update();
             invalidate();
@@ -190,7 +101,16 @@ struct MusicInside::Stages final : ui::Node {
 std::string MusicInside::Stages::valueText() const {
     const auto* s = current();
     if (!s) return message;
-    if (!trial.empty()) s = &trial[selected];
+    s = &painted();
+    if (wiring) {
+        std::string result = s->name + "    ·    ";
+        if (const auto* w = WireView::wire(*s, map.highlighted())) return result + w->description();
+        if (!s->inputs.empty()) return result + s->inputs;
+        return result + std::to_string(s->incoming.size()) +
+               (s->incoming.size() == 1 ? " input" : " inputs") + "    ·    " +
+               std::to_string(s->outgoing.size()) + (s->outgoing.size() == 1 ? " use" : " uses") +
+               "    ·    Follow a wire with the arrows and Enter";
+    }
     const double now = headHere();
     const bool atCursor = close && cursor < 0 && (now < 0 || now > 1);
     const double t = cursor >= 0 ? cursor : std::clamp(now, 0., 1.);
@@ -231,6 +151,12 @@ void MusicInside::Stages::paint(ui::Canvas& c) {
         c.restore();
         return;
     }
+    if (wiring && current()) {
+        map.paint(c, b, painted(), centre, duration(), headHere(), close, pending);
+        if (focused()) c.strokeRound(b.inset(.5f), 5, accent.withAlpha(.55f));
+        c.restore();
+        return;
+    }
     using ui::Font;
     constexpr int right = ui::kMiddle | ui::kRight;
     const auto wave = axis();
@@ -258,12 +184,12 @@ void MusicInside::Stages::paint(ui::Canvas& c) {
         c.fillRect({std::min(x, wave.right() - w), b.y + kRuler - 3, w, 3}, accent);
     }
     top = std::clamp(top, 0, lastTop());
-    const auto& painted = trial.empty() ? rows : trial;
-    const auto* active = current() ? &painted[selected] : nullptr;
+    const auto& page = trial.empty() ? rows : trial;
+    const auto* active = current() ? &painted() : nullptr;
     const float opacity = pending ? .4f : 1.f;
     const int end = std::min(static_cast<int>(rows.size()), top + shown());
     for (int i = top; i < end; ++i) {
-        const auto& s = painted[i];
+        const auto& s = page[i];
         const float y = b.y + kRuler + kRow * (i - top), mid = y + kRow * .5f;
         const bool chosen = i == selected;
         const auto tone = chosen ? accent : theme.color(s.sound ? "track-teal" : "track-violet");
@@ -296,31 +222,7 @@ void MusicInside::Stages::paint(ui::Canvas& c) {
             context = reading(s.bins.front().first) + (s.unit.empty() ? "" : " " + s.unit);
         c.text({x, y, wave.x - x - 8, kRow}, context, Font::Ui, 11, quiet, right);
         c.line({wave.x, mid}, {wave.right(), mid}, rule.withAlpha(.75f));
-        if (s.peak > 0 && !s.bins.empty()) {
-            const float width = wave.w / static_cast<float>(s.bins.size());
-            const float amplitude = kRow * .34f;
-            const auto color = tone.withAlpha(opacity * (chosen ? .97f : .82f));
-            float start = wave.x;
-            float previous = 0;
-            for (const auto& bin : s.bins) {
-                const auto hi = mid - amplitude * static_cast<float>(bin.high / s.peak);
-                const auto lo = mid - amplitude * static_cast<float>(bin.low / s.peak);
-                if (close) {
-                    const auto sample = mid - amplitude * static_cast<float>(bin.first / s.peak);
-                    if (start > wave.x)
-                        c.line({start - width, previous}, {start, sample}, color,
-                               chosen ? 1.7f : 1.4f);
-                    // Retain the extremes of both channels between readings.
-                    if (hi < lo) c.line({start, hi}, {start, lo}, color.withAlpha(.48f * opacity));
-                    previous = sample;
-                } else {
-                    c.fillRect(
-                        {start, hi - .5f, std::max(1.f, width - .35f), std::max(1.f, lo - hi + 1)},
-                        color);
-                }
-                start += width;
-            }
-        }
+        drawWave(c, s, {wave.x, y, wave.w, kRow}, tone, close, chosen, opacity);
         c.text({wave.right() + 6, y, 64, kRow}, s.sound ? db(s.peak) : "–", Font::Mono, 11,
                s.sound ? text : quiet, right);
     }
@@ -344,6 +246,24 @@ void MusicInside::Stages::paint(ui::Canvas& c) {
 bool MusicInside::Stages::onPointer(const ui::PointerEvent& e) {
     using Type = ui::PointerEvent::Type;
     if (rows.empty()) return false;
+    if (wiring && current()) {
+        if (pending) return true;
+        if (e.type == Type::Wheel)
+            map.scroll(painted(), bounds(), e.pos, e.wheelY);
+        else if (e.type == Type::Move || e.type == Type::Down)
+            map.hover = map.hit(painted(), bounds(), e.pos);
+        if (e.type == Type::Down && map.hover >= 0) {
+            if (e.button == 1)
+                follow(map.hover);
+            else if (e.button == 3) {
+                map.picked = map.hover;
+                pane.showKnobs();
+            }
+        }
+        pane.update();
+        invalidate();
+        return true;
+    }
     if (e.type == Type::Wheel) {
         wheel += std::clamp(e.wheelY, -12.f, 12.f) * 2;
         const int move = static_cast<int>(wheel);
@@ -381,6 +301,14 @@ bool MusicInside::onKey(const ui::KeyEvent& e) { return stages_->key(e); }
 
 bool MusicInside::Stages::key(const ui::KeyEvent& e) {
     if (e.mods) return false;
+    if (wiring && e.key == SDLK_K) {
+        if (!e.repeat) pane.showKnobs();
+        return true;
+    }
+    if (e.key == SDLK_W) {
+        if (!e.repeat) pane.wiring();
+        return true;
+    }
     if (e.key == SDLK_Z) {
         if (!e.repeat) pane.zoom();
         return true;
@@ -419,6 +347,26 @@ bool MusicInside::Stages::key(const ui::KeyEvent& e) {
     if (e.key == SDLK_F) {
         if (!e.repeat) pane.choose();
         return true;
+    }
+    if (wiring) {
+        if (e.key == SDLK_ESCAPE) {
+            if (!e.repeat) pane.wiring();
+            return true;
+        }
+        if (pending || !current()) return true;
+        if (e.key == SDLK_BACKSPACE) {
+            if (!e.repeat) back();
+            return true;
+        }
+        if ((e.key == SDLK_RETURN || e.key == SDLK_KP_ENTER) && map.highlighted() >= 0) {
+            if (!e.repeat) follow(map.highlighted());
+            return true;
+        }
+        if (map.navigate(painted(), bounds(), e.key)) {
+            pane.update();
+            invalidate();
+            return true;
+        }
     }
     if (e.key == SDLK_ESCAPE) {
         if (pane.onSource) pane.onSource(0);
@@ -482,6 +430,11 @@ MusicInside::MusicInside() : Node("music.trace") {
     count_->layout.width = SizeRule::content();
     back_ = &button(header, "music.trace.prev", "←", [this] { move(stages_->first - kPage); }, 28);
     next_ = &button(header, "music.trace.next", "→", [this] { move(stages_->first + kPage); }, 28);
+    previous_ = &button(header, "music.trace.previous", "← Back", [this] { stages_->back(); }, 72);
+    previous_->hint.name = "Backspace    Go back along the wire";
+    knobs_ = &button(header, "music.trace.knobs", "Knobs…", [this] { showKnobs(); }, 76);
+    knobs_->hint.name = "K    Find the controls behind the selected input or the whole signal";
+    wires_ = &button(header, "music.trace.wires", "Wires", [this] { wiring(); }, 66);
     zoom_ = &button(header, "music.trace.zoom", "Zoom", [this] { zoom(); }, 82);
     details_ = &button(
         header, "music.trace.detail", "All steps",
@@ -537,6 +490,10 @@ void MusicInside::reset() {
     leave();
     auto& v = *stages_;
     v.selected = v.hover = -1;
+    v.wiring = false;
+    v.map = {};
+    v.trail.clear();
+    v.destination.clear();
     v.first = 1;
     v.top = v.total = 0;
     v.wheel = 0;
@@ -550,6 +507,60 @@ void MusicInside::reset() {
     title_->setMark({});
     update();
     v.invalidate();
+}
+
+void MusicInside::showKnobs() {
+    auto& v = *stages_;
+    if (!v.wiring || v.pending || !v.current() || !onKnobs || v.knobs().empty()) return;
+    v.map.picked = v.map.highlighted();
+    onKnobs(*knobs_, v.knobs());
+}
+
+void MusicInside::wiring() {
+    auto& v = *stages_;
+    if (v.pending || !v.current()) return;
+    v.wiring = !v.wiring;
+    v.map = {};
+    v.trail.clear();
+    v.hover = -1;
+    v.cursor = -1;
+    if (root()) root()->focus(&v);
+    update();
+    v.invalidate();
+}
+
+void MusicInside::Stages::follow(int index) {
+    const auto* s = current();
+    if (!s || pending) return;
+    // The displayed trial has different addresses. Always navigate the
+    // corresponding port on the written stage, never a trial address.
+    const auto* wire = WireView::wire(*s, index);
+    if (!wire) return;
+    if (trail.size() == 128) trail.erase(trail.begin());
+    trail.push_back({s->id, s->step});
+    reach({wire->id, wire->step});
+}
+
+void MusicInside::Stages::back() {
+    if (pending || trail.empty()) return;
+    auto target = std::move(trail.back());
+    trail.pop_back();
+    reach(std::move(target));
+}
+
+void MusicInside::Stages::reach(Place target) {
+    map = {};
+    if (root()) root()->focus(this);
+    for (std::size_t i = 0; i < rows.size(); ++i)
+        if (rows[i].id == target.id) {
+            select(static_cast<int>(i));
+            return;
+        }
+    // Arithmetic and other control signals can be absent from the
+    // short path. Ask for exactly one page including the destination.
+    destination = std::move(target.id);
+    detail = true;
+    pane.move(1 + (target.step - 1) / kPage * kPage);
 }
 
 void MusicInside::zoom(double at) {
@@ -584,9 +595,16 @@ const Value* MusicInside::trialPatch() const {
     return choices_->visible && edit_.isObject() ? edit_.find("patch") : nullptr;
 }
 
-void MusicInside::pending(bool paging) {
+bool MusicInside::resetWindow() { return std::exchange(stages_->zoomSeconds, 0.) > 0; }
+
+void MusicInside::pending(bool sameStrike) {
     leave();
-    if (!paging) stages_->zoomSeconds = 0;
+    if (!sameStrike) {
+        stages_->zoomSeconds = 0;
+        stages_->map = {};
+        stages_->trail.clear();
+        stages_->destination.clear();
+    }
     stages_->pending = true;
     stages_->message = "Measuring the strike…";
     stages_->head = -1;
@@ -603,7 +621,9 @@ void MusicInside::failed(std::string message) {
 
 void MusicInside::display(const Value& path) {
     auto& v = *stages_;
-    const auto old = v.current() ? v.current()->id : std::string();
+    const auto old = !v.destination.empty() ? std::exchange(v.destination, {})
+                     : v.current()          ? v.current()->id
+                                            : std::string();
     v.seconds = path.find("seconds")->asDouble();
     v.rate = path.find("sample_rate")->asDouble();
     v.centre = path.find("cursor")->asDouble();
@@ -660,6 +680,8 @@ void MusicInside::display(const Value& path) {
         return;
     }
     if (v.selected < 0) {
+        v.trail.clear();
+        v.map = {};
         v.top = 0;
         v.selected = std::max(0, preferred);
     }
@@ -826,17 +848,28 @@ void MusicInside::update() {
     const auto& v = *stages_;
     const auto* s = v.current();
     const bool ready = s && !v.pending;
+    show(*knobs_, v.wiring);
+    enable(*knobs_, v.wiring && ready && !v.knobs().empty());
+    show(*previous_, v.wiring && !v.trail.empty());
+    enable(*previous_, ready && !v.trail.empty());
+    show(*count_, !v.wiring);
+    show(*details_, !v.wiring);
+    enable(*wires_, ready);
+    wires_->setText(v.wiring ? "List" : "Wires");
+    wires_->hint.name = v.wiring ? "W    Show this signal in the list"
+                                 : "W    See what feeds this signal and where it goes";
     enable(*zoom_, ready && v.seconds * v.rate >= 8);
     zoom_->setText(v.zoomSeconds > 0 ? "Full note" : "Zoom");
     zoom_->hint.name =
         v.zoomSeconds > 0
             ? "Z    See the full note again. [ and ] move to the previous and next window."
-            : "Z    See a few cycles. Click the time ruler to choose the moment.";
+        : v.wiring ? "Z    Zoom closer to see a few cycles"
+                   : "Z    See a few cycles. Click the time ruler to choose the moment.";
     enable(*details_, !v.pending && s);
     details_->setText(v.detail ? "Sound path" : "All steps");
     const bool paged = v.total > kPage;
-    show(*back_, paged);
-    show(*next_, paged);
+    show(*back_, paged && !v.wiring);
+    show(*next_, paged && !v.wiring);
     enable(*back_, !v.pending && v.first > 1);
     enable(*next_, !v.pending && v.first + kPage <= v.total);
     std::string count;

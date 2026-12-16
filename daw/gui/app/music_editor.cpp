@@ -805,7 +805,7 @@ void MusicEditor::refresh() {
     enable(*w_.inspect, inside || (ready && checked_));
     w_.inspect->setText(inside ? "Back to code" : instrumentOnly() ? "Inside key" : "Inside note");
     w_.inspect->hint.name =
-        inside ? "Return to the source. Escape in the signal path does this too."
+        inside ? "Return to the source. Escape steps back through the signal path."
                : "Measure one strike and listen at any stage. Right-click a note to choose it.";
     show(*w_.report, checked_ && result_.find("report") && !analysis);
     const bool comparingNote = audio && noteWords() && draft_.source == checkedSource_;
@@ -1483,7 +1483,7 @@ void MusicEditor::schedule(Clock::time_point when) {
         strike_ = {Action::Preview};
         showCode();
     }
-    if (inspecting()) w_.inside->pending();
+    if (inspecting()) w_.inside->pending(true);
     // A tempo change needs another check of the score. It cannot
     // invalidate an independent instrument currently being opened.
     const bool opening =
@@ -1857,7 +1857,7 @@ void MusicEditor::checked(const Value& report) {
                     : "Over the render budget. Click the cost to find expensive voices.");
     else
         refresh();
-    if (inspecting()) trace();
+    if (inspecting()) trace(true);
 }
 
 void MusicEditor::completed(const Job& job, const Value& result) {
@@ -1922,7 +1922,7 @@ void MusicEditor::completed(const Job& job, const Value& result) {
                 clearWordEdit();
                 strike_.noteWord = job.request.noteWord;
                 if (const auto* edit = result.find("word_edit")) heardWord(job, *edit, info);
-                if (inspecting()) trace();
+                if (inspecting()) trace(true);
             }
             status(info);
             break;

@@ -53,7 +53,14 @@ track, choose **Make playable… → New instrument track**.
 
 ## Give the bow a different body
 
-In **Inside key**, select **Low-pass**. Click **Try filter…**. Hear
+In **Inside key**, select **Low-pass**. Click the time ruler near
+the start of the stroke, then press **W** for **Wires**. Find
+**Cutoff** on the left. Both **Stroke** and **Bite** feed it.
+Right-click **Cutoff**, choose **Bite**, and press **→**. Listen
+again and watch the frequency change at that same instant.
+Undo the turn with **Ctrl+Z**.
+
+Select **Low-pass** again and click **Try filter…**. Hear
 **Low-pass**, **Band-pass**, then **High-pass** on B3 with **climb**.
 The bow keeps moving through the same two seconds of low A. Listen
 for the grain that survives when the body of the note falls away.

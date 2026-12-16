@@ -75,7 +75,8 @@ WASAPI/ASIO/WinMM, Win32).
   the result in the mix and resolve any conflicting notes before writing.
   Right-click a note or call `music.trace` to follow a strike from its
   source to the output. Click the time ruler to see a few cycles at
-  the same instant on every row. Compare taps, bypass a filter or mute
+  the same instant on every row. **Wires** follows a signal to its
+  inputs, its knobs and every place it goes. Compare taps, bypass a filter or mute
   one input to a sum. **Try wave…** and **Try filter…** play the same strike with
   a different oscillator or filter and redraw the signal path. See which
   instruments share it before keeping the edit in the draft. A command

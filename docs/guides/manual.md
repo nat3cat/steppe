@@ -989,8 +989,16 @@ little keyboard. **Test key** means you’re hearing a new strike.
   **[** and **]** move one window earlier or later. Try a different
   waveform while looking at the same instant. You still hear the full
   note. Press **Z** again to see it all.
-- Press **Enter** to open the line that made the selected sound, or
-  **Escape** in the list to return to your previous place.
+- On a filter press **W** for **Wires**. Look for **Cutoff** on the
+  left. It shows the frequency at the time printed above the inputs.
+  Right-click it and choose a knob to find the slider that moves it.
+  Adjust with **←** or **→** and listen to the note again.
+- Click an input on the left to see where it comes from, or a use on
+  the right to see where it goes. **Backspace** retraces your steps.
+  You can also point with the arrow keys and press **Enter** to follow
+  a wire or **K** to find its knobs. Press **W** to return to the list.
+- In the list, press **Enter** to open the line that made the selected
+  sound or **Escape** to return to your previous place.
 
 To change the sound, select an oscillator and choose **Try wave…**.
 On a filter choose **Try filter…**. **F** opens either comparison.

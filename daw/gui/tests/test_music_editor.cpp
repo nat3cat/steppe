@@ -5918,4 +5918,194 @@ TEST_CASE("music stage: click anywhere on the ruler and keep that moment across 
     CHECK(f.text("music.trace.rows").find("0 ms") != std::string::npos);
     CHECK_FALSE(f.app->auditionStatus().playing);
 }
+TEST_CASE("music wiring: follow the cutoff past a page of arithmetic and come back to the trial") {
+    for (bool small : {false, true}) {
+        CAPTURE(small);
+        InsideStudio f(small);
+        if (!f.music) return;
+        const std::string source = R"lua(local bite = knob("Bite", .4, 0, 1)
+local stroke = knob("Stroke", .6, .1, 1)
+local colour = 420 + 2900*bite + 100*sine(stroke)
+local string = square(pitch)
+for i=1,83 do string=string*.998 end
+local body = lowpass(string, colour, .8)
+play((body + .06*string)*adsr(.005,0,1,.08),0,60,.75))lua";
+        f.inspect(source);
+        REQUIRE(f.text("music.trace.rows").starts_with("Low-pass"));
+        const auto draft = f.music->draftKey();
+        auto before = f.app->head().version;
+        f.click("music.trace.zoom");
+        f.settle();
+        f.click("music.trace.wires");
+        f.frame();
+        REQUIRE(f.text("music.trace.wires") == "List");
+        CHECK_FALSE(f.node("music.trace.previous").enabled);
+        f.r().key(SDLK_LEFT, 0);
+        f.r().key(SDLK_DOWN, 0);
+        f.frame();
+        INFO(f.diagnostic("music.trace.rows"));
+        CHECK(f.text("music.trace.rows").find("Cutoff") != std::string::npos);
+        CHECK(f.text("music.trace.rows").find("Bite · Stroke") != std::string::npos);
+        // At 150 ms the .6 Hz oscillator has raised the cutoff by 53.6 Hz.
+        CHECK(f.text("music.trace.rows").find("1634 Hz") != std::string::npos);
+        gui::test::snapshot(f.r(), small ? "music-wires-small.png" : "music-wires.png");
+        f.r().key(SDLK_RETURN, 0);
+        f.settle();
+        REQUIRE(f.text("music.trace.rows").starts_with("Sum"));
+        CHECK(f.text("music.trace.zoom") == "Full note");
+        CHECK(f.node("music.trace.previous").enabled);
+        f.r().key(SDLK_RIGHT, 0);
+        CHECK(f.text("music.trace.rows").find("Low-pass") != std::string::npos);
+        f.r().key(SDLK_RETURN, 0);
+        f.settle();
+        CHECK(f.text("music.trace.rows").starts_with("Low-pass"));
+        f.r().key(SDLK_BACKSPACE, 0);
+        f.settle();
+        CHECK(f.text("music.trace.rows").starts_with("Sum"));
+        f.click("music.trace.previous");
+        f.settle();
+        CHECK(f.text("music.trace.rows").starts_with("Low-pass"));
+        CHECK_FALSE(f.node("music.trace.previous").enabled);
+        CHECK_FALSE(f.app->auditionStatus().playing);
+        f.compare();
+        f.bandpass();
+        CHECK(f.text("music.trace.rows").starts_with("Band-pass"));
+        f.r().key(SDLK_W, 0);
+        f.frame();
+        CHECK(f.text("music.trace.wires") == "Wires");
+        CHECK(f.node("music.trace.use").enabled);
+        f.r().key(SDLK_W, 0);
+        f.frame();
+        REQUIRE(f.text("music.trace.wires") == "List");
+        CHECK(f.text("music.trace.rows").starts_with("Band-pass"));
+
+        // Click a trial's cutoff. The map must follow its original wire.
+        const auto b = f.node("music.trace.rows").bounds();
+        const ui::Point p{b.x + 72, b.y + b.h * .5f + 8};
+        f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = p, .button = 1});
+        f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = p, .button = 1});
+        f.settle();
+        CHECK_FALSE(f.node("music.trace.choices").visible);
+        CHECK(f.text("music.trace.rows").starts_with("Sum"));
+        f.r().key(SDLK_BACKSPACE, 0);
+        f.settle();
+        CHECK(f.text("music.trace.rows").starts_with("Low-pass"));
+        f.r().key(SDLK_ESCAPE, 0);
+        f.frame();
+        CHECK(f.text("music.trace.wires") == "Wires");
+        CHECK(f.text("music.trace.rows").starts_with("Low-pass"));
+        CHECK(f.node("music.trace.prev").enabled);
+        CHECK(f.code().text() == source);
+        CHECK(f.music->draftKey() == draft);
+        CHECK(f.app->head().version == before);
+    }
+}
+
+TEST_CASE("music wiring: distinguish the channels and follow the last use of a shared signal") {
+    InsideStudio f(true, false);
+    if (!f.music) return;
+    f.inspect(R"lua(local left=knob("Rise",.25,0,1)
+local right=knob("Lean",.5,0,1)
+local pair=300+stereo(left,right)*1000
+local tone=saw(pitch)
+local air=tone
+for i=1,200 do air=air+tone end
+play(lowpass(air*.001,pair,.7),0,60,.6))lua");
+    f.reach("Saw");
+    f.r().key(SDLK_W, 0);
+    f.r().key(SDLK_RIGHT, 0);
+    f.r().key(SDLK_END, 0);
+    CHECK(f.text("music.trace.rows").find("Sum") != std::string::npos);
+    f.frame();
+    gui::test::snapshot(f.r(), "music-wires-many.png");
+    f.r().key(SDLK_RETURN, 0);
+    f.settle();
+    CHECK(f.text("music.trace.rows").starts_with("Sum"));
+    f.r().key(SDLK_RIGHT, 0);
+    f.r().key(SDLK_RETURN, 0);
+    f.settle();
+    REQUIRE(f.text("music.trace.rows").starts_with("Multiply"));
+    f.r().key(SDLK_RIGHT, 0);
+    f.r().key(SDLK_RETURN, 0);
+    f.settle();
+    REQUIRE(f.text("music.trace.rows").starts_with("Low-pass"));
+    f.r().key(SDLK_LEFT, 0);
+    f.r().key(SDLK_DOWN, 0);
+    const auto first = f.text("music.trace.rows");
+    CHECK(first.find("Cutoff L") != std::string::npos);
+    CHECK(first.find("Rise") != std::string::npos);
+    CHECK(first.find("Lean") == std::string::npos);
+    f.r().key(SDLK_DOWN, 0);
+    const auto second = f.text("music.trace.rows");
+    CHECK(second.find("Cutoff R") != std::string::npos);
+    CHECK(second.find("Lean") != std::string::npos);
+    CHECK(second.find("Rise") == std::string::npos);
+    f.frame();
+    gui::test::snapshot(f.r(), "music-wires-stereo.png");
+    CHECK_FALSE(f.app->auditionStatus().playing);
+}
+TEST_CASE("music wiring: find an offscreen knob on this inlet and watch it move the cutoff") {
+    InsideStudio f(true);
+    if (!f.music) return;
+    f.inspect(R"lua(for i=1,8 do knob("Other "..i,.3,0,1) end
+local edge=knob("Edge",.25,0,1)
+local air=knob("Air",.04,0,1)
+play(lowpass(sine(pitch)+noise()*air,500+edge*2000,1),0,60,1))lua");
+    auto head = f.app->head().version;
+    const auto code = f.code().text();
+    f.click("music.trace.zoom");
+    f.settle();
+    f.click("music.trace.wires");
+    f.frame();
+    f.click("music.trace.knobs");
+    CHECK(ui::menuItems(f.node("music.menu")).size() == 2);
+    f.r().closePopup();
+    f.r().focus(&f.node("music.trace.rows"));
+    f.r().key(SDLK_LEFT);
+    CHECK(f.text("music.trace.rows").find("Signal") != std::string::npos);
+    // Moving onto Cutoff highlights it. K must now offer Edge, not Air.
+    const auto b = f.node("music.trace.rows").bounds();
+    f.r().pointer({.type = ui::PointerEvent::Type::Move, .pos = {b.x + 72, b.y + b.h * .5f + 8}});
+    auto before = f.text("music.trace.rows");
+    REQUIRE(before.find("Cutoff  1000 Hz") != std::string::npos);
+    f.r().key(SDLK_K);
+    f.frame();
+    REQUIRE(ui::menuItems(f.node("music.menu")).size() == 1);
+    f.choose("Edge");
+    REQUIRE(f.r().focused() == &f.node("music.ctrl.9"));
+    const auto visible = f.node("music.controls").bounds();
+    auto slider = f.node("music.ctrl.9").bounds();
+    CHECK(slider.y >= visible.y - 1);
+    CHECK(slider.bottom() <= visible.bottom() + 1);
+    f.r().key(SDLK_RIGHT);
+    f.settle();
+    CHECK(f.text("music.trace.rows") != before);
+    CHECK(f.text("music.trace.rows").find("Cutoff") != std::string::npos);
+    CHECK(f.text("music.trace.zoom") == "Full note");
+    CHECK(f.code().text() == code);
+    CHECK(f.app->head().version == head);
+    CHECK(f.app->auditionStatus().playing);
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    REQUIRE(f.text("music.ctrl.9.value") == "0.25");
+    CHECK(f.app->head().version == head);
+}
+
+TEST_CASE("music wiring: shortening this note beyond the cursor returns to its full waveform") {
+    InsideStudio f(true, false);
+    if (!f.music) return;
+    f.inspect("local len=control('Hold',2,.01,4)\nplay(saw(pitch),0,69,len)");
+    f.click("music.trace.zoom");
+    f.settle();
+    REQUIRE(f.text("music.trace.zoom") == "Full note");
+    f.fill("music.ctrl.1.value", "0.1");
+    f.r().key(SDLK_RETURN, 0);
+    f.settle();
+    INFO(f.diagnostic("music.status"));
+    INFO(f.diagnostic("music.trace.info"));
+    CHECK(f.text("music.trace.zoom") == "Zoom");
+    CHECK(f.text("music.trace.rows").starts_with("Saw"));
+    CHECK(f.text("music.trace.title").find("50 ms") != std::string::npos);
+    CHECK_FALSE(f.app->auditionStatus().playing);
+}
 }  // namespace

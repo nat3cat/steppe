@@ -85,7 +85,7 @@ add_library(gui-app STATIC app/shell.cpp app/clip_context_edit.cpp app/take_foll
   app/midi_event_list.cpp app/appearance.cpp app/track_menu.cpp app/mouse_dialog.cpp app/selection_edit.cpp app/preferences.cpp app/audio_device.cpp app/timecode_dialog.cpp app/sync_dialog.cpp
   app/control_map.cpp app/learn_dialog.cpp app/help_actions.cpp app/help_support.cpp
   app/rack_controls.cpp app/rack_device.cpp app/rack_engine.cpp app/rack_face.cpp app/rack_labels.cpp app/rack_plugin_params.cpp app/rack_scene.cpp app/rack_space.cpp
-  app/music_editor.cpp app/music_scores.cpp app/music_transfer.cpp app/music_controllers.cpp app/music_inside.cpp app/music_inspection.cpp app/music_keyboard.cpp app/music_words.cpp app/music_gesture.cpp app/music_library_window.cpp app/music_phrase.cpp app/music_report.cpp app/music_sources.cpp app/music_voice_file.cpp app/music_revision.cpp app/rack_window.cpp)
+  app/music_editor.cpp app/music_scores.cpp app/music_transfer.cpp app/music_controllers.cpp app/music_inside.cpp app/music_signals.cpp app/music_wires.cpp app/music_inspection.cpp app/music_keyboard.cpp app/music_words.cpp app/music_gesture.cpp app/music_library_window.cpp app/music_phrase.cpp app/music_report.cpp app/music_sources.cpp app/music_voice_file.cpp app/music_revision.cpp app/rack_window.cpp)
 target_include_directories(gui-app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(gui-app PUBLIC supple::gui-persistence supple::gui-service-watcher supple::gui-actions supple::gui-views supple::gui-ui supple::gui-platform
                       supple::engine supple::diagnostics supple::control-protocol supple::core-params supple::product-info SDL3::SDL3 PRIVATE supple::lua-source)

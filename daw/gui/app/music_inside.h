@@ -17,6 +17,7 @@ class MusicInside final : public ui::Node {
     std::function<void(int line)> onSource;
     std::function<void(Listen how, std::string address)> onListen;
     std::function<void()> onPage, onWindow;
+    std::function<void(ui::Node&, const std::vector<std::string>&)> onKnobs;
     std::function<void(std::string stage, std::string op)> onTry;
     std::function<void()> onLeave;
     std::function<void(json::Value edit)> onUse;
@@ -25,7 +26,8 @@ class MusicInside final : public ui::Node {
     bool detail() const;
     int first() const;
     void reset();
-    void pending(bool paging = false);
+    void pending(bool sameStrike = false);
+    bool resetWindow();
     void setWindow(json::Value& args) const;
     const json::Value* trialPatch() const;
     void failed(std::string message);
@@ -46,11 +48,13 @@ class MusicInside final : public ui::Node {
     ui::Label *title_, *count_, *info_;
     ui::Button *details_, *back_, *next_, *dry_, *tap_, *without_, *second_, *line_;
     ui::Node *controls_, *choices_;
-    ui::Button *change_, *use_, *zoom_;
+    ui::Button *change_, *use_, *zoom_, *wires_, *previous_, *knobs_;
     std::array<ui::Button*, 4> options_{};
     int selected_ = 0;
     std::string comparison_;
     json::Value edit_;
+    void wiring();
+    void showKnobs();
     void zoom(double at = -1);
     void choose();
     void hear(int index);
