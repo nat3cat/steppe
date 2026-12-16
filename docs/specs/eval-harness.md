@@ -13,6 +13,10 @@ for a listener.
 A smoke run proves integration, not model quality; scripted success proves scorer
 coverage, not usability.
 
+For the separate open-ended composition and editing study see
+[Carriage](../benchmarks/carriage.md). It uses blind listening followed
+by a second musician's revision of the saved project.
+
 ## 1. Tasks and fixed conditions
 
 Task files are `tools/eval-harness/tasks/<suite>/<task>.json`, schema
