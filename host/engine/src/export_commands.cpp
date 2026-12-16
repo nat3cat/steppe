@@ -30,7 +30,7 @@ struct ExportResult {
     std::string path, format;
     std::optional<std::string> sampleFormat;
     std::optional<double> sampleRate;
-    std::optional<std::int64_t> channels, frames, notes;
+    std::optional<std::int64_t> channels, frames, notes, ignoredTurns;
 };
 
 // The in-memory sample budget the renderer and source preparation use.
@@ -188,6 +188,7 @@ Result<ExportResult> exportMidi(const EngineApp& app, const model::Session& s,
     const model::ItemSpan span = model::itemSpan(s, it);
     const double beats = s.timeMap->beatAt(span.endSec) - span.startBeat;
     out.length = std::max<std::int64_t>(0, std::llround(beats * out.ppq));
+    const auto ignored = out.clearTurns();
     out.canonicalize();
     const time::TimeMap& tm = *s.timeMap;
     const auto meter = tm.meterAt(tm.barBeat(span.startBeat).bar);
@@ -207,6 +208,7 @@ Result<ExportResult> exportMidi(const EngineApp& app, const model::Session& s,
     ExportResult result;
     result.path = path->string();
     result.format = "mid";
+    if (ignored) result.ignoredTurns = static_cast<std::int64_t>(ignored);
     result.notes = static_cast<std::int64_t>(out.notes.size());
     return result;
 }
@@ -240,6 +242,9 @@ void registerExportCommands(cmd::Registry& registry) {
                    .field("channels", &ExportResult::channels)
                    .field("frames", &ExportResult::frames)
                    .field("notes", &ExportResult::notes)
+                   .field("ignored_turns", &ExportResult::ignoredTurns,
+                          schema::integer().doc("Notes with instrument knob turns that MIDI files "
+                                                "cannot store. Render audio to keep their sound."))
                    .build();
     c.errors = {
         {"item.unknown", "no such item",

@@ -4736,6 +4736,12 @@ unreleased protocol v6 layout (ADR-0013).
 
 While preparing a timeline item or launcher clip, bind each turned note
 to its own take instrument if present, otherwise the track's note target.
+On a track with a MIDI bus, bind every matching layer that receives
+the original note. Bypassing an instrument leaves the other layers
+intact. A note effect that replaces the original events ends this path.
+Added and routed notes stay plain. Keep the compiled source of each
+original onset beside the bus slot until its running id is assigned. A
+slot can be reused within the same block.
 Require a generated music instrument and the same parameter key, name
 and physical range. Warn about unmatched turns and keep them on the
 source. Resolve the linear, polyphonically modulatable knob's CLAP id
@@ -4745,7 +4751,8 @@ can share those values. Each compiled note id has its own reference to them.
 `prepareNoteIds` admits a strike only if its note-on, all its matched
 turns and space for the remaining input events fit within 2048 events.
 This is the bridge capacity, applied to turned strikes in both modes.
-A dropped strike increments `voiceDropped`. The pass expands the
+A dropped strike increments `voiceDropped`. The offline report lists
+drops due to this event limit separately. The pass expands the
 preallocated event and source-id arrays backwards, inserting each
 change after its note-on and before the next event. Each change is a
 `ParamMod` at the same sample addressed to the fresh running note id.
@@ -4754,6 +4761,15 @@ through release and are added to the current knob value, so ordinary
 automation remains audible. Plan swaps keep held voices, and a turn
 edited during playback applies at the next strike. Live keys, MIDI
 sends and hardware outputs carry no instrument-specific changes.
+
+When a playing note changes, find the group at its original address
+(including its written key for a following take). Within a unison,
+match unchanged notes first by gate, velocities and turns. Pair the
+remaining notes in canonical order. Shortening or deleting one note can
+therefore move its neighbour in the list without releasing that neighbour.
+Use the same rule in the MIDI send pool. For more than 64 simultaneous
+strikes at one address, carry only exact matches. A sorted index prepared
+off the audio thread keeps the search bounded.
 
 ### Plug-in catalogue scan reports (2026-10-04)
 

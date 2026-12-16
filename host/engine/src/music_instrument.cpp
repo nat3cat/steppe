@@ -213,7 +213,7 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
         return out;
     }
     if (live.target == "fx")
-        SUPPLE_TRY(checkRevision(host.view(), work.installed->fx, live.compatible));
+        SUPPLE_TRY(checkRevision(host.view(), work.installed->fx, live.compatible, live.displaced));
     const auto path = host.scriptDir() / voice.script / (voice.script + ".cpp");
     std::error_code ec;
     fs::create_directories(host.scriptDir(), ec);

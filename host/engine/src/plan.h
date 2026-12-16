@@ -630,6 +630,8 @@ struct NoteSource {
     std::int16_t port = 0, channel = 0, key = 0;
     std::uint32_t ordinal = 0;
     std::int32_t id = -1;
+    bool unison = false;
+    const midi::Note* written = nullptr;  // owned by Plan::sourceNotes, invisible to the plug-in
     auto addressWithoutOrdinal() const {
         return std::tuple_cat(origin.address(), std::tuple{port, channel, origin.addressKey(key)});
     }
@@ -640,7 +642,6 @@ struct HeldVoice {
     std::int16_t port = 0, channel = 0, key = 0;
     bool live = false;
     NoteOrigin origin{};
-    std::uint32_t sourceOrdinal = 0;
     bool release = false;
     std::int32_t sourceId = -1;  // compiled id, distinct from the running voice id
 };
@@ -687,7 +688,8 @@ struct BusEvent {
     host::Event event;
     std::int16_t part = -1;
     bool stages = true;
-    bool timeline = false;  // origin captured before a pre-FX slot can be reused
+    bool timeline = false;       // origin captured before a pre-FX slot can be reused
+    std::int32_t compiled = -1;  // a pre-FX strike, never a plug-in's output
 };
 // The post-FX stream's held notes, by bus id (sends restart and carry them).
 struct PostVoice {
@@ -742,6 +744,10 @@ struct NoteTurns {
     };
     std::vector<Span> notes;
     std::vector<Amount> values;
+    // A bus id describes a slot. Remember the original onsets separately
+    // because that slot can be reused many times within the same block.
+    std::vector<std::int32_t> bus;
+    std::uint64_t dropped = 0;  // whole strikes refused by the block event limit
     std::span<const Amount> at(std::int32_t source) const SUPPLE_RT {
         const auto i = static_cast<std::size_t>(source);
         if (i >= notes.size()) return {};
@@ -967,7 +973,8 @@ struct TimedEvent {
     std::int64_t sample;
     host::Event event;
     NoteOrigin origin{};
-    std::uint32_t turnRow = 0;  // one-based source row to bind during preparation, or none
+    std::uint32_t sourceRow = 0;  // one-based original note, or zero for a non-strike
+    bool turned = false;
 };
 
 // A clip of the clip launcher (ADR-0097, engine.md §1.4.2), compiled into
@@ -981,7 +988,8 @@ struct ClipEvent {
     double start = 0;
     host::Event event;
     NoteOrigin origin{};
-    std::uint32_t turnRow = 0;  // one-based source row to bind during preparation, or none
+    std::uint32_t sourceRow = 0;  // one-based original note, or zero for a non-strike
+    bool turned = false;
 };
 struct ClipPlayer {
     Id clip;
@@ -1444,7 +1452,14 @@ struct OutputTap {
 
 // MixSlots lives in mix_slots.h (4 immutable banks, lock-free pin protocol).
 
+// Rebind a held strike across an edit. The sources in each group share
+// a written address, including their key before harmony was applied.
+const NoteSource* rebindStrike(const Stage& old, const Stage& next, std::int32_t id) SUPPLE_RT;
+
 struct Plan {
+    // Keep the immutable notes behind the compiled addresses alive. No
+    // reference counts or model lookups in the adoption path.
+    model::IdMap<model::MidiSource> sourceNotes;
     InstancePool* pool = nullptr;      // main-thread prepare/notifications only
     BufferPool* buffers = nullptr;     // prepare() reuses retired plans' buffers (null: allocates)
     std::uint64_t sessionVersion = 0;  // source session at compile time

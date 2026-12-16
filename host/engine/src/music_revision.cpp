@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // An instrument is immutable in the library. Revise just the reference in
 // one track, so undo can restore the original and other players keep it.
+#include "midi_turns.h"
 #include "music_publish.h"
 
 #include <supple/base/sha256.h>
@@ -30,6 +31,7 @@ struct Revision {
     std::string basisHash;
     model::FxInstance sound;
     std::vector<std::string> compatible;
+    std::vector<midi::Knob> displaced;
 };
 
 const auto& revisionSchema() {
@@ -41,6 +43,10 @@ const auto& revisionSchema() {
             .field("sound", &Revision::sound, model::schemaOf<model::FxInstance>())
             .field("compatible", &Revision::compatible,
                    schema::arrayOf(schema::string()).maxItems(68))
+            .field("displaced", &Revision::displaced,
+                   schema::arrayOf(model::schemaOf<midi::Knob>()).maxItems(64))
+            .defaultValue(std::vector<midi::Knob>{})
+            .omitIfDefault()
             .build();
     return schema;
 }
@@ -56,7 +62,7 @@ Result<Value> attachRevision(const Revision& change, Context& ctx) {
         change.sound.state || !change.sound.patch || !change.sound.patch->isObject())
         return Error("music.instrument", "invalid recorded instrument revision", "/sound",
                      "recover the project from a previous save");
-    SUPPLE_TRY(checkRevision(song, change.fx, change.compatible));
+    SUPPLE_TRY(checkRevision(song, change.fx, change.compatible, change.displaced));
     host.txn().modify<model::FxInstance>(change.fx, [&](auto& effect) {
         effect.plugin = change.sound.plugin;
         effect.patch = change.sound.patch;
@@ -84,10 +90,11 @@ Panel instrumentPanel(const music::Instrument& voice, const music::Score& score)
     return panel;
 }
 
-Status checkRevision(const model::Session& song, Id fx,
-                     const std::vector<std::string>& compatible) {
+Status checkRevision(const model::Session& song, Id fx, const std::vector<std::string>& compatible,
+                     const std::vector<midi::Knob>& displaced) {
     const auto* effect = song.fx.find(fx);
-    if (!effect || !model::trackOfFx(song, fx))
+    const auto track = model::trackOfFx(song, fx);
+    if (!effect || !track)
         return Error("music.target", "this instrument is not on a track's main chain", "/fx",
                      "choose a track instrument, or make a new track with target=track");
     if (auto owner = model::frozenOwner(song, fx)) return model::frozenError(song, *owner, "/fx");
@@ -103,6 +110,14 @@ Status checkRevision(const model::Session& song, Id fx,
         if (m.value->target.object == fx)
             SUPPLE_TRY(check(m.value->target.param, "Modulation " + m.id.str()));
     for (const auto& learn : effect->learn) SUPPLE_TRY(check(learn.param, "MIDI learn"));
+    if (!displaced.empty()) {
+        auto used = detail::channelTurns(song, *track);
+        for (const auto& knob : displaced)
+            if (used.contains(knob))
+                return Error("music.connected", "Piano-roll notes still turn '" + knob.name + "'",
+                             "/fx",
+                             "keep its name, key and range, clear the turns or make a new track");
+    }
     return {};
 }
 
@@ -112,6 +127,8 @@ Status prepareRevision(const Request& work, const music::Score& score, Live& liv
     for (const auto& [key, knob] : before.panel)
         if (auto it = after.find(key); it != after.end() && it->second == knob)
             live.compatible.push_back(key);
+        else if (!knob.name.empty())
+            live.displaced.push_back({key, knob.name, knob.minimum, knob.maximum});
     const auto& keys = live.instrument.mappedKeys;
     if (!keys.empty()) {
         int lost = 0;
@@ -125,7 +142,7 @@ Status prepareRevision(const Request& work, const music::Score& score, Live& liv
                 std::to_string(lost) +
                 " previously playable keys are now silent. Existing MIDI stays on the track.");
     }
-    return checkRevision(work.snapshot, work.installed->fx, live.compatible);
+    return checkRevision(work.snapshot, work.installed->fx, live.compatible, live.displaced);
 }
 
 Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
@@ -133,7 +150,7 @@ Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin
     const auto& original = *work.installed;
     const auto fx = original.fx;
     const auto& before = *work.snapshot.fx.find(fx);
-    Revision change{fx, basis(before), {}, live.compatible};
+    Revision change{fx, basis(before), {}, live.compatible, live.displaced};
     auto info = host.findPlugin(live.instrument.id);
     if (!info) return info.error();
     change.sound.plugin = {info->format, info->id, info->name, info->vendor, info->version};
@@ -150,7 +167,7 @@ Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin
     const auto song = host.view();
     const auto* now = song.fx.find(fx);
     if (!now || basis(*now) != change.basisHash) return staleInstrument();
-    SUPPLE_TRY(checkRevision(song, fx, change.compatible));
+    SUPPLE_TRY(checkRevision(song, fx, change.compatible, change.displaced));
     result["fx"] = fx.str();
     result["track"] = model::trackOfFx(song, fx)->str();
     result["previous_fx_hash"] = original.hash;

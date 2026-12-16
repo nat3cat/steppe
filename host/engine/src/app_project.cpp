@@ -12,6 +12,7 @@
 #include <string_view>
 #include "app_internal.h"
 #include "media_files.h"
+#include "midi_turns.h"
 #include "module_library.h"
 #include "rack_runtime.h"
 #include "runtime_protection.h"
@@ -903,6 +904,49 @@ Status checkConnections(EngineApp& app, const model::Version& source,
                     std::find(prior->learn.begin(), prior->learn.end(), link) != prior->learn.end())
                     continue;
                 SUPPLE_TRY(check({id, link.param}, {mapped(id), link.param}));
+            }
+        }
+    }
+    // In the reverse direction a piano-roll edit can arrive at a voice
+    // revised since the fork. Dormant turns stay portable, but a turn
+    // bound before replay must still address the same knob afterwards.
+    if (std::any_of(source.changes.begin(), source.changes.end(), [](const auto& change) {
+            using model::Kind;
+            const auto kind = change.id.kind;
+            return change.op != model::Change::Op::Remove &&
+                   (kind == Kind::Midi || kind == Kind::Take || kind == Kind::Item ||
+                    kind == Kind::Clip || kind == Kind::Track);
+        })) {
+        const auto& song = *source.session;
+        for (const auto& track : song.tracks) {
+            for (const auto id : track.value->chain) {
+                const auto* before = song.fx.find(id);
+                const auto* after = replayed.fx.find(mapped(id));
+                if (!before || !after || !isMusicInstrument(before->plugin) ||
+                    before->plugin.id == after->plugin.id)
+                    continue;
+                const auto used = detail::channelTurns(song, track.id);
+                if (used.empty()) break;
+                const auto conflict = [&] {
+                    return Error("branch.conflict",
+                                 "the instrument changed under note turns on " + mapped(id).str(),
+                                 "/fx",
+                                 "check the revised knobs and reapply the turns on that branch");
+                };
+                const auto oldSchema = app.fxSchema(*before);
+                const auto oldList = app.fxParams(*before);
+                if (!oldSchema || !oldList) return conflict();
+                const auto oldKnobs = detail::turnParams(*oldSchema, *oldList);
+                if (std::none_of(used.begin(), used.end(),
+                                 [&](const auto& knob) { return oldKnobs.contains(knob); }))
+                    continue;
+                if (!isMusicInstrument(after->plugin)) return conflict();
+                const auto newSchema = app.fxSchema(*after);
+                const auto newList = app.fxParams(*after);
+                if (!newSchema || !newList) return conflict();
+                const auto newKnobs = detail::turnParams(*newSchema, *newList);
+                for (const auto& knob : used)
+                    if (oldKnobs.contains(knob) && !newKnobs.contains(knob)) return conflict();
             }
         }
     }

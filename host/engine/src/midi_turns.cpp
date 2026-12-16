@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "midi_turns.h"
+#include <algorithm>
+#include "supple/clap/semantic_params.h"
+#include "supple/engine/app.h"
+#include "supple/engine/music.h"
+#include "supple/model/schemas.h"
+#include "supple/params/params.h"
+
+namespace supple::engine::detail {
+TurnParams turnParams(const json::Value& schema, std::span<const host::ParamInfo> list) {
+    TurnParams result;
+    const auto* entries = schema.find("params");
+    if (!entries || !entries->isObject()) return result;
+    for (const auto& entry : entries->asObject()) {
+        auto desc = params::fromDescription(entry.key, entry.value);
+        if (!desc) continue;
+        const auto& spec = (*desc)->spec;
+        if (spec.type != params::Type::Float || spec.curve.kind != params::CurveKind::Linear)
+            continue;
+        for (const auto& param : list)
+            if (param.id == spec.id && param.min == 0 && param.max == 1 &&
+                (param.flags & CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID))
+                result.emplace(midi::Knob{entry.key, std::string(spec.name), spec.min, spec.max},
+                               TurnParam{param.id, spec.def});
+    }
+    return result;
+}
+
+void describeKnobs(EngineApp& app, const model::Session& s, model::Id owner, model::Id take,
+                   json::Value& result) {
+    result["knobs"] = json::Value::array();
+    const auto track =
+        owner.kind == model::Kind::Clip ? s.clips.find(owner)->track : s.items.find(owner)->track;
+    const auto& tc = s.takes.find(take)->chain;
+    const auto& chain = s.tracks.find(track)->chain;
+    // Ordinary piano rolls never need to load a plug-in for this query.
+    const auto generated = [&](model::Id id) { return isMusicInstrument(s.fx.find(id)->plugin); };
+    if (std::none_of(tc.begin(), tc.end(), generated) &&
+        std::none_of(chain.begin(), chain.end(), generated))
+        return;
+    std::set<midi::Knob> seen;
+    for (const auto* path : {&tc, &chain}) {
+        const bool bus = path == &chain && s.tracks.find(track)->chainMidi == model::ChainMidi::Bus;
+        for (auto id : *path) {
+            const auto& fx = *s.fx.find(id);
+            if (fx.offline) continue;
+            if (!generated(id)) {
+                if (bus) {
+                    if (!fx.bypass && fx.midiOutput == model::MidiOutputMode::Replace) {
+                        const auto sends = app.fxOutputsNotes(id, fx);
+                        if (sends && *sends) return;
+                    }
+                } else {
+                    const auto accepts = app.fxAcceptsNotes(id, fx);
+                    if (accepts && *accepts) return;
+                }
+                continue;
+            }
+            if (fx.bypass) {
+                if (!bus) return;
+                continue;
+            }
+            auto schema = app.fxSchema(fx);
+            if (!schema) continue;
+            auto list = app.fxParams(fx);
+            if (!list) continue;
+            if (!result.find("turn_fx")) result["turn_fx"] = id.str();
+            const auto* stored = fx.patch ? fx.patch->find("params") : nullptr;
+            for (const auto& [knob, param] : turnParams(*schema, *list)) {
+                if (!seen.insert(knob).second) continue;
+                const auto* base = stored ? stored->find(knob.key) : nullptr;
+                result["knobs"].push_back(json::Value::object(
+                    {{"knob", model::toJson(knob)},
+                     {"fx", id.str()},
+                     {"base", base && base->isNumber() ? base->asDouble() : param.initial}}));
+            }
+            if (!bus) return;
+        }
+    }
+}
+
+// A revision protects matching gestures on this channel, including
+// alternative takes and clips. The test is independent of mute, bypass,
+// current playback and the availability of third-party plug-ins at replay.
+// A take with its own music instrument has its own destination.
+std::set<midi::Knob> channelTurns(const model::Session& s, model::Id track) {
+    std::set<model::Id> seen;
+    std::set<midi::Knob> knobs;
+    const auto collect = [&](const auto& owners) {
+        for (const auto& row : owners) {
+            if (row.value->track != track) continue;
+            for (const auto& id : row.value->takes) {
+                const auto* take = s.takes.find(id);
+                if (!take || !take->source || take->source->kind != model::Kind::Midi) continue;
+                if (std::any_of(take->chain.begin(), take->chain.end(),
+                                [&](auto fx) { return isMusicInstrument(s.fx.find(fx)->plugin); }))
+                    continue;
+                if (!seen.insert(*take->source).second) continue;
+                const auto* source = s.midi.find(*take->source);
+                if (!source) continue;
+                for (const auto& n : source->sequence.notes)
+                    for (const auto& turn : n.turns) knobs.insert(*turn.knob);
+            }
+        }
+    };
+    collect(s.items);
+    collect(s.clips);
+    return knobs;
+}
+}  // namespace supple::engine::detail

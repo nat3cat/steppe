@@ -71,11 +71,8 @@ Result<Part> capture(const model::Session& s, Id id) {
     result.ignoredSysex = controls.ignoredSysex;
     // An event strictly inside the item can round onto its right edge.
     // Keep a one-tick attack, as the engine keeps a one-sample attack.
+    result.ignoredTurns = static_cast<int>(seq.clearTurns());
     for (auto& n : seq.notes) {
-        // Knob turns belong to the instrument that played them. Count each
-        // sounding note that had any before equal plain unisons merge.
-        if (!n.turns.empty()) ++result.ignoredTurns;
-        n.turns.clear();
         n.start = std::clamp<std::int64_t>(n.start, 0, seq.length - 1);
         n.length = std::clamp<std::int64_t>(n.length, 1, seq.length - n.start);
     }

@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Edit a MIDI item's notes and CCs: move, resize, quantize, fit to key or chord.
 
-ops run in order and are one undo step. notes: indices into midi.notes' list as it was before this command (every op refers to that list, so later ops are not affected by earlier removals). Beats are from the item's start. add {pitch, start, length, velocity?, channel?}; remove {notes}; move {notes, beats?, semitones?}; resize {notes, length? | length_delta? | start_delta?}; velocity {notes, velocity? and/or velocity_delta?}; quantize {notes? (all), grid (beats, on the project's grid, at the note's place in the item's roll), strength? 0-1, ends?}; cc.set {number, points [{beat, value}], channel?}; cc.clear {number, from?, to?}. Scale ops read the context track (key.set, chord.set) at the project beat each note starts, in the order of the ops: transpose_degrees {notes, degrees, key?} moves notes by scale degrees (a pitch outside the scale first goes down to the scale); snap_to_scale {notes? (all), mode? nearest|down|up, key?} moves notes outside the scale to it (nearest: a tie goes down); fit_to_chord {notes? (all), chord?} moves each note to the nearest tone of the chord (a tie goes down; a slash bass counts). key is "Eb major", chord is "Cm7"; given, they replace the context. A note that is looped or shared by another item in a different key or chord is refused with midi.context_varies; none holding is midi.no_key or midi.no_chord. On a clip they read the clip's own context (the key and chords it was written against, clip.set {context}) at the clip beat each note sounds, never the project's. On an item whose take follows (take.set {follow}) they read the take's own context at each note's context beat, and act on the notes as written: the answer says acts_on: "written" when some heard note sounds otherwise (take.bake writes what sounds). Returns the new indices of the notes the ops added or changed (to keep a selection).
+ops run in order and are one undo step. notes: indices into midi.notes' list as it was before this command (every op refers to that list, so later ops are not affected by earlier removals). Beats are from the item's start. add {pitch, start, length, velocity?, channel?, turns?} accepts the turns from midi.notes. turn {notes, knob, amount | delta | clear:true} uses the knob object from midi.notes with knobs:true. Give a signed amount in the knob's units, up to its full range. A delta stops at the range limits. Zero amount clears a turn. clear:true without knob clears every turn on those notes. remove {notes}; move {notes, beats?, semitones?}; resize {notes, length? | length_delta? | start_delta?}; velocity {notes, velocity? and/or velocity_delta?}; quantize {notes? (all), grid (beats, on the project's grid, at the note's place in the item's roll), strength? 0-1, ends?}; cc.set {number, points [{beat, value}], channel?}; cc.clear {number, from?, to?}. Scale ops read the context track (key.set, chord.set) at the project beat each note starts, in the order of the ops: transpose_degrees {notes, degrees, key?} moves notes by scale degrees (a pitch outside the scale first goes down to the scale); snap_to_scale {notes? (all), mode? nearest|down|up, key?} moves notes outside the scale to it (nearest: a tie goes down); fit_to_chord {notes? (all), chord?} moves each note to the nearest tone of the chord (a tie goes down; a slash bass counts). key is "Eb major", chord is "Cm7"; given, they replace the context. A note that is looped or shared by another item in a different key or chord is refused with midi.context_varies; none holding is midi.no_key or midi.no_chord. On a clip they read the clip's own context (the key and chords it was written against, clip.set {context}) at the clip beat each note sounds, never the project's. On an item whose take follows (take.set {follow}) they read the take's own context at each note's context beat, and act on the notes as written: the answer says acts_on: "written" when some heard note sounds otherwise (take.bake writes what sounds). Returns the new indices of the notes the ops added or changed (to keep a selection).
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -22,7 +22,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `item` | string |  |  |  | Item or clip id, e.g. "it_1" or "cl_1". |
 | `ops` | array |  |  |  |  |
-| `ops[].op` | string |  |  |  | One of: add, remove, move, resize, velocity, quantize, cc.set, cc.clear, transpose_degrees, snap_to_scale, fit_to_chord. |
+| `ops[].op` | string |  |  |  | One of: add, remove, move, resize, velocity, turn, quantize, cc.set, cc.clear, transpose_degrees, snap_to_scale, fit_to_chord. |
 | `ops[].notes` | array |  |  |  |  |
 | `ops[].pitch` | integer |  | 0.0..127.0 |  |  |
 | `ops[].start` | number |  |  |  |  |
@@ -34,6 +34,11 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `ops[].length_delta` | number |  |  |  |  |
 | `ops[].start_delta` | number |  |  |  |  |
 | `ops[].velocity_delta` | integer |  | -127.0..127.0 |  |  |
+| `ops[].turns` | array |  |  |  |  |
+| `ops[].knob` | object |  |  |  |  |
+| `ops[].amount` | number |  |  |  |  |
+| `ops[].delta` | number |  |  |  |  |
+| `ops[].clear` | boolean |  |  |  |  |
 | `ops[].grid` | number |  |  |  |  |
 | `ops[].strength` | number |  | 0.0..1.0 |  |  |
 | `ops[].ends` | boolean |  |  |  |  |
@@ -52,6 +57,10 @@ Kind: `edit`. Exposure: `mcp-exec`.
 {}
 
 ```
+
+### Errors
+
+- `midi.turn`: invalid knob or offset for these notes Hint: read midi.notes with knobs:true and use a matching knob and signed amount
 
 ### Examples
 
@@ -138,6 +147,10 @@ Kind: `query`. Exposure: `mcp-tool`.
   "properties": {
     "text": {
       "type": "string"
+    },
+    "ignored_turns": {
+      "type": "integer",
+      "description": "Notes whose knob turns the notation omits. Read them with midi.notes."
     },
     "context": {
       "type": "object",
@@ -355,7 +368,7 @@ Result:
 
 List a MIDI item's or clip's notes and CC points (beats from its start).
 
-Notes are in a fixed order (by start, then pitch); midi.edit refers to them by their position in this list. start/length/beat are in beats from the item's start; channel is 1-16 (omitted for 1). pooled: other items share this MIDI, and edits change them too. For writing whole phrases, midi.write with notation is usually better. Errors: midi.sounding_clip (sounding on a clip: what it sounds as depends on where it is launched).
+Notes are in a fixed order (by start, then pitch); midi.edit refers to them by their position in this list. start/length/beat are in beats from the item's start; channel is 1-16 (omitted for 1). pooled: other items share this MIDI, and edits change them too. A note with per-strike settings has turns [{knob,amount}]. Ask for knobs to list the current instrument's knob descriptors and saved settings. Errors: midi.sounding_clip (sounding on a clip: what it sounds as depends on where it is launched).
 
 Kind: `query`. Exposure: `mcp-exec`.
 
@@ -364,6 +377,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `item` | string |  |  |  | Item or clip id, e.g. "it_1" or "cl_1". |
+| `knobs` | boolean |  |  | false | Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when available. Any turn whose knob is absent stays on the note but is inactive. |
 | `sounding` | boolean |  |  | false | Add each note's sounding pitch as `sounds` (a following take's notes as they play; the first pass of a looped item, and differs_by_pass when later passes differ). `pitch` stays the written one. A clip is refused: midi.sounding_clip. |
 
 ### Result
@@ -518,7 +532,7 @@ Result:
 
 Replace an item's or clip's MIDI with notation (keeping its place and length).
 
-The item or clip keeps its length: notation longer than it is stored but does not play past its end, and midi.beyond_length warns. Lengthen it first (item.set length, clip.set length), or write the notation to fit. The notes are stored as written: on a take that follows (take.set {follow}) its context and follow stay, so the new notes sound as the context says, and the answer's follows says key or chords. Chord symbols in the text do not change a take's context (take.set does).
+The item or clip keeps its length: notation longer than it is stored but does not play past its end, and midi.beyond_length warns. Lengthen it first (item.set length, clip.set length), or write the notation to fit. The notes are stored as written: on a take that follows (take.set {follow}) its context and follow stay, so the new notes sound as the context says, and the answer's follows says key or chords. Chord symbols in the text do not change a take's context (take.set does). Notation has no knob turns. Use midi.edit on turned notes. Replacing them with notation requires discard_turns:true.
 
 Kind: `edit`. Exposure: `mcp-tool`.
 
@@ -528,6 +542,7 @@ Kind: `edit`. Exposure: `mcp-tool`.
 | --- | --- | --- | --- | --- | --- |
 | `item` | string |  |  |  | Item or clip id, e.g. "it_1" or "cl_1". |
 | `notation` | string |  |  |  |  |
+| `discard_turns` | boolean |  |  | false | Allow replacing notes that carry knob turns. |
 
 ### Result
 
@@ -550,6 +565,10 @@ Kind: `edit`. Exposure: `mcp-tool`.
 }
 
 ```
+
+### Errors
+
+- `midi.turn`: the original performance contains knob turns Hint: use midi.edit to preserve them, or discard_turns:true to remove them
 
 ### Examples
 

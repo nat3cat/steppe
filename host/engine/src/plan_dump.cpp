@@ -783,9 +783,9 @@ void dumpHardwareSlot(Dump& d, std::string_view a, const MixSlots::HardwareValue
 }  // namespace
 
 std::string dumpPlan(const Plan& p) {
-    [[maybe_unused]] const auto& [pool, buffers, sessionVersion, generation, nodes, mainMaster,
-                                  outputs, monitoredOutputs, edges, modEdges, modOffsets,
-                                  modOffsetOf, nodeIndex, consoleEncode, consoleDecode,
+    [[maybe_unused]] const auto& [sourceNotes, pool, buffers, sessionVersion, generation, nodes,
+                                  mainMaster, outputs, monitoredOutputs, edges, modEdges,
+                                  modOffsets, modOffsetOf, nodeIndex, consoleEncode, consoleDecode,
                                   masterPlayrate, rateEnvelope, rateEnabled, rateStretch, syncPlan,
                                   syncRate, timelines, previousTimelines, rateControl,
                                   preparedRateBoundary, rateHandDevice, rateSeekSequence,

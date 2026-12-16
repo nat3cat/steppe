@@ -132,11 +132,13 @@ void fillMidiBus(Node& node) SUPPLE_RT {
         b.part = -1;
         b.stages = i < node.midiChain.size() && node.midiChain[i] != 0;
         b.timeline = i < node.midiPreTimeline.size() && node.midiPreTimeline[i] != 0;
+        if (b.timeline && i < node.midiInstrument.size()) b.compiled = node.midiInstrument[i];
         node.midiBus.push_back(b);
     }
 }
 
 void feedMidiBus(Node& node, Stage& st, std::size_t k) SUPPLE_RT {
+    st.turns.bus.clear();
     if (!node.midiBusOn || !accepts(st)) return;  // instrument mode: the target alone
     const bool isTarget = static_cast<int>(k) == node.noteTarget;
     const std::size_t before = st.blockEvents.size();
@@ -165,6 +167,11 @@ void feedMidiBus(Node& node, Stage& st, std::size_t k) SUPPLE_RT {
                 e.noteId >= 0 && e.noteId <= std::numeric_limits<std::int32_t>::max() - kBusNoteBase
                     ? kBusNoteBase + e.noteId
                     : -1;
+            // Both the bus and the stage's stable time sort preserve the
+            // arrival order of these onsets, even with automation in between.
+            if (e.kind == host::Event::Kind::NoteOn && e.noteId >= kBusNoteBase &&
+                !st.turns.notes.empty())
+                st.turns.bus.push_back(b.compiled);
         } else if (e.kind == host::Event::Kind::Midi) {
             const std::uint8_t msgSize = shortMidiLength(e.midi[0]);
             if (e.port < 0 || msgSize == 0 || (msgSize > 1 && e.midi[1] >= 0x80) ||

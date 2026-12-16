@@ -2322,4 +2322,71 @@ TEST_CASE("music instruments: the bridge and oversampling carry addressed turns"
     k.app->stopEngine();
 }
 
+TEST_CASE("music instruments: a turn protects its knob in either merge direction") {
+    if (!fs::exists(kPlayer)) return;
+    for (const bool reviseFirst : {false, true}) {
+        CAPTURE(reviseFirst);
+        Keys k;
+        auto args = k.keys();
+        args["source"] =
+            "local g=knob('Colour',.25,0,1)\n"
+            "local v=instrument('Glass',sine(pitch)*decay(g))\nplay(v,0,60,.5)";
+        auto made = k.run("music.instrument", args);
+        const auto fx = made["fx"];
+        const auto owner = Value::object({{"item", made["item"]}, {"knobs", true}});
+        auto list = k.run("midi.notes", owner);
+        REQUIRE(list["knobs"].size() == 1);
+        CHECK(list["turn_fx"] == fx);
+        auto& knob = list["knobs"].asArray()[0];
+        CHECK(knob.find("fx")->asString() == fx.asString());
+        CHECK(knob.find("base")->asDouble() == .25);
+        auto set = [&] {
+            k.run("midi.edit",
+                  Value::object({{"item", made["item"]},
+                                 {"ops", json::Array{Value::object({{"op", "turn"},
+                                                                    {"knob", *knob.find("knob")},
+                                                                    {"notes", json::Array{0}},
+                                                                    {"amount", .6}})}}}));
+        };
+        auto rename = [&] { return revision(k, fx, {replaceText("\"Colour\"", "\"Colour!\"")}); };
+        auto change = [&] { k.run("music.instrument", rename()); };
+        k.run("branch.create", Value::object({{"name", "other"}}));
+        if (reviseFirst)
+            change();
+        else
+            set();
+        k.run("branch.switch", Value::object({{"name", "main"}}));
+        if (reviseFirst)
+            set();
+        else
+            change();
+        const auto version = k.app->head().version;
+        auto merge = Value::object({{"from", "other"}});
+        CHECK(requireError(k.call("branch.merge", merge)).code == "branch.conflict");
+        CHECK(k.app->head().version == version);
+        if (!reviseFirst) {
+            k.run("history.undo");
+            k.run("music.instrument", revision(k, fx, {replaceText("sine(", "triangle(")}));
+            CHECK_FALSE(k.run("branch.merge", merge)["fast_forward"].asBool());
+        }
+        auto row = k.run("midi.notes", owner);
+        REQUIRE(row["notes"].asArray()[0]["turns"].size() == 1);
+        CHECK(row["notes"].asArray()[0]["turns"].asArray()[0]["amount"] == .6);
+        CHECK(requireError(k.call("music.instrument", rename())).code == "music.connected");
+        CHECK(requireError(k.call("music.instrument",
+                                  revision(k, fx, {replaceText("0.25, 0, 1", "0.25, 0, 2")})))
+                  .code == "music.connected");
+        k.run("music.instrument", revision(k, fx, {replaceText("0.25, 0, 1", "0.35, 0, 1")}));
+        auto after = k.run("midi.notes", owner);
+        CHECK(after["knobs"].asArray()[0]["base"].asDouble() == doctest::Approx(.35));
+        CHECK(after["notes"] == row["notes"]);
+        k.run("midi.edit",
+              Value::object(
+                  {{"item", made["item"]},
+                   {"ops", json::Array{Value::object(
+                               {{"op", "turn"}, {"notes", json::Array{0}}, {"clear", true}})}}}));
+        change();
+    }
+}
+
 }  // namespace

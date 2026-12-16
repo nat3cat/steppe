@@ -4,6 +4,7 @@
 #pragma once
 
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -84,6 +85,10 @@ struct Sequence {
     std::vector<Control> controls;
     std::vector<Sysex> sysex;
 
+    // For destinations with no notion of an instrument knob. Count once
+    // per note, before canonicalization merges identical plain unisons.
+    std::size_t turnedNotes() const;
+    std::size_t clearTurns();
     void canonicalize();
     friend bool operator==(const Sequence&, const Sequence&) = default;
 };

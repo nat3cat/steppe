@@ -320,6 +320,7 @@ Result<std::vector<std::uint8_t>> writeSmf(
         return invalid("Item length ends before an event.",
                        "Extend the item length past every event.");
     Sequence sequence = source;
+    sequence.clearTurns();
     sequence.canonicalize();
     std::vector<Event> events;
     for (const auto& [tick, meter] : meters) {

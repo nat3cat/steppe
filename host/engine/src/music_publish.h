@@ -99,13 +99,15 @@ struct Live {
     std::string materialHash;
     std::string origin;
     std::vector<std::string> compatible;  // keys safe for existing connections
+    std::vector<midi::Knob> displaced;    // knob identities lost in a revision
     std::optional<Export> file;
     std::optional<model::MidiSource> phrase;
     json::Value params = json::Value::object();
     std::vector<std::string> warnings;
 };
 Status prepareRevision(const Request& work, const music::Score& score, Live& live);
-Status checkRevision(const model::Session& song, Id fx, const std::vector<std::string>& compatible);
+Status checkRevision(const model::Session& song, Id fx, const std::vector<std::string>& compatible,
+                     const std::vector<midi::Knob>& displaced);
 Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
                         const Request& work, const Live& live, json::Value& result);
 void registerRevision(cmd::Registry& registry);

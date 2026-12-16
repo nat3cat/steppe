@@ -240,6 +240,7 @@ Result<std::string> decompile(const midi::Sequence& source, const DecompileOptio
                      {},
                      "Use PPQ 1..32767 and length at least the last event end."};
     midi::Sequence s = source;
+    s.clearTurns();
     s.canonicalize();
     Timeline time{s.ppq, options};
     std::int64_t checkedUntil = 0;

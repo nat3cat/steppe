@@ -20,6 +20,21 @@ bool NoteLess::operator()(const Note& a, const Note& b) const {
            std::tie(b.start, b.pitch, b.channel, b.length, b.velocity, b.offVelocity, b.turns);
 }
 
+std::size_t Sequence::turnedNotes() const {
+    return static_cast<std::size_t>(std::count_if(
+        notes.begin(), notes.end(), [](const Note& note) { return !note.turns.empty(); }));
+}
+
+std::size_t Sequence::clearTurns() {
+    std::size_t count = 0;
+    for (auto& n : notes)
+        if (!n.turns.empty()) {
+            ++count;
+            n.turns.clear();
+        }
+    return count;
+}
+
 void Sequence::canonicalize() {
     for (auto& n : notes)
         if (n.turns.size() > 1) std::sort(n.turns.begin(), n.turns.end());

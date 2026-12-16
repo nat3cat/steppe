@@ -545,6 +545,10 @@ Kind: `action`. Exposure: `mcp-exec`.
     "notes": {
       "type": "integer"
     },
+    "ignored_turns": {
+      "type": "integer",
+      "description": "Notes with instrument knob turns that MIDI files cannot store. Render audio to keep their sound."
+    },
     "warnings": {
       "type": "array",
       "items": {

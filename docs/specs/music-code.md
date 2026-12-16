@@ -799,8 +799,11 @@ supplies its own defaults. An explicit `input` replaces the recording.
 
 Check the revised voice against the original, then check again against
 the current session at publication. Each parameter used by an envelope,
-modulation route or MIDI learn binding must keep its key, display name
-and range, even with the connection disabled. The four built-in keyboard
+modulation route, MIDI learn binding or matching piano-roll turn must
+keep its key, display name and range, even with the connection disabled.
+Check the track's takes and clips, including alternatives, except for
+takes with their own music instrument. Check both directions of a
+branch merge when a producer adds a turn while another revises the voice. The four built-in keyboard
 controls have reserved keys. Their display labels can gain or lose a
 qualifier when a user knob shares the name. For an incompatible change
 return `music.connected` naming the connection and parameter. Warn about a

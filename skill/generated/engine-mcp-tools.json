@@ -833,7 +833,7 @@
   {
     "name": "midi_write",
     "title": "Replace an item's or clip's MIDI with notation (keeping its place and length).",
-    "description": "The item or clip keeps its length: notation longer than it is stored but does not play past its end, and midi.beyond_length warns. Lengthen it first (item.set length, clip.set length), or write the notation to fit. The notes are stored as written: on a take that follows (take.set {follow}) its context and follow stay, so the new notes sound as the context says, and the answer's follows says key or chords. Chord symbols in the text do not change a take's context (take.set does). See describe for errors and examples.",
+    "description": "The item or clip keeps its length: notation longer than it is stored but does not play past its end, and midi.beyond_length warns. Lengthen it first (item.set length, clip.set length), or write the notation to fit. The notes are stored as written: on a take that follows (take.set {follow}) its context and follow stay, so the new notes sound as the context says, and the answer's follows says key or chords. Chord symbols in the text do not change a take's context (take.set does). Notation has no knob turns. Use midi.edit on turned notes. Replacing them with notation requires discard_turns:true. See describe for errors and examples.",
     "inputSchema": {
       "type": "object",
       "title": "midi_write_args",
@@ -845,6 +845,11 @@
         },
         "notation": {
           "type": "string"
+        },
+        "discard_turns": {
+          "type": "boolean",
+          "description": "Allow replacing notes that carry knob turns.",
+          "default": false
         }
       },
       "required": ["item", "notation"],

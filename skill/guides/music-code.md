@@ -453,9 +453,26 @@ play(reed, 1, "A4", 2, {turn={Scoop=2}})
   instrument knob to change the whole phrase while the differences
   between notes stay audible. A MIDI file or a captured `part()` leaves
   out the turns. Share a render to let somebody hear the result.
-- [The four-bar Glasshouse lead](../../docs/demos/glasshouse/mouth.lua)
-  turns **Scoop**, **Vowel** and **Word** together, keeping a single
-  playable instrument for all fourteen syllables.
+
+To change the slide of just the second piano-roll note, call
+`midi.notes {item, knobs:true}`. Find **Scoop** in `knobs` and copy its
+`knob` object into the edit. For the reed above, this moves the slide
+one semitone up from wherever it was.
+
+```json
+{"command":"midi.edit","args":{"item":"it_1","ops":[
+  {"op":"turn","notes":[1],"knob":{"key":"scoop","name":"Scoop","min":-5,"max":5},"delta":1}
+]}}
+```
+
+Use `amount` to set the offset directly, or `clear:true` to return
+to the player's setting. Read the notes again after an edit. Identical
+unisons can merge, changing their indices. The turn stays with the note
+even if you move it to a track that cannot play it.
+
+[The four-bar Glasshouse lead](../../docs/demos/glasshouse/mouth.lua)
+turns **Scoop**, **Vowel** and **Word** together, keeping a single
+playable instrument for all fourteen syllables.
 
 ## Bend a string while it rings
 

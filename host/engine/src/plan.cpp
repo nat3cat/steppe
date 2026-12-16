@@ -21,6 +21,68 @@ std::atomic<std::uint64_t> gChunkRings{0};
 std::uint64_t chunkRingAllocations() { return gChunkRings.load(std::memory_order_relaxed); }
 void countChunkRing() { gChunkRings.fetch_add(1, std::memory_order_relaxed); }
 
+// A plan can change between a note-on and its release. Most strikes have
+// a unique address. For unisons, preserve unchanged notes first, then
+// pair the remaining edits in canonical order. An offset or velocity
+// edit takes effect at the next attack, while the new gate applies now.
+const NoteSource* rebindStrike(const Stage& old, const Stage& next, std::int32_t id) SUPPLE_RT {
+    if (id < 0 || static_cast<std::size_t>(id) >= old.noteSources.size()) return nullptr;
+    const auto& from = old.noteSources[static_cast<std::size_t>(id)];
+    if (from.id < 0) return nullptr;
+    const auto address = from.addressWithoutOrdinal();
+    const auto group = [&](const Stage& stage) {
+        const auto& index = stage.noteSourceIndex;
+        const auto first = std::lower_bound(
+            index.begin(), index.end(), address,
+            [](const auto& note, const auto& key) { return note.addressWithoutOrdinal() < key; });
+        auto end = first;
+        if (first != index.end() && first->addressWithoutOrdinal() == address) {
+            ++end;
+            if (end != index.end() && end->addressWithoutOrdinal() == address)
+                end = std::upper_bound(end, index.end(), address,
+                                       [](const auto& key, const auto& note) {
+                                           return key < note.addressWithoutOrdinal();
+                                       });
+        }
+        return std::span<const NoteSource>(first, end);
+    };
+    const auto now = group(next);
+    if (now.empty()) return nullptr;
+    if (now.size() == 1 && !from.unison) return &now.front();
+    const auto was = group(old);
+    const auto less = [](const NoteSource& a, const NoteSource& b) {
+        if (!a.written || !b.written) return !a.written && b.written;
+        return midi::NoteLess{}(*a.written, *b.written);
+    };
+    // Bound the merge to the player's maximum polyphony. In larger
+    // unisons keep the exact matches only, including repeated equal rows.
+    constexpr std::size_t limit = 64;
+    if (was.size() > limit || now.size() > limit) {
+        const auto [a, z] = std::equal_range(was.begin(), was.end(), from, less);
+        const auto [b, e] = std::equal_range(now.begin(), now.end(), from, less);
+        const auto i = std::lower_bound(a, z, from.ordinal, [](const NoteSource& x, auto ordinal) {
+            return x.ordinal < ordinal;
+        });
+        const auto nth = i - a;
+        return nth < e - b ? &b[nth] : nullptr;
+    }
+    std::array<const NoteSource*, limit> added;
+    std::size_t removed = 0, count = 0, rank = limit;
+    auto b = now.begin();
+    for (const auto& a : was) {
+        while (b != now.end() && less(*b, a)) added[count++] = &*b++;
+        if (b != now.end() && !less(a, *b)) {
+            if (a.id == id) return &*b;
+            ++b;
+        } else {
+            if (a.id == id) rank = removed;
+            ++removed;
+        }
+    }
+    while (b != now.end()) added[count++] = &*b++;
+    return rank < count ? added[rank] : nullptr;
+}
+
 namespace {
 void locateEdge(Edge& edge, bool restart) SUPPLE_RT {
     if (restart || !edge.preserveDelayOnLocate) edge.delay.clear();
@@ -526,27 +588,12 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
                                     carried.live = false;
                                 }
                             } else if (carried.sourceId >= 0) {
-                                NoteSource source;
-                                source.origin = carried.origin;
-                                source.port = carried.port;
-                                source.channel = carried.channel;
-                                source.key = carried.key;
-                                source.ordinal = carried.sourceOrdinal;
-                                // A launched clip's note, or a following take's,
-                                // sounds at the key its context gave it (ADR-0098
-                                // X4, X4c): its address holds its written key, which
-                                // its origin keeps, so each note of a chord is found
-                                // as itself (review round 86 H1).
-                                auto found = std::lower_bound(st.noteSourceIndex.begin(),
-                                                              st.noteSourceIndex.end(), source,
-                                                              [](const auto& a, const auto& b) {
-                                                                  return a.address() < b.address();
-                                                              });
-                                if (found != st.noteSourceIndex.end() &&
-                                    found->address() == source.address())
+                                if (const auto* found = rebindStrike(os, st, carried.sourceId)) {
                                     carried.sourceId = found->id;
-                                else
+                                    carried.origin = found->origin;
+                                } else {
                                     carried.release = true;
+                                }
                             }
                             st.voices.push_back(carried);
                         }

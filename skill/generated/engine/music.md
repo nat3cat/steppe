@@ -507,6 +507,11 @@ Kind: `edit`. Exposure: `internal`.
 | `sound.params` | object |  |  | {} |  |
 | `sound.learn` | array |  |  | [] |  |
 | `compatible` | array |  |  |  |  |
+| `displaced` | array |  |  | [] |  |
+| `displaced[].key` | string |  |  |  |  |
+| `displaced[].name` | string |  |  |  |  |
+| `displaced[].min` | number |  |  |  |  |
+| `displaced[].max` | number |  |  |  |  |
 
 ### Result
 

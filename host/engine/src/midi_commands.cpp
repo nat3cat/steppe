@@ -5,6 +5,7 @@
 #include "heard_midi.h"
 #include "midi_context.h"
 #include "midi_ticks.h"
+#include "midi_turns.h"
 #include "music_midi.h"
 // Note-level MIDI editing (the piano roll's commands, and an agent's when
 // notation is the wrong tool): midi.notes reads an item's notes and CCs in
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
 #include <set>
 #include <tuple>
 
@@ -38,6 +40,7 @@ struct ItemArgs {
 struct NotesArgs {
     std::string item;
     bool sounding = false;  // also each note's sounding pitch (a following take's)
+    bool knobs = false;
 };
 
 enum class OpKind : std::uint8_t {
@@ -46,6 +49,7 @@ enum class OpKind : std::uint8_t {
     Move,
     Resize,
     Velocity,
+    Turn,
     Quantize,
     CcSet,
     CcClear,
@@ -59,12 +63,23 @@ struct CcPoint {
     std::int64_t value = 0;
 };
 
+struct TurnArg {
+    midi::Knob knob;
+    double amount = 0;
+};
+
 struct MidiOp {
     OpKind op = OpKind::Add;
     std::optional<std::vector<std::int64_t>> notes;  // indices in midi.notes order
     // add
     std::optional<std::int64_t> pitch, velocity, channel;
     std::optional<double> start, length;
+    std::optional<std::vector<TurnArg>> turns;
+    // turn: the complete descriptor makes the edit independent of the
+    // current plug-in, including during history replay and paste.
+    std::optional<midi::Knob> knob;
+    std::optional<double> amount, delta;
+    std::optional<bool> clear;
     // move
     std::optional<double> beats;
     std::optional<std::int64_t> semitones;
@@ -181,6 +196,13 @@ json::Value noteJson(const midi::Note& n, const Frame& f) {
                              {"length", roundBeats(static_cast<double>(n.length) / f.ppq / f.rate)},
                              {"velocity", static_cast<std::int64_t>(n.velocity)}});
     if (n.channel) v["channel"] = static_cast<std::int64_t>(n.channel) + 1;
+    if (!n.turns.empty()) {
+        auto turns = json::Value::array();
+        for (const auto& t : n.turns)
+            turns.push_back(
+                json::Value::object({{"knob", model::toJson(*t.knob)}, {"amount", t.amount}}));
+        v["turns"] = std::move(turns);
+    }
     return v;
 }
 
@@ -240,6 +262,44 @@ Result<std::int64_t> noteEnd(const midi::Note& note, const std::string& path) {
         return Error("midi.range", "resulting note exceeds the model's MIDI tick range", path,
                      "shorten the note length or reduce its start position or delta");
     return *end;
+}
+
+// Notes keep a knob's identity even on tracks where it cannot play. An
+// edit must never silently reconnect a same-key knob with a new meaning.
+Status setTurn(midi::Note& note, const std::shared_ptr<const midi::Knob>& knob, double amount,
+               bool delta, const std::string& path) {
+    auto& turns = note.turns;
+    const auto it =
+        std::lower_bound(turns.begin(), turns.end(), knob->key,
+                         [](const auto& turn, const auto& key) { return turn.knob->key < key; });
+    const bool exists = it != turns.end() && it->knob->key == knob->key;
+    if (exists && *it->knob != *knob)
+        return Error("midi.turn", "a note already turns a different knob with this key", path,
+                     "clear the old turn first using its knob from midi.notes");
+    const double range = knob->maximum - knob->minimum;
+    if (!std::isfinite(amount) || (!delta && std::abs(amount) > range))
+        return Error("midi.turn", "the amount exceeds the knob's full range", path,
+                     "give a signed offset up to max minus min, or zero to clear it");
+    if (delta) {
+        const double prior = exists ? it->amount : 0.;
+        const double sum = prior + amount;
+        // Decimal nudges back to centre (.1 + .2 - .3) should clear the
+        // turn. Scale the tolerance to the operands, preserving small offsets.
+        const auto roundoff = 4 * std::numeric_limits<double>::epsilon() *
+                              std::max(std::abs(prior), std::abs(amount));
+        amount = std::abs(sum) <= roundoff ? 0 : std::clamp(sum, -range, range);
+    }
+    if (amount == 0) {
+        if (exists) turns.erase(it);
+    } else if (exists) {
+        it->amount = amount;
+    } else {
+        if (turns.size() >= midi::kMaxTurns)
+            return Error("midi.turn", "a note can turn at most eight knobs", path,
+                         "clear an existing turn before adding one");
+        turns.insert(it, midi::Turn{knob, amount});
+    }
+    return {};
 }
 
 Status applyOp(const MidiOp& op, std::size_t at, std::vector<Working>& notes, std::size_t original,
@@ -307,6 +367,12 @@ Status applyOp(const MidiOp& op, std::size_t at, std::vector<Working>& notes, st
         return out;
     };
     const std::int64_t minLength = std::max<std::int64_t>(1, seq.ppq / 64);
+    if (op.turns && op.op != OpKind::Add)
+        return Error("midi.turn", "turns belongs to add", here + "/turns",
+                     "use op turn to change a knob on existing notes");
+    if (op.op != OpKind::Turn && (op.knob || op.amount || op.delta || op.clear))
+        return Error("midi.turn", "these knob arguments belong to op turn", here,
+                     "use a separate turn operation, or turns on add");
     switch (op.op) {
         case OpKind::Add: {
             if (!op.pitch || !op.start || !op.length)
@@ -327,7 +393,17 @@ Status applyOp(const MidiOp& op, std::size_t at, std::vector<Working>& notes, st
                              here + "/start",
                              "start at " + std::to_string(roundBeats(f.beatOf(0))) + " or later");
             SUPPLE_TRY(noteEnd(n, here + "/length"));
-            notes.push_back({n, true, true});
+            if (op.turns) {
+                std::set<std::string> seen;
+                for (const auto& t : *op.turns) {
+                    if (!seen.insert(t.knob.key).second)
+                        return Error("midi.turn", "duplicate knob in turns", here + "/turns",
+                                     "give one amount for each knob");
+                    SUPPLE_TRY(setTurn(n, std::make_shared<const midi::Knob>(t.knob), t.amount,
+                                       false, here + "/turns"));
+                }
+            }
+            notes.push_back({std::move(n), true, true});
             return {};
         }
         case OpKind::Remove: {
@@ -407,6 +483,30 @@ Status applyOp(const MidiOp& op, std::size_t at, std::vector<Working>& notes, st
                 v += op.velocityDelta.value_or(0);
                 n.velocity = static_cast<std::uint8_t>(std::clamp<std::int64_t>(v, 1, 127));
                 notes[i].touched = true;
+            }
+            return {};
+        }
+        case OpKind::Turn: {
+            const bool clear = op.clear.value_or(false);
+            if ((int(clear) + int(op.amount.has_value()) + int(op.delta.has_value()) != 1) ||
+                (!clear && !op.knob))
+                return Error("midi.turn", "supply a knob and one of amount, delta or clear", here,
+                             "copy the knob from midi.notes with knobs=true, or use clear=true "
+                             "alone for all knobs");
+            auto sel = selection(false);
+            if (!sel) return std::move(sel).error();
+            const auto knob = op.knob ? std::make_shared<const midi::Knob>(*op.knob) : nullptr;
+            for (auto index : *sel) {
+                auto& work = notes[index];
+                if (!knob)
+                    work.note.turns.clear();
+                else if (clear)
+                    std::erase_if(work.note.turns,
+                                  [&](const auto& turn) { return *turn.knob == *knob; });
+                else
+                    SUPPLE_TRY(setTurn(work.note, knob, op.amount.value_or(op.delta.value_or(0.)),
+                                       op.delta.has_value(), here));
+                work.touched = true;
             }
             return {};
         }
@@ -922,24 +1022,32 @@ void registerMidiCommands(cmd::Registry& registry) {
             "Notes are in a fixed order (by start, then pitch); midi.edit refers to them by their "
             "position in this list. start/length/beat are in beats from the item's start; channel "
             "is 1-16 (omitted for 1). pooled: other items share this MIDI, and edits change them "
-            "too. For writing whole phrases, midi.write with notation is usually better. Errors: "
+            "too. A note with per-strike settings has turns [{knob,amount}]. Ask for knobs "
+            "to list the current instrument's knob descriptors and saved settings. Errors: "
             "midi.sounding_clip (sounding on a clip: what it sounds as depends on where it is "
             "launched).";
         c.tags = {"midi"};
         c.errors = {{"midi.sounding_clip", "sounding was asked of a clip",
                      "launch.state says how a launched clip follows; lay the clip on the "
                      "timeline (item.add {clip}) to read what sounds"}};
-        c.args = schema::object<NotesArgs>("midi_notes_args")
-                     .field("item", &NotesArgs::item, ownerIdArg())
-                     .field("sounding", &NotesArgs::sounding,
-                            schema::boolean().doc("Add each note's sounding pitch as `sounds` "
-                                                  "(a following take's notes as they play; the "
-                                                  "first pass of a looped item, and "
-                                                  "differs_by_pass when later passes differ). "
-                                                  "`pitch` stays the written one. A clip is "
-                                                  "refused: midi.sounding_clip."))
-                     .defaultValue(false)
-                     .build();
+        c.args =
+            schema::object<NotesArgs>("midi_notes_args")
+                .field("item", &NotesArgs::item, ownerIdArg())
+                .field("knobs", &NotesArgs::knobs,
+                       schema::boolean().doc(
+                           "Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when "
+                           "available. "
+                           "Any turn whose knob is absent stays on the note but is inactive."))
+                .defaultValue(false)
+                .field("sounding", &NotesArgs::sounding,
+                       schema::boolean().doc("Add each note's sounding pitch as `sounds` "
+                                             "(a following take's notes as they play; the "
+                                             "first pass of a looped item, and "
+                                             "differs_by_pass when later passes differ). "
+                                             "`pitch` stays the written one. A clip is "
+                                             "refused: midi.sounding_clip."))
+                .defaultValue(false)
+                .build();
         c.examples = {
             {"Notes of a MIDI item", j(R"({"item": "it_1"})"),
              j(R"({"item": "it_1", "ppq": 960, "length": "<any>", "position": "<any>", "notes": "<any>", "cc": "<any>"})"),
@@ -960,7 +1068,10 @@ void registerMidiCommands(cmd::Registry& registry) {
                              "/sounding",
                              "launch.state says how a launched clip follows; lay it on the "
                              "timeline (item.add {clip}) to read what sounds");
-            return describe(s, *t, a.sounding);
+            auto out = describe(s, *t, a.sounding);
+            if (out && a.knobs)
+                detail::describeKnobs(ctx.service<EngineApp>(), s, t->item, t->take, *out);
+            return out;
         };
         addChecked(registry, std::move(c));
     }
@@ -972,7 +1083,12 @@ void registerMidiCommands(cmd::Registry& registry) {
             "ops run in order and are one undo step. notes: indices into midi.notes' list as it "
             "was before this command (every op refers to that list, so later ops are not "
             "affected by earlier removals). Beats are from the item's start. add {pitch, start, "
-            "length, velocity?, channel?}; remove {notes}; move {notes, beats?, semitones?}; "
+            "length, velocity?, channel?, turns?} accepts the turns from midi.notes. "
+            "turn {notes, knob, amount | delta | clear:true} uses the knob object from "
+            "midi.notes with knobs:true. Give a signed amount in the knob's units, up to its "
+            "full range. A delta stops at the range limits. Zero amount clears a turn. "
+            "clear:true without knob clears every turn on those notes. "
+            "remove {notes}; move {notes, beats?, semitones?}; "
             "resize {notes, length? | length_delta? | start_delta?}; velocity {notes, velocity? "
             "and/or velocity_delta?}; quantize {notes? (all), grid (beats, on the project's grid, "
             "at "
@@ -1001,6 +1117,12 @@ void registerMidiCommands(cmd::Registry& registry) {
                          .field("beat", &CcPoint::beat)
                          .field("value", &CcPoint::value, schema::integer().range(0, 127))
                          .build();
+        c.errors = {{"midi.turn", "invalid knob or offset for these notes",
+                     "read midi.notes with knobs:true and use a matching knob and signed amount"}};
+        const auto turn = schema::object<TurnArg>("note_turn")
+                              .field("knob", &TurnArg::knob, model::schemaOf<midi::Knob>())
+                              .field("amount", &TurnArg::amount)
+                              .build();
         auto opSchema =
             schema::object<MidiOp>("midi_op")
                 .field("op", &MidiOp::op,
@@ -1009,6 +1131,7 @@ void registerMidiCommands(cmd::Registry& registry) {
                                                     {OpKind::Move, "move"},
                                                     {OpKind::Resize, "resize"},
                                                     {OpKind::Velocity, "velocity"},
+                                                    {OpKind::Turn, "turn"},
                                                     {OpKind::Quantize, "quantize"},
                                                     {OpKind::CcSet, "cc.set"},
                                                     {OpKind::CcClear, "cc.clear"},
@@ -1026,6 +1149,11 @@ void registerMidiCommands(cmd::Registry& registry) {
                 .field("length_delta", &MidiOp::lengthDelta)
                 .field("start_delta", &MidiOp::startDelta)
                 .field("velocity_delta", &MidiOp::velocityDelta, schema::integer().range(-127, 127))
+                .field("turns", &MidiOp::turns, schema::arrayOf(turn).maxItems(midi::kMaxTurns))
+                .field("knob", &MidiOp::knob, model::schemaOf<midi::Knob>())
+                .field("amount", &MidiOp::amount)
+                .field("delta", &MidiOp::delta)
+                .field("clear", &MidiOp::clear)
                 .field("grid", &MidiOp::grid, schema::number().exclusiveMin(0))
                 .field("strength", &MidiOp::strength, schema::number().range(0, 1))
                 .field("ends", &MidiOp::ends)
@@ -1077,12 +1205,15 @@ void registerMidiCommands(cmd::Registry& registry) {
                     if (!end) return end.error();
                     seq.length = std::max(seq.length, *end);
                 }
+            const auto prior = seq.notes.size();
             seq.canonicalize();
+            const auto merged = prior - seq.notes.size();
             json::Value selected = json::Value::array();
             std::set<std::size_t> seen;
             for (const midi::Note& n : touched) {
-                const auto it = std::find(seq.notes.begin(), seq.notes.end(), n);
-                if (it != seq.notes.end())
+                const auto it =
+                    std::lower_bound(seq.notes.begin(), seq.notes.end(), n, midi::NoteLess{});
+                if (it != seq.notes.end() && *it == n)
                     seen.insert(static_cast<std::size_t>(it - seq.notes.begin()));
             }
             for (std::size_t i : seen) selected.push_back(static_cast<std::int64_t>(i));
@@ -1091,6 +1222,7 @@ void registerMidiCommands(cmd::Registry& registry) {
             music_code::preserveMidi(s, *s.takes.find(t->take), *t->midi, src);
             app.txn().put<model::MidiSource>(t->source, std::move(src));
             auto out = json::Value::object({{"notes", std::move(selected)}});
+            if (merged) out["merged"] = static_cast<std::int64_t>(merged);
             // The pitch-reading ops act on the notes as written; on a following take, say so
             // when some heard note sounds otherwise (what the user hears is not what was edited).
             if (followingTake(s, t->item)) {

@@ -77,6 +77,7 @@ TEST_CASE("turn playback: the last crowded strike fits whole or leaves its neigh
         REQUIRE(block.size() == before + (fits ? 12 : 2));
         REQUIRE(stage.sourceIds.size() == block.size());
         CHECK(stage.voiceDropped == (fits ? 0 : 1));
+        CHECK(stage.turns.dropped == (fits ? 0 : 1));
         CHECK(stage.pendingVoices.empty());
         CHECK(block[before].noteId == 74);
         CHECK(block.back().kind == kOff);

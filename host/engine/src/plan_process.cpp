@@ -501,27 +501,32 @@ void prepareNoteIds(Stage& st) SUPPLE_RT {
     st.sourceIds.resize(st.blockEvents.size(), -1);  // capacity reserved by prepare
     st.pendingVoices.clear();
     for (const auto& voice : st.voices) st.pendingVoices.push_back(voice);
-    std::size_t kept = 0, extra = 0;
+    std::size_t kept = 0, extra = 0, busRead = 0, busKept = 0;
     const auto limit =
         std::min<std::size_t>(host::Instance::kBridgeBlockEvents, st.blockEvents.capacity());
     for (std::size_t i = 0; i < st.blockEvents.size(); ++i) {
         auto event = st.blockEvents[i];
         const auto source = event.noteId;
         if (event.kind == host::Event::Kind::NoteOn) {
+            const bool bus = source >= kBusNoteBase && busRead < st.turns.bus.size();
+            const auto strike = bus ? st.turns.bus[busRead++] : source;
             if (!validNoteOnAddress(event.port, event.channel, event.key, event.noteId) ||
                 !std::isfinite(event.velocity))
                 continue;
             event.velocity = std::clamp(event.velocity, 0.0, 1.0);
             // Budget a strike as a whole and keep room for every later event
             // (especially releases). Use the same threshold on both hosts.
-            const auto count = st.turns.at(source).size();
-            if (st.pendingVoices.size() == st.pendingVoices.capacity() ||
-                (count && kept + extra + (st.blockEvents.size() - i) + count > limit)) {
+            const auto count = st.turns.at(strike).size();
+            const bool overBudget =
+                count && kept + extra + (st.blockEvents.size() - i) + count > limit;
+            if (st.pendingVoices.size() == st.pendingVoices.capacity() || overBudget) {
+                if (overBudget) ++st.turns.dropped;
                 ++st.voiceDropped;
                 continue;
             }
             if (event.noteId >= 0)
                 event.noteId = static_cast<std::int32_t>(st.nextNoteId++ & 0x7fffffffu);
+            if (bus) st.turns.bus[busKept++] = strike;
             extra += count;
             HeldVoice pending{event.noteId, event.port, event.channel, event.key,
                               event.noteId == -1};
@@ -585,7 +590,9 @@ void prepareNoteIds(Stage& st) SUPPLE_RT {
         const auto event = st.blockEvents[kept];
         const auto source = st.sourceIds[kept];
         if (event.kind == host::Event::Kind::NoteOn) {
-            const auto turns = st.turns.at(source);
+            const auto strike =
+                source >= kBusNoteBase && busKept ? st.turns.bus[--busKept] : source;
+            const auto turns = st.turns.at(strike);
             extra -= turns.size();
             auto out = kept + extra;
             for (const auto& turn : turns) {
@@ -645,7 +652,6 @@ void trackVoices(Stage& st, std::array<std::uint8_t, 16 * 128>* held,
                         const auto& source =
                             st.noteSources[static_cast<std::size_t>(voice.sourceId)];
                         voice.origin = source.origin;
-                        voice.sourceOrdinal = source.ordinal;
                     }
                     st.voices.push_back(voice);
                 } else

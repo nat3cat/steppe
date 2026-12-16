@@ -1615,6 +1615,30 @@ and naming. All `edit` unless marked (q) query or (a) action.
   unrolled, notes ending by their item's end; gaps empty, overlaps layered),
   or a lone item's MIDI takes layered into one take; the earliest item, its
   settings and take FX are kept.
+- **Turns on notes** (ADR-0133). `midi.notes {item, knobs:true}` includes
+  available controls in `knobs`. Each entry gives the effect in `fx`,
+  the stored or default value in `base`, and a `knob` object with
+  `key`, `name`, `min` and `max`. The first active player supplies
+  `turn_fx` and the base for any matching layers. These are saved settings.
+  Automation and modulation can move them during playback. Independently
+  of this query option, a note with turns includes `turns`, an array
+  of `{knob, amount}` pairs. The same array works on `midi.edit`'s
+  `add` operation. A turn without a matching player stays on its note.
+  - Use `{op:"turn", notes:[0,3], knob, amount:0.2}` to set two
+    offsets, or `delta:0.2` in place of `amount` to nudge each one.
+    Use the complete descriptor, so the command also works on replay
+    with the player absent. Absolute offsets may span one full range
+    either way. Nudges stop there. Zero clears the turn. `clear:true`
+    removes that knob's offset, or all offsets if the knob is omitted.
+  - A note can turn eight distinct keys. To change a key's meaning,
+    clear its old turn first. A newly identical pair of notes collapses
+    to one. The command reports the number of collapsed notes in `merged`
+    when nonzero.
+  - `midi.get` and Standard MIDI File export leave out turns. They
+    report `ignored_turns` when any notes carry them. Unisons that
+    differed only in their turns can collapse. `midi.write` refuses to
+    replace a turned sequence with `midi.turn` unless given
+    `discard_turns:true`. Use `midi.edit` to preserve the performance.
   There is no separate glue command: `item.consolidate` renders audio and
   merges MIDI (a background action, MIDI-only selections included), and
   `item.heal` rejoins the pieces of one source as an edit.

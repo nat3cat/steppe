@@ -95,7 +95,8 @@ void midiEvents(ClipPlayer& pl, const model::Clip& clip, Id clipId, const model:
                         r,
                         false,
                         static_cast<std::int16_t>(n.pitch)};
-            if (!n.turns.empty()) a.turnRow = static_cast<std::uint32_t>(&n - seq.notes.data()) + 1;
+            a.turned = !n.turns.empty();
+            a.sourceRow = static_cast<std::uint32_t>(&n - seq.notes.data()) + 1;
             a.event.kind = host::Event::Kind::NoteOn;
             a.event.channel = n.channel;
             a.event.key = n.pitch;
@@ -103,7 +104,8 @@ void midiEvents(ClipPlayer& pl, const model::Clip& clip, Id clipId, const model:
             a.event.velocity = n.velocity / 127.0;
             pl.events.push_back(a);
             ClipEvent b = a;
-            b.turnRow = 0;
+            b.sourceRow = 0;
+            b.turned = false;
             b.beat = off;
             b.event.kind = host::Event::Kind::NoteOff;
             b.event.velocity = n.offVelocity / 127.0;

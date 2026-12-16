@@ -1677,9 +1677,12 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
             r.warnings.push_back(node.id.str() + ": MIDI send capacity exceeded: " +
                                  std::to_string(node.midiDropped));
         forEachStage(node, [&](const Stage& st) {
-            if (st.voiceDropped)
+            if (st.turns.dropped)
+                r.warnings.push_back(st.fx.str() + ": dropped " + std::to_string(st.turns.dropped) +
+                                     " strikes with note turns to fit 2048 events per block");
+            if (st.voiceDropped > st.turns.dropped)
                 r.warnings.push_back(st.fx.str() + ": voice tracking capacity exceeded: " +
-                                     std::to_string(st.voiceDropped));
+                                     std::to_string(st.voiceDropped - st.turns.dropped));
             if (st.modDeferred)
                 r.warnings.push_back(st.fx.str() + ": " + std::to_string(st.modDeferred) +
                                      " modulation events waited past their grid point for room "

@@ -1025,6 +1025,7 @@ q = nil
 ---@field channels? integer
 ---@field frames? integer
 ---@field notes? integer
+---@field ignored_turns? integer Notes with instrument knob turns that MIDI files cannot store. Render audio to keep their sound.
 ---@field warnings? table[]
 
 ---@class Steppe.item_heal_args
@@ -1254,6 +1255,7 @@ q = nil
 
 ---@class Steppe.midi_get_result
 ---@field text string
+---@field ignored_turns? integer Notes whose knob turns the notation omits. Read them with midi.notes.
 ---@field context? table
 ---@field follow? string
 ---@field take_context? string
@@ -1268,6 +1270,7 @@ q = nil
 
 ---@class Steppe.midi_notes_args
 ---@field item string Item or clip id, e.g. "it_1" or "cl_1".
+---@field knobs? boolean Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when available. Any turn whose knob is absent stays on the note but is inactive. (default: false)
 ---@field sounding? boolean Add each note's sounding pitch as `sounds` (a following take's notes as they play; the first pass of a looped item, and differs_by_pass when later passes differ). `pitch` stays the written one. A clip is refused: midi.sounding_clip. (default: false)
 
 ---@class Steppe.midi_outputs_set_args
@@ -1284,6 +1287,7 @@ q = nil
 ---@class Steppe.midi_write_args
 ---@field item string Item or clip id, e.g. "it_1" or "cl_1".
 ---@field notation string
+---@field discard_turns? boolean Allow replacing notes that carry knob turns. (default: false)
 
 ---@class Steppe.midi_write_result
 ---@field follows? string
@@ -1556,6 +1560,7 @@ q = nil
 ---@field basis_hash string
 ---@field sound table
 ---@field compatible string[]
+---@field displaced? table[] (default: [])
 
 ---@class Steppe.music_library_get_args
 ---@field name string Program name without .lua.

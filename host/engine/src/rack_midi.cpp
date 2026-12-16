@@ -207,15 +207,8 @@ std::size_t timelineVoices(const std::vector<TimedEvent>& events) {
 
 // An item note's compiled id in the new plan, by its musical identity.
 std::int32_t timelineInput(const Node& old, const Node& node, std::int32_t input) SUPPLE_RT {
-    const auto& sources = old.midiStage.noteSources;
-    if (input < 0 || static_cast<std::size_t>(input) >= sources.size()) return -1;
-    const auto& source = sources[static_cast<std::size_t>(input)];
-    if (source.id < 0) return -1;
-    const auto& index = node.midiStage.noteSourceIndex;
-    const auto found =
-        std::lower_bound(index.begin(), index.end(), source,
-                         [](const auto& a, const auto& b) { return a.address() < b.address(); });
-    return found != index.end() && found->address() == source.address() ? found->id : -1;
+    const auto* found = rebindStrike(old.midiStage, node.midiStage, input);
+    return found ? found->id : -1;
 }
 }  // namespace
 

@@ -65,6 +65,7 @@ struct ItemMoveArgs {
 struct MidiWriteArgs {
     std::string item;
     std::string notation;
+    bool discardTurns = false;
 };
 
 struct MidiWriteResult {
@@ -94,6 +95,7 @@ struct MidiContext {
 };
 struct MidiGetResult {
     std::string text;
+    std::optional<std::int64_t> ignoredTurns;
     std::optional<MidiContext> context;
     std::optional<std::string> follow;       // a clip's or a following take's: none, key or chords
     std::optional<std::string> takeContext;  // a take's lead sheet, in the take's bars
@@ -722,11 +724,18 @@ void registerItemCommands(cmd::Registry& registry) {
             "length, clip.set length), or write the notation to fit. The notes are stored as "
             "written: on a take that follows (take.set {follow}) its context and follow stay, "
             "so the new notes sound as the context says, and the answer's follows says key or "
-            "chords. Chord symbols in the text do not change a take's context (take.set does).";
+            "chords. Chord symbols in the text do not change a take's context (take.set does). "
+            "Notation has no knob turns. Use midi.edit on turned notes. Replacing them with "
+            "notation requires discard_turns:true.";
         c.tags = {"midi"};
+        c.errors = {{"midi.turn", "the original performance contains knob turns",
+                     "use midi.edit to preserve them, or discard_turns:true to remove them"}};
         c.args = schema::object<MidiWriteArgs>("midi_write_args")
                      .field("item", &MidiWriteArgs::item, ownerIdArg())
                      .field("notation", &MidiWriteArgs::notation)
+                     .field("discard_turns", &MidiWriteArgs::discardTurns,
+                            schema::boolean().doc("Allow replacing notes that carry knob turns."))
+                     .defaultValue(false)
                      .build();
         c.result = schema::object<MidiWriteResult>("midi_write_result")
                        .field("follows", &MidiWriteResult::follows)
@@ -748,6 +757,11 @@ void registerItemCommands(cmd::Registry& registry) {
             auto compiled = compileNotationFull(s, a.notation, ownerStartBeat(s, *id));
             if (!compiled) return std::move(compiled).error();
             const model::MidiSource* old = s.midi.find(*take->source);
+            if (old && !a.discardTurns && old->sequence.turnedNotes())
+                return Error("midi.turn",
+                             "This performance has knob turns. Use the piano roll to keep them.",
+                             "/notation",
+                             "use midi.edit or explicitly replace them with discard_turns:true");
             compiled->source.pooled = old && old->pooled;
             if (old && (old->pooled || take->startOffset == 0))
                 music_code::preserveMidi(s, *take, *old, compiled->source);
@@ -858,19 +872,23 @@ void registerItemCommands(cmd::Registry& registry) {
                              .field("beat", &ContextRun::beat)
                              .field("what", &ContextRun::what)
                              .build();
-        c.result = schema::object<MidiGetResult>("midi_get")
-                       .field("text", &MidiGetResult::text)
-                       .field("context", &MidiGetResult::context,
-                              schema::object<MidiContext>("midi_context")
-                                  .field("keys", &MidiContext::keys, schema::arrayOf(runSchema))
-                                  .field("chords", &MidiContext::chords, schema::arrayOf(runSchema))
-                                  .field("text", &MidiContext::text)
-                                  .build())
-                       .field("follow", &MidiGetResult::follow)
-                       .field("take_context", &MidiGetResult::takeContext)
-                       .field("sounding_differs", &MidiGetResult::soundingDiffers)
-                       .field("differs_by_pass", &MidiGetResult::differsByPass)
-                       .build();
+        c.result =
+            schema::object<MidiGetResult>("midi_get")
+                .field("text", &MidiGetResult::text)
+                .field("ignored_turns", &MidiGetResult::ignoredTurns,
+                       schema::integer().doc(
+                           "Notes whose knob turns the notation omits. Read them with midi.notes."))
+                .field("context", &MidiGetResult::context,
+                       schema::object<MidiContext>("midi_context")
+                           .field("keys", &MidiContext::keys, schema::arrayOf(runSchema))
+                           .field("chords", &MidiContext::chords, schema::arrayOf(runSchema))
+                           .field("text", &MidiContext::text)
+                           .build())
+                .field("follow", &MidiGetResult::follow)
+                .field("take_context", &MidiGetResult::takeContext)
+                .field("sounding_differs", &MidiGetResult::soundingDiffers)
+                .field("differs_by_pass", &MidiGetResult::differsByPass)
+                .build();
         c.errors = {{"midi.sounding_clip",
                      "a clip has no place in time, so what it sounds as is not defined",
                      "ask launch.state how it follows, or lay it on the timeline first"},
@@ -1031,6 +1049,8 @@ void registerItemCommands(cmd::Registry& registry) {
                     return model::writtenNamePlace(s, *take, start, beat);
                 };
             }
+            if (auto count = shown->turnedNotes())
+                extra.ignoredTurns = static_cast<std::int64_t>(count);
             auto text = notation::decompile(*shown, options);
             if (!text) return std::move(text).error();
             if (clip) {
