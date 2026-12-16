@@ -118,6 +118,24 @@ void MusicEditor::importVoice(const Job& job, const Value& result) {
              seed = std::to_string(result.find("seed")->asInt()), path = job.request.path,
              hash = str(result, "voice_hash"), samples = result.find("input") != nullptr] {
         if (!w_.code || !valid() || publishing()) return;
+        if (draft_.instrument) {
+            // This opens a different definition. Give its score an independent
+            // destination so Update cannot overwrite the previous player.
+            Draft next;
+            next.project = draft_.project;
+            next.branch = draft_.branch;
+            next.position = draft_.position;
+            next.length = draft_.length;
+            next.name = name;
+            next.source = source;
+            next.seed = seed;
+            next.input = samples ? "file" : "none";
+            next.voicePath = samples ? path : "";
+            next.voiceHash = samples ? hash : "";
+            load(std::move(next));
+            file_->voiceProgram = source;
+            return;
+        }
         remember();
         file_ = std::make_shared<LibraryFile>();
         file_->voiceProgram = source;

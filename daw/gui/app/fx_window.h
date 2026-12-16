@@ -59,6 +59,8 @@ class FxWindow {
         // modulation" rows for a target (gui::modRouteItems; none without a
         // route).
         std::function<std::vector<ui::MenuItem>(const model::EnvTarget&)> sourceItems = {};
+        // Reopen the selected player's generated voice in Music code.
+        std::function<Status(model::Id)> editVoice = {};
     };
 
     FxWindow(engine::EngineApp& app, cmd::Dispatcher& dispatcher, ui::Root& mainRoot,

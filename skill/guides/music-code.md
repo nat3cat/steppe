@@ -735,6 +735,11 @@ would disconnect a control, try the idea on a separate channel with
 `target:"track"`. To retain the player's settings, edit the code you
 just read. Supplying a whole new score uses its own defaults.
 
+In the FX window the musician can choose **Code…** on the same row
+and **Update voice** after trying the change. A patch with a test
+phrase may return `standalone:false`. The effect keeps the voice
+alone. Offer to save the full program separately if those notes matter.
+
 ### Try a note before installing
 
 Pass `key` (`0..127`) to `music.preview` to strike one note on a named

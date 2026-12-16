@@ -67,6 +67,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::unique_ptr<gui::FxWindow> fx;
     std::unique_ptr<gui::RenderDialog> render;
     bool ok = false;
+    std::optional<model::Id> editVoice;
 
     // `fixtures`: the host test plug-ins too (com.suppleaudio.test.*).
     explicit Fixture(bool fixtures = false) {
@@ -100,6 +101,10 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
             return actions->key(e.key, e.mods, typing, gui::keySections(source));
         };
         gui::FxWindow::Hooks hooks;
+        hooks.editVoice = [this](model::Id id) -> Status {
+            editVoice = id;
+            return {};
+        };
         // The parameter menu's source and remove rows, as the app gives them.
         hooks.sourceItems = [this](const model::EnvTarget& target) {
             return gui::modRouteItems(*actions, app->head(), nullptr, target);
@@ -6511,4 +6516,31 @@ TEST_CASE("modulation words: deleting a track a Notes module plays, when that wo
     CHECK(said.back().find("Deleting the track would loop its modulation") != std::string::npos);
     for (const char* raw : {"tr_", "mr_", "rk_", "mo_", "modulation."})
         CHECK(said.back().find(raw) == std::string::npos);
+}
+
+TEST_CASE("FX Code opens the exact generated instrument on this channel") {
+    if (!std::filesystem::exists(std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"))
+        return;
+    Fixture f;
+    if (!f.ok || !f.stockPlugins()) return;
+    auto made = f.call("music.instrument",
+                       f.args({{"target", "track"},
+                               {"source", "instrument('Water piano',sine(pitch)*decay(.35))"}}));
+    auto track = *model::Id::parse(made["track"].asString());
+    auto first = made["fx"].asString();
+    auto second =
+        f.call("fx.add", f.args({{"track", track.str()}, {"plugin", made["plugin"]}}))["fx"]
+            .asString();
+    auto ordinary = f.addFx(track, "Sundew");
+    REQUIRE(f.fx->open(track));
+    f.frame();
+    CHECK_FALSE(f.uiRoot().find("fx.code." + ordinary.str()));
+    auto version = f.app->head().version;
+    gui::test::snapshot(f.uiRoot(), "fx-track-instrument.png");
+    REQUIRE(f.click("fx.code." + second));
+    REQUIRE(f.editVoice);
+    CHECK(f.editVoice->str() == second);
+    REQUIRE(f.click("fx.code." + first));
+    CHECK(f.editVoice->str() == first);
+    CHECK(f.app->head().version == version);
 }

@@ -146,6 +146,7 @@ void MusicEditor::sourceLabels(bool ready) {
         if (conflict_) return "Unavailable";
         if (selector == "none") return "None";
         if (!midi && selector == "file") return "Instrument file";
+        if (!midi && selector == "installed") return "Track sample";
         if (!selector.starts_with(kSaved)) {
             if (auto id = Id::parse(selector)) return caption(app_.head(), *id, midi);
             return "Unavailable";
@@ -198,6 +199,7 @@ void MusicEditor::material(Material kind) {
         choice.shortcut = std::move(where);
     };
     add("none", "None");
+    if (!midi && draft_.sampleFx) add("installed", "Track sample", draft_.sampleFx->str());
     if (!midi && !draft_.voicePath.empty()) {
         add("file", "Instrument file");
         if (chooseInstrument) {
@@ -248,6 +250,8 @@ void MusicEditor::keepSources(Draft& next) const {
         }
         dest = source;
     };
+    next.sampleFx = draft_.sampleFx;
+    next.sampleGuard = draft_.sampleGuard;
     next.voicePath = draft_.voicePath;
     next.voiceHash = draft_.voiceHash;
     keep(draft_.input, next.input);
@@ -264,6 +268,8 @@ void MusicEditor::pinSources(const Sources& written, const Sources& saved) {
             x.input = saved.input;
             x.voicePath.clear();
             x.voiceHash.clear();
+            x.sampleFx.reset();
+            x.sampleGuard.clear();
         }
         if (x.part == written.part) x.part = saved.part;
     };

@@ -36,6 +36,7 @@ class MusicEditor {
                 engine::EngineApp& app, UiState& state);
     ~MusicEditor();
     Status open(const std::string& item);
+    Status fromInstrument(model::Id fx);
     Status fromAudio(model::Id item);
     Status fromPart(model::Id item);
     Status draw(model::Id target, double position, double length);
@@ -58,6 +59,9 @@ class MusicEditor {
         std::string input = "none", part = "none";
         // The "file" selector is draft-local. The take gets a project recording.
         std::string voicePath = {}, voiceHash = {};
+        // An installed recording can also be borrowed by a new score.
+        std::optional<model::Id> sampleFx = {};
+        std::string sampleGuard = {};
         bool operator==(const Sources&) const = default;
     };
     struct Content : Sources {
@@ -72,7 +76,28 @@ class MusicEditor {
         bool material = false, usesPart = false;
         std::string voiceProgram = {};
     };
-    enum class Action { Check, Preview, Write, Library, Keyboard, Phrase, OpenFile, SaveFile };
+    struct Instrument {
+        model::Id fx;
+        std::shared_ptr<const model::FxInstance> base;
+        std::string hash;
+    };
+    struct Opening {
+        Instrument target;
+        std::uint64_t project;
+        std::string branch;
+    };
+    enum class Action {
+        Check,
+        Preview,
+        Write,
+        Library,
+        Keyboard,
+        Phrase,
+        OpenFile,
+        SaveFile,
+        OpenFx,
+        Revise
+    };
     struct Request {
         Action action = Action::Check;
         int event = 0;
@@ -83,6 +108,7 @@ class MusicEditor {
         int eventLine = 0;
         std::string path = {};
         bool locate = false;
+        std::optional<Opening> opening = {};
     };
     struct Change {
         Content content;
@@ -95,11 +121,12 @@ class MusicEditor {
         std::string branch;
         std::optional<model::Id> track, item, take;
         std::optional<model::Id> env, drawing;
+        std::optional<Instrument> instrument;
         std::shared_ptr<const model::AutomationItem> base;
         std::string recipeHash, midiHash;
         std::set<std::string> codeLanes;
         bool canKeep = false, keepEdits = false;
-        bool pinned() const { return item || drawing; }
+        bool pinned() const { return item || drawing || instrument; }
         double position = 0;
         bool dirty = false, modified = false;
     };
@@ -178,6 +205,11 @@ class MusicEditor {
     void showProgram();
     enum class VoiceDialog { Open, Save, Locate };
     void chooseVoiceFile(VoiceDialog dialog);
+    void instrumentAction();
+    bool matches(const Instrument& target) const;
+    Status readInstrument(model::Id fx);
+    void openedInstrument(const Job& job, const Value& result);
+    void revised(const Job& job, const Value& result);
     void addTestPhrase();
     void saveVoiceFile();
     void readVoiceFile(std::string path, bool locate);

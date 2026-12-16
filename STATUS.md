@@ -71,8 +71,8 @@ WASAPI/ASIO/WinMM, Win32).
   become Script Player instruments with keyboard and piano-roll control.
   A portable `.instrument` file holds one independent voice, its knob
   settings and any recording it reads. Writing a take from the file
-  brings the recording into the project. Music commands can reopen a
-  generated instrument from its track with the player's current settings.
+  brings the recording into the project. Open a generated instrument
+  with its current settings through **Code…** in the FX window or MCP.
   Revise that instance in place with undo, preserving the track's MIDI,
   mix and connected controls. Other instances keep their sound.
   Set how touch changes tone and level, then try a key without a phrase.

@@ -2643,13 +2643,41 @@ replaced. Let the author edit the stored example length and material flag
 separately from the destination. A library save is independent of a take
 write and does not dismiss the warning about an unwritten project draft.
 
+**Code…** on a track's main FX chain opens the generated instrument on
+that row. `ui.music.instrument` accepts its effect ID, or uses the only
+generated instrument on the selected channel. Read the independent voice
+on a worker. Ask before discarding a changed draft. Recheck the draft,
+project, branch and effect when the answer arrives and after confirmation.
+A missing source leaves the previous draft intact.
+
+An FX draft targets that instance until the user chooses another destination
+in **Draft…**. Show the current controls and **Track sample** for a
+sampler. **Try key**, **Inside key** and the short phrase preview use the
+draft alone. **Add phrase** writes five strikes as a single local edit.
+**Make a copy…** can put the voice on a separate channel or save it.
+**Update voice** submits the selected instrument with `target:"fx"` and
+the guarded instance hash. A write uses the checked voice and current
+field values. Retain the returned hash across local undo and redo.
+Treat a change to the sound, including project undo, as a conflict.
+An unrelated wet mix or label change is safe.
+
+A running update can finish after another edit. Keep the later text.
+After changing the sample, local undo cannot substitute the new recording
+for an old selection. A phrase or other text outside the extracted voice
+stays in the unsaved draft. **Reload track instrument** reads the stored
+voice. **Keep code on a new track** releases the target and can still use
+the installed sample in the same project and branch. See
+[Revise the instrument on its track](music-code.md#revise-the-instrument-on-its-track).
+
 **Library… → Open instrument…** is available on a valid score draft.
 `FileActions::chooseInstrument` guards the native dialog like other file
 operations. Check the chosen file on a worker before asking to replace a
 dirty draft. A failed open leaves the draft intact. A later edit, closing
 the panel or opening a new chooser invalidates the old request. Install
 the independent voice and its seed in the draft as one local undo step.
-Keep the destination, period and MIDI part. A synth clears Material.
+Keep the destination, period and MIDI part for a score. When opening a
+file from an FX draft, start an independent score in a new destination.
+A synth clears Material.
 A sampler offers **Instrument file** as Material and guards further
 reads with `voice_hash`. **Locate instrument file…** in Material accepts
 the same bytes at a different location without losing the draft or its

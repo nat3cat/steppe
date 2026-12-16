@@ -798,6 +798,28 @@ A sampler needs its file while you're writing. If you move it, choose
 Writing a take brings the audio into the project, so you can put the
 instrument file away.
 
+### Change one player's sound
+
+Suppose the same Water Piano plays on two channels. Open the left
+hand's **FX** window. Choose **Code…** on the Water Piano row and
+try the lowest note of the phrase. The editor starts with that player's
+settings. For a knob that has been automated you get its saved setting.
+
+Turn **Ripple** down. Strike the note again, or choose **Add phrase**
+and change a few pitches. **Update voice** changes the sound on this
+channel. The MIDI, effects and routing stay in place. Listen from the
+arrangement to hear it in the song. Project Undo restores the old sound.
+The other player keeps their original piano.
+
+Only the selected instrument goes into the effect. A test phrase stays
+in the draft. Save the full program in **Library…**, or use **Draft… →
+Keep code on a new track** to write it as a separate item.
+
+If Steppe says a control is connected, keep its name and range. Try
+**Make a copy… → New instrument track** to change it freely. If somebody
+else edits the sound while you work, choose **Draft…** to keep a copy
+of your work or reload their version.
+
 ### Answer the pianist
 
 For a quick example, write **Held question** to a new track. Open the

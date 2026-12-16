@@ -64,6 +64,7 @@ MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatc
             actions_.invoke("ui.music.new");
     });
     sourceActions();
+    instrumentAction();
     actions.addUiFor("ui.music.automate", "Envelope: draw with music code", "env",
                      [this](const Value& v) -> Status {
                          const auto [pos, length] = range ? range() : std::pair{0., 4.};
@@ -167,11 +168,14 @@ void MusicEditor::moveToProject(Draft& draft) const {
     if (draft.project != generation || draft.branch != branch) {
         draft.part = "none";
         if (draft.input != "file") draft.input = "none";
+        draft.sampleFx.reset();
+        draft.sampleGuard.clear();
     }
     draft.project = generation;
     draft.branch = branch;
     draft.item.reset();
     draft.take.reset();
+    draft.instrument.reset();
     draft.drawing.reset();
     draft.env.reset();
     draft.base.reset();
@@ -186,7 +190,7 @@ Status MusicEditor::create(std::optional<model::Id> track, double position, doub
     if (publishing()) return show();
     if (draft_.dirty) {
         SUPPLE_TRY(show());
-        if (valid() && !draft_.env && !draft_.item && track == draft_.track &&
+        if (valid() && !draft_.env && !draft_.pinned() && track == draft_.track &&
             position == draft_.position)
             return {};
         auto move = [this, track, position] {
@@ -292,6 +296,7 @@ bool MusicEditor::valid() const {
         return ai && ai->envelope == draft_.env && ai->music && draft_.base &&
                (ai == draft_.base.get() || ai->music == draft_.base->music);
     }
+    if (draft_.instrument) return matches(*draft_.instrument);
     if (!draft_.item) return !draft_.track || s.tracks.contains(*draft_.track);
     const auto* item = s.items.find(*draft_.item);
     const auto* take = draft_.take ? s.takes.find(*draft_.take) : nullptr;
@@ -316,6 +321,7 @@ void MusicEditor::follow() {
     harmony_ = s.contextView;
     sampleRate_ = s.project->sampleRate;
     if (draft_.env) recheck |= followLane();
+    if (draft_.instrument) draft_.track = model::trackOfFx(s, draft_.instrument->fx);
     if (draft_.item) {
         const auto& item = *s.items.entry(*draft_.item);
         const auto& take = *s.takes.entry(*draft_.take);
@@ -359,7 +365,8 @@ std::string MusicEditor::draftKey() const {
 std::string MusicEditor::jobId() const { return job_ ? job_->id : traceJob_; }
 bool MusicEditor::publishing() const {
     return job_ && job_->request.action != Action::Check &&
-           job_->request.action != Action::Preview && job_->request.action != Action::OpenFile;
+           job_->request.action != Action::Preview && job_->request.action != Action::OpenFile &&
+           job_->request.action != Action::OpenFx;
 }
 
 void MusicEditor::status(std::string message) {
@@ -419,12 +426,12 @@ Status MusicEditor::show() {
                 request({Action::Preview});
         },
         100);
-    w_.write =
-        &button(top, "music.write", "Create item", [this] { request({Action::Write}); }, 122);
-    w_.write->setTextColor("accent");
     w_.addPhrase = &button(top, "music.add-phrase", "Add phrase", [this] { addTestPhrase(); }, 122);
     w_.addPhrase->setTextColor("accent");
     w_.addPhrase->hint.name = "Write a short test phrase in the code using the selected key.";
+    w_.write =
+        &button(top, "music.write", "Create item", [this] { request({Action::Write}); }, 122);
+    w_.write->setTextColor("accent");
 
     auto& body = page->emplace<ui::Node>("music.body");
     body.layout.dir = Dir::Row;
@@ -642,16 +649,18 @@ void MusicEditor::refresh() {
     const bool busy = publishing();
     const bool ready = !busy && !conflict_;
     const bool gesture = draft_.env.has_value();
+    const bool revising = draft_.instrument.has_value();
     const auto* blocked = gesture && checked_ ? result_.find("blocked") : nullptr;
     const bool varying = blocked && str(*blocked, "code") == "music.cover";
     const bool writable = !blocked || (varying && cover_);
-    const bool mix = gesture || mix_;
+    const bool mix = gesture || (!revising && mix_);
     const bool playing = auditioning();
     const auto* track =
         draft_.track && !conflict_ ? app_.head().tracks.find(*draft_.track) : nullptr;
     auto title = draft_.name.empty() ? "Music code" : draft_.name;
     w_.title->setText(title);
-    w_.title->setMark(draft_.dirty     ? "Draft"
+    w_.title->setMark(revising         ? draft_.dirty ? "FX draft" : "FX"
+                      : draft_.dirty   ? "Draft"
                       : draft_.drawing ? "Drawing"
                       : draft_.item    ? "Take"
                                        : "New",
@@ -689,12 +698,14 @@ void MusicEditor::refresh() {
                : "Measure one strike and listen at any stage. Right-click a note to choose it.";
     show(*w_.report, checked_ && result_.find("report") && !analysis);
     show(*w_.cost, !analysis && !gesture && !instrumentOnly());
-    show(*w_.mix, !gesture && !analysis);
+    show(*w_.mix, !gesture && !analysis && !revising);
     const bool onlyKeys = instrumentOnly();
     // Opening a file gives one constant key map. A field that commits
     // on blur doesn't invalidate those keys or turn Add into Write.
     const bool offerPhrase = !file_->voiceProgram.empty() && file_->voiceProgram == draft_.source;
-    show(*w_.write, !offerPhrase);
+    show(*w_.loop, !revising || !offerPhrase);
+    show(*w_.write, revising || !offerPhrase);
+    w_.addPhrase->layout.width = SizeRule::fixed(revising ? 95 : 122);
     show(*w_.addPhrase, offerPhrase);
     enable(*w_.addPhrase,
            ready && offerPhrase && checkedSource_ == draft_.source && !voice_.empty());
@@ -705,6 +716,7 @@ void MusicEditor::refresh() {
     const bool showInstrument = !midi && !gesture && (!edited || (checked_ && audio));
     midiDisplay(ready);
     show(*w_.voice, showInstrument);
+    w_.live->setText(revising ? "Make a copy…" : "Make playable…");
     show(*w_.live, showInstrument);
     show(*w_.liveLabel, gesture || showInstrument);
     show(*w_.keep, edited);
@@ -764,12 +776,17 @@ void MusicEditor::refresh() {
                                      : "Preview the full score on outputs 1 and 2  (Ctrl+Enter)");
     w_.preview->setTextColor(playing ? "playing" : "");
     w_.write->setText(busy             ? "Working…"
+                      : revising       ? "Update voice"
                       : draft_.drawing ? "Update points"
                       : gesture        ? "Draw item"
                       : draft_.item    ? "New take"
                                        : "Create item");
-    enable(*w_.write, ready && !analysis && !onlyKeys && !draft_.source.empty() && writable &&
-                          (!gesture || checked_));
+    w_.write->hint.name =
+        revising ? "Change this instrument only. The track keeps its notes, effects and routing."
+                 : "";
+    enable(*w_.write, ready && !analysis && !draft_.source.empty() && writable &&
+                          (revising ? !voice_.empty() && draft_.source == checkedSource_
+                                    : !onlyKeys && (!gesture || checked_)));
     enable(*w_.loop, ready && !analysis && !onlyKeys);
     enable(*w_.preview,
            (ready && !draft_.source.empty() && (!analysis || checked_) && (!blocked || varying)) ||
@@ -777,7 +794,7 @@ void MusicEditor::refresh() {
     enable(*w_.examples, !busy);
     enable(*w_.library, !busy);
     enable(*w_.menu, !busy);
-    enable(*w_.length, !draft_.pinned() && !busy);
+    enable(*w_.length, (revising || !draft_.pinned()) && !busy);
     enable(*w_.seed, !busy);
     const bool instrument = checked_ && !voice_.empty();
     const auto count = instrument ? result_.find("instrument_nodes")->find(voice_)->asInt() : 0;
@@ -798,7 +815,9 @@ void MusicEditor::refresh() {
     std::string line = alert_.empty() ? status_ : alert_;
     if (conflict_)
         line =
-            gesture
+            revising ? "This instrument has changed. Use Draft to reload it or keep your code on a "
+                       "new track."
+            : gesture
                 ? "The project, branch or drawing changed. Keep your code with Draft or Library."
                 : "The project, branch or active take changed. Use Draft to keep a copy or reload.";
     else if (blocked && !writable && alert_.empty() && !playing)
@@ -814,6 +833,8 @@ void MusicEditor::refresh() {
             line = "This voice needs fewer nodes to play live. The offline score is unchanged.";
         else if (const auto* in = result_.find("input"); checked_ && in && in->find("notice"))
             line = str(*in, "notice");
+        else if (revising)
+            line = "Try a key, then Update voice. This changes the sound on this track only.";
         else if (gesture)
             line =
                 "Ctrl+Enter to hear the mix    •    The "
@@ -1077,6 +1098,18 @@ void MusicEditor::menu() {
         copy.modified = false;
         load(std::move(copy), true);
     }));
+    if (draft_.instrument) {
+        const auto fx = draft_.instrument->fx;
+        items.push_back(entry(
+            "Reload track instrument",
+            [this, fx] {
+                if (auto opened = readInstrument(fx); !opened) status(opened.error().message);
+            },
+            app_.projectGeneration() == draft_.project &&
+                app_.versions().branch() == draft_.branch && app_.head().fx.contains(fx)));
+        items.push_back(entry("Discard and close", [this] { replace([this] { fresh(); }); }));
+        return popup(*w_.menu, std::move(items));
+    }
     items.push_back(entry(
         "Reload active take",
         [this] {
@@ -1258,7 +1291,7 @@ void MusicEditor::restore(bool redo) {
     to.push_back({draft_, file_, w_.code->caret(), from.back().tune});
     auto edit = std::move(from.back());
     from.pop_back();
-    if (draft_.pinned())
+    if (draft_.pinned() && !draft_.instrument)
         edit.content.length = draft_.length;
     else if (draft_.length != edit.content.length)
         cover_ = false;
@@ -1291,7 +1324,9 @@ void MusicEditor::schedule(Clock::time_point when) {
     // A tempo change needs another check of the score. It cannot
     // invalidate an independent instrument currently being opened.
     const bool opening =
-        job_ && job_->request.action == Action::OpenFile && job_->revision == revision_;
+        job_ &&
+        (job_->request.action == Action::OpenFile || job_->request.action == Action::OpenFx) &&
+        job_->revision == revision_;
     if (!publishing() && !opening) cancel();
     checked_ = false;
     status_.clear();
@@ -1322,6 +1357,7 @@ void MusicEditor::request(Request r) {
     if (publishing() || !w_.code) return;
     follow();
     if (conflict_ || draft_.source.empty()) return;
+    if (draft_.instrument && r.action == Action::Write) r.action = Action::Revise;
     // Controls, seed and song context can all switch between a report, a
     // single instrument and a phrase. Only a current check can pick a key.
     if (!checked_ && (!r.tap.empty() || !r.without.empty())) return;
@@ -1403,7 +1439,22 @@ std::optional<MusicEditor::Value> MusicEditor::arguments() {
         args["position"] = draft_.position;
         args["length"] = length;
     }
-    if (draft_.input == "file") {
+    if (draft_.instrument) {
+        args["fx"] = draft_.instrument->fx.str();
+        args["fx_hash"] = draft_.instrument->hash;
+    }
+    if (draft_.input == "installed") {
+        if (!draft_.sampleFx || draft_.sampleGuard.empty() ||
+            (draft_.instrument && (draft_.instrument->fx != draft_.sampleFx ||
+                                   draft_.instrument->hash != draft_.sampleGuard))) {
+            status("This track sample has changed. Choose Material or reload the instrument.");
+            return {};
+        }
+        if (!draft_.instrument) {
+            args["fx"] = draft_.sampleFx->str();
+            args["fx_hash"] = draft_.sampleGuard;
+        }
+    } else if (draft_.input == "file") {
         args["voice_file"] = draft_.voicePath;
         args["voice_hash"] = draft_.voiceHash;
     } else
@@ -1445,7 +1496,8 @@ void MusicEditor::run(Request r) {
             }
         }
     }
-    const bool mix = r.action == Action::Preview && !r.event && r.key < 0 && (mix_ || draft_.env);
+    const bool mix = r.action == Action::Preview && !r.event && r.key < 0 && !draft_.instrument &&
+                     (mix_ || draft_.env);
     if (!draft_.env && !draft_.item && (r.action == Action::Write || mix)) {
         if (draft_.track)
             args["track"] = draft_.track->str();
@@ -1477,7 +1529,9 @@ void MusicEditor::run(Request r) {
             break;
         default:
             command = "music.instrument";
-            if (r.action == Action::SaveFile) {
+            if (r.action == Action::Revise)
+                args["target"] = "fx";
+            else if (r.action == Action::SaveFile) {
                 args["target"] = "file";
                 args["path"] = r.path;
             } else
@@ -1494,6 +1548,11 @@ void MusicEditor::run(Request r) {
 }
 
 void MusicEditor::fail(const Value& error, Action action) {
+    if (draft_.instrument && action != Action::OpenFx && str(error, "code") == "music.stale" &&
+        str(error, "path").find("/fx") != std::string::npos) {
+        draft_.instrument->base.reset();
+        follow();
+    }
     checkAlert_ = action == Action::Check;
     if (!checkAlert_) resumeCheck();
     // Write intentionally takes ownership immediately, even before a check.
@@ -1585,9 +1644,12 @@ void MusicEditor::checked(const Value& report) {
         status("This take has no notes. Turn off Keep piano-roll edits to hear the original code.");
     } else if (count == 0) {
         w_.summary->setText("Instrument    ·    No phrase");
-        status(file_->voiceProgram == draft_.source
-                   ? "Try a key, then choose Add phrase to hear it in a tune."
-                   : "Try a key or make an instrument track. Add play() to write a phrase.");
+        if (draft_.instrument)
+            refresh();
+        else
+            status(file_->voiceProgram == draft_.source
+                       ? "Try a key, then choose Add phrase to hear it in a tune."
+                       : "Try a key or make an instrument track. Add play() to write a phrase.");
     } else if (!report.find("renderable")->asBool())
         status(midi ? "Too large for preview. You can still write the MIDI notes."
                     : "Over the render budget. Click the cost to find expensive voices.");
@@ -1598,6 +1660,12 @@ void MusicEditor::checked(const Value& report) {
 
 void MusicEditor::completed(const Job& job, const Value& result) {
     switch (job.request.action) {
+        case Action::OpenFx:
+            openedInstrument(job, result);
+            break;
+        case Action::Revise:
+            revised(job, result);
+            break;
         case Action::OpenFile:
             importVoice(job, result);
             break;

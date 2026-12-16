@@ -619,7 +619,8 @@ int frontendMain(int argc, char** argv) {
             [&](const model::EnvTarget& target) {
                 const auto catalog = gui::racks::catalog(**app);
                 return gui::modRouteItems(appActions, (*app)->head(), catalog.get(), target);
-            }},
+            },
+            [&](model::Id fx) { return musicEditor.fromInstrument(fx); }},
         gui::Favourites::defaultFile(product::kSlug));
     // A plugin dragged out of the browser lands on the strip or the track
     // row under the pointer (gui.md §4.14).

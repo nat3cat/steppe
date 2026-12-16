@@ -34,11 +34,14 @@ struct Studio : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::unique_ptr<gui::AppActions> actions;
     std::unique_ptr<gui::FloatingPanel> panel;
     std::unique_ptr<gui::MusicEditor> music;
-    explicit Studio(bool device = false, bool small = false) {
+    explicit Studio(bool device = false, bool small = false, bool player = false) {
         if (!openWindow("score", 1280, 860)) return;
         engine::AppOptions options;
         options.workdir = dir;
         options.pluginPath = {FIXTURE_CLAP_PATH};
+        if (player)
+            options.pluginPath.push_back(std::filesystem::path(SUPPLE_CLAP_DIR) /
+                                         "Script Player.clap");
         startEngine(std::move(options), gui::test::Attach::Yes);
         if (device) {
             manualBackend = std::make_unique<engine::DummyBackend>(engine::DummyBackend::Options{
@@ -2685,5 +2688,339 @@ TEST_CASE("music editor: a test phrase takes one undo step and plays the selecte
     f.settle();
     CHECK(f.code().text() == voice);
     CHECK(f.node("music.add-phrase").visible);
+}
+// Exercise the same installed script through the editor and dispatcher.
+struct VoiceStudio : Studio {
+    explicit VoiceStudio(bool small = false) : Studio(true, small, true) {}
+    Value addVoice(bool sampler = false) {
+        auto a = Value::object({{"target", "track"},
+                                {"source",
+                                 "local ring=knob('Ring',.25,.05,.8)\n"
+                                 "local bell=instrument('Glass',sine(pitch)*decay(ring)*velocity)\n"
+                                 "play(bell,2,66,.5)"}});
+        if (sampler) {
+            auto item = exec("music.write", Value::object({{"source", "emit(sine(440),0,.5)"},
+                                                           {"name", "A"},
+                                                           {"new_track", true}}));
+            a["input"] = item["item"];
+            a["source"] = "instrument('Ceramic',sample(t)*decay(.23)*oneshot(.5))";
+        }
+        return exec("music.instrument", a);
+    }
+    Value read(const Value& fx) {
+        return exec("music.check", Value::object({{"fx", fx}, {"include_source", true}}));
+    }
+    void openVoice(const Value& fx) {
+        REQUIRE(music->fromInstrument(*model::Id::parse(fx.asString())));
+        settle();
+        INFO(text("music.status"));
+        REQUIRE(text("music.write") == "Update voice");
+        REQUIRE(node("music.write").enabled);
+    }
+    void change(std::string_view from, std::string_view to) {
+        auto source = code().text();
+        auto at = source.find(from);
+        REQUIRE(at != std::string::npos);
+        source.replace(at, from.size(), to);
+        type(source);
+        settle();
+    }
+    void setRing(const Value& fx, double value) {
+        exec("fx.param.set",
+             Value::object({{"fx", fx}, {"values", Value::object({{"ring", value}})}}));
+    }
+};
+
+const auto kVoicePlayer = std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap";
+
+TEST_CASE("music editor: a selected track instrument returns with the player's current sound") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f;
+    if (!f.music) return;
+    auto made = f.addVoice();
+    auto fx = made["fx"];
+    auto other = f.addVoice()["fx"];
+    f.setRing(fx, .42);
+    auto before = f.read(fx);
+    auto twin = f.read(other);
+    auto version = f.app->head().version;
+    f.state.selectedTracks = {made["track"].asString()};
+    f.actions->invoke("ui.music.instrument");
+    REQUIRE(f.panel->isOpen());
+    f.settle();
+    INFO(f.text("music.status"));
+    REQUIRE(f.text("music.write") == "Update voice");
+    REQUIRE(f.code().text() == before["source"].asString());
+    CHECK(f.text("music.ctrl.1.value") == "0.42");
+    CHECK(f.music->draftKey().empty());
+    CHECK_FALSE(f.node("music.mix").visible);
+    CHECK_FALSE(f.node("music.target").enabled);
+    gui::test::snapshot(f.r(), "music-track-voice.png");
+    f.click("music.preview");
+    f.settle();
+    CHECK(f.app->auditionStatus().playing);
+    f.change("sine(pitch)", "triangle(pitch)");
+    REQUIRE(f.node("music.write").enabled);
+    REQUIRE(f.app->head().version == version);
+    f.click("music.write");
+    f.settle();
+    INFO(f.text("music.status"));
+    auto after = f.read(fx);
+    REQUIRE(f.app->head().version == version + 1);
+    CHECK(after["fx_hash"] != before["fx_hash"]);
+    CHECK(after["source"].asString() == f.code().text());
+    CHECK(f.read(other)["fx_hash"] == twin["fx_hash"]);
+    CHECK(f.music->draftKey().empty());
+    CHECK(f.app->head().items.empty());
+    f.click("music.write");  // unchanged
+    f.settle();
+    CHECK(f.app->head().version == version + 1);
+    f.exec("history.undo");
+    f.settle();
+    CHECK(f.read(fx)["fx_hash"] == before["fx_hash"]);
+    CHECK_FALSE(f.node("music.write").enabled);
+    CHECK(f.code().text() == after["source"].asString());
+    f.exec("history.redo");
+    f.settle();
+    CHECK(f.node("music.write").enabled);
+    f.change("triangle(pitch)", "saw(pitch)");
+    f.click("music.write");
+    f.settle();
+    CHECK(f.app->head().version == version + 2);
+    CHECK(f.read(fx)["source"].asString() == f.code().text());
+}
+
+TEST_CASE("music editor: a revised instrument keeps unsaved score text and a test phrase") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f(true);
+    if (!f.music) return;
+    auto made = f.addVoice();
+    auto fx = made["fx"];
+    f.openVoice(fx);
+    auto original = f.code().text();
+    f.click("music.add-phrase");
+    f.settle();
+    REQUIRE(f.code().text().find("play(voice,") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-track-voice-small.png");
+    f.change("sine(pitch)", "square(pitch)");
+    auto full = f.code().text();
+    f.click("music.write");
+    f.settle();
+    INFO(f.text("music.status"));
+    CHECK(f.code().text() == full);
+    CHECK_FALSE(f.music->draftKey().empty());
+    auto saved = f.read(fx)["source"].asString();
+    CHECK(saved != original);
+    CHECK(saved.find("square(pitch)") != std::string::npos);
+    CHECK(saved.find("play(") == std::string::npos);
+    f.click("music.draft");
+    f.choose("Keep code on a new track");
+    f.settle();
+    CHECK(f.text("music.write") == "Create item");
+    CHECK(f.code().text() == full);
+    f.click("music.write");
+    f.settle();
+    CHECK(f.app->head().items.size() == 1);
+    CHECK(f.read(fx)["source"].asString() == saved);
+}
+
+TEST_CASE("music editor: another client revising a track instrument never takes over the draft") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f;
+    if (!f.music) return;
+    const auto fx = f.addVoice()["fx"];
+    f.openVoice(fx);
+    f.change("sine(pitch)", "saw(pitch)");
+    auto mine = f.code().text();
+    SUBCASE("before Update") { f.setRing(fx, .5); }
+    SUBCASE("after Update before the panel polls") {
+        f.click("music.write");
+        REQUIRE_FALSE(f.music->jobId().empty());
+        f.exec("job.wait", Value::object({{"job", f.music->jobId()}}));
+        f.setRing(fx, .5);
+    }
+    auto theirs = f.read(fx);
+    auto version = f.app->head().version;
+    f.settle();
+    INFO(f.text("music.status"));
+    CHECK(f.code().text() == mine);
+    CHECK_FALSE(f.node("music.write").enabled);
+    CHECK(f.text("music.status").find("changed") != std::string::npos);
+    f.type(mine + "\n-- still mine");
+    f.settle();
+    CHECK_FALSE(f.node("music.write").enabled);
+    CHECK(f.app->head().version == version);
+    f.click("music.draft");
+    f.choose("Reload track instrument");
+    f.settle();
+    REQUIRE(f.r().find("music.confirm"));
+    f.click("music.discard");
+    f.settle();
+    CHECK(f.node("music.write").enabled);
+    CHECK(f.code().text() == theirs["source"].asString());
+    CHECK(f.music->draftKey().empty());
+}
+
+TEST_CASE("music editor: an installed recording stays available for a second revision and a take") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f;
+    if (!f.music) return;
+    auto made = f.addVoice(true);
+    const auto fx = made["fx"];
+    f.exec("item.remove", Value::object({{"item", "it_1"}}));
+    auto sample = f.read(fx)["input"]["hash"];
+    f.openVoice(fx);
+    CHECK(f.text("music.material") == "Track sample…");
+    f.change("0.23", "0.33");
+    f.click("music.write");
+    f.settle();
+    INFO(f.text("music.status"));
+    CHECK(f.text("music.material") == "Track sample…");
+    CHECK(f.read(fx)["input"]["hash"] == sample);
+    f.change("0.33", "0.41");
+    f.click("music.write");
+    f.settle();
+    CHECK(f.read(fx)["source"].asString().find("0.41") != std::string::npos);
+    f.click("music.draft");
+    f.choose("Keep code on a new track");
+    f.settle();
+    CHECK(f.text("music.material") == "Track sample…");
+    f.type(f.code().text() + "\nplay(voice,0,60,1)");
+    f.settle();
+    f.click("music.write");
+    f.settle();
+    INFO(f.text("music.status"));
+    CHECK(f.text("music.material") == "Saved recording…");
+    CHECK(f.exec("music.get", Value::object({{"item", "it_2"}}))["recipe"]["input"]["hash"] ==
+          sample);
+}
+TEST_CASE(
+    "music editor: installed voice updates take a pending knob and leave later typing alone") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f;
+    if (!f.music) return;
+    auto made = f.addVoice();
+    auto fx = made["fx"];
+    f.openVoice(fx);
+    auto old = f.code().text();
+    f.exec("fx.set", Value::object({{"fx", fx}, {"label", "Glass left"}, {"wet", 67}}));
+    f.settle();
+    f.fill("music.ctrl.1.value", ".53");
+    f.click("music.write");
+    REQUIRE_FALSE(f.music->jobId().empty());
+    f.type("-- keep this line\n" + old);
+    f.settle();
+    INFO(f.text("music.status"));
+    auto adjusted = f.read(fx);
+    CHECK(adjusted["source"].asString().find("0.53") != std::string::npos);
+    CHECK(f.code().text().starts_with("-- keep this line"));
+    CHECK_FALSE(f.music->draftKey().empty());
+    CHECK(f.node("music.write").enabled);
+    auto current = f.app->head().fx.find(*model::Id::parse(fx.asString()));
+    REQUIRE(current);
+    CHECK(current->label == "Glass left");
+    CHECK(current->wet == 67);
+    f.click("music.write");
+    f.settle();
+    CHECK_FALSE(f.music->draftKey().empty());
+    CHECK(f.read(fx)["source"] == adjusted["source"]);
+}
+
+TEST_CASE("music editor: installed voice guards a changed recording in the local history") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f;
+    if (!f.music) return;
+    auto fx = f.addVoice(true)["fx"];
+    auto material = f.read(fx)["input"]["hash"];
+    auto b = f.exec(
+        "music.write",
+        Value::object({{"name", "Bell"}, {"new_track", true}, {"source", "emit(sine(713),0,.5)"}}));
+    auto bell = f.exec("music.get", Value::object({{"item", b["item"]}}))["recipe"]["output_hash"];
+    REQUIRE(bell != material);
+    f.openVoice(fx);
+    f.click("music.material");
+    f.choose("Bell   ·   it_2");
+    f.settle();
+    f.click("music.write");
+    f.settle();
+    REQUIRE(f.read(fx)["input"]["hash"] == bell);
+    CHECK(f.text("music.material") == "Track sample…");
+    f.r().focus(&f.code());
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    CHECK(f.text("music.material") == "None…");
+    CHECK(f.read(fx)["input"]["hash"] == bell);
+    f.r().key(SDLK_Z, ui::kCtrl | ui::kShift);
+    f.settle();
+    CHECK(f.text("music.material") == "Track sample…");
+    CHECK(f.node("music.write").enabled);
+}
+
+TEST_CASE("music editor: installed track and a portable instrument have separate destinations") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f;
+    if (!f.music) return;
+    auto fx = f.addVoice()["fx"];
+    f.openVoice(fx);
+    auto before = f.read(fx);
+    const auto file = f.dir / "coral.instrument";
+    f.exec("music.instrument",
+           Value::object({{"source", "instrument('Coral',saw(pitch)*decay(.32))"},
+                          {"target", "file"},
+                          {"path", file.string()}}));
+    f.music->chooseInstrument = [&](std::string, auto answer) { answer(file.string()); };
+    f.click("music.library");
+    f.frame();
+    f.click("music.shelf.instrument");
+    f.settle();
+    CHECK(f.code().text().find("Coral") != std::string::npos);
+    CHECK(f.node("music.target").enabled);
+    f.click("music.add-phrase");
+    f.settle();
+    CHECK(f.text("music.write") == "Create item");
+    f.click("music.write");
+    f.settle();
+    CHECK(f.app->head().items.size() == 1);
+    CHECK(f.read(fx)["fx_hash"] == before["fx_hash"]);
+}
+
+TEST_CASE("music editor: installed voice opens only on the intended draft and branch") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f;
+    if (!f.music) return;
+    auto fx = f.addVoice()["fx"];
+    auto id = *model::Id::parse(fx.asString());
+    f.create();
+    SUBCASE("typing after the request") {
+        REQUIRE(f.music->fromInstrument(id));
+        f.type("note(0,60,.5)");
+        f.settle();
+        CHECK(f.code().text() == "note(0,60,.5)");
+        CHECK(f.text("music.write") == "Create item");
+    }
+    SUBCASE("pending field on a dirty draft") {
+        f.fill("music.ctrl.1.value", ".7");
+        REQUIRE(f.music->fromInstrument(id));
+        f.settle();
+        REQUIRE(f.r().find("music.confirm"));
+        f.click("music.discard");
+        f.settle();
+        CHECK(f.text("music.write") == "Update voice");
+        CHECK(f.text("music.ctrl.1.value") == "0.25");
+    }
+    SUBCASE("branch switch after opening") {
+        f.openVoice(fx);
+        f.change("sine(pitch)", "saw(pitch)");
+        auto mine = f.code().text();
+        f.exec("branch.create", Value::object({{"name", "twin"}}));
+        f.settle();
+        CHECK_FALSE(f.node("music.write").enabled);
+        f.click("music.draft");
+        f.choose("Keep code on a new track");
+        f.settle();
+        CHECK(f.node("music.target").enabled);
+        CHECK(f.code().text() == mine);
+        CHECK(f.read(fx)["source"].asString() != mine);
+    }
 }
 }  // namespace
