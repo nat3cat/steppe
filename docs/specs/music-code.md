@@ -24,7 +24,7 @@ deterministic operations within a voice and keeps independent random sources
 distinct. Reusing a noise handle within an expression reuses the same samples.
 The resulting immutable `Program` owns the execution plan. `score()` gives
 read-only access to its events, control declarations, named instruments,
-work estimates and optional MIDI sequence.
+work estimates and optional MIDI sequence or automation points.
 
 `render` runs offline in native code. Each strike gets its own oscillator,
 filter, envelope and random state. Noise streams depend on the seed, strike
@@ -70,8 +70,9 @@ different platform can give small differences in floating point results.
 
 ## Commands and ownership
 
-`music.examples` returns self-contained programs. `music.get` reads the
-active take and compares the current material with its recorded output hash.
+`music.examples` returns `examples` for audio and MIDI and `gestures` for
+mixer envelopes. `music.get` reads the active take or an `automation_item`
+and compares the current material with its recorded output hash.
 Both are queries. `music.detach` is an undoable edit that removes the recipe
 and keeps the performance. Details of the saved fields are in the
 [session model](session-model.md#take-music-recipes-schema-225).
@@ -87,8 +88,9 @@ draft temporarily remove a control without forgetting its setting.
 | Action | Result |
 | --- | --- |
 | `music.check` | Timing, controls, instrument sizes, the 32 most expensive voice groups and the render budget. `outline:true` includes the first 1024 events in program order. `at` traces a beat in the visible item through its source mapping and returns a count and up to 64 active events. Both event IDs and source lines start at 1. |
-| `music.preview` | Stereo mix or one dry `event`. By default a synchronous call returns an inline audio descriptor for MCP and a 48 kHz MP3 in `renders/auditions`. `preview:false` selects project-rate float WAV. `play:true` uses a prepared in-memory audition on the running device, optionally in a loop. A subsequent audition or Stop supersedes a pending one. |
+| `music.preview` | Score alone, one dry `event` or the proposed change in the arrangement. By default a synchronous call returns an inline audio descriptor for MCP and a 48 kHz MP3 in `renders/auditions`. `preview:false` selects project-rate float WAV. `play:true` uses a prepared in-memory audition on the running device, optionally in a loop. A subsequent audition or Stop supersedes a pending one. |
 | `music.write` | New item on a channel, new channel with an item, or new active take on an existing item. Each write is one undo step. Earlier takes, including hand edits, remain available. |
+| `music.automate` | Draw a new item over an `env` or regenerate an `automation_item`. The lane and the points are described below. |
 | `music.instrument` | Checked DSP source, a library installation or a new channel running Script Player. `copy_notes:true` on a new channel copies just the notes of the named voice to independent MIDI. |
 
 For a background action use `job:true` and follow its ID with `job.get`.
@@ -97,6 +99,67 @@ A posted completion publishes on the model thread after open transactions
 close. A background preview returns a file path or starts playback. Inline
 audio is for synchronous file previews. The editor owns transient jobs for
 checks and listens. Writes and installations use public jobs.
+
+### In-mix preview
+
+[ADR-0123](../decisions/0123-gesture-audition.md) covers the private
+render. With `mix:true`, supply the same `track`, `new_track` or `item`
+as for a write. A target lane implies a mix preview. A dry `event` cannot
+be combined with a mix. The span is the visible item (including trims and
+loops), or the new score interval. MIDI uses the channel's instrument.
+A bare MIDI channel can be silent. The returned `reference_voice` is
+false for every mix preview.
+
+Generate a prospective take or gesture, apply it to an unpublished edit
+transaction and render the resulting snapshot with a private plug-in pool.
+Supply audio to the offline cache under the hash of its float WAV. The
+source and its variants count against the ordinary memory budget. The render
+includes routing, mute, solo, automation, track effects and master processing.
+The snapshot uses stored plug-in state. It cannot capture live, unsaved
+changes inside an opaque editor. The result includes render warnings if any.
+Limit the audition to 12 million frames, conservatively allowing for the
+slowest project playrate. An in-memory audition rechecks the project version
+before it starts. A file preview is a render of the requested snapshot.
+Neither mode edits project media, history or transport.
+
+### Drawing mixer automation
+
+The host binds one active, nonempty mixer envelope in read or trim mode.
+Supported targets are channel, buss, master, VCA and route volume in dB
+(−150 to +12) and available mixer pan, dual pan and width positions in
+percent (−100 to +100). Locked tracks and frozen parameters cannot be written. A fader after a
+frozen print remains available.
+The Lua state receives `target_min`, `target_max`, `target_unit` and
+`base(beat)`. Base returns the underlying envelope at that relative beat,
+ignoring automation items. The lane's timebase places each point. The
+segment uses the same shape and elapsed sample time as mixer playback.
+
+`curve(beat, value [, shape [, tension]])` emits one native point, with
+the shape leading to the next point. Beats increase strictly from zero
+through `beats` inclusive. Shapes are `linear` (default), `square`,
+`slow`, `fast_start`, `fast_end` and `bezier`. Only the last takes
+nonzero tension, in −1 to +1. Limit a drawing to 1024 points. Refuse
+values outside the lane's range, including after item scaling. A drawing
+cannot also schedule audio or MIDI.
+
+- `music.check` returns the points, their source lines and underlying
+  values, the lane domain and any `blocked` reason. `outline:true` includes
+  `lane.profile` at 257 evenly spaced positions over one source period.
+  `at` reports the source beat, raw and scaled values and the underlying
+  value at the requested visible beat.
+- `music.automate` requires `cover:true` for a new drawing across a
+  changing envelope, even when there are no interior knots. Preview is
+  allowed before consent. No two items may overlap on admission. Removing
+  the block exposes the original points again.
+- Regeneration replaces the stored source points and recipe. Keep name,
+  placement, span, looping, baseline and amplitude. Reject pooled items
+  and changed points or source length. A hand edit leaves the program
+  readable with `modified:true`. Detach removes the program alone.
+- A job checks the envelope and existing item again at publication. The
+  internal `music.automation.commit` carries the native points and recipe.
+  Replay verifies their hash, range, ownership and the current span's
+  admission rules. A differing underlying ramp triggers a conflict. Never
+  evaluate Lua, load the material or run a plug-in to replay a drawing.
 
 ### Publication and replay
 
@@ -138,7 +201,8 @@ Consolidate first to capture repeated playback or adjusted timing.
 Omitting `input` for an existing generated item reuses the stored
 [recording range](session-model.md#take-music-recipes-schema-225).
 `input:"saved:tk_1"` borrows the input interval previously used by another
-take. That take must still exist when binding. Use `input:"none"` to clear
+take. `input:"saved:ai_1"` does the same for an automation item. The
+referenced owner must exist when binding. Use `input:"none"` to clear
 an inherited binding. The published recipe needs only the recording's
 SHA-256 and the start and length in frames. Replacing the original item
 does not retarget it. Missing input prevents regeneration but leaves
@@ -227,8 +291,8 @@ separate homes.
   next page. Unreadable programs consume a slot and appear under `skipped`.
   Get returns the source, settings and whole-file SHA-256, including the
   settings header and any byte-order mark in the hash.
-- `music.library.save` is an action. Supply a name and either `source` or
-  an `item` with music on its active take. With an item it copies the source,
+- `music.library.save` is an action. Supply a name and `source`, an `item`
+  with music on its active take or an `automation_item`. With an item it copies the source,
   length, seed and changed controls. The material flag records only whether
   a recording was used. None of these operations runs the program, changes
   the session or clears redo.

@@ -378,6 +378,9 @@ Result<audio::AudioData> renderEvent(const Program& program, size_t index,
 
 Result<audio::AudioData> render(const Program& program, const std::function<bool()>& cancelled) {
     const auto& p = *program.plan_;
+    if (!p.score.curve.empty())
+        return Error("music.output", "an automation curve has no sound by itself", "/env",
+                     "listen to the lane on its track");
     if (p.score.frames < 1 || p.score.frames > 12000000 || p.score.work > kWorkLimit)
         return Error("music.limit", "the preview exceeds the audio render budget", "/length",
                      "audition a shorter passage or write the full MIDI take without a preview");

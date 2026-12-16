@@ -1438,20 +1438,46 @@ q = nil
 ---@field name string
 ---@field source string
 
----@class Steppe.music_check_args
+---@class Steppe.music_automate_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
----@field item? string an item with music on its active take id, e.g. "it_1".
----@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range.
+---@field env? string An existing lane for a new drawing. id, e.g. "en_1".
+---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
+---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
+---@field name? string Name for a new drawing.
+---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
 ---@field length? number Quarter beats including tails, default 4.
 ---@field seed? integer Default 1.
 ---@field controls? table<string, number> Values by control name.
 ---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
----@field outline? boolean List the first 1024 events in score order, with source lines. (default: false)
----@field at? number Trace events sounding at this item-relative beat.
+---@field job? boolean (default: false)
+
+---@class Steppe.music_automation_commit_args
+---@field drawing table
+---@field automation_item? string
+---@field base_hash string
+---@field cover? boolean (default: false)
+
+---@class Steppe.music_check_args
+---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
+---@field library? string A saved program name instead of source. Choose material with input.
+---@field library_hash? string
+---@field item? string an item with music on its active take id, e.g. "it_1".
+---@field env? string An existing lane for a new drawing. id, e.g. "en_1".
+---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
+---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
+---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
+---@field position? number Start in quarter beats.
+---@field bar? integer Start bar, from 1.
+---@field length? number Quarter beats including tails, default 4.
+---@field seed? integer Default 1.
+---@field controls? table<string, number> Values by control name.
+---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
+---@field outline? boolean List the first 1024 events or sample the underlying lane at 257 beats. (default: false)
+---@field at? number Trace notes or inspect a curve at this item-relative beat.
 ---@field job? boolean (default: false)
 
 ---@class Steppe.music_commit_args
@@ -1468,20 +1494,22 @@ q = nil
 ---@field notes_only? boolean (default: false)
 
 ---@class Steppe.music_detach_args
----@field item string a music item id, e.g. "it_1".
+---@field item? string a music item id, e.g. "it_1".
+---@field automation_item? string a generated automation item id, e.g. "ai_1".
 
 ---@class Steppe.music_detach_result
 ---@field warnings? table[]
 
 ---@class Steppe.music_get_args
----@field item string a music item id, e.g. "it_1".
+---@field item? string a music item id, e.g. "it_1".
+---@field automation_item? string a generated automation item id, e.g. "ai_1".
 
 ---@class Steppe.music_instrument_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
----@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range.
+---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field target? string (default: "source")
 ---@field copy_notes? boolean With target track, add a separate piano-roll copy of this voice's notes. (default: false)
@@ -1506,6 +1534,7 @@ q = nil
 ---@field name string Program name without .lua.
 ---@field source? string
 ---@field item? string copy this take's program and settings without the recording id, e.g. "it_1".
+---@field automation_item? string Copy a drawing's program and settings. id, e.g. "ai_1".
 ---@field about? string
 ---@field length? number
 ---@field seed? integer
@@ -1518,13 +1547,19 @@ q = nil
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
----@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range.
+---@field env? string An existing lane for a new drawing. id, e.g. "en_1".
+---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
+---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
+---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
+---@field new_track? boolean Use a new channel for this performance. (default: false)
+---@field track? string a channel for a new performance id, e.g. "tr_1".
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
 ---@field length? number Quarter beats including tails, default 4.
 ---@field seed? integer Default 1.
 ---@field controls? table<string, number> Values by control name.
 ---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
+---@field mix? boolean Audition in the arrangement on item, track or new_track. Always on for a lane. (default: false)
 ---@field event? integer Solo a dry event from music.check, 1-based.
 ---@field preview? boolean (default: true)
 ---@field include_audio? boolean
@@ -1537,8 +1572,8 @@ q = nil
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
----@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range.
----@field new_track? boolean Create a channel and its first item in one undo step. (default: false)
+---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
+---@field new_track? boolean Use a new channel for this performance. (default: false)
 ---@field track? string a channel for a new performance id, e.g. "tr_1".
 ---@field name? string
 ---@field position? number Start in quarter beats.
@@ -3072,14 +3107,18 @@ q = nil
 ---@field set fun(args: Steppe.module_learn_set_args): table Let a MIDI controller turn a module's knob.
 
 ---@class Steppe.music
+---@field automate fun(args?: Steppe.music_automate_args): table Draw or regenerate an editable automation item from a music program.
 ---@field check fun(args?: Steppe.music_check_args): table Compile a music score, list controls and trace notes at a beat.
 ---@field commit fun(args: Steppe.music_commit_args): table Attach a rendered music take without evaluating its source.
----@field detach fun(args: Steppe.music_detach_args): Steppe.music_detach_result Keep the active take’s sound or notes and remove its music code.
+---@field detach fun(args?: Steppe.music_detach_args): Steppe.music_detach_result Keep the sound, notes or automation and remove the music code.
 ---@field examples fun(): table Read the editor’s playable examples as complete music programs.
----@field get fun(args: Steppe.music_get_args): table Read the active take’s saved source and controls without running it.
+---@field get fun(args?: Steppe.music_get_args): table Read the source of a take or automation item without running it.
 ---@field instrument fun(args?: Steppe.music_instrument_args): table Turn one named voice into a playable, polyphonic DSP instrument.
 ---@field preview fun(args?: Steppe.music_preview_args): table Hear a Lua music score before editing, with inline audio.
 ---@field write fun(args?: Steppe.music_write_args): table Generate an audio or MIDI item, or another take on a music item.
+
+---@class Steppe.music.automation
+---@field commit fun(args: Steppe.music_automation_commit_args): table Attach verified automation points and their source without running it.
 
 ---@class Steppe.music.library
 ---@field get fun(args: Steppe.music_library_get_args): table Read editable music source and settings, or just its functions.

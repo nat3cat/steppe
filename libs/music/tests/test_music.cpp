@@ -481,4 +481,68 @@ TEST_CASE("music: reports are bounded, inert, reproducible observations") {
     }
 }
 
+TEST_CASE("music: a gesture uses the underlying lane in its own units, without an audio budget") {
+    Rig rig;
+    rig.context.automation = music::Automation{-150, 12, "dB", [](double t) { return -6 - t; }};
+    rig.context.length = 512;
+    const auto score =
+        rig.program(R"lua(assert(target_min == -150 and target_max == 12 and target_unit == "dB")
+local depth = control("Depth",3,0,6)
+curve(0,base(0),"slow")
+curve(.5,base(.5)-depth,"bezier",-.7)
+curve(4,base(4),nil,nil)
+curve(beats, target_min)
+report("Start",base(0)))lua");
+    const auto& points = score.score().curve;
+    REQUIRE(points.size() == 4);
+    CHECK(points.front().value == -6);
+    CHECK(points.front().shape == "slow");
+    CHECK(points.front().line == 3);
+    CHECK(points[1].value == -9.5);
+    CHECK(points[1].shape == "bezier");
+    CHECK(points[1].tension == -.7);
+    CHECK(points[2].shape == "linear");
+    CHECK(points.back().beat == 512);
+    CHECK(points.back().value == -150);
+    CHECK(score.score().events.empty());
+    CHECK_FALSE(score.score().midi);
+    CHECK(score.score().work == 0);
+    CHECK(music::render(score).error().code == "music.output");
+    CHECK(score.score().report.find("Start")->asDouble() == -6);
+}
+
+TEST_CASE("music: a curve has one bounded target and points in time order") {
+    Rig rig;
+    auto bad = [&](std::string_view source, std::string_view code) {
+        CAPTURE(source);
+        const auto result = music::compile(source, rig.context);
+        REQUIRE_FALSE(result);
+        CHECK(result.error().code == code);
+        CHECK_FALSE(result.error().hint.empty());
+    };
+    bad("curve(0,1)", "music.automation");
+    bad("report('Base',base(0))", "music.automation");
+    rig.context.automation = music::Automation{-100, 100, "%", [](double) { return 0.; }};
+    bad("curve(-1,100)", "music.arguments");
+    bad("curve(1,0) curve(.5,0)", "music.automation");
+    bad("curve(1,0) curve(1,4)", "music.automation");
+    bad("curve(5,100)", "music.arguments");
+    bad("curve(0,100,'sine')", "music.arguments");
+    bad("curve(0,1,'linear',.2)", "music.arguments");
+    bad("curve(0,1,'bezier',2)", "music.arguments");
+    bad("curve(0,base(5))", "music.arguments");
+    bad("curve(0,0) note(0,45,1)", "music.output");
+    bad("emit(sine(220),0,1) curve(0,2)", "music.output");
+    bad("curve(0,1) room(1,.3)", "music.output");
+    bad("local shade = knob('Shade',1,0,1) curve(0,1)", "music.output");
+    bad("for i=0,1024 do curve(i/256,0) end", "music.limit");
+    auto outside = music::compile("curve(0,0)\ncurve(1,101)", rig.context);
+    REQUIRE_FALSE(outside);
+    REQUIRE(outside.error().loc);
+    CHECK(outside.error().loc->line == 2);
+    CHECK(outside.error().hint.find("-100.0 to 100.0 %") != std::string::npos);
+    rig.context.automation->base = {};
+    bad("curve(1,1)", "music.context");
+}
+
 }  // namespace

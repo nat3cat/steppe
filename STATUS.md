@@ -48,13 +48,15 @@ WASAPI/ASIO/WinMM, Win32).
   per-branch undo, diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches, and crash recovery of
   unsaved projects and recordings.
-- **Music code** ([spec](docs/specs/music-code.md), ADR-0121, ADR-0122). The editor
+- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0123). The editor
   and MCP compile Lua scores to stereo audio or editable MIDI, audition a
   phrase or an isolated event, and keep the program on a take. Named voices
   become Script Player instruments with keyboard and piano-roll control.
   A bound recording supplies samples, levels, attacks, spectral peaks and
   pitch estimates. Scores can report their measurements in the editor and MCP.
   The personal library saves a whole program or lends its functions to a new score.
+  A score can draw an editable mixer automation item. An in-mix preview uses
+  the arrangement and track instruments without changing media or history.
 - **Command bus, Lua & MCP** (`docs/specs/command-bus.md`, ADR-0007, ADR-0105,
   ADR-0110). One shared immutable typed command registry drives GUI, Lua,
   JSON-RPC socket, and MCP (live app or headless `steppe-engine`) with

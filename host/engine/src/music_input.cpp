@@ -67,11 +67,17 @@ Status bindInput(Request& work, const std::optional<std::string>& selector) {
         constexpr std::string_view saved = "saved:";
         const bool reuse = selector->starts_with(saved);
         auto ref = Id::parse(std::string_view(*selector).substr(reuse ? saved.size() : 0));
-        if (!ref || ref->kind != (reuse ? model::Kind::Take : model::Kind::Item))
+        if (!ref || (reuse ? ref->kind != model::Kind::Take && ref->kind != model::Kind::AutoItem
+                           : ref->kind != model::Kind::Item))
             return inputError("unknown input reference",
                               "use an audio item such as it_1 or a saved range such as saved:tk_1");
         work.inputRef = *ref;
-        if (reuse) {
+        if (reuse && ref->kind == model::Kind::AutoItem) {
+            const auto* ai = s.autoItems.find(*ref);
+            if (!ai || !ai->music || !ai->music->input)
+                return inputError("that automation item has no saved input");
+            binding = ai->music->input;
+        } else if (reuse) {
             const auto* take = s.takes.find(*ref);
             if (!take || !take->music || !take->music->input)
                 return inputError("that take has no saved input");
@@ -112,6 +118,10 @@ bool inputCurrent(const Request& work, const model::Session& now) {
     if (now.media.find(*work.inputMedia) != then.media.find(*work.inputMedia)) return false;
     if (!work.inputRef) return true;
     const auto ref = *work.inputRef;
+    if (ref.kind == model::Kind::AutoItem) {
+        const auto* ai = now.autoItems.find(ref);
+        return ai && ai->music && ai->music->input == work.recipe.input;
+    }
     if (ref.kind == model::Kind::Take) {
         const auto* saved = now.takes.find(ref);
         return saved && saved->music && saved->music->input == work.recipe.input;

@@ -49,7 +49,7 @@ Registry commands use dotted names (`fx.patch.list`); dedicated MCP tools use un
 
 Read these only when writing in one of Steppe's three DSLs (the parts `describe` cannot spell out in full):
 
-- **Compose and synthesize sound** with `guides/music-code.md`. Use `query` for `music.examples` or `music.get` and `exec` for `music.check`, `music.preview`, `music.write` or `music.instrument`. A preview can return audio directly. A write keeps the source and the performance on a take.
+- **Compose and synthesize sound** with `guides/music-code.md`. Use `query` for `music.examples` or `music.get` and `exec` for `music.check`, `music.preview`, `music.write`, `music.automate` or `music.instrument`. Preview the score alone or in the mix. Keep the program on a take or a mixer automation item. Use `music.library` for reusable programs.
 - **MIDI notation:** `guides/notation.md` (and `generated/notation-reference.md` for complete duration, chord, drum, and CC tables)
 - **Custom DSP plugins (`Effect` / `Instrument`):** `guides/dsp-language.md` (and `generated/dsp-examples.md` for tested example scripts)
 - **Custom rack modules (`Module`):** `guides/modules.md` (plus `module.get` on any built-in module)

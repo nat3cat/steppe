@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#pragma once
+#include "music_automation.h"
+
+namespace supple::engine::music_code {
+// Captured on the owner thread. No reference back to the live session.
+struct Mix {
+    std::vector<host::PluginInfo> catalogue;
+    host::HostIdentity identity;
+    LoadOverrides overrides;
+    OfflineSettings settings;
+    double position = 0, length = 0;
+};
+Status prepareMix(EngineApp& app, Request& work);
+Result<audio::AudioData> mixPreview(const Request& work, const music::Program& program,
+                                    json::Value& report, const std::function<bool()>& cancelled);
+}  // namespace supple::engine::music_code

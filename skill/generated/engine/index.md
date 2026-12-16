@@ -32,7 +32,7 @@ Generated from the command registry. Read this index, then the file of the group
 | [`modulate`](modulate.md) | 1 | Modulate one parameter or mixer level with an LFO or follower. |
 | [`modulation`](modulation.md) | 5 | Rack modulation routes: Mod Out to plug-in parameters. |
 | [`module`](module.md) | 16 | Rack modules: add, edit, copy, fork, and their knobs. |
-| [`music`](music.md) | 10 | Write, audition and keep Lua scores as audio or MIDI takes. |
+| [`music`](music.md) | 11 | Write, audition and keep Lua scores as audio or MIDI takes. |
 | [`plugin`](plugin.md) | 4 | Scanned plug-ins: list, scan and override their metadata. |
 | [`project`](project.md) | 13 | The project: new, open, save, recover, templates and its settings. |
 | [`rack`](rack.md) | 15 | Modular racks on channels: add, arrange, patch, levels, presets. |

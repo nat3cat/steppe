@@ -141,3 +141,4 @@ current state.
 | [0120](0120-hybrid-cpu-scheduling.md) | Hybrid CPU scheduling for live audio | Accepted |
 | [0121](0121-music-code.md) | Music code on the timeline | Accepted |
 | [0122](0122-music-source-library.md) | A personal library of music programs | Accepted |
+| [0123](0123-gesture-audition.md) | Draw automation and hear a draft in the mix | Accepted |

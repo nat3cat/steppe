@@ -8,11 +8,107 @@ Successful replies may include `warnings`: command warnings followed by bus diag
 
 In an argument table, a member of an object argument is listed under it as `argument.member` (`argument[].member` for a list of objects).
 
+## `music.automate@1`
+
+Draw or regenerate an editable automation item from a music program.
+
+Give env for an active mixer lane with an underlying point, source or library, position or bar and length in beats. Or give automation_item to regenerate that drawing. Use curve(beat,value,shape) in the lane's units, base(beat) for the underlying value, and control for adjustable settings. Use music.check with the same target to see the points and any write restrictions. An item masks the lane over its span. A varying lane needs cover true. Never overwrites hand edits, a pool or another drawing. One undo step.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
+| `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
+| `library_hash` | string |  |  |  |  |
+| `env` | string |  |  |  | An existing lane for a new drawing. id, e.g. "en_1". |
+| `automation_item` | string |  |  |  | Regenerate this automation item. id, e.g. "ai_1". |
+| `cover` | boolean |  |  | false | Allow an item to mask a varying envelope. Underlying points remain intact. |
+| `name` | string |  |  |  | Name for a new drawing. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
+| `position` | number |  | 0.0.. |  | Start in quarter beats. |
+| `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
+| `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
+| `seed` | integer |  | 0.0.. |  | Default 1. |
+| `controls` | object |  |  |  | Values by control name. |
+| `recall` | boolean |  |  | false | Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. |
+| `job` | boolean |  |  | false |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `music.*`: invalid program, timing, target or signal Hint: check the source line, controls and the available item span
+- `job.cancelled`: a background render was cancelled Hint: run again when ready
+
+### Examples
+
+**Dip a fader for one bar** (`music_lane`)
+
+```json
+{
+  "env": "en_1",
+  "source": "curve(0,base(0),'slow') curve(2,-6,'slow') curve(4,base(4))"
+}
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
+## `music.automation.commit@1`
+
+Attach verified automation points and their source without running it.
+
+
+
+Kind: `edit`. Exposure: `internal`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `drawing` | object |  |  |  |  |
+| `drawing.envelope` | string |  |  |  |  |
+| `drawing.position` | number |  | 0.0.. |  |  |
+| `drawing.length` | number |  |  |  |  |
+| `drawing.source_length` | number |  |  |  |  |
+| `drawing.loop` | boolean |  |  | true |  |
+| `drawing.pool` | integer |  | 0.0.. | 0 |  |
+| `drawing.points` | array |  |  | [] |  |
+| `drawing.baseline` | number |  |  | 0.0 |  |
+| `drawing.amplitude` | number |  |  | 1.0 |  |
+| `drawing.name` | string |  |  | "" |  |
+| `drawing.music` | object |  |  |  |  |
+| `automation_item` | string |  |  |  |  |
+| `base_hash` | string |  |  |  |  |
+| `cover` | boolean |  |  | false |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Examples
+
 ## `music.check@1`
 
 Compile a music score, list controls and trace notes at a beat.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. No audio render. at is a relative beat. active lists up to 64 sounding events, including release but excluding shared echo and room tails. Line numbers start at 1. report(name, value) adds results under report, even with no notes. With input, try report('Chord', pitches(0)) or report('Attacks', hits(.5, .1)).
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. No audio render. at is a relative beat. active lists up to 64 sounding events, including release but excluding shared echo and room tails. Line numbers start at 1. report(name, value) adds results under report, even with no notes. With input, try report('Chord', pitches(0)) or report('Attacks', hits(.5, .1)). Give env or automation_item to check a drawing and inspect points, lane, blocked and the value at an optional beat.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -24,15 +120,18 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
 | `library_hash` | string |  |  |  |  |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
-| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
+| `env` | string |  |  |  | An existing lane for a new drawing. id, e.g. "en_1". |
+| `automation_item` | string |  |  |  | Regenerate this automation item. id, e.g. "ai_1". |
+| `cover` | boolean |  |  | false | Allow an item to mask a varying envelope. Underlying points remain intact. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
 | `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
 | `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
 | `seed` | integer |  | 0.0.. |  | Default 1. |
 | `controls` | object |  |  |  | Values by control name. |
 | `recall` | boolean |  |  | false | Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. |
-| `outline` | boolean |  |  | false | List the first 1024 events in score order, with source lines. |
-| `at` | number |  | 0.0.. |  | Trace events sounding at this item-relative beat. |
+| `outline` | boolean |  |  | false | List the first 1024 events or sample the underlying lane at 257 beats. |
+| `at` | number |  | 0.0.. |  | Trace notes or inspect a curve at this item-relative beat. |
 | `job` | boolean |  |  | false |  |
 
 ### Result
@@ -118,7 +217,7 @@ Kind: `edit`. Exposure: `internal`.
 
 ## `music.detach@1`
 
-Keep the active take’s sound or notes and remove its music code.
+Keep the sound, notes or automation and remove the music code.
 
 
 
@@ -129,6 +228,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `item` | string |  |  |  | a music item id, e.g. "it_1". |
+| `automation_item` | string |  |  |  | a generated automation item id, e.g. "ai_1". |
 
 ### Result
 
@@ -175,7 +275,7 @@ Result:
 
 Read the editor’s playable examples as complete music programs.
 
-Run an example's source with music.check, music.preview or music.write. Each fits the default four quarter beats. The examples use beats to follow a different length.
+Run an example's source with music.check, music.preview or music.write. Each fits the default four quarter beats. The examples use beats to follow a different length. For gestures, give env and use music.automate to draw the result.
 
 Kind: `query`. Exposure: `mcp-exec`.
 
@@ -209,9 +309,9 @@ Result:
 
 ## `music.get@1`
 
-Read the active take’s saved source and controls without running it.
+Read the source of a take or automation item without running it.
 
-recipe holds the original generated length, seed and controls. length is the item's current span. modified compares stored media identity or current MIDI against the original output hash. It ignores take FX and playback settings.
+recipe holds the original generated length, seed and controls. length is the item's current span. Give item for a take or automation_item for a curve. modified compares the points and period, stored media identity or current MIDI against the original output hash. It ignores take FX and playback settings.
 
 Kind: `query`. Exposure: `mcp-exec`.
 
@@ -220,6 +320,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `item` | string |  |  |  | a music item id, e.g. "it_1". |
+| `automation_item` | string |  |  |  | a generated automation item id, e.g. "ai_1". |
 
 ### Result
 
@@ -266,7 +367,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
 | `library_hash` | string |  |  |  |  |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
-| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
 | `instrument` | string |  |  |  | The voice name. Omit for a single named instrument. |
 | `target` | string |  |  | "source" |  |
 | `copy_notes` | boolean |  |  | false | With target track, add a separate piano-roll copy of this voice's notes. |
@@ -398,7 +499,7 @@ Result:
 
 Save a reusable Lua score or an active take’s program to the library.
 
-Give source or item. No execution or project edit. The library stores source, length, seed and controls, never a recording or project reference. Replacing different contents requires expect_hash from music.library.get. Project undo does not change library files.
+Give source, item or automation_item. No execution or project edit. The library stores source, length, seed and controls, never a recording or project reference. Replacing different contents requires expect_hash from music.library.get. Project undo does not change library files.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -409,6 +510,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `name` | string |  |  |  | Program name without .lua. |
 | `source` | string |  |  |  |  |
 | `item` | string |  |  |  | copy this take's program and settings without the recording id, e.g. "it_1". |
+| `automation_item` | string |  |  |  | Copy a drawing's program and settings. id, e.g. "ai_1". |
 | `about` | string |  |  |  |  |
 | `length` | number |  | ..4096.0 |  |  |
 | `seed` | integer |  | 0.0.. |  |  |
@@ -451,7 +553,7 @@ Result:
 
 Hear a Lua music score before editing, with inline audio.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. MP3 at 48 kHz by default. preview false gives project-rate float WAV. A neutral voice auditions MIDI. peak is linear, before encoding. include_audio defaults to true except for jobs or play. Preview files go in renders/auditions. With play true, audition the source on the running device instead. Stop with audition.stop or replace with another audition.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. MP3 at 48 kHz by default. preview false gives project-rate float WAV. Dry by default, with a neutral voice for MIDI. To hear the arrangement with the proposed take, set mix true and give item, track or new_track. MIDI then needs an instrument on the track. Give env or automation_item to hear a drawing in the mix. No project edits. peak is linear before encoding. include_audio defaults to true except for jobs or play. Preview files go in renders/auditions. With play true, audition the source on the running device instead. Stop with audition.stop or replace with another audition.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -463,13 +565,19 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
 | `library_hash` | string |  |  |  |  |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
-| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
+| `env` | string |  |  |  | An existing lane for a new drawing. id, e.g. "en_1". |
+| `automation_item` | string |  |  |  | Regenerate this automation item. id, e.g. "ai_1". |
+| `cover` | boolean |  |  | false | Allow an item to mask a varying envelope. Underlying points remain intact. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
+| `new_track` | boolean |  |  | false | Use a new channel for this performance. |
+| `track` | string |  |  |  | a channel for a new performance id, e.g. "tr_1". |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
 | `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
 | `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
 | `seed` | integer |  | 0.0.. |  | Default 1. |
 | `controls` | object |  |  |  | Values by control name. |
 | `recall` | boolean |  |  | false | Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. |
+| `mix` | boolean |  |  | false | Audition in the arrangement on item, track or new_track. Always on for a lane. |
 | `event` | integer |  | 1.0.. |  | Solo a dry event from music.check, 1-based. |
 | `preview` | boolean |  |  | true |  |
 | `include_audio` | boolean |  |  |  |  |
@@ -525,8 +633,8 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
 | `library_hash` | string |  |  |  |  |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
-| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
-| `new_track` | boolean |  |  | false | Create a channel and its first item in one undo step. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. |
+| `new_track` | boolean |  |  | false | Use a new channel for this performance. |
 | `track` | string |  |  |  | a channel for a new performance id, e.g. "tr_1". |
 | `name` | string |  |  |  |  |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |

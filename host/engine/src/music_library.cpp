@@ -9,6 +9,7 @@
 #include <set>
 
 #include "media_files.h"
+#include "music_automation.h"
 #include "session_lock.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -278,7 +279,7 @@ struct Get {
 };
 struct Save {
     std::string name;
-    std::optional<std::string> source, item, expect, about;
+    std::optional<std::string> source, item, automation, expect, about;
     std::optional<double> length;
     std::optional<int> seed;
     std::optional<Controls> controls;
@@ -345,20 +346,28 @@ Result<Value> get(const Get& args, Context& ctx) {
     return out;
 }
 Result<LibraryScore> capture(const Save& args, EngineApp& host) {
-    if (args.source.has_value() == args.item.has_value())
+    if (args.source.has_value() + args.item.has_value() + args.automation.has_value() != 1)
         return Error("music.source", "choose one source for the library", "/source",
-                     "give source for text or item for its active take");
+                     "give source, item for its active take or automation_item for a curve");
     LibraryScore score;
-    if (args.item) {
+    if (args.item || args.automation) {
         const auto s = host.view();
-        auto id = existing<model::Item>(s, *args.item, "/item");
-        if (!id) return id.error();
-        const auto& active = s.items.find(*id)->activeTake;
-        const auto* take = active ? s.takes.find(*active) : nullptr;
-        if (!take || !take->music)
-            return Error("music.missing", "this take has no program", "/item",
-                         "select a take made with music code");
-        const auto& recipe = *take->music;
+        const model::MusicRecipe* saved = nullptr;
+        if (args.automation) {
+            auto id = generatedCurve(s, *args.automation);
+            if (!id) return id.error();
+            saved = &*s.autoItems.find(*id)->music;
+        } else {
+            auto id = existing<model::Item>(s, *args.item, "/item");
+            if (!id) return id.error();
+            const auto& active = s.items.find(*id)->activeTake;
+            const auto* take = active ? s.takes.find(*active) : nullptr;
+            if (!take || !take->music)
+                return Error("music.missing", "this take has no program", "/item",
+                             "select a take made with music code");
+            saved = &*take->music;
+        }
+        const auto& recipe = *saved;
         score.source = recipe.source;
         score.language = recipe.language;
         score.seed = recipe.seed;
@@ -554,6 +563,8 @@ void registerLibrary(cmd::Registry& registry) {
                 .field("source", &Save::source, schema::string().minLength(1).maxLength(65536))
                 .field("item", &Save::item,
                        idArg("it", "copy this take's program and settings without the recording"))
+                .field("automation_item", &Save::automation,
+                       idArg("ai", "Copy a drawing's program and settings."))
                 .field("about", &Save::about, schema::string().maxLength(256))
                 .field("length", &Save::length, schema::number().exclusiveMin(0).max(4096))
                 .field("seed", &Save::seed, schema::integerOf<int>().min(0))
@@ -566,7 +577,8 @@ void registerLibrary(cmd::Registry& registry) {
                 .build();
         cmd.summary = "Save a reusable Lua score or an active take’s program to the library.";
         cmd.description =
-            "Give source or item. No execution or project edit. The library stores source, length, "
+            "Give source, item or automation_item. No execution or project edit. The library "
+            "stores source, length, "
             "seed and controls, never a recording or project reference. Replacing different "
             "contents requires expect_hash from music.library.get. Project undo does not change "
             "library files.";

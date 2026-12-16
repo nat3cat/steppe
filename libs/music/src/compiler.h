@@ -60,5 +60,6 @@ int signal(lua_State* L, int index);
 int pushSignal(lua_State* L, int id);
 void bindScore(lua_State* L);
 void bindInput(lua_State* L);
+void bindCurve(lua_State* L);
 void bindReport(lua_State* L);
 }  // namespace supple::music::detail

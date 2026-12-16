@@ -255,6 +255,7 @@ int initialize(lua_State* L) {
     lua_setglobal(L, "math");
     bindSignals(L);
     bindScore(L);
+    bindCurve(L);
     bindInput(L);
     bindReport(L);
     return 0;
@@ -325,6 +326,12 @@ Result<Program> compile(std::string_view source, const Context& c,
             return Error("music.input", "invalid audio input", "/input",
                          "supply 1 to 12000000 mono or stereo frames at 8000 to 384000 Hz");
     }
+    if (const auto& lane = c.automation) {
+        if (!lane->base || !std::isfinite(lane->minimum) || !std::isfinite(lane->maximum) ||
+            lane->minimum >= lane->maximum || lane->unit.size() > 64)
+            return Error("music.context", "invalid automation lane", "/env",
+                         "choose a continuous lane with a known range and a base curve");
+    }
     Builder b(c, cancelled);
     auto& score = b.plan.score;
     score.sampleRate = c.sampleRate;
@@ -351,14 +358,25 @@ Result<Program> compile(std::string_view source, const Context& c,
                              json::pointerJoin("/controls", key),
                              "use the names returned by music.check");
         }
-    if (score.events.empty() && !(c.allowInstrumentOnly && !score.instruments.empty()) &&
+    const bool sound = b.plan.masterSet || b.plan.echoTime || b.plan.roomTime ||
+                       !score.instruments.empty() ||
+                       std::any_of(score.controls.begin(), score.controls.end(),
+                                   [](const Control& ctl) { return ctl.signal; });
+    if (c.automation) {
+        if (!score.events.empty() || sound)
+            return Error("music.output", "a lane can only hold automation points", "/source",
+                         "use control and curve. Write notes or audio on a separate item");
+        if (score.curve.empty() && !(c.inspectOnly && score.report.size()))
+            return Error("music.empty", "the program drew no points", "/source",
+                         "try curve(0, base(0))");
+    }
+    if (score.events.empty() && score.curve.empty() &&
+        !(c.allowInstrumentOnly && !score.instruments.empty()) &&
         !(c.inspectOnly && score.report.size()))
         return Error("music.empty", "the score schedules no events", "/source",
                      "call play(signal,0,'C4',1), emit(signal,0,1) or note(0,'C4',1)");
     if (score.midi) {
-        if (b.plan.masterSet || b.plan.echoTime || b.plan.roomTime || !score.instruments.empty() ||
-            std::any_of(score.controls.begin(), score.controls.end(),
-                        [](const Control& ctl) { return ctl.signal; }))
+        if (sound)
             return Error("music.output",
                          "a MIDI item cannot keep an audio effect, knob or instrument", "/source",
                          "use a score control and add instruments or effects on the track");

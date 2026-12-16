@@ -477,4 +477,382 @@ TEST_CASE("music material: a background write cannot adopt an input trimmed unde
     CHECK(r.app->head().items.size() == 1);
 }
 
+TEST_CASE("music automation: the mix dips inside a gesture and undo recovers every sample") {
+    Rig r;
+    r.run("music.write",
+          R"json({"track":"tr_1","length":8,"source":"emit(sine(220),0,8,.1)"})json");
+    r.run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":-3}]})");
+    auto mix = [&](const char* name) {
+        auto a = Value::object({{"name", name}, {"end_beat", 8}});
+        auto result = requireValue(r.bus->execute({"render.mix", std::move(a), origin}));
+        return requireValue(audio::readAudio(result["path"].asString())).channels;
+    };
+    const auto before = mix("straight");
+    auto args = Value::object(
+        {{"env", "en_1"}, {"position", 2.0}, {"length", 4}, {"source", R"lua(curve(0,base(0),"slow")
+curve(1, -15, "square")
+curve(3, -15,"bezier",-.5)
+curve(beats,base(beats)))lua"}});
+    args["at"] = .5;
+    auto trace = r.run("music.check", json::writeCompact(args));
+    CHECK(trace["kind"] == "automation");
+    CHECK(trace["lane"]["unit"] == "dB");
+    CHECK_FALSE(trace["lane"]["covers"].asBool());
+    CHECK(trace["at"]["line"].asInt() == 1);
+    CHECK(trace["at"]["value"].asDouble() == doctest::Approx(-9));
+    CHECK(trace["points"].at(2).find("tension")->asDouble() == -.5);
+    CHECK_FALSE(trace.find("blocked"));
+    args.asObject().erase("at");
+    const auto version = r.app->head().version;
+    auto preview = args;
+    preview["preview"] = false;
+    preview["include_audio"] = false;
+    auto heard = r.run("music.preview", json::writeCompact(preview));
+    REQUIRE(heard["mix"].asBool());
+    CHECK(heard["frames"].asInt() == 96000);
+    CHECK(r.app->head().version == version);
+    CHECK(r.app->view().autoItems.empty());
+    const auto made = r.run("music.automate", json::writeCompact(args));
+    auto written = r.run("render.mix", R"({"name":"comparison","start_beat":2,"end_beat":6})");
+    CHECK(requireValue(audio::readAudio(heard["path"].asString())).channels ==
+          requireValue(audio::readAudio(written["path"].asString())).channels);
+    CHECK(made.find("kind")->asString() == "automation");
+    const auto after = mix("gesture");
+    REQUIRE(after.size() == 2);
+    REQUIRE(after[0].size() >= 192000);
+    auto energy = [](const auto& samples, int beat) {
+        double sum = 0.;
+        for (int i = 0; i < 12000; ++i) {
+            const auto s = static_cast<double>(samples[0][beat * 24000 + 6000 + i]);
+            sum += s * s;
+        }
+        return sum;
+    };
+    CHECK(energy(before, 4) > .1);
+    CHECK(energy(after, 4) < energy(before, 4) * .08);
+    CHECK(energy(after, 4) > energy(before, 4) * .045);
+    for (int beat : {0, 1, 6, 7})
+        CHECK(energy(after, beat) == doctest::Approx(energy(before, beat)));
+    r.run("history.undo");
+    CHECK(mix("undone") == before);
+    r.run("history.redo");
+    CHECK(mix("redone") == after);
+    r.run("autoitem.remove", R"({"item":"ai_1"})");
+    CHECK(mix("removed") == before);
+}
+
+TEST_CASE("music automation: a ramp across a blank span needs permission and keeps its points") {
+    Rig r;
+    r.run(
+        "env.add",
+        R"({"track":"tr_1","param":"pan","points":[{"beat":0,"value":-75},{"beat":12,"value":75}]})");
+    auto args = Value::object(
+        {{"env", "en_1"},
+         {"position", 4},
+         {"length", 4},
+         {"source", "assert(target_unit=='%') curve(0,base(0)) curve(beats,base(beats))"}});
+    auto info = r.run("music.check", json::writeCompact(args));
+    CHECK(info["blocked"]["code"] == "music.cover");
+    CHECK(info["lane"]["start"].asDouble() == doctest::Approx(-25));
+    CHECK(info["lane"]["end"].asDouble() == doctest::Approx(25));
+    CHECK(requireError(r.call("music.automate", json::writeCompact(args))).code == "music.cover");
+    args["cover"] = true;
+    auto inserted = r.run("music.automate", json::writeCompact(args));
+    CHECK(inserted["automation_item"] == "ai_1");
+    CHECK(r.app->head().envelopes.begin()->value->points.size() == 2);
+    CHECK(requireError(r.call("music.automate", json::writeCompact(args))).code == "music.overlap");
+    auto checkTarget = [&](std::string_view expected) {
+        auto result = r.run("music.check", R"({"automation_item":"ai_1"})");
+        CHECK(result["blocked"]["code"] == expected);
+        CHECK(requireError(r.call("music.automate", R"({"automation_item":"ai_1"})")).code ==
+              expected);
+    };
+    r.run("env.set", R"({"env":"en_1","mode":"touch"})");
+    checkTarget("music.mode");
+    r.run("env.set", R"({"env":"en_1","mode":"read","active":false})");
+    checkTarget("music.mode");
+    r.run("env.set", R"({"env":"en_1","active":true})");
+    r.run("autoitem.set", R"({"item":"ai_1","source_length":2})");
+    checkTarget("music.modified");
+}
+
+TEST_CASE("music automation: invalid destinations, source and scaled points leave no edit") {
+    Rig r;
+    r.run("env.add", R"({"track":"tr_1","param":"pan"})");
+    r.run("env.add", R"({"track":"tr_1","param":"mute","points":[{"beat":0,"value":0}]})");
+    r.run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":0}]})");
+    const auto head = r.app->head().version;
+    for (auto a :
+         {R"json({"source":"curve(0,1)"})json", R"json({"env":"en_1","source":"curve(0,0)"})json",
+          R"json({"env":"en_2","source":"curve(0,0)"})json",
+          R"json({"env":"en_3","source":"note(0,64,1)"})json",
+          R"json({"env":"en_3","source":"curve(0,13)"})json",
+          R"json({"env":"en_3","source":"curve(0,1) curve(0,2)"})json",
+          R"json({"env":"en_3","automation_item":"ai_1","source":"curve(0,1)"})json"}) {
+        CAPTURE(a);
+        CHECK_FALSE(r.call("music.automate", a));
+        CHECK(r.app->head().version == head);
+    }
+    r.run("music.automate", R"json({"env":"en_3","source":"curve(0,0)"})json");
+    r.run("autoitem.set", R"({"item":"ai_1","amplitude":2})");
+    auto bad = requireError(
+        r.call("music.automate", R"json({"automation_item":"ai_1","source":"curve(1,8)"})json"));
+    CHECK(bad.code == "music.automation");
+    REQUIRE(bad.loc);
+    CHECK(bad.loc->line == 1);
+}
+
+TEST_CASE("music mix: auditioning a prospective take is a private render of the arrangement") {
+    for (const std::string mode : {"audio", "midi", "new", "loop", "muted", "silent"}) {
+        CAPTURE(mode);
+        Rig r;
+        r.run("track.add", R"({"type":"buss"})");
+        r.run("fx.add", R"({"track":"tr_2","plugin":"Test Gain","patch":{"params":{"gain":-6}}})");
+        r.run("route.add", R"({"from":"tr_1","to":"tr_2"})");
+        r.run("track.set", R"({"track":"tr_1","volume_db":-9,"pan":-25})");
+        auto args = requireValue(json::parse(kBell));
+        double start = 0, end = 2;
+        if (mode == "loop") {
+            r.run("music.write", kBell);
+            r.run("item.set", R"({"item":"it_1","length":8,"loop":true})");
+            r.run("item.split", R"({"item":"it_1","at":0.5})");
+            args = requireValue(json::parse(R"({"item":"it_2","controls":{"Decay":0.6}})"));
+            start = .5;
+            end = 8;
+        } else if (mode == "midi" || mode == "silent") {
+            if (mode == "midi") r.run("fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
+            args["source"] = "note(0,69,1.5,97)";
+        } else if (mode == "new") {
+            args.asObject().erase("track");
+            args["new_track"] = true;
+            args["position"] = 3.25;
+            start = 3.25;
+            end = start + 2;
+        } else if (mode == "muted") {
+            r.run("track.set", R"({"track":"tr_1","mute":true})");
+        }
+        auto media = [&] {
+            std::vector<std::string> content;
+            if (fs::exists(r.app->mediaDir()))
+                for (const auto& e : fs::recursive_directory_iterator(r.app->mediaDir()))
+                    content.push_back(e.path().string());
+            return content;
+        };
+        const auto files = media();
+        const auto version = r.app->head().version;
+        const auto nTracks = r.app->head().tracks.size();
+        auto audition = args;
+        audition["mix"] = true;
+        audition["preview"] = false;
+        audition["include_audio"] = false;
+        auto heard = r.run("music.preview", json::writeCompact(audition));
+        CHECK(heard["mix"].asBool());
+        CHECK_FALSE(heard["reference_voice"].asBool());
+        CHECK(heard["position"].asDouble() == start);
+        CHECK(heard["length"].asDouble() == end - start);
+        CHECK(heard["frames"].asInt() == static_cast<std::int64_t>((end - start) * 24000));
+        if (mode == "silent" || mode == "muted")
+            CHECK(heard["peak"].asDouble() == 0);
+        else
+            CHECK(heard["peak"].asDouble() > 0.001);
+        CHECK(media() == files);
+        CHECK(r.app->head().version == version);
+        CHECK(r.app->head().tracks.size() == nTracks);
+        r.run("music.write", json::writeCompact(args));
+        auto bounds =
+            Value::object({{"name", "written"}, {"start_beat", start}, {"end_beat", end}});
+        auto result = r.run("render.mix", json::writeCompact(bounds));
+        auto a = requireValue(audio::readAudio(heard["path"].asString()));
+        auto b = requireValue(audio::readAudio(result["path"].asString()));
+        CHECK(a.channels == b.channels);
+        r.run("history.undo");
+        CHECK(r.app->head().version == version);
+    }
+}
+
+TEST_CASE("music mix: ambiguous or unwritable targets fail before rendering") {
+    Rig r;
+    r.run("music.write", kBell);
+    for (auto a : {kBell, R"({"item":"it_1","event":1,"mix":true})",
+                   R"json({"mix":true,"source":"emit(sine(400),0,1)"})json",
+                   R"({"mix":true,"item":"it_1","new_track":true})",
+                   R"({"mix":true,"env":"en_1","track":"tr_1"})"}) {
+        CAPTURE(a);
+        CHECK_FALSE(r.call("music.preview", a));
+    }
+    r.run("item.set", R"({"item":"it_1","locked":true})");
+    CHECK_FALSE(r.call("music.preview", R"({"item":"it_1","mix":true})"));
+    CHECK(r.call("music.preview", kItem));
+}
+
+TEST_CASE("music automation: the lane and span are checked again at publication") {
+    for (const std::string edit : {"mixer", "lane", "overlap", "abutting", "cancel", "hand"}) {
+        CAPTURE(edit);
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool finished = false;
+        engine::AppOptions options;
+        options.jobFinishedHook = [&] {
+            std::lock_guard lock(mutex);
+            finished = true;
+            cv.notify_all();
+        };
+        Rig r(options);
+        r.run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":-3}]})");
+        auto a = Value::object({{"env", "en_1"}, {"length", 4}, {"source", "curve(0,base(0)-1)"}});
+        if (edit == "hand") {
+            r.run("music.automate", json::writeCompact(a));
+            a = Value::object({{"automation_item", "ai_1"}, {"source", "curve(0,-7)"}});
+        }
+        a["job"] = true;
+        const auto before = r.app->head().version;
+        const auto job = r.run("music.automate", json::writeCompact(a))["job"].asString();
+        {
+            std::unique_lock lock(mutex);
+            cv.wait(lock, [&] { return finished; });
+        }
+        if (edit == "cancel") REQUIRE(r.bus->jobs().cancel(job));
+        if (edit == "mixer") r.run("track.set", R"({"track":"tr_1","pan":24})");
+        if (edit == "lane")
+            r.run("env.points.set", R"({"env":"en_1","points":[{"beat":0,"value":-6}]})");
+        if (edit == "overlap" || edit == "abutting") {
+            auto other = requireValue(json::parse(
+                R"({"env":"en_1","position":4,"length":2,"points":[{"beat":0,"value":-5}]})"));
+            if (edit == "overlap") other["position"] = 3.75;
+            r.run("autoitem.add", json::writeCompact(other));
+        }
+        if (edit == "hand")
+            r.run("autoitem.set", R"({"item":"ai_1","points":[{"beat":0,"value":-10}]})");
+        r.bus->flushJobEvents();
+        auto state = requireValue(r.bus->jobs().status(job));
+        INFO(json::writeCompact(state));
+        if (edit == "mixer" || edit == "abutting") {
+            CHECK(state["status"] == "done");
+            CHECK(r.app->head().autoItems.size() == (edit == "mixer" ? 1U : 2U));
+            CHECK(r.app->head().version == before + 2);
+        } else {
+            CHECK(state["status"] == (edit == "cancel" ? "cancelled" : "failed"));
+            if (edit != "cancel")
+                CHECK(state["error"]["code"] ==
+                      (edit == "overlap" ? "music.overlap" : "music.stale"));
+            CHECK(r.app->head().version == before + (edit != "cancel"));
+            if (edit == "hand")
+                CHECK(r.run("music.get", R"({"automation_item":"ai_1"})")["modified"].asBool());
+        }
+    }
+}
+
+TEST_CASE("music automation: a saved gesture can lend its material or its code independently") {
+    Rig r;
+    r.run("music.write", kBell);
+    r.run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":-2}]})");
+    const char* source = "local x=control('Depth',4,0,16) curve(0,base(0)-x*level(.13,.2))";
+    auto args = Value::object({{"input", "it_1"},
+                               {"env", "en_1"},
+                               {"length", 2},
+                               {"source", source},
+                               {"controls", Value::object({{"Depth", 6}})}});
+    r.run("music.automate", json::writeCompact(args));
+    r.run("item.remove", kItem);
+    auto first = r.run("music.check", R"({"automation_item":"ai_1"})");
+    r.run("music.library.save", R"({"name":"Duck","automation_item":"ai_1"})");
+    auto entry = r.run("music.library.get", R"({"name":"Duck"})");
+    CHECK(entry["material"].asBool());
+    CHECK(entry["controls"]["Depth"].asInt() == 6);
+    CHECK(entry["source"] == source);
+    CHECK_FALSE(entry.find("input"));
+    auto copy = r.run("music.check",
+                      R"({"library":"Duck","env":"en_1","position":2,"input":"saved:ai_1"})");
+    CHECK(copy["points"] == first["points"]);
+    CHECK(copy["points"].at(0).find("value")->asDouble() < -2.1);
+    CHECK_FALSE(r.call("music.check", R"({"library":"Duck","env":"en_1","position":2})"));
+}
+
+TEST_CASE("music automation: the original mix is sample-identical outside a drawing") {
+    for (const char* shape : {"square", "linear", "fast_start", "fast_end", "slow", "bezier"}) {
+        CAPTURE(shape);
+        Rig r;
+        r.run("tempo.set", R"({"points":[{"beat":0,"bpm":240},{"beat":4,"bpm":60}]})");
+        r.run("music.write",
+              R"lua({"track":"tr_1","length":8,"source":"emit(sine(220),0,8,.1)"})lua");
+        auto first = Value::object({{"beat", 0}, {"value", 0}, {"shape", shape}});
+        if (std::string_view(shape) == "bezier") first["tension"] = .9;
+        auto env = requireValue(
+            json::parse(R"({"track":"tr_1","param":"volume","points":[{"beat":8,"value":-20}]})"));
+        env["points"].asArray().insert(env["points"].asArray().begin(), first);
+        r.run("env.add", json::writeCompact(env));
+        auto mix = [&](std::string name) {
+            auto result = r.run(
+                "render.mix", json::writeCompact(Value::object({{"name", name}, {"end_beat", 8}})));
+            return requireValue(audio::readAudio(result["path"].asString())).channels;
+        };
+        const auto before = mix("original");
+        if (std::string_view(shape) == "linear") {
+            auto trace = r.run(
+                "music.check",
+                R"lua({"env":"en_1","length":8,"at":4,"source":"curve(0,0) curve(8,-20)"})lua");
+            CHECK(trace["at"]["base"].asDouble() == doctest::Approx(-4));
+            CHECK(trace["at"]["value"].asDouble() == doctest::Approx(-4));
+        }
+        auto a = Value::object({{"env", "en_1"},
+                                {"position", 2},
+                                {"length", 2},
+                                {"cover", true},
+                                {"source", "curve(0,-30) curve(beats,-30)"}});
+        if (std::string_view(shape) == "square") a["cover"] = false;
+        r.run("music.automate", json::writeCompact(a));
+        const auto after = mix("masked");
+        REQUIRE(after[0].size() == before[0].size());
+        REQUIRE(after[0].size() >= 240000);
+        auto equal = [&](const auto& actual, int start, int end) {
+            return std::equal(before[0].begin() + start, before[0].begin() + end,
+                              actual[0].begin() + start);
+        };
+        CHECK(equal(after, 0, 24000));
+        CHECK_FALSE(equal(after, 24000, 48000));
+        CHECK(equal(after, 48000, 240000));
+        a["position"] = 5;
+        r.run("music.automate", json::writeCompact(a));
+        const auto twice = mix("twice");
+        CHECK(equal(twice, 0, 24000));
+        CHECK(equal(twice, 48000, 96000));
+        CHECK_FALSE(equal(twice, 96000, 192000));
+        CHECK(equal(twice, 192000, 240000));
+    }
+}
+
+TEST_CASE("music automation: exact step ends and rounded abutting spans are free") {
+    Rig r;
+    r.run(
+        "env.add",
+        R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":0,"shape":"square"},{"beat":4,"value":-6}]})");
+    auto check = r.run("music.check", R"lua({"env":"en_1","length":4,"source":"curve(0,0)"})lua");
+    CHECK_FALSE(check["lane"]["covers"].asBool());
+    r.run("music.automate",
+          R"lua({"env":"en_1","position":0.1,"length":0.2,"source":"curve(0,-5)"})lua");
+    r.run("music.automate",
+          R"lua({"env":"en_1","position":0.3,"length":0.5,"source":"curve(0,-4)"})lua");
+    r.run("autoitem.set", R"({"item":"ai_2","amplitude":2,"length":1.5})");
+    auto v = r.run("music.check", R"({"automation_item":"ai_2","at":0.75})");
+    CHECK(v["at"]["source_beat"].asDouble() == .25);
+    CHECK(v["at"]["scaled"].asDouble() == -8);
+    auto exceeds =
+        r.run("music.check", R"lua({"automation_item":"ai_2","source":"curve(0,10)"})lua");
+    CHECK(exceeds["blocked"]["code"] == "music.automation");
+}
+
+TEST_CASE("music automation: a frozen channel's post-print fader remains editable") {
+    Rig r;
+    r.run("music.write", kBell);
+    r.run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":-3}]})");
+    r.run("track.freeze", R"({"track":"tr_1"})");
+    CHECK_FALSE(r.call("music.preview", R"({"item":"it_1","mix":true})"));
+    auto a = R"lua({"env":"en_1","length":2,"source":"curve(0,-12)"})lua";
+    auto heard = r.run("music.preview", a);
+    CHECK(heard["peak"].asDouble() > 0);
+    r.run("music.automate", a);
+    r.run("music.detach", R"({"automation_item":"ai_1"})");
+    r.run("track.unfreeze", R"({"track":"tr_1"})");
+}
+
 }  // namespace

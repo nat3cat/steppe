@@ -7,14 +7,25 @@
 
 namespace supple::engine::music_code {
 struct InputCache;
+struct Mix;
+struct Lane {
+    Id env;
+    std::optional<Id> item;
+    std::string unit;
+    double minimum = 0, maximum = 0;
+    bool covers = false, cover = false;
+    std::optional<Error> blocked;
+};
 struct Request {
     model::Session snapshot;
     RenderTarget target;
     fs::path projectDir, mediaDir, previews;
     std::optional<Id> track, item, previous;
+    std::optional<Lane> lane;
     std::optional<Id> inputRef, inputMedia;
     std::string inputNotice, libraryHash;
     std::shared_ptr<InputCache> inputCache;
+    std::shared_ptr<Mix> mix;
     std::optional<model::Take> playback;
     bool newTrack = false;
     std::string name;
@@ -44,6 +55,18 @@ struct Commit {
     std::optional<std::vector<double>> anchors;
     bool notesOnly = false;  // an independent piano-roll copy, with no generator
 };
+
+// A prospective take is identical for publication and for mix preview.
+// Only the backing storage differs: encoded bytes for the project or a
+// decoded buffer for a private offline render.
+struct Performance {
+    Commit edit;
+    std::vector<std::uint8_t> bytes;
+    std::shared_ptr<const audio::AudioData> samples;
+};
+Result<Performance> stageTake(const Request& work, const music::Program& program,
+                              const std::function<bool()>& cancelled);
+Result<Id> putTake(const model::Session& session, model::EditTxn& txn, const Commit& result);
 
 struct Live {
     music::Instrument instrument;

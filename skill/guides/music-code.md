@@ -1,6 +1,6 @@
 # Music code
 
-A music code program is a Lua 5.4 script (`lua/1`) that describes both a musical score and its synthesis graph. Evaluation runs offline in a fresh sandbox and produces either a stereo audio mix or a MIDI sequence.
+A music code program is a Lua 5.4 script (`lua/1`) that describes both a musical score and its synthesis graph. Evaluation runs offline in a fresh sandbox. A score can make stereo audio, editable MIDI, a drawing on a mixer lane or a report.
 
 ## The first minute
 
@@ -19,6 +19,21 @@ float WAV. Read the peak before you raise the level. Use `query` for
 returned `item` ID to recover the exact source. Try the second pitch with
 `music.preview` on that item and a new `source`. Pass the same arguments to
 `music.write` to keep it as a second take. The original stays selectable.
+
+### Hear it with the band
+
+For a new phrase, add `"mix":true,"track":"tr_1"` to `music.preview`.
+For another take, use `{"mix":true,"item":"it_1"}` and add your changes.
+You hear the same span you would get by writing the result and rendering
+that part of the arrangement. Track effects, sends, faders, solo and the
+master are in play. MIDI needs an instrument on its channel. Leave out
+`mix` and the destination track to listen to the score alone, with a
+reference voice for MIDI. A single `event` always plays dry.
+
+Use `job:true` for longer renders. Read the result from `job.get` and
+use `path` to find the listening copy. For playback on the running device
+use `play:true`, optionally with `loop:true`. Stop with `audition.stop`.
+The project stays as it was.
 
 ## How a program runs
 
@@ -301,7 +316,8 @@ zero. Consolidate first to hear the selected item's timing edits.
 Omit `input` on an existing generator to keep its original interval, even
 after the source item changes. Rebind explicitly with an item ID or use
 `input:"none"` to clear it. `input:"saved:tk_1"` copies an existing
-take's saved input while that take is available. No paths appear in Lua.
+take's saved input while that take is available. `input:"saved:ai_1"` does
+this for an automation item. No paths appear in Lua.
 
 ### What did the score hear?
 
@@ -338,6 +354,48 @@ program has a phrase, the Report button sits above the notes.
   list without gaps, or a table with named fields, up to four levels deep.
   A knob or an oscillator produces a signal, so use a score value for
   measurements. The raw JSON view keeps full number precision.
+
+## Draw a gesture
+
+Give a sustained chord space to breathe. Choose its channel's volume
+envelope from `env.list`. To make a lane at the current fader level,
+send `env.add` the track, `param:"volume"` and a point at beat zero with
+the fader value in dB. Here is a complete example for an existing lane.
+
+~~~lua
+local depth = control("Depth", 4, 0, 12)
+local turn = beats * 0.3
+curve(0, base(0), "slow")
+curve(turn, math.max(target_min, base(turn) - depth), "bezier", 0.45)
+curve(beats, base(beats))
+~~~
+
+1. Run `music.check` with `env`, `position`, `length` and that `source`.
+   Read `points` and any `blocked` reason. Try `at:1` for the first
+   beat after the start. Inspect `at.base` and `at.scaled` to compare
+   the original envelope and your drawing.
+2. Run `music.preview` with the same target, source and length. Omit `at`.
+   Lane previews always play the mix. To dip under a recording instead,
+   choose **Make room** from `music.examples` → `gestures`, give its
+   item as `input` and align the drawing with that item's start.
+3. Give those arguments to `music.automate` to keep the drawing as an
+   automation item. If the original curve varies, inspect it first.
+   Pass `cover:true` only when you intend to mask it. Deleting the
+   automation item brings back the original curve.
+4. Use `automation_item` with the returned ID in place of `env`, position
+   and length to check, audition or revise the gesture. After you edit the
+   points by hand, `music.get` reports `modified:true`. You can borrow
+   the code for another gesture or use `music.detach` to keep just the
+   points. Pooled items must be unpooled before regeneration.
+
+Use `curve(beat, value [, shape [, tension]])` in increasing beat order,
+including the endpoint if you want. The shape leads to the next point.
+Choose `linear`, `square` (hold), `slow`, `fast_start`, `fast_end` or
+`bezier` with tension from −1 to +1. A drawing can have 1024 points.
+`base(beat)` reads the underlying envelope without other automation items.
+The chosen lane supplies `target_min`, `target_max` and `target_unit`.
+Volume is in dB. Pan, width and left and right pan positions use percent.
+A drawing has its own score, separate from any notes.
 
 ## From a sound to an instrument
 
@@ -383,7 +441,8 @@ end
 ```
 
 - Save the program with `music.library.save`. Give it a `name` such as
-  `"Tine"` and the `source` above, or give the `item` of a take you like.
+  `"Tine"` and the `source` above. You can also save an `item` or an
+  `automation_item` that carries a program.
   Add an `about` line to remind yourself how to play it. Save accepts an
   unfinished draft. The library holds source and settings. Script Player
   instruments installed by `music.instrument` live separately.

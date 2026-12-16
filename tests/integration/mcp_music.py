@@ -12,11 +12,12 @@ from mcp_stdio import Connection, mirrored, spawn
 from processes import stop
 
 
-def examples():
+def examples(gestures=False):
     guide = Path(__file__).resolve().parents[2] / "skill/guides/music-code.md"
-    snippets = re.findall(r"^```lua\n(.*?)^```$", guide.read_text(encoding="utf-8"),
+    fence = "~~~" if gestures else "```"
+    snippets = re.findall(rf"^{fence}lua\n(.*?)^{fence}$", guide.read_text(encoding="utf-8"),
                           flags=re.MULTILINE | re.DOTALL)
-    assert len(snippets) >= 4, "missing music code guide examples"
+    assert len(snippets) >= (1 if gestures else 4), "missing music code guide examples"
     return snippets
 
 
@@ -64,6 +65,7 @@ def main():
                     assert meta["reference_voice"]
                 if not index:
                     original = item
+                    original_track = track
             # Opening or inserting a score copies text. Agent and editor can
             # agree on the exact revision even when another writer is active.
             rain = next(s for s in starters if s["name"] == "Rain glass")
@@ -112,6 +114,30 @@ def main():
                     assert "AudioFile" not in live["source"]
                 else:
                     assert made["kind"] == "midi" and check["input"]["hits"]
+            # A mix audition is the proposed take on its channel. Drawing
+            # automation uses the same audition path, with no file in media.
+            target = mirrored(mcp.tool("exec", {"command": "env.add",
+                "args": {"track": original_track, "param": "volume",
+                         "points": [{"beat": 0, "value": -2}]}}))["env"]
+            mix = run("preview", item=original, mix=True, preview=False)
+            assert mirrored(mix)["mix"] and mix["content"][1]["type"] == "audio"
+            gestures = mirrored(mcp.tool("query", {"command": "music.examples",
+                                                    "args": {}}))["gestures"]
+            assert len(gestures) >= 3
+            for example in [{"source": text} for text in examples(gestures=True)] + gestures:
+                draft = dict(env=target, input=original, source=example["source"])
+                curve = mirrored(run("check", at=2, outline=True, **draft))
+                assert curve["kind"] == "automation" and curve["at"]["line"] > 0
+                assert len(curve["lane"]["profile"]) == 257 and "blocked" not in curve
+                assert curve["points"][0]["beat"] == 0 and curve["points"][-1]["beat"] == 4
+                heard = run("preview", preview=False, **draft)
+                assert mirrored(heard)["mix"] and heard["content"][1]["type"] == "audio"
+            drawing = mirrored(run("automate", **draft))["automation_item"]
+            drawn = {"automation_item": drawing}
+            applied = mirrored(mcp.tool("query", {"command": "music.get", "args": drawn}))
+            assert not applied["modified"] and applied["recipe"]["source"] == draft["source"]
+            rewritten = mirrored(run("automate", **drawn, seed=42))
+            assert rewritten["automation_item"] == drawing
             # The compact preview is also an audio content block. A recipe
             # lookup is inert and cannot be used to request arbitrary files.
             result = run("preview", item=original)
@@ -121,6 +147,9 @@ def main():
             mcp.tool("project_save", {})
             mcp.tool("project_open", {"path": path})
             assert saved(original)["recipe"]["source"] == examples()[0]
+            reopened = mirrored(mcp.tool("query", {"command": "music.get", "args": drawn}))
+            assert reopened["recipe"]["seed"] == 42
+            mirrored(run("detach", **drawn))
             bad = mcp.tool("exec", {"command": "music.write",
                                    "args": {"item": original, "source": "while true do end"}},
                            refused=True)

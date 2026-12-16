@@ -12,6 +12,56 @@ struct Example {
     const char* source;
 };
 
+constexpr Example kGestures[] = {
+    {"Breathe", "Lower the lane for a moment, then ease it back",
+     R"lua(-- Hear the track duck and come back in time
+local depth = control("Depth", target_unit == "dB" and 6 or 30, 0,
+                      target_unit == "dB" and 18 or 100)
+local turn = control("Turn", 0.35, 0.1, 0.9)
+local dip = beats * turn
+
+curve(0, base(0), "slow")
+curve(dip, math.max(target_min, base(dip) - depth),
+      "bezier", 0.35)
+curve(beats, base(beats)))lua"},
+    {"Pendulum", "Swing to either side of the original curve",
+     R"lua(local reach = control("Reach", target_unit == "dB" and 4 or 65, 0,
+                      target_unit == "dB" and 12 or 100)
+local swings = math.floor(control("Swings", 2, 1, 8))
+curve(0, base(0), "slow")
+for i = 1, swings * 2 do
+    local b = (i - 0.5) * beats / (swings * 2)
+    local side = i % 2 == 1 and -1 or 1
+    local v = base(b) + side * reach
+    curve(b, math.max(target_min, math.min(target_max, v)), "slow")
+end
+curve(beats, base(beats)))lua"},
+    {"Make room", "Give a recording space just before it gets loud",
+     R"lua(-- Select a recording in Material. Listen ahead of each point.
+assert(input_seconds > 0, "Choose a recording in Material")
+local depth = control("Depth", target_unit == "dB" and 4 or 30, 0,
+                      target_unit == "dB" and 18 or 100)
+local ahead = control("Look ahead", 0.04, 0, 0.25)
+local count = math.min(128, math.max(8, math.ceil(beats * 4)))
+local last, dip = base(0), 0
+
+curve(0, base(0), "slow")
+for i = 1, count - 1 do
+    local b = beats * i / count
+    local rms = level(seconds(b) + ahead, 0.12)
+    local db = 20 * math.log(math.max(0.00001, rms), 10)
+    local amount = math.min(1, math.max(0, (db + 44) / 26))
+    -- Move quickly out of the way and return more slowly.
+    dip = math.max(amount, dip * 0.6)
+    local v = math.max(target_min, base(b) - depth * dip)
+    if math.abs(v - last) > 0.2 or i % 4 == 0 then
+        curve(b, v, "slow")
+        last = v
+    end
+end
+curve(beats, base(beats)))lua"},
+};
+
 constexpr Example kExamples[] = {
     {"Rain glass", "A struck bell that bends into tune",
      R"lua(-- Two rims of a glass, just out of tune
@@ -201,15 +251,19 @@ void registerExamples(cmd::Registry& registry) {
     examples.summary = "Read the editor’s playable examples as complete music programs.";
     examples.description =
         "Run an example's source with music.check, music.preview or music.write. Each fits "
-        "the default four quarter beats. The examples use beats to follow a different length.";
+        "the default four quarter beats. The examples use beats to follow a different length. "
+        "For gestures, give env and use music.automate to draw the result.";
     examples.tags = {"music", "code"};
     examples.examples = {{"Read the starters", j("{}"), json::Value("<any>"), "empty"}};
     examples.run = [](const NoArgs&, Context&) -> Result<json::Value> {
-        auto list = json::Value::array();
-        for (const auto& x : kExamples)
-            list.push_back(
-                json::Value::object({{"name", x.name}, {"about", x.about}, {"source", x.source}}));
-        return json::Value::object({{"examples", std::move(list)}});
+        auto list = [](const auto& scores) {
+            auto out = json::Value::array();
+            for (const auto& x : scores)
+                out.push_back(json::Value::object(
+                    {{"name", x.name}, {"about", x.about}, {"source", x.source}}));
+            return out;
+        };
+        return json::Value::object({{"examples", list(kExamples)}, {"gestures", list(kGestures)}});
     };
     registry.add(std::move(examples));
 }

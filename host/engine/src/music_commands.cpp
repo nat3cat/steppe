@@ -4,7 +4,9 @@
 // changes the project. The GUI uses the background form of these actions.
 #include <algorithm>
 #include <cmath>
+#include "music_automation.h"
 #include "music_library.h"
+#include "music_mix.h"
 #include "music_publish.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -17,13 +19,14 @@
 
 namespace supple::engine {
 namespace {
-using music_code::Commit;
 using music_code::Request;
 using Value = json::Value;
 
-enum class Operation { Check, Preview, Write, Instrument };
+enum class Operation { Check, Preview, Write, Instrument, Automate };
 struct Args {
     std::optional<std::string> source, name, track, item, input, library, libraryHash;
+    std::optional<std::string> env, automation;
+    bool cover = false, mix = false;
     std::optional<double> position, length, at;
     std::optional<int> bar, seed, event;
     bool outline = false, newTrack = false, recall = false;
@@ -45,12 +48,28 @@ schema::Schema<Args> argsSchema(Operation operation) {
     builder.field("library_hash", &Args::libraryHash,
                   schema::string().pattern("^sha256:[a-f0-9]{64}$",
                                            "the expected hash of the named program"));
-    builder.field("item", &Args::item, idArg("it", "an item with music on its active take"));
+    if (operation != Operation::Automate)
+        builder.field("item", &Args::item, idArg("it", "an item with music on its active take"));
+    if (operation == Operation::Check || operation == Operation::Automate ||
+        operation == Operation::Preview) {
+        builder.field("env", &Args::env, idArg("en", "An existing lane for a new drawing."));
+        builder.field("automation_item", &Args::automation,
+                      idArg("ai", "Regenerate this automation item."));
+        builder
+            .field(
+                "cover", &Args::cover,
+                schema::boolean().doc(
+                    "Allow an item to mask a varying envelope. Underlying points remain intact."))
+            .defaultValue(false);
+    }
+    if (operation == Operation::Automate)
+        builder.field("name", &Args::name,
+                      schema::string().maxLength(256).doc("Name for a new drawing."));
     builder.field("input", &Args::input,
                   schema::string().minLength(1).maxLength(32).doc(
                       "Audio item for sampling, hits, levels, partials and pitches. Omit to keep "
                       "the saved input. "
-                      "Use none to clear it or saved:tk_1 to reuse another take's input range."));
+                      "Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input."));
     if (operation == Operation::Instrument) {
         builder.field("instrument", &Args::instrument,
                       schema::string().minLength(1).maxLength(64).doc(
@@ -65,13 +84,14 @@ schema::Schema<Args> argsSchema(Operation operation) {
                        "With target track, add a separate piano-roll copy of this voice's notes."))
             .defaultValue(false);
     }
-    if (operation == Operation::Write) {
+    if (operation == Operation::Write || operation == Operation::Preview) {
         builder
             .field("new_track", &Args::newTrack,
-                   schema::boolean().doc("Create a channel and its first item in one undo step."))
+                   schema::boolean().doc("Use a new channel for this performance."))
             .defaultValue(false);
         builder.field("track", &Args::track, idArg("tr", "a channel for a new performance"));
-        builder.field("name", &Args::name, schema::string().maxLength(256));
+        if (operation == Operation::Write)
+            builder.field("name", &Args::name, schema::string().maxLength(256));
     }
     builder.field("position", &Args::position,
                   schema::number().min(0).doc("Start in quarter beats."));
@@ -92,13 +112,18 @@ schema::Schema<Args> argsSchema(Operation operation) {
         builder
             .field("outline", &Args::outline,
                    schema::boolean().doc(
-                       "List the first 1024 events in score order, with source lines."))
+                       "List the first 1024 events or sample the underlying lane at 257 beats."))
             .defaultValue(false);
-        builder.field(
-            "at", &Args::at,
-            schema::number().min(0).doc("Trace events sounding at this item-relative beat."));
+        builder.field("at", &Args::at,
+                      schema::number().min(0).doc(
+                          "Trace notes or inspect a curve at this item-relative beat."));
     }
     if (operation == Operation::Preview) {
+        builder
+            .field("mix", &Args::mix,
+                   schema::boolean().doc("Audition in the arrangement on item, track or new_track. "
+                                         "Always on for a lane."))
+            .defaultValue(false);
         builder.field(
             "event", &Args::event,
             schema::integerOf<int>().min(1).doc("Solo a dry event from music.check, 1-based."));
@@ -119,11 +144,18 @@ schema::Schema<Args> argsSchema(Operation operation) {
 }
 
 struct ItemRef {
-    std::string item;
+    std::optional<std::string> item, automation;
 };
+Status oneRef(const ItemRef& ref) {
+    if (ref.item.has_value() == ref.automation.has_value())
+        return Error("music.destination", "choose one music item", "/item",
+                     "give item or automation_item");
+    return {};
+}
 auto refSchema() {
     return schema::object<ItemRef>("music_item")
         .field("item", &ItemRef::item, idArg("it", "a music item"))
+        .field("automation_item", &ItemRef::automation, idArg("ai", "a generated automation item"))
         .build();
 }
 Result<Id> musicItem(const model::Session& s, const std::string& text) {
@@ -139,6 +171,18 @@ Result<Id> musicItem(const model::Session& s, const std::string& text) {
 
 Result<Request> request(EngineApp& host, Args a, Operation op) {
     Request work;
+    const bool drawing = a.env || a.automation;
+    const bool placing = op == Operation::Write || (a.mix && !drawing);
+    if (op == Operation::Preview && !a.mix && (a.track || a.newTrack))
+        return Error("music.destination", "a track is only heard in the mix", "/mix",
+                     "set mix to true or omit the track for a dry preview");
+    if ((a.env && a.automation) || (drawing && (a.track || a.newTrack || a.item)) ||
+        (!drawing && (a.cover || op == Operation::Automate)))
+        return Error("music.destination", "choose one lane or automation item", "/env",
+                     "give env for a new drawing or automation_item to revisit one");
+    if (a.automation && (a.length || a.position || a.bar || a.name))
+        return Error("music.destination", "the automation item owns its name, start and length",
+                     "/automation_item", "move or rename the drawing with autoitem.set");
     if (a.library) {
         if (a.source)
             return Error("music.source", "two music sources", "/library", "give library or source");
@@ -149,8 +193,8 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
                          "/library_hash", "inspect the current program with music.library.get");
         a.source = std::move(entry->source);
         if (!a.seed) a.seed = entry->seed;
-        if (!a.item && !a.length) a.length = entry->length;
-        if (!a.item && !a.name) a.name = *a.library;
+        if (!a.item && !a.automation && !a.length) a.length = entry->length;
+        if (!a.item && !a.automation && !a.name) a.name = *a.library;
         work.defaults = std::move(entry->controls);
         work.libraryHash = std::move(entry->hash);
     } else if (a.libraryHash)
@@ -166,7 +210,19 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
         return Error("music.destination", "new_track needs no other destination", "/new_track",
                      "choose new_track, track or item");
     work.newTrack = a.newTrack;
-    if (a.item) {
+    std::optional<Id> envelope, automation;
+    const model::MusicRecipe* prior = nullptr;
+    if (a.automation) {
+        auto id = music_code::generatedCurve(s, *a.automation);
+        if (!id) return id.error();
+        automation = *id;
+        const auto& ai = *s.autoItems.find(*id);
+        prior = &*ai.music;
+        envelope = ai.envelope;
+        work.name = ai.name;
+        work.position = ai.position;
+        work.recipe.length = prior->length;
+    } else if (a.item) {
         if (a.track || a.position || a.length || a.bar)
             return Error("music.destination",
                          "an existing item supplies its track, start and length", "/item",
@@ -178,20 +234,17 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
         work.track = it.track;
         work.previous = it.activeTake;
         const auto& take = *s.takes.find(*it.activeTake);
-        const auto& saved = *take.music;
-        if (saved.language != music::kLanguage)
-            return Error("music.language", "cannot run " + saved.language + " in this build",
-                         "/item", "the cached take still plays; use music.get to inspect it");
+        prior = &*take.music;
         // Generate the whole source, including anything hidden by a trim.
         // A loop repeats this period irrespective of the visible item span.
         SUPPLE_TRY(music_code::mapSource(work, it, take));
         work.name = take.name;
-        work.recipe.seed = saved.seed;
-        work.recipe.input = saved.input;
-        work.recipe.source = saved.source;
-        if (!a.library && !a.recall && (!a.source || *a.source == saved.source))
-            for (const auto& c : saved.controls) work.controls.emplace(c.name, c.value);
     } else {
+        if (a.env) {
+            auto id = existing<model::Envelope>(s, *a.env, "/env");
+            if (!id) return id.error();
+            envelope = *id;
+        }
         if (!a.source)
             return Error("music.source", "a score needs a source", "/source",
                          "supply source, library or an existing music item");
@@ -200,7 +253,7 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
                          "give position or bar");
         work.position = beatsOf(s, a.position, a.bar);
         work.recipe.length = a.length.value_or(4);
-        if (op == Operation::Write && !a.newTrack) {
+        if (placing && !a.newTrack) {
             if (!a.track)
                 return Error("music.destination", "a new item needs a channel", "/track",
                              "give an existing channel id from track.list");
@@ -209,14 +262,30 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
             work.track = *id;
         }
     }
-    if (op == Operation::Write && !a.newTrack)
+    if (prior) {
+        if (prior->language != music::kLanguage)
+            return Error("music.language", "cannot run " + prior->language + " in this build",
+                         a.automation ? "/automation_item" : "/item",
+                         "the saved result still plays. Use music.get to inspect it");
+        work.recipe.seed = prior->seed;
+        work.recipe.input = prior->input;
+        work.recipe.source = prior->source;
+        if (!a.library && !a.recall && (!a.source || *a.source == prior->source))
+            for (const auto& c : prior->controls) work.controls.emplace(c.name, c.value);
+    }
+    if (placing && !a.newTrack)
         SUPPLE_TRY(music_code::destination(s, *work.track, work.item, work.previous));
     SUPPLE_TRY(model::checkedBeat(s, work.position, "/position"));
     SUPPLE_TRY(model::checkedBeat(s, work.position + work.recipe.length, "/length"));
-    if (a.at && *a.at >= (work.item ? model::itemLengthBeats(s, *s.items.find(*work.item))
-                                    : work.recipe.length))
+    const double visibleLength = work.item    ? model::itemLengthBeats(s, *s.items.find(*work.item))
+                                 : automation ? s.autoItems.find(*automation)->length
+                                              : work.recipe.length;
+    if (a.at && *a.at >= visibleLength)
         return Error("music.timing", "the trace beat lies outside the item", "/at",
                      "give a relative beat from zero up to the item length");
+    if (envelope)
+        SUPPLE_TRY(
+            music_code::bindLane(work, *envelope, automation, op == Operation::Automate, a.cover));
     SUPPLE_TRY(music_code::bindInput(work, a.input));
     if (a.source) work.recipe.source = *a.source;
     if (a.seed) work.recipe.seed = *a.seed;
@@ -233,6 +302,12 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
     if (a.loop && !a.play)
         return Error("music.preview", "loop requires a device audition", "/loop",
                      "set play to true or omit loop");
+    if (op == Operation::Preview && (drawing || a.mix)) {
+        if (a.event)
+            return Error("music.event", "a solo event is only available in a dry preview", "/event",
+                         "omit event to preview the mix");
+        SUPPLE_TRY(music_code::prepareMix(host, work));
+    }
     if (a.play) {
         if (a.includeAudio.value_or(false))
             return Error("music.preview", "a device audition has no inline audio", "/include_audio",
@@ -332,6 +407,10 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
         if (range.firstFrame + range.frames > media.frames) out["input"]["wrap"] = true;
         if (score.hitCount) out["input"]["hits"] = *score.hitCount;
     }
+    if (work.lane) {
+        music_code::describeCurve(out, work, score, at, outline);
+        return out;
+    }
     if (outline) {
         auto list = Value::array();
         for (size_t i = 0; i < score.events.size() && i < 1024; ++i)
@@ -357,10 +436,10 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
 
 struct Output {
     Value result;
-    std::optional<Commit> commit;
+    std::optional<music_code::Performance> performance;
+    std::optional<music_code::CurveCommit> curve;
     std::optional<PreparedAudition> audition;
     std::optional<music_code::Live> live;
-    std::vector<std::uint8_t> bytes;
 };
 
 void levels(Value& report, const audio::AudioData& sound) {
@@ -368,10 +447,17 @@ void levels(Value& report, const audio::AudioData& sound) {
     for (const auto& channel : sound.channels)
         for (float x : channel) peak = std::max(peak, std::abs(static_cast<double>(x)));
     report["peak"] = peak;
-    report["reference_voice"] = report.find("kind")->asString() == "midi";
+    report["reference_voice"] = !report.find("mix") && report.find("kind")->asString() == "midi";
 }
 
-Result<Value> preview(const Request& work, Value report, const audio::AudioData& sound, bool mp3) {
+Result<Value> preview(const Request& work, Value report, const audio::AudioData& sound, bool mp3,
+                      const std::function<bool()>& cancelled) {
+    const auto stop = [&]() -> Status {
+        if (cancelled && cancelled())
+            return Error("job.cancelled", "music preview cancelled", {}, "retry when ready");
+        return {};
+    };
+    SUPPLE_TRY(stop());
     const auto encode = [&]() -> Result<std::vector<std::uint8_t>> {
         if (!mp3) return audio::encodeWav(sound);
         codecs::Mp3Options options;
@@ -379,15 +465,18 @@ Result<Value> preview(const Request& work, Value report, const audio::AudioData&
         if (sound.sampleRate == 48000) return codecs::encodeMp3(sound, options);
         auto converted = audio::resample(sound, 48000);
         if (!converted) return converted.error();
+        SUPPLE_TRY(stop());
         return codecs::encodeMp3(*converted, options);
     };
     auto bytes = encode();
     if (!bytes) return bytes.error();
+    SUPPLE_TRY(stop());
     std::error_code ec;
     const auto file =
         fs::absolute(work.previews / ("music-" + sha256Hex(*bytes) + (mp3 ? ".mp3" : ".wav")), ec);
     if (ec) return Error("music.preview", ec.message(), {}, "choose a writable renders folder");
     // The path is owned by this renderer, never taken from the program.
+    SUPPLE_TRY(stop());
     SUPPLE_TRY(writeFileAtomic(file, *bytes));
     report["path"] = file.string();
     report["format"] = mp3 ? "mp3" : "wav";
@@ -414,11 +503,18 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
         args.recall,
         *input,
         detectTransients,
-        work.defaults};
+        work.defaults,
+        music_code::laneContext(work)};
     auto program = music::compile(recipe.source, c, cancelled);
     if (!program) return program.error();
     const auto& score = program->score();
     Output output;
+    if (op == Operation::Automate) {
+        auto drawing = music_code::drawCurve(work, score);
+        if (!drawing) return drawing.error();
+        output.curve = std::move(*drawing);
+        return output;
+    }
     if (op == Operation::Instrument) {
         auto live = music_code::prepareLive(*program, args.instrument.value_or(""), args.target,
                                             args.copyNotes, recipe.length);
@@ -431,7 +527,8 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
         auto& report = output.result;
         if (score.report.size()) {
             report["report"] = score.report;
-            if (score.events.empty() && score.instruments.empty()) report["kind"] = "analysis";
+            if (score.curve.empty() && score.events.empty() && score.instruments.empty())
+                report["kind"] = "analysis";
         }
         report["live_node_limit"] = static_cast<std::int64_t>(music::kLiveNodeLimit);
         report["instrument_nodes"] = Value::object();
@@ -454,10 +551,11 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
         return output;
     }
     if (op == Operation::Preview) {
-        auto sound = args.event ? music::renderEvent(*program, *args.event - 1, cancelled)
-                                : music::render(*program, cancelled);
-        if (!sound) return sound.error();
         auto report = describe(work, score, {});
+        auto sound = work.mix     ? music_code::mixPreview(work, *program, report, cancelled)
+                     : args.event ? music::renderEvent(*program, *args.event - 1, cancelled)
+                                  : music::render(*program, cancelled);
+        if (!sound) return sound.error();
         if (args.event) {
             report["solo"] = describeEvent(score.events[*args.event - 1], *args.event - 1);
             report["frames"] = static_cast<std::int64_t>(sound->frames());
@@ -473,53 +571,28 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
             output.result = std::move(report);
             return output;
         }
-        auto file = preview(work, std::move(report), *sound, args.preview);
+        auto file = preview(work, std::move(report), *sound, args.preview, cancelled);
         if (!file) return file.error();
         output.result = std::move(*file);
         return output;
     }
-    auto& edit = output.commit.emplace();
-    if (work.track) edit.track = *work.track;
-    edit.item = work.item;
-    edit.previous = work.previous;
-    edit.name = work.name;
-    if (edit.name.empty())
-        edit.name = score.instruments.size() == 1 ? score.instruments.front() : "Music";
-    edit.position = work.position;
-    edit.recipe = recipe;
-    for (const auto& ctl : score.controls)
-        edit.recipe.controls.push_back(
-            {ctl.name, ctl.initial, ctl.minimum, ctl.maximum, ctl.value, ctl.signal});
-    if (score.midi) {
-        edit.midi = model::MidiSource{*score.midi, false};
-        edit.recipe.outputHash = music_code::midiHash(*edit.midi);
-        return output;
-    }
-    SUPPLE_TRY(music_code::rememberTempo(edit.recipe, *s.timeMap, work.position));
-    if (work.playback && work.playback->source->kind == model::Kind::Media) {
-        edit.offset = work.playback->startOffset;
-        if (!work.playback->stretchMarkers.empty()) {
-            auto& anchors = edit.anchors.emplace();
-            for (const auto& m : work.playback->stretchMarkers) anchors.push_back(m.sourcePos);
-        }
-    }
-    auto sound = music::render(*program, cancelled);
-    if (!sound) return sound.error();
-    auto encoded = audio::encodeWav(*sound);
-    if (!encoded) return encoded.error();
-    output.bytes = std::move(*encoded);
-    edit.recipe.outputHash = "sha256:" + sha256Hex(output.bytes);
-    edit.audio =
-        model::MediaSource{"", edit.recipe.outputHash, "wav", score.sampleRate, 2, score.frames};
+    auto performance = music_code::stageTake(work, *program, cancelled);
+    if (!performance) return performance.error();
+    output.performance = std::move(*performance);
     return output;
 }
 
 Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Origin& origin,
                      const Request& work, Output&& output) {
+    if (output.curve)
+        return music_code::publishCurve(host, dispatcher, origin, work, *output.curve);
     if (output.live)
         return music_code::publishLive(host, dispatcher, origin, work, std::move(*output.live));
     if (output.audition) {
         SUPPLE_TRY(music_code::current(host, work));
+        if (work.mix && host.view().version != work.snapshot.version)
+            return Error("music.stale", "the mix has changed", {},
+                         "preview the current arrangement again");
         if (!host.auditionCurrent(work.auditionTicket))
             return Error("music.superseded", "a newer audition or Stop superseded this preview",
                          "/play", "play again when ready");
@@ -530,9 +603,9 @@ Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Or
         output.result["audition_seconds"] = info->seconds;
         output.result["truncated"] = info->truncated;
     }
-    if (!output.commit) return std::move(output.result);
-    return music_code::publish(host, dispatcher, origin, work, std::move(*output.commit),
-                               output.bytes);
+    if (!output.performance) return std::move(output.result);
+    return music_code::publish(host, dispatcher, origin, work, std::move(output.performance->edit),
+                               output.performance->bytes);
 }
 Result<Value> perform(Operation op, const Args& args, Context& ctx,
                       const std::shared_ptr<music_code::InputCache>& inputCache) {
@@ -564,6 +637,10 @@ Result<Value> perform(Operation op, const Args& args, Context& ctx,
                    origin = ctx.origin(), cancel](StopToken stop) mutable {
         (void)jobs.progress(job, .05,
                             op == Operation::Check ? "Checking score" : "Generating performance");
+        if (work.mix) {
+            work.mix->settings.cancelFlag = cancel;
+            work.mix->settings.stopToken = stop;
+        }
         auto result =
             evaluate(work, args, op, [&] { return stop.stop_requested() || cancel->load(); });
         if (!result) {
@@ -592,13 +669,15 @@ void registerMusicCommands(cmd::Registry& registry) {
     music_code::registerExamples(registry);
     music_code::registerLibrary(registry);
     music_code::registerCommit(registry);
-    for (const auto op :
-         {Operation::Check, Operation::Preview, Operation::Write, Operation::Instrument}) {
+    music_code::registerCurveCommit(registry);
+    for (const auto op : {Operation::Check, Operation::Preview, Operation::Write,
+                          Operation::Instrument, Operation::Automate}) {
         const bool previewing = op == Operation::Preview, writing = op == Operation::Write;
-        Command<Args, Value> command(op == Operation::Instrument ? "music.instrument"
-                                     : writing                   ? "music.write"
-                                     : previewing                ? "music.preview"
-                                                                 : "music.check",
+        Command<Args, Value> command(op == Operation::Automate     ? "music.automate"
+                                     : op == Operation::Instrument ? "music.instrument"
+                                     : writing                     ? "music.write"
+                                     : previewing                  ? "music.preview"
+                                                                   : "music.check",
                                      Kind::Action);
         command.args = argsSchema(op);
         command.tags = {"music", "code"};
@@ -616,7 +695,24 @@ void registerMusicCommands(cmd::Registry& registry) {
             {"music.*", "invalid program, timing, target or signal",
              "check the source line, controls and the available item span"},
             {"job.cancelled", "a background render was cancelled", "run again when ready"}};
-        if (op == Operation::Instrument) {
+        if (op == Operation::Automate) {
+            command.summary =
+                "Draw or regenerate an editable automation item from a music program.";
+            command.tags.push_back("automation");
+            command.description =
+                "Give env for an active mixer lane with an underlying point, "
+                "source or library, position or bar and length in beats. Or give automation_item "
+                "to regenerate that drawing. Use curve(beat,value,shape) in the lane's units, "
+                "base(beat) for the underlying value, and control for adjustable settings. "
+                "Use music.check with the same target to see the points and any write "
+                "restrictions. "
+                "An item masks the lane over its span. A varying lane needs cover true. "
+                "Never overwrites hand edits, a pool or another drawing. One undo step.";
+            command.examples = {
+                {"Dip a fader for one bar",
+                 j(R"json({"env":"en_1","source":"curve(0,base(0),'slow') curve(2,-6,'slow') curve(4,base(4))"})json"),
+                 Value("<any>"), "music_lane"}};
+        } else if (op == Operation::Instrument) {
             command.summary = "Turn one named voice into a playable, polyphonic DSP instrument.";
             command.description +=
                 "target source (default) returns checked DSP text. library installs a distinct "
@@ -652,7 +748,11 @@ void registerMusicCommands(cmd::Registry& registry) {
                                       "shorten the score or set loop false"});
             command.description +=
                 "MP3 at 48 kHz by default. preview false gives project-rate float WAV. "
-                "A neutral voice auditions MIDI. peak is linear, before encoding. include_audio "
+                "Dry by default, with a neutral voice for MIDI. To hear the arrangement with "
+                "the proposed take, set mix true and give item, track or new_track. MIDI then "
+                "needs an instrument on the track. Give env or automation_item to hear a "
+                "drawing in the mix. No project edits. peak is linear before encoding. "
+                "include_audio "
                 "defaults to true except for jobs or play. Preview files go in renders/auditions. "
                 "With play true, audition the source on the running device instead. Stop with "
                 "audition.stop or replace with another audition.";
@@ -667,7 +767,8 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "sounding events, including release but excluding shared echo and room tails. "
                 "Line numbers start at 1. report(name, value) adds results under report, even "
                 "with no notes. With input, try report('Chord', pitches(0)) or "
-                "report('Attacks', hits(.5, .1)).";
+                "report('Attacks', hits(.5, .1)). Give env or automation_item to check a drawing "
+                "and inspect points, lane, blocked and the value at an optional beat.";
             command.examples = {{"Find the first note",
                                  j(R"json({"source":"note(0,'C4',1)","at":0})json"), Value("<any>"),
                                  "empty"}};
@@ -679,10 +780,11 @@ void registerMusicCommands(cmd::Registry& registry) {
     }
     {
         Command<ItemRef, Value> get("music.get", Kind::Query);
-        get.summary = "Read the active take’s saved source and controls without running it.";
+        get.summary = "Read the source of a take or automation item without running it.";
         get.description =
             "recipe holds the original generated length, seed and controls. length "
-            "is the item's current span. modified compares stored media identity or current MIDI "
+            "is the item's current span. Give item for a take or automation_item for a curve. "
+            "modified compares the points and period, stored media identity or current MIDI "
             "against the original output hash. It ignores take FX and playback settings.";
         get.args = refSchema();
         get.errors = {
@@ -691,7 +793,9 @@ void registerMusicCommands(cmd::Registry& registry) {
                          "song_with_music"}};
         get.run = [](const ItemRef& a, Context& ctx) -> Result<Value> {
             const auto s = app(ctx).view();
-            auto id = musicItem(s, a.item);
+            SUPPLE_TRY(oneRef(a));
+            if (a.automation) return music_code::readCurve(s, *a.automation);
+            auto id = musicItem(s, *a.item);
             if (!id) return id.error();
             const auto& it = *s.items.find(*id);
             const auto& take = *s.takes.find(*it.activeTake);
@@ -712,7 +816,7 @@ void registerMusicCommands(cmd::Registry& registry) {
     }
     {
         Command<ItemRef, Empty> detach("music.detach", Kind::Edit);
-        detach.summary = "Keep the active take’s sound or notes and remove its music code.";
+        detach.summary = "Keep the sound, notes or automation and remove the music code.";
         detach.args = refSchema();
         detach.errors = {
             {"music.missing", "the active take has no generator", "activate a music take"}};
@@ -721,7 +825,12 @@ void registerMusicCommands(cmd::Registry& registry) {
         detach.run = [](const ItemRef& a, Context& ctx) -> Result<Empty> {
             auto& host = app(ctx);
             const auto s = host.view();
-            auto id = musicItem(s, a.item);
+            SUPPLE_TRY(oneRef(a));
+            if (a.automation) {
+                SUPPLE_TRY(music_code::detachCurve(host, *a.automation));
+                return Empty{};
+            }
+            auto id = musicItem(s, *a.item);
             if (!id) return id.error();
             SUPPLE_TRY(checkUnlocked(s, *id));
             host.txn().modify<model::Take>(*s.items.find(*id)->activeTake,

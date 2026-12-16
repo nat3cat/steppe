@@ -77,6 +77,76 @@ Status checkAudio(EngineApp& host, const Commit& result) {
 Result<json::Value> attach(const Commit& result, cmd::Context& ctx) {
     auto& host = app(ctx);
     const auto s = host.view();
+    if (result.audio) SUPPLE_TRY(checkAudio(host, result));
+    auto& txn = host.txn();
+    auto placed = putTake(s, txn, result);
+    if (!placed) return placed.error();
+    const auto item = *placed;
+    const auto tk = *txn.get<model::Item>(item)->activeTake;
+    const auto source = *txn.get<model::Take>(tk)->source;
+    const auto* oldItem = s.items.find(item);
+    return json::Value::object(
+        {{"item", item.str()},
+         {"take", tk.str()},
+         {"source", source.str()},
+         {"position", oldItem ? model::itemSpan(s, *oldItem).startBeat : result.position},
+         {"length", oldItem ? model::itemLengthBeats(s, *oldItem) : result.recipe.length},
+         {"kind", result.audio ? "audio" : "midi"}});
+}
+}  // namespace
+
+Result<Performance> stageTake(const Request& work, const music::Program& program,
+                              const std::function<bool()>& cancelled) {
+    Performance output;
+    auto& edit = output.edit;
+    const auto& score = program.score();
+    if (work.track) edit.track = *work.track;
+    edit.item = work.item;
+    edit.previous = work.previous;
+    edit.name = work.name;
+    if (edit.name.empty())
+        edit.name = score.instruments.size() == 1 ? score.instruments.front() : "Music";
+    edit.position = work.position;
+    edit.recipe = work.recipe;
+    for (const auto& ctl : score.controls)
+        edit.recipe.controls.push_back(
+            {ctl.name, ctl.initial, ctl.minimum, ctl.maximum, ctl.value, ctl.signal});
+    if (score.midi) {
+        edit.midi = model::MidiSource{*score.midi, false};
+        edit.recipe.outputHash = midiHash(*edit.midi);
+        return output;
+    }
+    SUPPLE_TRY(rememberTempo(edit.recipe, *work.snapshot.timeMap, work.position));
+    if (work.playback && work.playback->source->kind == model::Kind::Media) {
+        edit.offset = work.playback->startOffset;
+        if (!work.playback->stretchMarkers.empty()) {
+            auto& anchors = edit.anchors.emplace();
+            for (const auto& m : work.playback->stretchMarkers) anchors.push_back(m.sourcePos);
+        }
+    }
+    auto sound = music::render(program, cancelled);
+    if (!sound) return sound.error();
+    const auto stop = [&]() -> Status {
+        if (cancelled && cancelled())
+            return Error("job.cancelled", "music generation cancelled", {}, "retry when ready");
+        return {};
+    };
+    SUPPLE_TRY(stop());
+    auto encoded = audio::encodeWav(*sound);
+    if (!encoded) return encoded.error();
+    SUPPLE_TRY(stop());
+    edit.recipe.outputHash = "sha256:" + sha256Hex(*encoded);
+    SUPPLE_TRY(stop());
+    if (work.mix)
+        output.samples = std::make_shared<const audio::AudioData>(std::move(*sound));
+    else
+        output.bytes = std::move(*encoded);
+    edit.audio = model::MediaSource{
+        filename(edit.recipe), edit.recipe.outputHash, "wav", score.sampleRate, 2, score.frames};
+    return output;
+}
+
+Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& result) {
     // Replay can combine an independent move or detach with this new take.
     // The strict snapshot check belongs to the action, before publication.
     const auto* oldItem = result.item ? s.items.find(*result.item) : nullptr;
@@ -88,7 +158,6 @@ Result<json::Value> attach(const Commit& result, cmd::Context& ctx) {
     if (oldItem) SUPPLE_TRY(checkUnlocked(s, *result.item));
     SUPPLE_TRY(model::checkedBeat(s, result.position, "/position"));
     SUPPLE_TRY(model::checkedBeat(s, result.position + result.recipe.length, "/length"));
-    auto& tx = host.txn();
     if (result.audio.has_value() == result.midi.has_value()) return invalid();
     model::Take take;
     if (result.previous) {
@@ -117,7 +186,6 @@ Result<json::Value> attach(const Commit& result, cmd::Context& ctx) {
     if (result.notesOnly && (result.item || !result.midi)) return invalid();
     if (!result.notesOnly) take.music = result.recipe;
     if (result.audio) {
-        SUPPLE_TRY(checkAudio(host, result));
         take.source = tx.create(*result.audio);
     } else {
         const auto& midi = *result.midi;
@@ -127,7 +195,6 @@ Result<json::Value> attach(const Commit& result, cmd::Context& ctx) {
             return invalid();
         take.source = tx.create(midi);
     }
-    const auto source = *take.source;
     const auto tk = tx.create(std::move(take));
     Id item;
     if (result.item) {
@@ -144,15 +211,8 @@ Result<json::Value> attach(const Commit& result, cmd::Context& ctx) {
         created.activeTake = tk;
         item = tx.create(std::move(created));
     }
-    return json::Value::object(
-        {{"item", item.str()},
-         {"take", tk.str()},
-         {"source", source.str()},
-         {"position", oldItem ? model::itemSpan(s, *oldItem).startBeat : result.position},
-         {"length", oldItem ? model::itemLengthBeats(s, *oldItem) : result.recipe.length},
-         {"kind", result.audio ? "audio" : "midi"}});
+    return item;
 }
-}  // namespace
 
 std::string midiHash(const model::MidiSource& midi) {
     auto copy = midi;

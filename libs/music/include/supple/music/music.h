@@ -12,6 +12,8 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 
 namespace supple::music {
@@ -19,6 +21,19 @@ namespace supple::music {
 inline constexpr std::size_t kLiveNodeLimit = 192;
 inline constexpr std::uint64_t kWorkLimit = 800000000;
 inline constexpr std::string_view kLanguage = "lua/1";
+
+inline constexpr std::size_t kCurveLimit = 1024;
+struct Automation {
+    double minimum, maximum;
+    std::string unit;                    // the lane's physical unit
+    std::function<double(double)> base;  // underlying value at an item-relative beat
+};
+struct CurvePoint {
+    double beat = 0, value = 0;
+    std::string shape = "linear";
+    double tension = 0;
+    int line = 0;
+};
 
 struct Context {
     const time::TimeMap& tempo;
@@ -38,6 +53,7 @@ struct Context {
         detectHits = {};
     // Trusted as data only. Ignore saved library settings that no longer fit.
     std::map<std::string, double> defaults = {};
+    std::optional<Automation> automation = {};
 };
 
 struct Control {
@@ -71,6 +87,7 @@ struct Score {
     std::vector<std::string> instruments;
     std::map<std::string, std::size_t> instrumentNodes;
     std::optional<midi::Sequence> midi;
+    std::vector<CurvePoint> curve;  // local automation points, mutually exclusive with notes
     std::uint64_t work = 0;
     std::vector<VoiceCost> costs;  // descending node samples
     double master = 1;
