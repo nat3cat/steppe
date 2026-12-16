@@ -604,7 +604,7 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         if (!path) return path.error();
         auto& report = output.result;
         report = music_code::describePath(*path, args.detail, args.first, args.limit,
-                                          args.connections ? &score : nullptr);
+                                          args.connections ? &score : nullptr, recipe.source);
         music_code::explainLines(report, recipe.source);
         if (!work.recipeHash.empty()) report["recipe_hash"] = work.recipeHash;
         if (!work.libraryHash.empty()) report["library_hash"] = work.libraryHash;

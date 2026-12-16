@@ -54,6 +54,9 @@ struct TraceStage {
     std::vector<std::string> alternatives = {};
     // Written weights, before pitch-dependent attenuation. Only for harmonics().
     std::vector<Harmonic> harmonics = {};
+    // Does the indicated line offer a literal list of this size? Several
+    // calls may share the line. A trial still has to establish the edit.
+    bool hasWeightList(std::string_view source) const;
 };
 struct TraceWindow {
     std::int64_t first, frames;  // zero-based, relative to note-on

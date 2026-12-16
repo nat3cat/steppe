@@ -10,5 +10,5 @@ json::Value describeTurn(const music::Turn& turn);
 // metadata in exactly the form used by the solo or key preview. Pass
 // the score for an annotated page with both ends of each connection.
 json::Value describePath(const music::Trace& trace, bool detail, int first, int limit,
-                         const music::Score* connections);
+                         const music::Score* connections, std::string_view source);
 }  // namespace supple::engine::music_code

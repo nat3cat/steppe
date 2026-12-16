@@ -81,6 +81,7 @@ def main():
             opened = dict(listen, controls={"Palm": 1})
             banks = hands(**opened)
             assert [len(b["harmonics"]) for b in banks] == [34] * 3
+            assert all(b["weight_list"] for b in banks)
             draw = dict(stage=banks[1]["id"], op="harmonics",
                         levels=[dict(harmonic=2, level=0), dict(harmonic=3, level=.011)])
             trial = run("preview", **opened, swap=draw)

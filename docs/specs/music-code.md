@@ -904,7 +904,9 @@ For each `harmonics` stage, `music.trace` returns `harmonics` in order
 from the fundamental. Each entry gives `sine`, `cosine` and `level`.
 Level is their Euclidean length before the high-frequency rolloff on
 this key. An unrepresentable length is null. Reading these values also
-works on tables that the score calculates.
+works on tables that the score calculates. `weight_list` indicates that
+the source line has a candidate literal list of this size. More than one
+call can share a line. Only a successful trial establishes an edit.
 
 To try new levels, use `swap:{stage,op:"harmonics",levels:[{harmonic,level}]}`.
 Give one or more distinct existing harmonic numbers, starting at 1.

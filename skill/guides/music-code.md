@@ -980,7 +980,8 @@ to move between the second and third readings.
 
 To hear which overtone gives that second hand its bite, set
 `controls:{"Palm":1}`. Find the second `harmonics` row in `music.trace`
-with `detail:true` (follow `next` as `first`). Read its `harmonics`
+with `detail:true` (follow `next` as `first`). Look for `weight_list:true`
+on the row before trying an edit. Read its `harmonics`
 from the fundamental up. Try the same key with this `music.preview`
 argument. Replace the stage ID with the one you found.
 

@@ -142,7 +142,7 @@ struct Connections {
 }  // namespace
 
 Value describePath(const music::Trace& trace, bool detail, int first, int limit,
-                   const music::Score* connections) {
+                   const music::Score* connections, std::string_view source) {
     auto page = Value::array();
     std::optional<Connections> wires;
     if (connections) wires.emplace(trace, *connections);
@@ -152,6 +152,7 @@ Value describePath(const music::Trace& trace, bool detail, int first, int limit,
         if (!s.compact && !detail) continue;
         if (++count < first || count - first >= limit) continue;
         auto row = describeStage(s);
+        if (!s.harmonics.empty()) row["weight_list"] = s.hasWeightList(source);
         if (wires) wires->explain(index, row);
         page.push_back(std::move(row));
     }

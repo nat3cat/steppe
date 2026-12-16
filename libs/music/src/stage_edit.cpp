@@ -37,7 +37,7 @@ std::span<const Choice> family(const Node& n) {
 
 using lua::source::Token;
 constexpr std::size_t kTrials = 4;
-std::vector<Token> calls(std::string_view source, const Node& n, std::string_view name) {
+std::vector<Token> calls(std::string_view source, int line, std::string_view name) {
     using lua::source::Kind;
     std::vector<Token> result;
     lua::source::Scanner scan(source);
@@ -47,9 +47,9 @@ std::vector<Token> calls(std::string_view source, const Node& n, std::string_vie
         if (t->kind == Kind::Comment || t->kind == Kind::LongComment) continue;
         auto text = source.substr(t->begin, t->end - t->begin);
         if (pending && text == "(") result.push_back(*pending);
-        if (result.size() > kTrials || t->loc.line > n.line) break;
+        if (result.size() > kTrials || t->loc.line > line) break;
         pending.reset();
-        if (t->loc.line == n.line && t->kind == Kind::Name && text == name && previous != "." &&
+        if (t->loc.line == line && t->kind == Kind::Name && text == name && previous != "." &&
             previous != ":" && previous != "function")
             pending = *t;
         previous = text;
@@ -111,6 +111,18 @@ void countUses(const Plan& plan, int id, StageEdit& edit) {
 }
 }  // namespace
 
+bool TraceStage::hasWeightList(std::string_view source) const {
+    if (harmonics.empty() || harmonics.size() > Harmonics::kMax) return false;
+    const auto sites = calls(source, line, "harmonics");
+    if (sites.size() > kTrials) return false;
+    // With no change requested the literal reader checks just the shape.
+    Harmonics h;
+    h.count = static_cast<int>(harmonics.size());
+    for (const auto& site : sites)
+        if (detail::harmonicTokens(source, site, h, h)) return true;
+    return false;
+}
+
 std::vector<std::string> detail::alternatives(const Node& n) {
     std::vector<std::string> names;
     for (auto c : family(n))
@@ -154,7 +166,7 @@ Result<StageTrial> changeStage(std::string_view source, const Context& context,
                            : "edit the code or put the call on a line of its own")
             .withLoc({n.line, 1});
     };
-    auto matches = calls(source, n, name);
+    auto matches = calls(source, n.line, name);
     if (matches.empty())
         return refuse("couldn't find a direct call to " + std::string(name) + " on this line");
     if (matches.size() > kTrials)
@@ -167,9 +179,10 @@ Result<StageTrial> changeStage(std::string_view source, const Context& context,
             return Error("job.cancelled", "music compilation cancelled", {}, "retry when ready");
         std::vector<StageToken> changes;
         if (shape) {
-            changes = detail::harmonicTokens(source, token,
-                                             a.spectra[static_cast<std::size_t>(n.x)], *shape);
-            if (changes.empty()) continue;
+            auto weights = detail::harmonicTokens(source, token,
+                                                  a.spectra[static_cast<std::size_t>(n.x)], *shape);
+            if (!weights || weights->empty()) continue;
+            changes = std::move(*weights);
             literal = true;
         } else
             changes.push_back({token, std::string(operation)});

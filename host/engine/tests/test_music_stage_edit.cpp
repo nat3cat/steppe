@@ -287,6 +287,12 @@ play(v,0,57,.5) play(v,1,60,1))lua";
     auto original = r.preview(strike);
     auto voice = r.stage(strike, "harmonics");
     REQUIRE(voice.find("harmonics"));
+    CHECK(voice["weight_list"].asBool());
+    const auto computed = Value::object(
+        {{"source", "local t={.1,.2} play(harmonics(pitch,t),0,60,1)"}, {"event", 1}});
+    const auto derived = r.stage(computed, "harmonics");
+    CHECK(derived.find("harmonics")->size() == 2);
+    CHECK_FALSE(derived.find("weight_list")->asBool());
     auto h = voice["harmonics"];
     REQUIRE(h.size() == 4);
     CHECK(h.at(1) == Value::object({{"sine", -.6}, {"cosine", 0.}, {"level", .6}}));

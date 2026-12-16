@@ -118,8 +118,9 @@ struct Literal {
 };
 }  // namespace
 
-std::vector<StageToken> harmonicTokens(std::string_view source, const Token& call,
-                                       const Harmonics& original, const Harmonics& changed) {
+std::optional<std::vector<StageToken>> harmonicTokens(std::string_view source, const Token& call,
+                                                      const Harmonics& original,
+                                                      const Harmonics& changed) {
     Literal l(source);
     if (!l.start(call)) return {};
     for (int i = 0; i < original.count; ++i) {

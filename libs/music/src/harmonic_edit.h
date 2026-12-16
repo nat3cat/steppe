@@ -16,6 +16,9 @@ struct StageToken {
 // Resolving the requested sound and locating its spelling are separate.
 // A valid sound still has to pass the comparison against the recompiled score.
 Result<Harmonics> changeLevels(const Harmonics&, std::span<const HarmonicLevel>);
-std::vector<StageToken> harmonicTokens(std::string_view source, const lua::source::Token& call,
-                                       const Harmonics& original, const Harmonics& changed);
+// An empty vector means a well-formed list with no changes. No value means no list.
+std::optional<std::vector<StageToken>> harmonicTokens(std::string_view source,
+                                                      const lua::source::Token& call,
+                                                      const Harmonics& original,
+                                                      const Harmonics& changed);
 }  // namespace supple::music::detail
