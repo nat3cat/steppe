@@ -2359,6 +2359,9 @@ class Engine {
             // The renderer's leave of an epoch acts as when its wait for the
             // callback timed out (round 201 F2), without a clock.
             std::atomic<bool> rendererLeaveLateForTests_{false};
+            // The test driver still runs while the renderer settles a late
+            // leave. Publish this transition without exposing RendererState.
+            std::atomic<bool> rendererLeavePendingForTests_{false};
             // relocate()'s waits for the callback to enter an epoch end only
             // at a wake or the renderer's quit, never at their timeout, and
             // awaitRendered() does not wake a renderer still relocating

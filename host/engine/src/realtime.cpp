@@ -3042,6 +3042,7 @@ void Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         // (marked as it renders them, launchesAt: a leave that settles first,
         // as at a play start the renderer holds for, renders none; round 209).
         render().launchLeaveUndos_ = args.undos;
+        shared_.testHooks.rendererLeavePendingForTests_.store(true, std::memory_order_release);
     }
     // (c) Relocate: to the seek's sample, or where the listener is. The
     // live region places itself once the renderer has placed the epoch

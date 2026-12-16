@@ -842,6 +842,7 @@ bool Engine::settleLeave(detail::Plan& p, NodeClass cls, std::uint64_t epoch,
     // (No locate here: takeBackLaunches relocates each node it restores, and
     // a renderer settling before it rendered anything since its locate, as
     // at a play start it held for, has nothing else to clear; round 211 F2.)
+    shared_.testHooks.rendererLeavePendingForTests_.store(false, std::memory_order_release);
     return true;
 }
 

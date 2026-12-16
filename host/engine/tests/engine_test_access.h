@@ -138,7 +138,7 @@ struct EngineTestAccess {
     // Whether the renderer's leave of an epoch still waits for the callback's
     // end (settleLeave; round 201 F2).
     static bool leavePending(const Engine& e) {
-        return e.render_.launchLeavePending_ != UINT64_MAX;
+        return e.shared_.testHooks.rendererLeavePendingForTests_.load(std::memory_order_acquire);
     }
     // The launch slots a new launch could not take (round 205): waiting, or
     // applied and not yet known heard.
