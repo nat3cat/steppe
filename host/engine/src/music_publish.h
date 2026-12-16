@@ -141,6 +141,8 @@ Status checkRevision(const model::Session& song, Id fx, const std::vector<std::s
 Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
                         const Request& work, const Live& live, json::Value& result);
 void registerRevision(cmd::Registry& registry);
+void registerTransfer(cmd::Registry& registry);
+Result<fs::path> saveMaterial(const Live& live, const fs::path& library);
 Result<Live> prepareLive(const music::Program& program, const std::string& name,
                          const std::string& target, bool copyNotes, double length);
 Result<json::Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,

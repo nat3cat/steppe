@@ -112,6 +112,72 @@ Kind: `edit`. Exposure: `internal`.
 
 ### Examples
 
+## `music.bring@1`
+
+Install the project's collected instruments in this studio.
+
+Check the current branch's collected .instrument files without installing them. Inspect ready and instruments, then use dry_run=false with expect_hash from plan_hash. Installs verified local scripts, then relinks sample paths in one project undo step. Undo leaves the library intact. Use on each branch after moving a song.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `dry_run` | boolean |  |  | true | Check without writing. Set false with expect_hash to carry out the approved plan. |
+| `expect_hash` | string |  |  |  |  |
+| `only` | array |  |  |  | Limit to these instrument keys from a check. Check again with this list before writing. |
+| `job` | boolean |  |  | false | Run file and voice checks in a cancellable job. |
+
+### Result
+
+```json
+{}
+
+```
+
+### Examples
+
+**Check the song before installing any instruments** (`saved`)
+
+```json
+{}
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
+## `music.bring.commit@1`
+
+Relink one installed instrument recording on an existing player.
+
+
+
+Kind: `edit`. Exposure: `internal`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `fx` | string |  |  |  |  |
+| `plugin` | string |  |  |  |  |
+| `from` | string |  |  |  |  |
+| `to` | string |  |  |  |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Examples
+
 ## `music.check@1`
 
 Compile a music score, list controls and trace notes at a beat.
@@ -196,6 +262,47 @@ Result:
   "source": "note(phrase('1: C4:q D4:q G4:h'))",
   "outline": true
 }
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
+## `music.collect@1`
+
+Pack the project's generated instruments with its media.
+
+Check the original players on every branch head of the saved project. Inspect ready, instruments, other_files and recording_seconds. With dry_run=false and expect_hash from plan_hash, create independent .instrument files in the project's media folder. Set include_recordings=true to share complete recordings. Existing files stay put.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `dry_run` | boolean |  |  | true | Check without writing. Set false with expect_hash to carry out the approved plan. |
+| `expect_hash` | string |  |  |  |  |
+| `only` | array |  |  |  | Limit to these instrument keys from a check. Check again with this list before writing. |
+| `include_recordings` | boolean |  |  | false | Permit copying the complete bound recordings into new instrument files. |
+| `job` | boolean |  |  | false | Run file and voice checks in a cancellable job. |
+
+### Result
+
+```json
+{}
+
+```
+
+### Examples
+
+**Check what the project would share** (`saved`)
+
+```json
+{}
 
 ```
 

@@ -154,12 +154,12 @@ fs::path scriptPath(const Host& a, const std::string& name) {
     return a.scriptDir / name / (name + ".cpp");
 }
 
-std::vector<std::string> scriptNames(const Host& a) {
+std::vector<std::string> scriptNames(const fs::path& folder) {
     std::vector<std::string> names;
     std::error_code ec;
-    for (fs::directory_iterator it(a.scriptDir, ec), end; !ec && it != end; it.increment(ec)) {
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
         auto name = it->path().filename().string();
-        if (fs::is_regular_file(scriptPath(a, name), ec)) names.push_back(std::move(name));
+        if (fs::is_regular_file(it->path() / (name + ".cpp"), ec)) names.push_back(std::move(name));
     }
     std::sort(names.begin(), names.end());
     return names;
@@ -171,7 +171,7 @@ Result<std::string> readScript(const Host& a, const std::string& name, const std
     std::error_code ec;
     if (!fs::is_regular_file(file, ec)) {
         std::string known;
-        for (const auto& n : scriptNames(a)) known += (known.empty() ? "" : ", ") + n;
+        for (const auto& n : scriptNames(a.scriptDir)) known += (known.empty() ? "" : ", ") + n;
         return Error("dsp.unknown", "no script '" + name + "' in " + a.scriptDir.string(), path,
                      known.empty() ? "write one with dsp.write" : "the library has: " + known);
     }
@@ -184,7 +184,7 @@ Result<std::string> readScript(const Host& a, const std::string& name, const std
 std::vector<std::string> scriptsWithId(const Host& a, const std::string& id,
                                        const std::string& except) {
     std::vector<std::string> out;
-    for (const auto& name : scriptNames(a)) {
+    for (const auto& name : scriptNames(a.scriptDir)) {
         if (name == except) continue;
         auto text = readTextFile(scriptPath(a, name), kMaxScriptBytes);
         if (!text) continue;
@@ -482,7 +482,7 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
         c.run = [app](const ListArgs&, Context& ctx) -> Result<ListResult> {
             const auto owner = app(ctx);
             ListResult out{owner.scriptDir.string(), {}};
-            for (const auto& name : scriptNames(owner)) {
+            for (const auto& name : scriptNames(owner.scriptDir)) {
                 const auto file = scriptPath(owner, name);
                 ListEntry e{name, file.string(), false, 0, {}, {}};
                 if (auto text = readTextFile(file, kMaxScriptBytes)) {

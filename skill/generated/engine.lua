@@ -1471,6 +1471,18 @@ q = nil
 ---@field base_hash string
 ---@field cover? boolean (default: false)
 
+---@class Steppe.music_bring_args
+---@field dry_run? boolean Check without writing. Set false with expect_hash to carry out the approved plan. (default: true)
+---@field expect_hash? string
+---@field only? string[] Limit to these instrument keys from a check. Check again with this list before writing.
+---@field job? boolean Run file and voice checks in a cancellable job. (default: false)
+
+---@class Steppe.music_bring_commit_args
+---@field fx string
+---@field plugin string
+---@field from string
+---@field to string
+
 ---@class Steppe.music_check_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
@@ -1501,6 +1513,13 @@ q = nil
 ---@field outline? boolean List the first 1024 strikes and first 1024 MIDI controls separately, or sample the underlying automation lane at 257 beats. (default: false)
 ---@field at? number Trace notes or inspect a curve at this item-relative beat.
 ---@field job? boolean (default: false)
+
+---@class Steppe.music_collect_args
+---@field dry_run? boolean Check without writing. Set false with expect_hash to carry out the approved plan. (default: true)
+---@field expect_hash? string
+---@field only? string[] Limit to these instrument keys from a check. Check again with this list before writing.
+---@field include_recordings? boolean Permit copying the complete bound recordings into new instrument files. (default: false)
+---@field job? boolean Run file and voice checks in a cancellable job. (default: false)
 
 ---@class Steppe.music_commit_args
 ---@field track string
@@ -3226,7 +3245,9 @@ q = nil
 
 ---@class Steppe.music
 ---@field automate fun(args?: Steppe.music_automate_args): table Draw or regenerate an editable automation item from a music program.
+---@field bring fun(args?: Steppe.music_bring_args): table Install the project's collected instruments in this studio.
 ---@field check fun(args?: Steppe.music_check_args): table Compile a music score, list controls and trace notes at a beat.
+---@field collect fun(args?: Steppe.music_collect_args): table Pack the project's generated instruments with its media.
 ---@field commit fun(args: Steppe.music_commit_args): table Attach a rendered music take without evaluating its source.
 ---@field detach fun(args?: Steppe.music_detach_args): Steppe.music_detach_result Keep the sound, notes or automation and remove the music code.
 ---@field examples fun(): table Read the editor’s playable examples as complete music programs.
@@ -3240,6 +3261,9 @@ q = nil
 
 ---@class Steppe.music.automation
 ---@field commit fun(args: Steppe.music_automation_commit_args): table Attach verified automation points and their source without running it.
+
+---@class Steppe.music.bring
+---@field commit fun(args: Steppe.music_bring_commit_args): table Relink one installed instrument recording on an existing player.
 
 ---@class Steppe.music.instrument
 ---@field commit fun(args: Steppe.music_instrument_commit_args): table Install one recorded instrument revision on its existing FX.

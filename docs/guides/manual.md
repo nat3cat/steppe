@@ -778,8 +778,31 @@ you can open separately. Start with **Mouth** at bar 13.
 - **Make playable…** turns a named sound into an instrument. Choose **New
   track with piano-roll notes** to play and change the phrase, or **New
   instrument track** to play it yourself. This needs Script Player. The
-  shared effects stay on the original recording. Save the generated script
-  along with the project when taking a live instrument to another machine.
+  shared effects stay on the original recording. To keep the players on
+  their tracks, [take the whole band](#take-the-band-to-another-studio).
+
+### Take the band to another studio
+
+Two tracks can play the same instrument with different knob settings.
+An exported sound can be perfect for a new song. Here you want both
+tracks to open exactly as they were.
+
+1. Save the project in its own folder. Check `music.collect`. It finds
+   the original instruments on all branches, even in muted or alternate
+   takes. Check the recordings before collecting. Each **whole recording**
+   goes with its instrument, even if a key plays just one syllable.
+2. Collect the instruments and send the project folder with its media.
+   Look inside the media folder first. Earlier recordings and instruments
+   can still be there after you take them out of the song.
+3. In the new studio, open the song. Check `music.bring` and install the
+   players for this branch. They need Script Player. Save the song again
+   to remember where the recordings live here. If you switch branches,
+   repeat the check on that branch.
+
+Opening the song leaves the studio's library alone. Undoing the change
+to recording paths keeps installed instruments available for other songs.
+For another kind of plug-in, or if a voice cannot be collected, freeze the
+track or send a recording too.
 
 ### Find a moment in the song
 

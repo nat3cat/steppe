@@ -280,7 +280,8 @@ Result<Export> encodeVoiceFile(const std::string& path, const music::Instrument&
     auto text = json::writeCanonical(fileSchema().encode(doc));
     if (text.size() > kFileLimit) return tooLarge("/path");
     const auto digest = "sha256:" + sha256Hex(text);
-    return Export{path, std::move(text), digest};
+    return Export{path, std::move(text), digest, voice.name,
+                  voice.material ? voice.material->seconds() : 0.0};
 }
 
 Status publishVoiceFile(const Export& file) {

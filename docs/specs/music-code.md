@@ -398,6 +398,8 @@ setting a control to its current default returns it to following the code.
 | `music.write` | New item on a channel, new channel with an item, or new active take on an existing item. Each write is one undo step. Earlier takes, including hand edits, remain available. |
 | `music.automate` | Draw a new item over an `env` or regenerate an `automation_item`. The lane and the points are described below. |
 | `music.instrument` | Checked DSP source, a portable instrument file, a library installation, a new channel running Script Player or a revision of a track instrument. `copy_notes:true` on a new channel copies just the notes of the named voice to independent MIDI. |
+| `music.collect` | Check and gather the original generated instruments used by a project. |
+| `music.bring` | Verify and install the instruments for this branch, then relink their recordings. |
 
 For a background action use `job:true` and follow its ID with `job.get`.
 The worker compiles, renders and prepares the result against a snapshot.
@@ -965,6 +967,69 @@ This applies whichever branch revised the voice. Replaying the connection
 compares its original parameter with the new instrument's description.
 The recorded edit never installs code, loads a patch into a plug-in or
 evaluates Lua. See [ADR-0130](../decisions/0130-revise-a-playing-voice.md).
+
+## Taking a project to another studio
+
+[ADR-0136](../decisions/0136-collect-instruments.md) covers a saved
+project with live, generated Script Player instruments. These two
+actions default to `dry_run:true`. Use `job:true` for both checks and
+writes when recordings or several instruments are involved.
+
+- `music.collect` inspects every effect on each branch head. That includes
+  takes, clips, muted parts and frozen channels. It excludes instruments
+  found only in earlier history. It does not save the project or change
+  a version.
+- `music.bring` inspects just the current branch. Opening the project,
+  switching branches and undoing a relink never run either action.
+- Each row in `instruments` describes one generated plug-in and optional
+  recording. It has a `key`, `name`, `plugin`, absolute `path` and
+  `uses` with `fx` and `branch`. A recording adds `material_hash` and,
+  when readable, `material_seconds`. A checked file has a `voice_hash`.
+  A blocked row has an `error` with a hint. Status is `collect` or
+  `collected` on the sending side, `install`, `relink` or `installed`
+  on the receiving side, `blocked` on failure or `unchecked` past a
+  group limit.
+- Check `ready`, `create`, `existing` and `bytes`. The last is the
+  budget for the new files, including any shared components prepared for
+  more than one recording. The limits per group are 128 rows and
+  256 MiB of prepared output. To transfer a subset, check again with
+  `only` set to a nonempty array of distinct keys. Use that same
+  selection and `expect_hash` equal to its `plan_hash` with
+  `dry_run:false`. The plan covers the destination, uses, material
+  paths and checked rows. Ordinary changes to a fader can proceed.
+  Changing the project, branch, players or relevant files during a job
+  can make it stale.
+- Collection rebuilds the installed defaults, seed and normalized voice
+  and compares the generated script byte for byte. A knob turned on the
+  channel stays in its patch. Files go under
+  `<media_dir>/instruments/<script digest>[-<recording digest>].instrument`.
+  Sharing new recordings requires `include_recordings:true`. Review
+  `recordings` and `recording_seconds` first. These count the complete
+  bound recordings in new files. `other_files` counts entries in the
+  instruments folder outside this selection. Existing identical files
+  remain in place. Nothing is removed. A later Save As copies the whole
+  media folder.
+- Installation validates each independent voice and recording. Regenerate
+  the DSP and require the exact plug-in ID. A different local script using
+  that ID blocks the row. Reject links in place of instrument folders or
+  files. If a collected file is absent, an exact installed definition
+  can satisfy the row (`local_only:true`). Recognize a source recording
+  by the digest in the last component of its stored path, with either
+  separator. Never read the other studio's path during the transfer.
+- Publication returns `written` and `version`. After installing the group,
+  rescan once and check that Script Player offers the instruments. The
+  file check alone cannot guarantee player availability. `relink` counts
+  properties that need another path. Change only `properties.material`
+  in one transaction, guarded on replay by the effect, plug-in, previous
+  path and matching digest. A frozen owner blocks a needed relink.
+  With no path changes there is no project edit. Repeat on other branches
+  as needed and save to keep the local paths.
+- A failed check prevents the entire selection from publishing. Check
+  cancellation before publishing. Installation and collection use
+  exclusive creation and cannot form a single transaction with the file
+  system. An I/O or player failure can leave verified files in place.
+  Check again to reuse them. No partial relink is committed. Neither
+  undo nor replay installs or deletes files.
 
 ## Working from a MIDI part
 

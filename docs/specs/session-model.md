@@ -1371,8 +1371,11 @@ and nothing else is kept (the file is then the document alone).
   version's `state`); media live in the media folder, which a first save
   moves and a save as into another folder copies whole, whichever version
   uses them (imports, recordings, renders and freezes all land there).
-  Nothing else is project-local: DSP scripts, presets, chains, templates and
-  rack presets are the user's libraries, applied to the session when used.
+  A sender can explicitly collect the live instruments used by the branch
+  heads in `<media_dir>/instruments/` ([ADR-0136](../decisions/0136-collect-instruments.md)).
+  These exchange files travel with the folder. Opening the project leaves
+  them alone. Installed DSP scripts, presets, chains, templates and rack
+  presets remain in the user's libraries.
 - **Opening.** Each state is decoded like a document, oldest first: for
   current-schema documents, sections untouched by a state's delta reuse main's
   pre-repair decoded objects before running per-version repairs, validation

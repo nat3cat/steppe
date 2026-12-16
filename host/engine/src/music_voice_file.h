@@ -59,7 +59,11 @@ std::shared_ptr<VoiceCache> makeVoiceCache();
 
 struct Export {
     std::string path, bytes, hash;
+    std::string name;
+    double seconds = 0;
 };
+Result<Export> collectVoice(const fs::path& path, const Installed& installed,
+                            const std::function<bool()>& cancelled);
 Result<Export> encodeVoiceFile(const std::string& path, const music::Instrument& voice,
                                std::string source, int seed, std::span<const std::uint8_t> wav,
                                const std::function<bool()>& cancelled);

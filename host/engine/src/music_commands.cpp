@@ -767,6 +767,7 @@ void registerMusicCommands(cmd::Registry& registry) {
     music_code::registerRevise(registry, inputCache);
     music_code::registerCommit(registry);
     music_code::registerRevision(registry);
+    music_code::registerTransfer(registry);
     music_code::registerCurveCommit(registry);
     for (const auto op : {Operation::Check, Operation::Trace, Operation::Preview, Operation::Write,
                           Operation::Instrument, Operation::Automate}) {

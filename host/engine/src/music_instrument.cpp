@@ -150,7 +150,6 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
     return live;
 }
 
-namespace {
 Result<fs::path> saveMaterial(const Live& live, const fs::path& library) {
     const auto file = library / live.instrument.script / ("material-" + live.materialHash + ".wav");
     if (!detail::resolvedInside(library, file))
@@ -159,7 +158,8 @@ Result<fs::path> saveMaterial(const Live& live, const fs::path& library) {
     if (auto st = writeFileNew(file, live.material); !st) {
         if (st.error().code != "file.exists") return st.error();
         std::error_code ec;
-        if (fs::is_regular_file(file, ec) && fs::file_size(file, ec) == live.material.size()) {
+        if (fs::is_regular_file(fs::symlink_status(file, ec)) &&
+            fs::file_size(file, ec) == live.material.size()) {
             auto digest = sha256File(file);
             if (digest && *digest == "sha256:" + live.materialHash) return file;
         }
@@ -168,7 +168,6 @@ Result<fs::path> saveMaterial(const Live& live, const fs::path& library) {
     }
     return file;
 }
-}  // namespace
 
 Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
                           const Request& work, Live&& live) {

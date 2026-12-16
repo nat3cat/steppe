@@ -328,9 +328,14 @@ Result<std::shared_ptr<const VoiceFile>> readSample(VoiceCache& cache, const fs:
     return rememberVoice(cache, std::move(file));
 }
 
-Result<std::shared_ptr<const VoiceFile>> readInstrument(VoiceCache& cache,
-                                                        const Installed& installed,
-                                                        const std::function<bool()>& cancelled) {
+namespace {
+struct Definition {
+    VoiceFile file;
+    std::string script;
+    Recording sample;
+};
+
+Result<Definition> identify(const Installed& installed) {
     const auto folder = installed.library / installed.script;
     if (!scriptDirectory(installed.library, folder))
         return unavailable("cannot find the installed instrument");
@@ -350,14 +355,46 @@ Result<std::shared_ptr<const VoiceFile>> readInstrument(VoiceCache& cache,
     file.hash = "instance:" + installed.hash + sha256Hex(*code) + sha256Hex(*dsp) + ":" +
                 std::to_string(sample->size) + ":" +
                 std::to_string(sample->time.time_since_epoch().count());
-    if (auto saved = cachedVoice(cache, file.hash)) return saved;
-    if (!sample->path.empty()) SUPPLE_TRY(readRecording(file, *sample, cancelled));
+    return Definition{std::move(file), std::move(*dsp), std::move(*sample)};
+}
+
+Result<music::Instrument> rebuild(Definition& definition, const Installed& installed,
+                                  const std::function<bool()>& cancelled) {
+    auto& file = definition.file;
+    if (!definition.sample.path.empty())
+        SUPPLE_TRY(readRecording(file, definition.sample, cancelled));
     // Rebuild the installed defaults first. Only the reachable, extracted
     // voice can reach the second compile with today's playing settings.
     auto voice = validateVoice(file, cancelled);
     if (!voice && voice.error().code == "job.cancelled") return voice.error();
-    if (!voice || voice->id != installed.plugin || voice->source != *dsp)
+    if (!voice || voice->id != installed.plugin || voice->source != definition.script)
         return unavailable("the instrument source and the installed script no longer agree");
+    return voice;
+}
+}  // namespace
+
+// Collection keeps the original defaults. Baking in the values of a
+// particular player would give the same instrument a different plug-in ID.
+Result<Export> collectVoice(const fs::path& path, const Installed& installed,
+                            const std::function<bool()>& cancelled) {
+    auto definition = identify(installed);
+    if (!definition) return definition.error();
+    auto voice = rebuild(*definition, installed, cancelled);
+    if (!voice) return voice.error();
+    auto& file = definition->file;
+    return encodeVoiceFile(path.string(), *voice, std::move(file.source), file.seed, file.wav,
+                           cancelled);
+}
+
+Result<std::shared_ptr<const VoiceFile>> readInstrument(VoiceCache& cache,
+                                                        const Installed& installed,
+                                                        const std::function<bool()>& cancelled) {
+    auto definition = identify(installed);
+    if (!definition) return definition.error();
+    auto& file = definition->file;
+    if (auto saved = cachedVoice(cache, file.hash)) return saved;
+    auto voice = rebuild(*definition, installed, cancelled);
+    if (!voice) return voice.error();
     if (!installed.patch.isObject()) return rememberVoice(cache, std::move(file));
     const time::TimeMap tempo;
     music::Context context{tempo, {}, 48000, 0, 4, file.seed, {}};

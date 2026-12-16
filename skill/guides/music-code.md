@@ -874,6 +874,34 @@ to write points in the knob's own units. For example, a knob named
 (`param:"Speed"`) uses the plug-in's 0 to 1 range. There, 0.5 stops
 the tape and 0 runs it backwards at twice the original speed.
 
+### Take a song to another studio
+
+Keep the original instrument IDs so all the automation, knob settings,
+internal routes and turns on the notes reach the right player. The
+project must be saved. Use `job:true` for both steps with recordings.
+Read the completed result with `job.get`.
+
+1. Run `music.collect` with no other arguments. Check `ready` and
+   `instruments`. The rows cover **all branch heads**, including alternate
+   takes. Show the musician `recordings`, `recording_seconds` and
+   `other_files`. A recording travels in full. Files left from other
+   collections stay in the folder.
+2. After approval, repeat with `dry_run:false` and `expect_hash` set
+   to that result's `plan_hash`. Set `include_recordings:true` only
+   with permission to share every new recording in this selection.
+   Save any project edits and send the project folder with its media.
+3. At the destination, open the song and check `music.bring`. Review
+   the local installs and the number of recording paths to change in
+   `relink`. Apply with `dry_run:false` and **that check's** `plan_hash`
+   as `expect_hash`. Installation needs Script Player. Relinking is one
+   undo step. Save to keep the paths. Repeat on each branch in use.
+
+If a row is blocked, read its error. To choose fewer instruments, check
+again with `only` set to an array of row keys, and pass that selection
+again on the write. Check again after a stale result or a failed install.
+Already matching files are reused. The commands leave ordinary DSP scripts
+and other plug-ins to their own installers.
+
 ### Take a voice to another studio
 
 Use `music.instrument` with `item`, `instrument`, `target:"file"` and a

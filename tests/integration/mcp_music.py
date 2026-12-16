@@ -60,6 +60,12 @@ def main():
             # Start in a named project so its media can be checked independently.
             path = str(Path(folder) / "score.json")
             mcp.tool("project_save", {"path": path})
+            # Checking an ordinary score project never creates a library or a package.
+            for command in ("collect", "bring"):
+                plan = mirrored(run(command))
+                assert plan["ready"] and plan["instruments"] == [], plan
+                assert mirrored(run(command, dry_run=False, expect_hash=plan["plan_hash"]))["written"] == 0
+                assert not Path(plan["folder"]).exists()
             starters = mirrored(mcp.tool("query", {"command": "music.examples",
                                                     "args": {}}))["examples"]
             assert len(starters) >= 4 and all(s["name"] and s["about"] for s in starters)

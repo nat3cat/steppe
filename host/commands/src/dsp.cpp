@@ -121,17 +121,15 @@ Status checkInstrument(const std::string& source, const std::string& id) {
                  "check the voice and the DSP identity");
 }
 
-Result<bool> installInstrument(const Host& host, const std::string& name, const std::string& source,
-                               const std::string& id) {
+Status storeInstrument(const Host& host, const std::string& name, const std::string& source) {
     SUPPLE_TRY(detail::validName(name, "/name"));
-    SUPPLE_TRY(detail::uniqueId(host, id, name, "/source"));
     const auto path = detail::scriptPath(host, name);
     const auto bytes =
         std::span(reinterpret_cast<const std::uint8_t*>(source.data()), source.size());
     if (auto saved = writeFileNew(path, bytes); !saved) {
         if (saved.error().code != "file.exists") return saved.error();
         std::error_code ec;
-        if (!std::filesystem::is_regular_file(path, ec))
+        if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ec)))
             return Error("dsp.conflict", "a non-file exists at " + path.string(), "/source",
                          "move it before installing the instrument");
         const auto existing = readTextFile(path, detail::kMaxScriptBytes);
@@ -139,6 +137,56 @@ Result<bool> installInstrument(const Host& host, const std::string& name, const 
             return Error("dsp.conflict", "the existing script " + name + " has changed", "/source",
                          "keep the edited version or rename the instrument to install another");
     }
+    return {};
+}
+namespace {
+ScriptLibrary::Files libraryFiles(const std::filesystem::path& folder) {
+    ScriptLibrary::Files files;
+    for (const auto& name : detail::scriptNames(folder)) {
+        auto path = folder / name / (name + ".cpp");
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(path, ec);
+        if (ec || size > detail::kMaxScriptBytes) continue;
+        const auto written = std::filesystem::last_write_time(path, ec);
+        if (!ec) files.emplace(name, std::pair{size, written});
+    }
+    return files;
+}
+}  // namespace
+
+Result<ScriptLibrary> inspectLibrary(const std::filesystem::path& folder,
+                                     const std::function<bool()>& cancelled) {
+    ScriptLibrary result;
+    result.files = libraryFiles(folder);
+    for (const auto& [name, file] : result.files) {
+        if (cancelled && cancelled())
+            return Error("job.cancelled", "library check cancelled", {}, "check again");
+        auto text = readTextFile(folder / name / (name + ".cpp"), detail::kMaxScriptBytes);
+        if (!text) continue;
+        const auto compiled = scriptc::compile(*text);
+        if (compiled.program) result.owners.emplace(compiled.program->info().id, name);
+    }
+    return result;
+}
+
+bool ScriptLibrary::current(const std::filesystem::path& folder) const {
+    return libraryFiles(folder) == files;
+}
+
+Status ScriptLibrary::available(const std::string& id, const std::string& name) const {
+    const auto [first, last] = owners.equal_range(id);
+    for (auto it = first; it != last; ++it)
+        if (it->second != name)
+            return Error("dsp.id_taken", "the script " + it->second + " already has the id " + id,
+                         "/source", "give the other script its own id before installing");
+    return {};
+}
+
+Result<bool> installInstrument(const Host& host, const std::string& name, const std::string& source,
+                               const std::string& id) {
+    SUPPLE_TRY(detail::validName(name, "/name"));
+    SUPPLE_TRY(detail::uniqueId(host, id, name, "/source"));
+    SUPPLE_TRY(storeInstrument(host, name, source));
     const auto listed = host.rescan();
     return listed &&
            std::any_of(listed->begin(), listed->end(), [&](const auto& p) { return p.id == id; });
