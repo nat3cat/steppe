@@ -2724,7 +2724,10 @@ or a mapped key when there is no phrase. A right-click on the strip
 selects a strike without playing it. A primary click while inspecting
 selects it and plays the dry strike. Ring the selected event. A test
 key carries an explicit label and no event ring. A MIDI reference,
-analysis or drawing has no sound path here.
+analysis or drawing has no sound path here. Show any per-strike knob
+turns on the phrase strip when pointing at the note. At a turned knob in
+the signal path show its base, signed addition and effective value.
+Mark a sum that clipped to the knob range with **At limit**.
 
 Use a separate transient `music.trace` job for the selected strike.
 Release obsolete work on a new selection, draft revision, conflict or

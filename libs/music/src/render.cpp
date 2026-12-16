@@ -131,9 +131,12 @@ struct Player {
             case Op::Sample:
                 map([&](int i) { return readMaterial(*plan.input, a[i], static_cast<int>(n.x)); });
                 break;
-            case Op::Knob:
-                fill(plan.score.controls[static_cast<int>(n.x)].value);
+            case Op::Knob: {
+                const auto control = static_cast<std::size_t>(n.x);
+                const auto* turn = note.turn(control);
+                fill(turn ? turn->value : plan.score.controls[control].value);
                 break;
+            }
             case Op::Add:
                 map([&](int i) { return a[i] + b[i]; });
                 break;

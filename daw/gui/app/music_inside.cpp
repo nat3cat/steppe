@@ -71,6 +71,12 @@ Stage readStage(const Value& v) {
     s.id = str(v, "id");
     s.name = nameOf(v);
     s.unit = str(v, "unit");
+    if (const auto* turn = v.find("turn")) {
+        const auto delta = turn->find("amount")->asDouble();
+        s.inputs = number(turn->find("base")->asDouble(), 4) + (delta < 0 ? " − " : " + ") +
+                   number(std::abs(delta), 4) + " → " + number(turn->find("value")->asDouble(), 4);
+        if (turn->find("clamped")->asBool()) s.inputs += "    At limit";
+    }
     s.sound = v.find("sound")->asBool();
     s.listen = v.find("listen")->asBool();
     s.bypass = v.find("bypass")->asBool();

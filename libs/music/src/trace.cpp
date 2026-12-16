@@ -505,6 +505,11 @@ Result<Trace> trace(const Program& program, const Strike& strike, int bins, doub
             stage.bins[k].high = std::max(a.bins[k].high, b.bins[k].high);
         }
         const auto& n = path.view.nodes[pair.operation];
+        if (n.op == Op::Knob) {
+            if (const auto* turn =
+                    path.plan.score.events[path.index].turn(static_cast<std::size_t>(n.x)))
+                stage.turn = *turn;
+        }
         std::size_t slot = 0;
         for (int child : n.inputs()) {
             if (child < 0) continue;

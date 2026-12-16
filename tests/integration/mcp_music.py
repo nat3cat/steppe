@@ -352,6 +352,26 @@ def main():
                 "note(part()) midi_control(part_controls())")))
             assert copied["midi_outline"] == renewed["midi_outline"]
 
+            # One keyboard voice, fourteen different syllables. The key on
+            # its own has no performer's turns, even with the same source.
+            mcp.tool("exec", {"command": "tempo.set", "args": {"points": [{"beat": 0, "bpm": 125}]}})
+            lead = house.parent / "glasshouse/mouth.lua"
+            singer = dict(source=lead.read_text(encoding="utf-8"), length=16, seed=2709)
+            hook = mirrored(run("check", outline=True, **singer))
+            assert hook["turns"] == {"events": 14, "clamped": 0}
+            assert hook["instruments"] == ["Mouth"]
+            turns = hook["outline"][0]["turn"]
+            assert turns["Scoop"] == {"base": -1, "amount": -1, "value": -2, "clamped": False}
+            assert abs(turns["Word"]["value"] - .68*.48) < 1e-9
+            assert {e["turn"]["Vowel"]["value"] for e in hook["outline"]} == {0, 1, 2, 3}
+            strike = mirrored(run("trace", event=1, detail=True, limit=64, **singer))
+            assert strike["solo"] == hook["outline"][0]
+            assert {s["label"]: s["turn"] for s in strike["stages"] if "turn" in s} == turns
+            key = mirrored(run("trace", key=73, detail=True, limit=64, **singer))
+            assert not any("turn" in s for s in key["stages"])
+            result = mirrored(run("preview", preview=False, include_audio=False, **singer))
+            assert result["turns"] == hook["turns"] and 0.05 < result["peak"] < 1
+
             # The two players trade the same notes at different speeds. Both
             # the reveal and the stolen phrase come from the written bars.
             demo = Path(__file__).resolve().parents[2] / "docs/demos/stolen-eighth.lua"

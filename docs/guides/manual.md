@@ -947,6 +947,14 @@ The vowel opens and brightens. Turn **Word** to stretch the syllable
 or **Scoop** to change the slide into the note. Right-click a note
 in the phrase and listen to one **Formant** at a time.
 
+To give the high F♯ a deeper slide in **Mouth**, add
+`turn={Scoop=key=="F#5" and 2 or 0}` inside the braces beside
+`velocity=touch`, separated by a comma. The F♯ starts two semitones
+lower. Moving **Scoop** still moves the whole phrase. Point at the note
+to see its turn. Right-click and select **Scoop** in **All steps** to see the
+sum and whether it hit a limit. Play E4 on the keyboard to hear the
+plain instrument again.
+
 Choose **Lintel** and try a handclap, a drum loop or a speaking voice.
 Turn **Touch** down to zero. Each hit in the recording sets strings
 ringing in the current chord. **Ring** controls how long the strings

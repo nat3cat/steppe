@@ -95,7 +95,7 @@ An explicit `velocity` overrides the written touch for all selected notes
 (1–127 on MIDI, 0–1 on audio).
 `note` accepts a channel override, rounds velocities and requires whole
 resulting pitches. Audio allows fractional keys. Its options include
-`gain`, `pan`, `send` and `offset` as for a single strike. Performance
+`gain`, `pan`, `send`, `offset` and `turn` as for a single strike. Performance
 velocity is the written velocity divided by 127. It drives both the signal
 named `velocity` and a multiplier on gain, as on the live keyboard.
 Single positional `play` calls retain independent gain and velocity.
@@ -185,14 +185,32 @@ The score boundary takes precedence. The compiler counts that entire
 interval in the work estimate. A held note can outlast a one-shot.
 
 The optional arguments to `play` and `emit` accept either positional
-values or one table with any of `gain`, `pan`, `velocity`, `send` and
-`offset`. The last is available only by name. A number in `0..86400`
+values or one table with any of `gain`, `pan`, `velocity`, `send`,
+`offset` and `turn`. The last two are available only by name. A number in `0..86400`
 sets the `offset` signal for the strike, in seconds, with a default of
 zero. A nonzero value requires a voice that reads it. Both `outline` and
 `active` include the offset. A live voice reads zero. Copying nonzero
 offsets into MIDI would lose the choice of slice and fails with
 `music.offset`. The corresponding table for `note` accepts `velocity`
 and `channel`. Unknown fields and mixtures of the two forms fail.
+
+A `turn` table gives signed additions in the units of up to eight
+different knobs. Match exact `knob` names connected to that voice.
+Reject a score `control`, unused or unknown knob, or a non-finite or
+non-numeric amount with `music.turn`. Apply the same additions to all
+strikes of a list call. For each strike keep the sum of the knob value
+and addition, clamped to the knob range, through the entire release.
+Overlapping strikes stay independent. Graph identity, keyboard settings
+and portable voice source do not depend on turns. A key audition has
+none. Refuse `copy_notes` with `music.turn` for a nonzero addition on
+a sounding strike of the selected instrument.
+
+When there are turns, return `turns.events` and `turns.clamped`,
+counting events with at least one turn and the subset with at least one
+clamped value. Include a `turn` object keyed by name on affected events
+in `outline`, `active` and `solo`. Each entry gives `base`, requested
+`amount`, effective `value` and `clamped`. A traced knob has the same
+entry in its own `turn` field.
 
 `stereo(left, right)` joins two mono expressions. `channels(sound)`
 returns the two components, repeating a mono signal on both sides.

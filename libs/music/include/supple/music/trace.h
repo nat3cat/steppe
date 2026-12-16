@@ -31,6 +31,7 @@ struct TraceStage {
     // value and each bin's first sample use the left channel. The extrema,
     // peak, RMS and mean cover both channels. right is the right cursor sample.
     std::optional<double> right;
+    std::optional<Turn> turn;  // only on a knob moved for this note
     std::vector<TraceBin> bins;
     std::vector<TraceInput> inputs;
 };

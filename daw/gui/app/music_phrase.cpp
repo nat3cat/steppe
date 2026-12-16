@@ -87,6 +87,15 @@ void MusicPhrase::setScore(const json::Value& check,
              pitch, voice, at, at + e.find("length")->asDouble(),
              at + (e.find("ring") ? e.find("ring")->asDouble() : e.find("length")->asDouble()),
              name, std::min(1.f, gain * 3)});
+        if (const auto* turns = e.find("turn")) {
+            auto& text = notes_.back().turns;
+            for (const auto& [label, turn] : turns->asObject()) {
+                const auto delta = turn.find("amount")->asDouble();
+                text += "    " + label + (delta < 0 ? " −" : " +") +
+                        music_ui::number(std::abs(delta), 3);
+                if (turn.find("clamped")->asBool()) text += " (at limit)";
+            }
+        }
     }
     voices_ = static_cast<int>(voices.size());
     more_ = check.find("events")->asInt() > static_cast<std::int64_t>(notes_.size());
@@ -240,7 +249,8 @@ std::string MusicPhrase::caption(int note) const {
     return (n.name.empty() ? std::string() : n.name + "    ") + names[n.pitch % 12] +
            std::to_string(n.pitch / 12 - 1) +
            (n.line ? "    Line " + std::to_string(n.line) : "    Piano roll") +
-           (n.heldUntil > n.end ? "    Pedal to beat " + music_ui::number(n.heldUntil, 4) : "");
+           (n.heldUntil > n.end ? "    Pedal to beat " + music_ui::number(n.heldUntil, 4) : "") +
+           n.turns;
 }
 
 std::string MusicPhrase::reading(double v) const {

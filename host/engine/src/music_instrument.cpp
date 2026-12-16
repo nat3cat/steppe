@@ -32,6 +32,20 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
                              "map slices with by_key or make an instrument without copying notes")
                     .withLoc({event.line, 1});
     }
+    if (copyNotes) {
+        for (const auto& event : program.score().events) {
+            if (event.instrument != voice->name || event.gain == 0) continue;
+            for (const auto& t : event.turns)
+                if (t.amount != 0)
+                    return Error("music.turn",
+                                 "MIDI cannot carry the turn of '" +
+                                     program.score().controls[t.control].name + "' on this strike",
+                                 "/copy_notes",
+                                 "make the instrument without copying notes, or omit turn for a "
+                                 "plain performance")
+                        .withLoc({event.line, 1});
+        }
+    }
     SUPPLE_TRY(dsp_commands::checkInstrument(voice->source, voice->id));
     Live live;
     live.instrument = std::move(*voice);

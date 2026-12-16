@@ -2186,4 +2186,29 @@ TEST_CASE("music instruments: report large relative changes to soft notes") {
     REQUIRE(made.find("warnings"));
     CHECK(json::writeCompact(made["warnings"]).find("soft strike") != std::string::npos);
 }
+
+TEST_CASE("music instruments: separate the voice from turns in its phrase") {
+    Keys k(false);
+    auto plain = k.keys("source");
+    auto phrased = plain;
+    phrased["source"] = kKeys + "play(glass,1.5,63,.25,{turn={Ring=.3}})";
+    REQUIRE(k.run("music.instrument", phrased)["source"] ==
+            k.run("music.instrument", plain)["source"]);
+    const auto head = k.app->head().version;
+    auto save = [&](Value args, const std::string& file) {
+        args["target"] = "file";
+        args["path"] = (k.dir.path / (file + ".instrument")).string();
+        return k.run("music.instrument", args)["voice_hash"].asString();
+    };
+    CHECK(save(phrased, "performed") == save(plain, "plain"));
+    CHECK(k.app->head().version == head);
+    CHECK_FALSE(fs::exists(k.app->scriptDir()));
+    phrased["target"] = "track";
+    phrased["copy_notes"] = true;
+    auto refused = k.call("music.instrument", phrased);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().code == "music.turn");
+    CHECK(k.app->head().version == head);
+    CHECK_FALSE(fs::exists(k.app->scriptDir()));
+}
 }  // namespace

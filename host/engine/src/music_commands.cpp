@@ -545,7 +545,8 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
     return work;
 }
 
-Value describeEvent(const music::Event& e, size_t index) {
+Value describeEvent(const music::Score& score, size_t index) {
+    const auto& e = score.events[index];
     auto out = Value::object({{"event", static_cast<std::int64_t>(index + 1)},
                               {"line", e.line},
                               {"beat", e.beat},
@@ -560,6 +561,11 @@ Value describeEvent(const music::Event& e, size_t index) {
                               {"instrument", e.instrument},
                               {"start_frame", e.start},
                               {"end_frame", e.end}});
+    if (!e.turns.empty()) {
+        out["turn"] = Value::object();
+        for (const auto& t : e.turns)
+            out["turn"][score.controls[t.control].name] = music_code::describeTurn(t);
+    }
     if (e.ring > 0) out["ring"] = e.ring;
     if (e.channel) out["channel"] = e.channel;
     if (e.noteIndex >= 0) out["note_index"] = e.noteIndex;
@@ -617,7 +623,7 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
     if (outline) {
         auto list = Value::array();
         for (size_t i = 0; i < score.events.size() && i < 1024; ++i)
-            list.push_back(describeEvent(score.events[i], i));
+            list.push_back(describeEvent(score, i));
         out["outline"] = std::move(list);
         if (score.midi) {
             auto points = Value::array();
@@ -643,7 +649,7 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
             const auto& e = score.events[i];
             if (frame < e.start || frame >= e.end) continue;
             if (++count > 64) continue;
-            active.push_back(describeEvent(e, i));
+            active.push_back(describeEvent(score, i));
         }
         out["active"] = std::move(active);
         out["active_count"] = count;
@@ -654,7 +660,7 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
 struct Output {
     Value result;
     Value dropped = Value::array();
-    std::optional<Value> edits;
+    std::optional<Value> edits, turns;
     Value midiLanes = Value::array();
     std::optional<std::int64_t> midiControls;
     std::optional<music_code::Performance> performance;
@@ -797,6 +803,15 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
     if (!program) return program.error();
     const auto& score = program->score();
     Output output;
+    int turned = 0, clamped = 0;
+    for (const auto& event : score.events) {
+        if (event.turns.empty()) continue;
+        ++turned;
+        if (std::any_of(event.turns.begin(), event.turns.end(),
+                        [](const music::Turn& t) { return t.clamped; }))
+            ++clamped;
+    }
+    if (turned) output.turns = Value::object({{"events", turned}, {"clamped", clamped}});
     if (score.midi) {
         output.midiControls = static_cast<std::int64_t>(score.midi->controls.size());
         for (const auto& lane : score.midiLanes)
@@ -945,7 +960,7 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         if (args.key)
             describeKey(report);
         else
-            report["solo"] = describeEvent(path->event, *args.event - 1);
+            report["solo"] = describeEvent(score, *args.event - 1);
         return output;
     }
     if (op == Operation::Preview) {
@@ -972,8 +987,7 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         };
         auto sound = hear();
         if (!sound) return sound.error();
-        if (args.event)
-            report["solo"] = describeEvent(score.events[*args.event - 1], *args.event - 1);
+        if (args.event) report["solo"] = describeEvent(score, *args.event - 1);
         if (args.key || args.event) {
             report["frames"] = static_cast<std::int64_t>(sound->frames());
             report["seconds"] = sound->seconds();
@@ -1030,6 +1044,7 @@ Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Or
                      const Request& work, Output&& output) {
     auto dropped = std::move(output.dropped);
     auto edits = std::move(output.edits);
+    auto turns = std::move(output.turns);
     auto lanes = std::move(output.midiLanes);
     const auto count = output.midiControls;
     auto result = applyOutput(host, dispatcher, origin, work, std::move(output));
@@ -1038,6 +1053,7 @@ Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Or
         (*result)["midi_lanes"] = std::move(lanes);
         (*result)["midi_controls"] = *count;
     }
+    if (result && turns) (*result)["turns"] = std::move(*turns);
     if (result && edits) (*result)["edits"] = std::move(*edits);
     if (result && work.partInfo) (*result)["part"] = *work.partInfo;
     if (result && work.installed) {
@@ -1262,7 +1278,9 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "to read a bar of piano-roll notation. instrument_material lists voices that read "
                 "the recording. instrument_keys lists playable MIDI keys for sparse by_key maps. "
                 "instrument_keyboard gives each voice's starting gain, touch response and "
-                "polyphony. "
+                "polyphony. Use play(v,0,60,1,{turn={Ring=.1}}) to add .1 to a voice knob "
+                "for one strike. turns counts affected events and events clamped at a knob limit. "
+                "See outline or active for each knob's base, amount and value. "
                 "Try a strike with music.preview and key. "
                 "report(name, value) adds results under report, even "
                 "with no notes. With input, try report('Chord', pitches(0)) or "

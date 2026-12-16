@@ -3,6 +3,13 @@
 #include "music_trace.h"
 
 namespace supple::engine::music_code {
+json::Value describeTurn(const music::Turn& turn) {
+    return json::Value::object({{"base", turn.base},
+                                {"amount", turn.amount},
+                                {"value", turn.value},
+                                {"clamped", turn.clamped}});
+}
+
 namespace {
 using json::Value;
 
@@ -22,6 +29,7 @@ Value describeStage(const music::TraceStage& s) {
                               {"mean", s.mean},
                               {"value", s.value}});
     if (s.right) row["right"] = *s.right;
+    if (s.turn) row["turn"] = describeTurn(*s.turn);
     if (!s.unit.empty()) row["unit"] = s.unit;
     if (!s.inputs.empty()) {
         auto inputs = Value::array();

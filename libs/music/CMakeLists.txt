@@ -18,4 +18,4 @@ constexpr char kFormant[] = R"dsp(    @formant@
 ]=] @ONLY NEWLINE_STYLE LF)
 target_include_directories(music-code PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 supple_hot_sources(src/render.cpp src/trace.cpp)
-supple_add_tests(music-code SOURCES tests/test_music.cpp tests/test_phrase.cpp tests/test_part.cpp tests/test_edits.cpp tests/test_controllers.cpp tests/test_trace.cpp tests/test_voice_source.cpp tests/test_resonate.cpp tests/test_formant.cpp)
+supple_add_tests(music-code SOURCES tests/test_music.cpp tests/test_phrase.cpp tests/test_part.cpp tests/test_edits.cpp tests/test_controllers.cpp tests/test_trace.cpp tests/test_voice_source.cpp tests/test_resonate.cpp tests/test_formant.cpp tests/test_turns.cpp)

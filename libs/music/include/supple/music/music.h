@@ -76,21 +76,36 @@ struct Control {
     bool signal;
 };
 
+// A performance can move a knob for one strike. Keep the requested
+// amount as well as the value the instrument actually played.
+struct Turn {
+    std::size_t control;  // index in Score::controls
+    double base, amount, value;
+    bool clamped;
+};
+
 struct Event {
     double beat, duration;  // relative quarter beats
     int pitch;              // MIDI, 69 for an unpitched emit
     double gain, pan, velocity;
-    int line;                 // 1-based source line
-    std::string instrument;   // empty for an unnamed expression
-    std::int64_t start, end;  // relative frames [start,end), including release
-    double cents = 0;         // fine tuning from the nearest MIDI key
-    double send = 1;          // amount sent to the shared echo and room
-    double offset = 0;        // per-hit time in seconds, available to the offset signal
-    int channel = 0;          // MIDI 1..16 only
-    bool byHand = false;      // player note, no source line
-    int releaseVelocity = 0;  // MIDI 0..127
-    int noteIndex = -1;       // zero-based in the resulting piano roll, MIDI only
-    double ring = 0;          // extended MIDI gate in quarter beats, zero unless sustained
+    int line;                      // 1-based source line
+    std::string instrument;        // empty for an unnamed expression
+    std::int64_t start, end;       // relative frames [start,end), including release
+    double cents = 0;              // fine tuning from the nearest MIDI key
+    double send = 1;               // amount sent to the shared echo and room
+    double offset = 0;             // per-hit time in seconds, available to the offset signal
+    int channel = 0;               // MIDI 1..16 only
+    bool byHand = false;           // player note, no source line
+    int releaseVelocity = 0;       // MIDI 0..127
+    int noteIndex = -1;            // zero-based in the resulting piano roll, MIDI only
+    double ring = 0;               // extended MIDI gate in quarter beats, zero unless sustained
+    std::vector<Turn> turns = {};  // up to eight, in control declaration order
+
+    const Turn* turn(std::size_t index) const {
+        for (const auto& t : turns)
+            if (t.control == index) return &t;
+        return nullptr;
+    }
 };
 
 struct VoiceCost {

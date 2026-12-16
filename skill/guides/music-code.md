@@ -262,7 +262,7 @@ if the contents themselves include two closing brackets.
 - Give `step` to play the selected notes evenly in list order, starting
   at `at` (default 0). A note lasts one step unless you specify `duration`.
   Both are in quarter beats. `duration` works on its own too.
-- Audio accepts `gain`, `pan`, `send` and `offset`. The level and the
+- Audio accepts `gain`, `pan`, `send`, `offset` and `turn`. The level and the
   voice's `velocity` both follow the written velocity divided by 127,
   just like a keyboard. To change all notes at once, pass `velocity`
   in the settings (0 to 1 for audio, 1 to 127 for MIDI). Use positional `play` when you want independent
@@ -335,7 +335,7 @@ Signal operators `+`, `-`, `*`, `/`, `^`, and unary `-` work with signals and fi
 
 ### Scheduling and effects
 
-After `dur`, `play`, `emit`, and `note` accept either positional optional arguments (passing `nil` to keep a default) or one named options table. Mixing positional values and a table in one call, or misspelling an option name, raises an error. For `play` and `emit`, the table keys are `gain` (`0..4`, default `0.25`), `pan` (`-1..1`, default `0`), `velocity` (`0..1`, default `1`), `send` (`0..1`, default `1`), and `offset` (`0..86400` s, default `0`). `send` sets how much of that strike reaches the shared effects, from dry at 0 to full at 1. `offset` is set through the table and supplies the voice's `offset` signal, so a nonzero `offset` requires a voice that reads `offset`. For `note`, the table keys are `velocity` (`1..127`, default `96`) and `channel` (`1..16`, default `1`).
+After `dur`, `play`, `emit`, and `note` accept either positional optional arguments (passing `nil` to keep a default) or one named options table. Mixing positional values and a table in one call, or misspelling an option name, raises an error. For `play` and `emit`, the table keys are `gain` (`0..4`, default `0.25`), `pan` (`-1..1`, default `0`), `velocity` (`0..1`, default `1`), `send` (`0..1`, default `1`), `offset` (`0..86400` s, default `0`), and `turn` (a table of knob amounts). `send` sets how much of that strike reaches the shared effects, from dry at 0 to full at 1. `offset` is set through the table and supplies the voice's `offset` signal, so a nonzero `offset` requires a voice that reads `offset`. For `note`, the table keys are `velocity` (`1..127`, default `96`) and `channel` (`1..16`, default `1`).
 
 | Function | Arguments and defaults | Notes |
 |---|---|---|
@@ -422,6 +422,37 @@ play(vowel, 1, "E4", 1.8, {gain=0.14, velocity=1})
   string ringing in response to the recording choose `resonate`.
 - **Mouth** in `music.examples` adds a third band, breath and an
   opening slide. Its first four notes come from *Glasshouse*.
+
+### Give each note its own slide
+
+A `turn` adds to a knob for one strike. In the next example the low
+note bends up from three semitones below. While it rings, the high
+note starts one semitone sharp. Move **Scoop** to change both gestures
+together. A test key still starts at the knob setting.
+
+```lua
+local scoop = knob("Scoop", -1, -5, 5)
+local f = pitch * 2^(scoop * decay(.09) / 12)
+local reed = instrument("Reed",
+    (sine(f) + .3*formant(f, 1200, 340)) * adsr(.01, .3, .55, .2))
+play(reed, 0, "D4", 2, {turn={Scoop=-2}})
+play(reed, 1, "A4", 2, {turn={Scoop=2}})
+```
+
+- Use `play` or `emit`. Turn up to eight knobs the voice actually
+  uses. Give each exact name and a signed amount in that knob's units.
+  A list call applies the same turns to every note. To shape notes
+  individually, loop with `ipairs` and pass one entry at a time to `play`.
+- The sum stops at the knob limits. `music.check` counts affected
+  strikes in `turns.events` and those at a limit in `turns.clamped`.
+  With `outline:true`, inspect `turn.Scoop` for the base, amount and
+  resulting value. The knob in `music.trace` shows the same calculation.
+- These gestures belong to the performance. A portable instrument
+  carries the knob setting alone. For now, `copy_notes:true` refuses
+  nonzero turns. Keep the audio take for the full performance.
+- [The four-bar Glasshouse lead](../../docs/demos/glasshouse/mouth.lua)
+  turns **Scoop**, **Vowel** and **Word** together, keeping a single
+  playable instrument for all fourteen syllables.
 
 ## Bend a string while it rings
 

@@ -176,10 +176,11 @@ struct Performance {
     double gain = .25, pan = 0, send = 1, offset = 0;
     int channel = 0;
     std::optional<double> velocity;
+    std::vector<Turn> turns;
     std::string voice;
 };
 
-Performance settings(lua_State* L, int slot, bool midi) {
+Performance settings(lua_State* L, int slot, bool midi, int root) {
     Performance result;
     if (lua_isnoneornil(L, slot)) return result;
     if (!lua_istable(L, slot))
@@ -190,9 +191,9 @@ Performance settings(lua_State* L, int slot, bool midi) {
     else
         options(L, slot,
                 {"at", "transpose", "step", "duration", "voice", "velocity", "gain", "pan", "send",
-                 "offset"},
+                 "offset", "turn"},
                 "play list options are at, transpose, step, duration, voice, velocity, gain, pan, "
-                "send and offset");
+                "send, offset and turn");
     if (!lua_isnil(L, slot))
         result.at = range(L, slot, -4096, 4096, "at shifts by -4096..4096 beats");
     if (!lua_isnil(L, slot + 1))
@@ -219,6 +220,7 @@ Performance settings(lua_State* L, int slot, bool midi) {
             result.send = range(L, slot + 8, 0, 1, "effect send must be 0..1");
         if (!lua_isnil(L, slot + 9))
             result.offset = range(L, slot + 9, 0, 86400, "offset must be 0..86400 seconds");
+        result.turns = readTurns(L, slot + 10, root);
     }
     return result;
 }
@@ -300,7 +302,7 @@ int schedulePhrase(lua_State* L, bool midi) {
     const int root = midi ? -1 : signal(L, 1);
     auto& b = builder(L);
     luaL_checkstack(L, 20, "reading phrase notes");
-    const auto p = settings(L, list + 1, midi);
+    const auto p = settings(L, list + 1, midi, root);
     lua_settop(L, list);
     const bool single = lua_getfield(L, list, "beat") != LUA_TNIL;
     lua_pop(L, 1);
@@ -354,6 +356,7 @@ int schedulePhrase(lua_State* L, bool midi) {
         if (midi) touch = std::round(touch * 127) / 127.;
         Event event{when, gate, nearest, p.gain * touch,        p.pan,  touch,   n.line,
                     {},   0,    0,       (key - nearest) * 100, p.send, p.offset};
+        event.turns = p.turns;
         if (midi) event.releaseVelocity = n.releaseVelocity;
         addEvent(L, std::move(event), root, midi ? (p.channel ? p.channel : n.channel) : 0);
         ++played;

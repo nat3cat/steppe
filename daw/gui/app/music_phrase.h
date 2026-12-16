@@ -40,6 +40,7 @@ class MusicPhrase final : public ui::Node {
         double start, end, heldUntil;
         std::string name;
         float level;
+        std::string turns = {};
     };
     struct Point {
         model::EnvPoint value;

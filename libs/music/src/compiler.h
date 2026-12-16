@@ -106,6 +106,7 @@ int integer(lua_State* L, int index, int lo, int hi, const char* hint);
 double tunedPitch(lua_State* L, int index);
 bool options(lua_State* L, int slot, std::initializer_list<const char*> fields,
              const char* example);
+std::vector<Turn> readTurns(lua_State* L, int slot, int root);
 int phrase(lua_State* L);
 Status validatePart(const midi::Sequence& part);
 void bindPart(lua_State* L);

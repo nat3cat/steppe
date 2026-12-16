@@ -3223,4 +3223,29 @@ instrument("Wire", resonate(bow, pitch, 1.8, tap)))");
     CHECK(f.app->head().items.empty());
 }
 
+TEST_CASE("music editor: the note and its knob explain a limited turn") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.type(R"(local open=knob("Open",.6,0,1)
+local v=instrument("Horn",sine(pitch)*open)
+play(v,0,"C3",1)
+play(v,2,"C5",1.5,{turn={Open=.5}}))");
+    f.frame();
+    f.settle();
+    const auto b = f.node("music.phrase").bounds();
+    const ui::Point p{b.x + b.w * .6f, b.y + 28};
+    const auto caption = f.node("music.phrase").hintAt(p).name;
+    CHECK(caption.find("Open +0.5 (at limit)") != std::string::npos);
+    f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = p, .button = 3});
+    f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = p, .button = 3});
+    f.settle();
+    f.r().key(SDLK_HOME);
+    for (int i = 0; i < 6 && !f.text("music.trace.rows").starts_with("Open"); ++i)
+        f.r().key(SDLK_DOWN);
+    const auto label = f.text("music.trace.rows");
+    CHECK(label.find("0.6 + 0.5") != std::string::npos);
+    CHECK(label.find("At limit") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-inside-turn.png");
+}
 }  // namespace

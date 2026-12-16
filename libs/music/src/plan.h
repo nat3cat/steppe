@@ -93,6 +93,7 @@ struct Voice {
         return duration;
     }
     bool usesOffset = false;
+    std::bitset<64> knobs;
     std::bitset<128> keys = std::bitset<128>().set();
 };
 

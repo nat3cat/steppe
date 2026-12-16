@@ -49,6 +49,7 @@ int Builder::voice(lua_State* L, int root) {
         if (n.op == Op::Adsr) result.release = std::max(result.release, n.w);
         if (n.op == Op::OneShot) result.minimum = std::max(result.minimum, n.x);
         if (n.op == Op::Offset) result.usesOffset = true;
+        if (n.op == Op::Knob) result.knobs.set(static_cast<std::size_t>(n.x));
         if (n.op == Op::ByKey) {
             result.keys &= plan.maps[static_cast<std::size_t>(n.x)].keys;
             if (result.keys.none())
@@ -357,6 +358,42 @@ bool options(lua_State* L, int slot, std::initializer_list<const char*> fields,
     return true;
 }
 
+std::vector<Turn> readTurns(lua_State* L, int slot, int root) {
+    std::vector<Turn> turns;
+    if (lua_isnoneornil(L, slot)) return turns;
+    if (!lua_istable(L, slot))
+        fail(L, "music.turn", "turn needs a table of knob names and amounts, e.g. {Scoop=-1}");
+    chargeTable(L, slot);
+    auto& b = builder(L);
+    const auto& controls = b.plan.score.controls;
+    const int voice = b.voice(L, root);
+    const auto& knobs = b.plan.voices[voice].knobs;
+    lua_pushnil(L);
+    while (lua_next(L, slot)) {
+        if (turns.size() == 8) fail(L, "music.turn", "turn at most eight knobs on one strike");
+        if (lua_type(L, -2) != LUA_TSTRING || lua_type(L, -1) != LUA_TNUMBER ||
+            !std::isfinite(lua_tonumber(L, -1)))
+            fail(L, "music.turn", "each turn needs a knob name and a finite amount");
+        const auto label = name(L, -2);
+        const auto it = std::find_if(controls.begin(), controls.end(),
+                                     [&](const Control& c) { return c.name == label; });
+        const auto index = static_cast<std::size_t>(it - controls.begin());
+        if (it == controls.end() || !knobs.test(index))
+            fail(L, Error("music.turn", "this voice has no knob named '" + label + "'", "/source",
+                          "use the exact name of a knob connected to this voice")
+                        .withLoc({line(L), 1}));
+        const double amount = lua_tonumber(L, -1);
+        const double raw = it->value + amount;
+        const double value = std::clamp(raw, it->minimum, it->maximum);
+        turns.push_back({index, it->value, amount, value, value != raw});
+        lua_pop(L, 1);
+    }
+    // Lua's hash iteration order is not part of the score.
+    std::sort(turns.begin(), turns.end(),
+              [](const Turn& a, const Turn& b) { return a.control < b.control; });
+    return turns;
+}
+
 namespace {
 int schedule(lua_State* L) {
     const int mode = static_cast<int>(lua_tointeger(L, lua_upvalueindex(1)));
@@ -378,8 +415,8 @@ int schedule(lua_State* L) {
     if (midi)
         options(L, j + 1, {"velocity", "channel"}, "note options are velocity and channel");
     else
-        named = options(L, j + 1, {"gain", "pan", "velocity", "send", "offset"},
-                        "play and emit options are gain, pan, velocity, send and offset");
+        named = options(L, j + 1, {"gain", "pan", "velocity", "send", "offset", "turn"},
+                        "play and emit options are gain, pan, velocity, send, offset and turn");
     Event event{at, beat(L, j), key, .25, 0, 1, line(L), {}, 0, 0};
     event.cents = (semitones - key) * 100;
     if (midi) {
@@ -396,6 +433,7 @@ int schedule(lua_State* L) {
     if (supplied(j + 4)) event.send = range(L, j + 4, 0, 1, "effect send must be 0..1");
     if (named && supplied(j + 5))
         event.offset = range(L, j + 5, 0, 86400, "offset must be 0..86400 seconds");
+    if (named) event.turns = readTurns(L, j + 6, root);
     return addEvent(L, std::move(event), root, 0, pitched);
 }
 }  // namespace

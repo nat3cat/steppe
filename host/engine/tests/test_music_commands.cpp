@@ -1420,4 +1420,53 @@ TEST_CASE("music edits: each scheduled event addresses its note in the resulting
     CHECK(note.find("by_hand")->asBool());
     CHECK(note.find("velocity")->asDouble() == doctest::Approx(50. / 127));
 }
+TEST_CASE("music: strike turns stay visible in a saved score and an isolated audition") {
+    Rig r;
+    auto made = r.run("music.write", R"json({
+        "track":"tr_1",
+        "source":"local a=knob('Open',.5,0,1)\nlocal v=instrument('Horn',sine(pitch)*a)\nplay(v,0,'C3',1,{turn={Open=.6}})\nplay(v,2,'C5',1)"
+    })json");
+    REQUIRE(made.find("turns"));
+    CHECK(made["turns"]["events"].asInt() == 1);
+    CHECK(made["turns"]["clamped"].asInt() == 1);
+    auto head = r.app->head().version;
+    auto checked = r.run("music.check", R"({"item":"it_1","outline":true,"at":0})");
+    CHECK(checked["turns"] == made["turns"]);
+    auto first = checked["outline"].at(0);
+    CHECK(first == checked["active"].at(0));
+    CHECK_FALSE(checked["outline"].at(1).find("turn"));
+    const auto change = first["turn"]["Open"];
+    CHECK(change.find("base")->asDouble() == .5);
+    CHECK(change.find("amount")->asDouble() == .6);
+    CHECK(change.find("value")->asDouble() == 1);
+    CHECK(change.find("clamped")->asBool());
+    auto path = r.run("music.trace", R"({"item":"it_1","event":1,"detail":true})");
+    CHECK(path["solo"] == first);
+    bool seen = false;
+    for (const auto& stage : path["stages"].asArray()) {
+        if (*stage.find("op") != "knob") continue;
+        REQUIRE(stage.find("turn"));
+        CHECK(*stage.find("turn") == change);
+        CHECK(stage.find("value")->asDouble() == 1);
+        seen = true;
+    }
+    REQUIRE(seen);
+    auto key = r.run("music.trace", R"({"item":"it_1","key":48,"detail":true})");
+    for (const auto& stage : key["stages"].asArray()) {
+        CHECK_FALSE(stage.find("turn"));
+        if (*stage.find("op") == "knob") CHECK(stage.find("value")->asDouble() == .5);
+    }
+    auto played = r.run("music.preview",
+                        R"({"item":"it_1","event":1,"preview":false,"include_audio":false})");
+    CHECK(played["solo"] == first);
+    auto changed =
+        r.run("music.check", R"({"item":"it_1","controls":{"Open":0.2},"outline":true})");
+    CHECK(changed["turns"]["clamped"].asInt() == 0);
+    auto shifted = changed["outline"].at(0);
+    CHECK(shifted["turn"]["Open"]["value"].asDouble() == doctest::Approx(.8));
+    CHECK(r.app->head().version == head);
+    auto again = r.run("music.write", kItem);
+    CHECK(again["turns"] == made["turns"]);
+    CHECK_FALSE(r.run("music.get", kItem)["modified"].asBool());
+}
 }  // namespace
