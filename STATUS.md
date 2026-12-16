@@ -72,7 +72,8 @@ WASAPI/ASIO/WinMM, Win32).
   A portable `.instrument` file holds one independent voice, its knob
   settings and any recording it reads. Writing a take from the file
   brings the recording into the project.
-  Try a key without a phrase. A voice can use stereo signals, pads with
+  Set how touch changes tone and level, then try a key without a phrase.
+  A voice can use stereo signals, pads with
   individual slices and tails, or grains with independent starting times.
   A bound recording supplies samples, levels, attacks, spectral peaks and
   pitch estimates. Scores can report their measurements in the editor and MCP.

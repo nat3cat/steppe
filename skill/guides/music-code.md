@@ -337,7 +337,7 @@ After `dur`, `play`, `emit`, and `note` accept either positional optional argume
 
 | Function | Arguments and defaults | Notes |
 |---|---|---|
-| `instrument(name, sig)` | `name` (1..64 UTF-8 bytes), signal | Names a voice once and returns `sig` |
+| `instrument(name, sig [, settings])` | `name` (1..64 UTF-8 bytes), signal, optional keyboard settings | Names a voice once and returns `sig` |
 | `play(sig, beat, pitch, dur [, ... or opts])` | `gain = 0.25`, `pan = 0`, `velocity = 1`, `send = 1`, `offset = 0` | Pitched stereo audio event |
 | `emit(sig, beat, dur [, ... or opts])` | `gain = 0.25`, `pan = 0`, `velocity = 1`, `send = 1`, `offset = 0` | Unpitched audio event (`pitch = 440` Hz) |
 | `note(beat, pitch, dur [, vel, ch or opts])` | `velocity = 96` (`1..127`), `channel = 1` (`1..16`) | MIDI note at 960 PPQ |
@@ -698,8 +698,22 @@ default `0.35`).
 {"command":"music.preview","args":{"item":"it_1","key":50,"velocity":0.75,"hold":0.05}}
 ```
 
-A key preview plays dry using the initial live patch (`gain = 0.25 * velocity`,
-centered event pan, `offset = 0`), independent of `master()`, `echo()`, and
+Try `instrument("Glass", sine(pitch) + .18*velocity*sine(4*pitch),
+{gain=.3, voices=12, dynamics="articulation"})`. Press softly, then hard.
+The high partial comes forward while the fundamental stays at the same level.
+
+- `gain` sets full level (0 to 1, default .25). `voices` sets how many keys
+  can ring at once (1 to 64, default 8 or 16 for a sparse map).
+- When the voice reads `velocity`, `dynamics="both"` lets touch control both
+  gain and the signal. This is the default. Choose `"level"` for gain alone,
+  with fixed `articulation` (0 to 1, default 1). Choose `"articulation"` for
+  the signal alone.
+- Read `instrument_keyboard` in `music.check`. These settings travel with
+  the instrument. `play` keeps its own gain and velocity. Copying notes can
+  change the live settings to fit the phrase. Check the returned `keyboard`.
+
+A key preview plays dry using the initial live patch (centered event pan,
+`offset = 0`), independent of `master()`, `echo()`, and
 `room()`. It cannot be combined with `mix`, `event`, or a lane, and `play:true`
 auditions the strike on the audio device. Run `music.check` first to read
 `instrument_keys` for any sparse voice and pick a mapped MIDI key.

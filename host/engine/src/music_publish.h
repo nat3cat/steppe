@@ -89,6 +89,7 @@ Result<Performance> stageTake(const Request& work, const music::Program& program
                               const std::function<bool()>& cancelled);
 Result<Id> putTake(const model::Session& session, model::EditTxn& txn, const Commit& result);
 
+json::Value keyboardInfo(const music::Keyboard& keyboard);
 struct Live {
     music::Instrument instrument;
     std::string target;

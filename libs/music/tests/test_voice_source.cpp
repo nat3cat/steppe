@@ -42,6 +42,7 @@ std::string roundTrip(const music::Program& original, const std::string& name = 
     CHECK(again.source == live.source);
     CHECK(again.parameters == live.parameters);
     CHECK(again.usesVelocity == live.usesVelocity);
+    CHECK(again.keyboard == live.keyboard);
     CHECK(again.usesOffset == live.usesOffset);
     CHECK(again.mappedKeys == live.mappedKeys);
     CHECK(again.material == live.material);
@@ -307,6 +308,88 @@ TEST_CASE("music voice source: a live voice can be too large for one music progr
     REQUIRE(p.score().instrumentNodes.at("Tables") <= music::kLiveNodeLimit);
     requireValue(music::instrument(p));
     requireError(music::voiceSource(p));
+}
+
+TEST_CASE("music voice source: keyboard settings round trip independently of the score") {
+    Rig r;
+    const auto tuned = r.program(R"(
+        local a=instrument("Violet",sine(pitch)*velocity,
+            {gain=.75, voices=15, dynamics="articulation"})
+        local b=instrument("Blue",sine(pitch)*velocity*by_key({C2=1}),
+            {voices=8, dynamics="level", articulation=.4})
+        play(a,0,36,.25,.5,0,.65)
+        play(b,1,36,.25,.5,0,.65)
+    )");
+    const auto original = r.program(R"(
+        local a=instrument("Violet",sine(pitch)*velocity)
+        local b=instrument("Blue",sine(pitch)*velocity*by_key({C2=1}))
+        play(a,0,36,.25,.5,0,.65)
+        play(b,1,36,.25,.5,0,.65)
+    )");
+    CHECK(requireValue(music::render(tuned)).channels ==
+          requireValue(music::render(original)).channels);
+    for (const auto& label : {"Violet", "Blue"}) {
+        CHECK(roundTrip(tuned, label) != roundTrip(original, label));
+        CHECK(music::instrument(tuned, label)->id != music::instrument(original, label)->id);
+    }
+    const auto patch = requireValue(music::instrument(tuned, "Blue")).keyboard;
+    CHECK(patch.gain == .25);
+    CHECK(patch.voices == 8);
+    CHECK(patch.articulation == .4);
+    CHECK(patch.response() == "level");
+    CHECK(requireValue(music::voiceSource(original, "Blue", patch)) == roundTrip(tuned, "Blue"));
+    const auto simple = r.program("instrument('P',sine(pitch))");
+    CHECK(roundTrip(simple) ==
+          roundTrip(r.program("instrument('P',sine(pitch),{gain=.25,voices=8})")));
+    requireError(music::voiceSource(simple, "P", patch));
+    auto invalid = patch;
+    invalid.voices = 65;
+    requireError(music::voiceSource(tuned, "Blue", invalid));
+}
+
+TEST_CASE("music voice source: invalid keyboard settings point to the instrument") {
+    Rig r;
+    for (const auto* settings : {"true", "{level=.6}", "{gain=-.1}", "{gain=1.1}", "{gain=pitch}",
+                                 "{voices=0}", "{voices=1.2}", "{voices=65}", "{articulation=-1}",
+                                 "{articulation=1.01}", "{dynamics=1}", "{dynamics='colour'}"}) {
+        CAPTURE(settings);
+        auto why = requireError(music::compile(
+            std::string("\ninstrument('X',sine(pitch)*velocity,") + settings + ")", r.context));
+        REQUIRE(why.loc);
+        CHECK(why.loc->line == 2);
+    }
+    for (const auto* settings : {"{dynamics='level'}", "{articulation=.3}"}) {
+        auto why = requireError(
+            music::compile(std::string("instrument('X',sine(pitch),") + settings + ")", r.context));
+        CHECK(why.code == "music.instrument");
+    }
+}
+
+TEST_CASE("music voice source: the key can set level, touch, or both") {
+    Rig r;
+    // The right side is a fixed tone. Only the left side responds to articulation.
+    auto key = [&](const std::string& mode, double velocity) {
+        auto program = r.program(
+            "instrument('Key',stereo(velocity*sine(250),sine(250)),"
+            "{gain=.5,articulation=.75,dynamics='" +
+            mode + "'})");
+        return requireValue(music::renderKey(program, {69, "", velocity, .12}));
+    };
+    const auto level = key("level", .5);
+    const auto tone = key("articulation", .5);
+    const auto both = key("both", .5);
+    const auto full = key("both", 1.);
+    // Away from the end taper. Gain and touch act independently.
+    for (int ch = 0; ch < 2; ++ch) {
+        const auto i = static_cast<std::size_t>(ch);
+        for (std::size_t at = 1; at < 2000; at += 29) {
+            const auto ref = static_cast<double>(full.channels[i][at]);
+            CHECK(level.channels[i][at] == doctest::Approx(ref * (ch == 0 ? .375 : .5)));
+            CHECK(tone.channels[i][at] == doctest::Approx(ref * (ch == 0 ? .5 : 1.)));
+            CHECK(both.channels[i][at] == doctest::Approx(ref * (ch == 0 ? .25 : .5)));
+        }
+    }
+    CHECK(std::abs(full.channels[1][48]) == doctest::Approx(.5));
 }
 
 TEST_CASE("music voice source: selection must identify a named voice") {

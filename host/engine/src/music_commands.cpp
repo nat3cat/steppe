@@ -807,6 +807,12 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         report["instrument_nodes"] = Value::object();
         for (const auto& [name, count] : score.instrumentNodes)
             report["instrument_nodes"][name] = static_cast<std::int64_t>(count);
+        if (!score.keyboards.empty()) {
+            auto keyboards = Value::object();
+            for (const auto& [name, keys] : score.keyboards)
+                keyboards[name] = music_code::keyboardInfo(keys);
+            report["instrument_keyboard"] = std::move(keyboards);
+        }
         if (!score.instrumentMaterial.empty()) {
             auto sampling = Value::array();
             for (const auto& name : score.instrumentMaterial) sampling.push_back(name);
@@ -847,7 +853,9 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         report["key"] = *args.key;
         report["hold"] = args.hold.value_or(.35);
         report["velocity"] = args.velocity.value_or(1);
-        report["instrument"] = args.instrument ? *args.instrument : score.instruments.front();
+        const auto& name = args.instrument ? *args.instrument : score.instruments.front();
+        report["instrument"] = name;
+        report["keyboard"] = music_code::keyboardInfo(score.keyboards.at(name));
     };
     if (op == Operation::Trace) {
         auto path = music::trace(*program, strike(), args.bins, args.seconds, cancelled);
@@ -1157,9 +1165,10 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "Line and event numbers start at 1. MIDI note_index is the zero-based position "
                 "in midi.notes after writing. Use phrase('1: C4:q D4:q G4:h') with play or note "
                 "to read a bar of piano-roll notation. instrument_material lists voices that read "
-                "the recording. instrument_keys lists playable MIDI keys "
-                "for voices "
-                "with sparse by_key maps. Try one with music.preview and key. "
+                "the recording. instrument_keys lists playable MIDI keys for sparse by_key maps. "
+                "instrument_keyboard gives each voice's starting gain, touch response and "
+                "polyphony. "
+                "Try a strike with music.preview and key. "
                 "report(name, value) adds results under report, even "
                 "with no notes. With input, try report('Chord', pitches(0)) or "
                 "report('Attacks', hits(.5, .1)). Give env or automation_item to check a drawing "

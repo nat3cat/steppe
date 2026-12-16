@@ -763,7 +763,9 @@ supplies the reed, drums, bass, bows and backwards swells.
   in turn. When the keyboard has focus, Left and Right try the next
   playable note. Up and Down change the range. Space repeats the note.
   Each strike plays the dry instrument. You can try a key even before
-  writing a phrase.
+  writing a phrase. To let your touch change the tone at a steady level,
+  use `velocity` in the sound and give `instrument` a third argument
+  such as `{gain=.3, voices=12, dynamics="articulation"}`.
 - **Make playable…** turns a named sound into an instrument. Choose **New
   track with piano-roll notes** to play and change the phrase, or **New
   instrument track** to play it yourself. This needs Script Player. The

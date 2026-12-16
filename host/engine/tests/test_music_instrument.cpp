@@ -630,4 +630,105 @@ TEST_CASE("music instruments: export a kit, then play the same keys in a clean s
     }
 }
 
+// The largest difference on either side between `a` from frame `at` and `b` from 0.
+double furthest(const std::vector<std::vector<float>>& a, size_t at,
+                const std::vector<std::vector<float>>& b, size_t frames) {
+    REQUIRE(a.size() == 2);
+    REQUIRE(b.size() == 2);
+    double error = 0;
+    for (size_t c = 0; c < 2; ++c) {
+        REQUIRE(at + frames <= a[c].size());
+        REQUIRE(frames <= b[c].size());
+        for (size_t i = 0; i < frames; ++i)
+            error = std::max(
+                error, std::abs(static_cast<double>(a[c][at + i]) - static_cast<double>(b[c][i])));
+    }
+    return error;
+}
+
+TEST_CASE("music instruments: authored key settings sound alike in a preview and on a track") {
+    if (!fs::exists(kPlayer)) {
+        MESSAGE("no Script Player in this configuration");
+        return;
+    }
+    // Velocity is squared in the graph, so level, articulation and both each give
+    // a different loudness. A4 and the 660 Hz slice both reach their exact crest.
+    constexpr double gain = .35, fixed = .7, strike = 64. / 127;
+    std::string signal = "sine(pitch)*velocity*velocity", settings;
+    std::string dynamics;
+    double loudness = gain * strike;
+    bool sampler = false;
+    SUBCASE("level") {
+        dynamics = "level";
+        loudness *= fixed * fixed;
+    }
+    SUBCASE("both") {
+        dynamics = "both";
+        loudness *= strike * strike;
+    }
+    SUBCASE("articulation, with a recording") {
+        dynamics = "articulation";
+        signal = "sample(.28+t)*velocity*velocity";
+        sampler = true;
+        loudness = gain * strike * strike * .5;
+    }
+    SUBCASE("a voice that never reads velocity") { signal = "sine(pitch)"; }
+    if (!dynamics.empty()) settings = ", dynamics='" + dynamics + "', articulation=.7";
+    CAPTURE(dynamics);
+
+    Keys k;
+    auto args =
+        Value::object({{"source", "instrument('Struck', " + signal +
+                                      "*adsr(0,0,1,.04), {gain=.35, voices=12" + settings + "})"}});
+    if (sampler) args["input"] = recordSlices(k);
+    auto press = args;
+    press["key"] = 69;
+    press["velocity"] = strike;
+    press["hold"] = .1;
+    press["preview"] = false;
+    press["include_audio"] = false;
+    auto keys = k.run("music.check", args)["instrument_keyboard"]["Struck"];
+    CHECK(keys["gain"].asDouble() == doctest::Approx(gain));
+    CHECK(keys["voices"] == 12);
+    CHECK(keys["dynamics"] == (dynamics.empty() ? "both" : dynamics));
+    auto pathArgs = args;
+    pathArgs["key"] = 69;
+    pathArgs["velocity"] = strike;
+    pathArgs["hold"] = .1;
+    auto path = k.run("music.trace", pathArgs);
+    CHECK(path["keyboard"] == keys);
+    CHECK(path["peak"].asDouble() == doctest::Approx(loudness).epsilon(1e-4));
+    auto report = k.run("music.preview", press);
+    CHECK(report["keyboard"] == keys);
+    const auto preview =
+        requireValue(audio::readAudio(fs::path(report["path"].asString()))).channels;
+    args["target"] = "track";
+    auto made = k.run("music.instrument", args);
+    auto patch = k.run("fx.patch.get", Value::object({{"fx", made["fx"]}}))["patch"]["params"];
+    CHECK(made["keyboard"] == keys);
+    CHECK(patch["output_gain"].asDouble() == doctest::Approx(gain));
+    CHECK(patch["voice_limit"].asDouble() == 12);
+    if (dynamics.empty()) {
+        CHECK(patch.find("key_dynamics") == nullptr);
+        CHECK(patch.find("articulation") == nullptr);
+    } else {
+        CHECK(patch["key_dynamics"] == dynamics);
+        CHECK(patch["articulation"].asDouble() == doctest::Approx(fixed));
+    }
+    k.run("music.write",
+          Value::object({{"track", made["track"]}, {"source", "note(.25,69,.2,64)"}}));
+    const auto played = k.mix("struck");
+
+    // .1 s held and .04 s of release. The two end tapers differ by a sample.
+    constexpr size_t at = 6000, held = 4800, length = held + 1920;
+    REQUIRE(preview.size() == 2);
+    REQUIRE(preview[0].size() == length);
+    CHECK(loudest(preview[0], 0, held) == doctest::Approx(loudness).epsilon(1e-4));
+    CHECK(furthest(played, at, preview, length - kTaper - 2) < 1e-5);
+    for (const auto& channel : played) {
+        CHECK(loudest(channel, 0, at) == 0);
+        CHECK(loudest(channel, at + length + 2, 48000) < 1e-6);
+    }
+}
+
 }  // namespace

@@ -204,12 +204,23 @@ position can be a mono signal and is clamped to −1 through 1. An event's
 own pan applies a second balance after the instrument. Only placement
 inside the instrument travels to Script Player.
 
+`instrument(name, signal [, settings])` sets how the voice responds to
+the keyboard. `gain` ranges from 0 to 1 and defaults to 0.25. `voices`
+is an integer from 1 to 64. A voice that reads `velocity` also accepts
+`dynamics` and `articulation`. With `"both"` (default), strike velocity
+multiplies gain and supplies the signal's velocity. With `"level"` it
+only multiplies gain, leaving signal velocity at `articulation` (0 to 1,
+default 1). With `"articulation"` it drives the signal at fixed gain.
+These values travel with the extracted voice. Scheduled notes retain
+their own gain and velocity. `music.check` returns `instrument_keyboard`
+by name. Key previews, key traces and `music.instrument` return `keyboard`.
+
 `renderKey` sounds a named voice in isolation. `music.preview` accepts
 `key` (0 to 127) and optional `instrument`, `velocity` (0 to 1, default
 1) and `hold` (0.01 to 8 seconds, default 0.35). The name is optional
 when there is only one voice. This path works without events and without
-Script Player. It uses the starting patch's gain of 0.25 times velocity,
-the same velocity for articulation and at least 2 ms of release. It
+Script Player. It uses the starting patch's key response and at least
+2 ms of release. It
 ignores the phrase, master, shared effects and item end. It has its own
 frame and work limits. The response includes the chosen name and strike
 settings, duration and peak. The audition has no score playhead. A key
@@ -219,7 +230,7 @@ Before generating a script with a key map, probe the onset of each
 playable key. The script reads constant tables once per processing block.
 An unmapped key is silent. The host allocates a voice first, so a strike
 can still steal a ringing note at maximum polyphony. Restricted keyboards
-start with 16 voices, others with eight. Copies raise this for overlapping
+default to 16 voices, others to eight. Copies raise this for overlapping
 notes as needed, up to 64. The live script limits each voice to ±4 on
 each output to contain extreme signals while allowing peaks above unity.
 The offline score reports peaks without limiting them.
@@ -558,7 +569,8 @@ Installation is separate from the project edit. The library refuses to
 overwrite an edited script. An installed script remains when adding its
 track fails or the user undoes it. The channel, instrument and any copied
 notes undo together. A copied phrase uses its peak gain to set output level
-and its overlap to set the voice limit. One MIDI velocity cannot vary gain
+and its overlap to raise the chosen voice limit when necessary. The returned
+`keyboard` includes the copy's changes. One MIDI velocity cannot vary gain
 and articulation independently. The copy reports compromises in dynamics,
 pan, fine tuning and polyphony. The original take keeps the full mix.
 

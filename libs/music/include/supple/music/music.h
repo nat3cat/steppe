@@ -114,6 +114,21 @@ struct CarriedMidi {
     int removed = 0, added = 0, absorbed = 0, codeNotes = 0;
     bool unchanged = false;  // the result matches the preceding performance
 };
+// Keyboard response of a named voice. Scheduled events have their own gain
+// and articulation. A velocity-sensitive patch may couple these or use one.
+struct Keyboard {
+    enum class Dynamics { Level, Articulation, Both };
+    double gain = .25, articulation = 1.;
+    int voices = 8;
+    Dynamics dynamics = Dynamics::Both;
+    bool operator==(const Keyboard&) const = default;
+    std::string_view response() const {
+        return dynamics == Dynamics::Level          ? "level"
+               : dynamics == Dynamics::Articulation ? "articulation"
+                                                    : "both";
+    }
+};
+
 struct Score {
     double sampleRate = 0;
     std::int64_t frames = 0;
@@ -121,6 +136,7 @@ struct Score {
     std::vector<Event> events;
     std::vector<std::string> instruments;
     std::map<std::string, std::size_t> instrumentNodes;
+    std::map<std::string, Keyboard> keyboards;
     std::vector<std::string> instrumentMaterial;             // named graphs that read the recording
     std::map<std::string, std::vector<int>> instrumentKeys;  // sparse voices only
     std::optional<midi::Sequence> midi;
@@ -140,6 +156,7 @@ struct Score {
 struct Instrument {
     std::string name, id, script, source;
     std::map<std::string, std::string> parameters;
+    Keyboard keyboard;
     bool usesVelocity = false;
     bool usesOffset = false;
     std::vector<int> mappedKeys;  // empty for a chromatic instrument
@@ -185,7 +202,9 @@ Result<Instrument> instrument(const Program& program, std::string_view name = {}
 // Self-contained Lua for the selected live voice. Control decisions are fixed,
 // knobs remain playable and sample() uses the separately supplied recording.
 // The source declares a local named voice and schedules no phrase.
-Result<std::string> voiceSource(const Program& program, std::string_view name = {});
+// An optional keyboard captures the current playing settings of a live patch.
+Result<std::string> voiceSource(const Program& program, std::string_view name = {},
+                                std::optional<Keyboard> keyboard = {});
 // Strike an arbitrary key. No scheduled notes or installed plug-in needed.
 Result<audio::AudioData> renderKey(const Program& program, const KeyPress& press,
                                    const std::function<bool()>& cancelled = {});

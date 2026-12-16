@@ -270,7 +270,7 @@ struct Writer {
         return {};
     }
 
-    string script(const Voice& voice) {
+    string script(const Voice& voice, const Keyboard& keyboard) {
         const string tail = real(std::max(.002, voice.release));
         const auto& output = voice.nodes.back();
         const bool stereo = output.op == Op::Stereo;
@@ -309,10 +309,12 @@ struct Writer {
         }
         if (velocity) {
             params +=
-                R"dsp(    Param keyDynamics = choice("Key dynamics", {"Level", "Articulation", "Both"}, 2)
+                R"dsp(    Param keyDynamics = choice("Key dynamics", {"Level", "Articulation", "Both"}, )dsp" +
+                to_string(static_cast<int>(keyboard.dynamics)) + R"dsp()
                             .keys({"level", "articulation", "both"})
                             .help("Choose how key velocity shapes the sound.");
-    Param articulation = continuous("Articulation", 0, 1, 1)
+    Param articulation = continuous("Articulation", 0, 1, )dsp" +
+                (keyboard.articulation == 1 ? string("1") : real(keyboard.articulation)) + R"dsp()
                              .help("Fixed articulation when the key controls level only.");
 )dsp";
             setup +=
@@ -323,10 +325,11 @@ struct Writer {
             setup += "            const double gain = velocity * voiceVolume(v);\n";
         // Leave headroom for an extra pad tap. The player allocates a
         // voice before the patch can dismiss a key outside its map.
-        const auto voiceLimit = voice.keys.all() ? "8" : "16";
+        const auto voiceLimit = to_string(keyboard.voices);
         return params + R"dsp(    Param voiceLimit = integer("Voices", 1, 64, )dsp" + voiceLimit +
                R"dsp().help("Maximum simultaneous notes.");
-    Param outputGain = continuous("Output gain", 0, 1, 0.25)
+    Param outputGain = continuous("Output gain", 0, 1, )dsp" +
+               real(keyboard.gain) + R"dsp()
                            .smoothed(10).help("Gain per voice at full key velocity.");
 
     struct Voice {
@@ -395,8 +398,8 @@ Result<int> selectVoice(const Plan& plan, std::string_view& name) {
     return it->second;
 }
 
-std::shared_ptr<Plan> singleNote(const Plan& plan, const Voice& voice, int key, double velocity,
-                                 std::int64_t gate, std::int64_t frames) {
+std::shared_ptr<Plan> singleNote(const Plan& plan, const Voice& voice, const Keyboard& keyboard,
+                                 int key, double velocity, std::int64_t gate, std::int64_t frames) {
     auto p = std::make_shared<Plan>();
     p->score.sampleRate = plan.score.sampleRate;
     p->score.frames = frames;
@@ -405,8 +408,11 @@ std::shared_ptr<Plan> singleNote(const Plan& plan, const Voice& voice, int key, 
     p->input = plan.input;
     p->maps = plan.maps;
     p->seed = plan.seed;
-    p->score.events.push_back(
-        {0, 1, key, .25 * velocity, 0, velocity, voice.nodes.back().line, {}, 0, frames});
+    const double gain =
+        keyboard.gain * (keyboard.dynamics == Keyboard::Dynamics::Articulation ? 1. : velocity);
+    const double touch =
+        keyboard.dynamics == Keyboard::Dynamics::Level ? keyboard.articulation : velocity;
+    p->score.events.push_back({0, 1, key, gain, 0, touch, voice.nodes.back().line, {}, 0, frames});
     p->voices.push_back(voice);
     p->eventVoice = {0};
     p->unison = {0};
@@ -437,7 +443,8 @@ Result<std::shared_ptr<detail::Plan>> detail::keyPlan(const Plan& plan, const Ke
     if (frames > 12000000 || static_cast<std::uint64_t>(frames) * voice.nodes.size() > kWorkLimit)
         return Error("music.limit", "key plus release exceeds the preview budget", "/hold",
                      "shorten the hold or envelope, or simplify this voice");
-    auto note = singleNote(plan, voice, press.key, press.velocity, gate, frames);
+    auto note = singleNote(plan, voice, plan.score.keyboards.at(string(name)), press.key,
+                           press.velocity, gate, frames);
     note->score.events.front().instrument = name;
     return note;
 }
@@ -475,9 +482,10 @@ Result<Instrument> instrument(const Program& program, std::string_view name) {
     const auto& voice = plan.voices[*id];
     // A script can type-check and still fail at the onset of every key
     // (for example division by t). Exercise this graph before installation.
-    auto probe = singleNote(plan, voice, 69, .8, 768, 1024);
     Instrument out;
     out.name = name;
+    out.keyboard = plan.score.keyboards.at(out.name);
+    auto probe = singleNote(plan, voice, out.keyboard, 69, .8, 768, 1024);
     if (const auto keys = plan.score.instrumentKeys.find(out.name);
         keys != plan.score.instrumentKeys.end())
         out.mappedKeys = keys->second;
@@ -506,7 +514,7 @@ Result<Instrument> instrument(const Program& program, std::string_view name) {
 struct MusicVoice : Instrument {
     static constexpr Info info = {.name = )dsp" +
                        literal(name) + ", .id = \"";
-    const auto back = "\", .voices = 64};\n\n" + writer.script(voice);
+    const auto back = "\", .voices = 64};\n\n" + writer.script(voice, out.keyboard);
     out.usesVelocity = writer.velocity;
     const auto digest = sha256Hex(front + back).substr(0, 32);
     out.id = string(product::kVendorId) + ".music." + digest;

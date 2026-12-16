@@ -272,7 +272,7 @@ int oneShot(lua_State* L) {
 }
 
 int instrument(lua_State* L) {
-    arity(L, 2, 2, "use instrument(name, signal)");
+    arity(L, 2, 3, "use instrument(name, signal [, settings])");
     auto& b = builder(L);
     const auto label = name(L, 1);
     const int root = signal(L, 2);
@@ -283,14 +283,40 @@ int instrument(lua_State* L) {
     const int id = b.voice(L, root);
     b.plan.instruments.emplace(label, id);
     const auto& voice = b.plan.voices[id];
+    Keyboard keys;
+    keys.voices = voice.keys.all() ? 8 : 16;
+    if (lua_gettop(L) == 3) {
+        const char* help = "use instrument(name, signal, {gain, voices, dynamics, articulation})";
+        if (!options(L, 3, {"gain", "voices", "dynamics", "articulation"}, help))
+            return fail(L, "music.arguments", help);
+        if (!lua_isnil(L, 3)) keys.gain = range(L, 3, 0, 1, "keyboard gain must be 0..1");
+        if (!lua_isnil(L, 4)) keys.voices = integer(L, 4, 1, 64, "voices must be 1..64");
+        if ((!lua_isnil(L, 5) || !lua_isnil(L, 6)) &&
+            std::none_of(voice.nodes.begin(), voice.nodes.end(),
+                         [](const Node& n) { return n.op == Op::Velocity; }))
+            return fail(L, "music.instrument",
+                        "dynamics and articulation need velocity in the voice");
+        if (!lua_isnil(L, 5)) {
+            const auto mode = name(L, 5);
+            if (mode == "level")
+                keys.dynamics = Keyboard::Dynamics::Level;
+            else if (mode == "articulation")
+                keys.dynamics = Keyboard::Dynamics::Articulation;
+            else if (mode != "both")
+                return fail(L, "music.instrument",
+                            "choose dynamics 'both', 'level' or 'articulation'");
+        }
+        if (!lua_isnil(L, 6)) keys.articulation = range(L, 6, 0, 1, "articulation must be 0..1");
+    }
+    b.plan.score.keyboards.emplace(label, keys);
     b.plan.score.instrumentNodes.emplace(label, voice.nodes.size());
     if (std::any_of(voice.nodes.begin(), voice.nodes.end(),
                     [](const Node& n) { return n.op == Op::Sample; }))
         b.plan.score.instrumentMaterial.push_back(label);
     if (!voice.keys.all()) {
-        auto& keys = b.plan.score.instrumentKeys[label];
+        auto& pads = b.plan.score.instrumentKeys[label];
         for (int i = 0; i < 128; ++i)
-            if (voice.keys.test(i)) keys.push_back(i);
+            if (voice.keys.test(i)) pads.push_back(i);
     }
     b.labels.emplace(root, label);
     b.plan.score.instruments.push_back(label);

@@ -90,6 +90,7 @@ struct Line {
 struct Source {
     const Plan& plan;
     const std::vector<Node>& nodes;
+    int defaultVoices;
     std::vector<int> uses;
     std::vector<bool> needsSignal;
     std::vector<string> refs;
@@ -99,6 +100,7 @@ struct Source {
     Source(const Plan& p, const Voice& voice)
         : plan(p),
           nodes(voice.nodes),
+          defaultVoices(voice.keys.all() ? 8 : 16),
           uses(nodes.size()),
           needsSignal(nodes.size()),
           refs(nodes.size()) {
@@ -309,7 +311,7 @@ struct Source {
         }
     }
 
-    Result<string> program(std::string_view name) {
+    Result<string> program(std::string_view name, const Keyboard& keyboard) {
         for (int i = 0; i < static_cast<int>(nodes.size()); ++i) emit(i);
         string root = refs.back();
         if (!lines.empty() && lines.back().id == static_cast<int>(nodes.size()) - 1 &&
@@ -319,7 +321,19 @@ struct Source {
         }
         string text;
         for (const auto& line : lines) text += "local " + line.lhs + " = " + line.text + "\n";
-        text += "local voice = instrument(" + literal(name) + ", " + root + ")\n";
+        text += "local voice = instrument(" + literal(name) + ", " + root;
+        string settings;
+        const auto field = [&](const string& key, const string& value) {
+            if (!settings.empty()) settings += ", ";
+            settings += key + " = " + value;
+        };
+        if (keyboard.gain != .25) field("gain", number(keyboard.gain));
+        if (keyboard.voices != defaultVoices) field("voices", to_string(keyboard.voices));
+        if (keyboard.dynamics != Keyboard::Dynamics::Both)
+            field("dynamics", literal(keyboard.response()));
+        if (keyboard.articulation != 1.) field("articulation", number(keyboard.articulation));
+        if (!settings.empty()) text += ",\n    {" + settings + "}";
+        text += ")\n";
         if (text.size() > 65536)
             return Error("music.instrument", "the extracted voice exceeds 64 KiB of music code",
                          "/instrument", "use fewer keys or smaller maps");
@@ -328,10 +342,22 @@ struct Source {
 };
 }  // namespace
 
-Result<std::string> voiceSource(const Program& program, std::string_view name) {
+Result<std::string> voiceSource(const Program& program, std::string_view name,
+                                std::optional<Keyboard> keyboard) {
     const auto& plan = detail::Inspector::plan(program);
     auto id = detail::liveVoice(plan, name);
     if (!id) return id.error();
-    return Source(plan, plan.voices[*id]).program(name);
+    const auto& voice = plan.voices[*id];
+    if (!keyboard) keyboard = plan.score.keyboards.at(string(name));
+    if (!(keyboard->gain >= 0 && keyboard->gain <= 1 && keyboard->articulation >= 0 &&
+          keyboard->articulation <= 1 && keyboard->voices >= 1 && keyboard->voices <= 64 &&
+          keyboard->dynamics >= Keyboard::Dynamics::Level &&
+          keyboard->dynamics <= Keyboard::Dynamics::Both) ||
+        ((keyboard->dynamics != Keyboard::Dynamics::Both || keyboard->articulation != 1) &&
+         std::none_of(voice.nodes.begin(), voice.nodes.end(),
+                      [](const Node& node) { return node.op == Op::Velocity; })))
+        return Error("music.instrument", "invalid playing settings for this voice", "/fx",
+                     "check the gain, dynamics, articulation and voice limit");
+    return Source(plan, voice).program(name, *keyboard);
 }
 }  // namespace supple::music

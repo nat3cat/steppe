@@ -13,6 +13,13 @@
 namespace supple::engine::music_code {
 using Value = json::Value;
 
+Value keyboardInfo(const music::Keyboard& keyboard) {
+    return Value::object({{"gain", keyboard.gain},
+                          {"voices", keyboard.voices},
+                          {"dynamics", std::string(keyboard.response())},
+                          {"articulation", keyboard.articulation}});
+}
+
 Result<Live> prepareLive(const music::Program& program, const std::string& name,
                          const std::string& target, bool copyNotes, double length) {
     auto voice = music::instrument(program, name);
@@ -58,8 +65,7 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
     int count = 0, polyphony = 0;
     std::sort(edges.begin(), edges.end());
     for (const auto& edge : edges) polyphony = std::max(polyphony, count += edge.second);
-    live.params["voice_limit"] =
-        std::clamp(polyphony, live.instrument.mappedKeys.empty() ? 8 : 16, 64);
+    live.params["voice_limit"] = std::clamp(polyphony, live.instrument.keyboard.voices, 64);
     live.params["output_gain"] = std::min(1., peak * program.score().master);
     if (polyphony > 64)
         live.warnings.push_back("More than 64 simultaneous voices. Older notes will be stolen.");
@@ -128,6 +134,16 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
                                {"script", voice.script},
                                {"parameters", Value::object()}});
     for (const auto& [name, key] : voice.parameters) out["parameters"][name] = key;
+    auto keyboard = keyboardInfo(voice.keyboard);
+    if (live.phrase) {
+        keyboard["gain"] = live.params["output_gain"];
+        keyboard["voices"] = live.params["voice_limit"];
+        if (voice.usesVelocity) {
+            keyboard["dynamics"] = live.params["key_dynamics"];
+            if (auto* value = live.params.find("articulation")) keyboard["articulation"] = *value;
+        }
+    }
+    out["keyboard"] = std::move(keyboard);
     if (!voice.mappedKeys.empty()) {
         auto keys = Value::array();
         for (int key : voice.mappedKeys) keys.push_back(key);
