@@ -469,8 +469,11 @@ std::uint64_t EngineApp::clockMs() const {
 }
 
 void EngineApp::invoked(std::string_view command, int, const json::Value& args, cmd::Kind kind) {
-    // context.write records the points it resolved to (recordInvocation), not its text.
-    if (txn_ && kind == cmd::Kind::Edit && command != "context.write")
+    // These commands log the resolved steps themselves with recordInvocation().
+    if (command == "context.write" ||
+        (command == "item.paste" && args.find("version") && args.find("version")->isNumber()))
+        return;
+    if (txn_ && kind == cmd::Kind::Edit)
         record_.invocations.push_back({std::string(command), args});
 }
 

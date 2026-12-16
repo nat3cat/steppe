@@ -815,7 +815,7 @@ Result:
 
 Copy items as they were in a version to tracks and beats.
 
-version: where the items are read (default: now) — a GUI copy or cut remembers the version, so a paste reproduces the items as copied even after they were removed or edited. items: [{item, track, position}] (beats; channels only). Takes, fades, take FX and MIDI are copied; an audio source the project no longer has is restored.
+version: where the items are read (default: now) — a GUI copy or cut remembers the version, so a paste reproduces the items as copied even after they were removed or edited. items: [{item, track, position}] (beats; channels only). Takes, fades, take FX and MIDI are copied; missing audio sources are restored. A paste across branches keeps score inputs by value. Only a matching origin can be refreshed. A changed or unrelated MIDI pool becomes an independent copy.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -884,6 +884,55 @@ Result:
 }
 
 ```
+
+## `item.paste.commit@1`
+
+Replay a paste from the original clipboard version.
+
+
+
+Kind: `edit`. Exposure: `internal`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `version` | integer |  | 1.0.. |  |  |
+| `items` | array |  |  |  |  |
+| `items[].item` | string |  |  |  |  |
+| `items[].track` | string |  |  |  | Track id, e.g. "tr_1". |
+| `items[].position` | number |  | 0.0.. |  |  |
+| `bindings` | array |  |  |  |  |
+| `bindings[].source` | string |  |  |  |  |
+| `bindings[].use` | string |  |  |  |  |
+
+### Result
+
+```json
+{
+  "type": "object",
+  "title": "item_paste_result",
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "required": ["items"],
+  "additionalProperties": false
+}
+
+```
+
+### Examples
 
 ## `item.remove@1`
 

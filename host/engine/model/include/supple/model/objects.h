@@ -379,9 +379,10 @@ struct MusicInput {
 };
 // A MIDI performance the code read, held by value: one period as the host resolved and
 // unrolled it, at 960 PPQ in `Sequence::canonicalize` order. Rendering again reads only
-// `sequence`. `item` is a hint to where it came from and may name an item that is gone.
+// `sequence`. The optional origin hint may name an item that is gone. A clipboard
+// copy from a different branch can bring the notes without a matching origin.
 struct MusicPart {
-    Id item;
+    std::optional<Id> item;
     midi::Sequence sequence;
     int ignoredSysex = 0;  // messages the host left out: `sequence` holds none
     int ignoredTurns = 0;  // sounding notes whose knob turns the host left out

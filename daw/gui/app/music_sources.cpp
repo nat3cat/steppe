@@ -120,7 +120,7 @@ bool MusicEditor::followSources() {
             } else if (const auto* a = s.autoItems.entry(*id))
                 v.binding = a->rev;
             const auto* r = recipe(s, *id);
-            id = midi && r && r->part ? std::optional(r->part->item) : std::nullopt;
+            id = midi && r && r->part ? r->part->item : std::nullopt;
         }
         const auto* item = id ? s.items.entry(*id) : nullptr;
         if (item) {
@@ -215,8 +215,8 @@ void MusicEditor::material(Material kind) {
     if (const auto* r = saved ? recipe(s, *saved) : nullptr;
         r && (midi ? r->part.has_value() : r->input.has_value())) {
         add("saved:" + saved->str(), midi ? "Saved part" : "Saved recording");
-        if (midi && sourceItem(s, r->part->item, true)) {
-            const auto original = r->part->item;
+        if (midi && r->part->item && sourceItem(s, *r->part->item, true)) {
+            const auto original = *r->part->item;
             add(original.str(), "Update from " + caption(s, original, true), original.str());
             seen.insert(original);
         }

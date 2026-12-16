@@ -181,11 +181,27 @@ class VersionStore {
     Status deleteBranch(std::string_view name);  // not "main", not the current branch
     std::vector<std::string> branches() const;
 
+    // Objects from another version that have a known identity on the current branch.
+    // The match survives edits and removals. IDs allocated independently after the
+    // shared history have no match, even where their numbers happen to coincide.
+    struct Correspondence {
+        std::shared_ptr<const Session> shared;
+        std::map<Id, Id> remap;
+        std::optional<Id> match(Id original) const;
+    };
+    Correspondence correspondence(std::uint64_t from) const;
+
     MergeOutcome merge(std::string_view from, std::string_view into, const Replayer& replay,
                        const ArgSchemas& schemas, std::uint64_t timeMs = 0,
                        const ReplayCheck& check = {});
 
   private:
+    struct HeldVersions {
+        std::map<std::uint64_t, std::map<Id, Id>> versions;
+        std::set<std::uint64_t> replayed;
+        const std::map<Id, Id>* remap(const VersionStore&, std::uint64_t source) const;
+    };
+    HeldVersions heldVersions(std::uint64_t head) const;
     friend struct VersionStoreAccountingTest;
     VersionStore() = default;  // restore() fills it
     struct Branch {

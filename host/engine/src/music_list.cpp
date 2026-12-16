@@ -106,7 +106,7 @@ Result<Value> list(const List& a, Context& ctx) {
         if (a.input &&
             (!recipe.input || !recipe.input->item || recipe.input->item->str() != *a.input))
             return false;
-        return !a.part || (recipe.part && recipe.part->item.str() == *a.part);
+        return !a.part || (recipe.part && recipe.part->item && recipe.part->item->str() == *a.part);
     };
     std::vector<std::pair<double, Id>> ordered;
     if (a.kind != "automation") {

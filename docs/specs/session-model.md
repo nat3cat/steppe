@@ -1522,6 +1522,17 @@ source branch's transactions (in order) onto `into`'s head:
    again, or by `branch.merge {..., strategy: "take_branch" | "keep_main"}`
    per conflict.
 
+**Pasting a retained version.** The source keys in `item.paste.commit`
+refer to that version throughout replay. Only destination tracks and the
+`use` side of its recorded `bindings` follow the remap. Bindings come
+from objects present in the latest shared first-parent snapshot, including
+a snapshot the destination holds through a recorded replay. IDs alone
+cannot establish a match across branches. A matching media digest can
+establish that two audio sources hold the same bytes. A missing source
+version, an older versioned paste without these bindings or a borrowed
+recording or pool that has since changed stops the replay. Ordinary
+`item.paste` without a version reads the target of the replay as usual.
+
 ### 6.5 Engine reconciliation
 
 `Engine::load` first checks whether the running plan can stay through its
@@ -1589,7 +1600,12 @@ and naming. All `edit` unless marked (q) query or (a) action.
   `item.duplicate`, `take.add`, `take.remove`,
   `item.paste {version?, items: [{item, track, position}]}` copies the retained
   version's takes and their FX, including referenced opaque state blobs when
-  the current session no longer contains them (for example after undo),
+  the current session no longer contains them (for example after undo).
+  A versioned paste keeps the copied sound. It restores missing recordings
+  and copies MIDI independently if its pool changed or has no match.
+  A take FX route with no corresponding Mod Out is omitted with a warning.
+  Score recordings and MIDI parts retain their readings. Only an origin
+  known to correspond on this branch keeps its item hint (§6.4).
   `take.set`, `take.activate`, `take.comp`, `take.comp.get` (§1.5.1),
   `take.remove` (the item goes with its last
   take), `take.extract {take, track, position}` (into an item of its own),
@@ -3311,7 +3327,7 @@ base" below).
 | `input` | Optional recording range `{hash,first_frame,frames,item?}`. The optional `item` is an `it_*` origin hint, remapped on branch replay. The item may be gone. The media hash uses the same format as `output_hash`. `first_frame` is 0 through 2⁵³−1 and `frames` is 1 through 12,000,000. The range spans at most one turn. If it passes the end of the recording, it resumes at frame zero. The take stays playable if the input is missing. |
 | `origin` | Audio source origin in absolute quarter beats, 0 to 10⁹. Defaults to 0. |
 | `tempo` | Up to 4096 tempo points `{beat,bpm,ramp}` on the original timeline. The first beat is 0. Points observe the tempo map minimum spacing and 1 to 1000 BPM. Omitted when empty. |
-| `part` | Optional MIDI performance `{item,sequence,ignored_sysex?,ignored_turns?}` that the code reads: "MIDI part" below. |
+| `part` | Optional MIDI performance `{item?,sequence,ignored_sysex?,ignored_turns?}` that the code reads: "MIDI part" below. |
 | `output_hash` | Required. `sha256:` followed by 64 lower-case hex digits. Hash the entire WAV file for audio. For MIDI hash the compact JSON of the generated MIDI source with `pooled` set to false and no `music_base`. |
 
 The writer omits a zero origin. Stored text must be valid UTF-8 and size
@@ -3373,7 +3389,8 @@ transfer cuts through beats after a tempo change. See [music code](music-code.md
   The host resolves the item's active take and unrolls it into one period before
   saving it. Rendering the code again reads only the saved `sequence`, and
   playback stays with the take's source or the item's points. `item` is a hint
-  to where the performance came from. It must be an item ID. The item
+  to where the performance came from. A paste across histories can omit it
+  when there is no known match. When present it must be an item ID. The item
   can be missing, and nothing follows it automatically. A branch replay remaps it
   like any other ID. A part never holds a file path or a script.
 

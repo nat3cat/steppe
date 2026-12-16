@@ -118,7 +118,7 @@ void checkEvents(const std::vector<Event>& events, std::size_t most, const std::
 
 void checkPart(const MusicPart& part, const MusicFault& fault) {
     // Only the form of the ID: the item may be gone.
-    if (part.item.kind != Kind::Item || part.item.n == 0)
+    if (part.item && (part.item->kind != Kind::Item || part.item->n == 0))
         fault("/part/item", "the part's origin is not an item id", "ids look like it_4");
     if (part.ignoredSysex < 0)
         fault("/part/ignored_sysex", "the count of ignored sysex must be 0 or more",

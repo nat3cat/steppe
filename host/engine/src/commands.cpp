@@ -50,6 +50,7 @@ void registerProjectCommands(cmd::Registry& registry);
 void registerTempoCommands(cmd::Registry& registry);
 void registerTrackCommands(cmd::Registry& registry);
 void registerItemCommands(cmd::Registry& registry);
+void registerItemPaste(cmd::Registry& registry);
 void registerFxCommands(cmd::Registry& registry);
 void registerHistoryCommands(cmd::Registry& registry);
 void registerEnvelopeCommands(cmd::Registry& registry);
@@ -182,6 +183,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerTempoCommands(registry);
     registerTrackCommands(registry);
     registerItemCommands(registry);
+    registerItemPaste(registry);
     registerFxCommands(registry);
     registerRenderCommands(registry);
     registerEngineAnalysisCommands(registry);

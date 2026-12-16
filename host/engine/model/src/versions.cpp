@@ -999,6 +999,64 @@ std::uint64_t VersionStore::forkPoint(std::uint64_t a, std::uint64_t b) const {
     return best;
 }
 
+VersionStore::HeldVersions VersionStore::heldVersions(std::uint64_t head) const {
+    // The source versions the target already holds: on its own first-parent
+    // history, or replayed there by earlier merges (also through merges of
+    // merges), each with the remap from that version's IDs to the target's.
+    HeldVersions result;
+    auto& [held, replayed] = result;
+    for (std::uint64_t id = head;;) {
+        const Version& v = versions_.at(id);
+        held.try_emplace(id);
+        std::map<Id, Id> remap = v.mergeRemap;
+        for (std::uint64_t of = v.replayOf; of;) {
+            const auto it = versions_.find(of);
+            if (it == versions_.end()) break;
+            if (held.try_emplace(of, remap).second) replayed.insert(of);
+            remap = compose(it->second.mergeRemap, remap);
+            // Replays copy earlier steps; never follow a link that does not
+            // go back (restore() refuses them, this keeps the walk finite).
+            if (it->second.replayOf >= of) break;
+            of = it->second.replayOf;
+        }
+        if (v.parents.empty()) break;
+        id = v.parents.front();
+    }
+    return result;
+}
+
+const std::map<Id, Id>* VersionStore::HeldVersions::remap(const VersionStore& store,
+                                                          std::uint64_t source) const {
+    // A version also counts as held when a replayed step the target holds
+    // descends from it on the same lineage: that replay applied it too, even
+    // if budget squashing has since combined its own step into a later one.
+    if (const auto found = versions.find(source); found != versions.end()) return &found->second;
+    for (auto it = versions.rbegin(); it != versions.rend(); ++it)
+        if (it->first > source && replayed.count(it->first) && store.descends(it->first, source))
+            return &it->second;
+    return nullptr;
+}
+
+std::optional<Id> VersionStore::Correspondence::match(Id original) const {
+    if (!shared || !entryInfo(*shared, original).exists) return {};
+    auto it = remap.find(original);
+    return it == remap.end() ? original : it->second;
+}
+
+VersionStore::Correspondence VersionStore::correspondence(std::uint64_t from) const {
+    const auto current = headVersion(current_);
+    if (!version(from)) return {};
+    if (descends(current, from)) return {versions_.at(from).session, {}};
+    const auto held = heldVersions(current);
+    // A merge's second parent has its own IDs. Only a replay with its recorded
+    // map can establish which objects on that parent match the destination.
+    for (auto* v = version(from); v; v = version(v->parents.front())) {
+        if (const auto* ids = held.remap(*this, v->id)) return {v->session, *ids};
+        if (v->parents.empty()) break;
+    }
+    return {};
+}
+
 MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
                                  const Replayer& replay, const ArgSchemas& schemas,
                                  std::uint64_t timeMs, const ReplayCheck& check) {
@@ -1043,47 +1101,16 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
     }
     std::reverse(path.begin(), path.end());
 
-    // The source versions the target already holds: on its own first-parent
-    // history, or replayed there by earlier merges (also through merges of
-    // merges), each with the remap from that version's IDs to the target's.
-    // Replay continues after the newest one on the path, or after the fork.
-    std::map<std::uint64_t, std::map<Id, Id>> held;
-    std::set<std::uint64_t> replayed;  // held through a replay, not on the target itself
-    for (std::uint64_t id = dst.head;;) {
-        const Version& v = versions_.at(id);
-        held.try_emplace(id);
-        std::map<Id, Id> remap = v.mergeRemap;
-        for (std::uint64_t of = v.replayOf; of;) {
-            const auto it = versions_.find(of);
-            if (it == versions_.end()) break;
-            if (held.try_emplace(of, remap).second) replayed.insert(of);
-            remap = compose(it->second.mergeRemap, remap);
-            // Replays copy earlier steps; never follow a link that does not
-            // go back (restore() refuses them, this keeps the walk finite).
-            if (it->second.replayOf >= of) break;
-            of = it->second.replayOf;
-        }
-        if (v.parents.empty()) break;
-        id = v.parents.front();
-    }
-    // A version also counts as held when a replayed step the target holds
-    // descends from it on the same lineage: that replay applied it too, even
-    // if budget squashing has since combined its own step into a later one.
-    auto heldRemap = [&](std::uint64_t source) -> const std::map<Id, Id>* {
-        if (const auto found = held.find(source); found != held.end()) return &found->second;
-        for (auto it = held.rbegin(); it != held.rend(); ++it)
-            if (it->first > source && replayed.count(it->first) && descends(it->first, source))
-                return &it->second;
-        return nullptr;
-    };
+    // Resume after the newest source step the destination already holds.
+    const auto held = heldVersions(dst.head);
     std::uint64_t base = fork;
     const std::map<Id, Id>* seed = nullptr;
     for (std::size_t k = path.size(); k-- > 0 && !seed;)
-        if ((seed = heldRemap(path[k]->id))) {
+        if ((seed = held.remap(*this, path[k]->id))) {
             base = path[k]->id;
             path.erase(path.begin(), path.begin() + static_cast<std::ptrdiff_t>(k) + 1);
         }
-    if (!seed) seed = heldRemap(fork);
+    if (!seed) seed = held.remap(*this, fork);
     const Session& forkState = *versions_.at(base).session;
     if (seed) {
         // Whole, including objects since removed: an older branch may still

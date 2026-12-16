@@ -1059,6 +1059,15 @@ q = nil
 ---@field items string[]
 ---@field warnings? table[]
 
+---@class Steppe.item_paste_commit_args
+---@field version? integer
+---@field items table[]
+---@field bindings table[]
+
+---@class Steppe.item_paste_commit_result
+---@field items string[]
+---@field warnings? table[]
+
 ---@class Steppe.item_remove_args
 ---@field bypass_groups? boolean (default: false)
 ---@field item string Item id, e.g. "it_1" (a clip's id is refused with item.kind).
@@ -3202,6 +3211,9 @@ q = nil
 
 ---@class Steppe.item.mix-to-track
 ---@field commit fun(args: Steppe.item_mix_to_track_commit_args): table Put a finished item mix on a new muted channel as one replayable edit.
+
+---@class Steppe.item.paste
+---@field commit fun(args: Steppe.item_paste_commit_args): Steppe.item_paste_commit_result Replay a paste from the original clipboard version.
 
 ---@class Steppe.job
 ---@field cancel fun(args: Steppe.job_cancel_args): table Cancel a job.

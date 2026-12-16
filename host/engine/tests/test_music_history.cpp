@@ -654,6 +654,10 @@ TEST_CASE_FIXTURE(MusicRig,
     open(elsewhere);
     run("music.write", itemArgs);
     CHECK(run("music.get", itemArgs)["recipe"]["output_hash"] == expected["output_hash"]);
+    // Undo went back before the origin was created. The pasted range
+    // survives intact without naming an item outside the shared history.
+    REQUIRE(expected["input"].find("item"));
+    expected["input"].asObject().erase("item");
     CHECK(run("music.get", itemArgs)["recipe"]["input"] == expected["input"]);
 }
 

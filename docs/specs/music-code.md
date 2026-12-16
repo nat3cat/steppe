@@ -1103,7 +1103,10 @@ of one visible MIDI item. Lua receives ordinary numbers and tables.
   has its own hash even when the source has changed.
 - `current` means the same notes, controls and period, `changed` means
   different performance data, `missing` means the original item has gone
-  and `unavailable` means it can no longer be read as a part. These
+  and `unavailable` means it can no longer be read as a part. A part
+  pasted across branches without a corresponding source is `detached`.
+  It keeps the notes and has no `item`. Choose a new MIDI item with
+  `part` to read a performance from this branch. These
   readings refer to the evaluation snapshot. A moved item can remain
   current. The recipe hash also includes the advisory item ID.
 

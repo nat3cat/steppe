@@ -167,7 +167,10 @@ Status resolve(EngineApp& host, const Change& change, const std::shared_ptr<Inpu
         if (!saved.part)
             return Error("music.part", "no saved MIDI part", "/expect_part_hash",
                          "bind a MIDI item to this score before refreshing it");
-        const auto id = saved.part->item.str();
+        if (!saved.part->item)
+            return Error("music.part", "the saved MIDI part has no source item on this branch",
+                         "/expect_part_hash", "choose a MIDI item with part to make a new reading");
+        const auto id = saved.part->item->str();
         if (targets.contains(id))
             return Error("music.part", "the part is also being revised", "/expect_part_hash",
                          "finish revising the source performance before refreshing its answers");

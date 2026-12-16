@@ -612,8 +612,8 @@ TEST_CASE("every edit command a saved branch may replay has been audited") {
         "fx.patch.set", "fx.preset.load", "fx.remove", "fx.set", "fx.state.capture", "group.add",
         "group.members.set", "group.remove", "group.set", "item.add", "item.apply-fx",
         "item.consolidate.commit", "item.duplicate", "item.explode-takes", "item.heal",
-        "item.mix-to-track.commit", "item.move", "item.paste", "item.remove", "item.set",
-        "item.split", "key.remove", "key.set",
+        "item.mix-to-track.commit", "item.move", "item.paste", "item.paste.commit", "item.remove",
+        "item.set", "item.split", "key.remove", "key.set",
         // its recorded performance: no engine
         "launch.commit", "marker.add", "marker.remove", "marker.set", "midi.edit", "midi.write",
         "modulate", "modulation.add", "modulation.remove", "modulation.set", "module.add",

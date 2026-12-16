@@ -213,7 +213,7 @@ const std::vector<BadRecipe>& badRecipes() {
         {"initial below", "/controls/1/initial", [](auto& r) { r.controls[1].initial = -5; }},
         {"value above", "/controls/1/value", [](auto& r) { r.controls[1].value = 9; }},
         {"part from a track", "/part/item", onPart([](auto& p) { p.item = kMaster; })},
-        {"part from no item", "/part/item", onPart([](auto& p) { p.item.n = 0; })},
+        {"part from no item", "/part/item", onPart([](auto& p) { p.item->n = 0; })},
         {"negative ignored sysex", "/part/ignored_sysex",
          onPart([](auto& p) { p.ignoredSysex = -1; })},
         {"negative ignored turns", "/part/ignored_turns",
@@ -633,13 +633,13 @@ TEST_CASE("music part: absent members, and the limits themselves") {
     CHECK_FALSE(written.find("part")->find("ignored_sysex"));
     CHECK_FALSE(written.find("part")->find("ignored_turns"));
     CHECK(requireValue(schemaOf<MusicRecipe>().decode(written)) == plain);
-    for (const char* key : {"item", "sequence"}) {
-        CAPTURE(key);
-        auto missing = written;
-        missing["part"].asObject().erase(key);
-        CHECK(errorAt(requireError(schemaOf<MusicRecipe>().decode(missing)),
-                      std::string("/part/") + key));
-    }
+    auto detached = written;
+    detached["part"].asObject().erase("item");
+    plain.part->item.reset();
+    CHECK(requireValue(schemaOf<MusicRecipe>().decode(detached)) == plain);
+    CHECK(toJson(plain) == detached);
+    detached["part"].asObject().erase("sequence");
+    CHECK(errorAt(requireError(schemaOf<MusicRecipe>().decode(detached)), "/part/sequence"));
 
     const Rig r = rig();
     MusicRecipe silent = partRecipe();

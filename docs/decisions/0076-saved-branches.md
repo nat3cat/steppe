@@ -136,6 +136,23 @@ The branch's steps are also what the human reviews after reopening:
     blobs are in the file. DSP scripts, presets, chains and templates are
     the user's libraries, not part of the project.
 
+11. **A versioned clipboard has its own IDs** (2026-12-16). A musician can
+    copy a phrase on one branch and paste it into a song whose instruments,
+    items and recordings have acquired the same numbers independently.
+    Record a versioned `item.paste` as internal `item.paste.commit`. Its
+    version and source keys stay fixed. Each borrowed object has a separate
+    destination ID which passes through the usual merge remapping. Bind
+    through shared first-parent history and recorded replay maps. Matching
+    bytes also suffice for immutable media. Without a match, copy the notes
+    independently, keep a score's material without its origin hint and skip
+    disconnected modulation routes with a warning. Leave paste without a
+    version as an ordinary edit against the current song.
+
+    This adds no undo pins. Replay requires the source version to survive.
+    If the version has expired or the history holds a versioned paste from
+    before this distinction, refuse that replay. The paste in the saved
+    session is already complete and plays independently of history.
+
 ## Consequences
 
 - Agent branches survive quitting, crashes (through autosaves) and reopening,
