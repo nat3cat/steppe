@@ -1400,15 +1400,15 @@ bool Engine::awaitRendered(std::int64_t frames, double timeoutSeconds) {
             // manual backend's test, taking the old hold for full, played its
             // pre-roll through and found the launch not yet logged: round 219
             // F3).
-            // (The wake armed first, then whether a hold for a launch placed
-            // again armed it: that hold sets its flag before arming, and is
-            // full only while no wake has come since it decided: round 227.)
+            // Both a launch placed again (round 227) and a longer device
+            // period can free a renderer that is still armed. Only count
+            // a wait decided since the last wake. Read the arm before the
+            // launch flag, in reverse publication order.
             const bool armed = shared_.rendered.rendererWakeAt_.load() != INT64_MAX;
             const bool againHeld = shared_.rendered.rendererAgainHeld_.load();
             if (shared_.rendered.renderedStream_.load(std::memory_order_acquire) - played >= goal ||
-                (armed && !againHeld) ||
-                (againHeld && shared_.rendered.rendererAgainHeldAt_.load() ==
-                                  shared_.rendered.rendererEvent_.load()) ||
+                ((armed || againHeld) && shared_.rendered.rendererHeldAtEvent_.load() ==
+                                             shared_.rendered.rendererEvent_.load()) ||
                 (shared_.rendered.rendererLaunchHeld_.load(std::memory_order_acquire) &&
                  shared_.rendered.rendererHeldEntered_.load(std::memory_order_acquire) ==
                      shared_.played.heardEndsEntered_.load(std::memory_order_acquire)))

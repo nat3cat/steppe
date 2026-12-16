@@ -348,6 +348,7 @@ void Engine::rendererLoop(std::uint64_t seen) {
             auto target = rendererSpaceTarget(seen);
             if (pendingBoundary)
                 target = std::min(target, std::max<std::int64_t>(0, plan->handAt - ahead));
+            shared_.rendered.rendererHeldAtEvent_.store(event);
             shared_.rendered.rendererWakeAt_.store(target);
             // Seq-cst arm/stream handshake: either this observes consumption
             // before arming, or the callback observes the arm after publishing
@@ -389,7 +390,7 @@ void Engine::rendererLoop(std::uint64_t seen) {
             if (rx.stream_ > 0 && playedStream(seen) < rx.stream_) {
                 // Held first, then armed (awaitRendered reads them the other
                 // way round), with the callback's wake at what it has left.
-                shared_.rendered.rendererAgainHeldAt_.store(event);
+                shared_.rendered.rendererHeldAtEvent_.store(event);
                 shared_.rendered.rendererAgainHeld_.store(true);
                 shared_.rendered.rendererWakeAt_.store(rx.stream_);
                 // Seq-cst arm/stream handshake, as for room above.

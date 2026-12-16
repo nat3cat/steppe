@@ -2474,7 +2474,11 @@ When driving a manual dummy backend, wait for `Engine::awaitPlan()` after
 publishing a plan before counting its output-settling callbacks. This wait
 ends after the renderer has adopted the plan and queued it for the callback.
 `awaitRendered()` waits for audio in the transport epoch, not for the latest
-plan; while stopped it can return immediately. A renderer holding for its
+plan. While stopped it can return immediately. A renderer waiting for
+space counts as full only until the next wake. In particular, when a
+longer device period raises the horizon, the renderer must see the new
+horizon before its wait for space can end `awaitRendered()` early.
+A renderer holding for its
 leave (round 209) counts as rendered only until the callback enters an epoch
 after the renderer decided to hold: that entry records the end it waits for,
 so the wait lasts until the renderer has looked again, settled and rendered

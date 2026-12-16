@@ -773,6 +773,31 @@ model::Session reshaped(const model::Session& s, double rate, int tracks = 0, in
 }
 }  // namespace
 
+TEST_CASE("awaitRendered ignores the old full horizon until the renderer sees a longer period") {
+    // No renderer thread. Stop just after setHorizon wakes a renderer
+    // that was waiting for the device to consume one more frame.
+    using Access = EngineTestAccess;
+    auto pool = makePool();
+    MediaCache media;
+    Engine engine(pool, media, {.renderBlock = 256, .renderAheadMs = 5, .workers = 0});
+    detail::Plan plan;
+    Access::rendererState(engine, plan, 640, 512);
+    Access::consume(engine, 128);
+    REQUIRE_FALSE(Access::room(engine));
+    const auto target = Access::target(engine);
+    REQUIRE(target == 129);
+    Access::arm(engine, target);
+    Access::raisePeriodDuringPlayback(engine, 4096);
+    REQUIRE(Access::room(engine));
+    CHECK(engine.awaitRendered(512, 0));
+    CHECK_FALSE(engine.awaitRendered(4096, 0));
+    // A fresh decision to wait for space still counts as full.
+    Access::ring(engine).write.store(4);
+    REQUIRE_FALSE(Access::room(engine));
+    Access::arm(engine, Access::target(engine));
+    CHECK(engine.awaitRendered(4096, 0));
+}
+
 TEST_CASE("a playrate drag as the device period shrinks lands past the longer period's frontier" *
           doctest::description("rt")) {
     // The render-ahead follows the device period. A long period
@@ -803,6 +828,7 @@ TEST_CASE("a playrate drag as the device period shrinks lands past the longer pe
     engine.service();
     REQUIRE(EngineTestAccess::aheadFrames(engine) == 4096 + 256);
     REQUIRE(engine.awaitRendered(EngineTestAccess::played(engine) + 4096 + 256));
+    REQUIRE(engine.renderedAhead() >= 4096 + 256);
     const auto previousFrontier =
         std::max(plan.timelines[0]->frontier(), plan.timelines[1]->frontier());
     backend.period = 128;

@@ -2123,10 +2123,10 @@ class Engine {
             // Holding so (awaitRendered: as full), and the holds given up because
             // the callback had played all it had rendered (round 227).
             std::atomic<bool> rendererAgainHeld_{false};
-            // The renderer's event word as it decided to hold so: a wake since
-            // (a launch placed again, replaced or dropped) makes the hold unknown
-            // until it looks again (awaitRendered, as round 219 F3's leave hold).
-            std::atomic<std::uint32_t> rendererAgainHeldAt_{0};
+            // Event word when the renderer decided to wait for space or for
+            // a launch placed again. A wake can invalidate either decision
+            // before the renderer has had time to disarm its callback wake.
+            std::atomic<std::uint32_t> rendererHeldAtEvent_{0};
             std::atomic<std::uint32_t> rendererEvent_{0};
             // One-shot stream threshold, or INT64_MAX while not waiting for space.
             std::atomic<std::int64_t> rendererWakeAt_{INT64_MAX};

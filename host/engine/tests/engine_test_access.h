@@ -330,7 +330,15 @@ struct EngineTestAccess {
     }
     static bool room(const Engine& e, std::uint64_t epoch = 0) { return e.rendererHasRoom(epoch); }
     static void arm(Engine& e, std::int64_t target) {
+        e.shared_.rendered.rendererHeldAtEvent_.store(e.shared_.rendered.rendererEvent_.load());
         e.shared_.rendered.rendererWakeAt_.store(target);
+    }
+    static void raisePeriodDuringPlayback(Engine& e, std::uint32_t period) {
+        e.shared_.xport.wantPlaying_.store(true);
+        e.shared_.played.reportedPlaying_.store(true);
+        e.shared_.rendered.renderedStream_.store(exec(e, Executor::Renderer).stream_);
+        e.start_.roomFrames_ = 2 * period;
+        e.setHorizon(period);
     }
     static void consume(Engine& e, std::int64_t stream) SUPPLE_RT {
         e.shared_.played.rtStream_.store(stream);
