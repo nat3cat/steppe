@@ -30,6 +30,25 @@ struct Player {
     }
 };
 
+TEST_CASE("music part: find a triplet by the same written beat as a phrase") {
+    Player p;
+    p.c.position = 244.75;
+    p.c.length = 8;
+    p.seq.length = 7680;
+    p.seq.controls.clear();
+    p.seq.notes = {{4160, 320, 0, 68, 88, 0}, {4480, 320, 0, 69, 86, 0}};
+    const auto song = p.run(R"(
+local n = part()
+local written = phrase("2: r:e3 G#4:e3 A4:e3 r:*")
+for i, played in ipairs(n) do
+    assert(played.bar==2 and played.beat_in_bar==i/3)
+    assert(played.beat_in_bar==written[i].beat_in_bar)
+end
+note(n)
+)");
+    CHECK(song.score().midi->notes == p.seq.notes);
+}
+
 TEST_CASE("music part: repeated notes, channel pedal, pedal at key-up and pedal held to the end") {
     Player p;
     const auto duet = p.run(R"(

@@ -233,6 +233,55 @@ note(pair,{voice='b',duration=3})
               .code == "music.phrase");
 }
 
+TEST_CASE("music: place the same touch on each triplet by its written beat across bars") {
+    Song s;
+    s.context.length = 12;
+    for (double start : {0., 17.25, 4096.5}) {
+        CAPTURE(start);
+        s.context.position = start;
+        const auto p = s.run(R"(
+local tune = phrase([[
+1: C4:e3 D4:e3 E4:e3 r:*
+2: G4:e3 A4:e3 B4:e3 r:*
+3: r:e3 E4:e3 C4:e3 r:*
+]])
+local touch = {[0]=78, [1/3]=49, [2/3]=95}
+for _,n in ipairs(tune) do
+    n.velocity = assert(touch[n.beat_in_bar])
+end
+note(tune)
+)");
+        const auto& notes = p.score().midi->notes;
+        REQUIRE(notes.size() == 8);
+        const int expected[] = {78, 49, 95, 78, 49, 95, 49, 95};
+        for (std::size_t i = 0; i < notes.size(); ++i) CHECK(notes[i].velocity == expected[i]);
+    }
+}
+
+TEST_CASE("music: pickup and new meter keep the exact tick address of a triplet") {
+    Song s;
+    s.context.position = 4.75;
+    s.context.length = 11;
+    s.tempo = requireValue(
+        time::TimeMap::create({{0, 120}}, {{1, 4, 4}, {2, 7, 8}, {3, 3, 4}, {4, 4, 4}}));
+    auto p = s.run(R"(
+local n=phrase([[
+pickup q
+0: r:e3 D4:e3 E4:e3
+1: r:e3 F4:e3 G4:e3 r:*
+2: r:e3 A4:e3 B4:e3 r:*
+]],2)
+assert(n[1].bar==1 and n[1].beat_in_bar==17/6)
+assert(n[2].bar==1 and n[2].beat_in_bar==19/6)
+assert(n[3].bar==2 and n[3].beat_in_bar==1/3)
+assert(n[4].bar==2 and n[4].beat_in_bar==2/3)
+assert(n[5].bar==3 and n[5].beat_in_bar==1/3)
+assert(n[6].bar==3 and n[6].beat_in_bar==2/3)
+note(n)
+)");
+    CHECK(p.score().events.size() == 6);
+}
+
 TEST_CASE("music: written bar metadata follows the meter and pickups, even from mid-bar") {
     Song s;
     s.context.position = 4.75;

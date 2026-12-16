@@ -74,7 +74,10 @@ notation and a one-based `line` in the Lua source. For notation, `ring`
 equals `duration` and `release_velocity` is zero. `bar` (one-based) and
 `beat_in_bar` (quarter beats from zero) locate the original note relative
 to the item's first bar, even for a pickup. They do not change when a
-program retimes a note. Use the writing token
+program retimes a note. For both `phrase()` and `part()`, express
+`beat_in_bar` as whole ticks within the bar divided by 960. Lua tables
+keyed by positions such as `1/3` then work across bars and meter changes.
+Use the writing token
 for a unique literal and the call site for generated or ambiguous text.
 The `lua-source` scanner skips comments and handles long delimiters, Lua
 newlines and the optional initial newline. The same tokens identify the

@@ -371,6 +371,38 @@ from each of six bars, then sings them back as a tune. In the source tree, open
 `docs/demos/stolen-eighth.lua` and try changing the last note of bar 4. Set the project to 7/8 at 126 BPM from bar 1, paste the
 code into a **56 beat** draft and press **Preview**.
 
+### Give two lines the same lilt
+
+Keep the feel at a position in the written bar. Here the middle triplet
+arrives a little late and light. In the answer it's missing, so the
+last A still gets its own touch. Change `r:e3` to `Bb4:e3` to hear it.
+
+```lua
+local tune = phrase([[
+1: D4:e3 F4:e3 A4:e3 r:*
+2: C5:e3 r:e3  A4:e3 r:*
+]])
+local feel = {
+    [0]   = {late=0,    touch=96},
+    [1/3] = {late=.04,  touch=52},
+    [2/3] = {late=0,    touch=82}
+}
+for _, n in ipairs(tune) do
+    local f = assert(feel[n.beat_in_bar], "Give this beat a touch")
+    n.beat = (n.bar-1)*beats/2 + n.beat_in_bar + f.late
+    n.duration = .28 - f.late
+    n.velocity = f.touch
+end
+local bell = (sine(pitch) + .27*sine(pitch*2.71)*decay(.05))*decay(.3)
+play(bell, tune, {gain=.26})
+```
+
+Try four beats for a quick answer, eight to give each line a full bar.
+`beat_in_bar` stays put when you move `n.beat`. Keys such as `[1/3]` work
+in later bars too, including on notes from a MIDI `part()`. Give new
+positions a row or choose a fallback like `or {late=0, touch=72}` if
+you want to play freely around the written pattern.
+
 ## Reference
 
 ### Built-in values and controls

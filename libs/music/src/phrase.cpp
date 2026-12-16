@@ -109,7 +109,10 @@ void pushPhraseNote(lua_State* L, const midi::Note& n, int first, double beat, d
     lua_createtable(L, 0, 11);
     put(L, "beat", beat);
     putInt(L, "bar", position.bar - first + 1);
-    put(L, "beat_in_bar", position.quarters);
+    // Both phrase() and part() use 960 PPQ. Subtracting the bar start in
+    // floating point can make the second triplet miss a Lua table keyed by
+    // 1/3. Recover the integer address before dividing, also after a pickup.
+    put(L, "beat_in_bar", std::round(position.quarters * 960.) / 960.);
     putInt(L, "key", n.pitch);
     put(L, "duration", duration);
     put(L, "ring", ring);
