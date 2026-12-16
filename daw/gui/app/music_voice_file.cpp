@@ -6,6 +6,7 @@
 #include "music_keyboard.h"
 #include "music_widgets.h"
 
+#include <supple/base/paths.h>
 #include <supple/ui/popup.h>
 #include <supple/ui/root.h>
 #include <supple/ui/text_area.h>
@@ -13,6 +14,66 @@
 
 namespace supple::gui {
 using namespace music_ui;
+
+// While a standalone file or a live instrument is checked, keep the
+// musician's current draft and undo history available, even on a bad read.
+Status MusicEditor::prepareOpening() {
+    if (!w_.code && !draft_.dirty) {
+        Draft blank;
+        blank.project = app_.projectGeneration();
+        blank.branch = app_.versions().branch();
+        load(std::move(blank));
+    }
+    return show();
+}
+
+void MusicEditor::chooseNewInstrument() {
+    if (!chooseInstrument || publishing()) {
+        if (actions_.onError)
+            actions_.onError(publishing() ? "Finish writing before opening another instrument."
+                                          : "There is no file chooser available.");
+        return;
+    }
+    chooseInstrument(
+        {}, [this, revision = revision_, project = app_.projectGeneration(),
+             branch = app_.versions().branch(), dialog = ++instrumentDialog_](std::string path) {
+            if (path.empty() || dialog != instrumentDialog_) return;
+            if (revision_ != revision || project != app_.projectGeneration() ||
+                branch != app_.versions().branch()) {
+                if (actions_.onError)
+                    actions_.onError("The song or draft changed. Open the instrument again.");
+                return;
+            }
+            openInstrumentFile(std::move(path));
+        });
+}
+
+bool MusicEditor::dropInstrument(const std::vector<std::filesystem::path>& files) {
+    if (std::none_of(files.begin(), files.end(),
+                     [](const auto& file) { return paths::extensionIs(file, ".instrument"); }))
+        return false;
+    if (files.size() != 1) {
+        if (actions_.onError) actions_.onError("Drop one instrument file on its own.");
+        return true;
+    }
+    openInstrumentFile(files.front().string());
+    return true;
+}
+
+void MusicEditor::openInstrumentFile(std::string path) {
+    ++instrumentDialog_;
+    if (publishing() || (w_.code && w_.code->adjusting())) {
+        if (actions_.onError)
+            actions_.onError("Finish the current edit before opening an instrument.");
+        return;
+    }
+    if (w_.code) panel_.root().focus(w_.code);
+    if (auto ready = prepareOpening(); !ready) {
+        if (actions_.onError) actions_.onError(ready.error().message);
+        return;
+    }
+    readVoiceFile(std::move(path), VoiceDialog::NewDraft);
+}
 
 void MusicEditor::saveVoiceFile() {
     if (!w_.code || !checked_ || voice_.empty() || !valid() || publishing()) return;
@@ -66,7 +127,7 @@ void MusicEditor::chooseVoiceFile(VoiceDialog mode) {
         follow();
         if (revision != revision_ || !valid() || publishing())
             return status("The draft changed. Choose the file again.");
-        if (name.empty()) return readVoiceFile(std::move(path), mode == VoiceDialog::Locate);
+        if (name.empty()) return readVoiceFile(std::move(path), mode);
         // The native dialog may outlive a change to the voice or its input.
         // Don't export a recording the musician did not agree to share.
         if (!checked_ || name != voice_ || checked != checkRevision_)
@@ -77,10 +138,11 @@ void MusicEditor::chooseVoiceFile(VoiceDialog mode) {
     });
 }
 
-void MusicEditor::readVoiceFile(std::string path, bool locate) {
+void MusicEditor::readVoiceFile(std::string path, VoiceDialog mode) {
     stop();
     due_.reset();
     alert_.clear();
+    const bool locate = mode == VoiceDialog::Locate;
     auto args = Value::object({{"voice_file", path}, {"include_source", true}, {"job", true}});
     if (locate) args["voice_hash"] = draft_.voiceHash;
     auto ticket = bus_.execute({"music.check", std::move(args), kOrigin});
@@ -88,13 +150,19 @@ void MusicEditor::readVoiceFile(std::string path, bool locate) {
         return fail(cmd::encodeError(ticket.error(), cmd::ErrorFormat::Rpc), Action::OpenFile);
     Request r{Action::OpenFile};
     r.locate = locate;
+    if (mode == VoiceDialog::NewDraft)
+        r.opening = Opening{std::nullopt, app_.projectGeneration(), app_.versions().branch()};
     r.path = std::move(path);
     job_ = Job{str(*ticket, "job"), std::move(r), revision_, {}, draft_};
     status("Opening instrument…");
 }
 
 void MusicEditor::importVoice(const Job& job, const Value& result) {
-    if (!w_.code || !valid() || w_.code->adjusting()) return;
+    const auto& opening = job.request.opening;
+    if (!w_.code || (!opening && !valid()) || w_.code->adjusting()) return;
+    if (opening && (opening->project != app_.projectGeneration() ||
+                    opening->branch != app_.versions().branch()))
+        return status("The song changed. Open the instrument again.");
     panel_.root().focus(w_.code);
     if (job.revision != revision_) return status("The draft changed. Open the file again.");
     if (job.request.locate) {
@@ -114,18 +182,29 @@ void MusicEditor::importVoice(const Job& job, const Value& result) {
     const auto& names = result.find("instruments")->asArray();
     if (names.size() != 1) return status("Choose a file holding one instrument.");
     status({});
-    replace([this, name = names.front().asString(), source = str(result, "source"),
+    replace([this, opening, name = names.front().asString(), source = str(result, "source"),
              seed = std::to_string(result.find("seed")->asInt()), path = job.request.path,
              hash = str(result, "voice_hash"), samples = result.find("input") != nullptr] {
-        if (!w_.code || !valid() || publishing()) return;
-        if (draft_.instrument) {
-            // This opens a different definition. Give its score an independent
-            // destination so Update cannot overwrite the previous player.
+        if (!w_.code || (!opening && !valid()) || publishing()) return;
+        if (opening || draft_.instrument) {
+            // A standalone file has no target in the song. Likewise, opening a
+            // different definition on a player must never update it in place.
             Draft next;
-            next.project = draft_.project;
-            next.branch = draft_.branch;
-            next.position = draft_.position;
-            next.length = draft_.length;
+            if (opening) {
+                if (opening->project != app_.projectGeneration() ||
+                    opening->branch != app_.versions().branch())
+                    return status("The song changed. Open the instrument again.");
+                next.project = opening->project;
+                next.branch = opening->branch;
+                const auto [position, length] = range ? range() : std::pair{0., 4.};
+                next.position = std::max(position, 0.);
+                next.length = number(length);
+            } else {
+                next.project = draft_.project;
+                next.branch = draft_.branch;
+                next.position = draft_.position;
+                next.length = draft_.length;
+            }
             next.name = name;
             next.source = source;
             next.seed = seed;

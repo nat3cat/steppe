@@ -106,6 +106,8 @@ MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatc
     });
     sourceActions();
     instrumentAction();
+    actions.addUi("ui.music.open_instrument", "File: open instrument…",
+                  [this] { chooseNewInstrument(); });
     actions.addUiFor("ui.music.automate", "Envelope: draw with music code", "env",
                      [this](const Value& v) -> Status {
                          const auto [pos, length] = range ? range() : std::pair{0., 4.};

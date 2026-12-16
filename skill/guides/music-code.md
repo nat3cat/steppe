@@ -1074,7 +1074,9 @@ and other plug-ins to their own installers.
 Use `music.instrument` with `item`, `instrument`, `target:"file"` and a
 new absolute `path` ending in `.instrument`. You can also export a draft
 from `source`. Turn the knobs first. Their current settings become the
-defaults for the next player.
+defaults for the next player. A musician can drop the file on the main
+window or choose **File → Open instrument…** and play the keys without
+adding anything to the song.
 
 Check `instrument_material` in `music.check` before sharing. If your
 voice is on the list, the file will contain **the whole bound recording

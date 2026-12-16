@@ -26,7 +26,7 @@ their settings live in the project. The audio plays without Script
 Player or this checkout.
 
 The **Instruments** folder holds twelve playable voices. In a new song
-choose **Item → New music code… → Library… → Open instrument…**. Open
+choose **File → Open instrument…**. Open
 **Mouth** and try **Add phrase**. For held notes, choose **Make playable…
 → New instrument track** and play C4 on a MIDI keyboard. Play softly,
 then hold a harder strike. **Word** sets how long the vowel takes to

@@ -5370,4 +5370,135 @@ TEST_CASE("music hold: a written chord keeps its timing and a pending word edit"
     f.settle();
     CHECK(f.app->auditionStatus().seconds >= 5);
 }
+TEST_CASE("music files: open a portable instrument from File or a drop into its own score") {
+    Studio f(true);
+    if (!f.music) return;
+    // The recipient already has a recorded part. The new draft must be free
+    // to use it but must not be an unwitting rewrite of it.
+    const auto file = f.dir / "Blue glass.INSTRUMENT";
+    f.exec("music.write", Value::object({{"source", "emit(sine(400),0,.5)"}, {"new_track", true}}));
+    f.exec("music.instrument", Value::object({{"source", "instrument('Glass',sample(t))"},
+                                              {"input", "it_1"},
+                                              {"target", "file"},
+                                              {"path", file.string()}}));
+    const auto version = f.app->head().version;
+    const auto old = f.app->head().items;
+    f.music->range = [] { return std::pair{8., 6.}; };
+    SUBCASE("File with no Music window") {
+        f.music->chooseInstrument = [&](std::string name, auto done) {
+            CHECK(name.empty());
+            done(file.string());
+        };
+        f.actions->invoke("ui.music.open_instrument");
+    }
+    SUBCASE("a drop over an open score") {
+        REQUIRE(f.music->open("it_1"));
+        f.settle();
+        REQUIRE(f.music->dropInstrument({file}));
+    }
+    REQUIRE(f.panel->isOpen());
+    f.settle();
+    CHECK(f.music->draftKey().empty());
+    CHECK(f.text("music.target") == "New track…");
+    CHECK(f.text("music.length") == "6");
+    CHECK(f.text("music.material") == "Instrument file…");
+    CHECK(f.text("music.inside") == "Inside key");
+    CHECK(f.node("music.add-phrase").visible);
+    CHECK(f.node("music.live").enabled);
+    f.click("music.preview");
+    f.settle();
+    CHECK(f.app->auditionStatus().seconds > .3);
+    CHECK(f.app->head().version == version);
+    CHECK(f.app->head().fx.empty());
+    f.click("music.add-phrase");
+    f.settle();
+    f.click("music.write");
+    f.settle();
+    CHECK(f.app->head().items.size() == 2);
+    CHECK(f.app->head().takes.size() == 2);
+    for (const auto& e : old) CHECK(f.app->head().items.find(e.id) == e.value.get());
+    f.exec("history.undo");
+    CHECK(f.app->head().version == version);
+}
+
+TEST_CASE("music files: check a drop before risking a draft and refuse mixed drops") {
+    Studio f;
+    if (!f.music) return;
+    const auto file = f.dir / "Songbird.instrument";
+    f.exec("music.instrument", Value::object({{"source", "instrument('Songbird',sine(pitch))"},
+                                              {"target", "file"},
+                                              {"path", file.string()}}));
+    const auto version = f.app->head().version;
+    f.create();
+    const auto original = f.code().text();
+    const std::string saved = "emit(sine(321),0,1)";
+    f.type(saved);
+    f.settle();
+    auto draft = f.music->draftKey();
+    REQUIRE_FALSE(draft.empty());
+    std::string error;
+    f.actions->onError = [&](std::string text) { error = std::move(text); };
+    CHECK_FALSE(f.music->dropInstrument({}));
+    CHECK_FALSE(f.music->dropInstrument({f.dir / "voice.wav"}));
+    CHECK(f.music->dropInstrument({f.dir / "voice.wav", file}));
+    CHECK(error.find("one instrument") != std::string::npos);
+    CHECK(f.music->jobId().empty());
+    CHECK(f.music->dropInstrument({f.dir / "missing.instrument"}));
+    f.settle();
+    CHECK_FALSE(f.r().find("music.confirm"));
+    CHECK(f.code().text() == saved);
+    CHECK(f.music->dropInstrument({file}));
+    f.settle();
+    REQUIRE(f.r().find("music.confirm"));
+    SUBCASE("keep") {
+        f.click("music.keep");
+        f.settle();
+        CHECK(f.code().text() == saved);
+        CHECK(f.music->draftKey() == draft);
+        f.r().focus(&f.code());
+        f.r().key(SDLK_Z, ui::kCtrl);
+        f.settle();
+        CHECK(f.code().text() == original);
+    }
+    SUBCASE("accept") {
+        f.click("music.discard");
+        f.settle();
+        CHECK(f.code().text().find("Songbird") != std::string::npos);
+        CHECK(f.music->draftKey().empty());
+    }
+    SUBCASE("the song changes before confirmation") {
+        f.exec("project.new");
+        f.click("music.discard");
+        f.settle();
+        CHECK(f.code().text() == saved);
+        CHECK(f.music->draftKey() == draft);
+        return;
+    }
+    CHECK(f.app->head().version == version);
+}
+
+TEST_CASE("music files: a cancelled or late answer to the File dialog cannot start an import") {
+    Studio f;
+    if (!f.music) return;
+    gui::MusicEditor::InstrumentPath answer;
+    f.music->chooseInstrument = [&](std::string, auto done) { answer = std::move(done); };
+    f.actions->invoke("ui.music.open_instrument");
+    REQUIRE(answer);
+    answer({});
+    CHECK_FALSE(f.panel->isOpen());
+    f.actions->invoke("ui.music.open_instrument");
+    SUBCASE("the project was replaced") {
+        f.exec("project.new");
+        answer((f.dir / "orphan.instrument").string());
+        CHECK_FALSE(f.panel->isOpen());
+    }
+    SUBCASE("the musician started a new draft") {
+        f.create();
+        f.type("note(0,60,1)");
+        f.settle();
+        answer((f.dir / "orphan.instrument").string());
+        CHECK(f.code().text() == "note(0,60,1)");
+    }
+    CHECK(f.music->jobId().empty());
+}
 }  // namespace

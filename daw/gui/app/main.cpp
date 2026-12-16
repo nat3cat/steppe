@@ -1708,8 +1708,10 @@ int frontendMain(int argc, char** argv) {
                 dropped.emplace_back(e.drop.data);
                 dropAt = {e.drop.x / (*window)->inputScale(), e.drop.y / (*window)->inputScale()};
             } else if (e.type == SDL_EVENT_DROP_COMPLETE) {
-                if (auto r = shell.arrange()->gestures().drop(dropped, dropAt); !r)
-                    std::fprintf(stderr, "drop: %s\n", r.error().toString().c_str());
+                if (!musicEditor.dropInstrument(dropped)) {
+                    if (auto r = shell.arrange()->gestures().drop(dropped, dropAt); !r)
+                        std::fprintf(stderr, "drop: %s\n", r.error().toString().c_str());
+                }
                 dropped.clear();
             } else
                 timed([&] {

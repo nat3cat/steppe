@@ -2864,6 +2864,16 @@ to a new branch or project, even after the original effect changes or
 is removed. A take gets a project copy when written. See
 [Revise the instrument on its track](music-code.md#revise-the-instrument-on-its-track).
 
+**File → Open instrument…** (`ui.music.open_instrument`) and dropping
+a single `.instrument` file on the main window open the voice in its
+own clean draft. Use the usual range and a new track as the destination,
+regardless of the selected item or drop position. Refuse a mixed drop
+or several instruments together without importing any media. Leave a
+cancelled file dialog closed and check a choice on a worker before
+asking to discard a dirty draft. Recheck the project, branch and draft
+when accepting a result or a replacement. The file is ready to play on
+the test keys. Installing it or writing to a track is a separate action.
+
 **Library… → Open instrument…** is available on a valid score draft.
 `FileActions::chooseInstrument` guards the native dialog like other file
 operations. Check the chosen file on a worker before asking to replace a

@@ -68,19 +68,13 @@ Status MusicEditor::readInstrument(model::Id fx) {
     if (!entry || !model::trackOfFx(song, fx))
         return Error("gui.music", "Choose a generated instrument on a track.");
     if (publishing()) return show();
-    if (!w_.code && !draft_.dirty) {
-        Draft blank;
-        blank.project = app_.projectGeneration();
-        blank.branch = app_.versions().branch();
-        load(std::move(blank));
-    }
-    SUPPLE_TRY(show());
+    SUPPLE_TRY(prepareOpening());
     stop();
     due_.reset();
     alert_.clear();
     Request request{Action::OpenFx};
-    request.opening =
-        Opening{{fx, entry->value, {}}, app_.projectGeneration(), app_.versions().branch()};
+    request.opening = Opening{Instrument{fx, entry->value, {}}, app_.projectGeneration(),
+                              app_.versions().branch()};
     auto args = Value::object({{"fx", fx.str()}, {"include_source", true}, {"job", true}});
     auto ticket = bus_.execute({"music.check", std::move(args), kOrigin});
     if (!ticket) {
@@ -97,11 +91,11 @@ void MusicEditor::openedInstrument(const Job& job, const Value& result) {
     panel_.root().focus(w_.code);
     if (job.revision != revision_) return status("The draft changed. Open the instrument again.");
     auto opening = *job.request.opening;
-    opening.target.hash = str(result, "fx_hash");
+    opening.target->hash = str(result, "fx_hash");
     const auto& names = result.find("instruments")->asArray();
-    if (names.size() != 1 || opening.target.hash.empty())
+    if (names.size() != 1 || opening.target->hash.empty())
         return status("Choose an instrument with its own editable voice.");
-    opening.target.preferred = names.front().asString();
+    opening.target->preferred = names.front().asString();
     const auto* input = result.find("input");
     status({});
     replace([this, opening = std::move(opening), source = str(result, "source"),
@@ -109,13 +103,13 @@ void MusicEditor::openedInstrument(const Job& job, const Value& result) {
              sample = input ? str(*input, "selector") : std::string()] {
         if (!w_.code || publishing()) return;
         if (opening.project != app_.projectGeneration() ||
-            opening.branch != app_.versions().branch() || !matches(opening.target))
+            opening.branch != app_.versions().branch() || !matches(*opening.target))
             return status("The instrument changed. Open it again from the FX window.");
         Draft next;
         next.branch = opening.branch;
         next.project = opening.project;
         next.instrument = opening.target;
-        next.track = model::trackOfFx(app_.head(), opening.target.fx);
+        next.track = model::trackOfFx(app_.head(), opening.target->fx);
         next.source = source;
         next.name = name;
         next.seed = std::to_string(seed);

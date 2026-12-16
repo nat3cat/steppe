@@ -676,7 +676,8 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
     // the file's own toolbar is kept as it was.
     const auto old = dir / "old.json";
     REQUIRE(writeFileAtomic(old, R"({"schema":"supple.menus/1.0","menus":[{"title":"View",
-        "items":["ui.mixer","ui.routing","ui.history"]}],
+        "items":["ui.mixer","ui.routing","ui.history"]},{"title":"File",
+        "items":["ui.file.save_as","ui.quit"]}],
         "toolbar":["history.undo","track.add:channel","ui.actions"]})"));
     auto layout = gui::ChromeLayout::load(old);
     REQUIRE(layout);
@@ -685,6 +686,10 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
                                                                   "ui.history"});
     CHECK(layout->toolbar ==
           std::vector<std::string>{"history.undo", "track.add:channel", "ui.actions"});
+    REQUIRE(layout->menus.size() >= 2);
+    CHECK(layout->menus[1].items ==
+          std::vector<std::string>{"ui.file.save_as", "ui.music.instruments",
+                                   "ui.music.open_instrument", "ui.quit"});
     // Saving records every default as known.
     const json::Value saved = layout->toJson();
     REQUIRE(saved.find("known"));
@@ -2008,9 +2013,10 @@ TEST_CASE("file actions: Save with undo history keeps main's undo steps in the f
     const auto& file = defaults.menus.front();
     const auto at = std::find(file.items.begin(), file.items.end(), "ui.file.save_as");
     REQUIRE(at != file.items.end());
-    REQUIRE(file.items.end() - at > 2);
+    REQUIRE(file.items.end() - at > 3);
     CHECK(*(at + 1) == "ui.file.save_history");
     CHECK(*(at + 2) == "ui.music.instruments");
+    CHECK(*(at + 3) == "ui.music.open_instrument");
 }
 
 TEST_CASE("file actions: project templates save, start a new project and delete") {

@@ -896,14 +896,19 @@ hit. Trim the recording first if it contains anything private. The file
 keeps the voice and its controls. The rest of your score stays with you.
 
 Try the [Water Piano](../demos/house-on-the-water/water-piano.instrument)
-in a new song. Choose **Item → New music code…**, then **Library… →
-Open instrument…**. Play a low A. Turn **Ripple** up and play it again.
+by dropping the file on the main window or choosing **File → Open
+instrument…**. Play a low A. Turn **Ripple** up and play it again.
+You can try the keys without installing anything or changing the song.
 To keep playing, choose **Make playable… → New instrument track**.
 Choose **Add phrase** to put five notes in the code starting on the key
 you picked. If the instrument has words, choose one above the keys first
 to give all five notes that sound. Change one pitch or drag a duration. Undo removes
 the test phrase in one step. You can also write a note yourself with
 `play(voice, 0, "A2", 2)` and press Preview.
+
+Opening the file this way starts a new draft. To keep the destination,
+length and MIDI part of a score you're working on, use **Library… →
+Open instrument…** inside Music. You can undo that change in the draft.
 
 A sampler needs its file while you're writing. If you move it, choose
 **Material → Locate instrument file…** to point to the same file again.

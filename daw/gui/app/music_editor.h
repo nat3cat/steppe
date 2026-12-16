@@ -3,6 +3,7 @@
 #pragma once
 
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -39,6 +40,8 @@ class MusicEditor {
     ~MusicEditor();
     Status open(const std::string& item, std::optional<double> at = {});
     Status fromInstrument(model::Id fx);
+    // Return false for a media drop so the arrangement can handle it.
+    bool dropInstrument(const std::vector<std::filesystem::path>& files);
     Status fromAudio(model::Id item);
     Status fromPart(model::Id item);
     Status draw(model::Id target, double position, double length);
@@ -93,7 +96,7 @@ class MusicEditor {
         std::string hash, preferred = {};
     };
     struct Opening {
-        Instrument target;
+        std::optional<Instrument> target;  // absent for a file opened in its own draft
         std::uint64_t project;
         std::string branch;
     };
@@ -239,7 +242,10 @@ class MusicEditor {
     void useWord();
     void live();
     void showProgram();
-    enum class VoiceDialog { Open, Save, Locate };
+    enum class VoiceDialog { Open, Save, Locate, NewDraft };
+    Status prepareOpening();
+    void chooseNewInstrument();
+    void openInstrumentFile(std::string path);
     void chooseVoiceFile(VoiceDialog dialog);
     void instrumentAction();
     bool matches(const Instrument& target) const;
@@ -248,7 +254,7 @@ class MusicEditor {
     void revised(const Job& job, const Value& result);
     void addTestPhrase();
     void saveVoiceFile();
-    void readVoiceFile(std::string path, bool locate);
+    void readVoiceFile(std::string path, VoiceDialog mode);
     void importVoice(const Job& job, const Value& result);
     void costs();
     void showReport();

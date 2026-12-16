@@ -37,7 +37,7 @@ compare the mixes without installing anything.
 
 ## Take a voice home
 
-Start a new music item and choose **Library… → Open instrument…**.
+Drop one file on the main window or choose **File → Open instrument…**.
 All six files in `Players` play without the rest of the song.
 
 - **Bellows** bends into the note. Turn **Lean** through zero to

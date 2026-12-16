@@ -86,7 +86,8 @@ WASAPI/ASIO/WinMM, Win32).
   become Script Player instruments with keyboard and piano-roll control.
   The app includes the player in its private runtime (ADR-0144).
   A portable `.instrument` file holds one independent voice, its knob
-  settings and any recording it reads. Writing a take from the file
+  settings and any recording it reads. Drop one on the main window or
+  choose **File → Open instrument…** to play the keys. Writing a take from the file
   brings the recording into the project. **File → Project instruments…**
   checks what travels, including whole recordings. `music.collect` carries
   original instruments with the project. `music.bring` installs them for

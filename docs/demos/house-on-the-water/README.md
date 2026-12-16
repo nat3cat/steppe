@@ -14,8 +14,7 @@ take over the bow part from the piano roll.
 ## Play just the piano
 
 [Water Piano](water-piano.instrument) holds the instrument from the
-opening study, with its five knobs. In the music editor choose
-**Library… → Open instrument…**. Try a low A twice, first lightly
+opening study, with its five knobs. Choose **File → Open instrument…**. Try a low A twice, first lightly
 and then firmly. Raise **Ripple** and play it again. For a long hold,
 choose **Make playable… → New instrument track** and play a MIDI keyboard.
 This is the original version 1.0 export, also used to check that older files
