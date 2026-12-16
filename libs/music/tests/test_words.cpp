@@ -291,6 +291,7 @@ TEST_CASE("music words: an unknown word points into its notation and offers the 
     CHECK(direct.loc->line == 7);
     CHECK(mentions(direct, "frost"));
     CHECK(s.fault(voice + "play(v,phrase('1: C4:w'),{word='moo'})").code == "music.word");
+    CHECK(s.fault(voice + "play(v,phrase('1: C4:w(oh)'),{word='moo'})").code == "music.word");
     const auto edited =
         s.fault(voice + "local p=phrase([[\n1: C4:h D4:h\n]])\np[2].word='moo'\nplay(v,p)");
     CHECK(edited.code == "music.word");
@@ -301,6 +302,56 @@ TEST_CASE("music words: an unknown word points into its notation and offers the 
     CHECK(s.fault("play(sine(pitch),0,60,1,{word='ah'})").code == "music.word");
     CHECK(s.fault("play(instrument('Mute',sine(pitch)),phrase('1: C4:w(ah)'))").code ==
           "music.word");
+}
+
+TEST_CASE("music words: the fault finds a field in an inline table, or the call that used one") {
+    Stage s;
+    const auto error = s.fault(pane(R"lua({
+        -- huh={Throat=.4}, hush={Fog=.2}
+        bright={Throat=.1},
+        hush={Fog=true},
+        joy={Vowel="wrong"}
+    })lua"));
+    CHECK(error.code == "music.turn");
+    CHECK(error.message.find("Pane word 'hush'") != std::string::npos);
+    REQUIRE(error.loc);
+    CHECK(error.loc->line == 8);
+    CHECK(error.loc->column == 9);
+    const auto elsewhere = s.fault(sound +
+                                   "local bad={hush={Low=.1}}\n"
+                                   "local v=instrument('Pane',tone,{words=bad})\n"
+                                   "local w=instrument('Other',tone*1,{words={hush={}}})");
+    CHECK(mentions(elsewhere, "hush"));
+    CHECK(mentions(elsewhere, "Low"));
+    REQUIRE(elsewhere.loc);
+    CHECK(elsewhere.loc->line == 6);
+    CHECK(elsewhere.loc->column == 1);
+    const auto first = s.fault(pane("{['so soft']={},['too quiet']={}}"));
+    const auto next = s.fault(pane("{['too quiet']={},['so soft']={}}"));
+    CHECK(first.message == next.message);
+    CHECK(mentions(first, "so soft"));
+    CHECK(mentions(s.fault(pane("{['bad\\255\\0']={}}")), "bad\\xff\\x00"));
+    CHECK(s.fault(pane("{['" + std::string(1000, 'w') + "']={}}")).message.size() < 140);
+    const auto same = s.fault(voice + "instrument('Echo',tone,{words={oh={Fog=.1}}})");
+    CHECK(same.code == "music.instrument");
+    CHECK(mentions(same, "Pane"));
+    CHECK(mentions(same, "Echo"));
+    const auto separate = s.score(voice +
+                                  "local echo=instrument('Echo',tone*1,{words={oh={Fog=.1}}})\n"
+                                  "play(echo,0,60,1,{word='oh'})");
+    REQUIRE(separate.score().events[0].turn(2));
+    CHECK(separate.score().events[0].turn(2)->amount == .1);
+}
+
+TEST_CASE("music words: bad placement gives the example at the opening parenthesis") {
+    Stage s;
+    for (const std::string bar : {"C4:w (oh)", "C4(oh):w", "[C4(oh) E4(ah)]:w"}) {
+        const auto error = s.fault(voice + "play(v,phrase([[\n1: " + bar + "\n]]))");
+        CHECK(mentions(error, "C4:q(oh)"));
+        REQUIRE(error.loc);
+        CHECK(error.loc->line == 7);
+        CHECK(error.loc->column == 4 + static_cast<int>(bar.find('(')));
+    }
 }
 
 TEST_CASE("music words: one finished word belongs to one attack") {

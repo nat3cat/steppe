@@ -228,6 +228,15 @@ Performance settings(lua_State* L, int slot, bool midi, int root) {
             result.offset = range(L, slot + 9, 0, 86400, "offset must be 0..86400 seconds");
         result.turns = readTurns(L, slot + 10, root);
         result.word = readWord(L, slot + 11, {line(L), 1});
+        // A typo in the default should surface even if every note overrides it.
+        if (!result.word.empty()) {
+            const auto& b = builder(L);
+            const auto it = b.labels.find(root);
+            const std::string unnamed;
+            const auto& label = it == b.labels.end() ? unnamed : it->second;
+            if (auto word = wordTurns(b.plan.score, label, result.word, "/source"); !word)
+                fail(L, std::move(word).error().withLoc({line(L), 1}));
+        }
     }
     return result;
 }

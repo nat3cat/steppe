@@ -106,9 +106,12 @@ int integer(lua_State* L, int index, int lo, int hi, const char* hint);
 double tunedPitch(lua_State* L, int index);
 bool options(lua_State* L, int slot, std::initializer_list<const char*> fields,
              const char* example);
+Result<std::vector<Turn>> parseTurns(lua_State* L, int slot, int root);
 std::vector<Turn> readTurns(lua_State* L, int slot, int root);
 void readWords(lua_State* L, int slot, int root, const std::string& instrument);
 std::string readWord(lua_State* L, int slot, SourceLoc at);
+Result<const std::vector<Turn>*> wordTurns(const Score& score, const std::string& instrument,
+                                           const std::string& word, std::string_view path);
 int phrase(lua_State* L);
 Status validatePart(const midi::Sequence& part);
 void bindPart(lua_State* L);

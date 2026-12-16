@@ -957,6 +957,14 @@ class Compiler {
                         continue;
                     }
                     const auto colon = s.find(':');
+                    // Parentheses inside a chord symbol belong to its quality.
+                    if (const auto open = s.find('(');
+                        budget_ && open < colon && !s.starts_with('{')) {
+                        add("word", "Put the word after the duration, with no space.",
+                            Token{"", token.line, token.column + static_cast<int>(open)},
+                            "Try C4:q(oh) or [C4 E4]:h(oh).");
+                        continue;
+                    }
                     if (colon == std::string::npos) {
                         add("syntax", "Expected note:DUR or rest.", token,
                             "Use C4:q, [C4 E4]:h, or r:q.");

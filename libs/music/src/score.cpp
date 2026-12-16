@@ -282,8 +282,14 @@ int instrument(lua_State* L) {
     const int root = signal(L, 2);
     if (b.plan.instruments.size() >= 32)
         return fail(L, "music.limit", "use at most 32 named instruments");
-    if (b.plan.instruments.contains(label) || b.labels.contains(root))
+    if (b.plan.instruments.contains(label))
         return fail(L, "music.instrument", "give each instrument one distinct name");
+    if (const auto it = b.labels.find(root); it != b.labels.end())
+        return fail(L, Error("music.instrument",
+                             "this signal already belongs to '" + it->second + "'", "/source",
+                             "use that instrument or give '" + label +
+                                 "' a separate signal, e.g. sound * 1")
+                           .withLoc({line(L), 1}));
     const int id = b.voice(L, root);
     b.plan.instruments.emplace(label, id);
     const auto& voice = b.plan.voices[id];
@@ -363,10 +369,17 @@ bool options(lua_State* L, int slot, std::initializer_list<const char*> fields,
 }
 
 std::vector<Turn> readTurns(lua_State* L, int slot, int root) {
+    auto turns = parseTurns(L, slot, root);
+    if (!turns) fail(L, std::move(turns).error().withLoc({line(L), 1}));
+    return std::move(*turns);
+}
+
+Result<std::vector<Turn>> parseTurns(lua_State* L, int slot, int root) {
     std::vector<Turn> turns;
     if (lua_isnoneornil(L, slot)) return turns;
     if (!lua_istable(L, slot))
-        fail(L, "music.turn", "turn needs a table of knob names and amounts, e.g. {Scoop=-1}");
+        return Error("music.turn", "expected a table of knob names and amounts", "/source",
+                     "use a table such as {Scoop=-1}");
     chargeTable(L, slot);
     auto& b = builder(L);
     const auto& controls = b.plan.score.controls;
@@ -380,7 +393,8 @@ std::vector<Turn> readTurns(lua_State* L, int slot, int root) {
     lua_pushnil(L);
     while (lua_next(L, slot)) {
         if (++count > midi::kMaxTurns)
-            fail(L, "music.turn", "turn at most eight knobs on one strike");
+            return Error("music.turn", "more than eight knobs in one set of turns", "/source",
+                         "turn at most eight knobs together");
         if (lua_type(L, -2) != LUA_TSTRING || lua_type(L, -1) != LUA_TNUMBER ||
             !std::isfinite(lua_tonumber(L, -1))) {
             malformed = true;
@@ -396,15 +410,16 @@ std::vector<Turn> readTurns(lua_State* L, int slot, int root) {
         }
         lua_pop(L, 1);
     }
-    if (malformed) fail(L, "music.turn", "each turn needs a valid knob name and a finite amount");
+    if (malformed)
+        return Error("music.turn", "each turn needs a valid knob name and a finite amount",
+                     "/source", "use the exact knob name and a number, e.g. {Scoop=-1}");
     for (const auto& [label, amount] : requested) {
         const auto it = std::find_if(controls.begin(), controls.end(),
                                      [&](const Control& c) { return c.name == label; });
         const auto index = static_cast<std::size_t>(it - controls.begin());
         if (it == controls.end() || !knobs.test(index))
-            fail(L, Error("music.turn", "this voice has no knob named '" + std::string(label) + "'",
-                          "/source", "use the exact name of a knob connected to this voice")
-                        .withLoc({line(L), 1}));
+            return Error("music.turn", "this voice has no knob named '" + std::string(label) + "'",
+                         "/source", "use the exact name of a knob connected to this voice");
         const double raw = it->value + amount;
         const double value = std::clamp(raw, it->minimum, it->maximum);
         // A decimal sum like .1+.2 can lie one ulp beyond a written .3.

@@ -213,7 +213,10 @@ Unisons with different turns remain distinct. See
 
 **Instrument words (ADR-0139).** An optional `words` setting on
 `instrument` maps up to 32 names to turn tables. Each entry is copied and
-checked against that voice at declaration, including unused entries. An
+checked against that voice at declaration, including unused entries.
+A turn error names the instrument and word. For a unique bare key in
+an inline `words` table point to that field when possible. For a table
+assembled separately use the line of `instrument`. An
 empty turn table means the plain key. The same spelling can mean different
 things to different instruments. A word is case-sensitive and occupies
 1–32 UTF-8 bytes. Use ASCII letters or non-ASCII characters, with digits,
@@ -225,7 +228,8 @@ carry it. A rest cannot. Distinct words distinguish otherwise identical
 unisons in declaration order. The returned entry has a mutable `word`
 and a one-based byte `word_column` for diagnostics when marked. Resolve
 the word on the selected voice when scheduling. A `word` setting on
-a list supplies a default for unmarked entries. A direct `play` or
+a list supplies a default for unmarked entries. Check that name even if
+every entry overrides it. A direct `play` or
 `emit` accepts `word` too. An unknown word gives `music.word`. Reject
 a selected word in `note()` with the same code. Its turns and any extra
 `turn` must name disjoint knobs, up to eight in total (`music.turn`).
