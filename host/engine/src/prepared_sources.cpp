@@ -44,6 +44,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         // re-run preparation. File metadata catches unhashed external changes.
         auto take = t;
         take.transients.reset();
+        take.music.reset();
         take.chain.clear();
         take.takeMarkers.clear();
         take.name.clear();
@@ -79,6 +80,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         entry.push_back(clip.activeTake->str());
         auto take = *t;
         take.transients.reset();
+        take.music.reset();
         take.chain.clear();
         take.takeMarkers.clear();
         take.name.clear();

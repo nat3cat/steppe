@@ -123,6 +123,7 @@ struct TempoPointObj {
     double beat = 0.0;
     double bpm = 120.0;
     bool ramp = false;  // ramp linearly (in beats) to the next point
+    bool operator==(const TempoPointObj&) const = default;
 };
 
 struct MeterObj {
@@ -351,6 +352,29 @@ struct ContextPoint {
 // take's `follow` is how its own notes sound (schema 2.21, "Take context and follow").
 enum class ClipFollow : std::uint8_t { None, Key, Chords };
 
+// The code a take's audio or MIDI was rendered from (schema 2.25): provenance only. Nothing
+// in the model or in playback runs it: the take's source is what sounds, and it may since
+// have been edited, so `outputHash` need not match it.
+struct MusicControl {
+    std::string name;
+    double initial = 0, minimum = 0, maximum = 1, value = 0;
+    bool signal = false;
+    bool operator==(const MusicControl&) const = default;
+};
+struct MusicRecipe {
+    std::string language = "lua/1", source;  // a language this build does not know is kept
+    int seed = 1;
+    double length = 4.0;  // quarter beats of the rendered source, its tail included
+    std::vector<MusicControl> controls;
+    std::string outputHash;  // "sha256:<hex>" of the rendered output
+    // Audio only. The segment at the source origin and any changes across
+    // it (including the point after a ramp). A future split can convert a
+    // source-second offset back to its original musical beat.
+    double origin = 0;
+    std::vector<TempoPointObj> tempo;
+    bool operator==(const MusicRecipe&) const = default;
+};
+
 struct Take {
     std::string name;
     std::optional<Id> source;  // md_* or mi_*; empty = an empty take
@@ -376,6 +400,7 @@ struct Take {
     std::optional<double> contextPeriod;
     double contextPhase = 0.0;
     ClipFollow follow = ClipFollow::None;
+    std::optional<MusicRecipe> music;  // any take may hold one, a clip's included
 };
 
 struct MediaSource {

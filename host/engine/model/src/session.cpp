@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/model/session.h"
+#include "music_recipe.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"
 #include "supple/model/groups.h"
@@ -442,6 +443,13 @@ struct Checker {
                     fail(at("takes", e.id, "source"),
                          "source " + t.source->str() + " does not exist");
             }
+            if (t.music)
+                detail::checkMusicRecipe(
+                    *t.music, [&](std::string path, std::string message, std::string hint) {
+                        if (errors.size() < 50)
+                            errors.emplace_back("model.invariant", std::move(message),
+                                                at("takes", e.id, "music") + path, std::move(hint));
+                    });
         }
     }
 

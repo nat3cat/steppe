@@ -26,7 +26,7 @@ Session frozenSession() {
 TEST_CASE("freeze model: canonical round trip and older files") {
     auto s = frozenSession();
     auto text = serializeProject(s);
-    CHECK(text.find("supple.project/2.24") != std::string::npos);
+    CHECK(text.find("supple.project/2.25") != std::string::npos);
     auto loaded = requireValue(parseProject(text));
     CHECK(serializeProject(loaded) == text);
     auto old = projectToJson(Session::create());

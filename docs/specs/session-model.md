@@ -1014,7 +1014,7 @@ routes: sd_1 tr_2 → tr_6 ch 1/2→3/4 pre-fader −6 dB (sidechain)
 markers: mk_1 "Verse" bar 1 · regions: rg_1 "Chorus" bars 9–17
 ```
 
-## 5. Project file (`supple.project/2.24`)
+## 5. Project file (`supple.project/2.25`)
 
 ### 5.1 Shape
 
@@ -1038,9 +1038,10 @@ adds a clip's `context` and `follow` (ADR-0098); 2.21 adds a MIDI take's
 `context`, `context_period`, `context_phase` and `follow` ("Take context and
 follow"); 2.22 adds an audio clip's `fade_in` and `fade_out` ("Clip fades"); 2.23 lets a modulation route target a take FX ("Modulation", step M5); 2.24
 adds `project.console_encode` and `console_decode` (ADR-0106), replacing
-`console9` as written (older files' `console9` maps to both).
+`console9` as written (older files' `console9` maps to both); 2.25 adds a take's
+`music` ("Take music recipes").
 
-The loader accepts 1.x and 2.x documents and saves the current schema (2.24,
+The loader accepts 1.x and 2.x documents and saves the current schema (2.25,
 §5). Migration allocates child channel IDs in track-ID order, inserts each
 child first, and moves the source items and record/input FX there while
 keeping user inserts on the buss. Hardware/MIDI record routes follow the new
@@ -3182,6 +3183,57 @@ whose start rule is the only rule.)*
   - `launch.clip` and `launch.scene` warned `launch.unfollowed` for a clip whose
     `follow` is not `none`, once per launch, until X4a made a launched clip
     follow live.
+
+### Take music recipes (schema 2.25)
+
+Writers emit `supple.project/2.25`. A take gains one optional member, `music`:
+the code its audio or MIDI was rendered from. A take without one omits it, so a
+project that uses none differs from a 2.24 file only in its `schema`. Earlier
+files load unchanged and nothing migrates; a 2.24 build drops the member with
+its newer-minor and unknown-field warnings, and the take sounds the same there.
+
+```json
+"music": {
+  "language": "lua/1",
+  "source": "...",
+  "seed": 1,
+  "length": 4,
+  "controls": [
+    {"name": "cutoff", "initial": 0.5, "minimum": 0, "maximum": 1, "value": 0.75, "signal": true}
+  ],
+  "output_hash": "sha256:<64 lower-case hex digits>"
+}
+```
+
+| Field | Rule |
+|---|---|
+| `language` | 1 to 64 bytes; absent reads as `lua/1`. One this build does not know is kept, and the take still plays. |
+| `source` | Required. 1 to 65536 bytes, no NUL. |
+| `seed` | Integer, 0 to 2147483647; absent reads as 1. |
+| `length` | Length of the rendered source in quarter beats, its tail included: above 0, at most 4096; absent reads as 4. |
+| `controls` | At most 64; omitted when empty. `name` is 1 to 64 bytes, has no NUL and is unique in the recipe. `minimum` is below `maximum`, and `initial` and `value` lie from one to the other, all finite. Absent numbers read as 0 (`initial`, `minimum`, `value`) and 1 (`maximum`). `signal` is omitted when false. |
+| `origin` | Audio source origin in absolute quarter beats, 0 to 10⁹. Defaults to 0. |
+| `tempo` | Up to 4096 tempo points `{beat,bpm,ramp}` on the original timeline. The first beat is 0. Points observe the tempo map minimum spacing and 1 to 1000 BPM. Omitted when empty. |
+| `output_hash` | Required. `sha256:` followed by 64 lower-case hex digits. Hash the entire WAV file for audio. For MIDI hash the compact JSON of the generated MIDI source with `pooled` set to false. |
+
+The writer omits a zero origin. Stored text must be valid UTF-8 and size
+limits count encoded bytes. Audio carries the map across the original period,
+including the next point when a ramp crosses the end. The engine uses this to
+transfer cuts through beats after a tempo change. See [music code](music-code.md).
+
+- **Provenance only.** The take's `source` is what plays. The model, the open and
+  playback never run the code and need no interpreter for it.
+- The model permits edited notes to differ from `output_hash`. `music.get`
+  reports the difference. Glue and overdub create composite performances
+  and drop the recipe on the new take.
+- **Any take may hold one:** audio or MIDI, an item's or a clip's. It is part of
+  the take, so a copy of the take carries it. Pieces whose recipes differ do not
+  heal or join, as with any other take property.
+- **A recipe against the rules** fails the commit with `model.invariant` at its
+  member (`/takes/<id>/music/controls/0/value`). In a file it fails the open with
+  an error at the same path (§5.2): a `schema.*` code, or `take.music` for byte
+  lengths, NUL, repeated names and control ranges.
+- History's memory budget counts the recipe's text.
 
 ### Take context and follow (schema 2.21, ADR-0098 amended; the contract for X4b and X4d)
 

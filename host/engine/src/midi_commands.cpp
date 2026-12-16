@@ -779,6 +779,7 @@ Status detail::mergeMidi(const model::Session& s, model::EditTxn& txn, const std
     const model::Item& kept = *s.items.find(base);
     const Id heard = kept.activeTake ? *kept.activeTake : kept.takes.front();
     model::Take take = *s.takes.find(heard);
+    take.music.reset();  // the merged notes have several sources
     take.source = txn.create(model::MidiSource{std::move(merged), false});
     take.startOffset = leadIn;
     take.playrate = 1;

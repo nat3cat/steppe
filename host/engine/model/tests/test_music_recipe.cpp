@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// A take's music recipe (schema 2.25): the code its source was rendered from.
+#include <doctest/doctest.h>
+#include <supple/model/project_file.h>
+#include <supple/model/schemas.h>
+#include <supple/model/session.h>
+#include <supple/model/versions.h>
+#include <supple/test/result.h>
+
+#include <algorithm>
+#include <functional>
+#include <limits>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace supple;
+using namespace supple::model;
+
+namespace {
+
+const std::string kHash = "sha256:" + std::string(64, 'a');
+
+MusicRecipe recipe() {
+    MusicRecipe r;
+    r.source = "-- tr_1\nreturn note(60)\n";
+    r.seed = 42;
+    r.length = 5.25;
+    r.controls = {{"tr_1", 0.5, 0, 1, 0.75, false}, {"cutoff", -2, -4, 8, 8, true}};
+    r.outputHash = kHash;
+    return r;
+}
+
+struct Rig {
+    Session s;
+    Id midi, midiTake, audioTake, clipTake;
+};
+
+// An item with a MIDI take and one with an audio take, and a MIDI clip.
+Rig rig() {
+    Rig r;
+    EditTxn t(Session::create(), 1);
+    Track tr;
+    tr.parent = kMaster;
+    const Id track = t.create(tr);
+    t.modify<Track>(kMaster, [&](Track& m) { m.children.push_back(track); });
+    const auto take = [&](Id source) {
+        Take tk;
+        tk.source = source;
+        return t.create(tk);
+    };
+    MidiSource notes;
+    notes.sequence.ppq = 960;
+    notes.sequence.length = 3840;
+    notes.sequence.notes = {{0, 480, 0, 60, 100, 0}};
+    r.midi = t.create(notes);
+    r.midiTake = take(r.midi);
+    r.audioTake = take(t.create(MediaSource{"a.wav", "", "wav", 48000, 1, 48000}));
+    r.clipTake = take(t.create(notes));
+    for (Id id : {r.midiTake, r.audioTake}) {
+        Item item;
+        item.track = track;
+        item.length = 4;
+        item.takes = {id};
+        item.activeTake = id;
+        t.create(item);
+    }
+    Clip clip;
+    clip.track = track;
+    clip.scene = t.create(Scene{"Verse", "", 0});
+    clip.takes = {r.clipTake};
+    clip.activeTake = r.clipTake;
+    clip.length = 4;
+    t.create(clip);
+    r.s = requireValue(t.commit());
+    return r;
+}
+
+Result<Session> withMusic(const Session& s, Id take, std::optional<MusicRecipe> music) {
+    EditTxn t(s, s.version + 1);
+    t.modify<Take>(take, [&](Take& x) { x.music = std::move(music); });
+    return t.commit();
+}
+
+// The error itself, or any of the problems it collects, at `path`.
+bool errorAt(const Error& e, const std::string& path) {
+    return e.path == path || std::any_of(e.details.begin(), e.details.end(),
+                                         [&](const Error& d) { return errorAt(d, path); });
+}
+
+std::string utf8(const char* character, std::size_t count) {
+    std::string out;
+    for (std::size_t i = 0; i < count; ++i) out += character;
+    return out;
+}
+
+struct BadRecipe {
+    const char* what;
+    const char* path;
+    std::function<void(MusicRecipe&)> edit;
+};
+const std::vector<BadRecipe>& badRecipes() {
+    static const std::vector<BadRecipe> cases = {
+        {"empty language", "/language", [](auto& r) { r.language.clear(); }},
+        {"long language", "/language", [](auto& r) { r.language.assign(65, 'x'); }},
+        {"long language in bytes", "/language", [](auto& r) { r.language = utf8("\xc3\xa9", 33); }},
+        {"empty source", "/source", [](auto& r) { r.source.clear(); }},
+        {"long source", "/source", [](auto& r) { r.source.assign(65537, 'x'); }},
+        {"long source in bytes", "/source", [](auto& r) { r.source = utf8("\xc3\xa9", 32769); }},
+        {"NUL in source", "/source", [](auto& r) { r.source.push_back('\0'); }},
+        {"negative seed", "/seed", [](auto& r) { r.seed = -1; }},
+        {"no length", "/length", [](auto& r) { r.length = 0; }},
+        {"long length", "/length", [](auto& r) { r.length = 4096.5; }},
+        {"no hash", "/output_hash", [](auto& r) { r.outputHash.clear(); }},
+        {"upper-case hash", "/output_hash",
+         [](auto& r) { r.outputHash = "sha256:" + std::string(64, 'A'); }},
+        {"short hash", "/output_hash", [](auto& r) { r.outputHash.pop_back(); }},
+        {"bare hash", "/output_hash", [](auto& r) { r.outputHash = std::string(71, 'a'); }},
+        {"too many controls", "/controls",
+         [](auto& r) {
+             r.controls.clear();
+             for (int i = 0; i < 65; ++i) r.controls.push_back({"c" + std::to_string(i)});
+         }},
+        {"empty name", "/controls/1/name", [](auto& r) { r.controls[1].name.clear(); }},
+        {"long name in bytes", "/controls/1/name",
+         [](auto& r) { r.controls[1].name = utf8("\xc3\xa9", 33); }},
+        {"NUL in name", "/controls/1/name", [](auto& r) { r.controls[1].name.push_back('\0'); }},
+        {"repeated name", "/controls/1/name",
+         [](auto& r) { r.controls[1].name = r.controls[0].name; }},
+        {"empty range", "/controls/1",
+         [](auto& r) { r.controls[1].minimum = r.controls[1].maximum; }},
+        {"initial below", "/controls/1/initial", [](auto& r) { r.controls[1].initial = -5; }},
+        {"value above", "/controls/1/value", [](auto& r) { r.controls[1].value = 9; }},
+    };
+    return cases;
+}
+
+}  // namespace
+
+TEST_CASE("music recipe: a take without one writes no member, and a 2.24 file opens unchanged") {
+    const Rig r = rig();
+    const std::string bytes = serializeProject(r.s);
+    CHECK(bytes.find("\"supple.project/2.25\"") != std::string::npos);
+    CHECK(bytes.find("\"music\"") == std::string::npos);
+    auto doc = json::parse(bytes).value();
+    doc["schema"] = "supple.project/2.24";
+    std::vector<schema::Warning> warnings;
+    const Session old = requireValue(projectFromJson(doc, &warnings));
+    CHECK(warnings.empty());
+    for (const auto& e : old.takes) CHECK_FALSE(e.value->music);
+    CHECK(serializeProject(old) == bytes);
+}
+
+TEST_CASE("music recipe: MIDI, audio and clip takes save, reopen and serialize the same") {
+    const Rig r = rig();
+    Session s = r.s;
+    for (Id take : {r.midiTake, r.audioTake, r.clipTake})
+        s = requireValue(withMusic(s, take, recipe()));
+    const std::string bytes = serializeProject(s);
+    std::vector<schema::Warning> warnings;
+    const Session again = requireValue(parseProject(bytes, &warnings));
+    CHECK(warnings.empty());
+    for (Id take : {r.midiTake, r.audioTake, r.clipTake}) {
+        REQUIRE(again.takes.find(take)->music);
+        CHECK(*again.takes.find(take)->music == recipe());
+    }
+    CHECK(serializeProject(again) == bytes);
+    const auto expected = json::parse(R"({
+        "language": "lua/1", "source": "-- tr_1\nreturn note(60)\n", "seed": 42, "length": 5.25,
+        "controls": [
+            {"name": "tr_1", "initial": 0.5, "minimum": 0, "maximum": 1, "value": 0.75},
+            {"name": "cutoff", "initial": -2, "minimum": -4, "maximum": 8, "value": 8,
+             "signal": true}],
+        "output_hash": ")" + kHash + "\"}")
+                              .value();
+    CHECK(toJson(recipe()) == expected);
+}
+
+TEST_CASE("music recipe: defaults are written, and filled in when absent") {
+    MusicRecipe plain;
+    plain.source = "x";
+    plain.outputHash = kHash;
+    const auto written = toJson(plain);
+    for (const char* key : {"language", "source", "seed", "length", "output_hash"})
+        CHECK(written.find(key));
+    CHECK_FALSE(written.find("controls"));
+    auto sparse = json::Value::object({{"source", "x"}, {"output_hash", kHash}});
+    CHECK(requireValue(schemaOf<MusicRecipe>().decode(sparse)) == plain);
+    for (const char* key : {"source", "output_hash"}) {
+        CAPTURE(key);
+        auto missing = sparse;
+        missing.asObject().erase(key);
+        CHECK(
+            errorAt(requireError(schemaOf<MusicRecipe>().decode(missing)), std::string("/") + key));
+    }
+}
+
+TEST_CASE("music recipe: the limits themselves are valid") {
+    MusicRecipe r = recipe();
+    r.language = std::string(64, 'x');  // a language this build does not know
+    r.source = utf8("\xc3\xa9", 32768);
+    r.seed = std::numeric_limits<int>::max();
+    r.length = 4096;
+    r.controls.clear();
+    for (int i = 0; i < 64; ++i) r.controls.push_back({"c" + std::to_string(i)});
+    r.controls[0] = {std::string(64, 'n'), -1, -1, 1, 1, true};
+    const Rig base = rig();
+    const Session s = requireValue(withMusic(base.s, base.midiTake, r));
+    const Session again = requireValue(parseProject(serializeProject(s)));
+    CHECK(again.takes.find(base.midiTake)->music == r);
+    r.seed = 0;
+    CHECK(withMusic(base.s, base.midiTake, r));
+}
+
+TEST_CASE("music recipe: a commit refuses a recipe against the rules") {
+    const Rig r = rig();
+    const std::string at = "/takes/" + r.midiTake.str() + "/music";
+    const auto refused = [&](const MusicRecipe& bad, const std::string& path) {
+        const Error e = requireError(withMusic(r.s, r.midiTake, bad));
+        CHECK(e.code == "model.invariant");
+        CHECK(errorAt(e, at + path));
+    };
+    for (const auto& c : badRecipes()) {
+        CAPTURE(c.what);
+        MusicRecipe bad = recipe();
+        c.edit(bad);
+        refused(bad, c.path);
+    }
+    // What JSON cannot carry: these would not reopen as they were.
+    MusicRecipe bad = recipe();
+    bad.source = "\xff";
+    refused(bad, "/source");
+    bad = recipe();
+    bad.controls[0].name = "\xc3";
+    refused(bad, "/controls/0/name");
+    for (const double v :
+         {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        bad = recipe();
+        bad.length = v;
+        refused(bad, "/length");
+        bad = recipe();
+        bad.controls[0].maximum = v;
+        refused(bad, "/controls/0");
+        bad = recipe();
+        bad.controls[0].value = v;
+        refused(bad, "/controls/0/value");
+    }
+}
+
+TEST_CASE("music recipe: a file refuses a recipe against the rules, at its member") {
+    const Rig r = rig();
+    const std::string at = "/takes/" + r.audioTake.str() + "/music";
+    const auto open = [&](json::Value music) {
+        auto doc = projectToJson(r.s);
+        doc["takes"][r.audioTake.str()]["music"] = std::move(music);
+        return parseProject(json::writeCanonical(doc));
+    };
+    for (const auto& c : badRecipes()) {
+        CAPTURE(c.what);
+        MusicRecipe bad = recipe();
+        c.edit(bad);
+        CHECK(errorAt(requireError(open(toJson(bad))), at + c.path));
+    }
+    auto wrong = toJson(recipe());
+    wrong["seed"] = 2147483648.0;
+    CHECK(errorAt(requireError(open(wrong)), at + "/seed"));
+    wrong["seed"] = 1.5;
+    CHECK(errorAt(requireError(open(wrong)), at + "/seed"));
+    CHECK(errorAt(requireError(open("return 1")), at));
+    CHECK(open(toJson(recipe())));
+}
+
+TEST_CASE("music recipe: editing the notes keeps the recipe and its hash") {
+    const Rig r = rig();
+    const Session s = requireValue(withMusic(r.s, r.midiTake, recipe()));
+    EditTxn t(s, 3);
+    t.modify<MidiSource>(r.midi, [](MidiSource& m) { m.sequence.notes[0].pitch = 64; });
+    const Session edited = requireValue(t.commit());
+    CHECK(edited.takes.find(r.midiTake)->music == recipe());
+    const Session again = requireValue(parseProject(serializeProject(edited)));
+    CHECK(again.takes.find(r.midiTake)->music == recipe());
+}
+
+TEST_CASE("music recipe: history, branches and ID remaps keep it") {
+    const Rig r = rig();
+    VersionStore vs(r.s);
+    const auto bytes = vs.retainedBytes();
+    REQUIRE(vs.createBranch("code", "main"));
+    REQUIRE(vs.switchBranch("code"));
+    MusicRecipe large = recipe();
+    large.source.assign(65536, 'x');
+    EditTxn t(*vs.head(), vs.nextVersion());
+    t.modify<Take>(r.midiTake, [&](Take& x) { x.music = large; });
+    auto changes = t.changes();
+    Session next = requireValue(t.commit());
+    const auto diffs = diff(r.s, next);
+    REQUIRE(diffs.size() == 1);
+    CHECK(diffs[0].fields == std::vector<std::string>{"music"});
+    REQUIRE(vs.commit(std::move(next), {"music", "test", {}, {}}, std::move(changes), {}));
+    CHECK(vs.retainedBytes() >= bytes + large.source.size());  // the budget counts the code
+
+    const auto opened = requireValue(parseProjectFile(serializeProjectFile(vs)));
+    CHECK_FALSE(opened.branchesDropped);
+    CHECK_FALSE(opened.store.head("main")->takes.find(r.midiTake)->music);
+    CHECK(opened.store.head("code")->takes.find(r.midiTake)->music == large);
+
+    // A merge rewrites IDs; a control or code that reads like one is text.
+    const std::map<Id, Id> remap{{*Id::parse("tr_1"), *Id::parse("tr_9")}};
+    CHECK(remapIds(toJson(recipe()), schemaOf<MusicRecipe>().jsonSchema(), remap) ==
+          toJson(recipe()));
+}

@@ -617,6 +617,7 @@ Result<bool> overdubMidi(model::EditTxn& t, const model::Session& s, const Recor
         src.sequence = std::move(seq);
         const Id mi = t.create(std::move(src));
         model::Take take = *old;
+        take.music.reset();  // the original take retains its generator
         take.source = mi;
         take.name = (old->name.empty() ? std::string("MIDI") : old->name) + " overdub";
         auto copied = copyTake(s, t, *it.activeTake, std::move(take));

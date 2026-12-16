@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/model/schemas.h"
 #include "migration.h"
+#include "music_recipe.h"
 #include "project_codec.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"
@@ -924,6 +925,54 @@ Schema<ClipFollow> followSchema(const char* resetCode, const char* what);
 }  // namespace
 
 template <>
+const Schema<MusicRecipe>& schemaOf<MusicRecipe>() {
+    static const Schema<MusicRecipe> s = [] {
+        const MusicControl c;
+        const MusicRecipe d;
+        ObjectBuilder<MusicControl> control = schema::object<MusicControl>("music_control");
+        control.field("name", &MusicControl::name,
+                      str().minLength(1).maxLength(detail::kMaxMusicControlName));
+        control.field("initial", &MusicControl::initial, num()).defaultValue(c.initial);
+        control.field("minimum", &MusicControl::minimum, num()).defaultValue(c.minimum);
+        control.field("maximum", &MusicControl::maximum, num()).defaultValue(c.maximum);
+        control.field("value", &MusicControl::value, num()).defaultValue(c.value);
+        control.field("signal", &MusicControl::signal, boolean());
+        dflt(control, c.signal);
+        // A record of what was rendered: its values are written even at their defaults, so
+        // it reads the same should a default change.
+        ObjectBuilder<MusicRecipe> b = schema::object<MusicRecipe>("music_recipe");
+        b.field("language", &MusicRecipe::language,
+                str().minLength(1).maxLength(detail::kMaxMusicLanguage))
+            .defaultValue(d.language);
+        b.field("source", &MusicRecipe::source,
+                str().minLength(1).maxLength(detail::kMaxMusicSource));
+        b.field("seed", &MusicRecipe::seed, intS().range(0, 2147483647)).defaultValue(d.seed);
+        b.field("length", &MusicRecipe::length, num().exclusiveMin(0).max(detail::kMaxMusicLength))
+            .defaultValue(d.length);
+        b.field("controls", &MusicRecipe::controls,
+                schema::arrayOf(control.build()).maxItems(detail::kMaxMusicControls));
+        dflt(b, d.controls);
+        b.field("origin", &MusicRecipe::origin, num().range(0, 1e9));
+        dflt(b, d.origin);
+        b.field("tempo", &MusicRecipe::tempo,
+                schema::arrayOf(schemaOf<TempoPointObj>()).maxItems(detail::kMaxMusicTempoPoints));
+        dflt(b, d.tempo);
+        b.field("output_hash", &MusicRecipe::outputHash,
+                str().pattern("^sha256:[0-9a-f]{64}$", "sha256:<64 lower-case hex digits>"));
+        // The rest: lengths in bytes, NUL, unique names and each control's range.
+        b.check([](const MusicRecipe& recipe, schema::CheckCtx& ctx) {
+            detail::checkMusicRecipe(
+                recipe, [&](std::string path, std::string message, std::string hint) {
+                    schema::CheckCtx at{ctx.errors, ctx.path + path, ctx.maxErrors};
+                    at.error("take.music", std::move(message), std::move(hint));
+                });
+        });
+        return b.build();
+    }();
+    return s;
+}
+
+template <>
 const Schema<Take>& schemaOf<Take>() {
     static const Schema<Take> s = [] {
         const Take d;
@@ -994,6 +1043,7 @@ const Schema<Take>& schemaOf<Take>() {
         dflt(b, d.contextPhase);
         b.field("follow", &Take::follow, followSchema("take.follow_reset", "take"));
         dflt(b, d.follow);
+        b.field("music", &Take::music, schemaOf<MusicRecipe>());  // 2.25
         return b.build();
     }();
     return s;
@@ -1808,14 +1858,15 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
         auto migrated = migrateProject1(std::move(doc), warnings);
         if (!migrated) return std::move(migrated).error();
         doc = std::move(*migrated);
-    } else if (version->minor > 24 && warnings)  // 2.14: branches; 2.15: autosaved_through;
+    } else if (version->minor > 25 && warnings)  // 2.14: branches; 2.15: autosaved_through;
                                                  // 2.16: modulation; 2.17: context;
                                                  // 2.18: scenes, clips; 2.19: clip take FX
                                                  // envelopes in clip time; 2.20: clip context;
                                                  // 2.21: take context and follow;
                                                  // 2.22: clip fades; 2.23: take FX
                                                  // modulation targets (ADR-0096 M5);
-                                                 // 2.24: console_encode/_decode
+                                                 // 2.24: console_encode/_decode;
+                                                 // 2.25: take music recipes
         warnings->push_back(
             {"project.newer_minor", "loading a newer project minor version", "/schema"});
     // Before 2.10 a Notes module heard only its source track's own MIDI, never

@@ -553,6 +553,12 @@ std::uint64_t objectBytes(const T& v) {
             bytes += v.transients->positions.size() * sizeof(double) +
                      v.transients->sourceHash.size() + v.transients->algorithm.size();
     }
+    if constexpr (requires { v.music; })
+        if (v.music) {
+            bytes += v.music->language.size() + v.music->source.size() + v.music->outputHash.size();
+            bytes += sizeof(TempoPointObj) * v.music->tempo.size();
+            for (const auto& c : v.music->controls) bytes += sizeof(c) + c.name.size();
+        }
     if constexpr (requires { v.patch; })
         if (v.patch) bytes += jsonBytes(*v.patch);
     return bytes;
