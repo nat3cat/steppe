@@ -114,6 +114,15 @@ int seconds(lua_State* L) {
     lua_pushnumber(L, builder(L).seconds(start + beat(L, 1)) - builder(L).seconds(start));
     return 1;
 }
+int beatAt(lua_State* L) {
+    arity(L, 1, 2, "use beat_at(seconds [, starting_beat])");
+    const auto& c = builder(L).context;
+    const double start = lua_isnoneornil(L, 2) ? 0 : beat(L, 2);
+    const double time = range(L, 1, 0, 86400, "use 0..86400 elapsed seconds");
+    const double origin = c.tempo.secondsAt(c.position + start);
+    lua_pushnumber(L, std::max(start, c.tempo.beatAt(origin + time) - c.position));
+    return 1;
+}
 int bpm(lua_State* L) {
     arity(L, 0, 1, "use bpm([beat])");
     const auto& c = builder(L).context;
@@ -307,6 +316,7 @@ void bindScore(lua_State* L) {
     lua_register(L, "hz", hz);
     lua_register(L, "rand", random);
     lua_register(L, "seconds", seconds);
+    lua_register(L, "beat_at", beatAt);
     lua_register(L, "bar", beatOfBar);
     lua_register(L, "bpm", bpm);
     lua_register(L, "instrument", instrument);

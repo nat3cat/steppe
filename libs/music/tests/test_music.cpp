@@ -98,6 +98,8 @@ TEST_CASE("music: project time, meter, ramps and context guide audio and MIDI") 
 assert(chord_at(0)==nil)
 assert(bar(1)==0 and bar(2)==3 and bpm(4)==87)
 assert(seconds(1,4)>seconds(1,0))
+assert(math.abs(beat_at(seconds(2.25, 3), 3) - 5.25) < 1e-8)
+assert(math.abs(beat_at(seconds(6.54)) - 6.54) < 1e-8)
 assert(midi("F#4")==66 and hz("A4")==440)
 assert(scale("C4","minor")[3]==63)
 note(0,scale_at(0,3)[1],.75,117,2)
@@ -378,6 +380,9 @@ TEST_CASE("music: measured attacks place MIDI in musical time, with bounded anal
     CHECK(notes[1].start == 960);
     CHECK(notes[0].velocity == 25);
     CHECK(notes[1].velocity == 100);
+    CHECK(r.program("assert(#hits(.75, .4) == 1) note(0,60,1)").score().hitCount == 1);
+    CHECK(r.program("assert(#hits(.75, .375) == 2) note(0,60,1)").score().hitCount == 2);
+    CHECK(requireError(music::compile("hits(.75,-1)", r.context)).code == "music.arguments");
     CHECK(requireError(music::compile("hits(.75) hits(.75)", r.context)).code == "music.limit");
     CHECK(requireError(music::compile("for i=1,1001 do level(0,1) end", r.context)).code ==
           "music.limit");
@@ -386,6 +391,94 @@ TEST_CASE("music: measured attacks place MIDI in musical time, with bounded anal
     CHECK(requireError(music::compile("level(0,-1)", r.context)).code == "music.arguments");
     input->channels.emplace_back();
     CHECK(requireError(music::compile("note(0,60,1)", r.context)).code == "music.input");
+}
+
+TEST_CASE("music: spectra hear the recording's own rate and distinguish notes from overtones") {
+    Rig r;
+    auto input = std::make_shared<audio::AudioData>();
+    input->sampleRate = 44100;
+    auto& mono = input->channels.emplace_back(44100);
+    for (int i = 22050; i < 44100; ++i) {
+        const double t = i / 44100.;
+        mono[i] = static_cast<float>(.41 * std::sin(2 * std::numbers::pi * 222 * t) +
+                                     .12 * std::sin(2 * std::numbers::pi * 444 * t));
+    }
+    r.context.input = input;
+    r.context.inspectOnly = true;
+    const auto program = r.program(R"(
+        assert(#pitches(0) == 0 and #partials(input_seconds) == 0)
+        local notes = pitches(.5)
+        local tones = partials(.52,.24)
+        assert(#notes == 1 and #tones == 2 and #partials(.5,nil,1)==1)
+        assert(notes[1].key == 57 and notes[1].strength == 1 and notes[1].cents > 15)
+        assert(math.abs(notes[1].midi - 57.15668) < .002)
+        assert(math.abs(tones[2].amplitude-.12)<.001)
+        assert(math.abs(tones[2].strength-.12/.41)<.001)
+        report("Chord", notes)
+        report("Spectrum", tones)
+        report("Levels", level(.6))
+        report("None", pitches(4))
+        notes[1].key = 12
+    )");
+    const auto& report = program.score().report;
+    REQUIRE(report.size() == 4);
+    auto chord = report.find("Chord");
+    REQUIRE(chord);
+    REQUIRE(chord->size() == 1);
+    CHECK(chord->at(0).find("key")->asInt() == 57);
+    CHECK(chord->at(0).find("hz")->asDouble() == doctest::Approx(222.).epsilon(.0001));
+    CHECK(report.find("Spectrum")->size() == 2);
+    CHECK(report.find("Levels")->size() == 2);
+    CHECK(report.find("None")->isArray());
+    CHECK(report.find("None")->size() == 0);
+    CHECK(requireError(music::compile("pitches(-1)", r.context)).code == "music.arguments");
+    CHECK(requireError(music::compile("partials(0,1.1)", r.context)).code == "music.arguments");
+    CHECK(requireError(music::compile("pitches(.5,.01,17)", r.context)).code == "music.arguments");
+    CHECK(requireError(music::compile("pitches(.5,.01,.01)", r.context)).code == "music.arguments");
+    CHECK(requireError(music::compile("for i=1,513 do pitches(10) end", r.context)).code ==
+          "music.limit");
+    int stop = 0;
+    CHECK(requireError(music::compile("partials(0)", r.context, [&] {
+              return ++stop >= 2;
+          })).code == "job.cancelled");
+    mono[2] = std::numeric_limits<float>::infinity();
+    CHECK(requireError(music::compile("partials(0)", r.context)).code == "music.input");
+    r.context.input.reset();
+    CHECK(requireError(music::compile("partials(0)", r.context)).path == "/input");
+}
+
+TEST_CASE("music: reports are bounded, inert, reproducible observations") {
+    Rig r;
+    CHECK(requireError(music::compile("report('A',1)", r.context)).code == "music.empty");
+    r.context.inspectOnly = true;
+    const auto program = r.program(R"(
+        local t={z=true, two={2, 1}, a="string"}
+        report("Values",t)
+        report("Beat",beat_at(1))
+        t.two[1]=0
+    )");
+    const auto& report = program.score().report;
+    const auto* fields = report.find("Values");
+    REQUIRE(fields);
+    CHECK(fields->asObject().begin()->key == "a");
+    CHECK(fields->find("two")->at(0).asInt() == 2);
+    CHECK(fields->find("z")->asBool());
+    CHECK(report.find("Beat")->asDouble() == 2.);
+    for (auto text : {"report('x',{[3]='hole'})", "report('x',{1,y=2})", "report('x',math.huge)",
+                      "report('x',0/0)", "report('x',nil)", "report('x',true) report('x',false)",
+                      "report('x',sine(440))", "report('x',math.sin)", R"(report('x','\255'))"}) {
+        CAPTURE(text);
+        auto error = requireError(music::compile(text, r.context));
+        CHECK(error.code == "music.report");
+        CHECK(error.loc.has_value());
+    }
+    for (auto text :
+         {"local t={} t[1]=t report('a',t)", "local t={} for i=1,4096 do t[i]=i end report('a',t)",
+          "local t={} for i=1,4000 do t[i]='123456789' end report('a',t)",
+          "for i=1,33 do report('reading'..i,1) end"}) {
+        CAPTURE(text);
+        CHECK(requireError(music::compile(text, r.context)).code == "music.limit");
+    }
 }
 
 }  // namespace

@@ -172,10 +172,42 @@ another item.
   time interval with the recording. The default duration is 20 ms. Silence
   and an empty intersection return two zeroes. Include both channels when
   computing RMS to preserve the energy of out-of-phase sounds.
-- `hits(sensitivity)` calls the host's onset detector once. The result is an
+- `hits(sensitivity, min_gap_seconds)` calls the host's onset detector once. The result is an
   array with `seconds` from the beginning of the range, `beat` at that
   time relative to the score origin on the project tempo map, and
   `strength` from 0 to 1. Strength compares the peak of the next 20 ms
   with the loudest attack. Sensitivity is 0 through 1 and defaults to 0.5.
-  At most 16,384 hits and 48 million measured frames across both analysis
-  functions are allowed per compilation.
+  A gap (default zero) drops attacks closer than this many seconds to
+  the most recently accepted attack. Normalize after filtering. There
+  can be at most 16,384 hits and 48 million measured frames across
+  `hits` and `level` per compilation.
+- `beat_at(seconds, starting_beat)` returns the score beat reached after
+  that many seconds, through any tempo changes starting at the given
+  score beat (default zero). Accept 0 to 86,400 elapsed seconds and a
+  start within 0 to 4096 beats.
+- `partials(start, duration, count)` and `pitches(start, duration, count)`
+  expose [short-window spectra](core-analysis.md#31-short-windows-for-sound-design-and-accompaniment).
+  Start and duration are seconds. Round both separately to source frames,
+  then clip to the available recording. Duration defaults to 250 ms and
+  must be positive and at most a second. The frame limit per window is
+  131,072. Cap all windows together at 512 and 8 million samples counting
+  both channels. Return the first `count` peaks (default 12, range 1–64)
+  or likely fundamentals (default 6, range 1–16). Each entry has `hz`,
+  fractional `midi`, nearest semitone `key`, signed deviation `cents`,
+  linear `amplitude` and `strength` relative to the loudest returned
+  component. A high partial may exceed MIDI range. Use its frequency
+  directly. An empty result is an empty list.
+
+## Inspecting a score
+
+`report(name, value, ...)` snapshots one value or a list of several values.
+The result of `music.check` includes these snapshots in `report`, keyed by
+name. Values may be finite numbers, booleans, UTF-8 strings of up to 256
+bytes without NUL, dense lists starting at 1 or objects keyed by valid
+names. Sort object fields by key and treat an empty table as a list.
+Reject signals, functions, mixed keys, gaps, duplicate report names and
+nested tables deeper than four. A compilation can include 32 named
+reports, 4096 values including tables and 32 KiB of text including names.
+The snapshots never enter the recipe. A check with reports and no events
+or named instruments returns `kind:"analysis"` and `renderable:false`.
+Preview and take creation require events.

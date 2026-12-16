@@ -39,11 +39,11 @@ schema::Schema<Args> argsSchema(Operation operation) {
                   schema::string().minLength(1).maxLength(65536).doc(
                       "Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)"));
     builder.field("item", &Args::item, idArg("it", "an item with music on its active take"));
-    builder.field(
-        "input", &Args::input,
-        schema::string().minLength(1).maxLength(32).doc(
-            "An audio item ID for sample(), hits() and level(). Omit to keep the saved input. "
-            "Use none to clear it or saved:tk_1 to reuse another take's input range."));
+    builder.field("input", &Args::input,
+                  schema::string().minLength(1).maxLength(32).doc(
+                      "Audio item for sampling, hits, levels, partials and pitches. Omit to keep "
+                      "the saved input. "
+                      "Use none to clear it or saved:tk_1 to reuse another take's input range."));
     if (operation == Operation::Instrument) {
         builder.field("instrument", &Args::instrument,
                       schema::string().minLength(1).maxLength(64).doc(
@@ -403,6 +403,10 @@ Result<Output> evaluate(const Request& work, const Args& args, Operation op,
     if (op == Operation::Check) {
         output.result = describe(work, score, args.at, args.outline);
         auto& report = output.result;
+        if (score.report.size()) {
+            report["report"] = score.report;
+            if (score.events.empty() && score.instruments.empty()) report["kind"] = "analysis";
+        }
         report["live_node_limit"] = static_cast<std::int64_t>(music::kLiveNodeLimit);
         report["instrument_nodes"] = Value::object();
         for (const auto& [name, count] : score.instrumentNodes)
@@ -632,7 +636,9 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.description +=
                 "No audio render. at is a relative beat. active lists up to 64 "
                 "sounding events, including release but excluding shared echo and room tails. "
-                "Line numbers start at 1.";
+                "Line numbers start at 1. report(name, value) adds results under report, even "
+                "with no notes. With input, try report('Chord', pitches(0)) or "
+                "report('Attacks', hits(.5, .1)).";
             command.examples = {{"Find the first note",
                                  j(R"json({"source":"note(0,'C4',1)","at":0})json"), Value("<any>"),
                                  "empty"}};

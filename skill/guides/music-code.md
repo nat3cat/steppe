@@ -240,6 +240,7 @@ For `play`, `emit` and `note`, pass `nil` for any optional argument to keep its 
 | `scale_at(beat [, oct])` | beat `0..4096`, `oct = 4` (`-1..9`) | Project key scale pitches at `beat`, or `nil` |
 | `bar(n)` | 1-based bar `1..65536` | Item-relative beat of bar `n` (`bar(1) == 0`) |
 | `seconds(dur [, start])` | beats `0..4096`, `start = 0` | Elapsed seconds across the tempo map |
+| `beat_at(seconds [, start])` | `0..86400` seconds, `start = 0` beats | Beat reached after that interval. Across a tempo ramp, `beat_at(seconds(2, 3), 3)` is still 5. |
 | `bpm([beat])` | beat `0..4096`, default `0` | Project BPM at `beat` |
 | `rand([a [, b]])` | 0, 1, or 2 numbers (`min <= max`) | Uniform float in `[0, 1)`, `[0, a]`, or `[a, b]` |
 
@@ -288,6 +289,8 @@ Try the scores **Turning tape** and **Follow the hits** from `music.examples`.
   Call once and iterate with `ipairs`. Each entry has `seconds` from the
   beginning of the recording, `beat` at that time on the new score's tempo
   map and `strength` relative to the loudest detected attack.
+  To thin out a flurry of hits, try `hits(0.5, 0.12)`. This drops any
+  attack less than 120 ms after the previous one you kept.
 
 To follow a performance, place the new score at the original item's beat.
 Material reads the selected interval at the recording's original speed.
@@ -299,6 +302,41 @@ Omit `input` on an existing generator to keep its original interval, even
 after the source item changes. Rebind explicitly with an item ID or use
 `input:"none"` to clear it. `input:"saved:tk_1"` copies an existing
 take's saved input while that take is available. No paths appear in Lua.
+
+### What did the score hear?
+
+Choose **Afterimage** and move **Listen**. You can turn one moment of a
+recording into the tone of a playable instrument. Open **Report** to see
+the frequencies it picked. The voice stores their ratios, so the live
+instrument can travel without a sample.
+
+Try `report("Chord", pitches(0.05))` on its own in the editor, or send it
+to `music.check` as `source` along with an `input` item. The result appears
+in `report.Chord`. This works before you write a single note. Once the
+program has a phrase, the Report button sits above the notes.
+
+- `pitches(0.05, 0.25, 4)` suggests up to four notes in the quarter second
+  starting 50 ms into the recording. Moving past the first hammer noise
+  often helps. `note(0, n.key, 1)` calls back one of these notes in MIDI.
+- `partials(0.05, 0.25, 8)` gives up to eight strong frequencies, including
+  overtones. Use `sine(p.hz) * p.amplitude` to rebuild one component.
+- Both return a strongest-first list, possibly empty. Each entry has
+  `hz`, fractional `midi`, nearest integer `key`, signed `cents` away
+  from that key, linear `amplitude` and `strength` relative to the first
+  entry. A partial can be above the piano roll's range. Use `hz` in
+  that case. Overlapping notes, beating strings and octaves can fool
+  pitch estimates. Try several windows and keep notes you hear twice.
+- Default duration is 0.25 s, up to 1 s or 131,072 frames. The default
+  counts are six notes and twelve partials, with limits of 16 and 64.
+  Across a score you can inspect 512 windows and 8 million samples
+  counting both channels.
+- `report("Attacks", hits(.5, .12))` shows the detected rhythm.
+  `report("Dynamics", level(.2))` gives the RMS and peak in one list.
+  Give each reading a different name. You can report up to 32 names
+  and 4096 numbers, booleans, short strings and tables together. Use a
+  list without gaps, or a table with named fields, up to four levels deep.
+  A knob or an oscillator produces a signal, so use a score value for
+  measurements. The raw JSON view keeps full number precision.
 
 ## From a sound to an instrument
 

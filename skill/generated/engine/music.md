@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Compile a music score, list controls and trace notes at a beat.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. No audio render. at is a relative beat. active lists up to 64 sounding events, including release but excluding shared echo and room tails. Line numbers start at 1.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. No audio render. at is a relative beat. active lists up to 64 sounding events, including release but excluding shared echo and room tails. Line numbers start at 1. report(name, value) adds results under report, even with no notes. With input, try report('Chord', pitches(0)) or report('Attacks', hits(.5, .1)).
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -22,7 +22,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
-| `input` | string |  |  |  | An audio item ID for sample(), hits() and level(). Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
 | `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
 | `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
@@ -262,7 +262,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
-| `input` | string |  |  |  | An audio item ID for sample(), hits() and level(). Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
 | `instrument` | string |  |  |  | The voice name. Omit for a single named instrument. |
 | `target` | string |  |  | "source" |  |
 | `copy_notes` | boolean |  |  | false | With target track, add a separate piano-roll copy of this voice's notes. |
@@ -319,7 +319,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
-| `input` | string |  |  |  | An audio item ID for sample(), hits() and level(). Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
 | `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
 | `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
@@ -379,7 +379,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  | Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1) |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
-| `input` | string |  |  |  | An audio item ID for sample(), hits() and level(). Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
+| `input` | string |  |  |  | Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 to reuse another take's input range. |
 | `new_track` | boolean |  |  | false | Create a channel and its first item in one undo step. |
 | `track` | string |  |  |  | a channel for a new performance id, e.g. "tr_1". |
 | `name` | string |  |  |  |  |

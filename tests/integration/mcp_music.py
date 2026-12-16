@@ -66,7 +66,11 @@ def main():
                     original = item
             # The same starter can turn the first performance into another
             # instrument, or use the timing of that performance for MIDI.
-            for name in ("Turning tape", "Follow the hits"):
+            probe = mirrored(run("check", input=original, source=(
+                "report('Notes', pitches(0)) report('Hits', hits(.5, .1))")))
+            assert probe["kind"] == "analysis" and not probe["renderable"]
+            assert probe["report"]["Notes"] and probe["report"]["Hits"]
+            for name in ("Turning tape", "Follow the hits", "Afterimage"):
                 score = next(s["source"] for s in starters if s["name"] == name)
                 params = dict(input=original, source=score)
                 check = mirrored(run("check", **params))
@@ -77,6 +81,10 @@ def main():
                 if name == "Turning tape":
                     live = mirrored(run("instrument", item=made["item"]))
                     assert live["requires_material"] and "AudioFile" in live["source"]
+                elif name == "Afterimage":
+                    assert made["kind"] == "audio" and check["report"]["Overtones"]
+                    live = mirrored(run("instrument", item=made["item"]))
+                    assert "AudioFile" not in live["source"]
                 else:
                     assert made["kind"] == "midi" and check["input"]["hits"]
             # The compact preview is also an audio content block. A recipe

@@ -317,6 +317,28 @@ TEST_CASE("music: a queued performance publishes once, never after cancellation 
         }
     }
 }
+TEST_CASE("music material: listen to a note without creating a take and use it in MIDI") {
+    Rig r;
+    r.run("music.write", R"json({"track":"tr_1","source":"play(sine(pitch),0,'A3',2)"})json");
+    auto args = Value::object({{"input", "it_1"}, {"source", "report('First',pitches(.02))"}});
+    auto info = r.run("music.check", json::writeCompact(args));
+    CHECK(info["kind"] == "analysis");
+    CHECK_FALSE(info["renderable"].asBool());
+    CHECK(info["events"].asInt() == 0);
+    REQUIRE(info["report"]["First"].size() == 1);
+    CHECK(info["report"]["First"].at(0).find("key")->asInt() == 57);
+    CHECK(r.app->head().items.size() == 1);
+    args["track"] = "tr_1";
+    CHECK(requireError(r.call("music.write", json::writeCompact(args))).code == "music.empty");
+    args["source"] = "note(0,pitches(.02)[1].key+12,1)";
+    auto item = r.run("music.write", json::writeCompact(args));
+    CHECK(item["kind"] == "midi");
+    auto inspect = Value::object({{"item", item["item"]}, {"outline", true}});
+    auto notes = r.run("music.check", json::writeCompact(inspect));
+    REQUIRE(notes["outline"].size() == 1);
+    CHECK(notes["outline"].at(0).find("pitch")->asInt() == 69);
+}
+
 TEST_CASE("music material: one trimmed source window can be played, measured, reused or replaced") {
     Rig r;
     r.run("music.write", R"json({"track":"tr_1","source":"emit(.3,0,1,1) emit(.7,1,1,1)"})json");

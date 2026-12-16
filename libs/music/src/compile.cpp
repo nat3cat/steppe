@@ -253,6 +253,7 @@ int initialize(lua_State* L) {
     bindSignals(L);
     bindScore(L);
     bindInput(L);
+    bindReport(L);
     return 0;
 }
 
@@ -347,7 +348,8 @@ Result<Program> compile(std::string_view source, const Context& c,
                              json::pointerJoin("/controls", key),
                              "use the names returned by music.check");
         }
-    if (score.events.empty() && !(c.allowInstrumentOnly && !score.instruments.empty()))
+    if (score.events.empty() && !(c.allowInstrumentOnly && !score.instruments.empty()) &&
+        !(c.inspectOnly && score.report.size()))
         return Error("music.empty", "the score schedules no events", "/source",
                      "call play(signal,0,'C4',1), emit(signal,0,1) or note(0,'C4',1)");
     if (score.midi) {
@@ -358,7 +360,7 @@ Result<Program> compile(std::string_view source, const Context& c,
                          "a MIDI item cannot keep an audio effect, knob or instrument", "/source",
                          "use a score control and add instruments or effects on the track");
         score.midi->canonicalize();
-    } else if (score.frames < 1 || score.frames > 12000000) {
+    } else if (!score.events.empty() && (score.frames < 1 || score.frames > 12000000)) {
         return Error("music.length", "a performance needs 1..12000000 audio frames", "/length",
                      "split long performances into shorter items");
     }

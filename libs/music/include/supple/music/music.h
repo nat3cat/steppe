@@ -6,6 +6,7 @@
 
 #include <supple/audio/audio_file.h>
 #include <supple/harmony/harmony.h>
+#include <supple/json/value.h>
 #include <supple/midi/midi.h>
 #include <supple/time/timeline.h>
 #include <functional>
@@ -72,6 +73,7 @@ struct Score {
     std::vector<VoiceCost> costs;  // descending node samples
     double master = 1;
     std::optional<int> hitCount;
+    json::Value report = json::Value::object();  // inert snapshots from report()
 };
 
 // A stand-alone DSP script with an ID and library name derived from its

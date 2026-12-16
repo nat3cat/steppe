@@ -115,7 +115,7 @@ local feel = control("Follow", 0.9, 0, 1)
 local sensitivity = control("Sensitivity", 0.5, 0, 1)
 local rhythm = {}
 if input_frames > 0 then
-    rhythm = hits(sensitivity)
+    rhythm = hits(sensitivity, 0.07)
 else
     for i, n in ipairs({0, 3.1, 6, 8.2, 10.1, 13.9}) do
         rhythm[i] = {beat=n*beats/16, strength=rand(0.35, 1)}
@@ -136,6 +136,44 @@ for i, hit in ipairs(rhythm) do
     end
 end
 assert(count > 0, "No hits in range. Try more Sensitivity or a longer score."))lua"},
+    {"Afterimage", "Make a keyboard voice from the overtones in a recording",
+     R"lua(-- Choose Material, then move Listen across the recording.
+-- Report shows the notes and overtones behind this sound.
+local where = control("Listen", 0.15, 0, 1)
+local ring = knob("Ring", 0.42, 0.08, 1.4)
+local bloom = knob("Bloom", 0.55, 0, 1)
+local tones, root = {}, 220
+if input_frames > 0 then
+    local at = where * math.max(0, input_seconds - 0.25)
+    tones = partials(at, 0.25, 8)
+    local notes = pitches(at)
+    assert(#tones > 0, "A quiet spot. Move Listen to find a note.")
+    root = (notes[1] or tones[1]).hz
+    report("Possible notes", notes)
+    report("Overtones", tones)
+else
+    for i, ratio in ipairs({1, 2.01, 3, 5.28, 6.02, 9.1}) do
+        tones[i] = {hz=root*ratio, strength=1/i}
+    end
+    report("Demo partials", tones)
+end
+
+local voice, weight = 0, 0
+for i, p in ipairs(tones) do
+    local ratio = p.hz / root
+    local bend = 1 + bloom * drift(1.2) * 0.005
+    voice = voice + p.strength * sine(pitch*ratio*bend)
+    weight = weight + p.strength
+end
+local air = instrument("Afterimage", voice / weight
+    * attack(0.012) * decay(ring) * adsr(0,0,1,0.18))
+local keys = chord_at(0, 3) or chord("Am9", 3)
+for i, step in ipairs({1, 3, 5, 2, 4, 3}) do
+    local at = (i-1) * beats / 7
+    local key = keys[1 + (step-1) % #keys]
+    play(air, at, key, beats/5, 0.34, rand(-0.6,0.6))
+end
+room(1.9, 0.26))lua"},
     {"Countersteps", "Editable MIDI in two registers", R"lua(-- The preview plays a reference voice.
 -- Write to a track with an instrument to hear your own.
 local reach = control("Reach", 3, 1, 7)

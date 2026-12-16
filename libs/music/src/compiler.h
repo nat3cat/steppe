@@ -22,6 +22,9 @@ struct Builder {
     std::size_t expanded = 0;
     std::size_t memory = 0;
     std::size_t measuredFrames = 0;
+    std::size_t spectrumFrames = 0;
+    int windows = 0;
+    std::size_t reportEntries = 0, reportBytes = 0;
     int instructions = 0;
     int midiVoice = -1;
     std::string errorCode, errorPath = "/source", errorHint;
@@ -57,4 +60,5 @@ int signal(lua_State* L, int index);
 int pushSignal(lua_State* L, int id);
 void bindScore(lua_State* L);
 void bindInput(lua_State* L);
+void bindReport(lua_State* L);
 }  // namespace supple::music::detail
