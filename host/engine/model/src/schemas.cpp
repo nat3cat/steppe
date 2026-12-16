@@ -1057,6 +1057,8 @@ const Schema<MusicRecipe>& schemaOf<MusicRecipe>() {
         part.field("sequence", &MusicPart::sequence, sequenceSchema());
         part.field("ignored_sysex", &MusicPart::ignoredSysex, intS().min(0));
         dflt(part, 0);
+        part.field("ignored_turns", &MusicPart::ignoredTurns, intS().min(0));
+        dflt(part, 0);
         b.field("part", &MusicRecipe::part, part.build());
         b.field("output_hash", &MusicRecipe::outputHash,
                 str().pattern("^sha256:[0-9a-f]{64}$", "sha256:<64 lower-case hex digits>"));

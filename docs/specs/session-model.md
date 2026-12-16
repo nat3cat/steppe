@@ -3275,7 +3275,7 @@ base" below).
 | `input` | Optional recording range `{hash,first_frame,frames}`. The media hash uses the same format as `output_hash`. `first_frame` is 0 through 2⁵³−1 and `frames` is 1 through 12,000,000. The range spans at most one turn. If it passes the end of the recording, it resumes at frame zero. The take stays playable if the input is missing. |
 | `origin` | Audio source origin in absolute quarter beats, 0 to 10⁹. Defaults to 0. |
 | `tempo` | Up to 4096 tempo points `{beat,bpm,ramp}` on the original timeline. The first beat is 0. Points observe the tempo map minimum spacing and 1 to 1000 BPM. Omitted when empty. |
-| `part` | Optional MIDI performance `{item,sequence,ignored_sysex}` that the code reads: "MIDI part" below. |
+| `part` | Optional MIDI performance `{item,sequence,ignored_sysex?,ignored_turns?}` that the code reads: "MIDI part" below. |
 | `output_hash` | Required. `sha256:` followed by 64 lower-case hex digits. Hash the entire WAV file for audio. For MIDI hash the compact JSON of the generated MIDI source with `pooled` set to false and no `music_base`. |
 
 The writer omits a zero origin. Stored text must be valid UTF-8 and size
@@ -3329,7 +3329,8 @@ transfer cuts through beats after a tempo change. See [music code](music-code.md
       "notes": [[0, 480, 1, 60, 100, 0]],
       "controls": [[0, "cc", 1, 64, 127]]
     },
-    "ignored_sysex": 2
+    "ignored_sysex": 2,
+    "ignored_turns": 1
   } }
   ```
 
@@ -3344,7 +3345,9 @@ transfer cuts through beats after a tempo change. See [music code](music-code.md
 
   - `ppq` is 960 and `length` is 1 to 3,932,160 ticks (4096 quarter beats).
   - It has at most 4096 notes and 4096 controls, and no `sysex`. `ignored_sysex`
-    counts messages the host left out. Omit it for a count of zero.
+    counts messages the host left out. `ignored_turns` counts sounding notes
+    that carried instrument knob turns, once per strike on every loop pass,
+    before identical plain notes merge. Omit each count when it is zero.
   - A note starts at tick 0 or later, lasts at least one tick and ends no later
     than `length`. Its velocity is 1 to 127 and its off velocity 0 to 127.
   - A control lies at ticks 0 to `length` − 1. `number` is 0 to 127 for `cc` and

@@ -56,7 +56,7 @@ struct EventFault {
 EventFault noteFault(const midi::Note& n, std::int64_t length) {
     if (!n.turns.empty())
         return {"a captured MIDI performance cannot include instrument knob turns",
-                "capture the plain notes and controls"};
+                "leave the turns out and count their notes in ignored_turns"};
     if (n.start < 0 || n.start >= length)
         return {"a note starts outside the part", "use a tick from 0 to length - 1"};
     if (n.length < 1 || n.length > length - n.start)
@@ -123,6 +123,9 @@ void checkPart(const MusicPart& part, const MusicFault& fault) {
     if (part.ignoredSysex < 0)
         fault("/part/ignored_sysex", "the count of ignored sysex must be 0 or more",
               "use 0 when none was left out");
+    if (part.ignoredTurns < 0)
+        fault("/part/ignored_turns", "the count of notes with ignored turns must be 0 or more",
+              "use 0 when no note had turns");
     const midi::Sequence& q = part.sequence;
     if (q.ppq != kMusicPartPpq)
         fault("/part/sequence/ppq", "a part runs at 960 ticks per quarter beat",

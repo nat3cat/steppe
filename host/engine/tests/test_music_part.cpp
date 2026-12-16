@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include <algorithm>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include "music_fixture.h"
 #include "supple/audio/audio_file.h"
@@ -164,6 +166,83 @@ TEST_CASE("music part: exclude system-exclusive data and keep one tick for a zer
     CHECK(seq.notes[0].length == 1);
     CHECK(seq.notes[1].offVelocity == 70);
     CHECK(head.midi.find(*take->source)->sequence == seq);
+}
+
+TEST_CASE("music part: knob turns stay behind and each sounding note that had them is counted") {
+    Rig r;
+    r.run("music.write", R"x({"track":"tr_1","length":2,"source":"note(0,60,.5) note(1,64,.5)"})x");
+    const auto id = *r.app->head().takes.find(*model::Id::parse("tk_1"))->source;
+    const auto edit = [&](auto change) {
+        const auto txn = requireValue(r.app->beginTransaction(origin, "turns"));
+        r.app->txn().modify<model::MidiSource>(id, [&](auto& src) {
+            change(src.sequence.notes);
+            src.sequence.canonicalize();
+        });
+        REQUIRE(r.app->commitTransaction(txn));
+    };
+    const auto mouth = std::make_shared<const midi::Knob>(midi::Knob{"mouth", "Mouth", 0, 1});
+    // Two singers on C4 with different vowels are one plain note.
+    edit([&](auto& notes) {
+        notes.push_back(notes.front());
+        notes.front().turns = {{mouth, .25}};
+        notes.back().turns = {{mouth, -.5}};
+    });
+    REQUIRE(r.app->head().midi.find(id)->sequence.notes.size() == 3);
+    r.run("item.set", R"({"item":"it_1","length":4,"loop":true})");
+
+    auto result =
+        r.run("music.write", R"x({"new_track":true,"source":"note(part())","part":"it_1"})x");
+    const auto hash = result["part"]["hash"];
+    CHECK(result["part"]["status"] == "current");
+    CHECK(result["part"]["notes"] == 4);
+    CHECK(result["part"]["ignored_turns"] == 4);
+    const auto taken = *model::Id::parse(result["take"].asString());
+    {
+        const auto& head = r.app->head();
+        const auto* take = head.takes.find(taken);
+        REQUIRE(take->music->part);
+        CHECK(take->music->part->ignoredTurns == 4);
+        const auto& seq = take->music->part->sequence;
+        REQUIRE(seq.notes.size() == 4);
+        for (std::size_t i = 0; i < seq.notes.size(); ++i) {
+            CHECK(seq.notes[i].turns.empty());
+            CHECK(seq.notes[i].start == static_cast<std::int64_t>(i) * 960);
+            CHECK(seq.notes[i].pitch == (i % 2 ? 64 : 60));
+        }
+        CHECK(head.midi.find(*take->source)->sequence == seq);
+        const auto& original = head.midi.find(id)->sequence.notes;
+        CHECK(std::count_if(original.begin(), original.end(),
+                            [](const auto& n) { return !n.turns.empty(); }) == 2);
+    }
+
+    // The saved count stays with the saved reading. A turn alone does
+    // not change the plain performance, a pitch does.
+    const auto kept = json::writeCompact(Value::object({{"item", result["item"]}}));
+    const auto saved = [&](const char* status) {
+        auto part = r.run("music.get", kept)["part"];
+        CHECK(part["status"].asString() == status);
+        CHECK(part["hash"] == hash);
+        CHECK(part["ignored_turns"] == 4);
+    };
+    saved("current");
+    edit([&](auto& notes) { notes.back().turns = {{mouth, .75}}; });
+    saved("current");
+    auto fresh = r.run("music.check", R"x({"part":"it_1","source":"note(part())"})x");
+    CHECK(fresh["part"]["hash"] == hash);
+    CHECK(fresh["part"]["ignored_turns"] == 6);
+    edit([](auto& notes) {
+        for (auto& n : notes) n.turns.clear();
+    });
+    saved("current");
+    fresh = r.run("music.check", R"x({"part":"it_1","source":"note(part())"})x");
+    CHECK(fresh["part"]["hash"] == hash);
+    CHECK_FALSE(fresh["part"].find("ignored_turns"));
+    auto borrowed =
+        r.run("music.check", json::writeCompact(Value::object(
+                                 {{"part", "saved:" + taken.str()}, {"source", "note(part())"}})));
+    CHECK(borrowed["part"]["ignored_turns"] == 4);
+    edit([](auto& notes) { notes.back().pitch = 65; });
+    saved("changed");
 }
 
 TEST_CASE("music part: the same part drives the timbre of an exported voice and a tapped strike") {

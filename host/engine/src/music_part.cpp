@@ -72,6 +72,10 @@ Result<Part> capture(const model::Session& s, Id id) {
     // An event strictly inside the item can round onto its right edge.
     // Keep a one-tick attack, as the engine keeps a one-sample attack.
     for (auto& n : seq.notes) {
+        // Knob turns belong to the instrument that played them. Count each
+        // sounding note that had any before equal plain unisons merge.
+        if (!n.turns.empty()) ++result.ignoredTurns;
+        n.turns.clear();
         n.start = std::clamp<std::int64_t>(n.start, 0, seq.length - 1);
         n.length = std::clamp<std::int64_t>(n.length, 1, seq.length - n.start);
     }
@@ -88,6 +92,8 @@ const char* state(const model::Session& s, const Part& part) {
     if (!s.items.find(part.item)) return "missing";
     auto current = capture(s, part.item);
     if (!current) return "unavailable";
+    // Compare what a program can read. The ignored counts describe the
+    // saved reading and say nothing about how its notes sound.
     return current->sequence == part.sequence ? "current" : "changed";
 }
 }  // namespace
@@ -101,6 +107,7 @@ json::Value describePart(const model::Session& s, const Part& part, bool justCap
                                     {"controls", static_cast<std::int64_t>(seq.controls.size())},
                                     {"status", justCaptured ? "current" : state(s, part)}});
     if (part.ignoredSysex) out["ignored_sysex"] = part.ignoredSysex;
+    if (part.ignoredTurns) out["ignored_turns"] = part.ignoredTurns;
     return out;
 }
 

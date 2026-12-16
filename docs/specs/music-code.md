@@ -850,8 +850,11 @@ of one visible MIDI item. Lua receives ordinary numbers and tables.
 - A result with a part, including `music.get`, has a top-level `part`
   with `item`, `length`, `notes` and `controls` counts, `hash` and
   `status`. Count excluded system-exclusive messages in `ignored_sysex`
-  when present. The hash covers the canonical sequence, independent of
-  the item and excluded messages. `expect_part_hash` requires that hash
+  when present. Strip instrument knob turns and report `ignored_turns`
+  when nonzero. Count each affected strike once, including every pass
+  of a loop, before identical plain notes merge. The hash and status
+  depend only on the canonical sequence. Changes to knob turns alone
+  leave the saved part current. `expect_part_hash` requires that hash
   on the performance being read, or gives `music.stale`. A saved copy
   has its own hash even when the source has changed.
 - `current` means the same notes, controls and period, `changed` means

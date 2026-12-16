@@ -377,6 +377,7 @@ struct MusicPart {
     Id item;
     midi::Sequence sequence;
     int ignoredSysex = 0;  // messages the host left out: `sequence` holds none
+    int ignoredTurns = 0;  // sounding notes whose knob turns the host left out
     bool operator==(const MusicPart&) const = default;
 };
 

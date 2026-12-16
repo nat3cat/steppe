@@ -53,5 +53,6 @@ A turn is constant through the note and its release. Use it to set the
 depth, speed or direction of a gesture built into the instrument. It
 doesn't add a curve editor, a real-time controller protocol or an
 extension to Standard MIDI Files. A MIDI-only route carries ordinary
-notes. The audible comparison is a rendered pass of the performance
+notes. Capturing a part also reads plain notes and reports how many
+strikes carried turns. The audible comparison is a rendered pass of the performance
 through the matching instrument.

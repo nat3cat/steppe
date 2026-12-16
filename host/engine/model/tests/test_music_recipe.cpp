@@ -12,6 +12,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -116,6 +117,7 @@ MusicPart performance() {
     MusicPart p;
     p.item = kGone;
     p.ignoredSysex = 2;
+    p.ignoredTurns = 3;
     p.sequence.length = 3840;
     p.sequence.notes = {{0, 480, 0, 60, 100, 0},
                         {0, 1, 0, 64, 1, 127},
@@ -212,6 +214,12 @@ const std::vector<BadRecipe>& badRecipes() {
         {"part from no item", "/part/item", onPart([](auto& p) { p.item.n = 0; })},
         {"negative ignored sysex", "/part/ignored_sysex",
          onPart([](auto& p) { p.ignoredSysex = -1; })},
+        {"negative ignored turns", "/part/ignored_turns",
+         onPart([](auto& p) { p.ignoredTurns = -1; })},
+        {"turned note in a part", "/part/sequence/notes/0", onPart([](auto& p) {
+             const midi::Knob mouth{"mouth", "Mouth", 0, 1};
+             p.sequence.notes[0].turns = {{std::make_shared<const midi::Knob>(mouth), 0.25}};
+         })},
         {"part at another resolution", "/part/sequence/ppq",
          onPart([](auto& p) { p.sequence.ppq = 480; })},
         {"part without length", "/part/sequence/length",
@@ -601,7 +609,7 @@ TEST_CASE("music part: a take and an automation item save one whose item is gone
             "controls": [[0, "cc", 1, 64, 127], [0, "cc", 1, 64, 0], [0, "program", 1, 0, 5],
                          [0, "pressure", 1, 0, 127], [0, "poly", 1, 60, 80],
                          [0, "bend", 1, 0, -8192], [3839, "bend", 16, 0, 8191]]},
-        "ignored_sysex": 2})")
+        "ignored_sysex": 2, "ignored_turns": 3})")
                               .value();
     CHECK(*written.find("part") == expected);
 }
@@ -612,9 +620,11 @@ TEST_CASE("music part: absent members, and the limits themselves") {
 
     MusicRecipe plain = partRecipe();
     plain.part->ignoredSysex = 0;
+    plain.part->ignoredTurns = 0;
     const auto written = toJson(plain);
     REQUIRE(written.find("part"));
     CHECK_FALSE(written.find("part")->find("ignored_sysex"));
+    CHECK_FALSE(written.find("part")->find("ignored_turns"));
     CHECK(requireValue(schemaOf<MusicRecipe>().decode(written)) == plain);
     for (const char* key : {"item", "sequence"}) {
         CAPTURE(key);
@@ -715,6 +725,8 @@ TEST_CASE("music part: a file refuses a malformed one at its member") {
     refused(R"({"item": "it_1", "sequence": {}})", "/sequence/length");
     refused(R"({"item": "it_1", "sequence": {"length": 960}, "ignored_sysex": 0.5})",
             "/ignored_sysex");
+    refused(R"({"item": "it_1", "sequence": {"length": 960}, "ignored_turns": 0.5})",
+            "/ignored_turns");
     refused(R"({"item": "it_1", "sequence": {"length": 960, "notes": [[0, 1, 17, 60, 1]]}})",
             "/sequence/notes/0/2");
     refused(R"({"item": "it_1", "sequence": {"length": 960, "notes": [[0, 1, 1, 60, 0]]}})",
