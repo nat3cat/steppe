@@ -16,6 +16,8 @@ class MusicKeyboard final : public ui::Node {
     std::function<void(int, double)> onPlay;
     void setMap(const std::string& voice, std::bitset<128> keys);
     void setPlaying(int key);
+    void endGesture();
+    void onHover(bool hovered) override;
     int selected() const { return selected_; }
     std::string valueText() const override;
     ui::Hint hintAt(ui::Point point) const override;
@@ -38,6 +40,7 @@ class MusicKeyboard final : public ui::Node {
     int first_ = 48, selected_ = 60;
     int hover_ = -1, playing_ = -1;
     bool dragging_ = false;
+    float wheel_ = 0;
 };
 
 }  // namespace supple::gui

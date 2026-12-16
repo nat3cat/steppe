@@ -1310,4 +1310,104 @@ TEST_CASE("music editor: keys are always dry even with In mix and Loop") {
     f.settle();
     CHECK_FALSE(f.node("music.keys").visible);
 }
+
+TEST_CASE("music editor: Preview follows the checked kind and current map") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.type(R"(
+local n=control('Notes',0,0,4)
+local v=instrument('Piano', sine(pitch)*decay(.1)*oneshot(.3))
+for i=1,math.floor(n) do play(v,(i-1)/2,60,.4) end
+)");
+    SUBCASE("a key before the first check") {
+        f.r().key(SDLK_RETURN, ui::kCtrl);
+        f.settle();
+        REQUIRE(f.app->auditionStatus().playing);
+        CHECK_FALSE(f.app->auditionStatus().scoreBeat.has_value());
+        CHECK(f.text("music.status").find("no events") == std::string::npos);
+        CHECK(f.text("music.summary").starts_with("Instrument"));
+    }
+    SUBCASE("a knob creates a phrase and removes it again") {
+        f.settle();
+        for (const auto count : {"4", "0"}) {
+            f.fill("music.ctrl.1.value", count);
+            f.r().key(SDLK_RETURN, ui::kCtrl);
+            f.settle();
+            INFO(f.text("music.status"));
+            const bool phrase = count[0] == '4';
+            CHECK(f.text("music.phrase") == count);
+            REQUIRE(f.app->auditionStatus().playing);
+            CHECK(f.app->auditionStatus().scoreBeat.has_value() == phrase);
+            CHECK(f.node("music.write").enabled == phrase);
+        }
+    }
+    SUBCASE("a knob moves a sparse map before a scheduled key strike") {
+        f.type(
+            "local n=control('Root',36,36,60)\n"
+            "instrument('Kit',sine(by_key({[math.floor(n)]=200}))*decay(.1)*oneshot(.3))");
+        f.settle();
+        CHECK(f.text("music.keys") == "C2");
+        f.fill("music.ctrl.1.value", "60");
+        f.r().key(SDLK_RETURN, ui::kCtrl);
+        f.settle();
+        INFO(f.text("music.status"));
+        CHECK(f.text("music.keys") == "C4");
+        CHECK(f.app->auditionStatus().playing);
+    }
+    SUBCASE("a later audition takes priority while the check is running") {
+        f.r().key(SDLK_RETURN, ui::kCtrl);
+        f.exec("music.preview", Value::object({{"source", "note(0,60,1)"}, {"play", true}}));
+        const auto other = f.app->auditionStatus().path;
+        f.settle();
+        REQUIRE(!other.empty());
+        CHECK(f.app->auditionStatus().path == other);
+    }
+    CHECK(f.app->head().items.empty());
+}
+
+TEST_CASE("music editor: keyboard gestures end across a recheck and commit a field on press") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    const auto b = f.node("music.keys").bounds();
+    const ui::Point c{b.x + 20 + (b.w - 38) / 28, b.bottom() - 6};
+    const ui::Point g{c.x + 4 * (b.w - 38) / 14, c.y};
+    using Type = ui::PointerEvent::Type;
+    SUBCASE("release while the tempo changes") {
+        f.r().pointer({.type = Type::Down, .pos = c, .button = 1});
+        f.settle();
+        CHECK(f.text("music.keys") == "C3");
+        f.exec("tempo.set", json::parse(R"({"points":[{"beat":0,"bpm":91}]})").value());
+        f.frame();
+        f.r().pointer({.type = Type::Up, .pos = c, .button = 1});
+        f.settle();
+        const auto label = f.app->auditionStatus().path;
+        f.r().pointer({.type = Type::Move, .pos = g});
+        f.settle();
+        CHECK(f.text("music.keys") == "C3");
+        CHECK(f.app->auditionStatus().path == label);
+    }
+    SUBCASE("a key click takes the value in the field") {
+        f.fill("music.ctrl.1.value", "0.7");
+        f.r().pointer({.type = Type::Down, .pos = g, .button = 1});
+        f.r().pointer({.type = Type::Up, .pos = g, .button = 1});
+        f.settle();
+        CHECK(f.text("music.ctrl.1.value") == "0.7");
+        CHECK(f.text("music.keys") == "G3");
+        const auto info = f.app->auditionStatus();
+        REQUIRE(info.playing);
+        CHECK_FALSE(info.scoreBeat.has_value());
+        f.click("music.loop");
+        f.click("music.mix");
+        f.settle();
+        CHECK(f.app->auditionStatus().path == info.path);
+    }
+    SUBCASE("small trackpad ticks accumulate") {
+        for (int i = 0; i < 7; ++i) f.r().pointer({.type = Type::Wheel, .pos = c, .wheelY = .25f});
+        CHECK(f.text("music.keys") == "C4");
+        f.r().pointer({.type = Type::Wheel, .pos = c, .wheelY = .25f});
+        CHECK(f.text("music.keys") == "C6");
+    }
+}
 }  // namespace

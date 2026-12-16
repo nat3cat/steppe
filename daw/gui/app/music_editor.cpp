@@ -409,7 +409,7 @@ Status MusicEditor::show() {
     w_.mix = &top.emplace<ui::Toggle>("music.mix", "In mix", "playing", [this](bool on) {
         if (draft_.env) return;
         mix_ = on;
-        if (!playing_.empty() || (job_ && job_->request.action == Action::Preview))
+        if (auditioning(true))
             request({Action::Preview});
         else
             status({});
@@ -422,7 +422,7 @@ Status MusicEditor::show() {
         "Listen in the arrangement with effects, sends and the channel's instrument";
     w_.loop = &top.emplace<ui::Toggle>("music.loop", "Loop", "playing", [this](bool on) {
         loop_ = on;
-        if (!playing_.empty()) request({Action::Preview});
+        if (auditioning(true)) request({Action::Preview});
     });
     w_.loop->layout.width = SizeRule::fixed(64);
     w_.loop->setOn(loop_);
@@ -433,7 +433,7 @@ Status MusicEditor::show() {
     w_.preview = &button(
         top, "music.preview", "Preview",
         [this] {
-            if (!playing_.empty() || (job_ && job_->request.action == Action::Preview))
+            if (auditioning())
                 stop();
             else
                 request({Action::Preview});
@@ -458,7 +458,7 @@ Status MusicEditor::show() {
     };
     w_.code->onSubmit = [this](const auto&) { request({Action::Preview}); };
     w_.code->onCancel = [this] {
-        if (!playing_.empty() || (job_ && job_->request.action == Action::Preview))
+        if (auditioning())
             stop();
         else
             panel_.close();
@@ -581,12 +581,20 @@ void MusicEditor::closed() {
     if (!publishing()) stop();
 }
 
+bool MusicEditor::auditioning(bool phraseOnly) const {
+    const Request* pending = nullptr;
+    if (job_ && job_->preview)
+        pending = &*job_->preview;
+    else if (job_ && job_->request.action == Action::Preview)
+        pending = &job_->request;
+    else if (!playing_.empty())
+        pending = &audition_;
+    return pending && (!phraseOnly || (pending->key < 0 && !pending->event));
+}
+
 bool MusicEditor::instrumentOnly() const {
-    // Moving a slider invalidates the check, but Preview still has to
-    // audition a key if this is a voice definition without a phrase.
     const auto* events = result_.find("events");
-    return !draft_.env && !voice_.empty() && draft_.source == checkedSource_ && events &&
-           events->asInt() == 0;
+    return checked_ && !draft_.env && !voice_.empty() && events && events->asInt() == 0;
 }
 
 void MusicEditor::refresh() {
@@ -598,7 +606,7 @@ void MusicEditor::refresh() {
     const bool varying = blocked && str(*blocked, "code") == "music.cover";
     const bool writable = !blocked || (varying && cover_);
     const bool mix = gesture || mix_;
-    const bool playing = !playing_.empty() || (job_ && job_->request.action == Action::Preview);
+    const bool playing = auditioning();
     const auto* track =
         draft_.track && !conflict_ ? app_.head().tracks.find(*draft_.track) : nullptr;
     auto title = draft_.name.empty() ? "Music code" : draft_.name;
@@ -706,7 +714,10 @@ void MusicEditor::refresh() {
     w_.voice->hint.name = "Choose a named voice. The numbers show its nodes and the live limit.";
     w_.voice->setTextColor(count > maxNodes ? "meter-hot" : "");
     enable(*w_.voice, ready && instrument);
-    enable(*w_.keys, ready && instrument);
+    // A click can commit a numeric field on blur. Keep the last map
+    // interactive until its replacement arrives, and validate before sound.
+    enable(*w_.keys, ready && !voice_.empty() && draft_.source == checkedSource_);
+    if (!w_.keys->enabled || !w_.keys->visible) w_.keys->endGesture();
     enable(*w_.live, ready && instrument && count <= maxNodes);
     enable(*w_.cost, checked_ && !busy && result_.find("voice_costs") &&
                          result_.find("voice_costs")->size() > 0);
@@ -1192,7 +1203,7 @@ void MusicEditor::restore(bool redo) {
 
 void MusicEditor::changed() {
     ++revision_;
-    reportPending_ = false;
+    emptyWrite_ = false;
     alert_.clear();
     draft_.dirty = !clean_ || *clean_ != static_cast<const Content&>(draft_);
     schedule(Clock::now() + std::chrono::milliseconds(180));
@@ -1228,6 +1239,22 @@ void MusicEditor::request(Request r) {
     if (publishing() || !w_.code) return;
     follow();
     if (conflict_ || draft_.source.empty()) return;
+    // Controls, seed and song context can all switch between a report, a
+    // single instrument and a phrase. Only a current check can pick a key.
+    if (!checked_ && r.action == Action::Preview) {
+        alert_.clear();
+        due_.reset();
+        if (!job_ || job_->request.action != Action::Check) {
+            cancel();
+            run({Action::Check});
+        }
+        if (job_) {
+            job_->preview = r;
+            job_->ticket = app_.reserveAudition();
+            refresh();
+        }
+        return;
+    }
     if (checked_ && str(result_, "kind") == "analysis") {
         if (r.action == Action::Preview) return showReport();
         if (r.action == Action::Write) return;
@@ -1320,18 +1347,15 @@ void MusicEditor::run(Request r) {
     }
     auto result = bus_.execute({command, std::move(args), kOrigin});
     if (!result) return fail(cmd::encodeError(result.error(), cmd::ErrorFormat::Rpc), r.action);
-    job_ = Job{str(*result, "job"), r, revision_};
+    job_ = Job{str(*result, "job"), r, revision_, {}};
     refresh();
 }
 
 void MusicEditor::fail(const Value& error, Action action) {
     checkAlert_ = action == Action::Check;
     if (!checkAlert_) resumeCheck();
-    // The request may have beaten the first check. A measurements-only
-    // draft is valid even when a Preview or Write has no notes to play.
-    if (!checked_ && w_.code && (action == Action::Preview || action == Action::Write) &&
-        (str(error, "code") == "music.empty" || str(error, "code") == "engine.stopped"))
-        reportPending_ = true;
+    // Write intentionally takes ownership immediately, even before a check.
+    emptyWrite_ = !checked_ && action == Action::Write && str(error, "code") == "music.empty";
     if (!w_.code) {
         alert_ = str(error, "message");
         if (actions_.onError) actions_.onError("Music code: " + alert_);
@@ -1355,7 +1379,10 @@ void MusicEditor::fail(const Value& error, Action action) {
 void MusicEditor::checked(const Value& report) {
     checkedSource_ = draft_.source;
     const bool analysis = str(report, "kind") == "analysis";
-    if (checkAlert_ || (std::exchange(reportPending_, false) && analysis)) {
+    const auto* events = report.find("events");
+    const bool noPhrase = analysis || (!draft_.env && events && events->asInt() == 0);
+    if (std::exchange(emptyWrite_, false) && noPhrase) checkAlert_ = true;
+    if (checkAlert_) {
         checkAlert_ = false;
         alert_.clear();
         status_.clear();
@@ -1419,10 +1446,14 @@ void MusicEditor::checked(const Value& report) {
 void MusicEditor::completed(const Job& job, const Value& result) {
     switch (job.request.action) {
         case Action::Check:
-            if (w_.code) checked(result);
+            if (!w_.code) break;
+            checked(result);
+            if (job.preview && job.revision == revision_ && app_.auditionCurrent(job.ticket))
+                request(*job.preview);
             break;
         case Action::Preview: {
             playing_ = str(result, "audition");
+            audition_ = job.request;
             w_.keys->setPlaying(job.request.key);
             const auto* solo = result.find("solo");
             const double peak = result.find("peak")->asDouble();

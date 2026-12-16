@@ -273,6 +273,13 @@ void MusicPhrase::paint(ui::Canvas& c) {
     }
 }
 
+void MusicPhrase::onHover(bool hovered) {
+    if (!hovered && hover_ != -1) {
+        hover_ = -1;
+        invalidate();
+    }
+}
+
 bool MusicPhrase::onPointer(const ui::PointerEvent& e) {
     using Type = ui::PointerEvent::Type;
     if (e.type == Type::Wheel) return false;

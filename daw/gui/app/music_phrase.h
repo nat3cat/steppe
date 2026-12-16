@@ -24,6 +24,7 @@ class MusicPhrase final : public ui::Node {
     void setLine(int line);
     void paint(ui::Canvas& canvas) override;
     bool onPointer(const ui::PointerEvent& e) override;
+    void onHover(bool hovered) override;
     ui::Hint hintAt(ui::Point point) const override;
     std::string valueText() const override;
 

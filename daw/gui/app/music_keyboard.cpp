@@ -20,7 +20,7 @@ bool black(int k) {
 MusicKeyboard::MusicKeyboard() : Node("music.keys", ui::Role::Custom) {
     focusable = interactive = true;
     layout.height = ui::SizeRule::fixed(52);
-    hint.name = "Strike closer to the bottom for a louder note. Use the arrows to change keys.";
+    hint.name = "Instrument keyboard";
 }
 
 std::string MusicKeyboard::pitchName(int key) {
@@ -36,9 +36,22 @@ void MusicKeyboard::setMap(const std::string& voice, std::bitset<128> keys) {
     keys_ = keys;
     selected_ = keys_.all() ? 60 : next(-1, 1);
     first_ = keys_.all() ? 48 : std::clamp((selected_ / 12) * 12, 0, 108);
-    hover_ = playing_ = -1;
-    dragging_ = false;
+    playing_ = -1;
+    endGesture();
     invalidate();
+}
+
+void MusicKeyboard::endGesture() {
+    dragging_ = false;
+    wheel_ = 0;
+    onHover(false);
+}
+
+void MusicKeyboard::onHover(bool hovered) {
+    if (!hovered && hover_ != -1) {
+        hover_ = -1;
+        invalidate();
+    }
 }
 
 void MusicKeyboard::setPlaying(int key) {
@@ -110,7 +123,12 @@ bool MusicKeyboard::onPointer(const ui::PointerEvent& e) {
     if (!enabled) return false;
     if (e.type == Type::Wheel) {
         if (!e.wheelY) return false;
-        shift(e.wheelY > 0 ? 1 : -1);
+        wheel_ += std::clamp(e.wheelY, -10.f, 10.f);
+        while (std::abs(wheel_) >= 1) {
+            const int direction = wheel_ > 0 ? 1 : -1;
+            shift(direction);
+            wheel_ -= static_cast<float>(direction);
+        }
         return true;
     }
     if (e.type == Type::Up || e.type == Type::Cancel) dragging_ = false;

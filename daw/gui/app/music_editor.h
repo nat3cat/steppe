@@ -100,6 +100,8 @@ class MusicEditor {
         std::string id;
         Request request;
         std::uint64_t revision;
+        std::optional<Request> preview;
+        std::uint64_t ticket = 0;
     };
 
     Status show();
@@ -120,6 +122,7 @@ class MusicEditor {
     void follow();
     void refresh();
     bool instrumentOnly() const;
+    bool auditioning(bool phraseOnly = false) const;
     void controls(const Value& list);
     void jump(int line);
     void popup(ui::Node& anchor, std::vector<ui::MenuItem> items);
@@ -167,7 +170,8 @@ class MusicEditor {
     std::vector<Change> undo_, redo_;
     std::string alert_;
     bool checkAlert_ = false, pendingControls_ = false;
-    bool reportPending_ = false;
+    bool emptyWrite_ = false;
+    Request audition_;
     std::string checkedSource_;
     std::uint64_t takeRev_ = 0, itemRev_ = 0, sourceRev_ = 0;
     std::uint64_t inputItemRev_ = 0, inputTakeRev_ = 0;

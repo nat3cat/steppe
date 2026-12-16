@@ -2591,10 +2591,15 @@ click to strike, with higher velocity towards the bottom of each key.
 With focus, Left and Right audition adjacent mapped notes, Up and Down
 page through the range and Space or Enter repeats the selection.
 Send the name, key and velocity to `music.preview` with `play:true`.
-These are isolated, one-at-a-time strikes regardless of **Loop** or
-**In mix**. With a voice and no phrase, show **Try key** and disable
-writing until the score schedules events. Installing an instrument
-remains an explicit action.
+These are isolated, one-at-a-time strikes. Changing **Loop** or **In mix**
+leaves a key strike alone. With a voice and no phrase, show **Try key**
+and disable writing until the score schedules events. Installing an
+instrument remains an explicit action. An early Preview waits for the
+current check to choose the phrase, report or mapped key. That request
+yields to a newer audition, a draft change or Stop. A key click commits
+the active numeric field before playing. Wheel motion accumulates in
+whole notches. Ending a drag while the map is disabled cannot trigger
+notes on a later hover.
 
 An optional **Report** opens a read-only view of the score's measurements
 and a JSON toggle. Display detected attacks and spectral peaks in musical
