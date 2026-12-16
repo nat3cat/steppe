@@ -3,6 +3,7 @@
 // Text notation for MIDI items. Compilation and decompilation are non-real-time.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -43,6 +44,11 @@ struct ChordSymbol {
     std::string voice;  // the voice's name; a text without a voice line has "main"
 };
 
+struct NoteOrigin {
+    std::string voice;
+    SourceLoc loc;
+};
+
 struct Compiled {
     midi::Sequence sequence;
     std::vector<midi::Meter> barMeters;
@@ -54,9 +60,23 @@ struct Compiled {
     // with no voice line has one implicit voice, declared first). A tied
     // continuation adds none, and a symbol that failed to compile adds none.
     std::vector<ChordSymbol> chords;
+    // compilePhrase only. One origin per canonical note, in the same order.
+    std::vector<NoteOrigin> origins;
 };
 
 Result<Compiled> compile(std::string_view text, const CompileContext& context = {});
+
+// A caller embedding notation in a program shares one budget across calls.
+// Work charges text, bar expansion (including copies) and note metadata.
+// Tempo, lanes, raw events, zero gates and release velocities are refused.
+struct PhraseBudget {
+    std::size_t work = 262144;
+    std::size_t notes = 16384;
+    std::function<bool()> cancelled;
+};
+
+Result<Compiled> compilePhrase(std::string_view text, const CompileContext& context,
+                               PhraseBudget& budget);
 
 struct DecompileOptions {
     std::function<midi::Meter(int bar)> meterAt;

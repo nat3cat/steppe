@@ -571,3 +571,289 @@ TEST_CASE("decompile names each note by the place at its start") {
         CHECK(contains(text, "[E4 G#4 B4]:q"));
     }
 }
+
+namespace {
+// One line per note: its start, pitch, and the voice and line:column that wrote it.
+std::string originsOf(const Compiled& c) {
+    REQUIRE(c.origins.size() == c.sequence.notes.size());
+    std::string out;
+    for (std::size_t i = 0; i < c.origins.size(); ++i) {
+        const auto& note = c.sequence.notes[i];
+        const auto& origin = c.origins[i];
+        out += std::to_string(note.start) + " " + std::to_string(note.pitch) + " " + origin.voice +
+               " " + std::to_string(origin.loc.line) + ":" + std::to_string(origin.loc.column) +
+               "\n";
+    }
+    return out;
+}
+std::string phraseOrigins(std::string_view text) {
+    PhraseBudget budget;
+    return originsOf(requireValue(compilePhrase(text, CompileContext{}, budget)));
+}
+std::string locationOf(const supple::Error& error) {
+    if (!error.loc) return "none";
+    return std::to_string(error.loc->line) + ":" + std::to_string(error.loc->column);
+}
+}  // namespace
+
+TEST_CASE("compilePhrase matches compile on the corpus or refuses what is not a note") {
+    const auto root = std::filesystem::path(NOTATION_CORPUS_DIR) / "valid";
+    int accepted = 0, refused = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(root)) {
+        if (entry.path().extension() != ".note") continue;
+        INFO(entry.path().string());
+        const auto text = readText(entry.path());
+        const auto full = requireValue(compile(text));
+        const auto& notes = full.sequence.notes;
+        const bool notesOnly =
+            !full.tempo && full.sequence.controls.empty() && full.sequence.sysex.empty() &&
+            std::all_of(notes.begin(), notes.end(),
+                        [](const auto& n) { return n.length > 0 && n.offVelocity == 0; });
+        PhraseBudget budget;
+        const auto phrase = compilePhrase(text, CompileContext{}, budget);
+        if (!notesOnly) {
+            ++refused;
+            CHECK(requireError(phrase).code == "notation.notes_only");
+            continue;
+        }
+        ++accepted;
+        REQUIRE(phrase);
+        CHECK(phrase->sequence == full.sequence);
+        CHECK(phrase->barMeters == full.barMeters);
+        CHECK(phrase->pickupTicks == full.pickupTicks);
+        CHECK(chordsOf(*phrase) == chordsOf(full));
+        CHECK(phrase->origins.size() == notes.size());
+        CHECK(full.origins.empty());
+    }
+    CHECK(accepted >= 30);
+    CHECK(refused >= 8);
+}
+
+TEST_CASE("compilePhrase origins follow the canonical note order") {
+    SUBCASE("voices interleave by start then pitch, and a chord's notes share its token") {
+        CHECK(phraseOrigins("voice high ch 1\n1: E5:q D5:q r:h\n"
+                            "voice low ch 2\n1: C3:h [C4 E4]:h\n") ==
+              "0 48 low 4:4\n0 76 high 2:4\n960 74 high 2:9\n"
+              "1920 60 low 4:9\n1920 64 low 4:9\n");
+    }
+    SUBCASE("a tied note points at its first piece") {
+        CHECK(phraseOrigins("voice lead\n1: C4:h r:q E4:q~\n2: E4:q G4:h.~\n3: G4:w\n") ==
+              "0 60 lead 2:4\n2880 64 lead 2:13\n4800 67 lead 3:9\n");
+    }
+    SUBCASE("a copied note points at the bar that wrote it") {
+        CHECK(phraseOrigins("voice lead\n1: C4:w~\n2: C4:h D4:h\n3-4 = 1-2\n") ==
+              "0 60 lead 2:4\n5760 62 lead 3:9\n7680 60 lead 2:4\n13440 62 lead 3:9\n");
+    }
+    SUBCASE("a tie carried through a copied bar is one note") {
+        CHECK(phraseOrigins("voice lead\n1: C4:w~\n2 = 1\n3: C4:w\n") == "0 60 lead 2:4\n");
+    }
+    SUBCASE("grid hits point at the start of their row's pattern") {
+        CHECK(phraseOrigins("voice drums ch 10 grid q\n1: kick x.x.\n1: snare .x.x\n"
+                            "2-3: hat x... ..x.\n4 = 1\n") ==
+              "0 36 drums 2:9\n960 38 drums 3:10\n1920 36 drums 2:9\n2880 38 drums 3:10\n"
+              "3840 42 drums 4:10\n9600 42 drums 4:10\n"
+              "11520 36 drums 2:9\n12480 38 drums 3:10\n13440 36 drums 2:9\n"
+              "14400 38 drums 3:10\n");
+    }
+    SUBCASE("an unnamed voice is main") { CHECK(phraseOrigins("1: C4:w\n") == "0 60 main 1:4\n"); }
+}
+
+TEST_CASE("compilePhrase gives identical notes the first declared voice's origin") {
+    // zed and mid write the same note; alpha's differs only in velocity and sorts first.
+    const std::string text =
+        "voice zed vel 100\n1: C4:w\nvoice alpha vel 90\n1: C4:w\nvoice mid vel 100\n1: C4:w\n";
+    PhraseBudget budget;
+    const auto out = requireValue(compilePhrase(text, CompileContext{}, budget));
+    REQUIRE(out.sequence.notes.size() == 2);
+    CHECK(out.sequence.notes[0].velocity == 90);
+    CHECK(out.sequence.notes[1].velocity == 100);
+    CHECK(originsOf(out) == "0 60 alpha 4:4\n0 60 zed 2:4\n");
+}
+
+TEST_CASE("compilePhrase uses the host's PPQ and meter") {
+    CompileContext context;
+    context.ppq = 480;
+    context.meterAt = [](int bar) { return supple::midi::Meter{bar % 2 == 0 ? 3 : 4, 4}; };
+    const std::string text = "voice lead\n1: C4:w\n2: D4:h.\n3 = 1\n4 = 2\n";
+    PhraseBudget budget;
+    const auto out = requireValue(compilePhrase(text, context, budget));
+    const auto full = requireValue(compile(text, context));
+    CHECK(out.sequence == full.sequence);
+    CHECK(out.barMeters == full.barMeters);
+    CHECK(out.sequence.length == 6720);
+    CHECK(originsOf(out) ==
+          "0 60 lead 2:4\n1920 62 lead 3:4\n3360 60 lead 2:4\n5280 62 lead 3:4\n");
+
+    const auto mismatch =
+        requireError(compilePhrase("meter 3/4\nvoice lead\n1: C4:h.\n", context, budget));
+    CHECK(mismatch.code == "notation.meter_mismatch");
+    CHECK(locationOf(mismatch) == "1:1");
+}
+
+TEST_CASE("compilePhrase reports ordinary mistakes as compile does") {
+    for (const std::string text :
+         {"voice a\n1: C4:q\n", "voice a\n1: H4:w\n", "voice a\n1: C4:w~\n",
+          "voice a\n1: C4:w\n3 = 2\n", "voice a\n1: C4:w | 3: D4:w\n",
+          "voice d grid q\n1: kick x.x\n", "voice d grid q\n1: kik x.x.\n"}) {
+        CAPTURE(text);
+        PhraseBudget budget;
+        const auto phrase = requireError(compilePhrase(text, CompileContext{}, budget));
+        const auto full = requireError(compile(text));
+        CHECK(phrase.code == full.code);
+        CHECK(phrase.code != "notation.invalid");
+        CHECK(locationOf(phrase) == locationOf(full));
+    }
+}
+
+TEST_CASE("compilePhrase refuses everything but plain notes, at the offending token") {
+    struct Case {
+        std::string text;
+        std::string location;
+    };
+    const std::vector<Case> cases = {
+        {"notation 1\n  tempo 120\nvoice a\n1: C4:w\n", "2:3"},
+        {"voice a\n1: C4:w\nlane cc 74\n1.1 64\n", "3:1"},
+        {"voice a\n1: C4:w; lane bend\n", "2:10"},  // a lane with no points is still a lane
+        {"voice a\n1: C4:w\nevents ch 2\n1.1 program 5\n", "3:1"},
+        {"voice a\n1: C4:q D4:0t r:*\n", "2:9"},
+        {"voice a\n1: C4:q D4:q:90/20 r:h\n", "2:9"},
+        {"voice a\n1: C4:h~ C4:h:90/20\n", "2:10"}};  // release on the tied continuation
+    for (const auto& [text, location] : cases) {
+        CAPTURE(text);
+        REQUIRE(compile(text));  // only the phrase rule refuses it
+        PhraseBudget budget;
+        const auto error = requireError(compilePhrase(text, CompileContext{}, budget));
+        CHECK(error.code == "notation.notes_only");
+        CHECK(locationOf(error) == location);
+        CHECK_FALSE(error.hint.empty());
+    }
+    PhraseBudget budget;
+    const auto zeroRelease =
+        requireValue(compilePhrase("voice a\n1: C4:w:90/0\n", CompileContext{}, budget));
+    CHECK(originsOf(zeroRelease) == "0 60 a 2:4\n");
+}
+
+TEST_CASE("compilePhrase stops at its note limit") {
+    struct Case {
+        std::string text;
+        std::size_t notes;  // exactly what the text needs
+    };
+    const std::vector<Case> cases = {
+        {"voice a\n1: C4:q D4:q E4:q F4:q\n", 4},
+        {"voice a\n1: [C4 E4 G4]:w\n", 3},
+        {"voice a\n1: C4:w\n2-5 = 1\n", 5},
+        {"voice d grid q\n1: kick x.xx\n", 3},
+        {"voice a\n1: C4:w\nvoice b\n1: C4:w\n", 2}};  // counted before identical notes merge
+    for (const auto& [text, notes] : cases) {
+        CAPTURE(text);
+        PhraseBudget exact;
+        exact.notes = notes;
+        CHECK(compilePhrase(text, CompileContext{}, exact));
+        CHECK(exact.notes == 0);
+        PhraseBudget tooFew;
+        tooFew.notes = notes - 1;
+        CHECK(requireError(compilePhrase(text, CompileContext{}, tooFew)).code == "notation.limit");
+    }
+    PhraseBudget budget;
+    budget.notes = 3;
+    const auto error =
+        requireError(compilePhrase("voice a\n1: C4:q D4:q E4:q F4:q\n", CompileContext{}, budget));
+    CHECK(locationOf(error) == "2:19");  // the first note past the limit
+}
+
+TEST_CASE("compilePhrase limits long and high numbered bars before expanding them") {
+    struct Case {
+        std::string text;
+        int line;  // of the statement that expands; 0 where no one statement does
+    };
+    const std::vector<Case> cases = {{"voice a\n1: C4:w\n2-100000 = 1\n", 3},
+                                     {"voice d grid w\n1-100000: kick x\n", 2},
+                                     {"voice a\n100000: C4:w\n", 2},
+                                     {"voice a\n99999: C4:w\n100000 = 99999\n", 0},
+                                     {"length 100000\nvoice a\n1: C4:w\n", 0}};
+    for (const auto& [text, line] : cases) {
+        CAPTURE(text);
+        int meterCalls = 0;
+        CompileContext context;
+        context.meterAt = [&](int) {
+            ++meterCalls;
+            return supple::midi::Meter{4, 4};
+        };
+        PhraseBudget budget;
+        budget.work = 64;
+        const auto error = requireError(compilePhrase(text, context, budget));
+        CHECK(error.code == "notation.limit");
+        CHECK(meterCalls < 1000);  // it stopped early instead of walking every bar
+        REQUIRE(error.loc.has_value());
+        if (line != 0) CHECK(error.loc->line == line);
+    }
+}
+
+TEST_CASE("compilePhrase charges a copy for what the copied bar holds") {
+    // Rests only, so nothing but the copied tokens can make the dense bar cost more.
+    std::string dense = "voice a\n1:";
+    for (int i = 0; i < 16; ++i) dense += " r:s";
+    dense += "\n2-1001 = 1\n";
+    PhraseBudget measured;
+    const auto before = measured.work;
+    REQUIRE(compilePhrase("voice a\n1: r:w\n2-1001 = 1\n", CompileContext{}, measured));
+    PhraseBudget budget;
+    budget.work = before - measured.work + 10000;  // 1000 copies of 15 more tokens need more
+    const auto error = requireError(compilePhrase(dense, CompileContext{}, budget));
+    CHECK(error.code == "notation.limit");
+    CHECK(locationOf(error) == "3:1");
+}
+
+TEST_CASE("compilePhrase debits one budget across calls") {
+    const std::string text = "voice a\n1: C4:q D4:q E4:q F4:q\n";
+    SUBCASE("notes") {
+        PhraseBudget budget;
+        budget.notes = 8;
+        REQUIRE(compilePhrase(text, CompileContext{}, budget));
+        CHECK(budget.notes == 4);
+        REQUIRE(compilePhrase(text, CompileContext{}, budget));
+        CHECK(budget.notes == 0);
+        const auto error =
+            requireError(compilePhrase("voice b\n1: G4:w\n", CompileContext{}, budget));
+        CHECK(error.code == "notation.limit");
+        CHECK(locationOf(error) == "2:4");
+    }
+    SUBCASE("work") {
+        PhraseBudget measured;
+        const auto before = measured.work;
+        REQUIRE(compilePhrase(text, CompileContext{}, measured));
+        REQUIRE(measured.work < before);
+        const auto cost = before - measured.work;
+
+        PhraseBudget budget;
+        budget.work = 2 * cost - 1;  // one unit short of two calls
+        REQUIRE(compilePhrase(text, CompileContext{}, budget));
+        CHECK(budget.work == cost - 1);
+        CHECK(requireError(compilePhrase(text, CompileContext{}, budget)).code == "notation.limit");
+    }
+}
+
+TEST_CASE("compilePhrase reports cancellation") {
+    SUBCASE("already cancelled") {
+        PhraseBudget budget;
+        budget.cancelled = [] { return true; };
+        const auto error =
+            requireError(compilePhrase("voice a\n1: C4:w\n", CompileContext{}, budget));
+        CHECK(error.code == "job.cancelled");
+    }
+    SUBCASE("cancelled while copying bars") {
+        int polls = 0;
+        PhraseBudget budget;
+        budget.work = 10000000;  // leaves cancellation as the only reason to stop
+        budget.cancelled = [&] { return ++polls >= 10; };
+        const auto error = requireError(
+            compilePhrase("voice a\n1: C4:w\n2-10000 = 1\n", CompileContext{}, budget));
+        CHECK(error.code == "job.cancelled");
+        CHECK(polls < 100);
+    }
+    SUBCASE("a callback that never cancels changes nothing") {
+        PhraseBudget budget;
+        budget.cancelled = [] { return false; };
+        CHECK(compilePhrase("voice a\n1: C4:w\n", CompileContext{}, budget));
+    }
+}

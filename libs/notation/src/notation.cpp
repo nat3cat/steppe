@@ -16,6 +16,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 namespace supple::notation {
@@ -141,20 +142,28 @@ struct Events {
 
 class Compiler {
   public:
-    Compiler(std::string_view source, const CompileContext& context)
-        : context_(context), lines_(lex(source)) {
+    Compiler(std::string_view source, const CompileContext& context, PhraseBudget* budget = nullptr)
+        : context_(context), budget_(budget) {
+        if (!budget_ || spend(source.size(), Token{"", 1, 1})) lines_ = lex(source);
         result_.sequence.ppq = context.ppq.value_or(960);
     }
 
     Result<Compiled> run() {
+        if (halt_) return std::move(*halt_);
         if (result_.sequence.ppq < 1 || result_.sequence.ppq > 32767) {
             add("syntax", "Invalid host PPQ.", Token{"ppq", 1, 1}, "Use PPQ 1..32767.");
             return errorResult();
         }
         parseStructure();
+        if (halt_) return std::move(*halt_);
         if (!errors_.empty()) return errorResult();
         const int meterLimit = std::max(maxBar_, length_ ? length_->first + 1 : 1);
+        const auto& extent =
+            length_ && length_->first + 1 >= maxBar_ ? lengthToken_ : lastBarToken_;
+        if (budget_ && !spend(8 * static_cast<std::size_t>(meterLimit), extent))
+            return std::move(*halt_);
         for (int bar = 1; bar <= meterLimit; ++bar) {
+            if (budget_ && bar % 128 == 0 && !spend(0, extent)) return std::move(*halt_);
             const auto m = meter(bar);
             if (!validMeter(m) ||
                 (std::int64_t(result_.sequence.ppq) * 4 * m.numerator) % m.denominator != 0) {
@@ -166,7 +175,10 @@ class Compiler {
             }
         }
         if (!errors_.empty()) return errorResult();
-        for (auto& voice : voices_) compileVoice(voice);
+        for (auto& voice : voices_) {
+            compileVoice(voice);
+            if (halt_) return std::move(*halt_);
+        }
         // Voices compile in declaration order, so a stable sort by tick keeps the
         // earlier-declared voice first at one tick.
         std::stable_sort(
@@ -194,6 +206,7 @@ class Compiler {
             result_.sequence.length = barStart(maxBar_ + 1);
             if (!errors_.empty()) return errorResult();
             while (result_.sequence.length < eventEnd && maxBar_ < 100000) {
+                if (budget_ && !spend(8, extent)) return std::move(*halt_);
                 const auto span = internal::barTicks(meter(++maxBar_), result_.sequence.ppq);
                 if (span > std::numeric_limits<std::int64_t>::max() - result_.sequence.length) {
                     add("bad_duration", "Item length overflows tick time.", lengthToken_,
@@ -208,12 +221,17 @@ class Compiler {
                 "Increase the length header to include the last event.");
         if (!errors_.empty()) return errorResult();
         for (int b = 1; b <= maxBar_; ++b) result_.barMeters.push_back(meter(b));
-        result_.sequence.canonicalize();
+        if (budget_)
+            canonicalizePhrase();
+        else
+            result_.sequence.canonicalize();
         return std::move(result_);
     }
 
   private:
     const CompileContext& context_;
+    PhraseBudget* budget_;
+    std::optional<Error> halt_;
     std::vector<Statement> lines_;
     Compiled result_;
     std::vector<Error> errors_;
@@ -223,9 +241,58 @@ class Compiler {
     midi::Meter firstMeter_{};
     std::map<int, midi::Meter> meterChanges_;
     std::optional<std::pair<int, std::int64_t>> length_;
-    Token lengthToken_{"length", 1, 1};
+    Token lengthToken_{"length", 1, 1}, lastBarToken_{"", 1, 1};
     int maxBar_ = 0;
     int lastMeterBar_ = 0;
+
+    // Input bytes alone cannot bound a copy range. Charge the expanded
+    // rows before materializing them and all notes before MIDI deduplication.
+    bool spend(std::size_t work, const Token& at) {
+        const bool stop = budget_->cancelled && budget_->cancelled();
+        if (stop || work > budget_->work) {
+            halt_ =
+                Error(stop ? "job.cancelled" : "notation.limit",
+                      stop ? "Phrase compilation cancelled." : "Phrase expansion limit reached.",
+                      std::to_string(at.line) + ":" + std::to_string(at.column),
+                      stop ? "Try again when ready." : "Use fewer bars or shorter repetitions.");
+            halt_->loc = SourceLoc{at.line, at.column};
+            return false;
+        }
+        budget_->work -= work;
+        return true;
+    }
+
+    bool markNote(const Voice& voice, const Token& at) {
+        if (!spend(voice.name.size(), at)) return false;
+        if (!budget_->notes) {
+            halt_ = Error("notation.limit", "Phrase note limit reached.",
+                          std::to_string(at.line) + ":" + std::to_string(at.column),
+                          "Use fewer notes or split the score across items.");
+            halt_->loc = SourceLoc{at.line, at.column};
+            return false;
+        }
+        --budget_->notes;
+        result_.origins.push_back({voice.name, {at.line, at.column}});
+        return true;
+    }
+
+    void canonicalizePhrase() {
+        // Match by the finished note, after ties. Keep the first origin
+        // when two voices generate the same note. MIDI owns the sort order.
+        auto identity = [](const midi::Note& note) {
+            return std::tuple{note.start, note.length,   note.channel,
+                              note.pitch, note.velocity, note.offVelocity};
+        };
+        auto& notes = result_.sequence.notes;
+        std::map<decltype(identity(midi::Note{})), std::size_t> first;
+        for (std::size_t i = 0; i < notes.size(); ++i) first.try_emplace(identity(notes[i]), i);
+        result_.sequence.canonicalize();
+        auto origins = std::move(result_.origins);
+        result_.origins.clear();
+        result_.origins.reserve(notes.size());
+        for (const auto& note : notes)
+            result_.origins.push_back(std::move(origins[first.at(identity(note))]));
+    }
 
     void add(std::string code, std::string message, const Token& at, std::string hint) {
         if (errors_.size() >= 50) return;
@@ -341,12 +408,18 @@ class Compiler {
 
     void parseStructure() {
         enum class Section { Header, Voice, Lane, Events } section = Section::Header;
+        std::set<std::string_view> names;
         Voice* currentVoice = nullptr;
         Lane* currentLane = nullptr;
         Events* currentEvents = nullptr;
         for (const auto& line : lines_) {
             const auto& t = line.tokens;
             const auto& head = t[0].text;
+            if (budget_ && (head == "tempo" || head == "lane" || head == "events")) {
+                add("notes_only", "A phrase cannot include a " + head + " declaration.", t[0],
+                    "Use the project tempo and write only notes, rests and drum grids.");
+                return;
+            }
             const bool barLike =
                 !head.empty() && head.front() >= '0' && head.front() <= '9' && head.back() == ':';
             if (head == "notation") {
@@ -462,10 +535,9 @@ class Compiler {
                 if (!valid)
                     add("syntax", "Invalid voice name.", t[1],
                         "Use lowercase letters, digits, and underscores.");
-                for (const auto& v : voices_)
-                    if (v.name == name)
-                        add("duplicate_voice", "Voice name is repeated.", t[1],
-                            "Give each voice a distinct name.");
+                if (!names.insert(name).second)
+                    add("duplicate_voice", "Voice name is repeated.", t[1],
+                        "Give each voice a distinct name.");
                 voices_.push_back({});
                 currentVoice = &voices_.back();
                 currentVoice->name = name;
@@ -585,6 +657,7 @@ class Compiler {
                 voices_.push_back({});
                 currentVoice = &voices_.back();
                 currentVoice->name = "main";
+                names.insert("main");
                 section = Section::Voice;
             }
             if (section == Section::Voice && currentVoice) {
@@ -597,6 +670,9 @@ class Compiler {
                     if (dest->first <= currentVoice->lastBar)
                         add("bar_order", "Copied bars are out of order.", t[0],
                             "Use increasing bar numbers.");
+                    if (budget_ &&
+                        !spend(16 * static_cast<std::size_t>(dest->second - dest->first + 1), t[0]))
+                        return;
                     for (int b = dest->first; b <= dest->second; ++b) {
                         const int src = source->first +
                                         (b - dest->first) % (source->second - source->first + 1);
@@ -604,10 +680,20 @@ class Compiler {
                         if (it == currentVoice->bars.end())
                             add("copy_source", "Copy source bar was not written.", t[2],
                                 "Write the source bar before copying it.");
-                        else
+                        else {
+                            if (budget_) {
+                                std::size_t work = 0;
+                                for (const auto& row : it->second.rows) {
+                                    work += 8;
+                                    for (const auto& token : row) work += 4 + token.text.size();
+                                }
+                                if (!spend(work, t[0])) return;
+                            }
                             currentVoice->bars[b] = it->second;
+                        }
                     }
                     currentVoice->lastBar = dest->second;
+                    if (budget_ && dest->second > maxBar_) lastBarToken_ = t[0];
                     maxBar_ = std::max(maxBar_, dest->second);
                     continue;
                 }
@@ -631,6 +717,7 @@ class Compiler {
                     for (std::size_t i = 2; i < t.size(); ++i) pattern += t[i].text;
                     std::size_t offset = 0;
                     for (int b = range->first; b <= range->second; ++b) {
+                        if (budget_ && !spend(16 + t[1].text.size(), t[0])) return;
                         const auto barLength =
                             b == 0 ? result_.pickupTicks
                                    : internal::barTicks(meter(b), result_.sequence.ppq);
@@ -693,6 +780,7 @@ class Compiler {
                     }
                     currentVoice->lastBar = bar - 1;
                 }
+                if (budget_ && currentVoice->lastBar > maxBar_) lastBarToken_ = t[0];
                 maxBar_ = std::max(maxBar_, currentVoice->lastBar);
                 continue;
             }
@@ -907,6 +995,11 @@ class Compiler {
                                 off = static_cast<int>(*n);
                         }
                     }
+                    if (budget_ && (off || !*ticks)) {
+                        add("notes_only", "A phrase needs a positive gate and zero off velocity.",
+                            token, "Give the note a duration and omit the release velocity.");
+                        return;
+                    }
                     if (accent) vel = std::min(127, vel + 20);
                     auto noteLength = staccato ? std::max<std::int64_t>(1, *ticks / 2) : *ticks;
                     const auto base = barStart(bar);
@@ -943,6 +1036,7 @@ class Compiler {
                         if (symbol) result_.chords.push_back({start, *symbol, voice.name});
                         Tie next{pitches, {}, start + noteLength, token};
                         for (int p : pitches) {
+                            if (budget_ && !markNote(voice, token)) return;
                             next.indices.push_back(result_.sequence.notes.size());
                             result_.sequence.notes.push_back(
                                 {start, noteLength, static_cast<std::uint8_t>(voice.channel),
@@ -1043,6 +1137,7 @@ class Compiler {
                                 "Use a shorter hit length.");
                             continue;
                         }
+                        if (budget_ && !markNote(voice, row[1])) return;
                         result_.sequence.notes.push_back({start, voice.hitLength,
                                                           static_cast<std::uint8_t>(voice.channel),
                                                           static_cast<std::uint8_t>(pitchValue),
@@ -1178,6 +1273,11 @@ class Compiler {
 Result<Compiled> compile(std::string_view text, const CompileContext& context) {
     Compiler compiler(text, context);
     return compiler.run();
+}
+
+Result<Compiled> compilePhrase(std::string_view text, const CompileContext& context,
+                               PhraseBudget& budget) {
+    return Compiler(text, context, &budget).run();
 }
 
 }  // namespace supple::notation

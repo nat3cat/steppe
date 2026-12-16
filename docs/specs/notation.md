@@ -494,6 +494,23 @@ std::string durationText(std::int64_t ticks, int ppq);
   - a copy line, whose repeated bars give entries;
   - two voices declared in one order with events written in the other.
 
+**Notation in a music program.** `compilePhrase(text, context, budget)`
+uses the same compiler and canonical MIDI order as `compile`. Its
+`Compiled::origins` holds one `NoteOrigin` per returned note. Each has
+a voice name and a one-based `SourceLoc` at the original note, chord
+or grid pattern. Ties and bar copies keep that origin. Identical notes
+keep the first origin in voice order. Ordinary `compile` leaves the
+vector empty.
+
+A phrase has no controller or raw event lanes, tempo declaration, zero
+gates or nonzero note-off velocities. Violations give `notation.notes_only`.
+Share a mutable `PhraseBudget` across calls to bound work even when a
+program throws the notes away. Its defaults are 16,384 attacks before
+deduplication and 262,144 units for input bytes, bar expansion, copied
+tokens and voice names. Debit before making copies. Exhaustion gives
+`notation.limit`. An optional cancellation callback gives `job.cancelled`.
+These limits apply only to the embedded entry point.
+
 ### C.1 Errors
 
 All errors are `supple::Error` with `code` `notation.*`, `loc` (line,
