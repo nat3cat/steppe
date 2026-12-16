@@ -562,6 +562,28 @@ TEST_CASE_FIXTURE(PreviewRig,
     CHECK(hear(args) == hear(select(item, {0}, "mm", j(R"({"tail_seconds":0})"))));
     args["pass"] = 0;
     refuses(args, "midi.preview");
+
+    // When the item includes its own strike, favour it over a 25 ms
+    // tail. Explicitly requesting the preceding cycle still hears the tail.
+    change = requireValue(app->beginTransaction(kTest, "Shorten the overhang"));
+    app->txn().modify<model::MidiSource>(midi, [](auto& src) {
+        auto& seq = src.sequence;
+        seq.notes[0].length = seq.ppq + seq.ppq / 20;
+    });
+    REQUIRE(app->commitTransaction(change));
+    run("item.set", Value::object({{"item", item}, {"length", 8}}));
+    auto automatic = select(item, {0}, "mm");
+    automatic["tail_seconds"] = 0;
+    auto complete = run("midi.preview", automatic);
+    CHECK(complete["pass"] == 0);
+    CHECK(complete["start_beat"].asDouble() == 3);
+    CHECK(complete["frames"] == 25200);
+    CHECK((hear(automatic) == hear(args)));
+    args["pass"] = -1;
+    auto edge = run("midi.preview", args);
+    CHECK(edge["pass"] == -1);
+    CHECK(edge["start_beat"].asDouble() == 0);
+    CHECK(edge["frames"] == 1200);
 }
 
 TEST_CASE("midi preview: only the current audition can start after rendering") {

@@ -61,7 +61,8 @@ Error outside() {
 }
 
 // The requested pass is the one shown in the roll. Otherwise use the
-// earliest pass that contains the whole selection, including chased notes.
+// first normal pass containing the selection. The opening tail is useful
+// for a short item, but it can be a tiny fraction of the intended strike.
 Result<Passage> itemPass(const model::Session& song, Id id, std::size_t count,
                          std::optional<int> pass) {
     const auto span = model::itemSpan(song, *song.items.find(id));
@@ -74,6 +75,7 @@ Result<Passage> itemPass(const model::Session& song, Id id, std::size_t count,
         period.pass = n.pass;
         period.add(std::max(span.startBeat, n.songBeat), n.endBeat);
     }
+    std::optional<Passage> edge;
     for (auto it = passes.begin(); it != passes.end(); ++it) {
         auto& p = it->second;
         if ((pass && *pass != p.pass) || p.count != count) continue;
@@ -83,11 +85,14 @@ Result<Passage> itemPass(const model::Session& song, Id id, std::size_t count,
             break;
         // Two or more notes may already be sounding at the cut. If
         // another pass begins there too, it leaves no isolated window.
-        if (p.next > p.first) return p;
+        if (p.next <= p.first) continue;
+        if (pass || p.pass >= 0) return p;
+        edge = p;
     }
     if (heard.size() > limit)
         return Error("midi.preview", "too many repetitions to find this pass", "/pass",
                      "choose an earlier pass or shorten the item");
+    if (edge) return *edge;
     return outside();
 }
 
@@ -365,8 +370,9 @@ void registerMidiPreview(cmd::Registry& registry) {
         "Hear selected notes through their take and track, with layers, controllers, faders "
         "and automation. Ignores mute gates on that track and incoming MIDI sends. "
         "Omits downstream sends and master processing. A clip "
-        "launches once at beat zero. Uses the first pass containing the selection unless you give "
-        "pass. Give a word as in midi.edit to try it, or omit word to hear the current turns. "
+        "launches once at beat zero. Without pass, tries passes from zero in order, then notes "
+        "held over the opening edge if no pass contains the selection. "
+        "Give a word as in midi.edit to try it, or omit word to hear the current turns. "
         "play true uses the running device, otherwise returns a preview file. job true renders "
         "in the background. Returns peak, seconds, frames, changed note count and any warnings.";
     c.args =

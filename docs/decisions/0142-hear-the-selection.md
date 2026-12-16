@@ -74,7 +74,9 @@ gates on the selected strip, including its take, group and mute
 automation. Keep gates on other members of the same group. A pass
 hears any sustain or effects left by earlier passes of the chosen
 notes. A note held over the start from the preceding cycle can be
-the only thing the item plays.
+the only thing the item plays. Unless the musician asks for that
+fragment, prefer the earliest pass from zero containing the whole
+selection. That way a brief tail cannot displace the next attack.
 
 Check plug-in load preferences again before starting a device
 audition. A musician can disable a layer without editing the song.

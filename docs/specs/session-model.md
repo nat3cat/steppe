@@ -1709,9 +1709,10 @@ and naming. All `edit` unless marked (q) query or (a) action.
       with no instrument can be silent. Unfreeze before auditioning.
     - A timeline item starts processing at its beginning. Trim the result
       to the first attack, including notes chased at the item edge. Give
-      a zero-based loop `pass` or use the first one containing the entire
-      selection. Pass `-1` is a held note crossing the opening edge from
-      the preceding cycle. Earlier passes of the selected notes can
+      a zero-based loop `pass` or use the first one from zero containing
+      the entire selection. Pass `-1` is music held across the opening
+      edge from the preceding cycle. Pick it automatically only if no
+      later pass fits the selection. Earlier passes of the selected notes can
       leave tails or ring under sustain, as on the track. A clip
       launches once at song beat zero from the start
       of its play window and refuses `pass`. Stop at the last selected

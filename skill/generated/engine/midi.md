@@ -538,7 +538,7 @@ Result:
 
 Hear selected notes on their own track, optionally trying a word.
 
-Hear selected notes through their take and track, with layers, controllers, faders and automation. Ignores mute gates on that track and incoming MIDI sends. Omits downstream sends and master processing. A clip launches once at beat zero. Uses the first pass containing the selection unless you give pass. Give a word as in midi.edit to try it, or omit word to hear the current turns. play true uses the running device, otherwise returns a preview file. job true renders in the background. Returns peak, seconds, frames, changed note count and any warnings.
+Hear selected notes through their take and track, with layers, controllers, faders and automation. Ignores mute gates on that track and incoming MIDI sends. Omits downstream sends and master processing. A clip launches once at beat zero. Without pass, tries passes from zero in order, then notes held over the opening edge if no pass contains the selection. Give a word as in midi.edit to try it, or omit word to hear the current turns. play true uses the running device, otherwise returns a preview file. job true renders in the background. Returns peak, seconds, frames, changed note count and any warnings.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
