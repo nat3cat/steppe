@@ -76,6 +76,7 @@ struct Entry {
     Value row = Value::object();
     std::optional<CurveCommit> curve;
     std::optional<Performance> performance;
+    std::vector<std::size_t> answers;
 
     explicit Entry(std::size_t i) : index(i) {}
     Operation operation() const { return args.item ? Operation::Write : Operation::Automate; }
@@ -181,6 +182,16 @@ Result<Revision> plan(EngineApp& host, const Change& change,
         auto resolved = resolve(host, change, inputs, ids, e);
         if (!resolved) e.error = e.locate(resolved.error());
     }
+    // A saved part stays frozen even when the same operation revises
+    // its source. The check must describe its status after that change.
+    for (auto& e : result.entries) {
+        if (e.error || !e.work->item || !e.args.expectMidiHash) continue;
+        for (const auto& other : result.entries) {
+            if (other.error) continue;
+            const auto& part = other.work->recipe.part;
+            if (part && part->item == e.work->item) e.answers.push_back(other.index);
+        }
+    }
     return result;
 }
 
@@ -206,7 +217,7 @@ Status check(Revision& group, Entry& e, const Cancel& cancel) {
                      "keep each score's output kind or use music.write on one item");
     e.row["after"] = Value::object();
     for (const auto& c : score.controls) e.row["after"][c.name] = c.value;
-    if (work.partInfo) e.row["part"] = *work.partInfo;
+    if (work.partInfo && !e.row.find("part")) e.row["part"] = *work.partInfo;
     if (work.lane) {
         auto curve = drawCurve(work, score);
         if (!curve) return curve.error();
@@ -222,10 +233,20 @@ Status check(Revision& group, Entry& e, const Cancel& cancel) {
                                             {"code_notes", edits.codeNotes},
                                             {"unchanged", edits.unchanged}});
         }
-        if (!group.dry) {
+        if (!group.dry || !e.answers.empty()) {
             auto take = stageTake(work, *program, cancel);
             if (!take) return take.error();
-            e.performance = std::move(*take);
+            if (group.dry) {
+                model::EditTxn preview(work.snapshot, work.snapshot.version);
+                auto placed = putTake(work.snapshot, preview, take->edit);
+                if (!placed) return placed.error();
+                const auto after = preview.preview();
+                for (const auto index : e.answers) {
+                    auto& answer = group.entries[index];
+                    answer.row["part"] = describePart(after, *answer.work->recipe.part);
+                }
+            } else
+                e.performance = std::move(*take);
         }
     } else {
         // Fit the tempo history, too. A dry run should spot a song with
@@ -319,6 +340,10 @@ Result<Value> apply(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& or
                 e.row["take"] = (*made)["take"];
             }
         }
+        const auto written = host.view();
+        for (auto& e : group.entries)
+            if (const auto& part = e.work->recipe.part)
+                e.row["part"] = describePart(written, *part);
         return report(group);
     });
     if (installed) created.files.clear();

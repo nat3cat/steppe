@@ -457,6 +457,10 @@ Choose one or more of the following changes.
   this operation only. A missing part, a stale hash or selecting a
   source and a score that would read it in the same change is a row
   error. Finish edits to a performance before refreshing its answers.
+  Without refresh a group may include both the MIDI score and its
+  answers. Each answer keeps its saved copy. Its reported status is
+  relative to the proposed source on a successful check and to the
+  new active take after the write.
 
 Every score retains its output kind. MIDI always uses `edits:"keep"`,
 including the usual lane and conflict rules. An unavailable original,

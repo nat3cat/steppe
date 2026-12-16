@@ -589,4 +589,35 @@ TEST_CASE_FIXTURE(
     CHECK(dry(level(song, .75))["ready"] == true);
 }
 
+TEST_CASE_FIXTURE(ReviseRig, "music revise: a frozen answer reports the status of the new source") {
+    const auto keys = write(kKeys, 0, 4);
+    const auto answer =
+        ask("music.write", Value::object({{"track", "tr_1"},
+                                          {"position", 5},
+                                          {"length", 4},
+                                          {"source", R"lua(local level=control("Level",.5,0,1)
+for _,n in ipairs(part()) do play(sine(pitch)*decay(.1),n.beat,n.key,.5,level) end)lua"},
+                                          {"part", keys}}))["item"]
+            .asString();
+    const auto saved = get(answer)["part"]["hash"];
+    auto items = Ids{keys, answer};
+    std::size_t at = 1;
+    double change = .9;
+    SUBCASE("source first") {}
+    SUBCASE("answer first") {
+        items = {answer, keys};
+        at = 0;
+    }
+    SUBCASE("same source notes in a new take") { change = .5; }
+    const auto args = level(items, change);
+    auto checked = dry(args), written = revise(args);
+    auto actual = get(answer)["part"];
+    CHECK(actual["status"] == (change == .5 ? "current" : "changed"));
+    CHECK(actual["hash"] == saved);
+    REQUIRE(checked["scores"].at(at).find("part"));
+    REQUIRE(written["scores"].at(at).find("part"));
+    CHECK(*checked["scores"].at(at).find("part") == actual);
+    CHECK(*written["scores"].at(at).find("part") == actual);
+}
+
 }  // namespace
