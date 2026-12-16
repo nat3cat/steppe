@@ -167,6 +167,36 @@ def check_stairwell(run, item):
         raise AssertionError("All nine echoes must reach the roll, three running backwards")
 
 
+def check_endings(run):
+    """Try the edits in the empty studio. Leave the delivered takes alone."""
+    run("tempo.set", points=[dict(beat=0, bpm=84)])
+    track = run("track.add", name="Practice")["track"]
+
+    def sing(program, **controls):
+        return run("music.write", source=program, track=track, controls=controls,
+                   length=12, position=0, seed=381)["item"]
+
+    def last(lead, key):
+        heard = run("music.check", source=source("listen"), input=lead, length=12)["report"]["Last"]
+        if heard[0] != key:
+            raise AssertionError(f"Expected {key}, heard {heard}")
+        return heard[1]
+
+    last(sing(source("lead"), Flight=1, Step=-7), 57)
+    third = sing(source("lead"), Flight=3, Step=-5, Late=.34, Stay=.54)
+    for beats in (6, 5):
+        run("item.set", item=third, length=beats)
+        if abs(last(third, 61) - beats) > .02:
+            raise AssertionError("The band missed a held note at the cut")
+    last(sing("play(sine(pitch),0,60,1,.4)\nplay(sine(pitch),2,66,1,.05)"), 66)
+    fourth = sing(source("lead"), Flight=4, Late=.4, Stay=.55, Open=.392,
+                  Air=.224, Depth=1.081, Flutter=.27, Lean=-.52)
+    last(fourth, 59)
+    for name in ("hall", "reed", "notes"):
+        run("music.check", input=fourth, source=source(name), controls=dict(Flight=4), length=12)
+    print("Low, trimmed, quiet and late endings checked.")
+
+
 def build(engine: Path, path: Path):
     # Limit discovery to the player from this build, even on a studio machine.
     player = next((p / "plugins/clap/Script Player.clap" for p in engine.parents
@@ -200,6 +230,7 @@ def build(engine: Path, path: Path):
             if strike(run, key, **voice) != expected:
                 raise AssertionError(f"A key changed on {voice['voice_file']}")
         print(f"{len(band)} playable instruments in an empty studio.")
+        check_endings(run)
 
 
 if __name__ == "__main__":

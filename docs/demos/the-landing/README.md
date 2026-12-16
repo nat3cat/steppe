@@ -67,10 +67,16 @@ first. The other players get its recorded take. They have no access
 to its tune or knob settings.
 
 [Listen](listen.lua) looks for gaps in 10 ms steps. For each syllable
-it measures the strongest pitch near the middle, clear of the bend
-at the start. The last note and its end time set the reply. Open one
-of the answers, click **Report…** and inspect `Last` for the MIDI key, end beat and
-reply beat. `Words` holds the individual readings.
+it takes the lowest of the strong pitches, since the singer's
+overtones can ring louder than her note. On a long vowel it listens
+several times near the end to allow for vibrato. The end of a trimmed
+take counts as a breath too.
+
+Try a solo line with gaps between the words. Let the last vowel settle
+and leave a little over five beats for the answer. With a very joined
+line or a lot of room sound, the echo can hear several syllables as
+one. Open an answer, click **Report…** and check `Last` for the MIDI
+key, end beat and reply beat. `Words` holds the individual readings.
 
 The [echo](hall.lua) cuts the last two syllables into pieces. The
 [reed](reed.lua) takes the pitch, the [bass](notes.lua) puts it in
@@ -80,7 +86,8 @@ keep walking through it all.
 
 In the third flight the singer comes in .34 beats later, holds the
 last note .54 beats longer and drops five semitones. The reply moves
-from beat 5.67 to 6.55. I moved the last bass pickup earlier by hand. It stays there through the update.
+from beat 5.69 to 6.58. I moved the last bass pickup earlier by hand.
+It stays there through the update.
 
 ## Build and verify
 
@@ -96,4 +103,5 @@ It closes the writing studio, brings the bass into a clean studio,
 updates the four answers together and saves with history. A third
 studio checks both mixes through Undo and Redo and copies the echo
 to the piano roll. A fourth plays one test key on every exported
-instrument and compares the sound with the song's own voice.
+instrument and compares the sound with the song's own voice. It also
+tries low, quiet and late endings and cuts a take mid-vowel.

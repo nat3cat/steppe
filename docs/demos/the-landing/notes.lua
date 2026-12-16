@@ -24,5 +24,6 @@ note(enter+.02,  root, .51,98)
 note(enter+.785, root + (flight==3 and 7 or -5), .74,73)
 note(enter+1.8,  root, .31,84)
 note(enter+2.56, root+7, .22,55)
-note(enter+2.89, root, flight==4 and 2.53 or 1.28,96)
+local hold = flight==4 and 2.53 or 1.28
+note(enter+2.89, root, math.min(hold, beats-enter-2.9),96)
 if flight < 4 then note(11.32,35,.39,58) end

@@ -30,7 +30,7 @@ elseif f<3 then
     play(reed,enter+3.71,h-14,.51,{gain=.114,pan=.14})
     play(reed,enter+4.27,h-17,.55,{gain=.085,pan=-.06})
 else
-    play(reed,enter+4.46,h,.68,{gain=.043,pan=.14})
+    play(reed,enter+4.46,h,math.min(.68, beats-enter-4.47),{gain=.043,pan=.14})
     play(reed,enter+3.79,h-14,.79,{gain=.097,pan=-.23})
     play(reed,enter+3.88,h-7,1,{gain=.058,pan=.32})
 end
