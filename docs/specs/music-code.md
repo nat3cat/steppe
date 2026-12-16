@@ -286,7 +286,7 @@ draft temporarily remove a control without forgetting its setting.
 | `music.preview` | Score alone, one dry `event`, an instrument `key` or the proposed change in the arrangement. By default a synchronous call returns an inline audio descriptor for MCP and a 48 kHz MP3 in `renders/auditions`. `preview:false` selects project-rate float WAV. `play:true` uses a prepared in-memory audition on the running device, optionally in a loop. A subsequent audition or Stop supersedes a pending one. |
 | `music.write` | New item on a channel, new channel with an item, or new active take on an existing item. Each write is one undo step. Earlier takes, including hand edits, remain available. |
 | `music.automate` | Draw a new item over an `env` or regenerate an `automation_item`. The lane and the points are described below. |
-| `music.instrument` | Checked DSP source, a portable instrument file, a library installation or a new channel running Script Player. `copy_notes:true` on a new channel copies just the notes of the named voice to independent MIDI. |
+| `music.instrument` | Checked DSP source, a portable instrument file, a library installation, a new channel running Script Player or a revision of a track instrument. `copy_notes:true` on a new channel copies just the notes of the named voice to independent MIDI. |
 
 For a background action use `job:true` and follow its ID with `job.get`.
 The worker compiles, renders and prepares the result against a snapshot.
@@ -666,6 +666,37 @@ two sources, recording path, file size and modification time still agree.
 A successful sampler export reports `includes_recording:true`. Reinstall from the score or a portable file
 to recover a missing source. Project playback is independent of the
 presence of `voice.lua`. See [ADR-0129](../decisions/0129-instrument-revisions.md).
+
+### Revise the instrument on its track
+
+`music.instrument` with `target:"fx"` requires `fx` and `fx_hash`
+from a recent `music.check`. The effect must be an editable generated
+instrument on the main chain of an unfrozen track. An item or
+`copy_notes:true` is invalid. A patch changes the independent source
+with the player's current knob and keyboard settings. A full `source`
+supplies its own defaults. An explicit `input` replaces the recording.
+
+Check the revised voice against the original, then check again against
+the current session at publication. Each parameter used by an envelope,
+modulation route or MIDI learn binding must keep its key, display name
+and range, even with the connection disabled. Otherwise return
+`music.connected` naming the connection and parameter. Warn about a
+reduced keyboard. A missing sidecar or an unreadable or uneditable
+replacement stops the edit.
+
+Return `fx`, `track`, `plugin`, `previous_fx_hash`, `fx_hash`
+and `changed`. Keeping the same script and settings makes no history
+step. Otherwise record `music.instrument.commit`, a single edit of the
+plug-in reference and patch. Leave the chain, effects, MIDI, label, wet
+level, bypass, pins and external assignments alone. Preserve private
+preset metadata locally. Held voices may be cut. Undo restores the
+previous sound. Both library installations remain available.
+
+Branch replay checks the stored sound fingerprint and connections against
+the current head. It can keep independent mixer changes. A concurrent
+change to the sound, or a new connection to an incompatible key, conflicts.
+The recorded edit never installs code, loads a patch into a plug-in or
+evaluates Lua. See [ADR-0130](../decisions/0130-revise-a-playing-voice.md).
 
 ## Working from a MIDI part
 

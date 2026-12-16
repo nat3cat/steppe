@@ -5,12 +5,25 @@
 #include "command_helpers.h"
 
 namespace supple::engine::music_code {
+// A control can keep its spelling but acquire a different suffix when a
+// second knob has the same normalized key. A connection needs all three
+// of its name, key and range to survive a revision.
+struct Knob {
+    std::string name;
+    double minimum, maximum;
+    bool operator==(const Knob&) const = default;
+};
+using Panel = std::map<std::string, Knob>;
+Panel instrumentPanel(const music::Instrument& voice, const music::Score& score);
+
 struct VoiceFile {
     std::string hash, instrument, source;
     int seed = 1;
     std::shared_ptr<const audio::AudioData> sound;
     std::vector<std::uint8_t> wav;
     model::MediaSource media;
+    Panel panel;
+    std::vector<int> mappedKeys;
 };
 // The dispatcher captures the settings once. Only the worker reads the
 // generated script, the matching standalone voice and its local sample.

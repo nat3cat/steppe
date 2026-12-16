@@ -97,11 +97,17 @@ struct Live {
     std::vector<std::uint8_t> material;
     std::string materialHash;
     std::string origin;
+    std::vector<std::string> compatible;  // keys safe for existing connections
     std::optional<Export> file;
     std::optional<model::MidiSource> phrase;
     json::Value params = json::Value::object();
     std::vector<std::string> warnings;
 };
+Status prepareRevision(const Request& work, const music::Score& score, Live& live);
+Status checkRevision(const model::Session& song, Id fx, const std::vector<std::string>& compatible);
+Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
+                        const Request& work, const Live& live, json::Value& result);
+void registerRevision(cmd::Registry& registry);
 Result<Live> prepareLive(const music::Program& program, const std::string& name,
                          const std::string& target, bool copyNotes, double length);
 Result<json::Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,

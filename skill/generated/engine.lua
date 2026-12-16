@@ -1551,6 +1551,12 @@ q = nil
 ---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
 ---@field job? boolean (default: false)
 
+---@class Steppe.music_instrument_commit_args
+---@field fx string
+---@field basis_hash string
+---@field sound table
+---@field compatible string[]
+
 ---@class Steppe.music_library_get_args
 ---@field name string Program name without .lua.
 ---@field part? string (default: "all")
@@ -3211,6 +3217,9 @@ q = nil
 
 ---@class Steppe.music.automation
 ---@field commit fun(args: Steppe.music_automation_commit_args): table Attach verified automation points and their source without running it.
+
+---@class Steppe.music.instrument
+---@field commit fun(args: Steppe.music_instrument_commit_args): table Install one recorded instrument revision on its existing FX.
 
 ---@class Steppe.music.library
 ---@field get fun(args: Steppe.music_library_get_args): table Read editable music source and settings, or just its functions.

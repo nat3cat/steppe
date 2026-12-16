@@ -711,6 +711,30 @@ Keep their script folder together. If an older instrument lacks the
 separate source, install it again from the original program. A sampler
 needs its own installed recording.
 
+### Change just this player's instrument
+
+The left and right hands use the same glass piano on separate tracks.
+To make the left hand darker, get that instance's `fx`, `source` and
+`fx_hash` as above. Suppose a high partial in the extracted voice reads
+`sine(pitch * 2.71)`. Try reducing its level with a small patch.
+
+```json
+{"fx":"fx_1","patch":[{"old":"sine(pitch * 2.71)","new":"sine(pitch * 2.71) * .4"}],"key":45}
+```
+
+Add the returned `fx_hash` to those arguments and run `music.preview`.
+Try a soft and a hard key. When you like it, remove the key and velocity,
+set `target:"fx"` and call `music.instrument` with the same patch and
+hash. It returns the same effect ID and a fresh `fx_hash`. The right
+hand keeps the original piano. Check `warnings` if the keyboard map
+changed. Undo restores the old sound. Both library voices stay installed.
+
+Keep the name and range of any knob connected to a lane, modulation or
+MIDI learn. The generated key also has to stay the same. If the edit
+would disconnect a control, try the idea on a separate channel with
+`target:"track"`. To retain the player's settings, edit the code you
+just read. Supplying a whole new score uses its own defaults.
+
 ### Try a note before installing
 
 Pass `key` (`0..127`) to `music.preview` to strike one note on a named

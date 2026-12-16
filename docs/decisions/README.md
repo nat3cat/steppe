@@ -148,3 +148,4 @@ current state.
 | [0127](0127-controller-lanes.md) | Give the player a whole controller lane | Accepted |
 | [0128](0128-portable-instruments.md) | Take the instrument to another song | Accepted |
 | [0129](0129-instrument-revisions.md) | Reopen the instrument a player shaped | Accepted |
+| [0130](0130-revise-a-playing-voice.md) | Revise one instrument on its track | Accepted |

@@ -45,7 +45,7 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
         live.material = std::move(*wav);
         live.materialHash = sha256Hex(live.material);
     }
-    if ((target == "library" || target == "track") &&
+    if ((target == "library" || target == "track" || target == "fx") &&
         ((live.material.size() + 2) / 3) * 4 > (64u << 20))
         live.warnings.push_back(
             "This recording is too long for a portable instrument file. Trim it before sharing.");
@@ -172,6 +172,8 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
         if (voice.material) out["includes_recording"] = true;
         return out;
     }
+    if (live.target == "fx")
+        SUPPLE_TRY(checkRevision(host.view(), work.installed->fx, live.compatible));
     const auto path = host.scriptDir() / voice.script / (voice.script + ".cpp");
     std::error_code ec;
     fs::create_directories(host.scriptDir(), ec);
@@ -190,6 +192,7 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
     bool editable = false;
     if (!live.origin.empty()) {
         auto saved = storeOrigin(host.scriptDir(), voice, live.origin);
+        if (!saved && live.target == "fx") return saved.error();
         editable = static_cast<bool>(saved);
         if (!saved)
             live.warnings.push_back("The instrument was installed without editable source. " +
@@ -207,6 +210,10 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
         return Error("music.player", "saved " + voice.script + " but the instrument is not listed",
                      "/target",
                      "add Script Player to the plug-in search path, rescan and try again");
+    if (live.target == "fx") {
+        SUPPLE_TRY(reviseInstrument(host, bus, origin, work, live, out));
+        return out;
+    }
     return bus.transact("Make playable instrument", origin, [&]() -> Result<Value> {
         auto track = bus.execute({"track.add", Value::object({{"name", voice.name}}), origin});
         if (!track) return track.error();

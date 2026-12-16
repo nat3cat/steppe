@@ -106,6 +106,10 @@ Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<boo
         return damaged("cannot extract this instrument");
     auto voice = music::instrument(*program, file.instrument);
     if (!voice) return voice.error();
+    if (installed) {
+        file.panel = instrumentPanel(*voice, score);
+        file.mappedKeys = voice->mappedKeys;
+    }
     if (score.controls.size() != voice->parameters.size())
         return damaged("the file contains settings outside this instrument");
     // The formatting of older extracts can differ. Only the reachable

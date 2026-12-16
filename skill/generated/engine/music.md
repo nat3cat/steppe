@@ -407,7 +407,7 @@ Result:
 
 Turn one named voice into a playable, polyphonic DSP instrument.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. target source (default) returns checked DSP text. library installs a distinct script without replacing edits. track also adds a new channel with this instrument. copy_notes adds editable MIDI of the named voice, folding gain into velocity. The channel and notes undo together. The library script stays. Only connected knobs become parameters. by_key maps and stereo signals travel with the voice. Nonzero sample offsets cannot be copied as MIDI. Echo, room and event pans stay in the original score. Track creation requires Script Player. A voice reading sample() reports requires_material. Installation saves the selected interval beside the script and returns properties.material for the new instance. file creates a portable instrument at path, including the selected recording when sampled, with no library or project edit. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. target source (default) returns checked DSP text. library installs a distinct script without replacing edits. track also adds a new channel with this instrument. fx revises that channel in one undo step. Pass fx and fx_hash from music.check. Patch its current voice or give source with the desired settings. Connected parameters must keep their name, key and range. copy_notes adds editable MIDI on a new track, folding gain into velocity. The channel and notes undo together. The library script stays. Only connected knobs become parameters. by_key maps and stereo signals travel with the voice. Nonzero sample offsets cannot be copied as MIDI. Echo, room and event pans stay in the original score. Track creation requires Script Player. A voice reading sample() reports requires_material. Installation saves the selected interval beside the script and returns properties.material for the new instance. file creates a portable instrument at path, including the selected recording when sampled, with no library or project edit. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -474,6 +474,48 @@ Result:
 "<any>"
 
 ```
+
+## `music.instrument.commit@1`
+
+Install one recorded instrument revision on its existing FX.
+
+
+
+Kind: `edit`. Exposure: `internal`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `fx` | string |  |  |  |  |
+| `basis_hash` | string |  |  |  |  |
+| `sound` | object |  |  |  |  |
+| `sound.plugin` | object |  |  |  |  |
+| `sound.pins` | object |  |  | {} |  |
+| `sound.label` | string |  |  | "" |  |
+| `sound.bypass` | boolean |  |  | false |  |
+| `sound.offline` | boolean |  |  | false |  |
+| `sound.wet` | number |  | 0.0..100.0 | 100.0 |  |
+| `sound.isolation` | string |  |  | "inherit" | One of: inherit, in_process, shared_bridge, dedicated. |
+| `sound.oversampling` | integer |  |  | 1 | One of: 1, 2, 4, 8. |
+| `sound.parallel` | boolean |  |  | false |  |
+| `sound.pdc` | string |  |  | "compensate" | One of: compensate, ignore. |
+| `sound.auto_bypass_on_silence` | boolean |  |  | false |  |
+| `sound.midi_output` | string |  |  | "replace" | One of: replace, merge. |
+| `sound.patch` | object |  |  |  |  |
+| `sound.state` | string |  |  |  |  |
+| `sound.params` | object |  |  | {} |  |
+| `sound.learn` | array |  |  | [] |  |
+| `compatible` | array |  |  |  |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Examples
 
 ## `music.library.get@1`
 

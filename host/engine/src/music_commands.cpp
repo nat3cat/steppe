@@ -157,8 +157,8 @@ schema::Schema<Args> argsSchema(Operation operation) {
     if (operation == Operation::Instrument) {
         builder
             .field("target", &Args::target,
-                   schema::string().pattern("^(source|library|track|file)$",
-                                            "source, library, track or file"))
+                   schema::string().pattern("^(source|library|track|file|fx)$",
+                                            "source, library, track, file or fx"))
             .defaultValue("source");
         builder.field(
             "path", &Args::path,
@@ -308,6 +308,15 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
     Request work;
     const bool drawing = a.env || a.automation;
     const bool voice = a.voiceFile || a.fx;
+    if (a.target == "fx") {
+        if (!a.fx || !a.fxHash)
+            return Error("music.target", "revising an instrument needs fx and fx_hash",
+                         a.fx ? "/fx_hash" : "/fx",
+                         "read the voice with music.check and pass its fx_hash");
+        if (a.item)
+            return Error("music.target", "an instrument revision does not edit an item", "/item",
+                         "use the instrument's fx and its independent source or patch");
+    }
     if (a.fxHash && !a.fx)
         return Error("music.instrument", "fx_hash needs an instrument", "/fx_hash",
                      "give fx or omit the hash");
@@ -810,14 +819,16 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         auto live = music_code::prepareLive(*program, args.instrument.value_or(""), args.target,
                                             args.copyNotes, recipe.length);
         if (!live) return live.error();
-        if (args.target == "track" || args.target == "library") {
+        if (args.target == "fx")
+            SUPPLE_TRY(music_code::prepareRevision(work, program->score(), *live));
+        if (args.target == "track" || args.target == "library" || args.target == "fx") {
             auto code = music::voiceSource(*program, live->instrument.name);
             auto origin = code ? music_code::prepareOrigin(work.scriptDir, live->instrument,
                                                            std::move(*code), cancelled)
                                : Result<std::string>(code.error());
             if (origin)
                 live->origin = std::move(*origin);
-            else if (origin.error().code == "job.cancelled")
+            else if (args.target == "fx" || origin.error().code == "job.cancelled")
                 return origin.error();
             else
                 live->warnings.push_back("Keep the original score to edit this instrument. " +
@@ -1004,7 +1015,7 @@ Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Or
     if (result && edits) (*result)["edits"] = std::move(*edits);
     if (result && work.partInfo) (*result)["part"] = *work.partInfo;
     if (result && work.installed) {
-        (*result)["fx_hash"] = work.installed->hash;
+        if (!result->find("fx_hash")) (*result)["fx_hash"] = work.installed->hash;
         if (!work.installed->warnings.empty()) {
             if (!result->find("warnings")) (*result)["warnings"] = Value::array();
             for (const auto& warning : work.installed->warnings)
@@ -1084,6 +1095,7 @@ void registerMusicCommands(cmd::Registry& registry) {
     music_code::registerExamples(registry);
     music_code::registerLibrary(registry);
     music_code::registerCommit(registry);
+    music_code::registerRevision(registry);
     music_code::registerCurveCommit(registry);
     for (const auto op : {Operation::Check, Operation::Trace, Operation::Preview, Operation::Write,
                           Operation::Instrument, Operation::Automate}) {
@@ -1135,7 +1147,10 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.description +=
                 "target source (default) returns checked DSP text. library installs a distinct "
                 "script without replacing edits. track also adds a new channel with this "
-                "instrument. copy_notes adds editable MIDI of the named voice, folding gain "
+                "instrument. fx revises that channel in one undo step. Pass fx and fx_hash from "
+                "music.check. Patch its current voice or give source with the desired settings. "
+                "Connected parameters must keep their name, key and range. "
+                "copy_notes adds editable MIDI on a new track, folding gain "
                 "into velocity. The channel and notes undo together. The library script stays. "
                 "Only connected knobs become parameters. by_key maps and stereo signals travel "
                 "with the voice. Nonzero sample offsets cannot be copied as MIDI. "
