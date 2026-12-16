@@ -74,6 +74,7 @@ Chord symbols use `{Cquality}:DUR` (root octave 3 by default). A slash bass such
 | `{Cdim}` | 0 3 6 |
 | `{Cdim7}` | 0 3 6 9 |
 | `{Cm}` | 0 3 7 |
+| `{Cm11}` | 0 3 7 10 14 17 |
 | `{Cm6}` | 0 3 7 9 |
 | `{Cm7}` | 0 3 7 10 |
 | `{Cm7b5}` | 0 3 6 10 |
