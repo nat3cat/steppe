@@ -2,12 +2,14 @@
 // Copyright (c) 2026 Supple Audio
 #include "compiler.h"
 
+#include <supple/json/utf8.h>
 #include <supple/notation/notation.h>
 #include <algorithm>
 #include <bit>
 #include <climits>
 #include <cmath>
 #include <initializer_list>
+#include <limits>
 #include <tuple>
 
 namespace supple::music::detail {
@@ -368,25 +370,45 @@ std::vector<Turn> readTurns(lua_State* L, int slot, int root) {
     const auto& controls = b.plan.score.controls;
     const int voice = b.voice(L, root);
     const auto& knobs = b.plan.voices[voice].knobs;
+    // Lua visits hash keys in an unspecified order. Validate types before
+    // resolving names, keeping the table on the stack for the string views.
+    std::map<std::string_view, double> requested;
+    std::size_t count = 0;
+    bool malformed = false;
     lua_pushnil(L);
     while (lua_next(L, slot)) {
-        if (turns.size() == 8) fail(L, "music.turn", "turn at most eight knobs on one strike");
+        if (++count > 8) fail(L, "music.turn", "turn at most eight knobs on one strike");
         if (lua_type(L, -2) != LUA_TSTRING || lua_type(L, -1) != LUA_TNUMBER ||
-            !std::isfinite(lua_tonumber(L, -1)))
-            fail(L, "music.turn", "each turn needs a knob name and a finite amount");
-        const auto label = name(L, -2);
+            !std::isfinite(lua_tonumber(L, -1))) {
+            malformed = true;
+        } else {
+            std::size_t bytes = 0;
+            const auto* key = lua_tolstring(L, -2, &bytes);
+            std::string_view label{key, bytes};
+            if (label.empty() || label.size() > 64 || label.find('\0') != label.npos ||
+                json::firstInvalidUtf8(label) != label.npos)
+                malformed = true;
+            else
+                requested.emplace(label, lua_tonumber(L, -1));
+        }
+        lua_pop(L, 1);
+    }
+    if (malformed) fail(L, "music.turn", "each turn needs a valid knob name and a finite amount");
+    for (const auto& [label, amount] : requested) {
         const auto it = std::find_if(controls.begin(), controls.end(),
                                      [&](const Control& c) { return c.name == label; });
         const auto index = static_cast<std::size_t>(it - controls.begin());
         if (it == controls.end() || !knobs.test(index))
-            fail(L, Error("music.turn", "this voice has no knob named '" + label + "'", "/source",
-                          "use the exact name of a knob connected to this voice")
+            fail(L, Error("music.turn", "this voice has no knob named '" + std::string(label) + "'",
+                          "/source", "use the exact name of a knob connected to this voice")
                         .withLoc({line(L), 1}));
-        const double amount = lua_tonumber(L, -1);
         const double raw = it->value + amount;
         const double value = std::clamp(raw, it->minimum, it->maximum);
-        turns.push_back({index, it->value, amount, value, value != raw});
-        lua_pop(L, 1);
+        // A decimal sum like .1+.2 can lie one ulp beyond a written .3.
+        // Clamp the actual value exactly but don't flag that as a lost gesture.
+        const double tolerance = 4 * std::numeric_limits<double>::epsilon() *
+                                 std::max({std::abs(it->value), std::abs(amount), std::abs(value)});
+        turns.push_back({index, it->value, amount, value, std::abs(raw - value) > tolerance});
     }
     // Lua's hash iteration order is not part of the score.
     std::sort(turns.begin(), turns.end(),

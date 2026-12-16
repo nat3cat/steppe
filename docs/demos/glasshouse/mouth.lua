@@ -4,6 +4,7 @@
 -- Four bars in 4/4, quarter = 125. Use length 16 and seed 2709.
 -- The Glasshouse lead, voiced for hands.
 local scoop = knob("Scoop", -1, -6, 6)
+-- At 0 all four vowels speak. Turn up to bring them toward the same "oo".
 local start = knob("Vowel", 0, 0, 3)
 local travel = knob("Word", .5, .025, 2.5)
 local breath = knob("Breath", .09, 0, .3)
@@ -36,9 +37,10 @@ local hook = {
 for m,bar in ipairs(hook) do
     for i,hit in ipairs(bar) do
         local o,k,d,lean = hit[1],hit[2],hit[3],hit[4]
-        play(mouth,(m-1)*4+o,k,d,{
+        local at = (m-1)*4+o
+        play(mouth,at,k,d,{
             gain=.115*rand(.81,1.03),
-            turn={Scoop=lean+1, Vowel=(m+i-2)%4, Word=seconds(d)-.5}
+            turn={Scoop=lean+1, Vowel=(m+i-2)%4, Word=seconds(d,at)-.5}
         })
     end
 end

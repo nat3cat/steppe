@@ -200,6 +200,8 @@ Reject a score `control`, unused or unknown knob, or a non-finite or
 non-numeric amount with `music.turn`. Apply the same additions to all
 strikes of a list call. For each strike keep the sum of the knob value
 and addition, clamped to the knob range, through the entire release.
+Ignore a floating-point rounding error of up to four machine epsilons
+relative to the largest operand or endpoint when reporting a clamp.
 Overlapping strikes stay independent. Graph identity, keyboard settings
 and portable voice source do not depend on turns. A key audition has
 none. Refuse `copy_notes` with `music.turn` for a nonzero addition on

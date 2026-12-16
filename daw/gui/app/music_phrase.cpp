@@ -92,7 +92,7 @@ void MusicPhrase::setScore(const json::Value& check,
             for (const auto& [label, turn] : turns->asObject()) {
                 const auto delta = turn.find("amount")->asDouble();
                 text += "    " + label + (delta < 0 ? " −" : " +") +
-                        music_ui::number(std::abs(delta), 3);
+                        music_ui::number(std::abs(delta), 6);
                 if (turn.find("clamped")->asBool()) text += " (at limit)";
             }
         }
@@ -329,16 +329,18 @@ void MusicPhrase::paint(ui::Canvas& c) {
     }
     const float width = b.w - 2 * kInset;
     const float x0 = b.x + kInset;
+    const auto title = caption(hover_);
+    const float reserve = std::max(275.f, c.textWidth(title, ui::Font::Ui, 12) + kInset + 40.f);
     double stride = 1;
     while (beats_ / stride > std::max(1., static_cast<double>(width) / 32)) stride *= 2;
     for (double at = 0; at < beats_; at += stride) {
         const float x = x0 + width * static_cast<float>(at / beats_);
         c.line({x, b.y + kTop - 4}, {x, b.bottom() - kBottom + 3}, theme.color("rule"));
-        if (x < b.x + b.w - 275)
+        if (x < b.x + b.w - reserve)
             c.text({x, b.y + 2, 36, 18}, std::to_string(static_cast<int>(at) + 1), ui::Font::Mono,
                    11, quiet);
     }
-    c.text({x0, b.y + 2, width, 18}, caption(hover_), ui::Font::Ui, 12,
+    c.text({x0, b.y + 2, width, 18}, title, ui::Font::Ui, 12,
            hover_ >= 0 ? theme.color("ink") : quiet, ui::kRight | ui::kMiddle);
     if (!points_.empty()) drawCurve(c);
     if (!controller_.empty()) drawController(c);

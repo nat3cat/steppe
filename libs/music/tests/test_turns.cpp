@@ -133,6 +133,42 @@ TEST_CASE("music turns: names belong to knobs actually heard in this voice") {
           "music.arguments");
 }
 
+TEST_CASE("music turns: bad tables report the same fault in any traversal order") {
+    Stage s;
+    auto fault = [&](const std::string& expression) {
+        const auto err = requireError(
+            music::compile(voice + "play(v,0,60,1,{turn=" + expression + "})", s.context));
+        CHECK(err.code == "music.turn");
+        return err.message;
+    };
+    for (const char* table :
+         {"{['']=1}", "{['a\\0b']=1}", "{['\\255']=1}",
+          "{['12345678901234567890123456789012345678901234567890123456789012345']=1}"})
+        CHECK(fault(table).find("valid knob name") != std::string::npos);
+    for (int i = 0; i < 15; ++i) {
+        CHECK(fault("{Foo=1,Bar=2,Baz='x'}").find("valid knob name") != std::string::npos);
+        CHECK(fault("{Foo=1,Bar=2,Baz=3}").find("'Bar'") != std::string::npos);
+    }
+}
+
+TEST_CASE("music turns: do not report a decimal endpoint as a lost gesture") {
+    Stage s;
+    auto p = s.score(R"lua(
+local a=knob('A',.1,0,.3)
+local b=knob('B',-.1,-.3,0)
+emit(a+b,0,1,{turn={A=.2,B=-.2}})
+emit(a+b,1,1,{turn={A=.20000001,B=-.20000001}})
+)lua");
+    REQUIRE(p.score().events.size() == 2);
+    for (const auto& event : p.score().events) {
+        REQUIRE(event.turns.size() == 2);
+        CHECK(event.turns[0].value == .3);
+        CHECK(event.turns[1].value == -.3);
+        CHECK(event.turns[0].clamped == (event.beat != 0));
+        CHECK(event.turns[1].clamped == (event.beat != 0));
+    }
+}
+
 TEST_CASE("music turns: bounded tables and the last knob of a program") {
     Stage s;
     const auto code = [](int n) {

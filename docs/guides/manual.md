@@ -948,7 +948,7 @@ or **Scoop** to change the slide into the note. Right-click a note
 in the phrase and listen to one **Formant** at a time.
 
 To give the high F♯ a deeper slide in **Mouth**, add
-`turn={Scoop=key=="F#5" and 2 or 0}` inside the braces beside
+`turn=key=="F#5" and {Scoop=2} or nil` inside the braces beside
 `velocity=touch`, separated by a comma. The F♯ starts two semitones
 lower. Moving **Scoop** still moves the whole phrase. Point at the note
 to see its turn. Right-click and select **Scoop** in **All steps** to see the
