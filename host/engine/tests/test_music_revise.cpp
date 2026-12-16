@@ -105,6 +105,7 @@ struct ReviseRig : Rig {
         CHECK(app->head().version == version);
         CHECK(media() == files);
         CHECK(result["written"] == 0);
+        CHECK_FALSE(result.find("version"));
         CHECK(result["scores"].size() == args.find("scores")->size());
         return result;
     }
@@ -115,6 +116,7 @@ struct ReviseRig : Rig {
     Value revise(const Value& args) {
         auto result = ask("music.revise", writing(args));
         CHECK(result["ready"] == true);
+        CHECK(result["version"] == app->head().version);
         CHECK(result["written"].asInt() == static_cast<std::int64_t>(args.find("scores")->size()));
         return result;
     }
@@ -424,6 +426,7 @@ TEST_CASE("music revise: a finished job publishes every score or none") {
         if (change == "mixer") {
             REQUIRE(state["status"] == "done");
             CHECK(state["result"]["written"] == 2);
+            CHECK(state["result"]["version"] == r.app->head().version);
             CHECK(r.notes(keys) == Notes{{60, 75}, {61, 75}, {62, 75}});
             CHECK(r.get(strike)["take"] != *before[0].find("take"));
             r.run("history.undo");

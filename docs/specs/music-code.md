@@ -491,8 +491,10 @@ again and stops at the first error. It renders before starting the
 project transaction, checks the destinations and inputs again, and
 publishes the new takes and drawings as one undo step. Every chosen
 take gets a new version even if its audio is identical. `written` is
-zero for a check and the row count for a successful write. Written
-rows include the new `recipe_hash`, take id where applicable and MIDI
+zero for a check and the row count for a successful write. A write
+also returns the resulting project `version`. A client offering to
+undo this edit should verify that it is still the head on the same
+project and branch. Written rows include the new `recipe_hash`, take id where applicable and MIDI
 hash for MIDI takes.
 
 Use `job:true` for a cancellable background check or write. As with

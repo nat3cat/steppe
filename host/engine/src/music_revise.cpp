@@ -346,7 +346,12 @@ Result<Value> apply(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& or
                 e.row["part"] = describePart(written, *part);
         return report(group);
     });
-    if (installed) created.files.clear();
+    if (installed) {
+        created.files.clear();
+        // A client may see the result only after another edit. Identify
+        // precisely which step an "Undo update" action should act on.
+        (*installed)["version"] = host.head().version;
+    }
     return installed;
 }
 
