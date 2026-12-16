@@ -245,6 +245,12 @@ if(SUPPLE_BUILD_TESTS)
               $<TARGET_FILE:${PRODUCT_SLUG}-engine>)
     set_tests_properties(engine.mcp-music-demo engine.mcp-music-porcelain PROPERTIES
       LABELS "engine;slow" TIMEOUT 300)
+    if(SUPPLE_BUILD_PLUGINS)
+      add_test(NAME engine.mcp-music-skater
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/docs/demos/house-on-the-water/make_skater.py
+                $<TARGET_FILE:${PRODUCT_SLUG}-engine>)
+      set_tests_properties(engine.mcp-music-skater PROPERTIES LABELS "engine;slow" TIMEOUT 300)
+    endif()
   endif()
   # Phase 4 acceptance: an arrangement built and rendered over MCP with the
   # stock synth (dev and GCC debug presets only: a full synth render).

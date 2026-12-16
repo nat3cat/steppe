@@ -869,6 +869,8 @@ Try the scores **Turning tape** and **Follow the hits** from `music.examples`.
   its own jump. Tune by ear. Two reads can cancel if the vibrations
   are out of phase. For a pitched loop, fit an even number of
   vibrations in `length`. Use `saw` for a sawtooth tone.
+  See [The Skater](../../docs/demos/house-on-the-water/skater.lua)
+  for a sliding loop that holds its pitch.
 - Use `t` for a fixed speed and `travel(rate)` when a hand can change
   it. A rate of zero holds the current position. Negative rates move
   backwards. The distance keeps changing during the release, even

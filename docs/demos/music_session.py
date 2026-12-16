@@ -56,6 +56,15 @@ def session(engine: Path, path: Path, *, create: bool, plugin_path: Path | None 
             stop(server, timeout=5, graceful=False)
 
 
+def script_player(engine: Path) -> Path:
+    """Keep plug-in discovery in the demo engine's own build tree."""
+    for parent in engine.parents:
+        player = parent / "plugins/clap/Script Player.clap"
+        if player.exists():
+            return player
+    raise FileNotFoundError("Build Script Player alongside the engine first")
+
+
 def build_demo(slug, write_and_check, description):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("engine", type=Path, help="path to the headless engine")

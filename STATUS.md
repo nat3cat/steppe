@@ -99,6 +99,8 @@ WASAPI/ASIO/WinMM, Win32).
   individual slices and tails, or grains with independent starting times.
   `travel` follows a moving speed through a bend, stop or reversal.
   `wrap` can loop a read or repeat a gesture while the key stays down.
+  [The Skater](docs/demos/house-on-the-water/skater.md) bows one piano
+  string across a duet, as a written score and a MIDI performance.
   A recording or key strike can excite a resonator with moving pitch and
   damping. **Lintel** sets strings ringing in the project's chords.
   **Mouth** sings the hook from *Glasshouse* with three moving bands

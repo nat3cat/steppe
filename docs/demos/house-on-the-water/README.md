@@ -7,13 +7,18 @@ played forwards, slowed down until a high E fits in the player's throat.
 The five musicians share one recording. Steppe makes that recording too.
 You can play all six instruments on the little keyboard in the music editor.
 
+For a bow you can hold on one key, try [The Skater](skater.md), a second
+duet made from the same low A. You can play the written score and then
+take over the bow part from the piano roll.
+
 ## Play just the piano
 
 [Water Piano](water-piano.instrument) holds the instrument from the
 opening study, with its five knobs. In the music editor choose
 **Library… → Open instrument…**. Try a low A twice, first lightly
-and then firmly. Raise **Ripple** and hold the second note. This is
-the original version 1.0 export, also used to check that older files
+and then firmly. Raise **Ripple** and play it again. For a long hold,
+choose **Make playable… → New instrument track** and play a MIDI keyboard.
+This is the original version 1.0 export, also used to check that older files
 still open. [Read the score](water-piano.lua) for the annotated design
 and the pianist's part.
 

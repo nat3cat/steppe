@@ -12,7 +12,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from music_session import build_demo, session, temporary
+from music_session import build_demo, script_player, session, temporary
 
 BOUNDS = dict(bounds="custom", start_beat=0, end_beat=48, tail_s=0)
 PARTS = (
@@ -201,11 +201,7 @@ def check_endings(run):
 
 
 def build(engine: Path, path: Path):
-    # Limit discovery to the player from this build, even on a studio machine.
-    player = next((p / "plugins/clap/Script Player.clap" for p in engine.parents
-                   if (p / "plugins/clap/Script Player.clap").exists()), None)
-    if player is None:
-        raise FileNotFoundError("Build Script Player alongside the engine first")
+    player = script_player(engine)
     with session(engine, path, create=True, plugin_path=player) as run:
         third = write(run)
     with session(engine, path, create=False, plugin_path=player) as run:
