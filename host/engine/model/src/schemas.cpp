@@ -1052,6 +1052,7 @@ const Schema<MusicRecipe>& schemaOf<MusicRecipe>() {
                 .field("first_frame", &MusicInput::firstFrame,
                        schema::integer().range(0, detail::kMaxMusicFirstFrame))
                 .field("frames", &MusicInput::frames, intS().range(1, detail::kMaxMusicInputFrames))
+                .field("item", &MusicInput::item, idSchema())
                 .build());
         // `item` has the ID schema so that a branch replay remaps it, but nothing resolves it.
         ObjectBuilder<MusicPart> part = schema::object<MusicPart>("music_part");
@@ -1966,7 +1967,7 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
         auto migrated = migrateProject1(std::move(doc), warnings);
         if (!migrated) return std::move(migrated).error();
         doc = std::move(*migrated);
-    } else if (version->minor > 26 && warnings)  // 2.14: branches; 2.15: autosaved_through;
+    } else if (version->minor > 27 && warnings)  // 2.14: branches; 2.15: autosaved_through;
                                                  // 2.16: modulation; 2.17: context;
                                                  // 2.18: scenes, clips; 2.19: clip take FX
                                                  // envelopes in clip time; 2.20: clip context;
@@ -1977,6 +1978,7 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
                                                  // 2.25: take and automation item
                                                  // music recipes, MIDI music_base
                                                  // 2.26: optional MIDI knob turns
+                                                 // 2.27: origin of a recorded input
         warnings->push_back(
             {"project.newer_minor", "loading a newer project minor version", "/schema"});
     // Before 2.10 a Notes module heard only its source track's own MIDI, never

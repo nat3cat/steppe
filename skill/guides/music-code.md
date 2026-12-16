@@ -92,6 +92,15 @@ for r in answers:
     scores.append(ref)
 ```
 
+For a new vocal take, list its answers with `music.list {input:"it_7"}`.
+Choose the scores whose `input.status` is `changed`. Use the same loop
+with `"expect_input_hash": r["input"]["current_hash"]` in place of the
+part guard, and give `music.revise` `refresh_input:true`. The hash
+covers the actual interval. Using `input.hash` would miss a trim.
+On a single score, choose `input:"it_7"` again to sample today's take,
+or omit `input` to keep the old recording. A check gives you
+`input.range_hash` to guard that choice with `expect_input_hash`.
+
 Choose up to 32 scores. MIDI always keeps the player's edits. The
 whole change stops if a note conflicts, a drawing has been edited
 by hand or a patch would lose a control setting. Read the affected

@@ -110,6 +110,10 @@ schema::Schema<Args> argsSchema(Operation operation) {
         "expect_part_hash", &Args::expectPartHash,
         schema::string().pattern("^sha256:[a-f0-9]{64}$",
                                  "part.hash from music.check to guard the selected performance"));
+    builder.field("expect_input_hash", &Args::expectInputHash,
+                  schema::string().pattern(
+                      "^sha256:[a-f0-9]{64}$",
+                      "input.range_hash from music.check to guard the selected samples"));
     builder.field("input", &Args::input,
                   schema::string().minLength(1).maxLength(104).doc(
                       "Audio item for sampling, hits, levels, partials and pitches. Omit to keep "
@@ -321,12 +325,10 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
         const auto& range = *work.recipe.input;
         const auto& media =
             work.inputMedia ? *work.snapshot.media.find(*work.inputMedia) : work.recording->media;
-        out["input"] = Value::object({{"hash", range.hash},
-                                      {"first_frame", range.firstFrame},
-                                      {"frames", range.frames},
-                                      {"sample_rate", media.sampleRate},
-                                      {"channels", media.channels},
-                                      {"seconds", range.frames / media.sampleRate}});
+        out["input"] = music_code::describeInput(work.snapshot, range);
+        out["input"]["sample_rate"] = media.sampleRate;
+        out["input"]["channels"] = media.channels;
+        out["input"]["seconds"] = range.frames / media.sampleRate;
         if (!work.sampleInput.empty()) out["input"]["selector"] = work.sampleInput;
         if (!work.inputNotice.empty()) out["input"]["notice"] = work.inputNotice;
         if (range.firstFrame + range.frames > media.frames) out["input"]["wrap"] = true;
@@ -683,6 +685,9 @@ Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Or
     if (result && turns) (*result)["turns"] = std::move(*turns);
     if (result && edits) (*result)["edits"] = std::move(*edits);
     if (result && work.partInfo) (*result)["part"] = *work.partInfo;
+    if (result && work.recipe.input && !result->find("input") &&
+        (result->find("take") || result->find("automation_item")))
+        (*result)["input"] = music_code::describeInput(host.view(), *work.recipe.input);
     if (result && work.installed) {
         if (!result->find("fx_hash")) (*result)["fx_hash"] = work.installed->hash;
         if (!work.installed->warnings.empty()) {

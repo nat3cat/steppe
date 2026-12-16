@@ -230,6 +230,12 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
         SUPPLE_TRY(bindLane(work, *envelope, automation, op == Operation::Automate, a.cover));
     // An embedded recording can replace a missing take input. Resolve
     // the old one only once the file has been read on the worker.
+    if (a.refreshInput) {
+        if (!work.recipe.input || !work.recipe.input->item)
+            return Error("music.input", "no original audio item is known", "/expect_input_hash",
+                         "choose an audio item with input before refreshing this score");
+        a.input = work.recipe.input->item->str();
+    }
     if (a.input && a.input->starts_with("sample:")) {
         if (drawing || op == Operation::Automate)
             return Error("music.input", "a drawing needs project audio", "/input",
@@ -324,6 +330,14 @@ Result<music::Program> compileScore(Request& work, const ScoreArgs& args, Operat
     if (work.recording) {
         const auto& media = work.recording->media;
         work.recipe.input = model::MusicInput{media.hash, 0, static_cast<int>(media.frames)};
+    }
+    if (args.expectInputHash) {
+        if (!work.recipe.input)
+            return Error("music.input", "there is no recording to check", "/expect_input_hash",
+                         "supply input or omit expect_input_hash");
+        if (rangeHash(*work.recipe.input) != *args.expectInputHash)
+            return Error("music.stale", "the selected audio has changed", "/expect_input_hash",
+                         "check the input again and use its new range_hash");
     }
     SUPPLE_TRY(readPart(work, args.expectPartHash));
     std::optional<music::EditedMidi> edits;

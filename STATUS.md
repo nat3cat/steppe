@@ -43,17 +43,17 @@ WASAPI/ASIO/WinMM, Win32).
   `plugins/`, `modules/`, and plugin-linked libraries are MIT, enforced by
   `license-check`.
 - **Session, history & branching** (`docs/specs/session-model.md`, ADR-0008,
-  ADR-0076, ADR-0110). Immutable versioned model (`supple.project/2.26`,
+  ADR-0076, ADR-0110). Immutable versioned model (`supple.project/2.27`,
   migrating 1.x+), copy-on-write session drafts, sparse saved history,
   per-branch undo, diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches, and crash recovery of
   unsaved projects and recordings.
-- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0137). The editor
+- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0138). The editor
   and MCP compile Lua scores to stereo audio or editable MIDI, audition a
   phrase or an isolated event, and keep the program on a take. Piano-roll
   notation becomes a list of notes that a score can reshape and play.
   `music.list` finds related scores, adjusted controls and stale copies
-  of a performance across the arrangement. `music.revise` checks and
+  of a MIDI part or recording across the arrangement. `music.revise` checks and
   updates chosen scores and drawings in one undo step. **Music scores**
   finds a passage at the playhead, sets a control across sections or
   updates answers from the piano roll. New takes of the same kind keep

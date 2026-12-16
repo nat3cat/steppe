@@ -174,6 +174,8 @@ void checkMusicRecipe(const MusicRecipe& recipe, const MusicFault& fault) {
                       "start at zero and use increasing beats");
         }
     if (const auto& in = recipe.input) {
+        if (in->item && (in->item->kind != Kind::Item || in->item->n == 0))
+            fault("/input/item", "the recording's origin is not an item id", "use an id like it_4");
         if (!validHash(in->hash))
             fault("/input/hash", "invalid media hash", "use sha256: and 64 lower-case hex digits");
         if (in->firstFrame < 0 || in->firstFrame > kMaxMusicFirstFrame)

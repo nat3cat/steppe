@@ -10,7 +10,8 @@ enum class Operation { Check, Trace, Preview, Write, Instrument, Automate };
 struct ScoreArgs {
     std::optional<std::string> source, name, track, item, input, library, libraryHash;
     std::optional<std::string> env, automation, expectHash, edits, expectMidiHash;
-    std::optional<std::string> part, expectPartHash;
+    std::optional<std::string> part, expectPartHash, expectInputHash;
+    bool refreshInput = false;  // music.revise resolves this from the guarded recipe
     std::optional<std::string> voiceFile, voiceHash, path, fx, fxHash;
     std::optional<std::vector<Replacement>> patch;
     std::optional<std::vector<std::string>> codeLanes;

@@ -181,6 +181,8 @@ const std::vector<BadRecipe>& badRecipes() {
         {"missing input length", "/input/frames",
          [](auto& r) { r.input = MusicInput{kHash, 0, 0}; }},
         {"long input", "/input/frames", [](auto& r) { r.input = MusicInput{kHash, 0, 12000001}; }},
+        {"recording from a track", "/input/item",
+         [](auto& r) { r.input = MusicInput{kHash, 0, 1, kMaster}; }},
         {"input path", "/input/hash", [](auto& r) { r.input = MusicInput{"voice.wav", 0, 1}; }},
         {"negative origin", "/origin", [](auto& r) { r.origin = -1; }},
         {"tempo before beat zero", "/tempo/0/beat", [](auto& r) { r.tempo = {{-1, 120, false}}; }},
@@ -275,7 +277,7 @@ const std::vector<BadRecipe>& badRecipes() {
 TEST_CASE("music recipe: an object without one writes no member, and a 2.24 file opens unchanged") {
     const Rig r = rig();
     const std::string bytes = serializeProject(r.s);
-    CHECK(bytes.find("\"supple.project/2.26\"") != std::string::npos);
+    CHECK(bytes.find("\"supple.project/2.27\"") != std::string::npos);
     CHECK(bytes.find("\"music\"") == std::string::npos);
     auto doc = json::parse(bytes).value();
     doc["schema"] = "supple.project/2.24";
@@ -321,6 +323,11 @@ TEST_CASE(
     r.tempo = {{0, 100, false}, {7, 105, true}, {15, 125, false}};
     auto encoded = toJson(r);
     CHECK(encoded["input"]["first_frame"].asInt() == 3200000042LL);
+    CHECK(requireValue(schemaOf<MusicRecipe>().decode(encoded)) == r);
+    CHECK_FALSE(encoded["input"].find("item"));
+    r.input->item = kGone;
+    encoded = toJson(r);
+    CHECK(encoded["input"]["item"] == kGone.str());
     CHECK(requireValue(schemaOf<MusicRecipe>().decode(encoded)) == r);
     // Cache-only project opens must remain possible with missing material.
     auto f = rig();
@@ -440,8 +447,8 @@ TEST_CASE("music base: a MIDI source without one writes no member, and opens wit
     const std::string bytes = serializeProject(r.s);
     CHECK(bytes.find("\"music_base\"") == std::string::npos);
     CHECK_FALSE(toJson(MidiSource{}).find("music_base"));
-    for (const char* version :
-         {"supple.project/2.24", "supple.project/2.25", "supple.project/2.26"}) {
+    for (const char* version : {"supple.project/2.24", "supple.project/2.25", "supple.project/2.26",
+                                "supple.project/2.27"}) {
         CAPTURE(version);
         auto doc = json::parse(bytes).value();
         doc["schema"] = version;

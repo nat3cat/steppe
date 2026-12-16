@@ -97,8 +97,7 @@ struct ListRig : Rig {
             row["controls"][control.name] = control.value;
             if (control.adjusted()) row["adjusted"].push_back(control.name);
         }
-        const auto saved = model::toJson(*recipe);
-        if (const auto* input = saved.find("input")) row["input"] = *input;
+        // get and list include the same saved input and its current status.
         return row;
     }
 };

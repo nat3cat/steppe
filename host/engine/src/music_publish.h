@@ -50,6 +50,8 @@ std::string recipeHash(const model::MusicRecipe& recipe, json::Value* encoded = 
 std::shared_ptr<InputCache> makeInputCache();
 Status bindInput(Request& work, const std::optional<std::string>& selector);
 bool inputCurrent(const Request& work, const model::Session& now);
+std::string rangeHash(const model::MusicInput& range);
+json::Value describeInput(const model::Session& s, const model::MusicInput& saved);
 Result<std::shared_ptr<const audio::AudioData>> loadInput(const Request& work,
                                                           const std::function<bool()>& cancelled);
 

@@ -1029,7 +1029,7 @@ routes: sd_1 tr_2 → tr_6 ch 1/2→3/4 pre-fader −6 dB (sidechain)
 markers: mk_1 "Verse" bar 1 · regions: rg_1 "Chorus" bars 9–17
 ```
 
-## 5. Project file (`supple.project/2.26`)
+## 5. Project file (`supple.project/2.27`)
 
 ### 5.1 Shape
 
@@ -1057,9 +1057,11 @@ adds `project.console_encode` and `console_decode` (ADR-0106), replacing
 and an automation item's `music`, and a MIDI source's `music_base` ("Take music
 recipes"). Schema 2.26 adds per-note knob turns (ADR-0133), counts them
 when omitted from a captured part, and remembers a control adjustment
-when a new default equals the player's setting.
+when a new default equals the player's setting. Schema 2.27 remembers
+which audio item supplied a score's recording (ADR-0138). Older
+recordings keep their original ranges without a source hint.
 
-The loader accepts 1.x and 2.x documents and saves the current schema (2.26,
+The loader accepts 1.x and 2.x documents and saves the current schema (2.27,
 §5). Migration allocates child channel IDs in track-ID order, inserts each
 child first, and moves the source items and record/input FX there while
 keeping user inserts on the buss. Hardware/MIDI record routes follow the new
@@ -3306,7 +3308,7 @@ base" below).
 | `seed` | Integer, 0 to 2147483647; absent reads as 1. |
 | `length` | Length of the rendered source in quarter beats, its tail included: above 0, at most 4096; absent reads as 4. |
 | `controls` | At most 64; omitted when empty. `name` is 1 to 64 bytes, has no NUL and is unique in the recipe. `minimum` is below `maximum`, and `initial` and `value` lie from one to the other, all finite. Absent numbers read as 0 (`initial`, `minimum`, `value`) and 1 (`maximum`). `signal` and `retained` are omitted when false. `retained:true` keeps a control adjusted even when `initial` now equals `value`. |
-| `input` | Optional recording range `{hash,first_frame,frames}`. The media hash uses the same format as `output_hash`. `first_frame` is 0 through 2⁵³−1 and `frames` is 1 through 12,000,000. The range spans at most one turn. If it passes the end of the recording, it resumes at frame zero. The take stays playable if the input is missing. |
+| `input` | Optional recording range `{hash,first_frame,frames,item?}`. The optional `item` is an `it_*` origin hint, remapped on branch replay. The item may be gone. The media hash uses the same format as `output_hash`. `first_frame` is 0 through 2⁵³−1 and `frames` is 1 through 12,000,000. The range spans at most one turn. If it passes the end of the recording, it resumes at frame zero. The take stays playable if the input is missing. |
 | `origin` | Audio source origin in absolute quarter beats, 0 to 10⁹. Defaults to 0. |
 | `tempo` | Up to 4096 tempo points `{beat,bpm,ramp}` on the original timeline. The first beat is 0. Points observe the tempo map minimum spacing and 1 to 1000 BPM. Omitted when empty. |
 | `part` | Optional MIDI performance `{item,sequence,ignored_sysex?,ignored_turns?}` that the code reads: "MIDI part" below. |

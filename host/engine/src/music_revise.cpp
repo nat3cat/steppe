@@ -17,13 +17,13 @@ using json::Value;
 struct Target {
     std::optional<std::string> item, automation;
     std::string hash;
-    std::optional<std::string> midi, part;
+    std::optional<std::string> midi, part, input;
 };
 struct Change {
     std::vector<Target> scores;
     std::optional<std::vector<Replacement>> patch;
     std::optional<std::map<std::string, double>> controls;
-    bool refresh = false, dry = true, job = false;
+    bool refresh = false, refreshInput = false, dry = true, job = false;
 };
 
 auto changeSchema() {
@@ -38,6 +38,8 @@ auto changeSchema() {
             .field("expect_hash", &Target::hash, guard("The recipe_hash returned by music.list."))
             .field("expect_midi_hash", &Target::midi,
                    guard("Required on MIDI. Give midi_hash to keep the current piano-roll edits."))
+            .field("expect_input_hash", &Target::input,
+                   guard("Required with refresh_input. Give input.current_hash from music.list."))
             .field("expect_part_hash", &Target::part,
                    guard("Required with refresh_part. Give part.current_hash from music.list."))
             .build();
@@ -54,6 +56,9 @@ auto changeSchema() {
         .field("controls", &Change::controls,
                schema::mapOf<double>(schema::number())
                    .doc("Set these values on every score, including previously adjusted controls."))
+        .field("refresh_input", &Change::refreshInput,
+               schema::boolean().doc("Read each score's original audio item again."))
+        .defaultValue(false)
         .field("refresh_part", &Change::refresh,
                schema::boolean().doc("Read each score's original MIDI item again."))
         .defaultValue(false)
@@ -111,6 +116,13 @@ Status resolve(EngineApp& host, const Change& change, const std::shared_ptr<Inpu
     options.expectHash = ref.hash;
     options.patch = change.patch;
     options.controls = change.controls;
+    if (change.refreshInput != ref.input.has_value())
+        return Error("music.input", "refresh_input and expect_input_hash go together",
+                     "/expect_input_hash",
+                     change.refreshInput ? "give input.current_hash from music.list"
+                                         : "omit expect_input_hash to keep the saved recording");
+    options.refreshInput = change.refreshInput;
+    e.args.expectInputHash = ref.input;
     auto work = request(host, std::move(options), e.operation());
     if (!work) return work.error();
     work->inputCache = inputs;
@@ -131,6 +143,20 @@ Status resolve(EngineApp& host, const Change& change, const std::shared_ptr<Inpu
     if (midi) {
         e.args.expectMidiHash = ref.midi;
         e.args.edits = "keep";
+    }
+    if (const auto& input = selected.recipe.input) {
+        auto info = describeInput(selected.snapshot, *input);
+        if (input->item && targets.contains(input->item->str())) {
+            if (change.refreshInput)
+                return Error("music.input", "the audio source is also being revised",
+                             "/expect_input_hash",
+                             "finish revising the recording before refreshing its answers");
+            // A check does not render audio, so the future recording
+            // cannot be compared until every output is written.
+            info["status"] = "pending";
+            info.asObject().erase("current_hash");
+        }
+        e.row["input"] = std::move(info);
     }
     if (change.refresh != ref.part.has_value())
         return Error("music.part", "refresh_part and expect_part_hash go together",
@@ -153,9 +179,10 @@ Status resolve(EngineApp& host, const Change& change, const std::shared_ptr<Inpu
 
 Result<Revision> plan(EngineApp& host, const Change& change,
                       const std::shared_ptr<InputCache>& inputs) {
-    if (!change.patch && !change.refresh && (!change.controls || change.controls->empty()))
+    if (!change.patch && !change.refresh && !change.refreshInput &&
+        (!change.controls || change.controls->empty()))
         return Error("music.revise", "choose a change for the selected scores", "/scores",
-                     "supply patch, controls or refresh_part");
+                     "supply patch, controls, refresh_part or refresh_input");
     std::set<std::string> ids;
     for (std::size_t i = 0; i < change.scores.size(); ++i) {
         const auto& target = change.scores[i];
@@ -341,9 +368,12 @@ Result<Value> apply(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& or
             }
         }
         const auto written = host.view();
-        for (auto& e : group.entries)
+        for (auto& e : group.entries) {
             if (const auto& part = e.work->recipe.part)
                 e.row["part"] = describePart(written, *part);
+            if (const auto& input = e.work->recipe.input)
+                e.row["input"] = describeInput(written, *input);
+        }
         return report(group);
     });
     if (installed) {
@@ -404,7 +434,8 @@ void registerRevise(cmd::Registry& registry, const std::shared_ptr<InputCache>& 
     Command<Change, Value> command("music.revise", Kind::Action);
     command.summary = "Check a change across scores or apply it in one undo step.";
     command.description =
-        "Pass explicit scores and guards from music.list. Give patch, controls or refresh_part. "
+        "Pass explicit scores and guards from music.list. Give patch, controls, refresh_part or "
+        "refresh_input. "
         "By default check all rows and inspect ready, before, after and any error in scores. "
         "With dry_run=false render and attach every take and drawing together. A stale score, "
         "change of output kind, lost adjusted control or MIDI conflict stops the whole edit. "

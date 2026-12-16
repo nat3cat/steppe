@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Bind an interval of project media at command time. Only the range and
-// the digest cross the project boundary. No Lua callback performs file I/O.
+// A score reads an immutable interval. Its optional origin lets a musician
+// compare that interval with today's take without reading any files.
 #include "media_files.h"
 #include "music_publish.h"
 #include "supple/base/sha256.h"
@@ -23,7 +23,7 @@ Error inputError(
 
 // Item edits locate the source range. Play rate, pitch, FX and repetitions
 // are deliberately not baked into the samples.
-Result<model::MusicInput> rangeOf(const model::Session& s, const model::Item& item,
+Result<model::MusicInput> rangeOf(const model::Session& s, Id id, const model::Item& item,
                                   const model::Take& take, const model::MediaSource& media) {
     if (media.hash.empty())
         return inputError("the original recording has no hash",
@@ -54,9 +54,60 @@ Result<model::MusicInput> rangeOf(const model::Session& s, const model::Item& it
     if (first > 9007199254740991. || count > 12000000)
         return inputError("the input range is too long",
                           "trim or split the input to at most 12000000 frames");
-    return model::MusicInput{media.hash, static_cast<std::int64_t>(first), static_cast<int>(count)};
+    if (media.channels < 1 || media.channels > 2)
+        return inputError("the input needs mono or stereo audio",
+                          "consolidate a mono or stereo mix first");
+    return model::MusicInput{media.hash, static_cast<std::int64_t>(first), static_cast<int>(count),
+                             id};
+}
+
+struct Selection {
+    model::MusicInput range;
+    Id media;
+    bool timing;
+};
+
+Result<Selection> selectRecording(const model::Session& s, Id id) {
+    const auto* item = s.items.find(id);
+    const auto* take = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+    if (!take || !take->source || take->source->kind != model::Kind::Media)
+        return inputError("the input needs an active audio take",
+                          "choose an audio item or render the MIDI first");
+    const auto* media = s.media.find(*take->source);
+    if (!media) return inputError("the input recording is missing");
+    auto range = rangeOf(s, id, *item, *take, *media);
+    if (!range) return range.error();
+    return Selection{std::move(*range), *take->source,
+                     take->playrate != 1 || !take->stretchMarkers.empty() || take->startOffset < 0};
 }
 }  // namespace
+
+// Leave the item id out. Two takes that refer to the same samples
+// should agree even after copying a phrase to another item or branch.
+std::string rangeHash(const model::MusicInput& range) {
+    return "sha256:" +
+           sha256Hex("music-input/1:" + range.hash + ":" + std::to_string(range.firstFrame) + ":" +
+                     std::to_string(range.frames));
+}
+
+json::Value describeInput(const model::Session& s, const model::MusicInput& saved) {
+    auto out = json::Value::object({{"hash", saved.hash},
+                                    {"first_frame", saved.firstFrame},
+                                    {"frames", saved.frames},
+                                    {"range_hash", rangeHash(saved)}});
+    if (!saved.item) return out;
+    const auto id = *saved.item;
+    out["item"] = id.str();
+    if (!s.items.find(id)) {
+        out["status"] = "missing";
+    } else if (auto now = selectRecording(s, id)) {
+        out["status"] = saved == now->range ? "current" : "changed";
+        out["current_hash"] = rangeHash(now->range);
+    } else {
+        out["status"] = "unavailable";
+    }
+    return out;
+}
 
 Status bindInput(Request& work, const std::optional<std::string>& selector) {
     const auto& s = work.snapshot;
@@ -83,18 +134,11 @@ Status bindInput(Request& work, const std::optional<std::string>& selector) {
                 return inputError("that take has no saved input");
             binding = take->music->input;
         } else {
-            const auto* item = s.items.find(*ref);
-            const auto* take = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
-            if (!take || !take->source || take->source->kind != model::Kind::Media)
-                return inputError("the input needs an active audio take",
-                                  "choose an audio item or render the MIDI first");
-            const auto* media = s.media.find(*take->source);
-            if (!media) return inputError("the input recording is missing");
-            auto range = rangeOf(s, *item, *take, *media);
-            if (!range) return range.error();
-            binding = std::move(*range);
-            work.inputMedia = *take->source;
-            if (take->playrate != 1 || !take->stretchMarkers.empty() || take->startOffset < 0)
+            auto selected = selectRecording(s, *ref);
+            if (!selected) return selected.error();
+            binding = std::move(selected->range);
+            work.inputMedia = selected->media;
+            if (selected->timing)
                 work.inputNotice =
                     "Material uses the original recording's timing. Consolidate the item first to "
                     "include edits to its timing.";
@@ -143,7 +187,7 @@ bool inputCurrent(const Request& work, const model::Session& now) {
     if (!item || item->activeTake != then.items.find(ref)->activeTake) return false;
     const auto* take = now.takes.find(*item->activeTake);
     if (!take || take->source != work.inputMedia) return false;
-    const auto range = rangeOf(now, *item, *take, *now.media.find(*work.inputMedia));
+    const auto range = rangeOf(now, ref, *item, *take, *now.media.find(*work.inputMedia));
     return range && *range == *work.recipe.input;
 }
 

@@ -657,6 +657,43 @@ TEST_CASE_FIXTURE(MusicRig,
     CHECK(run("music.get", itemArgs)["recipe"]["input"] == expected["input"]);
 }
 
+TEST_CASE_FIXTURE(MusicRig,
+                  "music history: merging an answer remaps its origin but never its samples") {
+    createBranch("duet");
+    const auto track = addTrack("Voice");
+    auto phrase = write(track, kBell);
+    auto answer =
+        run("music.write", json::Value::object({{"new_track", true},
+                                                {"source", "-- it_1\nemit(sample(t*.71),0,2)"},
+                                                {"input", phrase["item"]}}));
+    auto query = json::Value::object({{"item", answer["item"]}});
+    const auto saved = run("music.get", query);
+    switchBranch("main");
+    auto rival = write(addTrack("Other"), kNote);
+    REQUIRE(rival["item"] == phrase["item"]);
+    const auto path = root.path / "song" / "song.json";
+    save(path);
+    open(path);
+    const auto merged = replayMerge("duet");
+    auto origin = mapped(merged, phrase["item"].asString());
+    REQUIRE(origin != rival["item"].asString());
+    query["item"] = mapped(merged, answer["item"].asString());
+    auto updated = run("music.get", query);
+    CHECK(updated["input"]["item"] == origin);
+    CHECK(updated["input"]["status"] == "current");
+    CHECK(updated["input"]["range_hash"] == *saved.find("input")->find("range_hash"));
+    auto expected = *saved.find("recipe");
+    expected["input"]["item"] = origin;
+    CHECK(updated["recipe"] == expected);
+    auto list = run("music.list", json::Value::object({{"input", origin}}));
+    REQUIRE(list["scores"].size() == 1);
+    CHECK(*list["scores"].at(0).find("item") == query["item"]);
+    CHECK(run("music.list", json::Value::object({{"input", rival["item"]}}))["scores"].size() == 0);
+    save(path);
+    open(path);
+    CHECK(run("music.get", query)["input"] == updated["input"]);
+}
+
 TEST_CASE_FIXTURE(HeadlessRig,
                   "music history: a headless project's branch merges after its first save") {
     // Such a project names its audio by absolute path and the first save does not move it, so

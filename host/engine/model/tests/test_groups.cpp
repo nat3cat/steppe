@@ -65,7 +65,7 @@ TEST_CASE("legacy opaque groups retain their value and never become active") {
     auto saved = projectToJson(s);
     CHECK(saved["extensions"]["legacy_track_groups"] == "already present");
     CHECK(saved["extensions"]["legacy_track_groups_1"] == doc["groups"]);
-    CHECK(saved["schema"] == "supple.project/2.26");
+    CHECK(saved["schema"] == "supple.project/2.27");
     auto again = requireValue(parseProject(serializeProject(s)));
     CHECK(serializeProject(again) == serializeProject(s));
 }

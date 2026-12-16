@@ -372,6 +372,9 @@ struct MusicInput {
     std::string hash;
     std::int64_t firstFrame = 0;
     int frames = 0;
+    // The item the musician chose. Only a hint for checking and refreshing.
+    // Loading the saved audio never needs the item or its current take.
+    std::optional<Id> item = std::nullopt;
     bool operator==(const MusicInput&) const = default;
 };
 // A MIDI performance the code read, held by value: one period as the host resolved and

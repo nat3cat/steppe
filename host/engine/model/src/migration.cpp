@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 
+// 2.27 adds an optional input origin. Never infer it from a matching file.
 // 2.26 is additive. An old MIDI row already represents a plain note.
 // Leave it and the sequence's bytes alone so recipe hashes still verify.
 namespace supple::model {

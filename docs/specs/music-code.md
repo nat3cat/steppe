@@ -418,8 +418,9 @@ take have no row. The optional filters combine.
 - `track` selects that track's items and drawings on its own envelopes.
   A send or group envelope is addressed to the route or group directly.
 - `kind` selects `audio`, `midi` or `automation`.
-- `part` selects recipes that saved a copy of that MIDI item. Its id
-  can still be searched after the item is deleted.
+- `part` selects recipes that saved a copy of that MIDI item.
+- `input` selects recipes that sampled the given audio item. Both
+  origin filters still work if the item has since been removed.
 
 The response gives `total`, `first` and `scores`, in order of visible
 start beat then model id. `first` starts at 1. `limit` defaults to 32
@@ -471,6 +472,17 @@ Choose one or more of the following changes.
   relative to the proposed source on a successful check and to the
   new active take after the write.
 
+- `refresh_input:true` selects the current recording interval from
+  each score's original audio item. Supply `expect_input_hash` from
+  `input.current_hash` on **each** entry for this operation only.
+  It can be combined with `refresh_part`. An unknown or unavailable
+  origin, a stale interval or refreshing from a lead also being
+  revised blocks the group. If the group changes both a lead and an
+  answer without refreshing, the answer keeps its samples. Its
+  `input.status` is `pending` during the check, with no `current_hash`.
+  The check cannot predict the hash of an unrendered WAV. The write
+  reports the status against the new lead.
+
 Every score retains its output kind. MIDI always uses `edits:"keep"`,
 including the usual lane and conflict rules. An unavailable original,
 an ambiguous carry or an edited automation drawing blocks the change.
@@ -481,7 +493,7 @@ view of the project and compiles each eligible score. Read `ready` and
 the returned `scores` in request order. Successful rows show `kind`,
 the complete `before` and `after` control maps and the proposed audio
 `frames` and `node_samples`, MIDI `notes` or automation `points`.
-Rows can also show the part and the MIDI edit summary. A rejected row
+Rows can also show the recording, the part and the MIDI edit summary. A rejected row
 carries `error`, with a path under the zero-based `/scores/N`, and any
 `controls_dropped`. The top-level audio counters sum the checked audio.
 An edit can stage at most 32,000,000 stereo frames in all. Each score
@@ -1147,11 +1159,39 @@ Omitting `input` for an existing generated item reuses the stored
 `input:"saved:tk_1"` borrows the input interval previously used by another
 take. `input:"saved:ai_1"` does the same for an automation item. The
 referenced owner must exist when binding. Use `input:"none"` to clear
-an inherited binding. The published recipe needs only the recording's
-SHA-256 and the start and length in frames. Replacing the original item
-does not retarget it. Missing input prevents regeneration but leaves
+an inherited binding. The published recipe saves the recording's
+SHA-256 and the start and length in frames. It also keeps the original
+audio item ID when known, including through `saved:`. Older ranges
+and recordings taken directly from instrument files have no item
+hint. Replacing the original item does not retarget a score or
+regenerate any outputs. Missing input prevents regeneration but leaves
 ordinary playback and recipe inspection available. A background write
 rechecks the input selection before committing.
+
+### Comparing a saved range with the current take
+
+See [ADR-0138](../decisions/0138-refresh-recording.md). `music.get`,
+`music.list` and `music.check` report the chosen `input`. Its `hash`
+identifies the whole recording. Its `range_hash` covers exactly the
+selection. Hash the UTF-8 bytes of
+`music-input/1:<hash>:<first_frame>:<frames>`, including the `sha256:`
+prefix in `hash`, with decimal frame numbers. As with other guards
+prefix the resulting lower-case hex SHA-256 with `sha256:`. The item ID
+does not affect the digest.
+
+Only an input with a known `item` reports `status`. A fresh selection
+of that item would read the same range (`current`) or another
+(`changed`), the item is gone (`missing`), or the item no longer
+offers a usable audio range (`unavailable`). The first two cases
+include `current_hash` for the interval available now. This compares
+project metadata without touching the files or running a program.
+
+On an individual score action `expect_input_hash` guards the range
+being used. Use `input.range_hash` from the check with the same
+arguments. To choose today's performance, explicitly give `input`
+with its item ID. Omitting it reads the saved copy. A mismatch fails
+with `music.stale`. The guard does not follow a moving item by name,
+or include gain, fades, pitch or effects.
 
 The worker resolves relative media in the media folder with a fallback
 beside the project, checking confinement in the chosen folder. It verifies

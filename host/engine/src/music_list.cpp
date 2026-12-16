@@ -18,7 +18,7 @@ namespace {
 using json::Value;
 
 struct List {
-    std::optional<std::string> track, part, kind;
+    std::optional<std::string> track, part, input, kind;
     int first = 1, limit = 32;
 };
 
@@ -34,9 +34,6 @@ void summary(Value& row, const model::MusicRecipe& recipe) {
         row["controls"][c.name] = c.value;
         if (c.adjusted()) row["adjusted"].push_back(c.name);
     }
-    if (const auto& input = recipe.input)
-        row["input"] = Value::object(
-            {{"hash", input->hash}, {"first_frame", input->firstFrame}, {"frames", input->frames}});
 }
 
 // Share the identity, performance guards and edit detection with music.get.
@@ -91,6 +88,7 @@ Value describe(const model::Session& s, Id id, PartHashes* page) {
         if (track) row["track_name"] = s.tracks.find(*track)->name;
     }
     row["recipe_hash"] = recipeHash(*recipe, page ? nullptr : &row["recipe"]);
+    if (recipe->input) row["input"] = describeInput(s, *recipe->input);
     if (recipe->part) row["part"] = describePart(s, *recipe->part, false, page);
     return row;
 }
@@ -105,6 +103,9 @@ Result<Value> list(const List& a, Context& ctx) {
     }
     // A part hint may still identify a missing item. No lookup is needed.
     auto matches = [&](const model::MusicRecipe& recipe) {
+        if (a.input &&
+            (!recipe.input || !recipe.input->item || recipe.input->item->str() != *a.input))
+            return false;
         return !a.part || (recipe.part && recipe.part->item.str() == *a.part);
     };
     std::vector<std::pair<double, Id>> ordered;
@@ -147,6 +148,8 @@ void registerList(cmd::Registry& registry) {
         schema::object<List>("music_list")
             .field("track", &List::track,
                    idArg("tr", "Take scores and automation directly on this track."))
+            .field("input", &List::input,
+                   idArg("it", "Scores that sampled this audio item, even if it is gone."))
             .field("part", &List::part,
                    idArg("it", "Scores holding a copy of this MIDI item, even if it is gone."))
             .field(
@@ -163,8 +166,10 @@ void registerList(cmd::Registry& registry) {
     command.description =
         "Read scores in arrangement order. Each row includes the music.get guards and modified "
         "flag, current controls, adjusted names and source_hash. Equal functions_hash means "
-        "identical text before -- @example. For a saved part, status compares it with the source "
-        "item and current_hash identifies the performance available now. Use music.get for the "
+        "identical text before -- @example. For a part or input with a known origin, status "
+        "compares "
+        "the stored copy with the source item and current_hash identifies the notes or samples "
+        "available now. Use music.get for the "
         "whole recipe.";
     command.tags = {"music"};
     command.examples = {
