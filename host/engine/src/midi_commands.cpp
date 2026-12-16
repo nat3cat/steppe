@@ -4,6 +4,7 @@
 #include "command_helpers.h"
 #include "heard_midi.h"
 #include "midi_context.h"
+#include "midi_preview.h"
 #include "midi_ticks.h"
 #include "midi_words.h"
 #include "music_midi.h"
@@ -768,7 +769,62 @@ Status applyOp(const MidiOp& op, std::size_t at, std::vector<Working>& notes, st
     return {};
 }
 
+Error wordMerge(const std::string& path) {
+    return Error("midi.word_merge", "this change would merge identical notes", path,
+                 "keep a different length, touch or turn on each strike, or edit individual knobs "
+                 "to merge them");
+}
+
 }  // namespace
+
+Result<detail::MidiSelection> detail::midiSelection(EngineApp& app, const model::Session& s,
+                                                    const MidiPreviewArgs& args) {
+    auto t = midiTarget(s, args.item);
+    if (!t) return t.error();
+    const auto track = t->frame.clip ? s.clips.find(t->item)->track : s.items.find(t->item)->track;
+    MidiSelection out{t->item, t->take, track, t->midi->sequence};
+    auto& seq = out.sequence;
+    // A trial uses the same edit interpreter as the final command, including
+    // offsets on notes which are silent on the player that defines the word.
+    MidiOp op;
+    op.op = OpKind::SetTurns;
+    op.notes = args.notes;
+    op.settings.emplace();
+    if (args.word) {
+        const auto players = turnPlayers(app, s, t->item, t->take);
+        auto words = noteWords(app, s, players, args.fx.value_or(""));
+        if (!words) return words.error();
+        auto settings = words->spell(*args.word, args.keepOthers);
+        if (!settings) return settings.error();
+        op.settings = std::move(*settings);
+    } else if (args.fx || args.keepOthers)
+        return Error("midi.word", "fx and keep_others apply to a word",
+                     args.fx ? "/fx" : "/keep_others",
+                     "choose a word from midi.words or omit these fields to hear the selection");
+    std::vector<Working> notes;
+    notes.reserve(seq.notes.size());
+    for (const auto& n : seq.notes) notes.push_back({n});
+    auto applied = applyOp(op, 0, notes, notes.size(), seq, t->frame, s, t->source, t->item);
+    if (!applied)
+        return Error(applied.error())
+            .at(applied.error().code == "midi.note_index" ? "/notes" : "/word");
+    std::vector<midi::Note> selected;
+    for (std::size_t i = 0; i < notes.size(); ++i) {
+        if (!notes[i].touched) continue;
+        if (seq.notes[i] != notes[i].note) {
+            ++out.changed;
+            seq.notes[i] = notes[i].note;
+        }
+        selected.push_back(std::move(notes[i].note));
+    }
+    if (out.changed) {
+        seq.canonicalize();
+        if (notes.size() != seq.notes.size()) return wordMerge("/word");
+    }
+    seq.notes = std::move(selected);
+    seq.canonicalize();
+    return out;
+}
 
 Status detail::mergeMidi(const model::Session& s, model::EditTxn& txn, const std::vector<Id>& ids) {
     auto refuse = [](std::string message) {
@@ -1079,6 +1135,7 @@ void detail::heardMidi(const model::Session& s, const model::Item& it, const mod
 }
 
 void registerMidiCommands(cmd::Registry& registry) {
+    detail::registerMidiPreview(registry);
     {
         Command<NotesArgs, json::Value> c("midi.notes", Kind::Query);
         c.summary = "List a MIDI item's or clip's notes and CC points (beats from its start).";
@@ -1330,9 +1387,7 @@ void registerMidiCommands(cmd::Registry& registry) {
             const auto merged = prior - seq.notes.size();
             if (merged && std::any_of(a.ops.begin(), a.ops.end(),
                                       [](const auto& op) { return op.op == OpKind::SetTurns; }))
-                return Error("midi.word_merge", "this change would merge identical notes", "/ops",
-                             "keep a different length, touch or turn on each strike, or edit "
-                             "individual knobs to merge them");
+                return wordMerge("/ops");
             json::Value selected = json::Value::array();
             std::set<std::size_t> seen;
             for (const midi::Note& n : touched) {

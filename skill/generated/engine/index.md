@@ -28,7 +28,7 @@ Generated from the command registry. Read this index, then the file of the group
 | [`launch`](launch.md) | 7 | Launcher playback: launch scenes and clips, stop, capture, commit. |
 | [`log`](log.md) | 1 | The recent command log: origin, arguments and outcome. |
 | [`marker`](marker.md) | 4 | Named markers in beats: add, list, set, remove. |
-| [`midi`](midi.md) | 9 | MIDI items and ports: edit notes and CCs, inputs and outputs. |
+| [`midi`](midi.md) | 10 | MIDI items and ports: edit notes and CCs, inputs and outputs. |
 | [`modulate`](modulate.md) | 1 | Modulate one parameter or mixer level with an LFO or follower. |
 | [`modulation`](modulation.md) | 5 | Rack modulation routes: Mod Out to plug-in parameters. |
 | [`module`](module.md) | 16 | Rack modules: add, edit, copy, fork, and their knobs. |

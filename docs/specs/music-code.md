@@ -241,12 +241,17 @@ The piano roll receives the additions and keeps them when the performer
 later redefines the word. To use a player's words on existing MIDI
 notes, see [Turns on notes](session-model.md#turns-on-notes) and
 [ADR-0141](../decisions/0141-words-in-the-roll.md). An explicit
-`midi.words` or named `midi.edit` operation reads the installed voice
+`midi.words`, word trial on `midi.preview` or named `midi.edit` operation
+reads the installed voice
 in the same sandbox, checks the exact script and ID and verifies the
 knobs against the chosen player's parameters. This needs neither the
 patch nor the audio file. A sampler gets a silent frame for this check.
 An altered definition or missing independent source gives
 `music.instrument`. Reading `midi.notes` never runs the voice program.
+For the sound of the resulting notes through the actual player, including
+its recording, internal routes and the other layers on the track, use
+[`midi.preview`](session-model.md#turns-on-notes). This is a private
+render of a piano-roll selection, independent of the score audition.
 
 `music.check` returns `instrument_words` for voices with words, keyed
 by instrument then word. Each value has the same knob entries as an

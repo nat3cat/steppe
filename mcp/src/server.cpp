@@ -141,7 +141,7 @@ bool inlineAudioCommand(std::string_view command) {
     command = command.substr(0, command.find('@'));
     return command == "render" || command == "render.mix" || command == "render.stems" ||
            command == "render.regions" || command == "render.audition" ||
-           command == "music.preview";
+           command == "music.preview" || command == "midi.preview";
 }
 // The `type: "audio"` blocks for a result's `inline_audio` descriptors, in
 // their order, read from the files and base64-encoded here, once. They are

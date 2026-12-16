@@ -160,3 +160,4 @@ current state.
 | [0139](0139-instrument-words.md) | Let a player give names to the sounds of a note | Accepted |
 | [0140](0140-trying-a-word.md) | Try a word on a written note before changing the score | Accepted |
 | [0141](0141-words-in-the-roll.md) | Play a word on piano-roll notes | Accepted |
+| [0142](0142-hear-the-selection.md) | Hear a piano-roll selection on its track | Accepted |

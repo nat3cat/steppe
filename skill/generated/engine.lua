@@ -1293,6 +1293,19 @@ q = nil
 ---@field mtc? boolean
 ---@field clock_while_stopped? boolean
 
+---@class Steppe.midi_preview_args
+---@field item string Item or clip id, e.g. "it_1" or "cl_1".
+---@field notes integer[] Indices from midi.notes, starting at zero.
+---@field word? string Try a word from midi.words on the selection.
+---@field fx? string Layer defining the word. All matching layers hear the turns. id, e.g. "fx_1".
+---@field keep_others? boolean Keep offsets on vocabulary knobs omitted by this word. (default: false)
+---@field pass? integer Timeline loop pass, starting at zero.
+---@field tail_seconds? number Release in song seconds, stopping before the next repetition. (default: 0.6)
+---@field play? boolean (default: false)
+---@field preview? boolean MP3 by default. False returns project-rate float WAV. (default: true)
+---@field job? boolean (default: false)
+---@field include_audio? boolean Return inline audio. Defaults to true only for synchronous file previews.
+
 ---@class Steppe.midi_words_args
 ---@field item string Item or clip id, e.g. "it_1" or "cl_1".
 ---@field fx? string Choose a layer from midi.notes turn_players. id, e.g. "fx_1".
@@ -3254,6 +3267,7 @@ q = nil
 ---@field edit fun(args: Steppe.midi_edit_args): table Edit a MIDI item's notes and CCs: move, resize, quantize, fit to key or chord.
 ---@field get fun(args: Steppe.midi_get_args): Steppe.midi_get_result Read an item's or clip's MIDI as notation, with its key and chords.
 ---@field notes fun(args: Steppe.midi_notes_args): table List a MIDI item's or clip's notes and CC points (beats from its start).
+---@field preview fun(args: Steppe.midi_preview_args): table Hear selected notes on their own track, optionally trying a word.
 ---@field words fun(args: Steppe.midi_words_args): table Read a playing instrument's words and the knobs they change on notes.
 ---@field write fun(args: Steppe.midi_write_args): Steppe.midi_write_result Replace an item's or clip's MIDI with notation (keeping its place and length).
 

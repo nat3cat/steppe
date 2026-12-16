@@ -1,0 +1,504 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// midi.preview plays a selection of notes through their own track, after its
+// fader, with every layer, effect, route and automated control. A word is
+// tried in private: what the preview plays must be exactly what midi.edit's
+// word op would make, heard again through midi.preview, and the song itself
+// must not change.
+#include <supple/json/write.h>
+#include <supple/test/result.h>
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "app_rig.h"
+#include "music_fixture.h"
+#include "music_jobs.h"
+#include "supple/audio/audio_file.h"
+
+namespace {
+using namespace app_test;
+using json::Value;
+namespace fs = std::filesystem;
+using Channels = std::vector<std::vector<float>>;
+using Turns = std::vector<std::string>;
+
+const fs::path kPlayer = fs::path(STOCK_CLAP_DIR) / "Script Player.clap";
+
+// Lip and Air are in the vocabulary; mm leaves Air out. Hand is in no word.
+// The first note was played with hand turns on Air and Hand.
+std::string voice(const std::string& name, const std::string& words) {
+    return "local lip,air,hand=knob('Lip',.2,0,1),knob('Air',0,0,1),knob('Hand',.3,0,1)\n"
+           "local v=instrument('" +
+           name +
+           "',(sine(pitch)*lip+triangle(pitch*2)*air*.1+sine(pitch*3)*hand*.1)"
+           "*adsr(0,0,1,.04),{gain=.25,words={" +
+           words +
+           "}})\n"
+           "play(v,0,'C4',.5,{turn={Air=.3,Hand=.4}})\nplay(v,1,'E4',.5)\n";
+}
+const std::string kPane = voice("Pane", "mm={Lip=.25},cry={Lip=.6,Air=.5}");
+const std::string kGlass = voice("Glass", "mm={Lip=-.1},cry={Air=.3}");
+
+double peakOf(const Channels& sound) {
+    double out = 0;
+    for (const auto& channel : sound)
+        for (const float x : channel) out = std::max(out, std::abs(double{x}));
+    return out;
+}
+double furthest(const Channels& a, const Channels& b, std::size_t frames) {
+    REQUIRE(a.size() == b.size());
+    double error = 0;
+    for (std::size_t c = 0; c < a.size(); ++c) {
+        REQUIRE(a[c].size() >= frames);
+        REQUIRE(b[c].size() >= frames);
+        for (std::size_t i = 0; i < frames; ++i)
+            error = std::max(error, std::abs(double(a[c][i]) - double(b[c][i])));
+    }
+    return error;
+}
+
+struct PreviewRig : AppRig {
+    Value made, item;
+    explicit PreviewRig(const std::string& source = kPane, const std::string& name = "Pane")
+        : AppRig(true) {
+        if (!fs::exists(kPlayer)) return;
+        made = make(source, name);
+        item = made["item"];
+    }
+    Value make(const std::string& source, const std::string& name) {
+        return run("music.instrument", Value::object({{"source", source},
+                                                      {"target", "track"},
+                                                      {"length", 2},
+                                                      {"instrument", name},
+                                                      {"copy_notes", true}}));
+    }
+    static Value select(const Value& owner, json::Array notes, const std::string& word = {},
+                        Value extra = Value::object()) {
+        auto args = Value::object({{"item", owner},
+                                   {"notes", std::move(notes)},
+                                   {"preview", false},
+                                   {"tail_seconds", .5}});
+        if (!word.empty()) args["word"] = word;
+        for (const auto& [key, value] : extra.asObject()) args[key] = value;
+        return args;
+    }
+    Value notes(const Value& owner) {
+        return run("midi.notes", Value::object({{"item", owner}}))["notes"];
+    }
+    // Hears a selection and checks the answer describes its own file, and that
+    // the song, its notes and its history are as they were.
+    Channels hear(Value args) {
+        const auto owner = args["item"];
+        const auto version = app->head().version;
+        const auto before = notes(owner);
+        auto heard = run("midi.preview", std::move(args));
+        CHECK(app->head().version == version);
+        CHECK(notes(owner) == before);
+        const auto data = requireValue(audio::readAudio(heard["path"].asString()));
+        const auto frames = static_cast<std::size_t>(heard["frames"].asInt());
+        CHECK(data.frames() == frames);
+        CHECK(heard["seconds"].asDouble() ==
+              doctest::Approx(double(frames) / data.sampleRate).epsilon(1e-6));
+        CHECK(heard["peak"].asDouble() == doctest::Approx(peakOf(data.channels)).epsilon(1e-5));
+        return data.channels;
+    }
+    // The word applied for real, then the same notes heard plainly; undone.
+    Channels spoken(const Value& owner, json::Array selected, const std::string& word,
+                    Value extra = Value::object()) {
+        auto op = Value::object({{"op", "word"}, {"word", word}, {"notes", selected}});
+        for (const auto& [key, value] : extra.asObject()) op[key] = value;
+        run("midi.edit", Value::object({{"item", owner}, {"ops", json::Array{op}}}));
+        auto sound = hear(select(owner, selected));
+        run("history.undo");
+        return sound;
+    }
+    std::string knobKey(const std::string& name, const std::string& fx = {}) {
+        auto args = Value::object({{"item", item}});
+        if (!fx.empty()) args["fx"] = fx;
+        const auto vocabulary = run("midi.words", args);
+        for (const auto& k : vocabulary.find("knobs")->asArray())
+            if (k.find("name")->asString() == name) return k.find("key")->asString();
+        FAIL("no knob " << name);
+        return {};
+    }
+    Turns turns(const Value& owner) {
+        Turns out;
+        const auto sequence = notes(owner);
+        for (const auto& note : sequence.asArray()) {
+            std::vector<std::string> parts;
+            if (const auto* list = note.find("turns"))
+                for (const auto& t : list->asArray())
+                    parts.push_back(t.find("knob")->find("name")->asString() + " " +
+                                    json::formatDouble(t.find("amount")->asDouble()));
+            std::sort(parts.begin(), parts.end());
+            std::string text;
+            for (const auto& p : parts) text += (text.empty() ? "" : ", ") + p;
+            out.push_back(std::move(text));
+        }
+        return out;
+    }
+    void refuses(const Value& args, const std::string& code) {
+        const auto version = app->head().version;
+        const auto before = notes(*args.find("item"));
+        const auto failure = refusal("midi.preview", args);
+        CAPTURE(failure.message);
+        CHECK(failure.code == code);
+        CHECK_FALSE(failure.hint.empty());
+        CHECK(app->head().version == version);
+        CHECK(notes(*args.find("item")) == before);
+    }
+};
+
+TEST_CASE_FIXTURE(PreviewRig, "midi preview: a tried word sounds exactly like the word applied") {
+    if (!fs::exists(kPlayer)) return;
+    REQUIRE(turns(item) == Turns{"Air 0.3, Hand 0.4", ""});
+    const auto plain = hear(select(item, {0}));
+    CHECK(peakOf(plain) > .01);
+    // Previews are deterministic.
+    CHECK(hear(select(item, {0})) == plain);
+
+    // A real velocity route on Air and a real ramp on Lip both reach the preview.
+    run("fx.patch.merge",
+        Value::object(
+            {{"fx", made["fx"]},
+             {"patch",
+              Value::object({{"routes", Value::object({{"velocity>" + knobKey("Air"),
+                                                        Value::object({{"amount", .4}})}})}})}}));
+    const auto routed = hear(select(item, {0}));
+    CHECK(routed != plain);
+    run("env.add",
+        Value::object({{"fx", made["fx"]},
+                       {"param", knobKey("Lip")},
+                       {"points", json::Array{Value::object({{"beat", 0}, {"value", .1}}),
+                                              Value::object({{"beat", 1}, {"value", .9}})}}}));
+    const auto automated = hear(select(item, {0}));
+    CHECK(automated != routed);
+
+    const auto replaced = hear(select(item, {0}, "mm"));
+    const auto kept = hear(select(item, {0}, "mm", Value::object({{"keep_others", true}})));
+    CHECK(replaced == hear(select(item, {0}, "mm", Value::object({{"keep_others", false}}))));
+    CHECK(replaced != automated);
+    // Air is in the vocabulary but not in mm: only keep_others leaves its turn.
+    CHECK(kept != replaced);
+    CHECK(kept != automated);
+    CHECK(hear(select(item, {0}, "cry")) != replaced);
+    CHECK(turns(item) == Turns{"Air 0.3, Hand 0.4", ""});
+
+    // Hand is outside the vocabulary, so it stays whichever way.
+    run("midi.edit",
+        Value::object(
+            {{"item", item},
+             {"ops", json::Array{Value::object(
+                         {{"op", "word"}, {"word", "mm"}, {"notes", json::Array{0}}})}}}));
+    CHECK(turns(item) == Turns{"Hand 0.4, Lip 0.25", ""});
+    run("history.undo");
+    CHECK(spoken(item, {0}, "mm") == replaced);
+    CHECK(spoken(item, {0}, "mm", Value::object({{"keep_others", true}})) == kept);
+    CHECK(turns(item) == Turns{"Air 0.3, Hand 0.4", ""});
+    // After all of that the song still plays the automated hand turns.
+    CHECK(hear(select(item, {0})) == automated);
+}
+
+TEST_CASE("midi preview: one note from beat zero is the track's own offline audio") {
+    if (!fs::exists(kPlayer)) return;
+    PreviewRig f(
+        "local tone=knob('Tone',.5,0,1)\n"
+        "local v=instrument('Bell',sine(pitch)*tone*adsr(.002,0,1,.02),{gain=.3,"
+        "words={ah={Tone=.3}}})\n"
+        "play(v,0,'A4',.5,{turn={Tone=.2}})\n",
+        "Bell");
+    // After the fader: a quieter track gives a quieter preview.
+    const auto loud = f.hear(PreviewRig::select(f.item, {0}));
+    f.run("track.set", Value::object({{"track", f.made["track"]}, {"volume_db", -6}}));
+    auto args = PreviewRig::select(f.item, {0});
+    args["tail_seconds"] = 0;
+    auto heard = f.run("midi.preview", args);
+    const auto quiet = f.hear(args);
+    CHECK(peakOf(quiet) / peakOf(loud) == doctest::Approx(std::pow(10., -6. / 20)).epsilon(.01));
+
+    const auto frames = static_cast<std::size_t>(heard["frames"].asInt());
+    REQUIRE(frames >= 12000);  // the half-beat note at 120 BPM and 48 kHz
+    const auto song = requireValue(
+        f.app->renderSession(f.app->head(), {.endSeconds = heard["seconds"].asDouble()}));
+    CHECK(furthest(quiet, song.audio.channels, frames) < 1e-6);
+
+    // The word, tried and then applied, against the track's offline audio.
+    const auto tried =
+        f.hear(PreviewRig::select(f.item, {0}, "ah", Value::object({{"tail_seconds", 0}})));
+    CHECK(tried != quiet);
+    f.run("midi.edit",
+          Value::object(
+              {{"item", f.item},
+               {"ops", json::Array{Value::object(
+                           {{"op", "word"}, {"word", "ah"}, {"notes", json::Array{0}}})}}}));
+    const auto edited = requireValue(
+        f.app->renderSession(f.app->head(), {.endSeconds = heard["seconds"].asDouble()}));
+    CHECK(furthest(tried, edited.audio.channels, frames) < 1e-6);
+}
+
+TEST_CASE_FIXTURE(PreviewRig, "midi preview: other notes are silent and each layer has its words") {
+    if (!fs::exists(kPlayer)) return;
+    auto glass = make(kGlass, "Glass");
+    const auto layer = run(
+        "fx.add",
+        Value::object({{"track", made["track"]}, {"index", 1}, {"plugin", glass["plugin"]}}))["fx"];
+    const auto glassFx = layer.asString();
+    // The second note never sounds in a preview of the first.
+    const auto first = hear(select(item, {0}, {}, Value::object({{"tail_seconds", 2}})));
+    const auto both = hear(select(item, {0, 1}, {}, Value::object({{"tail_seconds", 2}})));
+    CHECK(first != both);
+    CHECK(peakOf(first) > .01);
+
+    const auto pane = hear(select(item, {0}, "mm"));
+    const auto glassy = hear(select(item, {0}, "mm", Value::object({{"fx", glassFx}})));
+    CHECK(pane == hear(select(item, {0}, "mm", Value::object({{"fx", made["fx"]}}))));
+    CHECK(pane != glassy);
+    CHECK(spoken(item, {0}, "mm") == pane);
+    CHECK(spoken(item, {0}, "mm", Value::object({{"fx", glassFx}})) == glassy);
+    // Glass's cry clears Lip, the other knob of its own vocabulary.
+    CHECK(spoken(item, {0, 1}, "cry", Value::object({{"fx", glassFx}})) ==
+          hear(select(item, {0, 1}, "cry", Value::object({{"fx", glassFx}}))));
+    CHECK(turns(item) == Turns{"Air 0.3, Hand 0.4", ""});
+}
+
+TEST_CASE_FIXTURE(PreviewRig, "midi preview: a pooled launcher clip tries its item's words") {
+    if (!fs::exists(kPlayer)) return;
+    run("scene.add", Value::object({{"name", "Verse"}}));
+    const auto clip = run("clip.add", Value::object({{"track", made["track"]},
+                                                     {"scene", "sc_1"},
+                                                     {"item", item},
+                                                     {"pooled", true}}))["clip"];
+    const auto plain = hear(select(clip, {0}));
+    CHECK(peakOf(plain) > .01);
+    const auto tried = hear(select(clip, {0}, "cry"));
+    CHECK(tried != plain);
+    CHECK(hear(select(clip, {0}, "cry")) == tried);
+    // Applied through the item, heard through the clip: the pool is shared.
+    run("midi.edit",
+        Value::object(
+            {{"item", item},
+             {"ops", json::Array{Value::object(
+                         {{"op", "word"}, {"word", "cry"}, {"notes", json::Array{0}}})}}}));
+    CHECK(hear(select(clip, {0})) == tried);
+    run("history.undo");
+    CHECK(spoken(clip, {0}, "cry") == tried);
+    CHECK(turns(clip) == Turns{"Air 0.3, Hand 0.4", ""});
+}
+
+TEST_CASE("midi preview: refuses a word that merges unisons or meets a stale knob") {
+    if (!fs::exists(kPlayer)) return;
+    SUBCASE("unisons") {
+        PreviewRig f(
+            "local lip,air=knob('Lip',.2,0,1),knob('Air',0,0,1)\n"
+            "local v=instrument('Pane',(sine(pitch)*lip+triangle(pitch*2)*air*.1)"
+            "*adsr(0,0,1,.04),{gain=.25,words={mm={Lip=.25},cry={Lip=.6,Air=.5}}})\n"
+            "play(v,0,'C4',1,{turn={Air=.2}})\nplay(v,0,'C4',1)\n",
+            "Pane");
+        REQUIRE(f.notes(f.item).size() == 2);
+        // A word must not merge the edited note with its unheard twin.
+        auto quiet = f.notes(f.item).at(1).find("turns") ? 0 : 1;
+        f.run(
+            "midi.edit",
+            Value::object(
+                {{"item", f.item},
+                 {"ops", json::Array{Value::object(
+                             {{"op", "word"}, {"word", "cry"}, {"notes", json::Array{quiet}}})}}}));
+        f.refuses(PreviewRig::select(f.item, {0}, "cry"), "midi.word_merge");
+        f.run("history.undo");
+        // The same edit is refused by midi.edit too.
+        f.refuses(PreviewRig::select(f.item, {0, 1}, "cry"), "midi.word_merge");
+        CHECK(f.refusal("midi.edit",
+                        Value::object(
+                            {{"item", f.item},
+                             {"ops", json::Array{Value::object({{"op", "word"},
+                                                                {"word", "cry"},
+                                                                {"notes", json::Array{0, 1}}})}}}))
+                  .code == "midi.word_merge");
+        // Without a word the unisons are heard as they are.
+        CHECK(peakOf(f.hear(PreviewRig::select(f.item, {0, 1}))) > .01);
+    }
+    SUBCASE("a stale descriptor") {
+        PreviewRig f;
+        const auto lip = f.knobKey("Lip");
+        f.run("midi.edit",
+              Value::object(
+                  {{"item", f.item},
+                   {"ops",
+                    json::Array{Value::object(
+                        {{"op", "set_turns"},
+                         {"notes", json::Array{1}},
+                         {"settings",
+                          json::Array{Value::object(
+                              {{"knob",
+                                Value::object(
+                                    {{"key", lip}, {"name", "Old Lip"}, {"min", 0}, {"max", 1}})},
+                               {"amount", .1}})}}})}}}));
+        REQUIRE(f.turns(f.item) == Turns{"Air 0.3, Hand 0.4", "Old Lip 0.1"});
+        f.refuses(PreviewRig::select(f.item, {1}, "mm"), "midi.turn");
+        f.refuses(PreviewRig::select(f.item, {1}, "mm", Value::object({{"keep_others", true}})),
+                  "midi.turn");
+        // The note can still be heard as it is, and the other note can try the word.
+        CHECK(peakOf(f.hear(PreviewRig::select(f.item, {1}))) > .01);
+        CHECK(f.hear(PreviewRig::select(f.item, {0}, "mm")) !=
+              f.hear(PreviewRig::select(f.item, {0})));
+    }
+}
+
+TEST_CASE_FIXTURE(PreviewRig,
+                  "midi preview: choose a visible pass and isolate it from the rest of the track") {
+    if (!fs::exists(kPlayer)) return;
+    auto a = select(item, {0, 1}, "cry");
+    a["tail_seconds"] = 0;
+    auto solo = hear(a);
+    run("item.duplicate", Value::object({{"item", item}, {"to", 0}}));
+    CHECK(hear(a) == solo);
+    run("track.set", Value::object({{"track", made["track"]}, {"mute", true}}));
+    run("item.set", Value::object({{"item", item}, {"mute", true}}));
+    CHECK(hear(a) == solo);
+    run("item.set",
+        Value::object({{"item", item}, {"position", 5}, {"length", 6}, {"loop", true}}));
+    // The item starts after the first note ends. Only note 1 is heard
+    // in the first pass. The next entire pass fits at twice the speed.
+    run("take.set",
+        Value::object({{"take", made["take"]}, {"start_offset", .75}, {"playrate", 2}}));
+    auto each = run("midi.preview", a);
+    CHECK(each["pass"] == 1);
+    CHECK(each["start_beat"].asDouble() == doctest::Approx(5.625));
+    CHECK(each["frames"] == 18000);
+    a["pass"] = 0;
+    refuses(a, "midi.preview");
+    a["notes"] = json::Array{1};
+    auto right = run("midi.preview", a);
+    CHECK(right["start_beat"].asDouble() == doctest::Approx(5.125));
+    CHECK(right["frames"] == 6000);
+    CHECK(right["peak"].asDouble() > .015);
+    a["pass"] = 2;
+    a["tail_seconds"] = 4;
+    auto later = run("midi.preview", a);
+    CHECK(later["pass"] == 2);
+    CHECK(later["start_beat"].asDouble() == doctest::Approx(7.125));
+    CHECK(later["frames"] == 24000);  // stop before the next attack
+    a["pass"] = 9;
+    refuses(a, "midi.preview");
+}
+
+TEST_CASE_FIXTURE(PreviewRig,
+                  "midi preview: the lead-in carries bends and follows the master rate") {
+    if (!fs::exists(kPlayer)) return;
+    auto channel = made["track"];
+    // Try a note from a second item a few bars in. Leave the first item
+    // unmuted, so the preview would leak it if isolation failed.
+    auto write = [&](const std::string& controllers) {
+        return run("music.write",
+                   Value::object({{"track", channel},
+                                  {"position", 8},
+                                  {"length", 2},
+                                  {"source", "note(1,69,.5,110)\n" + controllers}}))["item"];
+    };
+    auto direct = write("");
+    auto bent = write(R"lua(midi_control({{kind="bend", beat=.3, value=8191}}))lua");
+    auto a = select(direct, {0});
+    a["tail_seconds"] = 0;
+    const auto plain = hear(a);
+    a["item"] = bent;
+    const auto sharp = hear(a);
+    const auto cycles = [](const Channels& c) {
+        const auto& l = c.front();
+        int count = 0;
+        for (std::size_t i = 1; i < l.size(); ++i)
+            if (l[i - 1] <= 0 && l[i] > 0) ++count;
+        return count;
+    };
+    CHECK(plain.front().size() == 12000);
+    CHECK(sharp.front().size() == 12000);
+    CHECK(std::abs(cycles(plain) - 110) <= 1);
+    CHECK(std::abs(cycles(sharp) - 123) <= 1);
+    run("transport.playrate.set", R"({"rate":2,"preserve_pitch":false})");
+    auto fast = run("midi.preview", a);
+    CHECK(fast["start_beat"] == 9.);
+    CHECK(std::abs(fast["frames"].asInt() - 6000) <= 1);
+    auto fastSound = hear(a);
+    REQUIRE(fastSound.front().size() > 200);
+    CHECK(*std::max_element(fastSound.front().begin(), fastSound.front().begin() + 200) > .01f);
+}
+
+TEST_CASE_FIXTURE(PreviewRig, "midi preview: reject bad requests without touching a note") {
+    if (!fs::exists(kPlayer)) return;
+    refuses(select(item, {2}), "midi.note_index");
+    refuses(select(item, {0}, "missing"), "midi.word");
+    refuses(select(item, {0}, "", Value::object({{"fx", made["fx"]}})), "midi.word");
+    refuses(select(item, {0}, "", Value::object({{"keep_others", true}})), "midi.word");
+    refuses(select(item, {0}, "", Value::object({{"play", true}})), "engine.stopped");
+    refuses(select(item, {0}, "", Value::object({{"job", true}, {"include_audio", true}})),
+            "midi.preview");
+    run("item.set", Value::object({{"item", item}, {"length", .65}}));
+    refuses(select(item, {1}), "midi.preview");
+    auto repeated = run("midi.preview", select(item, {0, 0}, "mm"));
+    CHECK(repeated["notes"] == 1);
+    CHECK(repeated["changed"] == 1);
+    run("track.freeze", Value::object({{"track", made["track"]}}));
+    refuses(select(item, {0}), "track.frozen");
+}
+
+TEST_CASE("midi preview: only the current audition can start after rendering") {
+    for (const std::string change :
+         {"unchanged", "stop", "another preview", "cancel", "edit", "switch", "project"}) {
+        CAPTURE(change);
+        engine::DummyBackend backend(
+            {.mode = engine::DummyBackend::Mode::Manual, .captureFrames = 4096});
+        music_fixture::PendingJobs queued;
+        music_fixture::Rig r(queued.options());
+        music_fixture::PendingJobs::Hold hold{queued};
+        r.run("fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
+        r.run("music.write", R"lua({"track":"tr_1","source":"note(0,69,1)","length":2})lua");
+        REQUIRE(r.app->startEngine(backend, {.sampleRate = 44100, .blockSize = 256},
+                                   {.anticipative = false}));
+        const auto version = r.app->head().version;
+        auto job =
+            r.run("midi.preview", R"({"item":"it_1","notes":[0],"play":true,"job":true})")["job"]
+                .asString();
+        hold.finish();
+        CHECK_FALSE(r.app->auditionStatus().playing);
+        if (change == "stop") r.run("audition.stop");
+        if (change == "another preview")
+            r.run("music.preview", R"lua({"source":"emit(sine(400),0,0.5)","play":true})lua");
+        if (change == "cancel") REQUIRE(r.bus->jobs().cancel(job));
+        if (change == "edit") r.run("track.set", R"({"track":"tr_1","mute":true})");
+        if (change == "switch") r.run("branch.create", R"({"name":"agent/test/audition"})");
+        if (change == "project") r.run("project.new");
+        r.bus->flushJobEvents();
+        auto state = requireValue(r.bus->jobs().status(job));
+        INFO(json::writeCompact(state));
+        const auto status = r.app->auditionStatus();
+        if (change == "unchanged") {
+            REQUIRE(state["status"] == "done");
+            CHECK(state["result"]["audition"] == status.path);
+            CHECK(status.path.starts_with("midi:"));
+            CHECK_FALSE(state["result"].find("path"));
+            CHECK(r.app->head().version == version);
+            backend.run(6);
+            r.app->tick();
+            CHECK(r.app->auditionStatus().position > 0);
+            CHECK(peakOf(backend.capture().channels) > .01);
+        } else if (change == "cancel" || change == "project") {
+            CHECK(state["status"] == "cancelled");
+            CHECK_FALSE(status.playing);
+        } else {
+            CHECK(state["status"] == "failed");
+            const bool superseded = change == "stop" || change == "another preview";
+            CHECK(state["error"]["code"] == (superseded ? "midi.superseded" : "midi.stale"));
+            if (change == "another preview")
+                CHECK(status.path.starts_with("music:"));
+            else
+                CHECK_FALSE(status.playing);
+        }
+        CHECK_FALSE(fs::exists(r.app->rendersDir() / "auditions"));
+        r.app->stopEngine();
+    }
+}
+
+}  // namespace

@@ -252,7 +252,7 @@ TEST_CASE_FIXTURE(WordRig, "midi words: each layer keeps its own meaning for one
 
 TEST_CASE("midi words: a new studio cannot silently change the default layer") {
     if (!fs::exists(kPlayer)) return;
-    engine_fixture::ProcessTempDir dest("steppe-word-studio-", true);
+    engine_fixture::ProcessTempDir dest("supple-word-studio-", true);
     Value pane;
     std::string layer;
     {

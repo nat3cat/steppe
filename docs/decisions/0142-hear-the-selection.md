@@ -1,0 +1,52 @@
+# ADR-0142. Hear a piano-roll selection on its track
+
+**Status** Accepted for development on 2026-12-16. Extends
+[ADR-0141](0141-words-in-the-roll.md).
+
+## Which F?
+
+The last player on *The Kept Seat* made the wheel quieter on the long
+F. Try the composer's *ah* on that F. Then try it again, keeping the
+quieter strike. The two differ most at the front of the note. We want
+the pitch, breath and length the player chose, at that point in the
+song. The producer may have put two instruments on the track, with a
+curve opening one as the other falls away.
+
+## Decision
+
+Use the offline track renderer on a private copy. Resolve the word as
+for an edit, with the same checks against **all** the notes. For example,
+changing just one of two unisons could make them identical. Only after
+that check, keep the chosen notes and the take's controllers on a private
+MIDI source. Leave the rest of the pool alone.
+
+Hear the take through the channel fader. This includes the other layers
+on the track, its effects and the inputs the track needs. Other items on
+the channel are quiet. The musician can hear the difference without
+having to solo, unmute, create a take or interrupt the transport.
+
+A timeline selection has a place. Start the renderer at the item edge
+to deliver any earlier controllers, then trim to the first selected
+attack. Retain the clock when the master rate moves. Choose one pass
+that contains the selection. A launcher clip has no fixed song
+position, so launch it once at beat zero.
+
+A device preview uses the existing audition bus. Before playing the
+result, check the song, branch, version and audition ticket again. Stop
+or a later audition wins even if the earlier job finishes last. A file
+is a record of the request at the time it was made.
+
+## Alternatives and limits
+
+- A score can play a note in isolation. That is useful for designing
+  the voice. It cannot recreate a player's internal routes or a second
+  instrument on the channel.
+- A scratch instance of one instrument can play its current patch. It
+  still needs a timeline to know what the knobs were doing on that F.
+- Hearing the entire mix makes small differences hard to judge. Use a
+  mix render after the edit to hear the returns and master as well.
+- The preview starts from fresh effect state at the item edge. Earlier
+  items, unselected notes, noise from a running device and the state of
+  a free-running effect can all change what happens in the song.
+  A short tail can end before the room dies away. The command reports
+  render warnings. No project objects or undo steps record a preview.

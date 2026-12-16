@@ -643,8 +643,9 @@ says servers advertising that capability SHOULD notify when their tools change.
 its files in `inline_audio: [{path, mime_type, bytes}]`
 (`supple/cmd/inline_audio.h`; never the audio itself, so `exec` over RPC, the
 CLI and the GUI see a small result). For `render`, `render.mix`,
-`render.stems`, `render.regions`, `render.audition` and `music.preview` only (dedicated tool or
-`exec`, any `@version`; never inside `batch`), the adapter reads each named
+`render.stems`, `render.regions`, `render.audition`, `music.preview` and
+`midi.preview` only (dedicated tool or `exec`, any `@version`, outside
+`batch`), the adapter reads each named
 file, in order, and appends `{"type":"audio","data":<base64>,"mimeType":...}`
 after the text block. The text and `structuredContent` keep the descriptors;
 the base64 appears once. The proxy does this too: it runs on the same machine

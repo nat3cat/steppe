@@ -107,8 +107,9 @@ WASAPI/ASIO/WinMM, Win32).
   Drag their points below the roll, type an offset or edit them through
   `midi.edit`. `midi.words` reads a player's vocabulary for an item or clip.
   A word edit can retain the player's extra turns. Matching layers can
-  each play the same turn. Voice
-  revisions protect the knobs the notes use.
+  each play the same turn. `midi.preview` hears a selection on that
+  track with its current turns or a proposed word. Voice revisions
+  protect the knobs the notes use.
   A bound recording supplies samples, levels, attacks, spectral peaks and
   pitch estimates. Scores can report their measurements in the editor and MCP.
   The personal library saves a whole program or lends its functions to a new score.

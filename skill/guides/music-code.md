@@ -648,7 +648,18 @@ play(pipe, phrase([[
 On the piano-roll copy, query `midi.words {item:"it_1"}` and
 `midi.notes {item:"it_1",knobs:true}`. Use the actual item ID. To make
 just the last key of the chord bright, leaving the other one breathy,
-edit the D5 alone. It has index 3 in the original four-note example.
+listen to the D5 alone. It has index 3 in the original four-note example.
+
+```json
+{"command":"midi.preview","args":{"item":"it_1","notes":[3],"word":"ah"}}
+```
+
+Omit `word` to hear it as played. Try `"keep_others":true` to hear
+*ah* with the Air turn left in. You hear the take, all the track’s
+layers, its automation and fader. A clip launches at beat zero. On a
+looped item, give `pass` to choose a repetition, starting at zero.
+Check `changed`, `peak` and any `warnings`. Use `preview:false` for a
+float WAV. To keep *ah*, put the same choice in an edit.
 
 ```json
 {"command":"midi.edit","args":{"item":"it_1","ops":[
@@ -659,9 +670,9 @@ edit the D5 alone. It has index 3 in the original four-note example.
 This sets Open and clears the Air turn. To keep the breath, add
 `"keep_others":true` to that op. Only knobs in this instrument's
 vocabulary are affected. On a layered track, pass the same `fx` from
-`turn_players` to `midi.words` and the word op. Other layers with
-matching knobs hear the same turns. A change that would combine two
-strikes is refused. Reread the notes for their new indices.
+`turn_players` to `midi.words`, `midi.preview` and the word op. Other
+layers with matching knobs hear the same turns. A change that would
+combine two strikes is refused. Reread the notes for their new indices.
 
 ## Bend a string while it rings
 

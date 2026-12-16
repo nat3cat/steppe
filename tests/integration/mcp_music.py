@@ -329,6 +329,16 @@ def main():
                     "note(0,48,1,v) note(2,52,1,v)")
             part = mirrored(run("write", new_track=True, source=text))["item"]
             before = saved(part)
+            # Listen on the item's channel. This track has no instrument
+            # yet, so the result should arrive as a silent WAV.
+            trial = mcp.tool("exec", {"command": "midi.preview", "args": {
+                "item": part, "notes": [1], "preview": False, "tail_seconds": 0}})
+            heard = mirrored(trial)
+            assert heard["start_beat"] == 2 and heard["notes"] == 1 and not heard["changed"]
+            assert heard["peak"] < 1e-6 and heard["frames"] > 0, heard
+            assert trial["content"][1]["mimeType"] == "audio/wav"
+            assert base64.b64decode(trial["content"][1]["data"]) == Path(heard["path"]).read_bytes()
+            assert saved(part) == before
             mcp.tool("exec", {"command": "midi.edit", "args": {
                 "item": part, "ops": [
                     {"op": "velocity", "notes": [0], "velocity": 115},

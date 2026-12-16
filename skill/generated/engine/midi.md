@@ -534,6 +534,78 @@ Result:
 
 ```
 
+## `midi.preview@1`
+
+Hear selected notes on their own track, optionally trying a word.
+
+Hear these notes alone through their take and track, all layers, controllers and automation, without editing the song. Omits sends and master processing. A clip launches once at beat zero. Uses the first pass containing the selection unless you give pass. Give a word as in midi.edit to try it, or omit word to hear the current turns. play true uses the running device, otherwise returns a preview file. job true renders in the background. Returns peak, seconds, frames, changed note count and any warnings.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `item` | string |  |  |  | Item or clip id, e.g. "it_1" or "cl_1". |
+| `notes` | array |  |  |  | Indices from midi.notes, starting at zero. |
+| `word` | string |  |  |  | Try a word from midi.words on the selection. |
+| `fx` | string |  |  |  | Layer defining the word. All matching layers hear the turns. id, e.g. "fx_1". |
+| `keep_others` | boolean |  |  | false | Keep offsets on vocabulary knobs omitted by this word. |
+| `pass` | integer |  | 0.0.. |  | Timeline loop pass, starting at zero. |
+| `tail_seconds` | number |  | 0.0..4.0 | 0.6 | Release in song seconds, stopping before the next repetition. |
+| `play` | boolean |  |  | false |  |
+| `preview` | boolean |  |  | true | MP3 by default. False returns project-rate float WAV. |
+| `job` | boolean |  |  | false |  |
+| `include_audio` | boolean |  |  |  | Return inline audio. Defaults to true only for synchronous file previews. |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `midi.preview`: the selected passage cannot be played Hint: choose a shorter selection inside the item or clip
+- `midi.word_merge`: the trial would merge two notes Hint: keep a different touch or gate on each note
+- `midi.stale`: song changed before playback Hint: reread the notes and try again
+
+### Examples
+
+**Hear the first note through the channel and its automation** (`song_with_env`)
+
+```json
+{
+  "item": "it_1",
+  "notes": [0],
+  "preview": false,
+  "include_audio": false
+}
+
+```
+
+Result:
+
+```json
+{
+  "item": "it_1",
+  "track": "tr_1",
+  "start_beat": 0.0,
+  "pass": 0,
+  "notes": 1,
+  "changed": 0,
+  "frames": "<any>",
+  "seconds": "<any>",
+  "peak": "<any>",
+  "sample_rate": "<any>",
+  "path": "<any>",
+  "format": "wav",
+  "file_sample_rate": "<any>"
+}
+
+```
+
 ## `midi.words@1`
 
 Read a playing instrument's words and the knobs they change on notes.

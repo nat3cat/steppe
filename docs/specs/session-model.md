@@ -1688,6 +1688,43 @@ and naming. All `edit` unless marked (q) query or (a) action.
     `turn`. The eight-turn limit applies to the result. A command
     containing either operation refuses a final merge of identical
     notes with `midi.word_merge`. Replay never looks up a word.
+  - `midi.preview {item, notes, word?, fx?, keep_others?, pass?, tail_seconds?,
+    play?, job?, preview?, include_audio?}` (ADR-0142) hears 1 to 16,384
+    zero-based indices from `midi.notes`. Duplicates count once. Omit
+    `word` to hear the current performance. With a word, `fx` and
+    `keep_others` work as on an edit. Resolve the turns and check for
+    merges against the complete source, then isolate the selection.
+    A private source preserves controllers and leaves pooled copies,
+    history and the original turn amounts untouched.
+    - The preview unmutes the item or clip and its track, silences other
+      items on that track and takes the offline track output after the
+      fader. This includes take effects, track layers, the channel's
+      automation and any required inputs. It excludes downstream sends
+      and master processing. A track with no instrument can be silent.
+      Unfreeze before auditioning.
+    - A timeline item starts processing at its beginning. Trim the result
+      to the first attack, including notes chased at the item edge. Give
+      a zero-based loop `pass` or use the first one containing the entire
+      selection. A clip launches once at song beat zero from the start
+      of its play window and refuses `pass`. Stop at the last selected
+      note's end plus `tail_seconds` (0 to 4 song seconds, default 0.6)
+      or the next repetition, whichever comes first. Refuse a selection
+      outside the window. The pass search examines up to 65,536 note
+      occurrences. The render including lead-in must fit 12 million
+      frames at the slowest master rate.
+    - The result gives `item`, `track`, `start_beat`, `pass` (timeline),
+      `notes` and `changed` as counts, `word` when tried, `frames`,
+      `seconds`, `sample_rate`, `peak` and any render `warnings`. File
+      results include `path`, `format` and `file_sample_rate`. The default
+      is 48 kHz MP3. Use `preview:false` for project-rate float WAV.
+      Synchronous files default to `include_audio:true` under the usual
+      [MCP limits](command-bus.md). `play:true` uses the running audition
+      bus and returns `audition` and `truncated` instead of a file.
+    - `job:true` returns a background job. Jobs and device playback
+      refuse `include_audio:true`. Only the most recently requested
+      audition can play, on the same project, branch and version.
+      Stop or a later request can give `midi.superseded`, a song change
+      `midi.stale`. Replacing the project can cancel the job.
   - `midi.get` and Standard MIDI File export leave out turns. They
     report `ignored_turns` when any notes carry them. Unisons that
     differed only in their turns can collapse. `midi.write` refuses to
