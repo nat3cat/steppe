@@ -18,6 +18,10 @@ namespace supple::engine::detail {
 std::vector<TimedEvent> trackEvents(const Session& s, Id track, double startSeconds, double rate,
                                     const std::function<bool(Id item)>& include = {});
 
+// Assign fresh ids, pair note-offs and deliver per-note changes to the
+// assigned voices. The source ids stay parallel to the expanded block.
+void prepareNoteIds(Stage& st) SUPPLE_RT;
+
 // Clears what a stage carries from block to block outside its plug-in.
 void clearStageDelays(Stage& st) SUPPLE_RT;
 

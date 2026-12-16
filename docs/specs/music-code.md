@@ -204,8 +204,13 @@ Ignore a floating-point rounding error of up to four machine epsilons
 relative to the largest operand or endpoint when reporting a clamp.
 Overlapping strikes stay independent. Graph identity, keyboard settings
 and portable voice source do not depend on turns. A key audition has
-none. Refuse `copy_notes` with `music.turn` for a nonzero addition on
-a sounding strike of the selected instrument.
+none. With `copy_notes:true`, copy each sounding strike's nonzero turns
+onto its piano-roll note. Use the generated instrument's parameter key,
+the knob name and both limits. Limit the signed amount to one full
+range in either direction. Preserve any travel past the knob's current
+stop within that range, so turning the knob back can reveal it.
+Unisons with different turns remain distinct. See
+[playback](engine.md#note-turns-adr-0133).
 
 When there are turns, return `turns.events` and `turns.clamped`,
 counting events with at least one turn and the subset with at least one

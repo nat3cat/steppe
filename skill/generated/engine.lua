@@ -1542,7 +1542,7 @@ q = nil
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field target? string (default: "source")
 ---@field path? string With target=file, create this new absolute .instrument path. A sampling voice includes the complete selected recording interval.
----@field copy_notes? boolean With target track, add a separate piano-roll copy of this voice's notes. (default: false)
+---@field copy_notes? boolean With target track, copy the voice's notes and per-strike knob turns to the piano roll. (default: false)
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
 ---@field length? number Quarter beats including tails, default 4.

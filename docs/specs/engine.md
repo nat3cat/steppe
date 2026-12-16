@@ -4732,6 +4732,29 @@ process-request bit and an ordered list of `{param id, clear flags}` after
 received wake bit to the proxy's RT-safe wake API. Both endpoints use the
 unreleased protocol v6 layout (ADR-0013).
 
+### Note turns (ADR-0133)
+
+While preparing a timeline item or launcher clip, bind each turned note
+to its own take instrument if present, otherwise the track's note target.
+Require a generated music instrument and the same parameter key, name
+and physical range. Warn about unmatched turns and keep them on the
+source. Resolve the linear, polyphonically modulatable knob's CLAP id
+and divide the offset by the range width during preparation. Loop passes
+can share those values. Each compiled note id has its own reference to them.
+
+`prepareNoteIds` admits a strike only if its note-on, all its matched
+turns and space for the remaining input events fit within 2048 events.
+This is the bridge capacity, applied to turned strikes in both modes.
+A dropped strike increments `voiceDropped`. The pass expands the
+preallocated event and source-id arrays backwards, inserting each
+change after its note-on and before the next event. Each change is a
+`ParamMod` at the same sample addressed to the fresh running note id.
+The plug-in resets its offsets on every new strike. The offsets last
+through release and are added to the current knob value, so ordinary
+automation remains audible. Plan swaps keep held voices, and a turn
+edited during playback applies at the next strike. Live keys, MIDI
+sends and hardware outputs carry no instrument-specific changes.
+
 ### Plug-in catalogue scan reports (2026-10-04)
 
 `plugin.list` and `plugin.scan` return `scan` beside `plugins`, including an

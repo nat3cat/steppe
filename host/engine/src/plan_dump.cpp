@@ -232,11 +232,11 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   wetRampLeft, preserveDryOnLocate, latency, dry, out, keyed,
                                   keyChannels, key, inPin, outPin, keyPins, pinned, chanDelay,
                                   pinBuf, auxOutPin, auxOut, auxOutPtr, auxWritten, blockEvents,
-                                  voices, pendingVoices, noteSources, noteSourceIndex, sourceIds,
-                                  nextNoteId, releases, voiceDropped, modDeferred, outStorage,
-                                  outEvents, blocks, openGesture, openGestures, pdcIgnore, parallel,
-                                  group, groupEnd, before, align, groupIn, groupOut, os, osFilters,
-                                  osIn, osOut, osKey, osPad] = st;
+                                  voices, pendingVoices, noteSources, noteSourceIndex, turns,
+                                  sourceIds, nextNoteId, releases, voiceDropped, modDeferred,
+                                  outStorage, outEvents, blocks, openGesture, openGestures,
+                                  pdcIgnore, parallel, group, groupEnd, before, align, groupIn,
+                                  groupOut, os, osFilters, osIn, osOut, osKey, osPad] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -318,6 +318,14 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     };
     dumpSources("noteSources", st.noteSources);
     dumpSources("noteSourceIndex", st.noteSourceIndex);
+    for (std::size_t i = 0; i < st.turns.notes.size(); ++i) {
+        std::size_t j = 0;
+        for (auto turn : st.turns.at(static_cast<std::int32_t>(i))) {
+            const auto row = at(at(a, "turns", i), "offset", j++);
+            d.put(row, "param", turn.param);
+            d.put(row, "value", turn.value);
+        }
+    }
     d.size(a, "outStorage", st.outStorage);
     d.put(a, "pdcIgnore", st.pdcIgnore);
     d.put(a, "parallel", st.parallel);

@@ -94,6 +94,8 @@ std::vector<TimedEvent> trackEvents(const Session& s, Id track, double startSeco
                             k,
                             false,
                             static_cast<std::int16_t>(n.pitch)};
+                if (!n.turns.empty())
+                    a.turnRow = static_cast<std::uint32_t>(&n - seq.notes.data()) + 1;
                 a.event.kind = host::Event::Kind::NoteOn;
                 a.event.channel = n.channel;
                 a.event.key = n.pitch;
@@ -110,6 +112,7 @@ std::vector<TimedEvent> trackEvents(const Session& s, Id track, double startSeco
                 a.event.velocity = n.velocity / 127.0;
                 items.push_back({2, a});
                 TimedEvent b = a;
+                b.turnRow = 0;
                 b.sample = offS;
                 b.event.kind = host::Event::Kind::NoteOff;
                 b.event.velocity = n.offVelocity / 127.0;

@@ -953,7 +953,9 @@ To give the high F♯ a deeper slide in **Mouth**, add
 lower. Moving **Scoop** still moves the whole phrase. Point at the note
 to see its turn. Right-click and select **Scoop** in **All steps** to see the
 sum and whether it hit a limit. Play E4 on the keyboard to hear the
-plain instrument again.
+plain instrument again. Choose **Make playable…** and **New track with
+piano-roll notes** to carry that slide onto the F♯. The track's **Scoop**
+knob still moves every note.
 
 Choose **Lintel** and try a handclap, a drum loop or a speaking voice.
 Turn **Touch** down to zero. Each hit in the recording sets strings

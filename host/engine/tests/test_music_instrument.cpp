@@ -2203,12 +2203,123 @@ TEST_CASE("music instruments: separate the voice from turns in its phrase") {
     CHECK(save(phrased, "performed") == save(plain, "plain"));
     CHECK(k.app->head().version == head);
     CHECK_FALSE(fs::exists(k.app->scriptDir()));
-    phrased["target"] = "track";
-    phrased["copy_notes"] = true;
-    auto refused = k.call("music.instrument", phrased);
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "music.turn");
-    CHECK(k.app->head().version == head);
-    CHECK_FALSE(fs::exists(k.app->scriptDir()));
 }
+
+// Identical note-on and note-off times must still address two different
+// vowels. A third strike starts in the same block and outlasts the unison.
+const std::string kTurned = R"lua(
+local z = knob("Zulu", .5, -3, 5)
+local a = knob("Air", 1250, 250, 4250)
+local glass = instrument("Glass", stereo(sine(pitch)*(z/5)^2, sine(pitch*2)*a/4250) *
+                                adsr(.001,0,1,.09))
+play(glass, 0, 69, .5, {gain=.18,turn={Zulu=-3.5, Air=1750}})
+play(glass, 0, 69, .5, {gain=.18,turn={Zulu=3.5, Air=-500}})
+play(glass, 1/240, 69, .75, {gain=.18,turn={Zulu=0, Air=1e32}})
+play(glass, .625, 64, .375, {gain=.18,turn={Zulu=-2}})
+play(glass, 1.25, 69, .375, {gain=.18})
+)lua";
+
+TEST_CASE("music instruments: copied turns stay on each member of a unison and its release") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto args = k.keys();
+    args["source"] = kTurned;
+    const auto made = k.run("music.instrument", args);
+    REQUIRE(made.find("notes")->asInt() == 5);
+    CHECK_FALSE(made.find("warnings"));
+    const auto& notes = k.app->head().midi.begin()->value->sequence.notes;
+    REQUIRE(notes.size() == 5);
+    for (int i = 0; i < 2; ++i) {
+        const auto& t = notes[i].turns;
+        REQUIRE(t.size() == 2);
+        CHECK(t[0].knob->key == "air");
+        CHECK(t[0].knob->name == "Air");
+        CHECK(t[0].knob->minimum == 250);
+        CHECK(t[0].knob->maximum == 4250);
+        CHECK(t[1].knob->key == "zulu");
+    }
+    CHECK(notes[0].turns[0].amount == -500);
+    CHECK(notes[1].turns[0].amount == 1750);
+    REQUIRE(notes[2].turns.size() == 1);
+    CHECK(notes[2].turns[0].amount == 4000);
+    CHECK(notes[4].turns.empty());
+
+    auto compare = [&](double z, std::string label) {
+        auto score =
+            k.run("music.preview", Value::object({{"source", kTurned},
+                                                  {"length", 2},
+                                                  {"preview", false},
+                                                  {"include_audio", false},
+                                                  {"controls", Value::object({{"Zulu", z}})}}));
+        const auto dry = requireValue(audio::readAudio(score["path"].asString()));
+        auto played = k.mix(label);
+        // Each score event also has a final 2 ms taper. Its release has
+        // already fallen by 60 dB here. Compare the full signal, then
+        // separately require much closer parity outside those tapers.
+        CHECK(furthest(played, 0, dry.channels, 48000) < 1e-4);
+        double error = 0;
+        constexpr std::size_t ends[] = {16320, 22420, 28320, 43320};
+        for (std::size_t i = 0; i < 48000; ++i) {
+            if (std::any_of(std::begin(ends), std::end(ends),
+                            [&](auto end) { return i >= end - kTaper && i < end; }))
+                continue;
+            for (int c = 0; c < 2; ++c)
+                error =
+                    std::max(error, std::abs(double(played[c][i]) - double(dry.channels[c][i])));
+        }
+        CHECK(error < 1e-6);
+        return played;
+    };
+    const auto before = compare(.5, "unison");
+    const auto set =
+        Value::object({{"fx", *made.find("fx")}, {"values", Value::object({{"zulu", 3.}})}});
+    k.run("fx.param.set", set);
+    const auto moved = compare(3, "turned");
+    CHECK(furthest(before, 0, moved, 48000) > .02);
+    k.run("history.undo");
+    CHECK(k.mix("undone") == before);
+    k.run("history.redo");
+    auto path = Value::object({{"path", (k.dir.path / "singer.json").string()}});
+    k.run("project.save", path);
+    k.run("project.open", path);
+    CHECK(k.mix("reopened") == moved);
+
+    REQUIRE(k.app->startEngine(k.backend, {.sampleRate = 48000, .blockSize = 128},
+                               {.anticipative = false}));
+    k.run("transport.play");
+    k.backend.run(420);
+    const auto offset = k.app->engine()->outputLatency();
+    k.app->stopEngine();
+    CHECK(furthest(k.backend.capture().channels, offset, moved, 48000) == 0);
+}
+
+TEST_CASE("music instruments: the bridge and oversampling carry addressed turns") {
+    if (!fs::exists(kPlayer)) return;
+    host::setBridgeExecutable(BRIDGE_PATH);
+    Keys k;
+    auto args = k.keys();
+    args["source"] = kTurned;
+    auto made = k.run("music.instrument", args);
+    const auto id = *model::Id::parse(made["fx"].asString());
+    const cmd::Origin origin{cmd::Origin::Type::Test, "music", {}};
+    auto edit = requireValue(k.app->beginTransaction(origin, "oversample"));
+    k.app->txn().modify<model::FxInstance>(id, [](auto& fx) { fx.oversampling = 2; });
+    REQUIRE(k.app->commitTransaction(edit));
+    auto settings = Value::object({{"fx", made["fx"]}});
+    const auto local = k.mix("local");
+    REQUIRE(loudest(local[0], 0, 24000) > .03);
+    settings["isolation"] = "dedicated";
+    k.run("fx.set", settings);
+    auto fx = Value::object({{"fx", made["fx"]}});
+    CHECK(k.run("fx.describe", fx)["isolation_effective"] == "dedicated");
+    const auto isolated = k.mix("isolated");
+    CHECK(furthest(isolated, 0, local, 48000) < 1e-6);
+    REQUIRE(k.app->startEngine(k.backend, {.sampleRate = 48000, .blockSize = 128},
+                               {.anticipative = false}));
+    auto* instance = k.app->instanceOf(*model::Id::parse(made["fx"].asString()));
+    REQUIRE(instance);
+    CHECK(instance->isolated());
+    k.app->stopEngine();
+}
+
 }  // namespace

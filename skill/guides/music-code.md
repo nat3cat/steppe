@@ -448,8 +448,11 @@ play(reed, 1, "A4", 2, {turn={Scoop=2}})
   With `outline:true`, inspect `turn.Scoop` for the base, amount and
   resulting value. The knob in `music.trace` shows the same calculation.
 - These gestures belong to the performance. A portable instrument
-  carries the knob setting alone. For now, `copy_notes:true` refuses
-  nonzero turns. Keep the audio take for the full performance.
+  carries the knob setting alone. With `target:"track", copy_notes:true`
+  the piano roll keeps the turns on the individual notes. Move the
+  instrument knob to change the whole phrase while the differences
+  between notes stay audible. A MIDI file or a captured `part()` leaves
+  out the turns. Share a render to let somebody hear the result.
 - [The four-bar Glasshouse lead](../../docs/demos/glasshouse/mouth.lua)
   turns **Scoop**, **Vowel** and **Word** together, keeping a single
   playable instrument for all fourteen syllables.

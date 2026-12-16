@@ -32,20 +32,6 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
                              "map slices with by_key or make an instrument without copying notes")
                     .withLoc({event.line, 1});
     }
-    if (copyNotes) {
-        for (const auto& event : program.score().events) {
-            if (event.instrument != voice->name || event.gain == 0) continue;
-            for (const auto& t : event.turns)
-                if (t.amount != 0)
-                    return Error("music.turn",
-                                 "MIDI cannot carry the turn of '" +
-                                     program.score().controls[t.control].name + "' on this strike",
-                                 "/copy_notes",
-                                 "make the instrument without copying notes, or omit turn for a "
-                                 "plain performance")
-                        .withLoc({event.line, 1});
-        }
-    }
     SUPPLE_TRY(dsp_commands::checkInstrument(voice->source, voice->id));
     Live live;
     live.instrument = std::move(*voice);
@@ -118,6 +104,7 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
     }
     auto& phrase = live.phrase.emplace().sequence;
     phrase.length = std::llround(phrase.ppq * length);
+    std::map<std::size_t, std::shared_ptr<const midi::Knob>> knobs;
     int soft = 0;
     for (const auto& e : program.score().events) {
         if (e.instrument != live.instrument.name || e.gain == 0) continue;
@@ -135,6 +122,19 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
         if (double(v) > asked * kOneDb || asked > double(v) * kOneDb) ++soft;
         phrase.notes.push_back({tick, end - tick, 0, static_cast<std::uint8_t>(e.pitch),
                                 static_cast<std::uint8_t>(v), 0});
+        for (const auto& t : e.turns) {
+            if (t.amount == 0) continue;
+            auto& knob = knobs[t.control];
+            if (!knob) {
+                const auto& c = program.score().controls[t.control];
+                knob = std::make_shared<const midi::Knob>(midi::Knob{
+                    live.instrument.parameters.at(c.name), c.name, c.minimum, c.maximum});
+            }
+            // Preserve the gesture, including its unused travel when the knob
+            // reaches a stop. More than one complete turn can never be heard.
+            const double width = knob->maximum - knob->minimum;
+            phrase.notes.back().turns.push_back({knob, std::clamp(t.amount, -width, width)});
+        }
     }
     const auto hits = phrase.notes.size();
     phrase.canonicalize();

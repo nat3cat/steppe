@@ -82,7 +82,7 @@ set(_engine_test_sources
   tests/test_clip_player_follow.cpp tests/test_clip_player_modulation.cpp tests/test_launch_access.cpp
   tests/test_scene_section.cpp
   tests/test_scripts.cpp tests/test_strips.cpp
-  tests/test_plan_dump.cpp tests/test_playrate.cpp tests/test_mix_edits.cpp tests/test_patch_edits.cpp
+  tests/test_plan_dump.cpp tests/test_turn_playback.cpp tests/test_playrate.cpp tests/test_mix_edits.cpp tests/test_patch_edits.cpp
   tests/test_pdc.cpp tests/test_page_faults.cpp tests/test_idle_hold.cpp tests/test_workers.cpp
   tests/test_live_workers.cpp tests/test_meters.cpp tests/test_learn.cpp tests/test_dsp.cpp
   tests/test_bridge_engine.cpp tests/test_offline_bridge.cpp tests/test_render.cpp tests/test_render_audition.cpp tests/test_racks.cpp

@@ -48,7 +48,7 @@ WASAPI/ASIO/WinMM, Win32).
   per-branch undo, diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches, and crash recovery of
   unsaved projects and recordings.
-- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0131). The editor
+- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0133). The editor
   and MCP compile Lua scores to stereo audio or editable MIDI, audition a
   phrase or an isolated event, and keep the program on a take. Piano-roll
   notation becomes a list of notes that a score can reshape and play.
@@ -84,6 +84,7 @@ WASAPI/ASIO/WinMM, Win32).
   **Mouth** sings the hook from *Glasshouse* with three moving bands
   of harmonics. Hold a key to change the vowel. Each strike can turn
   up to eight knobs by different amounts. The signal path shows the sum.
+  A piano-roll copy keeps the turns with each note, including unisons.
   A bound recording supplies samples, levels, attacks, spectral peaks and
   pitch estimates. Scores can report their measurements in the editor and MCP.
   The personal library saves a whole program or lends its functions to a new score.

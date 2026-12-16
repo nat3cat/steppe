@@ -729,6 +729,26 @@ struct ModParam {
     int telemetry = -1;   // its Plan::modOffsets slot; -1: no route this plan
 };
 
+// An instrument's per-strike offsets, already in host parameter units.
+// Only compiled note ids index these rows. Live and routed notes play plain.
+struct NoteTurns {
+    struct Span {
+        std::uint32_t first = 0;
+        std::uint8_t count = 0;
+    };
+    struct Amount {
+        std::uint32_t param;
+        double value;
+    };
+    std::vector<Span> notes;
+    std::vector<Amount> values;
+    std::span<const Amount> at(std::int32_t source) const SUPPLE_RT {
+        const auto i = static_cast<std::size_t>(source);
+        if (i >= notes.size()) return {};
+        return std::span(values).subspan(notes[i].first, notes[i].count);
+    }
+};
+
 struct Stage {
     int rackMidiBase = -1;  // kRoutedNoteBase on a track's note target
     // The MIDI bus (ADR-0068): a note-output stage's ordinal among them
@@ -804,7 +824,8 @@ struct Stage {
     std::vector<host::Event> blockEvents;
     std::vector<HeldVoice> voices, pendingVoices;          // bounded input preflight
     std::vector<NoteSource> noteSources, noteSourceIndex;  // immutable compiled identities
-    std::vector<std::int32_t> sourceIds;                   // parallel to this block's inputs
+    NoteTurns turns;
+    std::vector<std::int32_t> sourceIds;  // parallel to this block's inputs
     std::uint32_t nextNoteId = 0;
     std::size_t releases = 0;  // leading addressed releases already use running ids
     std::uint64_t voiceDropped = 0;
@@ -946,6 +967,7 @@ struct TimedEvent {
     std::int64_t sample;
     host::Event event;
     NoteOrigin origin{};
+    std::uint32_t turnRow = 0;  // one-based source row to bind during preparation, or none
 };
 
 // A clip of the clip launcher (ADR-0097, engine.md §1.4.2), compiled into
@@ -959,6 +981,7 @@ struct ClipEvent {
     double start = 0;
     host::Event event;
     NoteOrigin origin{};
+    std::uint32_t turnRow = 0;  // one-based source row to bind during preparation, or none
 };
 struct ClipPlayer {
     Id clip;

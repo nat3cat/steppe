@@ -169,8 +169,8 @@ schema::Schema<Args> argsSchema(Operation operation) {
                 "includes the complete selected recording interval."));
         builder
             .field("copy_notes", &Args::copyNotes,
-                   schema::boolean().doc(
-                       "With target track, add a separate piano-roll copy of this voice's notes."))
+                   schema::boolean().doc("With target track, copy the voice's notes and per-strike "
+                                         "knob turns to the piano roll."))
             .defaultValue(false);
     }
     if (operation == Operation::Write || operation == Operation::Preview) {
@@ -1193,7 +1193,8 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "music.check. Patch its current voice or give source with the desired settings. "
                 "Connected parameters must keep their name, key and range. "
                 "copy_notes adds editable MIDI on a new track, folding gain "
-                "into velocity. The channel and notes undo together. The library script stays. "
+                "into velocity. Each note keeps its knob turns. The channel and notes undo "
+                "together. The library script stays. "
                 "Only connected knobs become parameters. by_key maps, formant, resonate and "
                 "stereo signals travel with the voice. A formant band counts as 16 nodes per "
                 "channel. Nonzero sample offsets cannot be copied as MIDI. "

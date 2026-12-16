@@ -12,6 +12,7 @@
 
 #include "rack_runtime.h"
 #include "supple/clap/semantic_params.h"
+#include "supple/engine/music.h"
 
 namespace supple::engine::detail {
 
@@ -1001,6 +1002,7 @@ void prepareEvents(Plan& p, const Session& s) {
                 const auto id = static_cast<std::size_t>(timed.event.noteId);
                 if (n.midiTakeSources.size() <= id) n.midiTakeSources.resize(id + 1);
                 n.midiTakeSources[id] = true;
+                timed.turnRow = 0;  // its own take instrument binds the changes
             } else
                 timed.event.noteId = -2;  // local take controller; sends still carry it
         }
@@ -1069,6 +1071,75 @@ void warnSkippedClips(Plan& p) {
     }
 }
 
+// Only the matching generated instrument understands these offsets. A
+// parameter with the same key can have a different name, range or meaning.
+std::map<midi::Knob, std::uint32_t> polyKnobs(const Session& s, Stage* target) {
+    std::map<midi::Knob, std::uint32_t> result;
+    if (!target || !target->instance) return result;
+    const auto* fx = s.fx.find(target->fx);
+    auto& in = *target->instance;
+    if (!fx || !isMusicInstrument(fx->plugin) || in.info().id != fx->plugin.id ||
+        !in.info().semantic)
+        return result;
+    const auto schema = in.semanticSchema();
+    const auto* entries = schema ? schema->find("params") : nullptr;
+    if (!entries || !entries->isObject()) return result;
+    const auto list = in.params();
+    for (const auto& entry : entries->asObject()) {
+        auto desc = params::fromDescription(entry.key, entry.value);
+        if (!desc) continue;
+        const auto& spec = (*desc)->spec;
+        if (spec.type != params::Type::Float || spec.curve.kind != params::CurveKind::Linear)
+            continue;
+        for (const auto& param : list)
+            if (param.id == spec.id && param.min == 0 && param.max == 1 &&
+                (param.flags & CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID))
+                result.emplace(midi::Knob{entry.key, std::string(spec.name), spec.min, spec.max},
+                               param.id);
+    }
+    return result;
+}
+
+// Bind once per source row per target. Loop passes may share amounts but
+// have distinct compiled note ids, then distinct running ids on the player.
+void bindTurns(Plan& p, const Session& s, Stage* target, Id owner,
+               const std::vector<TimedEvent>& events) {
+    if (std::none_of(events.begin(), events.end(), [](auto& e) { return e.turnRow != 0; })) return;
+    const auto knobs = polyKnobs(s, target);
+    std::map<const midi::Note*, NoteTurns::Span> rows;
+    bool unmatched = false;
+    for (const auto& timed : events) {
+        if (!timed.turnRow) continue;
+        const auto* source =
+            s.midi.find({Kind::Midi, static_cast<std::uint32_t>(timed.origin.source)});
+        const auto& note = source->sequence.notes[timed.turnRow - 1];
+        auto [row, first] = rows.try_emplace(&note);
+        auto& span = row->second;
+        if (first) {
+            for (const auto& turn : note.turns) {
+                auto match = knobs.find(*turn.knob);
+                if (match == knobs.end()) {
+                    unmatched = true;
+                    continue;
+                }
+                auto& turns = target->turns;
+                if (turns.notes.empty()) turns.notes.resize(target->noteSources.size());
+                if (!span.count) span.first = static_cast<std::uint32_t>(turns.values.size());
+                ++span.count;
+                turns.values.push_back(
+                    {match->second, turn.amount / (turn.knob->maximum - turn.knob->minimum)});
+            }
+        }
+        if (span.count) target->turns.notes[static_cast<std::size_t>(timed.event.noteId)] = span;
+    }
+    if (unmatched)
+        p.warnings.push_back(owner.str() +
+                             ": some note turns have no matching instrument knob. Those turns stay "
+                             "on the notes but won't sound.");
+    if (target && !target->turns.values.empty())
+        target->blockEvents.reserve(host::Instance::kBridgeBlockEvents);
+}
+
 // Immutable musical origins let adoption rebind compiled ids after a
 // MIDI edit or time-map change. Build the lookup here, never scan a model on audio.
 // A note's ordinal counts the earlier note-ons with its origin, port,
@@ -1076,7 +1147,7 @@ void warnSkippedClips(Plan& p) {
 // two written keys to one renumbers nothing): the note-ons, sorted by that
 // address and then by arrival, are numbered along each run. The work lists
 // are reused.
-void prepareNoteSources(Plan& p) {
+void prepareNoteSources(Plan& p, const Session& s) {
     using Address = decltype(NoteSource{}.addressWithoutOrdinal());
     std::vector<std::pair<Address, std::uint32_t>> arrivals;  // address, index in `ons`
     std::vector<std::uint32_t> ons, ordinals;                 // note-on events, their ordinals
@@ -1126,23 +1197,27 @@ void prepareNoteSources(Plan& p) {
     // A clip's notes continue the timeline's ids (compileClipPlayers). They
     // have no place in the song, so their sources span all of it:
     // releaseVoices never ends one as outside its span.
-    auto addClip = [&](const ClipPlayer& pl) {
+    auto addClip = [&](const ClipPlayer& pl, bool bind) {
         for (const ClipEvent& e : pl.events)
             if (e.event.noteId >= 0)
                 withClips.push_back({e.event.kind == host::Event::Kind::NoteOn
                                          ? std::numeric_limits<std::int64_t>::min()
                                          : std::numeric_limits<std::int64_t>::max(),
-                                     e.event, e.origin});
+                                     e.event, e.origin, bind ? e.turnRow : 0});
     };
     for (Node& node : p.nodes) {
         withClips = node.events;
-        for (const ClipPlayer& pl : node.players) addClip(pl);
+        for (const ClipPlayer& pl : node.players)
+            addClip(pl, pl.chain < 0 ||
+                            node.takeChains[static_cast<std::size_t>(pl.chain)].noteTarget < 0);
         sources(node.midiStage, withClips);
         if (node.noteTarget >= 0) {  // the same events: the same sources
             Stage& target = node.chain[static_cast<std::size_t>(node.noteTarget)];
             target.noteSources = node.midiStage.noteSources;
             target.noteSourceIndex = node.midiStage.noteSourceIndex;
-        }
+            bindTurns(p, s, &target, node.id, withClips);
+        } else
+            bindTurns(p, s, nullptr, node.id, withClips);
         for (TakeChain& tc : node.takeChains) {
             if (tc.noteTarget < 0) continue;
             Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
@@ -1150,10 +1225,13 @@ void prepareNoteSources(Plan& p) {
                 // A clip's chain plays its player's notes: their sources too,
                 // so a plan swap carries them (review round 86 H4).
                 withClips = tc.events;
-                addClip(node.players[static_cast<std::size_t>(tc.player)]);
+                addClip(node.players[static_cast<std::size_t>(tc.player)], true);
                 sources(target, withClips);
-            } else
+                bindTurns(p, s, &target, tc.item, withClips);
+            } else {
                 sources(target, tc.events);
+                bindTurns(p, s, &target, tc.item, tc.events);
+            }
         }
     }
 }
@@ -1389,7 +1467,7 @@ Status prepare(Plan& p, const Session& s) {
     SUPPLE_TRY(prepareItemAudio(p, s));
     prepareEvents(p, s);
     warnSkippedClips(p);
-    prepareNoteSources(p);
+    prepareNoteSources(p, s);
     SUPPLE_TRY(prepareRackMidi(p));
     for (Node& node : p.nodes) {
         std::size_t maxStageEvents = 0;
