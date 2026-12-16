@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Inspect controls and try an fx.add patch before adding a plug-in.
 
-Load a temporary instance with factory settings and this run's load override. The song, history and other instances stay untouched. For semantic plug-ins, pass the returned patch to fx.add or start with just the params you want to change. For plain plug-ins, set parameters with fx.param.set after adding.
+Load a temporary instance with factory settings and this run's load override. Unless bridged, the plug-in runs in this process and a crash can close the app. The song, history and other instances stay untouched. For semantic plug-ins, pass the returned patch to fx.add or start with just the params you want to change. For plain plug-ins, set parameters with fx.param.set after adding.
 
 Kind: `query`. Exposure: `mcp-exec`.
 
@@ -54,6 +54,14 @@ Kind: `query`. Exposure: `mcp-exec`.
     },
     "sidechain_channels": {
       "type": "integer"
+    },
+    "requires_material": {
+      "type": "boolean",
+      "description": "True for a sampler made with music.instrument."
+    },
+    "material_hint": {
+      "type": "string",
+      "description": "How to supply a recording when the sampler has none."
     },
     "params_total": {
       "type": "integer",
@@ -142,7 +150,7 @@ Kind: `query`. Exposure: `mcp-tool`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `filter` | string |  |  |  | Text in id, name or vendor. |
-| `feature` | string |  |  |  | Exact feature, e.g. instrument, reverb or delay. |
+| `feature` | string |  |  |  | Whole feature, ignoring ASCII case. Try instrument, reverb or delay. For VST3, audio-effect, synthesizer and equalizer also match Fx, Synth and EQ. |
 
 ### Result
 

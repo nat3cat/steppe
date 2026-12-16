@@ -1,6 +1,6 @@
 # `script` commands
 
-Run a Lua script on the command bus.
+Run a Lua script that calls the same commands you can call here.
 
 Generated from the command registry; `index.md` lists the groups.
 

@@ -1245,16 +1245,24 @@ Error unknownGroup(std::string_view group, const json::Value& groupsResult) {
     // which group owns it. Suggest a group without silently redirecting.
     const auto needle = asciiLower(group);
     std::string names, suggestion;
+    int best = 0;
     if (const auto* groups = groupsResult.find("groups"); groups && groups->isArray())
         for (const auto& item : groups->asArray()) {
             if (!names.empty()) names += ", ";
             const auto name = stringField(item, "name");
             names += name;
             const auto summary = stringField(item, "summary");
-            if (asciiLower(name) == needle ||
-                (suggestion.empty() && needle.size() >= 3 &&
-                 asciiLower(summary).find(needle) != std::string::npos))
+            int score = 0;
+            if (asciiLower(name) == needle)
+                score = 3;
+            else if (needle.size() >= 3) {
+                const auto at = asciiLower(summary).find(needle);
+                if (at != std::string::npos) score = at == 0 ? 2 : 1;
+            }
+            if (score > best) {
                 suggestion = "Try describe {group: " + name + "}. " + summary + " ";
+                best = score;
+            }
         }
     return Error(
         "command.unknown_group", "unknown command group \"" + std::string(group) + "\"", "/group",

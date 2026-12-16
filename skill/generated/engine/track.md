@@ -1,6 +1,6 @@
 # `track` commands
 
-Channels, busses and the main master (tr_0). Add, mix, arm, freeze.
+Mix channels, busses and the main master (tr_0). Add, arm or freeze.
 
 Generated from the command registry; `index.md` lists the groups.
 

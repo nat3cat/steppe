@@ -1040,8 +1040,11 @@ TEST_CASE("music transfer: a recording reference survives live capture, presets 
         for (const std::string command :
              {"fx.preset.save", "fx.chain.save", "track.template.save"}) {
             CAPTURE(command);
-            auto args =
-                command == "fx.preset.save" ? where : Value::object({{"track", tape["track"]}});
+            auto args = Value::object();
+            if (command == "fx.preset.save")
+                args = where;
+            else
+                args["track"] = tape["track"];
             args["name"] = std::string("Player-") + isolation;
             auto saved = k.run(command, args);
             auto text = requireValue(readTextFile(fs::path(saved["path"].asString())));
@@ -1513,5 +1516,21 @@ TEST_CASE("music transfer: both bridges recover the same sampler performance as 
         CHECK(k.app->engine()->bridgeLateCycles() == 0);
         k.app->stopEngine();
     }
+}
+TEST_CASE(
+    "music transfer: inspecting a generated sampler explains when it still needs a recording") {
+    if (!fs::exists(kPlayer)) return;
+    Studio k;
+    auto tape = installTape(k, "emit(sine(330),0,2,.3)", "note(0,69,1)");
+    auto args = Value::object({{"plugin", tape["plugin"]}});
+    auto blank = k.run("plugin.describe", args);
+    REQUIRE(blank["requires_material"] == true);
+    CHECK(blank["patch"]["properties"]["material"] == "");
+    CHECK(blank["material_hint"].asString().find("sample_input") != std::string::npos);
+    args["patch"] = withRecording(tape["sample_input"]);
+    auto loaded = k.run("plugin.describe", args);
+    CHECK(loaded["requires_material"] == true);
+    CHECK_FALSE(loaded.find("material_hint"));
+    CHECK(loaded["patch"]["properties"]["material"] == tape["sample_input"]);
 }
 }  // namespace

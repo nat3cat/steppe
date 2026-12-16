@@ -61,6 +61,9 @@ struct DescribeRig : AppRig {
         const Error added = refusal("fx.add", std::move(args));
         CHECK(described.code == added.code);
         CHECK(described.path == added.path);
+        REQUIRE(described.details.size() == added.details.size());
+        for (std::size_t i = 0; i < added.details.size(); ++i)
+            CHECK(described.details[i].path == added.details[i].path);
         return described;
     }
 };
@@ -128,6 +131,18 @@ TEST_CASE("plugin.describe finds a VST3 control by name and keeps its numeric id
     auto app = engine_fixture::createApp(options, model::Project::linear());
     engine_fixture::EngineRegistry registry;
     cmd::Dispatcher d{registry, *app};
+    auto find = [&](const char* name, const char* feature) {
+        const auto listed = d.execute(
+            {"plugin.list", json::Value::object({{"filter", name}, {"feature", feature}}), kTest});
+        REQUIRE(listed);
+        const auto& plugins = *listed->find("plugins");
+        REQUIRE(plugins.size() == 1);
+        CHECK(*plugins.at(0).find("name") == name);
+    };
+    find("Test VST3 Sine", "instrument");
+    find("Test VST3 Sine", "INSTRUMENT");
+    find("Test VST3 Gain", "audio-effect");
+    find("Test VST3 Gain", "fx");
     const auto answer = d.execute({"plugin.describe", ask("Test VST3 Gain", "gain"), kTest});
     REQUIRE(answer);
     CHECK(*answer->find("format") == "vst3");
@@ -278,6 +293,19 @@ TEST_CASE_FIXTURE(DescribeRig, "first-call errors show where to put a control an
     const auto knob = bothRefuse(withPatch(kGain, j(R"({"gain":-6})")));
     CHECK(knob.hint.find("patch.params") != std::string::npos);
     add(ask(kGain));
+    auto invalid = j(R"({"params":{"gain":99,"nope":1}})");
+    auto checkPaths = [](const Error& e) {
+        CHECK(e.path == "/args/patch");
+        REQUIRE(e.details.size() == 2);
+        CHECK(e.details.front().path == "/args/patch/params/gain");
+        CHECK(e.details.back().path == "/args/patch/params/nope");
+    };
+    checkPaths(bothRefuse(withPatch(kGain, invalid)));
+    invalid["schema"] = "supple.test-gain-patch/1.0";
+    for (const std::string command : {"fx.patch.merge", "fx.patch.set"}) {
+        CAPTURE(command);
+        checkPaths(refusal(command, json::Value::object({{"fx", "fx_1"}, {"patch", invalid}})));
+    }
     const auto misplaced = refusal("fx.patch.merge", j(R"({"fx":"fx_1","patch":{"gain":-6}})"));
     CHECK(misplaced.hint == knob.hint);
     CHECK(misplaced.path == "/args/patch/gain");
@@ -321,6 +349,9 @@ TEST_CASE_FIXTURE(AppRig, "plugin.list's feature keeps plug-ins that declare exa
         CHECK(listed == declaring(feature));
     }
     CHECK(run("plugin.list", R"({"feature":"instr"})")["plugins"].size() == 0);
+    CHECK(run("plugin.list", R"({"feature":"InStRuMeNt"})")["plugins"] == declaring("instrument"));
+    CHECK(refusal("plugin.list", j(R"({"feature":""})")).hint.find("nonempty") !=
+          std::string::npos);
     // With filter, both must hold.
     auto both = run("plugin.list", R"({"feature":"instrument","filter":"test.sine"})");
     REQUIRE(both["plugins"].size() == 1);

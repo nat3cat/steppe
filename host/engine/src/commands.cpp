@@ -120,7 +120,8 @@ void registerEngineGroups(cmd::Registry& registry) {
     registry.describeGroup("render", "Render the mix or stems: presets, queue, dry run, regions.");
     registry.describeGroup("route", "Sends, sidechain keys and MIDI routes between tracks.");
     registry.describeGroup("scene", "Launcher scenes (columns): add, insert, move, capture, set.");
-    registry.describeGroup("script", "Run a Lua script on the command bus.");
+    registry.describeGroup("script",
+                           "Run a Lua script that calls the same commands you can call here.");
     registry.describeGroup("session", "Describe the whole session as compact text.");
     registry.describeGroup("sync", "External sync settings (clock, MTC, LTC) and their status.");
     registry.describeGroup("take",
@@ -129,7 +130,7 @@ void registerEngineGroups(cmd::Registry& registry) {
     registry.describeGroup("time", "Convert seconds, beats and bars to one another.");
     registry.describeGroup("timesig", "Meter changes by bar: set or remove.");
     registry.describeGroup("track",
-                           "Channels, busses and the main master (tr_0). Add, mix, arm, freeze.");
+                           "Mix channels, busses and the main master (tr_0). Add, arm or freeze.");
     registry.describeGroup("transport",
                            "Transport: play, stop, seek, record, loop, punch, metronome, rate.");
     registry.describeGroup("vca", "VCA faders: add, members, learn.");

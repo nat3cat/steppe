@@ -99,7 +99,7 @@ Error patchError(Error error, std::string_view path) {
     auto prefix = [&](Error& e) {
         if (path == "/values" && e.path.starts_with("/params"))
             e.path = "/values" + e.path.substr(7);
-        else if (!e.path.empty() || e.details.empty())
+        else
             e.path = std::string(path) + e.path;
     };
     prefix(error);
@@ -148,6 +148,8 @@ struct Inspection {
     std::int64_t sidechainChannels = 0, paramsTotal = 0;
     json::Value params;
     std::optional<json::Value> patch;
+    std::optional<bool> requiresMaterial;
+    std::optional<std::string> materialHint;
 };
 
 Result<Inspection> inspectPlugin(const InspectArgs& a, Context& ctx) {
@@ -170,6 +172,15 @@ Result<Inspection> inspectPlugin(const InspectArgs& a, Context& ctx) {
         auto patch = checkedPatch(probe, fx, a.patch ? *a.patch : empty, false);
         if (!patch) return patchError(std::move(patch).error());
         out.patch = std::move(*patch);
+        if (isMusicInstrument(fx.plugin)) {
+            if (const auto* recording = music_code::materialLocation(*out.patch)) {
+                out.requiresMaterial = true;
+                if (recording->isString() && recording->asString().empty())
+                    out.materialHint =
+                        "This sampler has no recording. Set patch.properties.material "
+                        "to the sample_input returned by music.instrument.";
+            }
+        }
     }
     out.acceptsNotes = probe.acceptsNotes();
     out.outputsNotes = probe.outputsNotes();
@@ -196,6 +207,7 @@ void registerPluginDescribe(cmd::Registry& registry) {
     c.summary = "Inspect controls and try an fx.add patch before adding a plug-in.";
     c.description =
         "Load a temporary instance with factory settings and this run's load override. "
+        "Unless bridged, the plug-in runs in this process and a crash can close the app. "
         "The song, history and other instances stay untouched. For semantic plug-ins, pass the "
         "returned patch to fx.add or start with just the params you want to change. "
         "For plain plug-ins, set parameters with fx.param.set after adding.";
@@ -221,6 +233,10 @@ void registerPluginDescribe(cmd::Registry& registry) {
             .field("accepts_notes", &Inspection::acceptsNotes)
             .field("outputs_notes", &Inspection::outputsNotes)
             .field("sidechain_channels", &Inspection::sidechainChannels)
+            .field("requires_material", &Inspection::requiresMaterial,
+                   schema::boolean().doc("True for a sampler made with music.instrument."))
+            .field("material_hint", &Inspection::materialHint,
+                   schema::string().doc("How to supply a recording when the sampler has none."))
             .field("params_total", &Inspection::paramsTotal,
                    schema::integer().doc("Matching parameters before the limit of " +
                                          std::to_string(kMaxListedParams) + "."))

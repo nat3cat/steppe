@@ -2741,7 +2741,10 @@ With Ghyll installed, `query {"command":"plugin.describe","args":{"plugin":"Ghyl
 lists both the width of the room in metres and the stereo width at
 the output. This opens a temporary instance. The agent can check a
 setting and see the resulting patch without putting anything on your
-track or adding a step to Undo.
+track or adding a step to Undo. The temporary plug-in runs inside
+Steppe unless you set it to run in a bridge. For a sampler you made
+with Music, check for `material_hint`. The sampler needs a recording
+before you can hear it.
 
 The proxy loads the command index once and fetches descriptions only for the
 selected dedicated tools. Use `describe` for other contracts when needed; `exec`

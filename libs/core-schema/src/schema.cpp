@@ -233,11 +233,18 @@ bool detail::SchemaInfo::checkString(const std::string& out, DecodeCtx& c,
                 return (static_cast<unsigned char>(ch) & 0xc0) != 0x80;
             }));
         if ((minLength_ && length < *minLength_) || (maxLength_ && length > *maxLength_)) {
-            c.error(
-                "schema.length", "string length is outside limits", path,
-                "length must be " + std::to_string(minLength_.value_or(0)) + " .. " +
-                    std::to_string(maxLength_.value_or(std::numeric_limits<std::size_t>::max())) +
-                    " characters");
+            std::string hint;
+            if (minLength_ && maxLength_)
+                hint = "length must be " + std::to_string(*minLength_) + " .. " +
+                       std::to_string(*maxLength_) + " characters";
+            else if (minLength_)
+                hint = *minLength_ == 1
+                           ? "use a nonempty string"
+                           : "use at least " + std::to_string(*minLength_) + " characters";
+            else
+                hint = "use at most " + std::to_string(*maxLength_) +
+                       (*maxLength_ == 1 ? " character" : " characters");
+            c.error("schema.length", "string length is outside limits", path, std::move(hint));
             return false;
         }
     }

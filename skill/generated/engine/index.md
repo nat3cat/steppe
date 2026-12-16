@@ -42,13 +42,13 @@ Generated from the command registry. Read this index, then the file of the group
 | [`render`](render.md) | 14 | Render the mix or stems: presets, queue, dry run, regions. |
 | [`route`](route.md) | 8 | Sends, sidechain keys and MIDI routes between tracks. |
 | [`scene`](scene.md) | 7 | Launcher scenes (columns): add, insert, move, capture, set. |
-| [`script`](script.md) | 1 | Run a Lua script on the command bus. |
+| [`script`](script.md) | 1 | Run a Lua script that calls the same commands you can call here. |
 | [`session`](session.md) | 1 | Describe the whole session as compact text. |
 | [`sync`](sync.md) | 2 | External sync settings (clock, MTC, LTC) and their status. |
 | [`take`](take.md) | 14 | Takes of an item: add, activate, bake, extract, hits, stretch. |
 | [`tempo`](tempo.md) | 1 | The tempo map: replace its points. |
 | [`time`](time.md) | 1 | Convert seconds, beats and bars to one another. |
 | [`timesig`](timesig.md) | 2 | Meter changes by bar: set or remove. |
-| [`track`](track.md) | 16 | Channels, busses and the main master (tr_0). Add, mix, arm, freeze. |
+| [`track`](track.md) | 16 | Mix channels, busses and the main master (tr_0). Add, arm or freeze. |
 | [`transport`](transport.md) | 12 | Transport: play, stop, seek, record, loop, punch, metronome, rate. |
 | [`vca`](vca.md) | 7 | VCA faders: add, members, learn. |

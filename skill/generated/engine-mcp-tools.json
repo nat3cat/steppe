@@ -960,7 +960,7 @@
         "feature": {
           "type": "string",
           "minLength": 1,
-          "description": "Exact feature, e.g. instrument, reverb or delay."
+          "description": "Whole feature, ignoring ASCII case. Try instrument, reverb or delay. For VST3, audio-effect, synthesizer and equalizer also match Fx, Synth and EQ."
         }
       },
       "additionalProperties": false

@@ -98,6 +98,11 @@ TEST_CASE("schema constraints and warnings") {
     auto s = str.decode(json::Value("A"));
     REQUIRE_FALSE(s);
     CHECK(s.error().code == "schema.length");
+    CHECK(s.error().hint == "length must be 2 .. 5 characters");
+    CHECK(string().minLength(2).decode(json::Value("")).error().hint ==
+          "use at least 2 characters");
+    CHECK(string().maxLength(1).decode(json::Value("ab")).error().hint ==
+          "use at most 1 character");
     s = str.decode(json::Value("AA"));
     REQUIRE_FALSE(s);
     CHECK(s.error().code == "schema.pattern");

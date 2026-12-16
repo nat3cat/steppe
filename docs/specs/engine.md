@@ -4812,10 +4812,13 @@ off the audio thread keeps the search bounded.
 
 ### Trying a plug-in before adding it
 
-In the DAW, `plugin.list` accepts an optional `feature`, a nonempty,
-exact match for one entry of `features`. It combines with `filter`,
-the existing case-sensitive substring of ID, name or vendor. Neither
-changes the scan report. Feature names come from the plug-in.
+In the DAW, `plugin.list` accepts an optional nonempty `feature`. Match
+a whole feature name ignoring ASCII case. `instrument` also matches the
+instrument flag. For VST3, `audio-effect`, `synthesizer` and `equalizer`
+also match `Fx`, `Synth` and `EQ` respectively. Keep the plug-in's own
+names in `features`. Combine this with `filter`, the existing
+case-sensitive substring of ID, name or vendor. Neither changes the scan
+report.
 
 `plugin.describe {plugin, filter?, patch?}` is a query. Resolve the ID
 or name as in `fx.add`. Create one temporary instance using this run's
@@ -4828,7 +4831,10 @@ Return `plugin` (ID), `name`, `format`, `instrument`, `semantic`,
 `accepts_notes`, `outputs_notes` and `sidechain_channels` even when false
 or zero. `params` has the same entries and modulation flags as
 `fx.describe {full:true}`. Semantic plug-ins return an object by key and
-a separate, complete `patch` suitable for `fx.add`. A plain plug-in
+a separate, complete `patch` suitable for `fx.add`. A generated sampler
+reports `requires_material:true`. If the patch lacks a recording, it
+also returns `material_hint`. Supply the `sample_input` from
+`music.instrument` in `patch.properties.material`. A plain plug-in
 returns an array of visible parameters, omits `patch` and rejects a
 patch request with `fx.not_semantic`. `filter` matches part of the
 parameter name, semantic key or group ignoring ASCII case. Return the

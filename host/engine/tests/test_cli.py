@@ -122,7 +122,8 @@ class McpTools(unittest.TestCase):
                   ("describe", {"group": "tempo", "kind": "query"}),
                   ("describe", {"text": "replayable"}),
                   ("describe", {"group": "send"}), ("describe", {"group": "master"}),
-                  ("describe", {"group": "TRACK"})]
+                  ("describe", {"group": "TRACK"}), ("describe", {"group": "mix"}),
+                  ("describe", {"group": "bus"})]
         for options in [(), ("--tools", "core"), ("--tools", "all")]:
             with self.subTest(options=options):
                 lines = self.exchange(extra, *options)
@@ -233,7 +234,7 @@ class McpTools(unittest.TestCase):
                 internal_only = replies[base + 11]["structuredContent"]
                 self.assertEqual(internal_only["namespaces"], {})
                 self.assertIn("text replayable", internal_only["hint"])
-                for i, group in enumerate(["route", "track", "track"], base + 12):
+                for i, group in enumerate(["route", "track", "track", "track", "track"], base + 12):
                     unknown = replies[i]["structuredContent"]
                     self.assertEqual(unknown["code"], "command.unknown_group")
                     self.assertTrue(unknown["hint"].startswith("Try describe {group: " + group))

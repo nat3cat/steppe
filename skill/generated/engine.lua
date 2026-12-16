@@ -1735,6 +1735,8 @@ q = nil
 ---@field accepts_notes boolean
 ---@field outputs_notes boolean
 ---@field sidechain_channels integer
+---@field requires_material? boolean True for a sampler made with music.instrument.
+---@field material_hint? string How to supply a recording when the sampler has none.
 ---@field params_total integer Matching parameters before the limit of 512.
 ---@field params any As in fx.describe with full:true. Semantic parameters by key, plain parameters as a list.
 ---@field patch? any Complete semantic patch, including defaults. The filter only affects params.
@@ -1742,7 +1744,7 @@ q = nil
 
 ---@class Steppe.plugin_list_args
 ---@field filter? string Text in id, name or vendor.
----@field feature? string Exact feature, e.g. instrument, reverb or delay.
+---@field feature? string Whole feature, ignoring ASCII case. Try instrument, reverb or delay. For VST3, audio-effect, synthesizer and equalizer also match Fx, Synth and EQ.
 
 ---@class Steppe.plugin_list_result
 ---@field plugins table[]

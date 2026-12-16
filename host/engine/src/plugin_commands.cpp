@@ -17,6 +17,24 @@ struct PluginArgs {
 using plugin_commands::Listing;
 using plugin_commands::PluginList;
 
+// Search in the catalogue's own vocabulary as well as the common CLAP terms.
+// Keep the reported features verbatim so a caller can search for any of them.
+bool matchesFeature(const plugin_commands::PluginEntry& plugin, std::string_view feature) {
+    auto equal = [](std::string_view a, std::string_view b) {
+        auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : int(c); };
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                          [&](char x, char y) { return lower(x) == lower(y); });
+    };
+    if (plugin.instrument && equal(feature, "instrument")) return true;
+    return std::any_of(plugin.features.begin(), plugin.features.end(), [&](const auto& name) {
+        if (equal(name, feature)) return true;
+        if (plugin.format != "vst3") return false;
+        return (equal(name, "Fx") && equal(feature, "audio-effect")) ||
+               (equal(name, "Synth") && equal(feature, "synthesizer")) ||
+               (equal(name, "EQ") && equal(feature, "equalizer"));
+    });
+}
+
 struct ScanArgs {
     std::optional<bool> wait;
 };
@@ -74,13 +92,16 @@ void registerPluginCommands(cmd::Registry& registry) {
         c.summary =
             "Find plug-ins by feature, id, name or vendor. Inspect one with plugin.describe.";
         c.tags = {"plugin"};
-        c.args = schema::object<PluginArgs>("plugin_list_args")
-                     .field("filter", &PluginArgs::filter,
-                            schema::string().doc("Text in id, name or vendor."))
-                     .field("feature", &PluginArgs::feature,
-                            schema::string().minLength(1).doc(
-                                "Exact feature, e.g. instrument, reverb or delay."))
-                     .build();
+        c.args =
+            schema::object<PluginArgs>("plugin_list_args")
+                .field("filter", &PluginArgs::filter,
+                       schema::string().doc("Text in id, name or vendor."))
+                .field("feature", &PluginArgs::feature,
+                       schema::string().minLength(1).doc(
+                           "Whole feature, ignoring ASCII case. Try instrument, reverb or delay. "
+                           "For VST3, audio-effect, synthesizer and equalizer also match Fx, Synth "
+                           "and EQ."))
+                .build();
         c.result = plugin_commands::listSchema(Listing::Engine);
         c.examples = {{"Find a test synth", j(R"({"filter":"test.sine"})"),
                        j(R"({"plugins":"<any>","scan":"<any>"})"), "empty"}};
@@ -90,10 +111,8 @@ void registerPluginCommands(cmd::Registry& registry) {
             auto out = pluginList(Listing::Engine, *found, app(ctx).pluginScanReport(),
                                   a.filter.value_or(""));
             if (a.feature)
-                std::erase_if(out.plugins, [&](const auto& p) {
-                    return std::find(p.features.begin(), p.features.end(), *a.feature) ==
-                           p.features.end();
-                });
+                std::erase_if(out.plugins,
+                              [&](const auto& p) { return !matchesFeature(p, *a.feature); });
             return out;
         };
         addChecked(registry, std::move(c));
