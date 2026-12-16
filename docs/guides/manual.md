@@ -552,9 +552,10 @@ held it adds them to what is selected. `Ctrl+A` selects every item.
 overlaps another on the same track, and the earlier item fades out while
 the later one fades in over the overlap, as part of the same step of undo.
 An item placed wholly inside another gets no fades. Two audio scores made
-in **Music** keep their overlap so a chord can ring under the first beat
-of the next section. To add a crossfade there, or to change an existing
-one, drag the fade corners of the two items.
+in **Music** can overlap with their original release and attack intact.
+That lets a chord ring under the first beat of the next section. If you
+cut through a note and overlap the pieces you get the usual crossfade.
+Drag the two fade corners to adjust either transition by hand.
 
 Drags land on the grid, which follows the zoom: as fine as a sixteenth of a
 beat when you are zoomed far in, as coarse as 32 beats when zoomed far out.
@@ -945,17 +946,20 @@ catches your ear. **Reverse** brings in the same sound backwards. Use
 the hits** from Examples for bass notes in the rhythm of your recording.
 The **Material** menu lets you try a different recording.
 
+The keys in **Music** give you a short preview. To hold or bend a note,
+choose **Make playable… → New instrument track** and use a MIDI keyboard.
 Try bending a note on **Turning tape**. The tape changes speed without
 skipping ahead. In the code, `travel(rate)` keeps track of how far the
-tape has moved since you pressed the key. Try changing the line
-`local at = travel(rate)` to `local at = travel(rate * decay(.25))`.
-Hold a key. The tape winds down under your finger.
+tape has moved since you pressed the key. For a tape that winds down
+under your finger, change `local at = travel(rate)` to
+`local at = travel(rate * decay(.25))` before making the track.
 
-To play a voice with no recording, choose **Mouth** and try E4.
-Press softly, then play the same note harder and hold it for a second.
-The vowel opens and brightens. Turn **Word** to stretch the syllable
-or **Scoop** to change the slide into the note. Right-click a note
-in the phrase and listen to one **Formant** at a time.
+For a voice with no recording, choose **Mouth**. Right-click a note
+in the phrase and listen to one **Formant** at a time. Make a new
+instrument track and try E4 on your keyboard. Press softly, then play
+the same note harder and hold it for a second. The vowel opens and
+brightens. Turn **Word** to stretch the syllable or **Scoop** to change
+the slide into the note.
 
 To give the high F♯ a deeper slide in **Mouth**, add
 `turn=key=="F#5" and {Scoop=2} or nil` inside the braces beside

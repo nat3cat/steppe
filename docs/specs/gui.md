@@ -1120,10 +1120,13 @@ no lane.
 The core arrange gestures (P0) let you drop files onto tracks or the timeline,
 move items, trim edges, split (S), duplicate, slip (Alt-drag), stretch, drag
 fade and crossfade handles, and switch takes. Stretching shows the rate and
-pitch-preservation mode. Automatic crossfades skip a pair whose active
-takes both carry generated audio scores. The earlier section can ring
-under the next attack. Moving, copying, trimming or stretching either
-section leaves any manual fades alone.
+pitch-preservation mode. Automatic crossfades leave manual fades alone
+where two audio scores overlap with the earlier release and the later
+attack intact. Both active takes must still have their rendered media.
+After the move, copy, trim or stretch, the earlier edge must reach its
+source end and the later edge must start at or before its source start
+(within a frame, at a period boundary for loops). A split or trim across
+a sounding note gets the usual crossfade.
 Each gesture previews locally (a ghost) and commits **one** command or batch
 on release, so a drag is one undo step and never floods versions;
 continuous controls (faders) send coalesced `*.set` edits during the drag

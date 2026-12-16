@@ -136,9 +136,32 @@ const model::Take* activeTake(const model::Session& s, const model::Item& it) {
 }
 bool isMidi(const model::Take* t) { return t && t->source && t->source->kind == model::Kind::Midi; }
 
-bool scoreAudio(const model::Session& s, const model::Item& item) {
+// A finished section has its own attack and release. A split through
+// a note needs an ordinary crossfade, even if both pieces still have code.
+// Use the source interval *after* the gesture, in the old take's clock.
+struct ScoreEdges {
+    bool attack = false, release = false;
+};
+ScoreEdges scoreEdges(const model::Session& s, const model::Item& item, double from, double to) {
     const auto* take = activeTake(s, item);
-    return take && take->music && take->source && take->source->kind == model::Kind::Media;
+    if (!take || !take->music || !take->source) return {};
+    const auto* media = s.media.find(*take->source);
+    if (!media || media->frames <= 0 || media->sampleRate <= 0 ||
+        media->hash != take->music->outputHash)
+        return {};
+    const model::AudioWarpMap warp(*take);
+    const double first = warp.sourceAt(from) * media->sampleRate;
+    const double last = warp.sourceAt(to) * media->sampleRate;
+    const double frames = static_cast<double>(media->frames);
+    // A render rounds the requested duration up to a complete frame.
+    if (item.loop)
+        return {std::abs(std::remainder(first, frames)) < 1,
+                std::abs(std::remainder(last, frames)) < 1};
+    return {first<1, last> frames - 1};
+}
+ScoreEdges scoreEdges(const model::Session& s, const model::Item& item) {
+    const auto span = model::itemSpan(s, item);
+    return scoreEdges(s, item, 0, span.endSec - span.startSec);
 }
 
 // Where a gesture puts an item: its reference in the steps (an id, or
@@ -148,8 +171,21 @@ struct Placed {
     std::optional<model::Id> id;
     model::Id track;
     double start = 0, end = 0;
-    bool score;
+    ScoreEdges edges;
 };
+
+Placed moved(const model::Session& s, const model::Item& source, std::string ref,
+             std::optional<model::Id> id, model::Id track, double beat) {
+    auto item = source;
+    model::moveItem(s, item, track, beat);
+    const auto span = model::itemSpan(s, item);
+    return {std::move(ref),
+            id,
+            track,
+            span.startBeat,
+            s.timeMap->beatAt(span.endSec),
+            scoreEdges(s, item, 0, span.endSec - span.startSec)};
+}
 
 // The comp `item` belongs to and the stretch (compSpans) that ends at the
 // seam after piece `left`: the seam is that stretch's `to`.
@@ -203,17 +239,16 @@ void addCrossfades(const model::Session& s, const std::vector<Placed>& placed,
         const auto track = byTrack.find(e.value->track);
         if (track == byTrack.end() || moving.contains(e.id)) continue;
         const double os = startBeat(s, *e.value), oe = os + lengthBeats(s, *e.value);
-        const bool score = scoreAudio(s, *e.value);
+        const auto edges = scoreEdges(s, *e.value);
         for (const Placed* placement : track->second) {
             const auto& p = *placement;
-            // Overlapping scores can be a release under a new downbeat.
-            // Keep the attack and any fades the player set by hand.
-            if (score && p.score) continue;
             if (os < p.start && p.start < oe && oe < p.end) {  // o, then p
+                if (edges.release && p.edges.attack) continue;
                 const double len = seconds(p.start, oe);
                 fades[e.id.str()].second = len;
                 fades[p.ref].first = len;
             } else if (p.start < os && os < p.end && p.end < oe) {  // p, then o
+                if (p.edges.release && edges.attack) continue;
                 const double len = seconds(os, p.end);
                 fades[p.ref].second = len;
                 fades[e.id.str()].first = len;
@@ -2266,11 +2301,9 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                     auto dup = json::Value::object(
                         {{"item", id.str()}, {"to", startBeat(s, *it) + state_.deltaBeats}});
                     steps.push_back({"item.duplicate", std::move(dup)});
-                    placed.push_back({"$step" + std::to_string(steps.size() - 1) + ".id",
-                                      std::nullopt, track.value_or(it->track),
-                                      startBeat(s, *it) + state_.deltaBeats,
-                                      startBeat(s, *it) + state_.deltaBeats + lengthBeats(s, *it),
-                                      scoreAudio(s, *it)});
+                    placed.push_back(moved(
+                        s, *it, "$step" + std::to_string(steps.size() - 1) + ".id", std::nullopt,
+                        track.value_or(it->track), startBeat(s, *it) + state_.deltaBeats));
                     if (!track) continue;
                     auto mv = json::Value::object(
                         {{"item", "$step" + std::to_string(steps.size() - 1) + ".id"},
@@ -2282,10 +2315,8 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                     {{"item", id.str()}, {"position", startBeat(s, *it) + state_.deltaBeats}});
                 if (track) args["track"] = track->str();
                 steps.push_back({"item.move", std::move(args)});
-                placed.push_back({id.str(), id, track.value_or(it->track),
-                                  startBeat(s, *it) + state_.deltaBeats,
-                                  startBeat(s, *it) + state_.deltaBeats + lengthBeats(s, *it),
-                                  scoreAudio(s, *it)});
+                placed.push_back(moved(s, *it, id.str(), id, track.value_or(it->track),
+                                       startBeat(s, *it) + state_.deltaBeats));
             }
             const std::size_t edits = steps.size();
             if (autoCrossfade) addCrossfades(s, placed, steps);
@@ -2321,8 +2352,9 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                             targs["rebase_seconds"] = shift;
                         steps.push_back({"take.set", std::move(targs)});
                     }
+                const auto span = model::itemSpan(s, it);
                 placed.push_back({id.str(), id, it.track, start + d, start + lengthBeats(s, it),
-                                  scoreAudio(s, it)});
+                                  scoreEdges(s, it, shift, span.endSec - span.startSec)});
             }
             if (autoCrossfade) addCrossfades(s, placed, steps);
             runSteps(items.size() == 1 ? "Trim item start" : "Trim item starts", steps);
@@ -2340,16 +2372,20 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                 auto args =
                     json::Value::object({{"item", id.str()}, {"length", lengthBeats(s, it) + d}});
                 steps.push_back({"item.set", std::move(args)});
-                // Alt stretches audio: the play rate follows the length.
+                const double start = startBeat(s, it), end = start + lengthBeats(s, it) + d;
+                double seconds = s.timeMap->secondsAt(end) - s.timeMap->secondsAt(start);
+                // Alt stretches audio. Convert the end back to the old take's clock.
                 if (const model::Take* take = activeTake(s, it);
                     state_.stretch && take && !isMidi(take)) {
-                    auto rate = json::Value::object(
-                        {{"take", it.activeTake->str()}, {"playrate", stretchRate(it, *take, d)}});
-                    steps.push_back({"take.set", std::move(rate)});
+                    const auto rate = stretchRate(it, *take, d);
+                    steps.push_back(
+                        {"take.set", json::Value::object(
+                                         {{"take", it.activeTake->str()}, {"playrate", rate}})});
+                    seconds *= rate / take->playrate;
                     stretched = true;
                 }
-                placed.push_back({id.str(), id, it.track, startBeat(s, it),
-                                  startBeat(s, it) + lengthBeats(s, it) + d, scoreAudio(s, it)});
+                placed.push_back(
+                    {id.str(), id, it.track, start, end, scoreEdges(s, it, 0, seconds)});
             }
             if (autoCrossfade) addCrossfades(s, placed, steps);
             const bool one = items.size() == 1;

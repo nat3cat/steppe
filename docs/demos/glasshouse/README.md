@@ -27,11 +27,14 @@ Player or this checkout.
 
 The **Instruments** folder holds twelve playable voices. In a new song
 choose **Item → New music code… → Library… → Open instrument…**. Open
-**Mouth**, play C4 softly and then hold it hard. **Word** sets how long
-the vowel takes to change. Try **Add phrase** or use **Make playable…**
-to put it on a track with Script Player. For **Shards**, try A4, then
-bring **Speed** down through zero. The file contains the whole first
-hook, including the echoes.
+**Mouth** and try **Add phrase**. For held notes, choose **Make playable…
+→ New instrument track** and play C4 on a MIDI keyboard. Play softly,
+then hold a harder strike. **Word** sets how long the vowel takes to
+change. Put **Shards** on a track the same way. Hold A4 for a couple
+of seconds, then turn **Speed** down through zero while the key is
+still down. The tape travels back over what you just heard. For a short
+backwards preview in the editor, start with **From** around 2 seconds.
+The file contains the whole first hook, including the echoes.
 
 ## Change a note, a part or the mix
 
@@ -45,6 +48,7 @@ hook, including the echoes.
    instrument and the individual notes still turn **Scoop**, **Word**
    and **Vowel**. Double-click the MIDI item and open **Turn** to edit
    one of those gestures. The shared room and echoes stay on the audio.
+   Drag the new track into **Glass** to keep the dip on each kick.
 3. Double-click **Tines · 29** in *Under glass*. Bring **Tone** down.
    Preview in the mix and keep it as a **New take**. Sections overlap
    by six beats to let the old chord ring under the next attack.

@@ -798,6 +798,35 @@ TEST_CASE("arrange gestures: a generated release rings under the next score's do
         f.drag({x, y}, {x + d, y});
         REQUIRE(f.item(earlier).length == doctest::Approx(12));
     }
+    SUBCASE("a cut tail meets an intact attack") {
+        command("item.set", json::Value::object({{"item", earlier.str()}, {"length", 7}}));
+        f.sync();
+        shift();
+        CHECK(f.item(earlier).fadeOut.length ==
+              doctest::Approx(f.app->head().timeMap->secondsAt(1)));
+        CHECK(f.item(later).fadeIn.length == f.item(earlier).fadeOut.length);
+        return;
+    }
+    SUBCASE("an intact tail meets a cut attack") {
+        command("take.set", json::Value::object(
+                                {{"take", f.item(later).activeTake->str()}, {"start_offset", .2}}));
+        f.sync();
+        shift();
+        CHECK(f.item(earlier).fadeOut.length ==
+              doctest::Approx(f.app->head().timeMap->secondsAt(2)));
+        CHECK(f.item(later).fadeIn.length == f.item(earlier).fadeOut.length);
+        return;
+    }
+    SUBCASE("an intact attack meets the middle of a repeated note") {
+        command("item.set",
+                json::Value::object({{"item", earlier.str()}, {"length", 9}, {"loop", true}}));
+        f.sync();
+        shift();
+        CHECK(f.item(earlier).fadeOut.length ==
+              doctest::Approx(f.app->head().timeMap->secondsAt(3)));
+        CHECK(f.item(later).fadeIn.length == f.item(earlier).fadeOut.length);
+        return;
+    }
     SUBCASE("ordinary recorded audio still crossfades after detaching") {
         command("music.detach", json::Value::object({{"item", later.str()}}));
         f.sync();
@@ -809,6 +838,48 @@ TEST_CASE("arrange gestures: a generated release rings under the next score's do
     }
     CHECK(f.item(earlier).fadeOut.length == doctest::Approx(.04));
     CHECK(f.item(later).fadeIn.length == 0);
+}
+
+TEST_CASE("arrange gestures: cut edges of a score crossfade across a split") {
+    Fixture f;
+    if (!f.ok) return;
+    auto run = [&](const char* name, json::Value args) {
+        return requireValue(f.dispatcher->execute({name, std::move(args), kUi}));
+    };
+    auto track =
+        run("track.add", json::Value::object({{"index", 0}, {"name", "Long note"}}))["track"]
+            .asString();
+    auto result =
+        run("music.write",
+            json::Value::object(
+                {{"track", track}, {"length", 16}, {"source", "emit(.4*sine(221.3),0,16)"}}));
+    const auto left = *model::Id::parse(result["item"].asString());
+    auto split = run("item.split", json::Value::object({{"item", left.str()}, {"at", 8}}));
+    const auto right = *model::Id::parse(split["right"].asString());
+    auto v = f.view->viewport();
+    v.pixelsPerSecond = 64;
+    f.view->setViewport(v);
+    f.sync();
+    const auto a = f.rectOf(left), b = f.rectOf(right);
+    const float d = 2 * f.beatPx(), y = b.y + b.h / 2;
+    SUBCASE("slide the right half") {
+        f.drag({b.x + 22, y}, {b.x + 22 - d, y});
+        REQUIRE(f.item(right).position == doctest::Approx(6));
+    }
+    SUBCASE("extend the left edge of the right half") {
+        f.drag({b.x + 2, y}, {b.x + 2 - d, y});
+        REQUIRE(f.item(right).position == doctest::Approx(6));
+    }
+    SUBCASE("extend the tail of the left half") {
+        f.drag({a.right() - 2, y}, {a.right() - 2 + d, y});
+        REQUIRE(f.item(left).length == doctest::Approx(10));
+    }
+    SUBCASE("slide the left half") {
+        f.drag({a.x + 22, y}, {a.x + 22 + d, y});
+        REQUIRE(f.item(left).position == doctest::Approx(2));
+    }
+    CHECK(f.item(left).fadeOut.length == doctest::Approx(f.app->head().timeMap->secondsAt(2)));
+    CHECK(f.item(right).fadeIn.length == doctest::Approx(f.item(left).fadeOut.length));
 }
 
 TEST_CASE("automation lanes: a plugin parameter's lane uses the plugin's range and curve") {
