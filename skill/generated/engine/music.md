@@ -256,6 +256,9 @@ Kind: `edit`. Exposure: `internal`.
 | `played_hash` | string |  |  |  |  |
 | `offset` | number |  |  |  |  |
 | `anchors` | array |  |  |  |  |
+| `processing` | object |  |  |  |  |
+| `processing.objects` | array |  |  |  |  |
+| `processing.plugins` | array |  |  |  |  |
 | `notes_only` | boolean |  |  | false |  |
 
 ### Result

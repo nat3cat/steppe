@@ -1516,6 +1516,7 @@ q = nil
 ---@field played_hash? string
 ---@field offset? number
 ---@field anchors? number[]
+---@field processing? table
 ---@field notes_only? boolean (default: false)
 
 ---@class Steppe.music_detach_args
