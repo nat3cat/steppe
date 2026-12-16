@@ -236,6 +236,19 @@ schema::Schema<Args> argsSchema(Operation operation) {
                       schema::string().minLength(1).maxLength(48).doc(
                           "Omit a sum input by its mute address or skip a stage with bypass true. "
                           "From music.trace."));
+        using Swap = music_code::StageSwap;
+        builder.field("swap", &Args::swap,
+                      schema::object<Swap>("music_swap")
+                          .field("stage", &Swap::stage,
+                                 schema::string().minLength(1).maxLength(48).doc(
+                                     "Stage id from music.trace on this event or key."))
+                          .field("op", &Swap::op,
+                                 schema::string().minLength(1).maxLength(16).doc(
+                                     "An alternative from that stage. Hear this strike with the "
+                                     "oscillator or filter changed. "
+                                     "Returns stage_edit with a checked patch and all affected "
+                                     "instruments and note count."))
+                          .build());
         builder.field("preview", &Args::preview).defaultValue(true);
         builder.field("include_audio", &Args::includeAudio);
         builder
@@ -410,7 +423,8 @@ void levels(Value& report, const audio::AudioData& sound) {
 Result<Output> evaluate(Request& work, const Args& args, Operation op,
                         const std::function<bool()>& cancelled = {}) {
     const auto& recipe = work.recipe;
-    auto program = music_code::compileScore(work, args, op, cancelled);
+    music::StageEdit stageEdit;
+    auto program = music_code::compileScore(work, args, op, cancelled, &stageEdit);
     if (!program) return program.error();
     const auto& score = program->score();
     Output output;
@@ -545,11 +559,6 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         }
         return output;
     }
-    const auto strike = [&]() -> music::Strike {
-        if (args.event) return static_cast<std::size_t>(*args.event - 1);
-        return music::KeyPress{*args.key, args.instrument.value_or(""), args.velocity.value_or(1),
-                               args.hold.value_or(.35), args.word.value_or("")};
-    };
     const auto describeKey = [&](Value& report) {
         report["kind"] = "audio";
         report["key"] = *args.key;
@@ -564,7 +573,7 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         }
     };
     if (op == Operation::Trace) {
-        auto path = music::trace(*program, strike(), args.bins, args.seconds, cancelled);
+        auto path = music::trace(*program, args.strike(), args.bins, args.seconds, cancelled);
         if (!path) return path.error();
         auto& report = output.result;
         report = music_code::describePath(*path, args.detail, args.first, args.limit);
@@ -579,6 +588,21 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
     }
     if (op == Operation::Preview) {
         auto report = describe(work, score, {});
+        const auto replacement = [](const auto& edit) {
+            auto patch = Value::array();
+            patch.push_back(Value::object({{"line", edit.at.line},
+                                           {"column", edit.at.column},
+                                           {"old", edit.before},
+                                           {"new", edit.after}}));
+            return patch;
+        };
+        if (args.swap) {
+            auto instruments = Value::array();
+            for (const auto& name : stageEdit.instruments) instruments.push_back(name);
+            report["stage_edit"] = Value::object({{"patch", replacement(stageEdit)},
+                                                  {"events", stageEdit.events},
+                                                  {"instruments", std::move(instruments)}});
+        }
         if (score.wordEdit) {
             const auto& edit = *score.wordEdit;
             if (!edit.reason.empty()) {
@@ -586,19 +610,14 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
             } else {
                 auto events = Value::array();
                 for (auto i : edit.events) events.push_back(static_cast<int>(i + 1));
-                auto patch = Value::array();
-                patch.push_back(Value::object({{"line", edit.at.line},
-                                               {"column", edit.at.column},
-                                               {"old", edit.before},
-                                               {"new", edit.after}}));
                 report["word_edit"] =
-                    Value::object({{"patch", std::move(patch)}, {"events", std::move(events)}});
+                    Value::object({{"patch", replacement(edit)}, {"events", std::move(events)}});
             }
         }
         auto hear = [&]() -> Result<audio::AudioData> {
             if (work.mix) return music_code::mixPreview(work, *program, report, cancelled);
             if (args.tap || args.without) {
-                auto heard = music::compare(*program, strike(),
+                auto heard = music::compare(*program, args.strike(),
                                             args.tap ? music::Listen::Tap : music::Listen::Without,
                                             args.tap ? *args.tap : *args.without, cancelled);
                 if (!heard) return heard.error();
@@ -610,7 +629,8 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
             }
             if (args.event) return music::renderEvent(*program, *args.event - 1, cancelled);
             if (!args.key) return music::render(*program, cancelled);
-            auto sound = music::renderKey(*program, std::get<music::KeyPress>(strike()), cancelled);
+            auto sound =
+                music::renderKey(*program, std::get<music::KeyPress>(args.strike()), cancelled);
             if (!sound) return sound.error();
             describeKey(report);
             return sound;

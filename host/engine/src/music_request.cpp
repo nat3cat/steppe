@@ -12,6 +12,12 @@
 
 namespace supple::engine::music_code {
 
+music::Strike ScoreArgs::strike() const {
+    if (event) return static_cast<std::size_t>(*event - 1);
+    return music::KeyPress{*key, instrument.value_or(""), velocity.value_or(1), hold.value_or(.35),
+                           word.value_or("")};
+}
+
 schema::Schema<Replacement> replacementSchema() {
     return schema::object<Replacement>("music_replacement")
         .field("old", &Replacement::before,
@@ -69,6 +75,9 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
     bool usePartLength = !a.item && !a.automation && !a.length;
     const bool usePartStart = !a.item && !a.automation && !a.position && !a.bar;
     const bool placing = op == Operation::Write || (a.mix && !drawing);
+    if (a.swap && (a.tap || a.without || a.mix || drawing || (!a.key && !a.event)))
+        return Error("music.trace", "changing a stage needs one dry strike", "/swap",
+                     "give an event or key without tap, without, mix or a lane");
     if (op == Operation::Trace || a.tap || a.without) {
         if ((!a.event && !a.key) || a.mix || drawing || (a.tap && a.without))
             return Error(
@@ -294,7 +303,8 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
 }
 
 Result<music::Program> compileScore(Request& work, const ScoreArgs& args, Operation op,
-                                    const std::function<bool()>& cancelled) {
+                                    const std::function<bool()>& cancelled,
+                                    music::StageEdit* stageEdit) {
     const auto& s = work.snapshot;
     const auto& recipe = work.recipe;
     if (args.voiceFile || work.installed) {
@@ -382,8 +392,16 @@ Result<music::Program> compileScore(Request& work, const ScoreArgs& args, Operat
         edits,
         recipe.part ? &recipe.part->sequence : nullptr};
     if (args.event && args.word)
-        c.tryWord = music::WordTrial{static_cast<std::size_t>(*args.event - 1), *args.word,
-                                     op == Operation::Preview && !args.tap && !args.without};
+        c.tryWord =
+            music::WordTrial{static_cast<std::size_t>(*args.event - 1), *args.word,
+                             op == Operation::Preview && !args.tap && !args.without && !args.swap};
+    if (args.swap) {
+        auto trial = music::tryStage(recipe.source, c, args.strike(), args.swap->stage,
+                                     args.swap->op, cancelled);
+        if (!trial) return trial.error();
+        if (stageEdit) *stageEdit = std::move(trial->edit);
+        return std::move(trial->program);
+    }
     return music::compile(recipe.source, c, cancelled);
 }
 

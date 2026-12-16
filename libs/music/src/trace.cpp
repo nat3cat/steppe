@@ -168,7 +168,7 @@ struct Path {
     Observation view;
     std::vector<StageNodes> members;
     std::vector<TraceStage> stages;
-    std::vector<int> owner;
+    std::vector<int> owner, origins;
     std::vector<bool> carrier, audible, silent;
 
     Path(const Plan& p, std::size_t i) : plan(p), index(i) {
@@ -188,10 +188,12 @@ struct Path {
         }
         auto& nodes = view.nodes;
         nodes.reserve(selected.size());
+        origins.reserve(selected.size());
         int count = 0;
         for (auto& [_, at] : selected) at = count++;
         std::string signature = wiring.sourceHash;
         for (auto [id, at] : selected) {
+            origins.push_back(id);
             auto n = wiring.nodes[id];
             for (int* child : {&n.a, &n.b, &n.c, &n.d, &n.partner})
                 *child = selected.contains(*child) ? selected.at(*child) : -1;
@@ -221,6 +223,7 @@ struct Path {
             auto& stage = stages.emplace_back();
             stage.id = prefix + std::to_string(id + 1);
             stage.op = operation(n.op);
+            stage.alternatives = alternatives(n);
             stage.label =
                 n.op == Op::Knob ? p.score.controls[static_cast<int>(n.x)].name : stage.op;
             if (n.op == Op::Pitch) stage.unit = "Hz";
@@ -464,6 +467,16 @@ bool playable(const Meter& a, const Meter& b, double rate) {
 }
 
 }  // namespace
+
+Result<int> detail::stageOrigin(const Program& program, const Strike& strike,
+                                std::string_view address) {
+    auto selected = select(program, strike);
+    if (!selected) return selected.error();
+    const Path path(*selected->plan, selected->event);
+    for (std::size_t i = 0; i < path.stages.size(); ++i)
+        if (path.stages[i].id == address) return path.origins[path.members[i].operation];
+    return stale("/swap/stage");
+}
 
 Result<Trace> trace(const Program& program, const Strike& strike, int bins, double seconds,
                     const std::function<bool()>& cancelled) {

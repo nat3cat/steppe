@@ -34,6 +34,9 @@ struct TraceStage {
     std::optional<Turn> turn;  // only on a knob moved for this note
     std::vector<TraceBin> bins;
     std::vector<TraceInput> inputs;
+    // Operations with the same inlets. Only trying one establishes whether
+    // the program spells this particular stage in one editable place.
+    std::vector<std::string> alternatives = {};
 };
 struct Trace {
     Event event;
@@ -46,6 +49,24 @@ struct Comparison {
     bool dcRemoved = false;
 };
 enum class Listen { Tap, Without };
+
+struct StageEdit {
+    SourceLoc at{};
+    std::string before, after;
+    int events = 0;                        // all written strikes whose voice uses this operation
+    std::vector<std::string> instruments;  // includes unused playable keyboards
+};
+struct StageTrial {
+    Program program;
+    StageEdit edit;
+};
+
+// A single function-name replacement which recompiles to exactly the
+// requested change, including for stereo signals. Use the returned program
+// for the comparison so the musician hears the actual edit.
+Result<StageTrial> tryStage(std::string_view source, const Context&, const Strike&,
+                            std::string_view address, std::string_view operation,
+                            const std::function<bool()>& cancelled = {});
 
 // Trace the first sample at or after the requested time in seconds, measured
 // from note-on. Up to 128 optional min/max bins per stage share that axis.

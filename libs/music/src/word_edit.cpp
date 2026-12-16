@@ -5,24 +5,6 @@
 
 namespace supple::music::detail {
 namespace {
-// Inputs, tempo, part, seed and knob overrides come from the same Context.
-// Compare both the playable voices and their original signal paths. Lua can
-// branch on a word to change any of these. Report text can legitimately tell
-// us which word just played and the source hash will necessarily differ.
-bool sameInstrumentsAndMix(const Plan& a, const Plan& b) {
-    const auto& x = a.score;
-    const auto& y = b.score;
-    return !y.midi && y.curve.empty() && x.master == y.master && x.controls == y.controls &&
-           x.instruments == y.instruments && x.keyboards == y.keyboards &&
-           x.instrumentMaterial == y.instrumentMaterial && x.instrumentKeys == y.instrumentKeys &&
-           x.instrumentWords == y.instrumentWords && a.instruments == b.instruments &&
-           a.wiring->nodes == b.wiring->nodes && a.voices == b.voices && a.maps == b.maps &&
-           a.eventVoice == b.eventVoice && a.unison == b.unison && a.noteOff == b.noteOff &&
-           a.separateSend == b.separateSend && a.masterSet == b.masterSet &&
-           a.echoTime == b.echoTime && a.echoFeedback == b.echoFeedback && a.echoWet == b.echoWet &&
-           a.roomTime == b.roomTime && a.roomWet == b.roomWet;
-}
-
 void refuse(WordEdit& edit, std::string reason) {
     edit = {};
     edit.reason = std::move(reason);
@@ -85,7 +67,8 @@ Status checkWordEdit(Plan& plan, std::string_view source, const Context& context
     const auto& events = result->score.events;
     if (events.size() != score.events.size())
         return refuseEdit("This change would add or remove notes.");
-    if (!sameInstrumentsAndMix(plan, *result))
+    if (!sameArrangement(plan, *result) || plan.wiring->nodes != result->wiring->nodes ||
+        plan.voices != result->voices)
         return refuseEdit("This change would also alter the instruments, effects or performance.");
     for (std::size_t i = 0; i < events.size(); ++i) {
         if (i % 128 == 0 && cancelled && cancelled())

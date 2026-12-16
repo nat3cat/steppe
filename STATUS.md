@@ -75,7 +75,9 @@ WASAPI/ASIO/WinMM, Win32).
   the result in the mix and resolve any conflicting notes before writing.
   Right-click a note or call `music.trace` to follow a strike from its
   source to the output. Compare taps, bypass a filter or mute one input
-  to a sum. The code stays intact while you listen. A source patch can
+  to a sum. Try another oscillator or filter with `music.preview` and
+  `swap`. The result names every instrument sharing that sound and gives
+  a checked source edit. The code stays intact while you listen. A patch can
   revise one or more expressions and keep tuned controls. Ctrl+drag a
   digit in the editor to tune it and hear the selected note again.
   [A House on the Water](docs/demos/house-on-the-water/) builds a complete

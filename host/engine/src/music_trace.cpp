@@ -28,6 +28,11 @@ Value describeStage(const music::TraceStage& s) {
                               {"rms", s.rms},
                               {"mean", s.mean},
                               {"value", s.value}});
+    if (!s.alternatives.empty()) {
+        auto choices = Value::array();
+        for (const auto& op : s.alternatives) choices.push_back(op);
+        row["alternatives"] = std::move(choices);
+    }
     if (s.right) row["right"] = *s.right;
     if (s.turn) row["turn"] = describeTurn(*s.turn);
     if (!s.unit.empty()) row["unit"] = s.unit;

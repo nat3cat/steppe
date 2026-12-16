@@ -274,7 +274,7 @@ on an instrument with no vocabulary.
 **Checking a change ([ADR-0140](../decisions/0140-trying-a-word.md)).**
 A known pitched phrase attack includes `column` in its event description.
 With both `event` and `word`, `music.preview` also returns `word_edit`
-unless listening to a tap or bypass. On success it contains a `patch`
+unless using `tap`, `without` or `swap`. On success it contains a `patch`
 array for this exact source and `events`, the ascending one-based numbers
 of every affected attack. The one replacement keeps the original pitch,
 duration and modifiers. It changes, appends or removes only the final
@@ -798,10 +798,33 @@ Use `music.preview` with the same strike and one of these choices.
   whole changed note, with a peak ceiling of 0.95. Keep every other use
   of a muted input, and process both sides of a stereo operation together.
 
-These are dry comparisons and cannot be combined with `mix`. They never
-raise the level. `listen_gain_db` and `dc_removed` describe any treatment.
-The flags are absent on ordinary previews. Neither choice is stored in
-a recipe.
+These two monitors never raise the level. `listen_gain_db` and `dc_removed`
+describe any treatment. The flags are absent on ordinary previews.
+
+#### Try a different oscillator or filter
+
+When a stage lists `alternatives`, send `swap:{stage,op}` to `music.preview`
+with its ID and one of those operations. All three comparisons (`tap`,
+`without`, `swap`) are dry, mutually exclusive and temporary. A swap
+plays the full dry strike from the proposed code at its actual level.
+The trial can include a temporary word. The returned edit changes only
+the instrument.
+
+- `sine`, `triangle`, `saw` and `square` share a frequency input. Two-input
+  `lowpass` and `highpass` share a signal and cutoff. With an explicit Q,
+  they can also exchange places with `bandpass`. A bandpass with implicit
+  Q has no alternative. Both channels of a stereo call change together.
+- `stage_edit.patch` is a single replacement in the exact text traced
+  (after any incoming patch). `stage_edit.events` counts every scheduled
+  note that depends on that call, including unnamed voices and notes
+  beyond the outline limit. `stage_edit.instruments` names all dependent
+  instruments, even unplayed ones. A test key itself adds no event.
+- Steppe tries up to four direct calls with that name on the indicated
+  line. It recompiles in the same context and checks every operation
+  before sharing common expressions, all notes and the performance
+  settings. If it cannot establish the single change, it refuses with
+  `music.stage`. A loop that constructs multiple oscillators from one
+  call needs an explicit code edit. See [ADR-0145](../decisions/0145-changing-a-stage.md).
 
 ### In-mix preview
 

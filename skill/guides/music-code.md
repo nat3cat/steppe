@@ -1347,6 +1347,16 @@ The change lasts for one preview. Your score stays intact.
    filter's ID if it has `bypass:true`. At an addition or subtraction, give
    `without` an input's `mute` address to leave out just that part. Other
    uses of the signal still play.
+5. For a different sound, look for `alternatives`. If the oscillator is a
+   saw, try the same event with `swap:{"stage":"<its id>","op":"triangle"}`
+   in `music.preview`. Listen to the whole strike. Read `stage_edit.events`
+   and `stage_edit.instruments` before you keep it. Six bars and a second
+   keyboard might share that one oscillator.
+6. Pass `stage_edit.patch` to `music.preview` on the same program with
+   the solo and swap removed. Check the whole phrase. To change a saved
+   score, pass the patch to `music.write` with the item and its
+   `expect_hash`. Use the exact source you traced. If the call creates
+   several different stages, change it in code and listen again.
 
 The stages show raw levels. You hear them at the strike's level and pan,
 without room or echo. A loud tap or bypass can be turned down for listening.

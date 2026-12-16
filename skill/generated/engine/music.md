@@ -870,6 +870,9 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `mix` | boolean |  |  | false | Audition in the arrangement on item, track or new_track. Always on for a lane. |
 | `tap` | string |  |  |  | Hear a stage id with listen true from music.trace for this event or key. |
 | `without` | string |  |  |  | Omit a sum input by its mute address or skip a stage with bypass true. From music.trace. |
+| `swap` | object |  |  |  |  |
+| `swap.stage` | string |  |  |  | Stage id from music.trace on this event or key. |
+| `swap.op` | string |  |  |  | An alternative from that stage. Hear this strike with the oscillator or filter changed. Returns stage_edit with a checked patch and all affected instruments and note count. |
 | `preview` | boolean |  |  | true |  |
 | `include_audio` | boolean |  |  |  |  |
 | `loop` | boolean |  |  | false | Repeat an in-memory audition until stopped or replaced. |

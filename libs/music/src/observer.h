@@ -8,9 +8,14 @@
 namespace supple::music::detail {
 struct Inspector {
     static const Plan& plan(const Program& program) { return *program.plan_; }
+    static Program finish(Plan&& plan) {
+        return Program(std::make_shared<const Plan>(std::move(plan)));
+    }
 };
 
 Result<std::shared_ptr<Plan>> keyPlan(const Plan&, const KeyPress&);
+Result<int> stageOrigin(const Program&, const Strike&, std::string_view address);
+std::vector<std::string> alternatives(const Node&);
 
 // The player keeps its per-block scratch buffers. Only the selected stereo
 // output, if any, needs storage for the length of the note.

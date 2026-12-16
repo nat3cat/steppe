@@ -1679,6 +1679,7 @@ q = nil
 ---@field mix? boolean Audition in the arrangement on item, track or new_track. Always on for a lane. (default: false)
 ---@field tap? string Hear a stage id with listen true from music.trace for this event or key.
 ---@field without? string Omit a sum input by its mute address or skip a stage with bypass true. From music.trace.
+---@field swap? table
 ---@field preview? boolean (default: true)
 ---@field include_audio? boolean
 ---@field loop? boolean Repeat an in-memory audition until stopped or replaced. (default: false)

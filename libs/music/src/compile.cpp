@@ -231,7 +231,8 @@ int operation(lua_State* L) {
             n.a = signal(L, 1);
             n.b = signal(L, 2);
             if (!lua_isnoneornil(L, 3) || op == Op::Bandpass) {
-                n.c = lua_isnoneornil(L, 3) ? node(L, {Op::Number, -1, -1, 1}) : signal(L, 3);
+                n.implicitQ = lua_isnoneornil(L, 3);
+                n.c = n.implicitQ ? node(L, {Op::Number, -1, -1, 1}) : signal(L, 3);
                 if (op == Op::Lowpass) n.op = Op::ResonantLowpass;
                 if (op == Op::Highpass) n.op = Op::ResonantHighpass;
             }

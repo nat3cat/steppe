@@ -49,3 +49,6 @@ number of waveform bins for each operation in a single pass. A bank of
 full-length recordings at every wire would cost the product of note
 length and voice size. Recompiling a smaller expression for a solo would
 change how random sources sound and destroy the evidence we want.
+
+[ADR-0145](0145-changing-a-stage.md) adds a comparison that returns
+an independently checked source edit for the selected stage.

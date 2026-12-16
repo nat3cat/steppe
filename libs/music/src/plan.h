@@ -62,6 +62,7 @@ struct Node {
     int c = -1, d = -1;
     int partner = -1;  // other side of one stereo operation, before interning
 
+    bool implicitQ = false;  // bandpass with only two written arguments
     bool operator==(const Node&) const = default;
     static constexpr int kInputs = 4;
     std::array<int, kInputs> inputs() const { return {a, b, c, d}; }
@@ -123,6 +124,23 @@ struct Plan {
     double echoTime = 0, echoFeedback = 0, echoWet = 0;
     double roomTime = 0, roomWet = 0;
 };
+
+// A proposed source edit must preserve the performance settings. Check
+// events and wiring separately for the particular edit. The source hash
+// and text a program sends to report() can legitimately change.
+inline bool sameArrangement(const Plan& a, const Plan& b) {
+    const auto& x = a.score;
+    const auto& y = b.score;
+    return x.frames == y.frames && !y.midi && y.curve.empty() && x.master == y.master &&
+           x.controls == y.controls && x.instruments == y.instruments &&
+           x.keyboards == y.keyboards && x.instrumentMaterial == y.instrumentMaterial &&
+           x.instrumentKeys == y.instrumentKeys && x.instrumentWords == y.instrumentWords &&
+           a.instruments == b.instruments && a.maps == b.maps && a.eventVoice == b.eventVoice &&
+           a.unison == b.unison && a.noteOff == b.noteOff && a.separateSend == b.separateSend &&
+           a.masterSet == b.masterSet && a.echoTime == b.echoTime &&
+           a.echoFeedback == b.echoFeedback && a.echoWet == b.echoWet && a.roomTime == b.roomTime &&
+           a.roomWet == b.roomWet;
+}
 
 // Use exactly the same word on a scored note and a single-key audition.
 Status applyWord(const Score& score, Event& event, std::string_view path);

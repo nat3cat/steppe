@@ -297,6 +297,15 @@ def main():
             edit = mirrored(run("preview", source="play(saw(pitch),0,69,1)", event=1,
                                 preview=False))
             assert raw["path"] == edit["path"] and not raw["dc_removed"]
+            assert filtered["alternatives"] == ["highpass"]
+            assert "triangle" in saw["alternatives"] and "alternatives" not in pitch
+            trial = mirrored(run("preview", **bell, preview=False,
+                                 swap={"stage": saw["id"], "op": "triangle"}))
+            change = trial["stage_edit"]
+            assert change["events"] == 1 and change["instruments"] == []
+            same = mirrored(run("preview", **bell, preview=False, patch=change["patch"]))
+            assert trial["path"] == same["path"] and "stage_edit" not in same
+            assert trial["path"] != mirrored(inside)["path"]
             refused = mcp.tool("exec", {"command": "music.preview",
                                         "args": dict(bell, tap=pitch["id"])}, refused=True)
             assert refused["structuredContent"]["code"] == "music.trace.control"
