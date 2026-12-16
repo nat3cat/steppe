@@ -3,6 +3,7 @@
 // Lower a single voice into the same DSP language that musicians can edit.
 // Only numeric literals, quoted labels and fixed expressions leave the graph.
 // In particular, no Lua text ever appears in a script, even in a comment.
+#include "live.h"
 #include "observer.h"
 
 #include <supple/base/sha256.h>
@@ -31,7 +32,9 @@ bool displayable(std::string_view label) {
            std::none_of(label.begin(), label.end(),
                         [](unsigned char ch) { return ch < 32 || ch == 127; });
 }
-string literal(std::string_view text) {
+}  // namespace
+
+std::string detail::literal(std::string_view text) {
     string out = "\"";
     for (char ch : text) {
         if (ch == '"' || ch == '\\') out += '\\';
@@ -40,6 +43,7 @@ string literal(std::string_view text) {
     return out + "\"";
 }
 
+namespace {
 string patchKey(const string& name, std::set<string>& taken) {
     string base;
     bool gap = false;
@@ -445,8 +449,7 @@ Result<audio::AudioData> renderKey(const Program& program, const KeyPress& press
     return render(Program{std::move(*plan)}, cancelled);
 }
 
-Result<Instrument> instrument(const Program& program, std::string_view name) {
-    const auto& plan = *program.plan_;
+Result<int> detail::liveVoice(const Plan& plan, std::string_view& name) {
     auto id = selectVoice(plan, name);
     if (!id) return id.error();
     const auto& voice = plan.voices[*id];
@@ -459,6 +462,17 @@ Result<Instrument> instrument(const Program& program, std::string_view name) {
                      "shorten the instrument and knob names and remove control characters");
     };
     if (!displayable(name)) return invalid();
+    for (const auto& n : voice.nodes)
+        if (n.op == Op::Knob && !displayable(plan.score.controls[static_cast<int>(n.x)].name))
+            return invalid();
+    return id;
+}
+
+Result<Instrument> instrument(const Program& program, std::string_view name) {
+    const auto& plan = *program.plan_;
+    auto id = liveVoice(plan, name);
+    if (!id) return id.error();
+    const auto& voice = plan.voices[*id];
     // A script can type-check and still fail at the onset of every key
     // (for example division by t). Exercise this graph before installation.
     auto probe = singleNote(plan, voice, 69, .8, 768, 1024);
@@ -481,8 +495,6 @@ Result<Instrument> instrument(const Program& program, std::string_view name) {
     Writer writer;
     for (size_t i = 0; i < voice.nodes.size(); ++i) {
         const auto& n = voice.nodes[i];
-        if (n.op == Op::Knob && !displayable(plan.score.controls[static_cast<int>(n.x)].name))
-            return invalid();
         const auto expr = writer.expression(plan, n, to_string(i), out);
         if (n.op != Op::Stereo) writer.emit("const double n" + to_string(i) + " = " + expr + ";");
     }

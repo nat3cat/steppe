@@ -181,6 +181,10 @@ Result<Program> compile(std::string_view source, const Context& context,
                         const std::function<bool()>& cancelled = {});
 // An empty name selects the only instrument in the score.
 Result<Instrument> instrument(const Program& program, std::string_view name = {});
+// Self-contained Lua for the selected live voice. Control decisions are fixed,
+// knobs remain playable and sample() uses the separately supplied recording.
+// The source declares a local named voice and schedules no phrase.
+Result<std::string> voiceSource(const Program& program, std::string_view name = {});
 // Strike an arbitrary key. No scheduled notes or installed plug-in needed.
 Result<audio::AudioData> renderKey(const Program& program, const KeyPress& press,
                                    const std::function<bool()>& cancelled = {});

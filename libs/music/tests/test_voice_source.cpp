@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include <supple/music/music.h>
+
+#include <doctest/doctest.h>
+#include <supple/test/result.h>
+#include <algorithm>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace supple;
+
+namespace {
+struct Rig {
+    time::TimeMap tempo;
+    music::Context context{tempo, {}, 48000, 0, 4, 1, {}};
+    Rig() { context.allowInstrumentOnly = true; }
+    music::Program program(std::string_view source) const {
+        return requireValue(music::compile(source, context));
+    }
+};
+
+// Compile an extracted voice in an empty song and compare everything a
+// player can observe. Return the extracted program for further checks.
+std::string roundTrip(const music::Program& original, const std::string& name = {}, int seed = 1) {
+    CAPTURE(name);
+    const auto live = requireValue(music::instrument(original, name));
+    const auto source = requireValue(music::voiceSource(original, name));
+    CAPTURE(source);
+    Rig song;
+    song.context.seed = seed;
+    song.context.input = live.material;
+    const auto copy = song.program(source);
+
+    const auto again = requireValue(music::instrument(copy));
+    CHECK(again.name == live.name);
+    CHECK(again.id == live.id);
+    CHECK(again.script == live.script);
+    CHECK(again.source == live.source);
+    CHECK(again.parameters == live.parameters);
+    CHECK(again.usesVelocity == live.usesVelocity);
+    CHECK(again.usesOffset == live.usesOffset);
+    CHECK(again.mappedKeys == live.mappedKeys);
+    CHECK(again.material == live.material);
+
+    const auto& score = copy.score();
+    CHECK(score.instruments == std::vector<std::string>{live.name});
+    CHECK(score.events.empty());
+    CHECK_FALSE(score.midi.has_value());
+    CHECK(score.controls.size() == live.parameters.size());
+    for (const auto& control : score.controls) {
+        CAPTURE(control.name);
+        const auto& before = original.score().controls;
+        const auto match = std::find_if(before.begin(), before.end(),
+                                        [&](const auto& c) { return c.name == control.name; });
+        REQUIRE(match != before.end());
+        CHECK(control.signal);
+        CHECK(control.initial == match->value);
+        CHECK(control.value == match->value);
+        CHECK(control.minimum == match->minimum);
+        CHECK(control.maximum == match->maximum);
+    }
+
+    const auto keys = live.mappedKeys.empty() ? std::vector<int>{36, 69, 100} : live.mappedKeys;
+    for (int key : keys) {
+        CAPTURE(key);
+        for (double velocity : {1., .3}) {
+            const auto a =
+                requireValue(music::renderKey(original, {key, live.name, velocity, .03}));
+            const auto b = requireValue(music::renderKey(copy, {key, "", velocity, .03}));
+            CHECK(a.channels == b.channels);
+        }
+    }
+    CHECK(requireValue(music::voiceSource(copy)) == source);
+    CHECK(requireValue(music::voiceSource(copy, live.name)) == source);
+    return source;
+}
+
+void roundTripAll(const music::Program& program) {
+    REQUIRE_FALSE(program.score().instruments.empty());
+    for (const auto& name : program.score().instruments) roundTrip(program, name);
+}
+
+TEST_CASE("music voice source: only the selected voice leaves, at its current knob settings") {
+    Rig r;
+    r.context.controls = {{"Tone!", 1234.5678901234567}, {"PRIVATE control", 3}};
+    const auto p = r.program(R"(
+        -- PRIVATE comment
+        local PRIVATE_steps = control("PRIVATE control", 2, 1, 8)
+        local other = knob("PRIVATE knob", .2, 0, 1)
+        local late = knob("Tone?", .3, 0, 1)
+        local tone = knob("Tone!", 800, 20, 8000)
+        local base = instrument("PRIVATE voice", saw(pitch) * other)
+        local lead = instrument("Lead", lowpass(saw(pitch), tone) * late * velocity * PRIVATE_steps)
+        instrument("Layer", base * .5)
+        play(base, 0, "C4", 1)
+        play(lead, 1, "E4", 1, .3, -.4)
+        master(.1) echo(.05, .4, .6) room(.4, .5)
+    )");
+    const auto source = roundTrip(p, "Lead");
+    CHECK(source.find("PRIVATE") == std::string::npos);
+    CHECK(source.find("Layer") == std::string::npos);
+    // A layer keeps the knob it inherited, but not the inner voice's name.
+    CHECK(roundTrip(p, "Layer").find("PRIVATE voice") == std::string::npos);
+
+    // Neither the old phrase nor its mix follows the voice into a new one.
+    Rig dry;
+    const auto song = dry.program(source + "\nplay(voice, 0, 'C4', 1)\n");
+    const auto plain = dry.program(R"(
+        local late = knob("Tone?", .3, 0, 1)
+        local tone = knob("Tone!", 1234.5678901234567, 20, 8000)
+        play(lowpass(saw(pitch), tone) * late * velocity * 3, 0, "C4", 1)
+    )");
+    CHECK(song.score().events.size() == 1);
+    CHECK(song.score().master == 1);
+    CHECK(requireValue(music::render(song)).channels ==
+          requireValue(music::render(plain)).channels);
+}
+
+TEST_CASE("music voice source: score-derived values are frozen and independent of the new song") {
+    Rig r;
+    r.tempo = time::TimeMap::constant(97);
+    const auto chord = requireValue(harmony::parseChord("Bm7"));
+    r.context.placeAt = [&](double) { return harmony::Place{std::nullopt, chord}; };
+    r.context.position = 5;
+    r.context.seed = 73;
+    midi::Sequence part;
+    part.length = 3840;
+    part.notes = {{0, 240, 0, 65, 79, 45}};
+    r.context.part = &part;
+    const std::string voice = R"(
+        local tuned = hz(chord_at(0, 3)[1]) / 440
+        local v = instrument("Frozen",
+            (sine(pitch * tuned * (1 + rand(-.01, .01))) + noise() * part()[1].velocity / 1270)
+            * decay(seconds(1.5)) * (bpm() / 120) * (seed / 100) * (beats / 4))
+    )";
+    const auto keyboard = r.program(voice);
+    const auto source = roundTrip(keyboard, {}, 73);
+    const auto phrase = r.program(voice + "for i=0,3 do play(v, i, 60 + i, rand(.1, .9)) end");
+    CHECK(requireValue(music::voiceSource(phrase)) == source);
+
+    Rig next;
+    next.tempo = time::TimeMap::constant(151, 3);
+    next.context.position = 12.25;
+    next.context.length = 16;
+    next.context.seed = 73;
+    const auto song = next.program(source + "\nplay(voice, bar(2), 'C4', 2)\n");
+    CHECK(requireValue(music::instrument(song)).source ==
+          requireValue(music::instrument(keyboard)).source);
+    CHECK(requireValue(music::voiceSource(song)) == source);
+}
+
+TEST_CASE("music voice source: every family of signal survives") {
+    Rig r;
+    roundTripAll(r.program(R"(
+        local x = sine(pitch)
+        instrument("Waves", saw(pitch) * .1 + triangle(2 * pitch) * .2 + square(pitch / 2) * .3)
+        instrument("Math", (sin(x) - cos(x) / 3) * exp(-t) + abs(x) ^ 1.5 + tanh(-x))
+        instrument("Bounds", min(x, .4) + max(x, velocity) + 1 / (1 + velocity))
+        instrument("Contours", attack(.002) * x + decay(.02) * x * adsr(.001, .01, .4, .03))
+        instrument("Filters", lowpass(saw(pitch), 900) + highpass(saw(pitch), 70)
+            + bandpass(saw(pitch), 600) + lowpass(saw(pitch), 1800 + 200 * x, 4)
+            + highpass(saw(pitch), 300, .8) + bandpass(saw(pitch), 500, 12))
+        instrument("Hit", x * oneshot(.02))
+    )"));
+}
+
+TEST_CASE("music voice source: independent noise keeps its declaration order") {
+    Rig r;
+    r.context.seed = 41;
+    const auto p = r.program(R"(
+        local unused = noise()
+        local first, second, slow = noise(), noise(), drift(300)
+        instrument("Reverse", lowpass(slow, 80) + second * .3 + first * first * .2)
+        instrument("Difference", second - first)
+    )");
+    for (const auto& name : p.score().instruments) roundTrip(p, name, 41);
+}
+
+TEST_CASE("music voice source: constant signals are not folded and keep their exact values") {
+    Rig r;
+    roundTripAll(r.program(R"(
+        instrument("Flat", .5)
+        local two, three = (channels(2)), (channels(3))
+        instrument("Scalars", (two + three) * .01 + two ^ three * .02 - (-two) * .03
+            + two / three + (two - three) + min(.3, .4) + sin(.2))
+        instrument("Exact", (1 / 3) * sine(pitch) + tanh(pitch * 5e-324)
+            + min(2^63, velocity) + max(-1.7976931348623157e308, t) + 1e22 * 1e-22)
+        instrument("Positive zero", max(0.0, sine(pitch)))
+        instrument("Negative zero", max(-0.0, sine(pitch)) + 0.0 * t
+            + knob("Bias", -0.0, -1, 1) + adsr(0, .01, -0.0, 0) * .1)
+    )"));
+}
+
+TEST_CASE("music voice source: stereo graphs and either side of a pan") {
+    Rig r;
+    roundTripAll(r.program(R"(
+        local x, y = saw(pitch), sine(pitch * 1.5)
+        instrument("Both", pan(x, .3))
+        instrument("Left", (channels(pan(x, -.4))))
+        instrument("Right", (select(2, channels(pan(x, sine(3))))))
+        local a, b = channels(pan(stereo(x, y), .2))
+        instrument("Swapped", stereo(b, a))
+        instrument("One input", b * .5)
+        local left = channels(pan(x, .6))
+        local hiss = noise()
+        local _, right = channels(pan(x, .6))
+        instrument("Interrupted", stereo(right * hiss, left))
+        -- Adjacent left and right outputs can be successive pans on one wire.
+        local inner = channels(pan(x, pitch))
+        local _, outer = channels(pan(inner, pitch))
+        instrument("Successive", outer)
+        instrument("Constants", stereo(.25, -.75) * decay(.2))
+        instrument("Pair filter", lowpass(stereo(x, hiss), stereo(300, 900), stereo(2, .5)))
+        instrument("Same", stereo(y, y))
+    )"));
+}
+
+TEST_CASE("music voice source: mapped keys and their one-shot lengths") {
+    Rig r;
+    const auto p = r.program(R"(
+        local length = by_key({C2=.04, E2=.055, G2=.07})
+        local level = by_key({[36]=-0.0, [40]=1/3, B2=.8})
+        instrument("Kit", noise() * level * oneshot(length) * oneshot(.045))
+        instrument("Fallback", sine(pitch * by_key({C4=.5, [127]=0}, 1.25)))
+        instrument("One pad", sine(by_key({A4=93.7})))
+    )");
+    roundTripAll(p);
+    CHECK(requireValue(music::instrument(p, "Kit")).mappedKeys == std::vector<int>{36, 40});
+}
+
+TEST_CASE("music voice source: only a sampling voice needs the recording") {
+    Rig r;
+    auto recording = std::make_shared<audio::AudioData>();
+    recording->sampleRate = 24000;
+    recording->channels.resize(2);
+    for (int i = 0; i < 600; ++i) {
+        recording->channels[0].push_back(static_cast<float>(i % 17) / 17.f);
+        recording->channels[1].push_back(static_cast<float>(i % 23) / -23.f);
+    }
+    r.context.input = recording;
+    const auto p = r.program(R"(
+        local grain = instrument("Grain", sample(t + offset) * oneshot(.02))
+        instrument("Wide", stereo(sample(t * pitch / 440, 2), sample(.02 - t, 1)))
+        instrument("Moving", sample(stereo(t, t + .003), 1))
+        instrument("Measured", sine(pitch) * level(0, .01) * input_seconds)
+        play(grain, 0, 69, 1, {offset=.004})
+    )");
+    roundTripAll(p);
+    CHECK(requireValue(music::instrument(p, "Grain")).material == recording);
+    CHECK_FALSE(requireValue(music::instrument(p, "Measured")).material);
+}
+
+TEST_CASE("music voice source: printable names cannot escape their quotes") {
+    Rig r;
+    const std::vector<std::string> names{
+        "a\"b'c\\", "\\n \\065 %s ${x}", "é7 日本語", "]] --[[ end ]]", " ", std::string(63, 'x')};
+    for (const auto& name : names) {
+        CAPTURE(name);
+        const auto quoted = "[==[" + name + "]==]";
+        const auto p =
+            r.program("instrument(" + quoted + ", sine(pitch) * knob(" + quoted + ", .5, 0, 1))");
+        REQUIRE(p.score().instruments == std::vector<std::string>{name});
+        roundTrip(p);
+    }
+}
+
+TEST_CASE("music voice source: the live node limit applies to deep and wide graphs") {
+    Rig r;
+    const auto deep = [&](int count) {
+        return r.program("local x = sine(pitch) for i = 1, " + std::to_string(count - 2) +
+                         " do x = tanh(x) end instrument('Deep', x)");
+    };
+    const auto full = deep(static_cast<int>(music::kLiveNodeLimit));
+    REQUIRE(full.score().instrumentNodes.at("Deep") == music::kLiveNodeLimit);
+    roundTrip(full);
+    const auto over = deep(static_cast<int>(music::kLiveNodeLimit) + 1);
+    REQUIRE(over.score().instrumentNodes.at("Deep") == music::kLiveNodeLimit + 1);
+    requireError(music::voiceSource(over));
+
+    // All 96 sources are needed after the last one has been declared.
+    const auto wide = r.program(R"(
+        local sources = {}
+        for i = 1, 96 do sources[i] = noise() end
+        local sum = sources[96]
+        for i = 95, 1, -1 do sum = sum + sources[i] end
+        instrument("Wide", tanh(sum))
+    )");
+    REQUIRE(wide.score().instrumentNodes.at("Wide") == music::kLiveNodeLimit);
+    roundTrip(wide);
+}
+
+TEST_CASE("music voice source: a live voice can be too large for one music program") {
+    Rig r;
+    const auto p = r.program(R"(
+        local sum = 0
+        for i = 1, 32 do
+            local values = {}
+            for key = 0, 127 do values[key] = rand() end
+            sum = sum + by_key(values)
+        end
+        instrument("Tables", sum * .01)
+    )");
+    REQUIRE(p.score().instrumentNodes.at("Tables") <= music::kLiveNodeLimit);
+    requireValue(music::instrument(p));
+    requireError(music::voiceSource(p));
+}
+
+TEST_CASE("music voice source: selection must identify a named voice") {
+    Rig r;
+    const auto two = r.program("instrument('A', sine(pitch)) instrument('B', saw(pitch))");
+    requireError(music::voiceSource(two));
+    requireError(music::voiceSource(two, "C"));
+    requireError(music::voiceSource(two, "a"));
+    CHECK(roundTrip(two, "A") != roundTrip(two, "B"));
+    requireError(music::voiceSource(r.program("emit(sine(440), 0, 1)")));
+    requireError(music::voiceSource(r.program("note(0, 60, 1)")));
+}
+}  // namespace

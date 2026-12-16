@@ -44,6 +44,20 @@ No score text executes on a device thread. A short note probes for invalid
 samples before export. Playing a key can change articulation, polyphony and
 the random stream relative to the original performance.
 
+`music::voiceSource` extracts the same voice as ordinary, editable `lua/1`.
+The result declares `local voice = instrument(...)` with no scheduled notes.
+Use `allowInstrumentOnly` to compile it alone, or append a phrase that
+calls `play(voice, ...)`. It contains only the reachable signal operations,
+labels, key maps and live knobs with their current settings as defaults.
+The score has already made its decisions about tempo, harmony, controls and
+MIDI parts. Neither the performance nor arbitrary source fragments enter
+the program. Constants and table entries can reflect the performance.
+A voice reading `sample` needs its audio supplied separately. Give `renderKey`
+the same seed and sample rate to compare noise and drift. Preserve signal
+construction order, sharing and signed zeros to reproduce the generated DSP
+exactly. The live limit of 192 signal nodes and the usual source limit of
+64 KiB both apply. Expanding many dense key maps can exceed the latter.
+
 ### Phrases and the piano roll
 
 `phrase(text [, first_bar])` reads the [piano roll's notation](notation.md)
