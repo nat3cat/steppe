@@ -1209,11 +1209,11 @@ void MusicEditor::remember() {
 }
 void MusicEditor::restore(bool redo) {
     if (!w_.code) return;
-    showCode();
-    panel_.root().focus(w_.code);
+    panel_.root().focus(inspecting() ? w_.inside->list() : w_.code);
     auto& from = redo ? redo_ : undo_;
     auto& to = redo ? undo_ : redo_;
     if (from.empty()) return;
+    if (from.back().content.source != draft_.source) showCode();
     to.push_back({draft_, file_, w_.code->caret()});
     auto edit = std::move(from.back());
     from.pop_back();

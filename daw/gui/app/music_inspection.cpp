@@ -29,20 +29,21 @@ void MusicEditor::wireInspector() {
     };
     w_.phrase->onInspect = [this](int event, int) { inspect({Action::Preview, event}); };
     w_.phrase->onListen = [this](int event, int line) {
-        strike_ = {Action::Preview, event};
-        if (inspecting())
-            inspect(strike_);
-        else
+        if (publishing() || conflict_) return;
+        if (inspecting()) {
+            if (!checked_) return;
+            inspect({Action::Preview, event});
+        } else {
+            strike_ = {Action::Preview, event};
             jump(line);
+        }
         if (event > 0) request(strike_);
     };
     w_.keys->onPlay = [this](int key, double velocity) {
+        if (publishing() || conflict_) return;
         strike_ = {Action::Preview, 0, key, velocity};
         if (inspecting()) {
-            if (checked_) {
-                w_.inside->reset();
-                trace();
-            }
+            if (checked_) trace();
             hearChange();
         } else
             request(strike_);
@@ -72,9 +73,9 @@ void MusicEditor::inspect(Request strike) {
         str(result_, "kind") != "audio")
         return;
     strike_ = std::move(strike);
+    if (!inspecting()) w_.inside->reset();
     w_.code->visible = false;
     w_.inside->visible = true;
-    w_.inside->reset();
     w_.inside->relayout();
     panel_.root().focus(w_.inside->list());
     refresh();
@@ -121,8 +122,8 @@ void MusicEditor::pollTrace() {
     if (!inspecting()) return;
     if (!work) return w_.inside->failed(work.error().message);
     if (const auto* error = work->find("error")) {
-        w_.inside->failed(str(*error, "message"));
-        return status(str(*error, "hint"));
+        w_.inside->failed(str(*error, "message") + "    " + str(*error, "hint"));
+        return;
     }
     if (str(*work, "status") == "done")
         w_.inside->display(*work->find("result"));

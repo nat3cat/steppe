@@ -1635,4 +1635,68 @@ TEST_CASE("music editor: MIDI and readings have no misleading path through the r
     }
 }
 
+TEST_CASE("music editor: inside shortcuts stay local through a measurement, a write and undo") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.type(R"(local v=lowpass(saw(pitch),knob("Tone",820,500,1100))
+play(v,0,48,.5)
+play(v,2,72,1))");
+    f.settle();
+    int leaked = 0;
+    f.panel->onUnhandledKey = [&](const auto&, auto&) {
+        ++leaked;
+        return true;
+    };
+    f.click("music.inside");
+    REQUIRE_FALSE(f.music->jobId().empty());
+    for (auto key : {SDLK_SPACE, SDLK_HOME, SDLK_END, SDLK_D, SDLK_B, SDLK_A, SDLK_RETURN})
+        f.r().key(key);
+    CHECK(leaked == 0);
+    f.settle();
+    REQUIRE(f.text("music.trace.title").find("C3") != std::string::npos);
+    f.click("music.trace.tap");
+    f.settle();
+    f.r().key(SDLK_D);
+    f.settle();
+    CHECK(f.node("music.status").hint.name.starts_with("Dry note"));
+    f.r().key(SDLK_SPACE);
+    f.settle();
+    CHECK(f.node("music.status").hint.name.starts_with("Tap"));
+    f.click("music.write");
+    const auto b = f.node("music.phrase").bounds();
+    const ui::Point p{b.x + b.w * .6f, b.y + 28};
+    auto select = [&] {
+        f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = p, .button = 1});
+        f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = p, .button = 1});
+        f.settle();
+    };
+    select();
+    f.click("music.trace.dry");
+    f.settle();
+    CHECK(f.text("music.trace.title").find("C3") != std::string::npos);
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.25));
+    f.r().key(SDLK_HOME);
+    f.r().key(SDLK_DOWN);
+    f.frame();
+    const auto before = f.text("music.trace.line");
+    select();
+    REQUIRE(f.text("music.trace.title").find("C5") != std::string::npos);
+    CHECK(f.text("music.trace.line") == before);
+    f.r().focus(&f.node("music.ctrl.1"));
+    f.r().key(SDLK_RIGHT);
+    f.settle();
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    REQUIRE(f.node("music.trace").visible);
+    CHECK(f.text("music.ctrl.1.value") == "820");
+    f.click("music.trace.dry");
+    f.settle();
+    f.r().key(SDLK_ESCAPE);
+    f.frame();
+    CHECK(f.panel->isOpen());
+    CHECK(f.code().visible);
+    CHECK(leaked == 0);
+}
+
 }  // namespace

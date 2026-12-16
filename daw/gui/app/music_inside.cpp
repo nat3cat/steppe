@@ -120,7 +120,6 @@ struct MusicInside::Stages final : ui::Node {
     explicit Stages(MusicInside& parent)
         : Node("music.trace.rows", ui::Role::Custom), pane(parent) {
         focusable = interactive = true;
-        hint.name = "Signal path";
     }
     const Stage* current() const {
         return selected >= 0 && selected < static_cast<int>(rows.size()) ? &rows[selected]
@@ -142,7 +141,7 @@ struct MusicInside::Stages final : ui::Node {
     }
     void paint(ui::Canvas& canvas) override;
     bool onPointer(const ui::PointerEvent& e) override;
-    bool onKey(const ui::KeyEvent& e) override;
+    bool key(const ui::KeyEvent& e);
     std::string valueText() const override;
     void onHover(bool on) override {
         if (!on) {
@@ -312,13 +311,23 @@ bool MusicInside::Stages::onPointer(const ui::PointerEvent& e) {
     return true;
 }
 
-bool MusicInside::Stages::onKey(const ui::KeyEvent& e) {
+// Handle the path's shortcuts even with a footer button focused. While
+// measuring they stay here instead of reaching transport and project actions.
+bool MusicInside::onKey(const ui::KeyEvent& e) { return stages_->key(e); }
+
+bool MusicInside::Stages::key(const ui::KeyEvent& e) {
     if (e.mods) return false;
     if (e.key == SDLK_ESCAPE) {
         if (pane.onSource) pane.onSource(0);
         return true;
     }
-    if (pending || !current()) return false;
+    const bool ready = !pending && current();
+    if (!ready) {
+        return e.key == SDLK_UP || e.key == SDLK_DOWN || e.key == SDLK_PAGEUP ||
+               e.key == SDLK_PAGEDOWN || e.key == SDLK_HOME || e.key == SDLK_END ||
+               e.key == SDLK_SPACE || e.key == SDLK_A || e.key == SDLK_B || e.key == SDLK_D ||
+               e.key == SDLK_RETURN || e.key == SDLK_KP_ENTER;
+    }
     switch (e.key) {
         case SDLK_UP:
             select(selected - 1);
@@ -368,10 +377,8 @@ MusicInside::MusicInside() : Node("music.trace") {
     title_->layout.width = SizeRule::fraction();
     count_ = &label(header, "music.trace.count", "");
     count_->layout.width = SizeRule::content();
-    back_ =
-        &button(header, "music.trace.prev", "Prev", [this] { move(stages_->first - kPage); }, 52);
-    next_ =
-        &button(header, "music.trace.next", "Next", [this] { move(stages_->first + kPage); }, 52);
+    back_ = &button(header, "music.trace.prev", "‹", [this] { move(stages_->first - kPage); }, 28);
+    next_ = &button(header, "music.trace.next", "›", [this] { move(stages_->first + kPage); }, 28);
     details_ = &button(
         header, "music.trace.detail", "All steps",
         [this] {
@@ -379,6 +386,8 @@ MusicInside::MusicInside() : Node("music.trace") {
             move(1);
         },
         104);
+    back_->hint.name = "Previous page of signals";
+    next_->hint.name = "Next page of signals";
     details_->hint.name = "Include control signals and every calculation in this strike";
     stages_ = &emplace<Stages>(*this);
     info_ = &label(*this, "music.trace.info", "");
@@ -538,7 +547,8 @@ void MusicInside::update() {
     if (paged)
         count = std::to_string(v.first) + "–" +
                 std::to_string(std::min(v.first + kPage - 1, v.total)) + " of ";
-    if (v.total) count += std::to_string(v.total) + (v.total == 1 ? " step" : " steps");
+    if (v.total)
+        count += std::to_string(v.total) + (paged ? "" : v.total == 1 ? " step" : " steps");
     count_->setText(std::move(count));
     enable(*dry_, ready);
     enable(*tap_, ready && s->listen);

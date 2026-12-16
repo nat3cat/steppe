@@ -16,6 +16,7 @@ class MusicInside final : public ui::Node {
     std::function<void(int line)> onSource;
     std::function<void(Listen how, std::string address)> onListen;
     std::function<void()> onPage;
+    bool onKey(const ui::KeyEvent& e) override;
     ui::Node* list() const;
     bool detail() const;
     int first() const;
