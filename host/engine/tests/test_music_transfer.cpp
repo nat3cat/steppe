@@ -319,33 +319,23 @@ TEST_CASE("music transfer: a song's voices and recordings play the same in an em
     // The definitions are the donor's own, not exports of the adjusted knobs.
     CHECK(k.installed() == definitions);
 
-    // One edit, and the only thing in it is where each recording is now.
-    CHECK(k.version() == version + 1);
+    CHECK(k.version() == version);
     const auto present = k.effects();
-    auto expected = missing;
+    CHECK(present == missing);
     for (const auto& [made, hash] : {std::pair{&low, &lowHash}, std::pair{&high, &highHash}}) {
         const auto id = (*made)["fx"].asString();
         CAPTURE(id);
         REQUIRE(present.contains(id));
         REQUIRE(present.at(id).patch);
         auto patch = *present.at(id).patch;
-        const auto material = patch["properties"]["material"];
-        const fs::path file = material.asString();
+        CHECK(patch["properties"]["material"] == (*made)["sample_input"]);
+        const auto& plugin = present.at(id).plugin.id;
+        const auto file = k.app->scriptDir() / ("music_" + plugin.substr(plugin.size() - 32)) /
+                          ("material-" + hash->substr(7) + ".wav");
         REQUIRE(fs::is_regular_file(file));
-        CHECK(fs::equivalent(file.parent_path().parent_path(), k.app->scriptDir()));
         CHECK(requireValue(sha256File(file)) == *hash);
-        REQUIRE(expected.at(id).patch);
-        (*expected.at(id).patch)["properties"]["material"] = material;
     }
-    CHECK(present == expected);
     CHECK(k.mix("arrived") == reference);
-
-    k.run("history.undo");
-    CHECK(k.effects() == missing);
-    CHECK(k.installed() == definitions);
-    k.run("history.redo");
-    CHECK(k.effects() == present);
-    CHECK(k.mix("redone") == reference);
 
     // The voices can be read and changed here without the donor.
     auto tape = k.run("music.check", Value::object({{"fx", low["fx"]}}));
@@ -521,8 +511,8 @@ TEST_CASE("music transfer: a running studio picks up all the missing players wit
         for (const auto& id : effects) REQUIRE_FALSE(k.app->instanceOf(*model::Id::parse(id)));
         const auto version = k.version();
         auto imported = k.run("music.bring", publication(k.run("music.bring")));
-        CHECK(k.version() == version + (tape ? 1 : 0));
-        CHECK(imported["relink"] == (tape ? 2 : 0));
+        CHECK(k.version() == version);
+        CHECK(imported["recordings"] == (tape ? 2 : 0));
         for (const auto& id : effects) REQUIRE(k.app->instanceOf(*model::Id::parse(id)));
         k.run("transport.play");
         backend.run(420);
@@ -588,7 +578,13 @@ TEST_CASE("music transfer: all branch heads travel and a selection leaves the ot
         last["only"] = rest["only"];
         last["include_recordings"] = true;
         CHECK(k.run("music.collect", last)["written"] == 1);
-        CHECK(k.run("music.collect")["existing"] == 2);
+        auto packed = k.run("music.collect");
+        CHECK(packed["existing"] == 2);
+        CHECK(packed["recordings"] == 1);
+        CHECK(packed["recording_seconds"] == 1.);
+        CHECK(packed["new_recordings"] == 0);
+        CHECK(packed["new_recording_seconds"] == 0.);
+        CHECK(k.run("music.collect", publication(packed))["written"] == 0);
         for (const auto& keys :
              {json::Array{synth["key"], synth["key"]}, json::Array{Value("missing")}})
             CHECK(requireError(k.call("music.collect", Value::object({{"only", keys}}))).path ==
@@ -597,19 +593,19 @@ TEST_CASE("music transfer: all branch heads travel and a selection leaves the ot
     Studio k;
     k.file("project.open", song);
     auto main = check(k, "music.bring", folder.path);
-    REQUIRE(rows(main).size() == 1);
-    CHECK(*main["instruments"].at(0).find("plugin") == sea["plugin"]);
+    REQUIRE(rows(main).size() == 2);
+    CHECK(*main.find("scope") == "branch_heads");
+    CHECK(*main.find("create") == 2);
     k.run("music.bring", publication(main));
     const auto files = k.installed();
     k.run("branch.switch", Value::object({{"name", "tape"}}));
     const auto fork = check(k, "music.bring", folder.path);
     REQUIRE(rows(fork).size() == 2);
-    CHECK(*fork.find("existing") == 1);
-    CHECK(*fork.find("create") == 1);
-    CHECK(*fork.find("relink") == 1);
+    CHECK(*fork.find("existing") == 2);
+    CHECK(*fork.find("create") == 0);
     CHECK(k.installed() == files);
     k.run("music.bring", publication(fork));
-    CHECK(k.installed() != files);
+    CHECK(k.installed() == files);
 }
 
 TEST_CASE("music transfer: a failed group check leaves no partial installation") {
@@ -748,33 +744,44 @@ TEST_CASE(
                                                      "moved from another studio"));
     k.app->txn().modify<model::FxInstance>(id, [](auto& target) {
         auto& material = (*target.patch)["properties"]["material"];
-        auto name = fs::path(material.asString()).filename().string();
-        material = "D:\\Music\\Old Studio\\" + name;
+        const auto ref = material.asString();
+        material = "D:\\Music\\Old Studio\\music_" + ref.substr(7, 32) + "\\material-" +
+                   ref.substr(40) + ".wav";
     });
     REQUIRE(k.app->commitTransaction(edit));
     auto before = k.effects();
     k.run("branch.create", Value::object({{"name", "here"}}));
     k.run("music.bring", publication(k.run("music.bring")));
     CHECK(k.mix("received") == reference);
-    const auto current = k.effects();
+    REQUIRE(k.effects() == before);
+    auto first = k.run("music.check", Value::object({{"fx", sampler["fx"]}}));
+    turnKnob(k, sampler["fx"], "shape", .21);
+    auto current = k.effects();
     REQUIRE(current != before);
+    auto moved = *current.at(id.str()).patch;
+    auto original = *before.at(id.str()).patch;
+    CHECK(moved["properties"] == original["properties"]);
     k.run("branch.switch", Value::object({{"name", "main"}}));
     CHECK(k.effects() == before);
+    CHECK(k.run("music.check", Value::object({{"fx", sampler["fx"]}}))["fx_hash"] ==
+          first["fx_hash"]);
     k.run("track.set", Value::object({{"track", sampler["track"]}, {"name", "Reed"}}));
+    CHECK(k.run("music.collect")["existing"] == 1);
     auto path = k.app->mediaDir() / "instruments";
     fs::remove_all(path);
     auto local = k.run("music.bring");
     REQUIRE(local["ready"] == true);
     CHECK(*local["instruments"].at(0).find("local_only") == true);
-    CHECK(local["relink"] == 1);
-    fs::remove_all(k.app->scriptDir());
-    // Merging the relink must work without access to the library or collected file.
+    CHECK(k.run("music.bring", publication(local))["written"] == 0);
+    CHECK(k.effects() == before);
+    // An edit to one knob can merge across studios. No relink competes for
+    // the patch field, and the stored Windows spelling still hasn't changed.
     k.run("branch.merge", Value::object({{"from", "here"}}));
     CHECK(k.effects() == current);
-    CHECK(k.installed().empty());
     CHECK_FALSE(fs::exists(path));
     k.run("history.undo");
     CHECK(k.effects() == before);
+    CHECK(k.mix("restored") == reference);
 }
 
 TEST_CASE("music transfer: the same id under a different library name blocks either direction") {
@@ -820,6 +827,272 @@ TEST_CASE("music transfer: grouped publication checks the instruments folder aga
     CHECK(state["status"] == "failed");
     CHECK(fs::is_empty(external.path));
     if (ec) CHECK(requireValue(readTextFile(dir, 100)) == "do not replace this file");
+}
+
+TEST_CASE("music transfer: a frozen sampler arrives before it is unfrozen") {
+    if (!fs::exists(kPlayer)) return;
+    Folder handoff;
+    const auto song = handoff.path / "frozen.json";
+    Sound reference;
+    Value player;
+    {
+        Studio donor;
+        player = installTape(donor, "emit(sine(330),0,2,.3)", "note(0,69,1)");
+        turnKnob(donor, player["fx"], "shape", .23);
+        reference = donor.mix("live");
+        REQUIRE(loudest(reference, 0, 8192) > .001);
+        donor.run("track.freeze", Value::object({{"track", player["track"]}}));
+        pack(donor, song);
+        CHECK(donor.mix("frozen") == reference);
+    }
+
+    Studio k;
+    k.file("project.open", song);
+    auto before = k.effects();
+    const auto version = k.version();
+    CHECK(k.mix("without-player") == reference);
+    auto plan = k.run("music.bring");
+    REQUIRE(plan["ready"] == true);
+    CHECK(plan["create"] == 1);
+    CHECK(k.run("music.bring", publication(plan))["written"] == 1);
+    CHECK(k.effects() == before);
+    CHECK(k.version() == version);
+    k.run("track.unfreeze", Value::object({{"track", player["track"]}}));
+    CHECK(k.mix("thawed") == reference);
+    auto patch = k.run("fx.patch.get", Value::object({{"fx", player["fx"]}}))["patch"];
+    CHECK(patch["properties"]["material"] == player["sample_input"]);
+}
+
+TEST_CASE("music transfer: a revised sampler on another branch needs no studio edits to merge") {
+    if (!fs::exists(kPlayer)) return;
+    Folder handoff;
+    const auto song = handoff.path / "branches.json";
+    Sound reference, changed;
+    Value player, revised;
+    {
+        Studio donor;
+        player = installTape(donor, "emit(sine(220),0,2,.2)", "note(0,69,1)");
+        reference = donor.mix("old");
+        donor.run("branch.create", Value::object({{"name", "slower"}}));
+        auto checked = donor.run("music.check", Value::object({{"fx", player["fx"]}}));
+        revised = donor.run(
+            "music.instrument",
+            Value::object(
+                {{"target", "fx"},
+                 {"fx", player["fx"]},
+                 {"fx_hash", checked["fx_hash"]},
+                 {"patch", json::Array{Value::object({{"old", "/ 440"}, {"new", "/ 880"}})}}}));
+        REQUIRE(revised["plugin"] != player["plugin"]);
+        changed = donor.mix("slow");
+        REQUIRE(changed != reference);
+        donor.run("branch.switch", Value::object({{"name", "main"}}));
+        donor.run("project.save", Value::object({{"path", song.string()}, {"history", true}}));
+        auto args = publication(donor.run("music.collect"));
+        args["include_recordings"] = true;
+        CHECK(donor.run("music.collect", args)["written"] == 2);
+    }
+    Studio k;
+    k.file("project.open", song);
+    auto heads = k.app->versions().heads();
+    CHECK(k.run("music.bring", publication(k.run("music.bring")))["written"] == 2);
+    CHECK(k.app->versions().heads() == heads);
+    CHECK(k.mix("received") == reference);
+    CHECK(k.run("music.collect")["existing"] == 2);
+    k.run("branch.switch", Value::object({{"name", "slower"}}));
+    CHECK(k.mix("other") == changed);
+    CHECK(k.run("music.bring", publication(k.run("music.bring")))["written"] == 0);
+    k.run("branch.switch", Value::object({{"name", "main"}}));
+    k.run("track.set", Value::object({{"track", player["track"]}, {"name", "Slow tape"}}));
+    k.run("branch.merge", Value::object({{"from", "slower"}}));
+    CHECK(k.mix("merged") == changed);
+    auto patch = k.run("fx.patch.get", Value::object({{"fx", player["fx"]}}))["patch"];
+    CHECK(patch["properties"]["material"] == revised["sample_input"]);
+    k.run("history.undo");
+    CHECK(k.mix("original") == reference);
+}
+
+TEST_CASE("music transfer: a collected recording is still shared on the next handoff") {
+    if (!fs::exists(kPlayer)) return;
+    Studio k;
+    auto song = k.root.path / "project" / "song.json";
+    k.file("project.save", song);
+    auto tape = installTape(k, "emit(sine(220),0,2,.2)", "note(0,69,1)");
+    auto draft = k.run("music.collect");
+    CHECK(draft["unsaved"] == true);
+    CHECK(draft["new_recordings"] == 1);
+    CHECK(draft["recordings"] == 1);
+    REQUIRE(draft["media_files"].asDouble() >= 1);
+    auto result = pack(k, song);
+    CHECK(result["unsaved"] == false);
+    auto checkAgain = k.run("music.collect");
+    CHECK(checkAgain["new_recordings"] == 0);
+    CHECK(checkAgain["recordings"] == 1);
+    CHECK(checkAgain["recording_seconds"] == 1.);
+    CHECK(checkAgain["new_recording_seconds"] == 0.);
+    CHECK(k.run("music.collect", publication(checkAgain))["written"] == 0);
+    turnKnob(k, tape["fx"], "shape", .4);
+    CHECK(k.run("music.collect")["unsaved"] == true);
+    k.run("history.undo");
+    CHECK(k.run("music.collect")["unsaved"] == false);
+}
+
+TEST_CASE("music transfer: a ready plan identifies other plug-ins and missing dependencies") {
+    if (!fs::exists(kPlayer)) return;
+    Folder handoff;
+    const auto song = handoff.path / "other.json";
+    {
+        Studio donor(false);
+        auto track = donor.run("track.add")["track"];
+        donor.run("fx.add", Value::object({{"track", track}, {"plugin", "Test Gain"}}));
+        auto report = pack(donor, song);
+        REQUIRE(report["other_plugins"].size() == 1);
+        REQUIRE(report["other_plugins"].at(0).find("listed"));
+        CHECK(*report["other_plugins"].at(0).find("listed") == true);
+        CHECK(report["missing_plugins"].size() == 0);
+    }
+    Studio k;
+    k.file("project.open", song);
+    // Script Player without installed scripts lists nothing. The absence
+    // of a catalogue must not be interpreted as a clean bill of health.
+    REQUIRE(k.app->plugins(true));
+    auto unknown = k.run("music.bring");
+    CHECK(unknown["catalogue_empty"] == true);
+    REQUIRE(unknown["other_plugins"].size() == 1);
+    CHECK_FALSE(unknown["other_plugins"].at(0).find("listed"));
+    installSea(k);
+    auto report = k.run("music.bring");
+    CHECK(report["ready"] == true);
+    REQUIRE(report["other_plugins"].size() == 1);
+    REQUIRE(report["other_plugins"].at(0).find("listed"));
+    CHECK(*report["other_plugins"].at(0).find("listed") == false);
+    REQUIRE(report["missing_plugins"].size() == 1);
+    CHECK(report["missing_plugins"].at(0) == *report["other_plugins"].at(0).find("plugin"));
+}
+
+TEST_CASE("music transfer: a missing WAV can be brought to a player already in the running plan") {
+    if (!fs::exists(kPlayer)) return;
+    Folder handoff;
+    const auto song = handoff.path / "silence.json";
+    Sound reference;
+    Value player;
+    {
+        Studio donor;
+        player = installTape(donor, "emit(sine(330),0,2,.3)", "note(0,69,1)");
+        pack(donor, song);
+        reference = donor.mix("reference");
+        REQUIRE(loudest(reference, 0, 8192) > .005);
+    }
+    DummyBackend backend{{.mode = DummyBackend::Mode::Manual, .captureFrames = 54016}};
+    Studio k;
+    auto existing = installTape(k, "emit(sine(880),0,2,.3)", "note(0,69,1)");
+    REQUIRE(existing["plugin"] == player["plugin"]);
+    REQUIRE(existing["sample_input"] != player["sample_input"]);
+    k.file("project.open", song);
+    REQUIRE(k.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                               {.anticipative = false}));
+    auto version = k.version();
+    auto fx = Value::object({{"fx", player["fx"]}});
+    CHECK(requireError(k.call("fx.patch.get", fx)).code == "music.material");
+    CHECK(k.run("music.bring", publication(k.run("music.bring")))["written"] == 1);
+    CHECK(k.version() == version);
+    CHECK(k.run("fx.patch.get", fx)["patch"]["properties"]["material"] == player["sample_input"]);
+    k.run("transport.play");
+    backend.run(420);
+    const auto offset = k.app->engine()->outputLatency();
+    k.app->stopEngine();
+    const auto& heard = backend.capture().channels;
+    REQUIRE(heard.size() == 2);
+    for (std::size_t c = 0; c < 2; ++c) {
+        REQUIRE(heard[c].size() >= kSecond + offset);
+        CHECK(std::equal(reference[c].begin(), reference[c].begin() + kSecond,
+                         heard[c].begin() + offset));
+    }
+}
+
+TEST_CASE("music transfer: a recording reference survives live capture, presets and both bridges") {
+    if (!fs::exists(kPlayer)) return;
+    host::setBridgeExecutable(BRIDGE_PATH);
+    DummyBackend backend{{.mode = DummyBackend::Mode::Manual}};
+    Studio k;
+    auto tape = installTape(k, "emit(sine(440),0,2,.2)", "note(0,69,1)");
+    auto where = Value::object({{"fx", tape["fx"]}});
+    auto full = k.run("fx.patch.get", where)["patch"];
+    REQUIRE(full["properties"]["material"] == tape["sample_input"]);
+    const auto reference = k.mix("reference");
+    for (const char* isolation : {"in_process", "shared_bridge", "dedicated"}) {
+        CAPTURE(isolation);
+        k.run("fx.set", Value::object({{"fx", tape["fx"]}, {"isolation", isolation}}));
+        REQUIRE(k.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                                   {.anticipative = false}));
+        REQUIRE(k.app->instanceOf(*model::Id::parse(tape["fx"].asString())));
+        auto check = k.run("music.check", where);
+        CHECK(check["input"]["selector"] == tape["sample_input"]);
+        k.run("fx.patch.merge",
+              Value::object(
+                  {{"fx", tape["fx"]},
+                   {"patch", Value::object({{"params", Value::object({{"shape", .32}})}})}}));
+        auto changed = k.run("fx.patch.get",
+                             Value::object({{"fx", tape["fx"]}, {"changed_only", true}}))["patch"];
+        CHECK(changed["properties"]["material"] == tape["sample_input"]);
+        CHECK(changed["params"]["shape"].asDouble() == doctest::Approx(.32));
+        k.run("fx.patch.set", Value::object({{"fx", tape["fx"]}, {"patch", full}}));
+        CHECK(k.run("fx.patch.get", where)["patch"] == full);
+        for (const std::string command :
+             {"fx.preset.save", "fx.chain.save", "track.template.save"}) {
+            CAPTURE(command);
+            auto args =
+                command == "fx.preset.save" ? where : Value::object({{"track", tape["track"]}});
+            args["name"] = std::string("Player-") + isolation;
+            auto saved = k.run(command, args);
+            auto text = requireValue(readTextFile(fs::path(saved["path"].asString())));
+            CHECK(text.find(tape["sample_input"].asString()) != std::string::npos);
+            CHECK(text.find("material-") == std::string::npos);
+        }
+        k.app->stopEngine();
+        CHECK(k.mix(std::string("studio-") + isolation) == reference);
+    }
+}
+
+TEST_CASE(
+    "music transfer: a wrong library file or another player's reference is never substituted") {
+    if (!fs::exists(kPlayer)) return;
+    Studio k;
+    auto tape = installTape(k, "emit(sine(440),0,2,.2)", "note(0,69,1)");
+    auto where = Value::object({{"fx", tape["fx"]}});
+    auto version = k.version();
+    const auto file = fs::path(tape["properties"]["material"].asString());
+    auto full = k.run("fx.patch.get", where)["patch"];
+    REQUIRE(full["properties"]["material"] == tape["sample_input"]);
+    SUBCASE("same name, size and modification time, changed audio bytes") {
+        auto bytes = requireValue(readFile(file));
+        auto when = fs::last_write_time(file);
+        REQUIRE(bytes.size() > 1024);
+        bytes[1024] ^= 1;
+        REQUIRE(writeFileAtomic(file, bytes));
+        fs::last_write_time(file, when);
+        CHECK(requireError(k.call("fx.patch.get", where)).code == "music.material");
+    }
+    SUBCASE("a missing file leaves no ordinary recording to use") {
+        REQUIRE(fs::remove(file));
+        CHECK(requireError(k.call("fx.patch.get", where)).code == "music.material");
+    }
+    SUBCASE("a selector for a different generated script cannot be assigned") {
+        auto ref = tape["sample_input"].asString();
+        ref[7] = ref[7] == '0' ? '1' : '0';
+        full["properties"]["material"] = ref;
+        CHECK(requireError(
+                  k.call("fx.patch.set", Value::object({{"fx", tape["fx"]}, {"patch", full}})))
+                  .code == "music.material");
+    }
+#if !defined(_WIN32)
+    SUBCASE("a link to the original bytes is still a link") {
+        auto moved = k.root.path / "other.wav";
+        fs::rename(file, moved);
+        fs::create_symlink(moved, file);
+        CHECK(requireError(k.call("fx.patch.get", where)).code == "music.material");
+    }
+#endif
+    CHECK(k.version() == version);
 }
 
 }  // namespace

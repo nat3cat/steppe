@@ -832,8 +832,9 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "Echo, room and event pans stay in "
                 "the original score. Track creation requires Script Player. A voice reading "
                 "sample() reports requires_material. Installation saves the selected interval "
-                "beside the script and returns properties.material for the new instance. "
-                "Pass sample_input as input to borrow the recording independently. "
+                "beside the script and returns its local path in properties.material. "
+                "A new track stores sample_input in the patch. Pass it as input to borrow the "
+                "recording independently. "
                 "file creates a portable instrument at path, including the selected recording "
                 "when sampled, with no library or project edit.";
             command.examples = {

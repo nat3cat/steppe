@@ -399,7 +399,7 @@ setting a control to its current default returns it to following the code.
 | `music.automate` | Draw a new item over an `env` or regenerate an `automation_item`. The lane and the points are described below. |
 | `music.instrument` | Checked DSP source, a portable instrument file, a library installation, a new channel running Script Player or a revision of a track instrument. `copy_notes:true` on a new channel copies just the notes of the named voice to independent MIDI. |
 | `music.collect` | Check and gather the original generated instruments used by a project. |
-| `music.bring` | Verify and install the instruments for this branch, then relink their recordings. |
+| `music.bring` | Verify and install the instruments for all branches without changing the project. |
 
 For a background action use `job:true` and follow its ID with `job.get`.
 The worker compiles, renders and prepares the result against a snapshot.
@@ -970,7 +970,8 @@ evaluates Lua. See [ADR-0130](../decisions/0130-revise-a-playing-voice.md).
 
 ## Taking a project to another studio
 
-[ADR-0136](../decisions/0136-collect-instruments.md) covers a saved
+[ADR-0136](../decisions/0136-collect-instruments.md) and
+[ADR-0137](../decisions/0137-recordings-in-another-studio.md) cover a saved
 project with live, generated Script Player instruments. These two
 actions default to `dry_run:true`. Use `job:true` for both checks and
 writes when recordings or several instruments are involved.
@@ -979,14 +980,22 @@ writes when recordings or several instruments are involved.
   takes, clips, muted parts and frozen channels. It excludes instruments
   found only in earlier history. It does not save the project or change
   a version.
-- `music.bring` inspects just the current branch. Opening the project,
-  switching branches and undoing a relink never run either action.
+- `music.bring` covers the same branch heads. Opening the project,
+  switching branches and undoing edits never run either action.
+- Check `unsaved`. The working song can have changes since its last
+  save. Both operations report `scope:"branch_heads"` and `operation`
+  (`collect` or `bring`). They report `other_plugins` across the song
+  with plug-in ID (`plugin`), format, name and `disabled`. A populated
+  catalogue also gives `listed` and fills `missing_plugins` with the
+  IDs it could not resolve. With `catalogue_empty:true` availability
+  is unknown. This check never starts a scan. A ready selection only
+  says the requested generated instruments passed their file checks.
 - Each row in `instruments` describes one generated plug-in and optional
   recording. It has a `key`, `name`, `plugin`, absolute `path` and
   `uses` with `fx` and `branch`. A recording adds `material_hash` and,
   when readable, `material_seconds`. A checked file has a `voice_hash`.
   A blocked row has an `error` with a hint. Status is `collect` or
-  `collected` on the sending side, `install`, `relink` or `installed`
+  `collected` on the sending side, `install` or `installed`
   on the receiving side, `blocked` on failure or `unchecked` past a
   group limit.
 - Check `ready`, `create`, `existing` and `bytes`. The last is the
@@ -1003,32 +1012,36 @@ writes when recordings or several instruments are involved.
   and compares the generated script byte for byte. A knob turned on the
   channel stays in its patch. Files go under
   `<media_dir>/instruments/<script digest>[-<recording digest>].instrument`.
-  Sharing new recordings requires `include_recordings:true`. Review
-  `recordings` and `recording_seconds` first. These count the complete
-  bound recordings in new files. `other_files` counts entries in the
-  instruments folder outside this selection. Existing identical files
-  remain in place. Nothing is removed. A later Save As copies the whole
-  media folder.
+  `recordings` and `recording_seconds` include the complete, readable
+  recordings in this selection, even those already collected. For new
+  files see `new_recordings` and `new_recording_seconds`. A nonzero
+  new count requires `include_recordings:true` on publication.
+  `other_files` counts entries outside this selection in the instruments
+  folder. `media_files` counts other files below the project media
+  folder or is null when a link or a read failure prevents a full count.
+  These include recordings which no player uses. Nothing is removed.
+  A later Save As copies the whole media folder.
 - Installation validates each independent voice and recording. Regenerate
   the DSP and require the exact plug-in ID. A different local script using
   that ID blocks the row. Reject links in place of instrument folders or
   files. If a collected file is absent, an exact installed definition
-  can satisfy the row (`local_only:true`). Recognize a source recording
-  by the digest in the last component of its stored path, with either
-  separator. Never read the other studio's path during the transfer.
+  can satisfy the row (`local_only:true`). A generated sampler stores
+  `sample:<script digest>:<WAV digest>` in `properties.material`.
+  Recognize an older library path by its matching script directory and
+  hash-named WAV, using either separator. The
+  [engine](engine.md) resolves the binding locally at patch application.
+  Neither action reads the other studio's path.
 - Publication returns `written` and `version`. After installing the group,
-  rescan once and check that Script Player offers the instruments. The
-  file check alone cannot guarantee player availability. `relink` counts
-  properties that need another path. Change only `properties.material`
-  in one transaction, guarded on replay by the effect, plug-in, previous
-  path and matching digest. A frozen owner blocks a needed relink.
-  With no path changes there is no project edit. Repeat on other branches
-  as needed and save to keep the local paths.
+  rescan once and check that Script Player offers the instruments. A
+  running song picks up new players and recordings in one plan refresh.
+  A frozen track keeps its print. Its installed player will be available
+  on unfreeze. Neither action edits the song, changes a patch or creates
+  an undo step.
 - A failed check prevents the entire selection from publishing. Check
   cancellation before publishing. Installation and collection use
   exclusive creation and cannot form a single transaction with the file
   system. An I/O or player failure can leave verified files in place.
-  Check again to reuse them. No partial relink is committed. Neither
+  Check again to reuse them. Neither
   undo nor replay installs or deletes files.
 
 ## Working from a MIDI part
@@ -1152,9 +1165,9 @@ another item.
   keyed `material`. The plug-in host prepares it at the device rate.
   `music.instrument` reports `requires_material` for such a voice. Library
   installation writes the excerpt as a digest-named WAV beside the script
-  and returns `properties.material`. Track creation sets that property.
-  This is a library path on the local machine. A script by itself needs a
-  recording selected before it can sound.
+  and returns its local path in `properties.material`. Track creation
+  stores the portable `sample_input` reference instead. A script by
+  itself needs a recording selected before it can sound.
 - `level(start, duration)` returns RMS and peak over the intersection of a
   time interval with the recording. The default duration is 20 ms. Silence
   and an empty intersection return two zeroes. Include both channels when

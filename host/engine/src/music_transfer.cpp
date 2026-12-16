@@ -4,7 +4,9 @@
 // A studio handoff transfers the installed definitions, never settings
 // baked into new defaults. Only an explicit request reads the documents.
 // Project open, history and branch replay know nothing about installation.
+#include "file_platform.h"
 #include "media_files.h"
+#include "music_material.h"
 #include "music_publish.h"
 
 #include <supple/base/files.h>
@@ -72,12 +74,7 @@ auto transferSchema(Direction direction) {
     return b.build();
 }
 
-// Only the filename identifies a recording in another studio. Its parent
-// can use either path separator. It is never a file the recipient opens.
-const Value* materialLocation(const model::FxInstance& fx) {
-    const auto* props = fx.patch && fx.patch->isObject() ? fx.patch->find("properties") : nullptr;
-    return props && props->isObject() ? props->find("material") : nullptr;
-}
+// Pre-ADR-0137 histories may contain a guarded spelling change.
 std::string digestOf(std::string_view location) {
     constexpr std::string_view prefix = "material-", suffix = ".wav";
     const auto name = location.substr(location.find_last_of("/\\") + 1);
@@ -92,7 +89,6 @@ struct Use {
     std::string branch;
     Id id;
     std::string path;
-    bool frozen;
     bool operator==(const Use&) const = default;
 };
 struct Group {
@@ -109,7 +105,7 @@ struct Snapshot {
     bool operator==(const Snapshot&) const = default;
 };
 
-Result<Snapshot> snapshot(EngineApp& host, Direction direction) {
+Result<Snapshot> snapshot(EngineApp& host) {
     if (host.projectPath().empty())
         return transferError("the song has no project file yet",
                              "save the project in a folder of its own first", "/project");
@@ -122,9 +118,9 @@ Result<Snapshot> snapshot(EngineApp& host, Direction direction) {
             const auto& fx = *row.value;
             if (!isMusicInstrument(fx.plugin)) continue;
             const auto digest = fx.plugin.id.substr(fx.plugin.id.size() - 32);
-            const auto* material = materialLocation(fx);
+            const auto* material = fx.patch ? materialLocation(*fx.patch) : nullptr;
             auto path = material && material->isString() ? material->asString() : std::string{};
-            auto hash = digestOf(path);
+            auto hash = materialDigest("music_" + digest, path);
             const bool unsupported =
                 fx.state || (material && hash.empty()) || (fx.patch && !fx.patch->isObject());
             auto key = digest + (unsupported ? "-unknown" : hash.empty() ? "" : "-" + hash);
@@ -134,27 +130,21 @@ Result<Snapshot> snapshot(EngineApp& host, Direction direction) {
             group.script = "music_" + digest;
             group.sample = hash;
             group.unsupported = unsupported;
-            group.uses.push_back({branch, row.id, std::move(path),
-                                  !hash.empty() && (model::frozenOwner(song, row.id) ||
-                                                    model::frozenRackHome(song, row.id))});
+            group.uses.push_back({branch, row.id, std::move(path)});
         }
     };
-    if (direction == Direction::Bring)
-        scan(result.branch, host.head());
-    else
-        for (const auto& name : host.versions().branches())
-            if (const auto head = host.versions().head(name)) scan(name, *head);
+    for (const auto& name : host.versions().branches())
+        if (const auto head = host.versions().head(name)) scan(name, *head);
     return result;
 }
 
-using Files = std::map<fs::path, std::pair<std::uintmax_t, fs::file_time_type>>;
+using Files = std::map<fs::path, std::string>;
 struct Row {
     Files files;
     Value info;
     std::optional<Error> error;
     std::optional<Export> file;
     std::optional<Live> install;
-    std::vector<Id> relink;
 };
 struct Transfer {
     Direction direction;
@@ -164,8 +154,10 @@ struct Transfer {
     dsp_commands::ScriptLibrary library{};
     Value report = Value::object();
     std::size_t preparedBytes = 0;
-    std::size_t create = 0, recordings = 0, relink = 0, existing = 0;
-    double seconds = 0;
+    std::size_t create = 0, newRecordings = 0, existing = 0;
+    double newSeconds = 0;
+    bool unsaved = false, catalogueEmpty = false;
+    Value otherPlugins = Value::array(), missingPlugins = Value::array();
 };
 
 Result<Transfer> plan(EngineApp& host, Direction direction, const Options& options) {
@@ -175,9 +167,29 @@ Result<Transfer> plan(EngineApp& host, Direction direction, const Options& optio
     if (!options.dry && !options.expected)
         return transferError("check the instruments before writing",
                              "pass plan_hash as expect_hash", "/expect_hash");
-    auto song = snapshot(host, direction);
+    auto song = snapshot(host);
     if (!song) return song.error();
     Transfer work{direction, options, std::move(*song), {}};
+    // This is a check of the open project. Do not probe a plug-in, or
+    // compare musical edits unrelated to the approved instrument files.
+    work.unsaved = host.projectUnsaved();
+    auto dependencies = host.currentPlugins();
+    work.catalogueEmpty = dependencies.catalogueEmpty;
+    for (const auto& plugin : dependencies.plugins) {
+        if (isMusicInstrument(
+                {plugin.format, plugin.id, plugin.name, plugin.vendor, plugin.version}))
+            continue;
+        const bool disabled = plugin.mode == LoadMode::Disable;
+        auto other = Value::object({{"plugin", plugin.id},
+                                    {"format", plugin.format},
+                                    {"name", plugin.name},
+                                    {"disabled", disabled}});
+        if (!work.catalogueEmpty) {
+            other["listed"] = plugin.resolved.has_value();
+            if (!plugin.resolved) work.missingPlugins.push_back(plugin.id);
+        }
+        work.otherPlugins.push_back(std::move(other));
+    }
     if (options.only) {
         for (const auto& key : *options.only) {
             if (!work.song.groups.contains(key) || !work.rows.try_emplace(key).second)
@@ -241,7 +253,7 @@ Status checkLibraryFolder(const fs::path& library, const std::string& script) {
 }
 
 // The worker validates bytes and retains immutable output. Remember the
-// files it relied on so a later publication cannot relink an instrument
+// files it relied on so a later publication cannot install an instrument
 // that has since been removed or edited in another window.
 Result<Files> watched(const Snapshot& song, const Group& group, const fs::path& file) {
     SUPPLE_TRY(checkLibraryFolder(song.library, group.script));
@@ -250,12 +262,9 @@ Result<Files> watched(const Snapshot& song, const Group& group, const fs::path& 
         auto exists = present(path);
         if (!exists) return exists.error();
         if (!*exists) return {};
-        std::error_code ec;
-        auto size = fs::file_size(path, ec);
-        if (ec) return conflict(path);
-        auto date = fs::last_write_time(path, ec);
-        if (ec) return conflict(path);
-        files.emplace(path, std::pair{size, date});
+        auto stamp = detail::files::identity(path, true);
+        if (!stamp) return conflict(path);
+        files.emplace(path, std::move(*stamp));
         return {};
     };
     SUPPLE_TRY(watch(file));
@@ -272,16 +281,6 @@ Status collect(Transfer& work, const Group& group, Row& row, const fs::path& fil
         group.uses.front().id, work.song.library, group.script, group.plugin, {}, {}, {}};
     if (!group.sample.empty()) {
         const auto local = materialPath(work.song, group);
-        for (const auto& use : group.uses) {
-            std::error_code ec;
-            const fs::path original = std::u8string(use.path.begin(), use.path.end());
-            if (!original.is_absolute() || original.filename() != local.filename() ||
-                (original.parent_path() != local.parent_path() &&
-                 !fs::equivalent(original.parent_path(), local.parent_path(), ec)))
-                return transferError("this recording isn't bound to its installed copy",
-                                     "bring the instrument into this studio first or reinstall it "
-                                     "from the original score");
-        }
         installed.patch =
             Value::object({{"properties", Value::object({{"material", local.string()}})}});
     }
@@ -302,8 +301,8 @@ Status collect(Transfer& work, const Group& group, Row& row, const fs::path& fil
         ++work.create;
         work.preparedBytes += out->bytes.size();
         if (out->seconds > 0) {
-            ++work.recordings;
-            work.seconds += out->seconds;
+            ++work.newRecordings;
+            work.newSeconds += out->seconds;
         }
         if (!work.options.dry && work.preparedBytes <= kGroupBytes) row.file = std::move(*out);
     }
@@ -341,14 +340,6 @@ Status bring(Transfer& work, const Group& group, Row& row, const fs::path& file,
              const Cancel& cancel) {
     const auto& library = work.song.library;
     auto local = materialPath(work.song, group);
-    for (const auto& use : group.uses) {
-        if (use.path.empty() || use.path == local.string()) continue;
-        if (use.frozen)
-            return Error("track.frozen", "a frozen channel still uses the other studio's path",
-                         "/fx/" + use.id.str(),
-                         "unfreeze it before relinking or select other instruments");
-        row.relink.push_back(use.id);
-    }
     if (!exists) {
         // This studio may already have everything the song needs. Verify
         // its own saved definition, including the local WAV, independently
@@ -416,9 +407,7 @@ Status bring(Transfer& work, const Group& group, Row& row, const fs::path& file,
         } else
             ++work.existing;
     }
-    if (!row.info.find("status")) row.info["status"] = row.relink.empty() ? "installed" : "relink";
-    work.relink += row.relink.size();
-    row.info["relink"] = static_cast<std::int64_t>(row.relink.size());
+    if (!row.info.find("status")) row.info["status"] = "installed";
     return {};
 }
 
@@ -435,6 +424,27 @@ Result<std::int64_t> otherFiles(const Transfer& work) {
     return extra;
 }
 
+// Other project media may include recordings no longer on the timeline.
+// Count entries without following links. An incomplete count is never shown
+// as zero, even when part of the directory is unreadable.
+Value otherMedia(const fs::path& folder, const Cancel& cancel) {
+    std::error_code ec;
+    std::int64_t count = 0;
+    fs::recursive_directory_iterator it(folder.parent_path(), ec), end;
+    if (ec == std::errc::no_such_file_or_directory) return 0;
+    for (; !ec && it != end; it.increment(ec)) {
+        if (it->path() == folder) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (cancel && cancel()) return {};
+        auto status = it->symlink_status(ec);
+        if (ec || fs::is_symlink(status)) return {};
+        if (!fs::is_directory(status)) ++count;
+    }
+    return ec ? Value{} : Value(count);
+}
+
 Status inspect(Transfer& work, const Cancel& cancel = {},
                const std::function<void(double, const std::string&)>& progress = {}) {
     SUPPLE_TRY(checkFolders(work.song));
@@ -442,7 +452,8 @@ Status inspect(Transfer& work, const Cancel& cancel = {},
     const bool collecting = work.direction == Direction::Collect;
     out["folder"] = work.song.folder.string();
     out["branch"] = work.song.branch;
-    out["scope"] = collecting ? "branch_heads" : "current_branch";
+    out["scope"] = "branch_heads";
+    out["operation"] = collecting ? "collect" : "bring";
     out["instruments"] = Value::array();
     out["ready"] = true;
     if (!work.rows.empty() && work.rows.size() <= kGroupLimit) {
@@ -510,22 +521,35 @@ Status inspect(Transfer& work, const Cancel& cancel = {},
     out["create"] = static_cast<std::int64_t>(work.create);
     out["existing"] = static_cast<std::int64_t>(work.existing);
     out["bytes"] = static_cast<std::int64_t>(work.preparedBytes);
+    std::int64_t recordings = 0;
+    double seconds = 0;
+    for (const auto& [key, row] : work.rows)
+        if (const auto* duration = row.info.find("material_seconds")) {
+            ++recordings;
+            seconds += duration->asDouble();
+        }
+    out["recordings"] = recordings;
+    out["recording_seconds"] = seconds;
     if (collecting) {
-        out["recordings"] = static_cast<std::int64_t>(work.recordings);
-        out["recording_seconds"] = work.seconds;
+        out["new_recordings"] = static_cast<std::int64_t>(work.newRecordings);
+        out["new_recording_seconds"] = work.newSeconds;
         auto files = otherFiles(work);
         if (!files) return files.error();
         out["other_files"] = *files;
-    } else
-        out["relink"] = static_cast<std::int64_t>(work.relink);
+    }
     guard.push_back(work.song.library.string());
     guard.push_back(work.song.project.string());
     out["plan_hash"] =
         "sha256:" + sha256Hex(json::writeCanonical(guard) + json::writeCanonical(out));
+    if (collecting) out["media_files"] = otherMedia(work.song.folder, cancel);
+    out["unsaved"] = work.unsaved;
+    out["other_plugins"] = work.otherPlugins;
+    out["catalogue_empty"] = work.catalogueEmpty;
+    out["missing_plugins"] = work.missingPlugins;
     return {};
 }
 
-// The only project edit is a new spelling of the very same recording.
+// Compatibility with the old edit. New installations never change a project.
 // No plug-in lookup, installation or file access is necessary on replay.
 struct Link {
     Id fx;
@@ -546,7 +570,7 @@ Result<Value> applyLink(const Link& link, Context& context) {
     const auto* fx = song.fx.find(link.fx);
     if (!fx || fx->state || fx->plugin.id != link.plugin || !isMusicInstrument(fx->plugin))
         return stale();
-    const auto* old = materialLocation(*fx);
+    const auto* old = fx->patch ? materialLocation(*fx->patch) : nullptr;
     if (!old || *old != link.from || digestOf(link.from).empty() ||
         digestOf(link.from) != digestOf(link.to))
         return stale();
@@ -558,7 +582,7 @@ Result<Value> applyLink(const Link& link, Context& context) {
     return Value::object({{"fx", link.fx.str()}});
 }
 
-Status install(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin, Transfer& work) {
+Status install(EngineApp& host, Transfer& work) {
     if (work.rows.empty()) return {};
     const auto& song = work.song;
     std::set<std::string> seen;
@@ -594,7 +618,7 @@ Status install(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
     // (including a disabled player) remain in force.
     auto plugins = host.plugins(true);
     if (!plugins) return plugins.error();
-    std::optional<Id> missing;
+    std::vector<Id> restart;
     for (const auto& [key, row] : work.rows) {
         const auto& group = song.groups.at(key);
         if (std::none_of(plugins->begin(), plugins->end(),
@@ -603,47 +627,29 @@ Status install(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
                          "/instruments",
                          "add Script Player to the plug-in search path, rescan and try again");
         if (auto info = host.findPlugin(group.plugin); !info) return info.error();
-        for (const auto& use : group.uses)
-            if (!host.instanceOf(use.id)) missing = use.id;
+        for (const auto& use : group.uses) {
+            // Branches can reuse IDs. A missing recording may have left a
+            // live instance whose patch failed even though its script loaded.
+            if (use.branch == song.branch && (row.install || !host.instanceOf(use.id)))
+                restart.push_back(use.id);
+        }
     }
-    if (work.relink) {
-        auto edited = bus.transact("Relink instrument recordings", origin, [&]() -> Result<Value> {
-            for (const auto& [key, row] : work.rows) {
-                const auto& group = song.groups.at(key);
-                for (Id id : row.relink) {
-                    const auto* fx = host.head().fx.find(id);
-                    if (!fx || !materialLocation(*fx)) return stale();
-                    Link link{id, group.plugin, materialLocation(*fx)->asString(),
-                              materialPath(song, group).string()};
-                    auto made =
-                        bus.execute({"music.bring.commit", linkSchema().encode(link), origin});
-                    if (!made) return made.error();
-                }
-            }
-            return Value::object();
-        });
-        if (!edited) return edited.error();
-    } else if (missing && host.engine()) {
-        // With no model edit a running plan still needs to discover all
-        // the newly available players.
-        host.restartFx(*missing);
-    }
+    if (host.engine()) host.restartPlayers(restart);
     return {};
 }
 
-Result<Value> publishTransfer(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
-                              Transfer& work) {
+Result<Value> publishTransfer(EngineApp& host, Transfer& work) {
     if (work.options.dry) return work.report;
     if (work.report["plan_hash"] != *work.options.expected) return stale();
     for (const auto& [key, row] : work.rows)
         if (row.error) return *row.error;
     if (work.report["ready"] != true)
         return transferError("the selection is too large", "choose fewer instruments with only");
-    if (work.recordings && !work.options.recordings)
+    if (work.newRecordings && !work.options.recordings)
         return transferError("the selection includes entire recordings",
                              "confirm the durations and set include_recordings=true to share them",
                              "/include_recordings");
-    auto now = snapshot(host, work.direction);
+    auto now = snapshot(host);
     if (!now || *now != work.song || host.replaying()) return stale();
     SUPPLE_TRY(checkFolders(work.song));
     if (!work.rows.empty() && !work.library.current(work.song.library)) return stale();
@@ -666,7 +672,7 @@ Result<Value> publishTransfer(EngineApp& host, cmd::Dispatcher& bus, const cmd::
                 if (row.file) SUPPLE_TRY(publishVoiceFile(*row.file));
         }
     } else
-        SUPPLE_TRY(install(host, bus, origin, work));
+        SUPPLE_TRY(install(host, work));
     work.report["written"] = static_cast<std::int64_t>(work.create);
     work.report["version"] = host.head().version;
     return work.report;
@@ -679,7 +685,7 @@ Result<Value> transfer(const Options& options, Direction direction, Context& con
     if (!work) return work.error();
     if (!options.job) {
         SUPPLE_TRY(inspect(*work));
-        return publishTransfer(host, bus, context.origin(), *work);
+        return publishTransfer(host, *work);
     }
     auto& jobs = context.service<cmd::JobManager>();
     const auto origin = context.origin();
@@ -687,34 +693,33 @@ Result<Value> transfer(const Options& options, Direction direction, Context& con
                                     ? cmd::JobManager::Retention::Transient
                                     : cmd::JobManager::Retention::Public);
     auto flag = jobs.cancellationFlag(id);
-    host.startJob(
-        [&host, &bus, &jobs, origin, id, flag, work = std::move(*work)](StopToken stop) mutable {
-            auto cancelled = [&] { return flag->load() || stop.stop_requested(); };
-            auto progress = [&](double part, const std::string& message) {
-                (void)jobs.progress(id, part, message);
-            };
-            auto checked = inspect(work, cancelled, progress);
-            if (cancelled()) return;
-            if (!checked) {
-                (void)jobs.fail(id, checked.error());
-                return;
-            }
-            if (work.options.dry) {
-                (void)jobs.complete(id, work.report);
-                return;
-            }
-            progress(.95, work.direction == Direction::Collect ? "Collecting instruments"
-                                                               : "Installing instruments");
-            bus.post(
-                "music.transfer.complete",
-                [&host, &bus, &jobs, origin, id, work = std::move(work)]() mutable -> Status {
-                    if (jobs.cancelled(id)) return {};
-                    auto result = publishTransfer(host, bus, origin, work);
-                    if (!result) return jobs.fail(id, result.error());
-                    return jobs.complete(id, *result);
-                },
-                cmd::Dispatcher::PostKind::Edit);
-        });
+    host.startJob([&host, &bus, &jobs, id, flag, work = std::move(*work)](StopToken stop) mutable {
+        auto cancelled = [&] { return flag->load() || stop.stop_requested(); };
+        auto progress = [&](double part, const std::string& message) {
+            (void)jobs.progress(id, part, message);
+        };
+        auto checked = inspect(work, cancelled, progress);
+        if (cancelled()) return;
+        if (!checked) {
+            (void)jobs.fail(id, checked.error());
+            return;
+        }
+        if (work.options.dry) {
+            (void)jobs.complete(id, work.report);
+            return;
+        }
+        progress(.95, work.direction == Direction::Collect ? "Collecting instruments"
+                                                           : "Installing instruments");
+        bus.post(
+            "music.transfer.complete",
+            [&host, &jobs, id, work = std::move(work)]() mutable -> Status {
+                if (jobs.cancelled(id)) return {};
+                auto result = publishTransfer(host, work);
+                if (!result) return jobs.fail(id, result.error());
+                return jobs.complete(id, *result);
+            },
+            cmd::Dispatcher::PostKind::Edit);
+    });
     return Value::object({{"job", id}});
 }
 }  // namespace
@@ -727,20 +732,15 @@ void registerTransfer(cmd::Registry& registry) {
                             : "Install the project's collected instruments in this studio.";
         c.description =
             collect
-                ? "Check the original players on every branch head of the saved project. Inspect "
-                  "ready, "
-                  "instruments, other_files and recording_seconds. With dry_run=false and "
-                  "expect_hash "
-                  "from plan_hash, create independent .instrument files in the project's media "
-                  "folder. "
-                  "Set include_recordings=true to share complete recordings. Existing files stay "
-                  "put."
-                : "Check the current branch's collected .instrument files without installing them. "
-                  "Inspect ready and instruments, then use dry_run=false with expect_hash from "
-                  "plan_hash. "
-                  "Installs verified local scripts, then relinks sample paths in one project undo "
-                  "step. "
-                  "Undo leaves the library intact. Use on each branch after moving a song.";
+                ? "Check the generated players on every branch head. Inspect ready, instruments, "
+                  "unsaved, other_plugins, other_files and recording_seconds. With dry_run=false "
+                  "and expect_hash from plan_hash, create independent .instrument files under "
+                  "project media. Set include_recordings=true for new_recordings. Existing "
+                  "recordings and other media always travel with that folder. Save before sending."
+                : "Check collected instruments for all branches. Inspect ready and instruments, "
+                  "then use dry_run=false with expect_hash from plan_hash. Installs verified "
+                  "local players and recordings without editing the song. Other plug-ins are "
+                  "listed separately. Check missing_plugins and catalogue_empty as well.";
         c.args = transferSchema(direction);
         c.tags = {"music", "code"};
         c.examples = {{collect ? "Check what the project would share"

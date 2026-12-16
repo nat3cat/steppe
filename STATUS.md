@@ -48,7 +48,7 @@ WASAPI/ASIO/WinMM, Win32).
   per-branch undo, diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches, and crash recovery of
   unsaved projects and recordings.
-- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0136). The editor
+- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0137). The editor
   and MCP compile Lua scores to stereo audio or editable MIDI, audition a
   phrase or an isolated event, and keep the program on a take. Piano-roll
   notation becomes a list of notes that a score can reshape and play.
@@ -79,7 +79,8 @@ WASAPI/ASIO/WinMM, Win32).
   settings and any recording it reads. Writing a take from the file
   brings the recording into the project. `music.collect` carries original
   instruments with a saved project. `music.bring` installs them in another
-  studio and relinks recordings on the current branch. Open a generated instrument
+  studio for all branches, including frozen players, without editing the song.
+  Open a generated instrument
   with its current settings through **Code…** in the FX window or MCP.
   Revise that instance in place with undo, preserving the track's MIDI,
   mix and connected controls. Other instances keep their sound. A new

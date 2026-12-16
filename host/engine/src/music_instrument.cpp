@@ -261,7 +261,8 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
         auto args = Value::object({{"track", out["track"]}, {"plugin", voice.id}});
         if (live.phrase || voice.material) {
             args["patch"] = Value::object({{"params", live.params}});
-            if (voice.material) args["patch"]["properties"] = out["properties"];
+            if (voice.material)
+                args["patch"]["properties"] = Value::object({{"material", out["sample_input"]}});
         }
         auto fx = bus.execute({"fx.add", std::move(args), origin});
         if (!fx) return fx.error();

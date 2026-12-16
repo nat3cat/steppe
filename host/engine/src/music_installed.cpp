@@ -5,6 +5,7 @@
 // and its three possible filenames come from checked content digests.
 #include "fx_presets.h"
 #include "media_files.h"
+#include "music_material.h"
 #include "music_voice_file.h"
 
 #include <supple/base/files.h>
@@ -96,6 +97,8 @@ Result<Recording> libraryRecording(const fs::path& folder, const Value& patch) {
     if (!location) return Recording{};
     if (!location->isString()) return moved();
     const auto& path = location->asString();
+    if (auto stored = materialDigest(folder.filename().string(), path); !stored.empty())
+        return recordingAt(folder, stored);
     constexpr std::string_view extension = ".wav";
     if (path.size() < 64 + extension.size()) return moved();
     const auto digest = path.substr(path.size() - extension.size() - 64, 64);
@@ -363,6 +366,11 @@ Result<music::Instrument> rebuild(Definition& definition, const Installed& insta
     auto& file = definition.file;
     if (!definition.sample.path.empty())
         SUPPLE_TRY(readRecording(file, definition.sample, cancelled));
+    if (definition.sample.path.empty() &&
+        definition.script.find("    AudioFile material = audioFile(") != std::string::npos)
+        return Error("music.material", "this sampler has no recording assigned",
+                     "/properties/material",
+                     "choose a recording in the score and make the sampler playable again");
     // Rebuild the installed defaults first. Only the reachable, extracted
     // voice can reach the second compile with today's playing settings.
     auto voice = validateVoice(file, cancelled);

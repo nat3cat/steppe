@@ -141,6 +141,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     autosaveMarked_ = !autosaveDir().empty();
     autosaveMs_ = serviceClockMs();
     autosaveHeads_ = versions_->heads();
+    fileHeads_ = autosaveHeads_;
     const Status prepared = prepare ? prepare() : Status{};
     if (projectPath_.empty()) holdScratch();  // an unsaved project's folder is this run's
     if (running) SUPPLE_TRY(startEngine(*running, config, settings));
@@ -351,6 +352,7 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     autosaveMarked_ = true;  // the file itself is the newest copy
     autosaveMs_ = serviceClockMs();
     autosaveHeads_ = versions_->heads();
+    fileHeads_ = autosaveHeads_;
     return okStatus();
 }
 
@@ -389,6 +391,16 @@ std::vector<EngineApp::ProjectPlugin> EngineApp::gatherPlugins(const std::vector
     std::vector<ProjectPlugin> out;
     for (auto& [key, p] : byKey) out.push_back(std::move(p));
     return out;
+}
+
+EngineApp::ProjectPlugins EngineApp::currentPlugins() const {
+    ProjectPlugins report;
+    report.catalogueEmpty = !catalogue_ || catalogue_->empty();
+    std::vector<NamedHead> heads;
+    for (const auto& name : versions_->branches())
+        if (auto head = versions_->head(name)) heads.emplace_back(name, std::move(head));
+    report.plugins = gatherPlugins(heads, versions_->branch());
+    return report;
 }
 
 void EngineApp::annotateSuspects(std::vector<ProjectPlugin>& plugins) {

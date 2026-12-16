@@ -3711,6 +3711,27 @@ waits. Linux retains its poll/X11 path. Native editor lifecycle/transport
 fixtures run headless; real display tests are opt-in. Native DAW shell
 validation also requires port-gui integration.
 
+Generated music instruments use the project recording references in
+[ADR-0137](../decisions/0137-recordings-in-another-studio.md). Only a
+CLAP ID with the product vendor prefix, `.music.` and 32 lowercase hex
+digits qualifies. Only its `properties.material` can hold
+`sample:<32 hex script digest>:<64 hex WAV digest>`. Also accept an
+absolute path ending in `music_<same script digest>/material-<WAV digest>.wav`
+with either system's separators. Resolve both forms under the studio's
+primary script library. Reject a mismatched selector, a link in place of
+the script folder or WAV, a missing or oversized recording, and a wrong
+digest. A user-selected ordinary file retains the plug-in's path semantics.
+
+Do this on the model or render worker thread for patch restoration, edits,
+private probes and playback plans. Cache a verified WAV only by its file
+identity, size and modification and change stamps. Send a temporary
+absolute filename to the local or bridged player. When a player reports
+that filename on capture, return the requested selector or exact original
+spelling. This covers `fx.patch.get`, including `changed_only`, as well as
+live captures for a freeze, template or preset. No path change is committed
+for a studio move. A single plan refresh can restart all the newly installed
+players on the current branch. The project file and history remain unchanged.
+
 `fx.patch.list {fx}` lists read-only factory patch documents as `patches`
 in declaration order (empty if unsupported). `fx.patch.set` takes exactly
 one of `patch` or factory `name`, using the existing validated replacement

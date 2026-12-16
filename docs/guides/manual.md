@@ -795,12 +795,13 @@ tracks to open exactly as they were.
    Look inside the media folder first. Earlier recordings and instruments
    can still be there after you take them out of the song.
 3. In the new studio, open the song. Check `music.bring` and install the
-   players for this branch. They need Script Player. Save the song again
-   to remember where the recordings live here. If you switch branches,
-   repeat the check on that branch.
+   instruments. They need Script Player. One installation covers the band
+   on every branch, even players on frozen tracks. You can unfreeze them
+   when you're ready to play.
 
-Opening the song leaves the studio's library alone. Undoing the change
-to recording paths keeps installed instruments available for other songs.
+Opening the song leaves the studio's library alone. Installing the band
+leaves the project and its undo history alone. Check the list of other
+plug-ins too. A ready set of instruments only covers the voices you chose.
 For another kind of plug-in, or if a voice cannot be collected, freeze the
 track or send a recording too.
 

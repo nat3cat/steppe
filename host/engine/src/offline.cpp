@@ -4,6 +4,7 @@
 
 #include "rack_runtime.h"
 
+#include "music_material.h"
 #include "plan.h"
 #include "render_watch.h"
 #include "stretch.h"
@@ -500,8 +501,9 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
     if (desired != e.appliedState && !desired.empty() &&
         e.instance->processFault() == host::Instance::ProcessFault::None) {
         if (fx.patch) {
-            SUPPLE_TRY(e.instance->setPatch(std::string_view(desired).substr(6),  // "patch:"
-                                            CLAP_SUPPLE_SET_REPLACE));
+            SUPPLE_TRY(music_code::applyPlayerPatch(*e.instance, fx, *fx.patch,
+                                                    CLAP_SUPPLE_SET_REPLACE,
+                                                    std::string_view(desired).substr(6)));
         } else {
             auto it = session.blobs.find(*fx.state);
             if (it == session.blobs.end())
@@ -540,8 +542,9 @@ Result<host::Instance::Notifications> InstancePool::applyPatch(Id id, const mode
         auto desired = "patch:" + json::writeCompact(*fx.patch);
         ++patchSerializations_;
         if (desired != e.appliedState) {
-            SUPPLE_TRY(e.instance->setPatch(std::string_view(desired).substr(6),  // "patch:"
-                                            CLAP_SUPPLE_SET_REPLACE));
+            SUPPLE_TRY(music_code::applyPlayerPatch(*e.instance, fx, *fx.patch,
+                                                    CLAP_SUPPLE_SET_REPLACE,
+                                                    std::string_view(desired).substr(6)));
             e.appliedState = std::move(desired);
         }
     }

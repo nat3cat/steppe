@@ -739,10 +739,15 @@ model::Isolation EngineApp::effectiveIsolation(model::Id fx) const {
     return pool_ ? pool_->effectiveIsolation(fx, *instance) : instance->isolation;
 }
 
-void EngineApp::restartFx(model::Id fx) {
-    pool_->restart(fx);
-    reportedFailures_.erase(fx);
-    headChanged();  // a running engine gets the new instance in its next plan
+void EngineApp::restartFx(model::Id fx) { restartPlayers({&fx, 1}); }
+
+void EngineApp::restartPlayers(std::span<const model::Id> effects) {
+    if (effects.empty()) return;
+    for (auto id : effects) {
+        pool_->restart(id);
+        reportedFailures_.erase(id);
+    }
+    headChanged();  // a running engine gets all the new instances in one plan
 }
 
 EngineBridgeTiming bridgeTimingStatus(const host::BridgeTiming::Calls& live,

@@ -428,6 +428,7 @@ class EngineApp : public cmd::Host {
     const model::VersionStore& versions() const { return *versions_; }
     const AppOptions& options() const { return options_; }
     const std::filesystem::path& projectPath() const { return projectPath_; }
+    bool projectUnsaved() const { return projectPath_.empty() || fileHeads_ != versions_->heads(); }
     // Where relative media paths resolve: the saved project's folder, or the
     // scratch folder of an unsaved one (empty without either).
     std::filesystem::path projectDir() const;
@@ -515,6 +516,8 @@ class EngineApp : public cmd::Host {
         bool catalogueEmpty = false;
         std::vector<ProjectPlugin> plugins;
     };
+    // The same catalogue check for the open song, including unsaved edits.
+    ProjectPlugins currentPlugins() const;
     // The plug-ins a project file names, without loading any: every branch's head, not the
     // history steps behind them, de-duplicated by (format, id) as the catalogue resolves it.
     // `asTemplate`: a template (folder or file) rather than a project file.
@@ -939,6 +942,7 @@ class EngineApp : public cmd::Host {
     // fx.restart: the next plan gets a new instance of `fx` (the failed one is
     // freed once no plan uses it).
     void restartFx(model::Id fx);
+    void restartPlayers(std::span<const model::Id> effects);
     // Emits fx.failed once for each isolated instance that has failed and
     // updates reportedFailures(); fills `status`'s failed FX in the same pass.
     void checkFailures(EngineStatus* status = nullptr);
@@ -1473,6 +1477,7 @@ class EngineApp : public cmd::Host {
     bool recordingMasters_ = false;  // armed masters record their output (ADR-0057)
     FxFailures reportedFailures_;
     std::filesystem::path projectPath_;
+    model::VersionStore::Heads fileHeads_;
     std::unique_ptr<lua::Runtime> scripts_;
     std::deque<cmd::LogRecord> records_;
     std::vector<std::pair<std::string, json::Value>> events_;

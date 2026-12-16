@@ -188,7 +188,8 @@ inline ReadRegular readRegular(const std::filesystem::path& path, std::size_t li
 #endif
 }
 // Nonserialized cache identity, follows symlinks. No file reads on audio threads.
-inline std::optional<std::string> identity(const std::filesystem::path& path) {
+inline std::optional<std::string> identity(const std::filesystem::path& path,
+                                           bool includeChange = false) {
 #if defined(_WIN32)
     HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
@@ -196,25 +197,34 @@ inline std::optional<std::string> identity(const std::filesystem::path& path) {
     if (file == INVALID_HANDLE_VALUE) return std::nullopt;
     BY_HANDLE_FILE_INFORMATION info{};
     const bool found = GetFileInformationByHandle(file, &info) != 0;
+    FILE_BASIC_INFO basic{};
+    const bool stamp =
+        !includeChange || GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic));
     CloseHandle(file);
-    if (!found) return std::nullopt;
+    if (!found || !stamp) return std::nullopt;
     const auto combine = [](DWORD high, DWORD low) { return (std::uint64_t{high} << 32) | low; };
     return "file:" + std::to_string(info.dwVolumeSerialNumber) + ":" +
            std::to_string(combine(info.nFileIndexHigh, info.nFileIndexLow)) + ":" +
            std::to_string(combine(info.nFileSizeHigh, info.nFileSizeLow)) + ":" +
            std::to_string(
-               combine(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime));
+               combine(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime)) +
+           (includeChange ? ":" + std::to_string(basic.ChangeTime.QuadPart) : "");
 #else
     struct stat info{};
     if (::stat(path.c_str(), &info) != 0) return std::nullopt;
 #if defined(__APPLE__)
     const auto modified = info.st_mtimespec;
+    const auto changed = info.st_ctimespec;
 #else
     const auto modified = info.st_mtim;
+    const auto changed = info.st_ctim;
 #endif
     return "file:" + std::to_string(info.st_dev) + ":" + std::to_string(info.st_ino) + ":" +
            std::to_string(info.st_size) + ":" + std::to_string(modified.tv_sec) + ":" +
-           std::to_string(modified.tv_nsec);
+           std::to_string(modified.tv_nsec) +
+           (includeChange
+                ? ":" + std::to_string(changed.tv_sec) + ":" + std::to_string(changed.tv_nsec)
+                : "");
 #endif
 }
 }  // namespace supple::engine::detail::files

@@ -1374,7 +1374,12 @@ and nothing else is kept (the file is then the document alone).
   A sender can explicitly collect the live instruments used by the branch
   heads in `<media_dir>/instruments/` ([ADR-0136](../decisions/0136-collect-instruments.md)).
   These exchange files travel with the folder. Opening the project leaves
-  them alone. Installed DSP scripts, presets, chains, templates and rack
+  them alone. Generated samplers can store a `sample:` reference in
+  `properties.material`. Resolve it only when using the player
+  ([ADR-0137](../decisions/0137-recordings-in-another-studio.md)).
+  The receiving studio installs for all branches without changing saved
+  patches, including the older absolute paths in history.
+  Installed DSP scripts, presets, chains, templates and rack
   presets remain in the user's libraries.
 - **Opening.** Each state is decoded like a document, oldest first: for
   current-schema documents, sections untouched by a state's delta reuse main's

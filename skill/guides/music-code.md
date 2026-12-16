@@ -837,14 +837,13 @@ choose one with `instrument:"Glass Bell"`. Use `target:"library"` to
 install a copy in the script library. Use `target:"track", copy_notes:true`
 to create a Script Player track with a piano-roll part. The track needs
 Script Player on the plug-in search path. The new track and its notes are
-independent. Keep the generated script with the project when sharing it.
+independent. Use `music.collect` when sharing the project.
 
 A sampler reports `requires_material:true`. The library and track targets
-save its excerpt (up to 600 seconds) as a WAV beside the script. A new track
-gets the absolute path in `properties.material`. When adding an instance
-manually, select that WAV in the Material field. Keep both the script and
-the WAV when moving the live instrument to another machine and relink the
-recording.
+save its excerpt (up to 600 seconds) as a WAV beside the script.
+`properties.material` in the command result tells you where the local WAV
+is. A new track keeps `sample_input` in its patch. To add an instance
+by hand, pass that reference in the patch's `properties.material`.
 
 Only the chosen voice goes to the keyboard. Stereo signals, signal `pan()`,
 `by_key()` maps, and `oneshot()` tails travel with the voice, and
@@ -883,18 +882,24 @@ Read the completed result with `job.get`.
 
 1. Run `music.collect` with no other arguments. Check `ready` and
    `instruments`. The rows cover **all branch heads**, including alternate
-   takes. Show the musician `recordings`, `recording_seconds` and
-   `other_files`. A recording travels in full. Files left from other
-   collections stay in the folder.
+   takes. Show the musician `recordings` and `recording_seconds` for the
+   whole selection, then `new_recordings` and `new_recording_seconds` for
+   the files you would add. Each recording goes in full.
 2. After approval, repeat with `dry_run:false` and `expect_hash` set
    to that result's `plan_hash`. Set `include_recordings:true` only
-   with permission to share every new recording in this selection.
-   Save any project edits and send the project folder with its media.
-3. At the destination, open the song and check `music.bring`. Review
-   the local installs and the number of recording paths to change in
-   `relink`. Apply with `dry_run:false` and **that check's** `plan_hash`
-   as `expect_hash`. Installation needs Script Player. Relinking is one
-   undo step. Save to keep the paths. Repeat on each branch in use.
+   with permission to share every new recording. Declining leaves every
+   existing file in place. Review `other_files` in the instruments folder
+   and `media_files` outside it. Old recordings can remain in both.
+   If `unsaved`, save the song. Send the project folder with its media.
+3. At the destination, open the song and check `music.bring`. Inspect the
+   instruments to install, including those on other branches. Apply with
+   `dry_run:false` and **that check's** `plan_hash` as `expect_hash`.
+   Installation needs Script Player. The song stays unchanged. A frozen
+   player can be installed before you unfreeze it.
+
+Check `other_plugins` at both ends. Look for `missing_plugins` and disabled
+players. When `catalogue_empty` is true, availability is unknown. A ready
+selection tells you only about the generated instruments.
 
 If a row is blocked, read its error. To choose fewer instruments, check
 again with `only` set to an array of row keys, and pass that selection

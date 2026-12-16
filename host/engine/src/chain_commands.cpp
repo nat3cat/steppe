@@ -4,6 +4,7 @@
 // File actions never create history; a load validates first and commits once.
 #include <supple/base/paths.h>
 #include "file_platform.h"
+#include "music_material.h"
 
 #include <algorithm>
 #include <array>
@@ -299,15 +300,18 @@ Result<std::vector<PreparedFx>> prepareEffects(EngineApp& app,
 // an opaque state.
 Status captureLiveState(EngineApp& app, Id id, model::FxInstance& fx,
                         std::shared_ptr<const model::Blob>& blob) {
-    if (model::frozenOwner(app.view(), id)) return {};
+    const auto song = app.view();
+    if (model::frozenOwner(song, id)) return {};
     host::Instance* live = app.instanceOf(id);
     // A plan retained during source preparation can still refer to the
     // previous plug-in in this slot. Its patch belongs to that sound.
     if (live && !live->failed() && live->info().id == fx.plugin.id &&
         live->info().format == fx.plugin.format && live->info().semantic) {
-        auto patch = live->getPatch(false);
-        if (!patch) return std::move(patch).error();
-        auto parsed = json::parse(*patch);
+        // A preset can pass an empty destination patch to distinguish a
+        // live capture from the fallback. Read the binding from the song.
+        const auto* stored = song.fx.find(id);
+        auto parsed = music_code::playerPatch(
+            *live, stored && stored->plugin.id == fx.plugin.id ? *stored : fx);
         if (!parsed) return std::move(parsed).error();
         fx.patch = std::move(*parsed);
         fx.state.reset();

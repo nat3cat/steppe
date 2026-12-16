@@ -5,6 +5,10 @@
 [ADR-0129](0129-instrument-revisions.md) and
 [ADR-0130](0130-revise-a-playing-voice.md).
 
+[ADR-0137](0137-recordings-in-another-studio.md) supersedes the path
+change on receipt. Installation now serves every branch without editing
+the song.
+
 ## The musical problem
 
 In the [Carriage trial](../benchmarks/carriage.md) a second musician

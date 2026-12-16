@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace supple::dsp_commands {
 
@@ -27,6 +28,24 @@ inline void nameScriptLibrary(const std::filesystem::path& dir) {
     if (!inherited.empty()) value += ":" + inherited;
     ::setenv("SUPPLE_SCRIPT_LIBRARY", value.c_str(), 1);
 #endif
+}
+
+// The directory this process names first is also the only place where the
+// engine installs generated instruments and their recordings.
+inline std::filesystem::path primaryScriptLibrary() {
+    const char* value = std::getenv("SUPPLE_SCRIPT_LIBRARY");
+    if (!value || !*value) return {};
+    std::string_view paths(value);
+#if defined(_WIN32)
+    constexpr char separator = ';';
+#else
+    constexpr char separator = ':';
+#endif
+    auto first = paths.substr(0, paths.find(separator));
+    if (first.empty()) return {};
+    std::error_code ec;
+    auto path = std::filesystem::absolute(first, ec);
+    return ec ? std::filesystem::path{} : path;
 }
 
 }  // namespace supple::dsp_commands

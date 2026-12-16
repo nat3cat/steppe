@@ -3,6 +3,7 @@
 // An instrument is immutable in the library. Revise just the reference in
 // one track, so undo can restore the original and other players keep it.
 #include "midi_turns.h"
+#include "music_material.h"
 #include "music_publish.h"
 
 #include <supple/base/sha256.h>
@@ -155,7 +156,15 @@ Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin
     if (!info) return info.error();
     change.sound.plugin = {info->format, info->id, info->name, info->vendor, info->version};
     auto patch = Value::object();
-    if (live.instrument.material) patch["properties"] = result["properties"];
+    if (live.instrument.material) {
+        const auto* saved = materialLocation(original.patch);
+        // Keep a legacy spelling when the player and recording are unchanged.
+        // Recorded revisions guard the exact model patch across branch replay.
+        const bool same =
+            saved && saved->isString() && before.plugin.id == live.instrument.id &&
+            materialDigest(live.instrument.script, saved->asString()) == live.materialHash;
+        patch["properties"] = Value::object({{"material", same ? *saved : result["sample_input"]}});
+    }
     // Session metadata belongs to this player's copy. Never put it in the
     // independent score saved with the script.
     for (const auto* key : {"name", "author", "tags", "notes"})

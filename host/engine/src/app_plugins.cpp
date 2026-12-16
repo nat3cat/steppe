@@ -6,6 +6,7 @@
 #include <cmath>
 #include <set>
 #include <string_view>
+#include "music_material.h"
 #include "rack_runtime.h"
 #include "supple/base/closest.h"
 #include "supple/base/sha256.h"
@@ -250,7 +251,7 @@ Result<std::vector<host::AudioPortInfo>> EngineApp::fxAuxOutputs(const model::Fx
 namespace {
 Status restoreFx(host::Instance& instance, const model::FxInstance& fx, const model::Session& s) {
     if (fx.patch)
-        SUPPLE_TRY(instance.setPatch(json::writeCompact(*fx.patch), CLAP_SUPPLE_SET_REPLACE));
+        SUPPLE_TRY(music_code::applyPlayerPatch(instance, fx, *fx.patch, CLAP_SUPPLE_SET_REPLACE));
     else if (fx.state) {
         const auto blob = s.blobs.find(*fx.state);
         if (blob == s.blobs.end())
@@ -545,7 +546,7 @@ Result<json::Value> EngineApp::mergedPatch(const model::FxInstance& fx, const js
                      "use fx.param.set with CLAP ids or names");
     // Start from the model's patch (or the plugin's defaults).
     if (fx.patch) {
-        SUPPLE_TRY(in.setPatch(json::writeCompact(*fx.patch), CLAP_SUPPLE_SET_REPLACE));
+        SUPPLE_TRY(music_code::applyPlayerPatch(in, fx, *fx.patch, CLAP_SUPPLE_SET_REPLACE));
     } else {
         auto schema = in.semanticSchema();
         if (!schema) return std::move(schema).error();
@@ -554,11 +555,9 @@ Result<json::Value> EngineApp::mergedPatch(const model::FxInstance& fx, const js
             schema->find("patch_type") ? *schema->find("patch_type") : json::Value("");
         SUPPLE_TRY(in.setPatch(json::writeCompact(defaults), CLAP_SUPPLE_SET_REPLACE));
     }
-    SUPPLE_TRY(in.setPatch(json::writeCompact(patch),
-                           replace ? CLAP_SUPPLE_SET_REPLACE : CLAP_SUPPLE_SET_MERGE));
-    auto text = in.getPatch(false);
-    if (!text) return std::move(text).error();
-    return json::parse(*text);
+    SUPPLE_TRY(music_code::applyPlayerPatch(
+        in, fx, patch, replace ? CLAP_SUPPLE_SET_REPLACE : CLAP_SUPPLE_SET_MERGE));
+    return music_code::playerPatch(in, fx, &patch);
 }
 
 Result<std::string> EngineApp::describeFx(const model::FxInstance& fx, bool changedOnly) {

@@ -273,7 +273,7 @@ TEST_CASE("music instruments: the selected audio interval becomes a working Scri
         args["copy_notes"] = true;
         auto made = k.run("music.instrument", args);
         auto patch = k.run("fx.patch.get", Value::object({{"fx", made["fx"]}}))["patch"];
-        CHECK(patch["properties"]["material"] == file.string());
+        CHECK(patch["properties"]["material"] == made["sample_input"]);
         auto mix = k.mix("flywheel");
         REQUIRE(mix[0].size() >= 48000);
         CHECK(*std::max_element(mix[0].begin(), mix[0].end()) > .2f);
@@ -1314,7 +1314,8 @@ TEST_CASE("music instruments: a revised voice keeps its settings, recording and 
             CHECK(*value == expected.value);
     }
     if (sampler) {
-        const fs::path material = patch["properties"]["material"].asString();
+        CHECK(patch["properties"]["material"] == result["sample_input"]);
+        const fs::path material = result["properties"]["material"].asString();
         REQUIRE(fs::is_regular_file(material));
         CHECK(requireValue(sha256File(material)) == original["input"]["hash"].asString());
         CHECK(revisedVoice["input"]["hash"] == original["input"]["hash"]);

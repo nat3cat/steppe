@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include "music_material.h"
 #include "supple/engine/app.h"
 
 #include <algorithm>
@@ -128,9 +129,7 @@ Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture&
     next.params[key.second] = *value;
     if (semantic) {
         if (!next.patch) {
-            auto patch = instance->getPatch(false);
-            if (!patch) return patch.error();
-            auto parsed = json::parse(*patch);
+            auto parsed = music_code::playerPatch(*instance, *fx);
             if (!parsed) return parsed.error();
             next.patch = std::move(*parsed);
         }
