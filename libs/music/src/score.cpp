@@ -67,7 +67,6 @@ int Builder::voice(lua_State* L, int root) {
     return compiled[root] = static_cast<int>(plan.voices.size()) - 1;
 }
 
-namespace {
 int integer(lua_State* L, int index, int lo, int hi, const char* hint) {
     const double n = range(L, index, lo, hi, hint);
     if (n != std::floor(n)) luaL_argerror(L, index, hint);
@@ -85,6 +84,7 @@ double tunedPitch(lua_State* L, int index) {
         return range(L, index, 0, 127, "expected 0..127 semitones");
     return pitch(L, index);
 }
+namespace {
 int midiPitch(lua_State* L) {
     arity(L, 1, 1, "use midi('C4')");
     lua_pushinteger(L, pitch(L, 1));
@@ -284,6 +284,8 @@ int instrument(lua_State* L) {
     return pushSignal(L, root);
 }
 
+}  // namespace
+
 // Unpack the optional table into the same slots as positional arguments.
 // Reading in declaration order also makes errors independent of Lua's
 // table traversal order. Reject misspellings instead of dropping a value.
@@ -314,21 +316,17 @@ bool options(lua_State* L, int slot, std::initializer_list<const char*> fields,
     return true;
 }
 
+namespace {
 int schedule(lua_State* L) {
     const int mode = static_cast<int>(lua_tointeger(L, lua_upvalueindex(1)));
     const bool midi = mode == 2, pitched = mode != 0;
+    if (pitched && lua_istable(L, midi ? 1 : 2)) return schedulePhrase(L, midi);
     if (midi)
         arity(L, 3, 5, "use note(beat, pitch, beats [, velocity_1_127, channel_1_16])");
     else if (pitched)
         arity(L, 4, 8, "use play(signal, beat, pitch, beats [, gain, pan, velocity, send])");
     else
         arity(L, 3, 7, "use emit(signal, beat, beats [, gain, pan, velocity, send])");
-    auto& b = builder(L);
-    auto& score = b.plan.score;
-    if (!score.events.empty() && midi != score.midi.has_value())
-        return fail(L, "music.output", "use a separate program for MIDI notes and audio signals");
-    if (score.events.size() >= 16384)
-        return fail(L, "music.limit", "use at most 16384 events per item");
     auto supplied = [&](int arg) { return !lua_isnoneornil(L, arg); };
     const int i = midi ? 1 : 2;
     const double at = beat(L, i);
@@ -341,22 +339,53 @@ int schedule(lua_State* L) {
     else
         named = options(L, j + 1, {"gain", "pan", "velocity", "send", "offset"},
                         "play and emit options are gain, pan, velocity, send and offset");
-    const double duration = beat(L, j);
-    const double end = at + duration;
-    if (duration <= 0 || end > b.context.length + 1e-9)
-        return fail(L, "music.timing",
-                    "give each note a positive length and fit it inside the item's beats");
-    const auto first = b.frame(at), off = b.frame(end);
-    if (!midi && off <= first)
-        return fail(L, "music.timing", "event rounds to zero frames; increase its length");
-    Event event{at, duration, key, 1, 0, 1, line(L), {}, first, off};
+    Event event{at, beat(L, j), key, .25, 0, 1, line(L), {}, 0, 0};
     event.cents = (semitones - key) * 100;
-    int voice = 0;
     if (midi) {
-        const int velocity =
-            supplied(j + 1) ? integer(L, j + 1, 1, 127, "velocity must be 1..127") : 96;
+        event.velocity =
+            (supplied(j + 1) ? integer(L, j + 1, 1, 127, "velocity must be 1..127") : 96) / 127.;
         const int channel =
             supplied(j + 2) ? integer(L, j + 2, 1, 16, "MIDI channel must be 1..16") : 1;
+        return addEvent(L, std::move(event), -1, channel);
+    }
+    const int root = signal(L, 1);
+    if (supplied(j + 1)) event.gain = range(L, j + 1, 0, 4, "gain must be 0..4");
+    if (supplied(j + 2)) event.pan = range(L, j + 2, -1, 1, "pan must be -1..1");
+    if (supplied(j + 3)) event.velocity = range(L, j + 3, 0, 1, "velocity must be 0..1");
+    if (supplied(j + 4)) event.send = range(L, j + 4, 0, 1, "effect send must be 0..1");
+    if (named && supplied(j + 5))
+        event.offset = range(L, j + 5, 0, 86400, "offset must be 0..86400 seconds");
+    return addEvent(L, std::move(event), root, 0, pitched);
+}
+}  // namespace
+
+int addEvent(lua_State* L, Event event, int root, int channel, bool pitched) {
+    const bool midi = channel != 0;
+    auto& b = builder(L);
+    auto& score = b.plan.score;
+    if (!score.events.empty() && midi != score.midi.has_value())
+        return fail(L, "music.output", "use a separate program for MIDI notes and audio signals");
+    if (score.events.size() >= 16384)
+        return fail(L, "music.limit", "use at most 16384 events per item");
+    const auto at = event.beat, end = at + event.duration;
+    const int key = event.pitch;
+    if (at < 0 || event.duration <= 0 || end > b.context.length + 1e-9)
+        return fail(
+            L,
+            Error("music.timing",
+                  "note at beat " + std::to_string(at) + " ends at " + std::to_string(end) +
+                      " in a " + std::to_string(b.context.length) + " beat item",
+                  "/source", "give each note a positive length and fit it inside the item's beats")
+                .withLoc({event.line, 1}));
+    const auto first = b.frame(at), off = b.frame(end);
+    event.start = first;
+    if (!midi && off <= first)
+        return fail(L, Error("music.timing", "event rounds to zero frames", "/source",
+                             "increase its length")
+                           .withLoc({event.line, 1}));
+    int voice = 0;
+    if (midi) {
+        const auto velocity = std::llround(event.velocity * 127);
         if (!score.midi) {
             score.midi.emplace();
             score.midi->length = std::llround(b.context.length * score.midi->ppq);
@@ -369,29 +398,22 @@ int schedule(lua_State* L) {
         const auto startTick = std::llround(at * score.midi->ppq);
         const auto noteTicks = std::llround(end * score.midi->ppq) - startTick;
         if (noteTicks <= 0 || startTick + noteTicks > score.midi->length)
-            return fail(L, "music.timing",
-                        "note does not fit at 960 PPQ; check timing and duration");
+            return fail(L, Error("music.timing", "note does not fit at 960 PPQ", "/source",
+                                 "check timing and duration")
+                               .withLoc({event.line, 1}));
         score.midi->notes.push_back({startTick, noteTicks, static_cast<std::uint8_t>(channel - 1),
                                      static_cast<std::uint8_t>(key),
                                      static_cast<std::uint8_t>(velocity), 0});
-        event.velocity = velocity / 127.;
         event.gain = .17 * event.velocity;
         voice = b.midiVoice;
     } else {
-        const int root = signal(L, 1);
         voice = b.voice(L, root);
         if (auto it = b.labels.find(root); it != b.labels.end()) event.instrument = it->second;
-        event.gain = supplied(j + 1) ? range(L, j + 1, 0, 4, "gain must be 0..4") : .25;
-        event.pan = supplied(j + 2) ? range(L, j + 2, -1, 1, "pan must be -1..1") : 0;
-        event.velocity = supplied(j + 3) ? range(L, j + 3, 0, 1, "velocity must be 0..1") : 1;
-        if (supplied(j + 4)) event.send = range(L, j + 4, 0, 1, "effect send must be 0..1");
         if (event.send != 1) b.plan.separateSend = true;
-        if (named && supplied(j + 5)) {
-            event.offset = range(L, j + 5, 0, 86400, "offset must be 0..86400 seconds");
-            if (event.offset != 0 && !b.plan.voices[voice].usesOffset)
-                return fail(L, "music.offset",
-                            "the voice does not use offset; try sample(offset + t)");
-        }
+        if (event.offset != 0 && !b.plan.voices[voice].usesOffset)
+            return fail(L, Error("music.offset", "the voice does not use offset", "/source",
+                                 "try sample(offset + t)")
+                               .withLoc({event.line, 1}));
     }
     const auto& graph = b.plan.voices[voice];
     if (!pitched && !graph.keys.all())
@@ -399,7 +421,9 @@ int schedule(lua_State* L) {
     if (!graph.keys.test(key)) {
         const auto message =
             "MIDI key " + std::to_string(key) + " is not in this voice's by_key map";
-        return fail(L, "music.key", message.c_str());
+        return fail(L, Error("music.key", message, "/source",
+                             "choose one of the mapped keys or give by_key a fallback")
+                           .withLoc({event.line, 1}));
     }
     const auto release = off + time::samplesAt(graph.release, score.sampleRate);
     const auto shot = first + time::samplesAt(graph.sustainFor(key, b.plan.maps), score.sampleRate);
@@ -411,6 +435,7 @@ int schedule(lua_State* L) {
     score.events.push_back(std::move(event));
     return 0;
 }
+namespace {
 int master(lua_State* L) {
     arity(L, 1, 1, "use master(linear_gain)");
     auto& p = builder(L).plan;
@@ -442,6 +467,7 @@ void bindScore(lua_State* L) {
     lua_register(L, "seconds", seconds);
     lua_register(L, "beat_at", beatAt);
     lua_register(L, "bar", beatOfBar);
+    lua_register(L, "phrase", phrase);
     lua_register(L, "bpm", bpm);
     lua_register(L, "by_key", byKey);
     lua_register(L, "oneshot", oneShot);

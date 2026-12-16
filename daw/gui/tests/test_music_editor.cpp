@@ -1410,4 +1410,34 @@ TEST_CASE("music editor: keyboard gestures end across a recheck and commit a fie
         CHECK(f.text("music.keys") == "C6");
     }
 }
+
+TEST_CASE("music editor: a written bar points at the notes rather than the playback call") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.type(R"(local part = phrase([[
+voice low
+1: C3:q r:*
+voice high
+1: r:h C5:q r:*
+]])
+play(sine(pitch), part))");
+    f.settle();
+    auto& phrase = f.node("music.phrase");
+    const auto b = phrase.bounds();
+    const ui::Point point{b.x + b.w * .6f, b.y + 28};
+    CHECK(phrase.hintAt(point).name.find("Line 5") != std::string::npos);
+    f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = point, .button = 1});
+    f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = point, .button = 1});
+    f.settle();
+    CHECK(f.code().caretLineColumn().first == 5);
+    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.5));
+    f.type("local v = phrase([[\n1: C4:w\n2: Q2:w\n]])\nnote(v)");
+    f.settle();
+    REQUIRE_FALSE(f.code().marks().empty());
+    CHECK(f.code().marks().front().line == 3);
+    CHECK(f.code().marks().front().column == 4);
+    CHECK(f.app->head().items.empty());
+}
 }  // namespace

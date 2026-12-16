@@ -720,6 +720,12 @@ supplies the reed, drums, bass, bows and backwards swells.
 - The window starts with the current loop, or one bar at the playhead.
   Right-click empty space on a channel to start at that point instead. Set
   **Length in beats** to include the end of the last note and any room tail.
+- Choose **Examples → Little round**. The line starting with `1:` is a
+  bar of the same notation you can use in the piano roll. Change `C5` to
+  `D5`. Both hands play the new note. **Answer after** moves just the
+  lower hand. Click a note in either hand to find the written bar.
+  For a longer duet, try [The Stolen Eighth](../demos/stolen-eighth.lua)
+  in a 7/8 project at 126 BPM. Give it 56 beats starting at bar 1.
 - Click a note below the code. You'll hear that strike on its own and land
   on the line that played it. Try changing a pitch in `tones`. Turn on
   **Loop** to keep the full phrase playing as you try new settings. The

@@ -44,6 +44,51 @@ No score text executes on a device thread. A short note probes for invalid
 samples before export. Playing a key can change articulation, polyphony and
 the random stream relative to the original performance.
 
+### Phrases and the piano roll
+
+`phrase(text [, first_bar])` reads the [piano roll's notation](notation.md)
+at 960 PPQ. The text's bar 1 begins at `bar(first_bar)`, default 1. Use the
+meter at that bar and subsequent project bars. Pickup notes lead into that
+downbeat and must fit before it within the item. A phrase can extend beyond
+the item while editing its data. Check the actual start and end of each
+strike when scheduling it. The song supplies tempo throughout.
+
+The result is a plain ordered list of tables, one per canonical MIDI note.
+Each has `beat` and `duration` in item-relative quarter beats, `key` in
+MIDI semitones, `velocity` in 1–127, `channel` in 1–16, `voice` from the
+notation and a one-based `line` in the Lua source. `bar` (one-based) and
+`beat_in_bar` (quarter beats from zero) locate the original note relative
+to the item's first bar, even for a pickup. They do not change when a
+program retimes a note. Use the writing token
+for a unique literal and the call site for generated or ambiguous text.
+The `lua-source` scanner skips comments and handles long delimiters, Lua
+newlines and the optional initial newline. The same tokens identify the
+library's section boundary and supply the editor's syntax colours.
+A notation error gives `music.phrase` with the first diagnosis at the
+top level and the original notation codes in details. Expansion limits
+give `music.limit`. Use separate programs for raw MIDI lanes and events.
+
+`note(notes [, settings])` and `play(signal, notes [, settings])` schedule
+one such entry or a dense list by value. A hand-built entry needs `beat`,
+`key` and `duration`. Default velocity is 96 and channel is 1. The optional
+`at` shifts every beat by a signed amount, `transpose` adds semitones.
+`voice` selects one named notation part. Refuse a name that matches no
+notes. `step` respaces selected notes in list order from `at` (default 0)
+and sets their duration. The `duration` option overrides both written and
+step durations. Both values must be positive, at most 4096 quarter beats.
+An explicit `velocity` overrides the written touch for all selected notes
+(1–127 on MIDI, 0–1 on audio).
+`note` accepts a channel override, rounds velocities and requires whole
+resulting pitches. Audio allows fractional keys. Its options include
+`gain`, `pan`, `send` and `offset` as for a single strike. Performance
+velocity is the written velocity divided by 127. It drives both the signal
+named `velocity` and a multiplier on gain, as on the live keyboard.
+Single positional `play` calls retain independent gain and velocity.
+
+Visit at most 65,536 entries across scheduling calls, including voices
+skipped by name. Limit empty-list calls to 256 since an emptied Lua table
+can still contain many allocated slots.
+
 ### Keys, time and stereo placement
 
 `by_key(table [, fallback])` freezes a table of finite numbers indexed
@@ -114,6 +159,7 @@ The offline score reports peaks without limiting them.
 | Signal graph | 32,768 constructed nodes, 1,024 per lowered voice, 131,072 across voices |
 | Playable voice | 192 lowered nodes and up to 64 simultaneous voices |
 | Key maps | 32 calls, each covering at most 128 keys |
+| Notation | 256 phrase calls sharing one [phrase budget](notation.md#part-c--compile-and-decompile) |
 | Events | 16,384 |
 | Duration and rate | Above 0 through 4096 beats at 8,000 through 384,000 Hz |
 | Audio render | 1 to 12 million frames and at most 800 million node samples |

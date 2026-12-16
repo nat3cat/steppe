@@ -50,7 +50,10 @@ WASAPI/ASIO/WinMM, Win32).
   unsaved projects and recordings.
 - **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0123). The editor
   and MCP compile Lua scores to stereo audio or editable MIDI, audition a
-  phrase or an isolated event, and keep the program on a take. Named voices
+  phrase or an isolated event, and keep the program on a take. Piano-roll
+  notation becomes a list of notes that a score can reshape and play.
+  [A House on the Water](docs/demos/house-on-the-water/) builds a complete
+  example session with both a mix and a one-program arrangement. Named voices
   become Script Player instruments with keyboard and piano-roll control.
   Try a key without a phrase. A voice can use stereo signals, pads with
   individual slices and tails, or grains with independent starting times.

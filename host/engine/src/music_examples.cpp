@@ -92,6 +92,37 @@ end
 
 echo(seconds(0.75), 0.32, 0.23)
 room(2.4, 0.22))lua"},
+    {"Little round", "One bar of notation played by two hands",
+     R"lua(-- A little round. Replace the numbered bar with one from the piano roll.
+local function thumb(brass)
+    local f = pitch * (1 + .013 * decay(.018))
+    local tip = sine(3.01*f) + .5 * sine(5.87*f)
+    local spring = sine(f) + .22 * sine(2*f + 1.8)
+    return (spring + brass * velocity * tip * decay(.095))
+        * adsr(.002, .18, .23, .24)
+end
+
+-- @example
+local tin = knob("Brass", .64, 0, 1)
+local after = control("Answer after", .88, .125, 1)
+local keys = instrument("Thumb piano", thumb(tin))
+local tune
+if bar(2) >= 3 then
+    tune = phrase([[
+1: f A3:e. E4:s C5:e mf B4:e. G4:s p F#4:e r:*
+]])
+else
+    tune = phrase("1: [A3 E4 G4]:x r:*")
+end
+
+-- Leave the last quarter of the item free for the answering player.
+for _, n in ipairs(tune) do
+    n.beat = n.beat * beats / 4
+    n.duration = n.duration * .8 * beats / 4
+end
+play(keys, tune, {gain=.29, pan=-.32})
+play(keys, tune, {at=after*beats/4, transpose=-12, gain=.19, pan=.32})
+room(1.3, .2))lua"},
     {"Vowel choir", "Move two resonances through a held chord",
      R"lua(local open = knob("Vowel", 0.6, 0, 1)
 local drift = knob("Drift", 0.004, 0, 0.02)

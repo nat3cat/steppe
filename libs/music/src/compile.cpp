@@ -22,6 +22,11 @@ int fail(lua_State* L, const char* code, const char* message) {
     builder(L).errorCode = code;
     return luaL_error(L, "%s", message);
 }
+int fail(lua_State* L, Error error) {
+    builder(L).sourceError = std::move(error);
+    lua_pushliteral(L, "music source error");
+    return lua_error(L);
+}
 void arity(lua_State* L, int least, int most, const char* example) {
     if (lua_gettop(L) < least || lua_gettop(L) > most) fail(L, "music.arguments", example);
 }
@@ -319,9 +324,10 @@ int initialize(lua_State* L) {
 }
 
 Error diagnostic(lua_State* L, const Builder& b, int status) {
+    if (b.sourceError) return *b.sourceError;
     if (status == LUA_ERRMEM && b.stringLimit)
         return Error("music.memory", "a Lua string allocation exceeded 4 KiB", "/source",
-                     "use shorter labels and avoid building large strings");
+                     "split long phrases by section and keep strings below 4 KiB");
     if (status == LUA_ERRMEM)
         return Error("music.memory", "music code exceeded its 8 MiB Lua memory budget", "/source",
                      "reuse expressions and keep large buffers out of the score");
@@ -389,7 +395,7 @@ Result<Program> compile(std::string_view source, const Context& c,
             return Error("music.context", "invalid automation lane", "/env",
                          "choose a continuous lane with a known range and a base curve");
     }
-    Builder b(c, cancelled);
+    Builder b(c, source, cancelled);
     auto& score = b.plan.score;
     score.sampleRate = c.sampleRate;
     score.frames = b.frame(c.length);

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
+#include <supple/notation/notation.h>
+#include <initializer_list>
 #include "plan.h"
 
 #include <lauxlib.h>
@@ -12,6 +14,12 @@ inline constexpr const char* kSignal = "music.signal";
 
 struct Builder {
     const Context& context;
+    std::string_view source;
+    int lines = 1;
+    notation::PhraseBudget phraseBudget;
+    std::size_t phrases = 0, emptyLists = 0, noteVisits = 0;
+    std::map<std::string, SourceLoc, std::less<>> literals;
+    std::optional<Error> sourceError;
     Plan plan;
     std::vector<Node> nodes;
     std::map<int, int> compiled;
@@ -29,8 +37,17 @@ struct Builder {
     int midiVoice = -1;
     std::string errorCode, errorPath = "/source", errorHint;
     bool stringLimit = false;
-    Builder(const Context& c, const std::function<bool()>& stop)
-        : context(c), random(c.seed), cancelled(stop) {
+    Builder(const Context& c, std::string_view text, const std::function<bool()>& stop)
+        : context(c), source(text), random(c.seed), cancelled(stop) {
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            const auto ch = text[i];
+            if (ch != '\n' && ch != '\r') continue;
+            ++lines;
+            if (i + 1 < text.size() && text[i + 1] != ch &&
+                (text[i + 1] == '\n' || text[i + 1] == '\r'))
+                ++i;
+        }
+        phraseBudget.cancelled = stop;
         plan.seed = c.seed;
         plan.input = c.input;
     }
@@ -51,6 +68,7 @@ struct Builder {
 inline Builder& builder(lua_State* L) { return **static_cast<Builder**>(lua_getextraspace(L)); }
 int line(lua_State* L);
 int fail(lua_State* L, const char* code, const char* message);
+int fail(lua_State* L, Error error);
 void arity(lua_State* L, int least, int most, const char* example);
 double number(lua_State* L, int index);
 double range(lua_State* L, int index, double lo, double hi, const char* message);
@@ -59,6 +77,13 @@ int node(lua_State* L, Node n);
 int signal(lua_State* L, int index);
 int pushSignal(lua_State* L, int id);
 int pushOperation(lua_State* L, Node n);
+int integer(lua_State* L, int index, int lo, int hi, const char* hint);
+double tunedPitch(lua_State* L, int index);
+bool options(lua_State* L, int slot, std::initializer_list<const char*> fields,
+             const char* example);
+int phrase(lua_State* L);
+int schedulePhrase(lua_State* L, bool midi);
+int addEvent(lua_State* L, Event event, int root, int channel, bool pitched = true);
 void bindScore(lua_State* L);
 void bindInput(lua_State* L);
 void bindCurve(lua_State* L);

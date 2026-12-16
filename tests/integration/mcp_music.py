@@ -170,6 +170,17 @@ def main():
                            refused=True)
             assert bad["structuredContent"]["code"] == "music.limit"
             assert saved(original)["recipe"]["source"] == examples()[0]
+            # The two players trade the same notes at different speeds. Both
+            # the reveal and the stolen phrase come from the written bars.
+            demo = Path(__file__).resolve().parents[2] / "docs/demos/stolen-eighth.lua"
+            for command, params in [("timesig.set", {"bar": 1, "meter": "7/8"}),
+                                    ("tempo.set", {"points": [{"beat": 0, "bpm": 126}]})]:
+                mcp.tool("exec", {"command": command, "args": params})
+            song = dict(source=demo.read_text(encoding="utf-8"), length=56)
+            study = mirrored(run("check", outline=True, **song))
+            assert study["instruments"] == ["Ferry", "Magpie"] and study["events"] == 92
+            take = mirrored(run("preview", preview=False, include_audio=False, **song))
+            assert 0.2 < take["peak"] < 1, take
             mcp.close()
         finally:
             stop(process, timeout=5, graceful=False)

@@ -800,15 +800,20 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.description +=
                 "No audio render. at is a relative beat. active lists up to 64 "
                 "sounding events, including release but excluding shared echo and room tails. "
-                "Line numbers start at 1. instrument_keys lists playable MIDI keys for voices "
+                "Line numbers start at 1. Use phrase('1: C4:q D4:q G4:h') with play or note "
+                "to read a bar of piano-roll notation. instrument_keys lists playable MIDI keys "
+                "for voices "
                 "with sparse by_key maps. Try one with music.preview and key. "
                 "report(name, value) adds results under report, even "
                 "with no notes. With input, try report('Chord', pitches(0)) or "
                 "report('Attacks', hits(.5, .1)). Give env or automation_item to check a drawing "
                 "and inspect points, lane, blocked and the value at an optional beat.";
-            command.examples = {{"Find the first note",
-                                 j(R"json({"source":"note(0,'C4',1)","at":0})json"), Value("<any>"),
-                                 "empty"}};
+            command.examples = {
+                {"Find the first note", j(R"json({"source":"note(0,'C4',1)","at":0})json"),
+                 Value("<any>"), "empty"},
+                {"Follow a written bar",
+                 j(R"json({"source":"note(phrase('1: C4:q D4:q G4:h'))","outline":true})json"),
+                 Value("<any>"), "empty"}};
         }
         command.run = [op, inputCache](const Args& args, Context& ctx) {
             return perform(op, args, ctx, inputCache);
