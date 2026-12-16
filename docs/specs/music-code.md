@@ -366,6 +366,16 @@ The signal path shows the distance and its `rate` input. This is a
 control stage. A sample reader or sinusoid driven by it can be audible.
 See [ADR-0134](../decisions/0134-travel.md).
 
+`wrap(x)` returns the position within a unit cycle. It takes one
+finite number, mono signal or stereo pair, like `abs`. Each channel
+computes `x - floor(x)` in double precision. An integer maps to zero,
+`-.25` to `.75`. If the subtraction rounds to one, use the largest
+double below one to stay inside the interval. One ordinary node per
+channel, no memory between frames. The player, portable voice and
+signal path preserve the operation. There is no smoothing or limit on
+the rate. The author supplies any crossfade at the loop boundary.
+See [ADR-0143](../decisions/0143-wrap.md).
+
 ### A ringing body
 
 `resonate(excitation, hz, ring_seconds [, strike])` returns one ringing

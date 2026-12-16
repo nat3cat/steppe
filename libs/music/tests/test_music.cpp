@@ -896,4 +896,41 @@ TEST_CASE("music: travel accepts just one finite rate or signal") {
     }
     CHECK(requireError(music::render(r.program("emit(travel(1e308),0,1)"))).code == "music.signal");
 }
+
+TEST_CASE("music: wrap gives a fractional position in either direction at every sample rate") {
+    Rig r;
+    for (const int rate : {44100, 48000, 96000}) {
+        CAPTURE(rate);
+        r.context.sampleRate = rate;
+        const auto y = r.hear(R"(
+local p=travel(12)
+emit(wrap(stereo(p,-p+.5)),0,2,1)
+)");
+        double error = 0;
+        for (int i = 0; i < rate - 200; ++i) {
+            const auto step = rate / 12;
+            const auto left = (i % step) / double(step);
+            const auto right = ((3 * step - 2 * (i % step)) % (2 * step)) / double(2 * step);
+            error = std::max({error, std::abs(double(y.channels[0][i]) - left),
+                              std::abs(double(y.channels[1][i]) - right)});
+        }
+        CHECK(error < 4e-8);
+    }
+    const auto y = r.hear(R"(
+local edge=wrap(-1e-20)
+emit(stereo((1-edge)*2^53,wrap(-1.25)+wrap(-2)),0,1,1)
+)");
+    CHECK(y.channels[0][1] == 1);
+    CHECK(y.channels[1][1] == .75);
+}
+
+TEST_CASE("music: wrap needs just one finite position") {
+    Rig r;
+    for (const auto* bad : {"wrap()", "wrap(t,2)", "wrap(1,nil)", "wrap('2')", "wrap({})",
+                            "wrap(false)", "wrap(0/0)", "wrap(math.huge)"}) {
+        CAPTURE(bad);
+        CHECK(requireError(music::compile(bad, r.context)).code == "music.arguments");
+    }
+    CHECK(requireError(music::render(r.program("emit(wrap(t/t),0,1)"))).code == "music.signal");
+}
 }  // namespace

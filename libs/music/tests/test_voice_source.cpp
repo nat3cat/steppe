@@ -505,4 +505,16 @@ local voice=instrument("Pane",f*fog*adsr(.005,0,1,.1),{gain=.2,words=)" +
     CHECK(error.path == "/word");
     CHECK(error.hint.find("dùm") != std::string::npos);
 }
+
+TEST_CASE("music: a loop and its moving partner travel with a saved voice") {
+    Rig r;
+    const auto p = r.program(R"(
+local speed=knob("Speed",1,-2,2)
+local p=travel(stereo(pitch,-pitch)*speed)
+local v=instrument("Reel",wrap(p)+wrap(p+.5)-1)
+play(v,0,66,.3)
+)");
+    const auto text = roundTrip(p);
+    CHECK(text.find("wrap(") != std::string::npos);
+}
 }  // namespace

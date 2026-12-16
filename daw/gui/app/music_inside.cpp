@@ -55,6 +55,7 @@ std::string nameOf(const Value& v) {
                                                                           {"by_key", "Key map"},
                                                                           {"t", "Time"},
                                                                           {"travel", "Travel"},
+                                                                          {"wrap", "Wrap"},
                                                                           {"sine", "Sine"},
                                                                           {"saw", "Saw"},
                                                                           {"triangle", "Triangle"},

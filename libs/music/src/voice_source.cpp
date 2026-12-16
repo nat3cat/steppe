@@ -248,6 +248,9 @@ struct Source {
             case Op::Neg:
                 set("signal", "-" + a);
                 break;
+            case Op::Wrap:
+                unary("position", "wrap");
+                break;
             case Op::Abs:
                 unary("signal", "abs");
                 break;

@@ -1056,6 +1056,15 @@ tape has moved since you pressed the key. For a tape that winds down
 under your finger, change `local at = travel(rate)` to
 `local at = travel(rate * decay(.25))` before making the track.
 
+Or make the tape catch on one syllable. Choose a recording with at
+least half a second of sound. In **Turning tape** replace the same
+line with `local at = .08 * wrap(travel(rate) / .08)`. Turn **Reverse**
+all the way down and **Ring** up. At C4 the first 80 ms of the slice
+repeat. Move **Start** between strikes to find different vowels. If
+you hear a click, the two ends have different levels. The
+[music code guide](../../skill/guides/music-code.md) shows how to
+fade one repeat into the next.
+
 For a voice with no recording, choose **Mouth**. Right-click a note
 in the phrase and listen to one **Formant** at a time. Make a new
 instrument track and try E4 on your keyboard. Press softly, then play

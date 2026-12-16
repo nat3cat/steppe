@@ -50,6 +50,8 @@ std::string_view operation(Op op) {
             return "pow";
         case Op::Neg:
             return "neg";
+        case Op::Wrap:
+            return "wrap";
         case Op::Abs:
             return "abs";
         case Op::Sin:
@@ -259,7 +261,7 @@ struct Path {
             carrier[i] = generator(n.op);
             silent[i] = (n.op == Op::Number && n.x == 0) ||
                         ((filter(n.op) || n.op == Op::Balance || n.op == Op::Tanh ||
-                          n.op == Op::Abs || n.op == Op::Neg) &&
+                          n.op == Op::Abs || n.op == Op::Wrap || n.op == Op::Neg) &&
                          silent[n.a]) ||
                         (n.op == Op::Mul && (silent[n.a] || silent[n.b])) ||
                         (sum(n.op) && silent[n.a] && silent[n.b]);

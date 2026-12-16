@@ -3,6 +3,9 @@
 **Status** Accepted for development on 2026-12-16. Extends
 [ADR-0121](0121-music-code.md) and [ADR-0124](0124-inside-a-note.md).
 
+**Extension, 2026-12-16.** [ADR-0143](0143-wrap.md) adds an explicit
+way to repeat a motion. The distance itself keeps accumulating.
+
 ## The musical problem
 
 At C4 a recording plays at its original speed. At C5 it plays twice as

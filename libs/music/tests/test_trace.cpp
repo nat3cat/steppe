@@ -557,4 +557,22 @@ emit(sin(tau*head),0,1,.3)
     REQUIRE(tone.listen);
     (void)requireValue(music::compare(p, kFirst, music::Listen::Tap, tone.id));
 }
+
+TEST_CASE("music trace: a pair of moving read positions wraps independently") {
+    Rig r;
+    const auto p = r.program(R"(
+local phase = wrap(travel(stereo(442, -442)))
+emit(cos(tau*phase),0,1,.3)
+)");
+    const auto path = look(p, kFirst, 12, .125);
+    const auto head = stage(path, "wrap");
+    REQUIRE(head.stereo);
+    CHECK(head.value == doctest::Approx(.25));
+    REQUIRE(head.right.has_value());
+    CHECK(*head.right == doctest::Approx(.75));
+    REQUIRE(head.inputs.size() == 1);
+    CHECK(head.inputs.front().value == doctest::Approx(55.25));
+    CHECK_FALSE(head.listen);
+    CHECK(stage(path, "cos").listen);
+}
 }  // namespace

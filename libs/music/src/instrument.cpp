@@ -226,6 +226,8 @@ struct Writer {
                 return "pow(" + a + ", " + b + ")";
             case Op::Neg:
                 return "-" + a;
+            case Op::Wrap:
+                return "min(" + a + " - floor(" + a + "), 0.9999999999999999)";
             case Op::Abs:
                 return "abs(" + a + ")";
             case Op::Sin:

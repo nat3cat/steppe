@@ -164,6 +164,11 @@ struct Player {
             case Op::Neg:
                 map([&](int i) { return -a[i]; });
                 break;
+            case Op::Wrap:
+                // A tiny negative input can round up to exactly 1. Keep
+                // the read inside the loop, even when going backwards.
+                map([&](int i) { return std::min(a[i] - std::floor(a[i]), 0.9999999999999999); });
+                break;
             case Op::Abs:
                 map([&](int i) { return std::abs(a[i]); });
                 break;

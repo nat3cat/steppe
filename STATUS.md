@@ -48,7 +48,7 @@ WASAPI/ASIO/WinMM, Win32).
   per-branch undo, diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches, and crash recovery of
   unsaved projects and recordings.
-- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0142). The editor
+- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0143). The editor
   and MCP compile Lua scores to stereo audio or editable MIDI, audition a
   phrase or an isolated event, and keep the program on a take. Piano-roll
   notation becomes a list of notes that a score can reshape and play.
@@ -98,6 +98,7 @@ WASAPI/ASIO/WinMM, Win32).
   A voice can use stereo signals, pads with
   individual slices and tails, or grains with independent starting times.
   `travel` follows a moving speed through a bend, stop or reversal.
+  `wrap` can loop a read or repeat a gesture while the key stays down.
   A recording or key strike can excite a resonator with moving pitch and
   damping. **Lintel** sets strings ringing in the project's chords.
   **Mouth** sings the hook from *Glasshouse* with three moving bands

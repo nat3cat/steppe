@@ -441,6 +441,7 @@ All frequency and cutoff arguments are in Hz and accept signals or finite number
 | `by_key(table [, fallback])` | pitch-keyed table, optional number | Number at the event's nearest MIDI key. Sparse without `fallback` |
 | `stereo(left, right)` | two mono signals | Stereo pair carried through math, oscillators, filters, envelopes, and `sample()` |
 | `travel(rate)` | units per second, either sign | Distance since note-on, starting at zero. Use for tape, phase or progress through a gesture |
+| `wrap(x)` | turns | Position within the current turn, from zero up to but excluding one. `wrap(-.25)` is `.75` |
 | `channels(sig)` | signal | Returns mono `left, right` (duplicates mono input) |
 | `pan(sig, pos)` | signal, mono `-1..1` | Constant-power stereo balance inside the voice graph |
 | `lowpass(sig, hz [, Q])` | signal, Hz, resonance | One pole by default. With Q, a resonant lowpass |
@@ -859,6 +860,15 @@ Try the scores **Turning tape** and **Follow the hits** from `music.examples`.
   and right with `stereo(sample(x, 1), sample(x, 2))` to keep a stereo
   recording intact, and use `sample(offset + t)` when each hit starts at
   a different point. Outside the recording you hear silence.
+- Repeat the half second starting at 1 s with
+  `sample(1 + .5*wrap(travel(2)))`. Each wrap jumps to the start,
+  which can click. For a smooth seam, take two reads half a turn
+  apart. With `p = travel(rate)`, use `wrap(p)` and `wrap(p + .5)`.
+  For each position `u`, play `sample(start + length*u)*sin(pi*u)^2`.
+  Add the two. The weights sum to one, and each read is silent at
+  its own jump. Tune by ear. Two reads can cancel if the vibrations
+  are out of phase. For a pitched loop, fit an even number of
+  vibrations in `length`. Use `saw` for a sawtooth tone.
 - Use `t` for a fixed speed and `travel(rate)` when a hand can change
   it. A rate of zero holds the current position. Negative rates move
   backwards. The distance keeps changing during the release, even

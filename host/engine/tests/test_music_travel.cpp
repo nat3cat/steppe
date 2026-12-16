@@ -260,4 +260,33 @@ instrument("Solo", travel(by_key({[60]=1.5, [67]=-1}, 0)), {gain=.5, voices=1})
     // The first key comes up at beat 3 and must leave its thief alone.
     CHECK(astray(sound, kBeat, 5 * kBeat / 2, [](std::size_t) { return -1.; }) < 1e-6);
 }
+
+TEST_CASE("music travel: two looping positions on a keyboard match the score, even in reverse") {
+    if (!fs::exists(kPlayer)) return;
+    Reel r(R"lua(
+local phase = travel(8)
+local v = instrument("Tape",wrap(stereo(phase,.5-phase)))
+play(v,0,69,4,{gain=.5})
+)lua");
+    const auto played = r.render();
+    const auto job =
+        r.run("music.preview",
+              {{"source", r.source}, {"length", 4}, {"preview", false}, {"include_audio", false}});
+    const auto written = requireValue(audio::readAudio(job.find("path")->asString())).channels;
+    const int period = 6000;
+    for (const auto* sound : {&played, &written}) {
+        REQUIRE(sound->size() == 2);
+        double error = 0;
+        for (int ch : {0, 1}) {
+            const auto& channel = sound->at(ch);
+            REQUIRE(channel.size() >= 4 * kBeat);
+            for (int i = 0; i < static_cast<int>(4 * kBeat) - 128; ++i) {
+                const int position =
+                    ch == 0 ? i % period : (period + period / 2 - i % period) % period;
+                error = std::max(error, std::abs(double(channel[i]) - kGain * position / period));
+            }
+        }
+        CHECK(error < 1.e-6);
+    }
+}
 }  // namespace

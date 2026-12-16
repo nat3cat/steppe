@@ -2953,7 +2953,9 @@ key carries an explicit label and no event ring. A MIDI reference,
 analysis or drawing has no sound path here. Show any per-strike knob
 turns on the phrase strip when pointing at the note. At a turned knob in
 the signal path show its base, signed addition and effective value.
-Mark a sum that clipped to the knob range with **At limit**.
+Mark a sum that clipped to the knob range with **At limit**. A looping
+read can show both **Travel** (the distance covered) and **Wrap**
+(the position within a single turn) upstream of the sampler.
 
 Use a separate transient `music.trace` job for the selected strike.
 Release obsolete work on a new selection, draft revision, conflict or

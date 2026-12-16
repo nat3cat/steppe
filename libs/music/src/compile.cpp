@@ -287,6 +287,7 @@ void bindSignals(lua_State* L) {
     bindOp(L, "stereo", Op::Stereo);
     bindOp(L, "pan", Op::Balance);
     bindOp(L, "travel", Op::Travel);
+    bindOp(L, "wrap", Op::Wrap);
     bindOp(L, "sine", Op::Sine);
     bindOp(L, "saw", Op::Saw);
     bindOp(L, "triangle", Op::Triangle);
