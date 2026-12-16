@@ -5748,6 +5748,12 @@ When an opaque plug-in can supply settings it has yet to report, retain
 the bytes with the inactive effect until a save or reactivation. Restore
 them only for the same plug-in and underlying model state. A project
 change, removal or explicit replacement discards this temporary copy.
+Project save, presets, freeze, in-mix music previews and take rewrites
+read the same settings during this interval. If the plug-in refuses
+to save, a take switch keeps the instance alive. Project save reports
+the problem. Freeze, in-mix previews and music writes that would need
+the settings fail with `fx.state`. A CLAP plug-in without a state
+extension (`host.state.unsupported` on save) uses its stored parameters.
 
 Two cases prepare a plan instead: leaving the unity bypass (no rate plan yet),
 and leaving 1.0 on a preserve-pitch plan whose sources read as tape

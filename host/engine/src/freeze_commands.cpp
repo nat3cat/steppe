@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include "command_validation.h"
+#include "fx_presets.h"
 #include "render_commands.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -131,23 +132,11 @@ Result<Work> prepare(EngineApp& app, Id track) {
     model::EditTxn capture(s, s.version);
     for (Id fx : model::freezeFxIds(s, track)) {
         State state{fx, *s.fx.find(fx), {}};
-        if (auto* live = app.instanceOf(fx); live && !live->failed()) {
-            if (live->info().semantic) {
-                auto patch = live->getPatch(false);
-                if (!patch) return patch.error();
-                auto parsed = json::parse(*patch);
-                if (!parsed) return parsed.error();
-                state.value.patch = *parsed;
-                state.value.state.reset();
-            } else {
-                auto bytes = live->saveState();
-                if (!bytes) return bytes.error();
-                state.value.state = "sha256:" + sha256Hex(*bytes);
-                state.value.patch.reset();
-                state.blob = base64Encode(*bytes);
-                capture.putBlob(*state.value.state,
-                                std::make_shared<const model::Blob>(model::Blob{*bytes}));
-            }
+        std::shared_ptr<const model::Blob> blob;
+        SUPPLE_TRY(detail::captureLiveState(app, fx, state.value, blob));
+        if (blob) {
+            state.blob = base64Encode(blob->data);
+            capture.putBlob(*state.value.state, std::move(blob));
         }
         capture.put<model::FxInstance>(fx, state.value);
         work.commit.states.push_back(std::move(state));

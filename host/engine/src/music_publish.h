@@ -91,7 +91,7 @@ struct TakeState {
     std::string hash;
     std::shared_ptr<const model::Blob> blob;
 };
-std::vector<TakeState> takeStates(EngineApp& app, const model::Session& session, Id take);
+Result<std::vector<TakeState>> takeStates(EngineApp& app, const model::Session& session, Id take);
 
 struct Commit {
     Id track;

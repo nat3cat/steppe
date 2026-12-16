@@ -74,20 +74,14 @@ bool EngineApp::captureFxState(model::Id id, Error* failure) {
     if (txn_ || !pool_ || model::frozenOwner(head(), id) || model::frozenRackHome(head(), id))
         return false;
     const model::FxInstance* fx = head().fx.find(id);
-    host::Instance* instance = pool_->find(id);
-    // Semantic plug-ins keep their patch in the model already.
-    if (!fx || fx->patch || pool_->failure(id)) return false;
-    auto blob = pool_->inactiveState(id, *fx);
-    if (!blob) {
-        if (!instance || instance->info().semantic) return false;
-        auto saved = instance->saveState();
-        if (!saved) {
-            if (failure) *failure = saved.error();
-            return false;
-        }
-        if (saved->empty()) return false;
-        blob = std::make_shared<const model::Blob>(model::Blob{std::move(*saved)});
+    if (!fx) return false;
+    auto current = pool_->currentState(id, *fx);
+    if (!current) {
+        if (failure) *failure = current.error();
+        return false;
     }
+    auto blob = std::move(*current);
+    if (!blob) return false;
     const std::string hash = "sha256:" + sha256Hex(blob->data);
     if (fx->state == hash) return false;
     cmd::Origin origin{cmd::Origin::Type::Internal, "plugin", ""};

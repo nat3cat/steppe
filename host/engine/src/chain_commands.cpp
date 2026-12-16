@@ -178,12 +178,12 @@ namespace {
 std::optional<std::vector<std::uint8_t>> liveState(EngineApp& app, const model::Session& s, Id id,
                                                    const model::FxInstance& fx,
                                                    std::vector<schema::Warning>& unread) {
-    host::Instance* running = app.instanceOf(id);
-    if (!running || running->failed() || model::frozenOwner(s, id) || model::frozenRackHome(s, id))
+    if (model::frozenOwner(s, id) || model::frozenRackHome(s, id)) return std::nullopt;
+    auto state = app.instances().currentState(id, fx);
+    if (state) {
+        if (*state) return (*state)->data;
         return std::nullopt;
-    auto state = running->saveState();
-    if (state && !state->empty()) return std::move(*state);
-    if (state) return std::nullopt;
+    }
     std::string where = fx.plugin.name.empty() ? id.str() : fx.plugin.name;
     if (const auto track = model::trackOfFx(s, id))
         if (const model::Track* t = s.tracks.find(*track)) where += " on " + t->name;
@@ -303,10 +303,8 @@ Status captureLiveState(EngineApp& app, Id id, model::FxInstance& fx,
     host::Instance* live = app.instanceOf(id);
     // A plan retained during source preparation can still refer to the
     // previous plug-in in this slot. Its patch belongs to that sound.
-    if (!live || live->failed() || live->info().id != fx.plugin.id ||
-        live->info().format != fx.plugin.format)
-        return {};
-    if (live->info().semantic) {
+    if (live && !live->failed() && live->info().id == fx.plugin.id &&
+        live->info().format == fx.plugin.format && live->info().semantic) {
         auto patch = live->getPatch(false);
         if (!patch) return std::move(patch).error();
         auto parsed = json::parse(*patch);
@@ -315,11 +313,12 @@ Status captureLiveState(EngineApp& app, Id id, model::FxInstance& fx,
         fx.state.reset();
         return {};
     }
-    auto state = live->saveState();
+    auto state = app.instances().currentState(id, fx);
     if (!state) return std::move(state).error();
-    fx.state = stateHash(*state);
+    if (!*state) return {};
+    blob = std::move(*state);
+    fx.state = stateHash(blob->data);
     fx.patch.reset();
-    blob = std::make_shared<const model::Blob>(model::Blob{std::move(*state)});
     return {};
 }
 

@@ -2108,7 +2108,7 @@ Result<std::vector<std::uint8_t>> Instance::saveState() {
     MainEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::State);
     if (vst3_) return vst3_->saveState();
     if (remote_) return remote_->saveState();
-    if (!extState_) return Error("host.state", info_.id + " has no state extension");
+    if (!extState_) return Error("host.state.unsupported", info_.id + " has no state extension");
     if (!active_) flushInactiveEdits(*hostState_, plugin_, extParams_);
     ByteSink sink;
     if (!extState_->save(plugin_, &sink.stream))

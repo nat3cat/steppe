@@ -16,10 +16,11 @@ Status prepareMix(EngineApp& app, Request& work) {
 
     if (work.previous) {
         const auto states = takeStates(app, work.snapshot, *work.previous);
-        if (!states.empty()) {
+        if (!states) return states.error();
+        if (!states->empty()) {
             const auto& chain = work.snapshot.takes.find(*work.previous)->chain;
             model::EditTxn local(work.snapshot, work.snapshot.version);
-            for (const auto& state : states) {
+            for (const auto& state : *states) {
                 local.putBlob(state.hash, state.blob);
                 local.modify<model::FxInstance>(chain[state.index],
                                                 [&](auto& fx) { fx.state = state.hash; });

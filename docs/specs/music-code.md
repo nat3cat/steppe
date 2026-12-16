@@ -775,8 +775,11 @@ take and effect envelopes, automation items and modulation routes, as
 for an ordinary take copy. In-mix preview uses the same operation in
 private. Before copying a running take's effects, capture any readable
 opaque plug-in state on the model thread. The new copy receives those
-settings, even if the editor hasn't signalled a change yet. Replay uses
-the recorded state blobs. A new audio take can still use an earlier audio
+settings, even if the editor hasn't signalled a change yet. This includes
+settings retained for a take that has yet to reload. If the effect
+refuses to save its state, return `fx.state` and leave the take alone.
+The same rule applies to a preview in the mix. Replay uses the recorded
+state blobs. A new audio take can still use an earlier audio
 take's timing.
 Switching between audio and MIDI with take processing requires a new
 item. A plug-in or envelope added, removed or reordered during a job

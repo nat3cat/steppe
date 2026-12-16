@@ -739,27 +739,79 @@ TEST_CASE("music processing: a take's FX keeps state only the plug-in knew when 
     auto* instance = r.app->instanceOf(fx);
     REQUIRE(instance);
     REQUIRE(instance->loadState(changed));
-    const auto second = r.again(item, "music.revise");
-    r.settle();
-    CHECK_FALSE(r.app->instanceOf(fx));
-    auto copied = r.chain(second).front();
-    REQUIRE(r.app->instanceOf(copied));
-    CHECK(requireValue(r.app->instanceOf(copied)->saveState()) == changed);
-    REQUIRE(r.app->head().fx.find(copied)->state);
-    SUBCASE("switch straight back") {}
-    SUBCASE("save and reopen while the old take is inactive") {
-        r.app->stopEngine();
-        const auto path = (r.dir.path / "shelved.json").string();
-        r.ask("project.save", Value::object({{"path", path}, {"history", true}}));
-        REQUIRE(r.app->head().fx.find(fx)->state);
-        r.ask("project.open", Value::object({{"path", path}}));
-        r.start();
+    SUBCASE("continue the take") {
+        const auto second = r.again(item, "music.revise");
+        r.settle();
+        CHECK_FALSE(r.app->instanceOf(fx));
+        auto copied = r.chain(second).front();
+        REQUIRE(r.app->instanceOf(copied));
+        CHECK(requireValue(r.app->instanceOf(copied)->saveState()) == changed);
+        REQUIRE(r.app->head().fx.find(copied)->state);
+        SUBCASE("rewrite before a reactivated take can load") {
+            SUBCASE("while preparing audio") {}
+            SUBCASE("with the engine stopped") { r.app->stopEngine(); }
+            r.activate(item, first);
+            const auto third = r.again(item, "music.write");
+            const auto* saved = r.app->head().fx.find(r.chain(third).front());
+            REQUIRE(saved->state);
+            CHECK(r.app->head().blobs.at(*saved->state)->data == changed);
+        }
+        SUBCASE("freeze keeps the settings of active and inactive takes") {
+            r.app->stopEngine();
+            SUBCASE("freeze with the first take inactive") {}
+            SUBCASE("freeze the first take before it reloads") { r.activate(item, first); }
+            r.ask("track.freeze", Value::object({{"track", "tr_1"}}));
+            const auto path = (r.dir.path / "frozen.json").string();
+            r.ask("project.save", Value::object({{"path", path}, {"history", true}}));
+            r.ask("project.open", Value::object({{"path", path}}));
+            r.ask("track.unfreeze", Value::object({{"track", "tr_1"}}));
+            const auto* saved = r.app->head().fx.find(fx);
+            REQUIRE(saved->state);
+            CHECK(r.app->head().blobs.at(*saved->state)->data == changed);
+        }
+        SUBCASE("reactivate") {
+            SUBCASE("switch straight back") {}
+            SUBCASE("save and reopen while the old take is inactive") {
+                r.app->stopEngine();
+                const auto path = (r.dir.path / "shelved.json").string();
+                r.ask("project.save", Value::object({{"path", path}, {"history", true}}));
+                REQUIRE(r.app->head().fx.find(fx)->state);
+                r.ask("project.open", Value::object({{"path", path}}));
+                r.start();
+            }
+            r.activate(item, first);
+            r.settle();
+            instance = r.app->instanceOf(fx);
+            REQUIRE(instance);
+            CHECK(requireValue(instance->saveState()) == changed);
+        }
     }
-    r.activate(item, first);
-    r.settle();
-    instance = r.app->instanceOf(fx);
-    REQUIRE(instance);
-    CHECK(requireValue(instance->saveState()) == changed);
+    SUBCASE("a failed state capture blocks a copy and leaves the original available") {
+        REQUIRE(instance->loadState(std::vector<std::uint8_t>{7, 9, 0, 0}));
+        REQUIRE_FALSE(instance->saveState());
+        const auto before = r.app->head().version;
+        for (const std::string command : {"music.write", "music.preview", "track.freeze"}) {
+            auto args = Value::object({{"item", item}, {"patch", r.patch()}});
+            if (command == "track.freeze") args = Value::object({{"track", "tr_1"}});
+            if (command == "music.preview") args["mix"] = true;
+            const auto result = r.bus->execute({command, args, origin});
+            REQUIRE_FALSE(result);
+            CHECK(result.error().code == "fx.state");
+            CHECK_FALSE(result.error().hint.empty());
+            CHECK(r.app->head().version == before);
+        }
+        // A plain take switch must still work. It cannot throw this instance away.
+        const auto other =
+            r.ask("take.add", Value::object({{"item", item}, {"from", first.str()}}));
+        r.activate(item, id(other.find("id")->asString()));
+        r.settle();
+        CHECK(r.app->instanceOf(fx) == instance);
+        r.activate(item, first);
+        r.settle();
+        REQUIRE(r.app->instanceOf(fx) == instance);
+        CHECK_FALSE(instance->saveState());
+        REQUIRE(instance->loadState(changed));
+    }
 }
 
 }  // namespace

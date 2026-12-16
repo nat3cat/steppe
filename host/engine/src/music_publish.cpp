@@ -383,26 +383,19 @@ Status current(EngineApp& host, const Request& work) {
     return {};
 }
 
-std::vector<TakeState> takeStates(EngineApp& host, const model::Session& s, Id take) {
+Result<std::vector<TakeState>> takeStates(EngineApp& host, const model::Session& s, Id take) {
     std::vector<TakeState> states;
     const auto& chain = s.takes.find(take)->chain;
     for (std::size_t i = 0; i < chain.size(); ++i) {
         const auto id = chain[i];
         const auto& fx = *s.fx.find(id);
         const auto* base = host.head().fx.find(id);
-        auto* live = host.instanceOf(id);
-        if (!base || fx.state != base->state || fx.patch || !live || live->failed() ||
-            live->info().semantic || live->info().id != fx.plugin.id ||
-            live->info().format != fx.plugin.format)
-            continue;
-        // Some plug-ins have no state extension. Their parameter values,
-        // like a semantic plug-in's patch, travel with the model copy.
-        auto bytes = live->saveState();
-        if (!bytes || bytes->empty()) continue;
-        auto hash = "sha256:" + sha256Hex(*bytes);
-        if (fx.state != hash)
-            states.push_back({i, std::move(hash),
-                              std::make_shared<const model::Blob>(model::Blob{std::move(*bytes)})});
+        if (!base || fx.state != base->state || fx.plugin != base->plugin) continue;
+        auto saved = host.instances().currentState(id, fx);
+        if (!saved) return saved.error();
+        if (!*saved) continue;
+        auto hash = "sha256:" + sha256Hex((*saved)->data);
+        if (fx.state != hash) states.push_back({i, std::move(hash), std::move(*saved)});
     }
     return states;
 }
@@ -455,7 +448,8 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
         }
         if (!result.previous) return commit(bus, origin, result);
         const auto states = takeStates(host, host.view(), *result.previous);
-        if (states.empty()) return commit(bus, origin, result);
+        if (!states) return states.error();
+        if (states->empty()) return commit(bus, origin, result);
         // Apply the live bytes only to the copies. Record ordinary state
         // captures so replay never needs to ask the original plug-in.
         return bus.transact("Revise music take", origin, [&]() -> Result<json::Value> {
@@ -463,7 +457,7 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
             if (!made) return made.error();
             const auto id = *Id::parse((*made)["take"].asString());
             const auto chain = host.txn().get<model::Take>(id)->chain;
-            for (const auto& state : states) {
+            for (const auto& state : *states) {
                 if (state.index >= chain.size()) return stale();
                 host.txn().putBlob(state.hash, state.blob);
                 auto args =

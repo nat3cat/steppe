@@ -558,25 +558,44 @@ std::shared_ptr<const model::Blob> InstancePool::inactiveState(Id id,
     return old->second.blob;
 }
 
+Result<std::shared_ptr<const model::Blob>> InstancePool::currentState(
+    Id id, const model::FxInstance& fx) const {
+    if (auto state = inactiveState(id, fx)) return state;
+    const std::shared_ptr<const model::Blob> none;
+    const auto it = instances_.find(id);
+    if (fx.patch || it == instances_.end()) return none;
+    const auto& entry = it->second;
+    auto* player = entry.instance.get();
+    // A still-running old plan must never win over a deliberate change to
+    // the stored sound while the next plan prepares.
+    if (!player || player->failed() || entry.failure || player->info().semantic ||
+        entry.pluginId != fx.plugin.id || player->info().format != fx.plugin.format ||
+        entry.appliedState != (fx.state ? "blob:" + *fx.state : ""))
+        return none;
+    auto saved = player->saveState();
+    if (!saved) {
+        if (saved.error().code == "host.state.unsupported") return none;
+        return Error("fx.state",
+                     "could not read the current settings of " + id.str() + " (" +
+                         saved.error().message + ")",
+                     "/fx/" + id.str(),
+                     "check the plug-in and retry when it can save its settings");
+    }
+    if (saved->empty()) return none;
+    return std::make_shared<const model::Blob>(model::Blob{std::move(*saved)});
+}
+
 void InstancePool::releaseTakeFx(Id id, const Session& session) {
     const auto it = instances_.find(id);
     if (it == instances_.end()) return;
-    auto& entry = it->second;
     const auto& fx = session.fx.entry(id)->value;
-    // A plug-in need not signal a file or editor change before the
-    // switch. Park only its unsaved bytes, never its DSP or its window.
-    // Do not let a stale state beat an explicit model edit.
-    if (auto* player = entry.instance.get();
-        player && !player->failed() && !player->info().semantic && !fx->patch &&
-        entry.pluginId == fx->plugin.id &&
-        entry.appliedState == (fx->state ? "blob:" + *fx->state : "")) {
-        auto saved = player->saveState();
-        if (saved && !saved->empty() &&
-            (!fx->state || *fx->state != "sha256:" + sha256Hex(*saved))) {
-            inactive_[id] = {fx,
-                             std::make_shared<const model::Blob>(model::Blob{std::move(*saved)})};
-        }
-    }
+    // A plug-in need not signal a file or editor change before the switch.
+    // A failed save leaves this instance as the only owner of the settings.
+    // Keep it until a later attempt succeeds. Project save reports the error.
+    auto saved = currentState(id, *fx);
+    if (!saved) return;
+    if (*saved && (!fx->state || *fx->state != "sha256:" + sha256Hex((*saved)->data)))
+        inactive_[id] = {fx, std::move(*saved)};
     instances_.erase(it);
 }
 
