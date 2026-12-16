@@ -787,15 +787,17 @@ Choose **View → Music scores…**, or **Scores…** beside the controls in
 the Music window. Type a track, section or score name. If you can hear
 the note you want, stop there, select its track and choose **At playhead**.
 You might see two scores where one phrase rings over the next. Open one.
-The line in the strip shows where you stopped, even on a repeat. The
-ring marks a nearby strike. Click it to listen.
+The line in the strip shows where you stopped, even on a repeat. For
+recorded audio it follows the original tempo. The ring marks a nearby
+strike in the current code. Click it to listen.
 
 **Change several sections.** Open a written score. Right-click a slider
 (or focus it and press Shift+F10) and choose **Set in other scores…**.
 Enter the value. Check the old and new values beside each section. Similar
 sections on the track start ticked. A section with its own setting stays
-unticked until you include it. Click the box or use the arrow keys and
-Enter. A score with an unwritten draft stays out of the update.
+unticked until you include it. When you try another value, the last group
+starts ticked again, leaving out any takes that have since changed.
+Click the box or use the arrow keys and Enter. A score with an unwritten draft stays out of the update.
 
 **Bring an answer up to date.** When you move a note or lift the pedal
 later, the scores that read this performance keep their old copies.

@@ -1420,4 +1420,33 @@ TEST_CASE("music: strike turns stay visible in a saved score and an isolated aud
     CHECK(again["turns"] == made["turns"]);
     CHECK_FALSE(r.run("music.get", kItem)["modified"].asBool());
 }
+TEST_CASE("music: locate a strike in recorded audio before remapping it to today's tempo") {
+    Rig r;
+    r.run(
+        "music.write",
+        R"json({"track":"tr_1","position":4,"length":4,"source":"local v=instrument('Rod',sine(pitch)*decay(.1))\nplay(v,0,60,.5)\nplay(v,1,62,.5)\nplay(v,2,64,.5)\nplay(v,3,65,.5)"})json");
+    r.run("tempo.set", R"({"points":[{"beat":0,"bpm":60}]})");
+    const auto point = [&](double beat) {
+        return requireValue(r.bus->execute(
+            {"music.check", Value::object({{"item", "it_1"}, {"at", beat}}), origin}));
+    };
+    auto check = point(1.1);
+    REQUIRE(check["active_count"].asInt() == 1);
+    CHECK(check["source_beat"].asDouble() == doctest::Approx(2.2));
+    CHECK(check["source_frame"].asInt() == 105600);
+    CHECK(check["active"].at(0).find("pitch")->asInt() == 64);
+    check = point(2.1);
+    CHECK(check["active_count"].asInt() == 0);
+    CHECK(check["source_beat"].asDouble() == -1);
+    r.run("item.set", R"({"item":"it_1","loop":true})");
+    check = point(3.1);
+    CHECK(check["source_beat"].asDouble() == doctest::Approx(2.2));
+    REQUIRE(check["active_count"].asInt() == 1);
+    CHECK(check["active"].at(0).find("pitch")->asInt() == 64);
+    r.run("music.write", kItem);
+    check = point(1.1);
+    CHECK(check["source_beat"].asDouble() == doctest::Approx(1.1));
+    REQUIRE(check["active_count"].asInt() == 1);
+    CHECK(check["active"].at(0).find("pitch")->asInt() == 62);
+}
 }  // namespace

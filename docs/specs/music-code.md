@@ -392,7 +392,7 @@ setting a control to its current default returns it to following the code.
 
 | Action | Result |
 | --- | --- |
-| `music.check` | Timing, controls, instrument sizes, the 32 most expensive voice groups and the render budget. `outline:true` includes the first 1024 events in program order. `at` traces a beat in the visible item through its source mapping and returns a count and up to 64 active events. For audio and MIDI it includes `source_frame` and `source_beat` in the written phrase. The beat is −1 outside the source. Both event IDs and source lines start at 1. |
+| `music.check` | Timing, controls, instrument sizes, the 32 most expensive voice groups and the render budget. `outline:true` includes the first 1024 events in program order. `at` traces a beat in the visible item through its source mapping and returns a count and up to 64 active events. For audio and MIDI, `source_beat` locates the written phrase. The beat is −1 outside the source. For an existing audio take, follow the audible take's trim, warp, rate and loop through the actual media length, then use the recorded tempo map to recover that beat. Report `source_frame` and active events for the corresponding beat in the newly checked program. A change to harmony or code can change which events it contains. Both event IDs and source lines start at 1. |
 | `music.trace` | Measure one dry event or key by source operation. See [Inside one note](#inside-one-note). |
 | `music.preview` | Score alone, one dry `event`, an instrument `key` or the proposed change in the arrangement. By default a synchronous call returns an inline audio descriptor for MCP and a 48 kHz MP3 in `renders/auditions`. `preview:false` selects project-rate float WAV. `play:true` uses a prepared in-memory audition on the running device, optionally in a loop. A subsequent audition or Stop supersedes a pending one. |
 | `music.write` | New item on a channel, new channel with an item, or new active take on an existing item. Each write is one undo step. Earlier takes, including hand edits, remain available. |
@@ -773,7 +773,11 @@ origin before beat zero.
 A new score take gets independent copies of the active take's effects,
 take and effect envelopes, automation items and modulation routes, as
 for an ordinary take copy. In-mix preview uses the same operation in
-private. A new audio take can still use an earlier audio take's timing.
+private. Before copying a running take's effects, capture any readable
+opaque plug-in state on the model thread. The new copy receives those
+settings, even if the editor hasn't signalled a change yet. Replay uses
+the recorded state blobs. A new audio take can still use an earlier audio
+take's timing.
 Switching between audio and MIDI with take processing requires a new
 item. A plug-in or envelope added, removed or reordered during a job
 cannot redirect later edits. The commit records the object order and

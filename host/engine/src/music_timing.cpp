@@ -29,6 +29,25 @@ Status rememberTempo(model::MusicRecipe& recipe, const time::TimeMap& map, doubl
     return {};
 }
 
+namespace {
+Result<time::TimeMap> recordedTempo(const model::MusicRecipe& recipe) {
+    std::vector<time::TempoPoint> points;
+    for (const auto& p : recipe.tempo)
+        points.push_back({p.beat, p.bpm, p.ramp ? time::TempoShape::Ramp : time::TempoShape::Step});
+    return time::TimeMap::create(std::move(points), {{1, 4, 4}});
+}
+
+std::int64_t frameAt(const model::AudioWarpMap& warp, double elapsed, double rate, bool loop,
+                     std::int64_t frames) {
+    auto pos = time::samplesAt(warp.sourceAt(elapsed), rate);
+    if (loop && frames > 0) {
+        pos %= frames;
+        if (pos < 0) pos += frames;
+    }
+    return pos;
+}
+}  // namespace
+
 Status mapSource(Request& work, const model::Item& item, const model::Take& take) {
     const auto& s = work.snapshot;
     const auto span = model::itemSpan(s, item);
@@ -44,11 +63,7 @@ Status mapSource(Request& work, const model::Item& item, const model::Take& take
         if (recipe.tempo.empty())
             return Error("music.timing", "this take lacks its original tempo map", "/item",
                          "copy its source from music.get to a new item");
-        std::vector<time::TempoPoint> points;
-        for (const auto& p : recipe.tempo)
-            points.push_back(
-                {p.beat, p.bpm, p.ramp ? time::TempoShape::Ramp : time::TempoShape::Step});
-        auto old = time::TimeMap::create(std::move(points), {{1, 4, 4}});
+        auto old = recordedTempo(recipe);
         if (!old) return old.error();
         // Beat zero of the score may be hidden by a trim. Locate it first,
         // then transfer source coordinates through musical time. The item
@@ -128,12 +143,7 @@ struct SourceClock {
         return pos;
     }
     std::int64_t audioFrame(double elapsed) const {
-        auto pos = time::samplesAt(warp->sourceAt(elapsed), rate);
-        if (loop && frames > 0) {
-            pos %= frames;
-            if (pos < 0) pos += frames;
-        }
-        return pos;
+        return frameAt(*warp, elapsed, rate, loop, frames);
     }
     double audioBeat(std::int64_t pos) const {
         if (pos < 0 || pos >= frames) return -1;
@@ -152,13 +162,29 @@ struct SourceClock {
 SourceLocation sourceLocation(const Request& work, const music::Score& score, double beat) {
     const SourceClock clock(work, score);
     const auto& map = *clock.map;
+    double pos = clock.beatAt(beat);
     if (clock.warp) {
-        const auto frame =
-            clock.audioFrame(map.secondsAt(clock.start + beat) - map.secondsAt(clock.start));
-        return {frame, clock.audioBeat(frame)};
-    }
-    const auto pos = clock.beatAt(beat);
-    if (pos < 0 || pos >= clock.length) return {-1, -1.};
+        // Locate the *playing* recording first. The audition clock uses
+        // the remapped take, which may run for twice as long after an
+        // edit to the tempo. Only then locate this beat in the new score.
+        const auto elapsed = map.secondsAt(clock.start + beat) - map.secondsAt(clock.start);
+        const auto& take = *work.snapshot.takes.find(*work.previous);
+        const auto& recipe = *take.music;
+        const auto* media = work.snapshot.media.find(*take.source);
+        if (!media || media->sampleRate <= 0 || recipe.tempo.empty()) {
+            const auto frame = clock.audioFrame(elapsed);
+            return {frame, clock.audioBeat(frame)};
+        }
+        const auto frame = frameAt(model::AudioWarpMap(take), elapsed, media->sampleRate,
+                                   clock.loop, media->frames);
+        if (frame < 0 || frame >= media->frames) return {-1, -1.};
+        auto recorded = recordedTempo(recipe);
+        if (!recorded) return {-1, -1.};
+        pos = std::max(0., recorded->beatAt(recorded->secondsAt(recipe.origin) +
+                                            double(frame) / media->sampleRate) -
+                               recipe.origin);
+    } else if (pos < 0 || pos >= clock.length)
+        return {-1, -1.};
     return {time::samplesAt(map.secondsAt(clock.origin + pos), clock.rate) -
                 time::samplesAt(map.secondsAt(clock.origin), clock.rate),
             pos};

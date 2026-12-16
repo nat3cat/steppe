@@ -47,6 +47,10 @@ std::string fold(std::string text) {
     return text;
 }
 
+std::string identity(const json::Value& row) {
+    return str(row, "take") + "/" + str(row, "recipe_hash");
+}
+
 std::string countText(std::size_t n) { return std::to_string(n) + (n == 1 ? " score" : " scores"); }
 
 std::string partName(const model::Session& song, Id id) {
@@ -104,7 +108,6 @@ void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
     w_.amount->layout.width = SizeRule::fixed(110);
     w_.space = &header.emplace<ui::Node>("music.scores.gap");
     w_.amount->onChange = [this](const auto&) { check(); };
-    w_.amount->onSubmit = [this](const auto&) { editor_.panel_.root().focus(w_.list); };
     w_.location = &button(
         header, "music.scores.location", "At playhead", [this] { browse(mode_ == Mode::Song); },
         113);
@@ -114,7 +117,7 @@ void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
             if (writing_) return;
             if (!sameSong() || written_) return browse();
             if (mode_ == Mode::Here) return browse(true);
-            read();
+            read(true);
         },
         86);
     w_.back = &button(header, "music.scores.back", "Back to draft", [this] { back(); }, 118);
@@ -207,6 +210,7 @@ bool MusicScores::begin(Mode mode) {
     stopChecking();
     mode_ = mode;
     written_.reset();
+    redo_.reset();
     anchor_.reset();
     track_.reset();
     name_.clear();
@@ -325,15 +329,21 @@ bool MusicScores::Score::eligible() const {
     return !draft && partState != "missing" && partState != "unavailable";
 }
 
-void MusicScores::read() {
+void MusicScores::read(bool keepSelection) {
+    std::map<Id, std::pair<std::string, bool>> previous;
+    if (keepSelection && changing() && sameSong())
+        for (const auto& row : rows_)
+            previous.emplace(row.id, std::pair{identity(row.facts), row.ticked});
+    repeating_ = false;
     stopChecking();
     message_.clear();
     written_.reset();
+    redo_.reset();
     rows_.clear();
     project_ = editor_.app_.projectGeneration();
     branch_ = editor_.app_.versions().branch();
     const auto& song = editor_.app_.head();
-    version_ = song.version;
+    observed_ = version_ = song.version;
     stale_ = false;
 
     // The same command, order and revision guards as a client outside
@@ -421,13 +431,36 @@ void MusicScores::read() {
             rows_.clear();
             message_ = "The original score has changed. Reopen it to choose a control.";
         }
+        // Repeating the same move should keep the musician's exceptions.
+        // Equality of control values alone cannot distinguish the bridge.
+        if (last_.project == project_ && last_.branch == branch_ && last_.control == name_ &&
+            (last_.anchor == anchor_ || (anchor_ && last_.results.contains(*anchor_)))) {
+            for (const auto& row : rows_) {
+                const auto it = last_.results.find(row.id);
+                if (row.eligible() && it != last_.results.end() &&
+                    it->second == identity(row.facts))
+                    repeating_ = true;
+            }
+        }
         for (auto& s : rows_) {
             const bool related =
                 (!functions.empty() && functions == str(s.facts, "functions_hash")) ||
                 (!source.empty() && source == str(s.facts, "source_hash"));
-            s.ticked = s.eligible() && related && !s.adjusted;
+            const auto it = last_.results.find(s.id);
+            s.ticked = s.eligible() &&
+                       (repeating_ ? it != last_.results.end() && it->second == identity(s.facts)
+                                   : related && !s.adjusted);
         }
     }
+    for (auto& row : rows_) {
+        const auto it = previous.find(row.id);
+        if (it != previous.end() && it->second.first == identity(row.facts))
+            row.ticked = row.eligible() && it->second.second;
+    }
+    // Prefer the attack at a join to the previous section's release.
+    if (mode_ == Mode::Here)
+        std::stable_sort(rows_.begin(), rows_.end(),
+                         [](const Score& a, const Score& b) { return a.beat > b.beat; });
     filter();
     if (changing() && message_.empty()) check();
 }
@@ -567,8 +600,12 @@ void MusicScores::display() {
     static_cast<ScoreList*>(w_.list)->checkboxes = changing();
     w_.list->invalidate();
     std::string summary;
-    if (done)
+    if (done && !current())
+        summary = "This list shows an earlier update.";
+    else if (done)
         summary = "Updated " + countLabel + ". Return to the editor or undo the update here.";
+    else if (mode_ == Mode::Control && repeating_)
+        summary = "Your last group starts selected. Check the sections before updating again.";
     else if (mode_ == Mode::Control)
         summary =
             "Related scores start selected. Adjusted controls keep their settings unless you tick "
@@ -612,16 +649,20 @@ void MusicScores::display() {
         notice = message_;
     else if (!changing())
         notice = "Double-click a score or press Enter to edit it.";
-    else if (!count)
+    else if (!count && mode_ == Mode::Part && !rows_.empty() &&
+             std::all_of(rows_.begin(), rows_.end(),
+                         [](const auto& row) { return row.partState == "current"; }))
+        notice = "All these scores already use the latest notes and pedal.";
+    else if (!count && !rows_.empty())
         notice = "Tick a row or press Enter to include it.";
     else if (!job_.empty())
         notice = "Checking " + countLabel + "…";
     else if (ready_)
         notice = "Ready to update " + countLabel + " in one undo step.";
     if (!writing_ && !current())
-        notice = done          ? "A later edit is active. Use project history to undo the update."
-                 : !sameSong() ? "The project or branch changed. Choose All scores to start again."
-                               : "The song changed. Refresh and check your selection again.";
+        notice = !sameSong() ? "The project or branch changed. Choose All scores to start again."
+                 : done      ? "History has moved. Choose All scores to see the current takes."
+                             : "The song changed. Refresh and check your selection again.";
     w_.detail->setText(detail);
     w_.notice->setText(notice);
     w_.detail->hint.name = detail;
@@ -703,11 +744,27 @@ void MusicScores::cancel() {
     poll();
 }
 
-void MusicScores::reloadDraft() {
+void MusicScores::reloadDraft(bool before) {
     auto& d = editor_.draft_;
     if (!sameSong() || d.dirty || d.branch != branch_ || d.project != project_) return;
     for (const auto& item : rows_) {
         if (!item.ticked || (item.id != d.item && item.id != d.drawing)) continue;
+        // A fader or label edit after publication needn't leave a clean
+        // draft behind. An independent change to its take still matters.
+        if (!before && !current()) {
+            const auto* step = written_ ? editor_.app_.versions().version(*written_) : nullptr;
+            if (!step || !step->session) return;
+            const auto& head = editor_.app_.head();
+            if (d.item) {
+                const auto* atWrite = step->session->items.find(item.id);
+                const auto* now = head.items.find(item.id);
+                if (!atWrite || !now || now->activeTake != atWrite->activeTake) return;
+            } else {
+                const auto* atWrite = step->session->autoItems.find(item.id);
+                const auto* now = head.autoItems.find(item.id);
+                if (!atWrite || !now || now->music != atWrite->music) return;
+            }
+        }
         auto next = editor_.read(item.id.str());
         if (next) {
             editor_.load(std::move(*next), true);
@@ -724,8 +781,14 @@ void MusicScores::undo() {
         message_ = back.error().message;
         return display();
     }
-    reloadDraft();
-    read();
+    undone();
+}
+
+void MusicScores::undone() {
+    const auto step = written_;
+    reloadDraft(true);
+    read(true);
+    redo_ = step;
     message_ = mode_ == Mode::Part ? "Update undone. The MIDI item still has your edits."
                                    : "Update undone. The earlier settings are back.";
     display();
@@ -761,9 +824,17 @@ void MusicScores::poll() {
         if (write) {
             version_ = static_cast<std::uint64_t>(reply.find("version")->asInt());
             written_ = version_;
+            redo_.reset();
             const auto count = static_cast<std::size_t>(reply.find("written")->asInt());
             message_ = "Updated " + countText(count) + " in one undo step.";
-            if (current()) reloadDraft();
+            if (mode_ == Mode::Control) {
+                last_ = {project_, branch_, name_, anchor_, {}};
+                std::size_t i = 0;
+                for (const auto& row : rows_)
+                    if (row.ticked) last_.results[row.id] = identity(reply.find("scores")->at(i++));
+            }
+            reloadDraft();
+            observed_ = version_;
             for (auto& item : rows_)
                 if (item.ticked && mode_ == Mode::Part) item.info = "Updated";
         } else if (current()) {
@@ -793,7 +864,25 @@ void MusicScores::poll() {
 
 void MusicScores::sync() {
     poll();
-    if (visible() && !writing_ && !stale_ && !current()) {
+    if (!visible() || writing_) return;
+    const auto head = editor_.app_.head().version;
+    if (redo_ && sameSong() && *redo_ == head) {
+        reloadDraft(true);
+        read();
+        message_ = "Update restored. The new settings are back.";
+        return display();
+    }
+    if (written_ && sameSong() && observed_ != head) {
+        observed_ = head;
+        const auto* step = editor_.app_.versions().version(*written_);
+        if (step && !step->parents.empty() && step->parents.front() == head) return undone();
+        if (head == *written_) {
+            stale_ = false;
+            reloadDraft();
+            return display();
+        }
+    }
+    if (!stale_ && !current()) {
         stale_ = true;
         stopChecking();
         display();

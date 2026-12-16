@@ -2584,9 +2584,10 @@ shows start bar, section, channel or lane, kind, name and part status.
 Filter by typing. **At playhead** (`ui.music.at_playhead`) takes a
 snapshot of the arrange playhead, independent of the loop selection,
 and restricts the list to overlapping scores on the selected channel,
-or all channels without a selection. Include tails. Open the chosen
-score with the usual draft guard. For a clean score, check at the
-item-relative beat and show the mapped source beat. Jump to a sounding
+or all channels without a selection. Include tails and show the most
+recent start first. Open the chosen score with the usual draft guard.
+For a clean score, check at the item-relative beat and show the mapped
+source beat. For a recording use the tempo at the time of writing. Jump to a sounding
 strike or the nearest attack in a rest, or to the line that sets the
 curve. Do not audition until asked. If a strike lies beyond the first
 1,024 in the strip, say so.
@@ -2602,7 +2603,11 @@ even if the arrangement selection has moved. Preselect changed readings.
 Right-click or Shift+F10 on a written score's slider offers **Set in
 other scores…** on the same track or automation target. Preselect the
 unadjusted rows with the same source or the same functions before
-`-- @example`. Show the current and proposed values. Allow explicit
+`-- @example`. On a repeat from the same score or a member of the last
+group in this window, start with that group's unchanged takes and
+drawings instead. Scope that memory to the project, branch and control.
+An equally valued exception earns no tick by coincidence. Keep focus in
+the number field on Enter. Show the current and proposed values. Allow explicit
 selection of any other row with that control. In either update, keep
 a dirty draft and exclude its destination. Enter toggles a row. Leave
 Space to transport.
@@ -2611,10 +2616,12 @@ Use a transient `music.revise` job to check the whole selection after
 each change. Never split a selection over 32. Show row errors. Submit
 only a ready selection with the same guards, in a cancellable write
 job. Changing the project, branch or head invalidates a check. Require
-a new choice. Once submitted, the engine's own stale checks apply to
+a refresh before another write. Preserve ticks on unchanged takes and
+drawings when refreshing. Once submitted, the engine's own stale checks apply to
 the write. Closing the window drops the check and lets a write finish.
 Count the write as pending work on quit. A clean open score follows a
-successful update or its undo. **Undo update** must still be on the
+successful update or its undo even if a later mixer edit arrived before
+the job result. **Undo update** must still be on the
 same project and branch at the exact version returned by the write,
 including when a newer edit arrived before the result was polled.
 

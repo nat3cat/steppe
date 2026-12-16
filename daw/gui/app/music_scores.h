@@ -5,6 +5,7 @@
 #include <supple/json/value.h>
 #include <supple/model/ids.h>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -53,6 +54,13 @@ class MusicScores {
         bool draft = false, adjusted = false, ticked = false;
         bool eligible() const;
     };
+    struct ControlGroup {
+        std::uint64_t project = 0;
+        std::string branch, control;
+        std::optional<model::Id> anchor;
+        // Only the exact takes or drawings we just updated.
+        std::map<model::Id, std::string> results;
+    } last_;
     struct Widgets {
         ui::Node *page = nullptr, *editor = nullptr, *space = nullptr;
         ui::Label *title = nullptr, *summary = nullptr, *detail = nullptr, *notice = nullptr;
@@ -72,15 +80,16 @@ class MusicScores {
     std::vector<Score> rows_;
     std::vector<std::size_t> filtered_;
     std::string job_, message_;
-    std::optional<std::uint64_t> written_;
-    bool writing_ = false, ready_ = false, stale_ = false;
+    std::optional<std::uint64_t> written_, redo_;
+    bool writing_ = false, ready_ = false, stale_ = false, repeating_ = false;
+    std::uint64_t observed_ = 0;
     Value checked_;
 
     bool changing() const { return mode_ == Mode::Control || mode_ == Mode::Part; }
     bool sameSong() const;
     bool current() const;
     bool begin(Mode mode);
-    void read();
+    void read(bool keepSelection = false);
     void filter();
     void display();
     void paint(ui::Canvas& c, std::size_t i, const ui::Rect& r, bool selected);
@@ -94,6 +103,7 @@ class MusicScores {
     void stopChecking();
     void poll();
     void undo();
-    void reloadDraft();
+    void reloadDraft(bool before = false);
+    void undone();
 };
 }  // namespace supple::gui

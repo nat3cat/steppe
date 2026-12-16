@@ -3364,9 +3364,10 @@ TEST_CASE("music scores: find the right overlapping score and keep an unwritten 
     f.actions->invoke("ui.music.at_playhead");
     f.settle();
     REQUIRE(f.scores().count() == 2);
-    CHECK(f.text("music.scores.detail").find("Tines · 2") != std::string::npos);
-    f.r().key(SDLK_DOWN);
     CHECK(f.text("music.scores.detail").find("Tines · 3") != std::string::npos);
+    f.r().key(SDLK_DOWN);
+    CHECK(f.text("music.scores.detail").find("Tines · 2") != std::string::npos);
+    f.r().key(SDLK_UP);
     f.r().key(SDLK_RETURN);
     f.settle();
     CHECK(f.text("music.title") == "Tines · 3");
@@ -3417,6 +3418,43 @@ TEST_CASE("music scores: tone goes to the related sections only, with one guarde
     CHECK(f.music->draftKey().empty());
     REQUIRE(f.node("music.scores.undo").enabled);
     gui::test::snapshot(f.r(), "music-scores-applied.png");
+    SUBCASE("fine tune the same group without swallowing a player's exception") {
+        f.click("music.scores.back");
+        f.settle();
+        f.showTone();
+        f.fill("music.scores.amount", "0.7");
+        f.r().key(SDLK_RETURN);
+        f.r().key(SDLK_RETURN);
+        f.settle();
+        REQUIRE(f.text("music.scores.write") == "Update 2 scores");
+        f.click("music.scores.write");
+        f.settle();
+        CHECK(f.tone(0) == .7);
+        CHECK(f.tone(1) == .7);
+        CHECK(f.facts().at(2) == before.at(2));
+        CHECK(f.facts().at(3) == before.at(3));
+    }
+    SUBCASE("project undo while the sheet is open follows the original take") {
+        f.exec("history.undo");
+        f.settle();
+        CHECK(f.facts() == before);
+        CHECK(f.text("music.scores.notice").find("undone") != std::string::npos);
+        SUBCASE("another client restores the group") {
+            f.exec("history.redo");
+            f.settle();
+            CHECK(f.text("music.scores.notice").find("restored") != std::string::npos);
+            f.click("music.scores.back");
+            f.settle();
+            CHECK(f.text("music.ctrl.1.value") == "0.76");
+            CHECK(f.node("music.write").enabled);
+            return;
+        }
+        SUBCASE("leave it undone") {}
+        f.click("music.scores.back");
+        f.settle();
+        CHECK(f.text("music.ctrl.1.value") == "0.4");
+        CHECK(f.node("music.write").enabled);
+    }
     SUBCASE("clean draft follows the new take") {
         f.click("music.scores.back");
         f.settle();
@@ -3720,4 +3758,68 @@ TEST_CASE("music scores: browse every page and refuse to split a large selection
     CHECK(f.node("music.scores.write").enabled);
 }
 
+TEST_CASE("music scores: stopping on a recording traces the note heard before a tempo edit") {
+    Song f;
+    if (!f.music) return;
+    f.exec("music.write",
+           Value::object({{"new_track", true},
+                          {"position", 4},
+                          {"length", 4},
+                          {"source",
+                           "local "
+                           "v=instrument('Rod',sine(pitch)*decay(.1))\nplay(v,0,60,.5)\nplay(v,1,"
+                           "62,.5)\nplay(v,2,64,.5)\nplay(v,3,65,.5)"}}));
+    f.exec("tempo.set", requireValue(json::parse(R"({"points":[{"beat":0,"bpm":60}]})")));
+    f.music->playhead = [] { return 5.1; };
+    f.actions->invoke("ui.music.at_playhead");
+    f.settle();
+    f.click("music.scores.edit");
+    f.settle();
+    CHECK(f.code().caretLineColumn().first == 4);
+    CHECK(f.app->auditionStatus().path.empty());
+}
+
+TEST_CASE("music scores: refresh after an unrelated edit keeps my choices") {
+    Song f;
+    if (!f.music) return;
+    f.tines();
+    REQUIRE(f.music->open("it_1"));
+    f.settle();
+    f.showTone();
+    f.fill("music.scores.amount", ".67");
+    f.r().focus(&f.scores());
+    f.r().key(SDLK_RETURN);
+    f.settle();
+    REQUIRE(f.text("music.scores.write") == "Update 1 score");
+    f.exec("track.set", Value::object({{"track", "tr_1"}, {"name", "Tines"}}));
+    f.settle();
+    f.click("music.scores.refresh");
+    f.settle();
+    REQUIRE(f.text("music.scores.write") == "Update 1 score");
+    f.click("music.scores.write");
+    f.settle();
+    CHECK(f.tone(0) == .4);
+    CHECK(f.tone(1) == .67);
+    CHECK(f.tone(2) == .25);
+}
+
+TEST_CASE("music scores: keep up with an intervening edit when returning to a clean take") {
+    Song f;
+    if (!f.music) return;
+    f.tines();
+    REQUIRE(f.music->open("it_1"));
+    f.settle();
+    f.showTone();
+    f.fill("music.scores.amount", ".73");
+    f.settle();
+    f.click("music.scores.write");
+    f.exec("job.wait", Value::object({{"job", f.music->jobId()}}));
+    f.exec("track.set", Value::object({{"track", "tr_1"}, {"name", "My Tines"}}));
+    f.settle();
+    CHECK_FALSE(f.node("music.scores.undo").enabled);
+    f.click("music.scores.back");
+    f.settle();
+    CHECK(f.text("music.ctrl.1.value") == "0.73");
+    CHECK(f.node("music.write").enabled);
+}
 }  // namespace
