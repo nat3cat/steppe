@@ -64,6 +64,6 @@ local endword = words[#words]
 local h = endword.key
 local left = beat_at(endword.stop)
 local enter = left + .24
-assert(enter + 4.88 <= beats, "Let the singer finish by beat 6.88 to leave time for the reply")
+assert(enter + 4.66 <= beats, "Leave at least 4.9 beats after the last vowel for the reply")
 report("Last", h, left, enter)
 report("Words", words)

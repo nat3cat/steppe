@@ -189,6 +189,9 @@ def check_endings(run):
         if abs(last(third, 61) - beats) > .02:
             raise AssertionError("The band missed a held note at the cut")
     last(sing("play(sine(pitch),0,60,1,.4)\nplay(sine(pitch),2,66,1,.05)"), 66)
+    second = sing(source("lead"), Flight=2, Late=.4, Stay=.55, Step=-2, Depth=.65)
+    last(second, 69)
+    run("music.check", input=second, source=source("reed"), controls=dict(Flight=2), length=12)
     fourth = sing(source("lead"), Flight=4, Late=.4, Stay=.55, Open=.392,
                   Air=.224, Depth=1.081, Flutter=.27, Lean=-.52)
     last(fourth, 59)

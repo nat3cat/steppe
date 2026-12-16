@@ -73,9 +73,9 @@ several times near the end to allow for vibrato. The end of a trimmed
 take counts as a breath too.
 
 Try a solo line with gaps between the words. Let the last vowel settle
-and leave a little over five beats for the answer. With a very joined
-line or a lot of room sound, the echo can hear several syllables as
-one. Open an answer, click **Report…** and check `Last` for the MIDI
+and leave five beats for the answer. A very quiet last note may be
+missed. With a joined line or a lot of room sound, the echo can hear
+several syllables as one. Open an answer, click **Report…** and check `Last` for the MIDI
 key, end beat and reply beat. `Words` holds the individual readings.
 
 The [echo](hall.lua) cuts the last two syllables into pieces. The

@@ -22,16 +22,20 @@ end
 play(reed,enter+.89,h-12,2.15,{gain=.105,pan=-.21})
 play(reed,enter+1.63,h-(f==1 and 9 or 5),1.39,{gain=.096,pan=.33})
 play(reed,enter+3.1,h-12,.44,{gain=.109,pan=-.13})
+-- If she held the last vowel, breathe out a little sooner.
+local function finish(at, key, span, gain, pan)
+    play(reed,enter+at,key,math.min(span, beats-enter-at-.01),{gain=gain,pan=pan})
+end
 if f==3 then
     play(reed,enter+3.56,h-9,.25,{gain=.107,pan=.18})
     play(reed,enter+3.84,h-7,.21,{gain=.084,pan=-.2})
-    play(reed,enter+4.13,h-5,.65,{gain=.118,pan=.21})
+    finish(4.13,h-5,.65,.118,.21)
 elseif f<3 then
     play(reed,enter+3.71,h-14,.51,{gain=.114,pan=.14})
-    play(reed,enter+4.27,h-17,.55,{gain=.085,pan=-.06})
+    finish(4.27,h-17,.55,.085,-.06)
 else
-    play(reed,enter+4.46,h,math.min(.68, beats-enter-4.47),{gain=.043,pan=.14})
+    finish(4.46,h,.68,.043,.14)
     play(reed,enter+3.79,h-14,.79,{gain=.097,pan=-.23})
-    play(reed,enter+3.88,h-7,1,{gain=.058,pan=.32})
+    finish(3.88,h-7,1,.058,.32)
 end
 room(1.87,.29)
