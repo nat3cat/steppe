@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
+#include <array>
 #include <functional>
 #include "supple/json/value.h"
 #include "supple/ui/widgets.h"
@@ -16,6 +17,9 @@ class MusicInside final : public ui::Node {
     std::function<void(int line)> onSource;
     std::function<void(Listen how, std::string address)> onListen;
     std::function<void()> onPage;
+    std::function<void(std::string stage, std::string op)> onTry;
+    std::function<void()> onLeave;
+    std::function<void(json::Value edit)> onUse;
     bool onKey(const ui::KeyEvent& e) override;
     ui::Node* list() const;
     bool detail() const;
@@ -26,11 +30,28 @@ class MusicInside final : public ui::Node {
     void display(const json::Value& path);
     void playhead(double fraction);
 
+    bool comparing(std::string_view stage) const;
+    bool onChoice(const ui::Node* node) const;
+    void leave();
+    void rendering(std::string_view operation);
+    void heard(const json::Value* edit, bool temporaryWord);
+    void measured(const json::Value* path);
+    void interrupted(std::string message = {});
+
   private:
     struct Stages;
     Stages* stages_;
     ui::Label *title_, *count_, *info_;
     ui::Button *details_, *back_, *next_, *dry_, *tap_, *without_, *second_, *line_;
+    ui::Node *controls_, *choices_;
+    ui::Button *change_, *use_;
+    std::array<ui::Button*, 4> options_{};
+    int selected_ = 0;
+    std::string comparison_;
+    json::Value edit_;
+    void choose();
+    void hear(int index);
+    void use();
     void update();
     void move(int page);
     void play(Listen how, int slot = 0);

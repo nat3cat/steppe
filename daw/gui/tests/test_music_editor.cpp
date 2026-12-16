@@ -5501,4 +5501,323 @@ TEST_CASE("music files: a cancelled or late answer to the File dialog cannot sta
     }
     CHECK(f.music->jobId().empty());
 }
+
+const std::string stageTune = R"lua(local colour=knob("Colour",.42,0,1)
+local bow=sine(pitch)
+local voice=lowpass(bow,500+colour*2400,2.2)*adsr(.01,0,.8,.12)
+local a=instrument("String",voice,{words={open={Colour=.2}}})
+local b=instrument("Echo",voice*.3)
+play(a,phrase([[1: C4:q(open) E4:q G4:h]]))
+play(b,2,"C3",1))lua";
+
+struct InsideStudio : Studio {
+    explicit InsideStudio(bool small = false, bool audio = true) : Studio(audio, small) {}
+    void inspect(std::string source = stageTune) {
+        create();
+        type(source);
+        settle();
+        REQUIRE(node("music.inside").visible);
+        click("music.inside");
+        settle();
+        REQUIRE(node("music.trace").visible);
+    }
+    void compare() {
+        click("music.trace.change");
+        frame();
+        REQUIRE(node("music.trace.choices").visible);
+        CHECK_FALSE(node("music.trace.use").enabled);
+    }
+    void bandpass() {
+        click("music.trace.option.1");
+        settle();
+        INFO(diagnostic("music.status"));
+        REQUIRE(node("music.trace.use").enabled);
+    }
+    void reach(std::string_view name) {
+        r().focus(&node("music.trace.rows"));
+        r().key(SDLK_HOME, 0);
+        for (int i = 0; i < 20 && !text("music.trace.rows").starts_with(name); ++i)
+            r().key(SDLK_DOWN, 0);
+        REQUIRE(text("music.trace.rows").starts_with(name));
+        frame();
+    }
+};
+
+TEST_CASE("music stage: hear a filter change shared by two instruments and keep it in the draft") {
+    InsideStudio f;
+    if (!f.music) return;
+    f.inspect();
+    const auto head = f.app->head().version;
+    const auto draft = f.music->draftKey();
+    const auto before = f.text("music.trace.rows");
+    REQUIRE(before.starts_with("Low-pass"));
+    CHECK(f.text("music.trace.change") == "Try filter…");
+    f.compare();
+    CHECK(f.text("music.trace.option.0") == "Low-pass");
+    CHECK(f.text("music.trace.option.1") == "Band-pass");
+    CHECK(f.text("music.trace.option.2") == "High-pass");
+    CHECK_FALSE(f.node("music.trace.option.3").visible);
+    f.bandpass();
+    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.text("music.trace.rows").starts_with("Band-pass"));
+    CHECK(f.text("music.trace.info").find("4 notes") != std::string::npos);
+    CHECK(f.text("music.trace.info").find("2 instruments") != std::string::npos);
+    CHECK(f.text("music.trace.info").find("Echo, String") != std::string::npos);
+    CHECK(f.text("music.trace.title").find("C4") != std::string::npos);
+    CHECK(f.text("music.trace.title").find("(open)") != std::string::npos);
+    CHECK(f.node("music.status").hint.name.find("bandpass") != std::string::npos);
+    CHECK(f.text("music.status").find("Peak") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-stage-filter.png");
+    f.click("music.trace.option.2");
+    f.settle();
+    CHECK(f.text("music.trace.rows").starts_with("High-pass"));
+    CHECK(f.text("music.trace.info").find("Low-pass → High-pass") != std::string::npos);
+    f.r().key(SDLK_D, 0);
+    f.settle();
+    CHECK_FALSE(f.node("music.trace.use").enabled);
+    CHECK(f.text("music.trace.rows") == before);
+    f.bandpass();
+    CHECK(f.code().text() == stageTune);
+    CHECK(f.app->head().version == head);
+    CHECK(f.music->draftKey() == draft);
+    f.click("music.trace.use");
+    f.settle();
+    REQUIRE(f.code().visible);
+    auto after = stageTune;
+    after.replace(after.find("lowpass"), 7, "bandpass");
+    CHECK(f.code().text() == after);
+    auto [start, end] = f.code().selection();
+    CHECK(f.code().text().substr(start, end - start) == "bandpass");
+    CHECK(f.music->draftKey() != draft);
+    CHECK(f.r().focused() == &f.code());
+    gui::test::snapshot(f.r(), "music-stage-used.png");
+    for (int i = 0; i < 2; ++i) {
+        f.r().key(SDLK_Z, ui::kCtrl);
+        f.settle();
+        CHECK(f.code().text() == stageTune);
+        f.r().key(SDLK_Z, ui::kCtrl | ui::kShift);
+        f.settle();
+        CHECK(f.code().text() == after);
+    }
+    CHECK(f.app->head().version == head);
+    f.click("music.inside");
+    f.settle();
+    CHECK(f.text("music.trace.rows").starts_with("Band-pass"));
+}
+
+TEST_CASE("music stage: compare waves from the small window with the keyboard alone") {
+    InsideStudio f(true);
+    if (!f.music) return;
+    f.inspect();
+    f.reach("Sine");
+    CHECK(f.text("music.trace.change") == "Try wave…");
+    f.r().key(SDLK_F, 0);
+    f.frame();
+    REQUIRE(f.node("music.trace.choices").visible);
+    auto line = f.node("music.trace.choices").bounds();
+    for (const auto* id : {"option.0", "option.1", "option.2", "option.3", "use", "back"}) {
+        auto box = f.node(std::string("music.trace.") + id).bounds();
+        CHECK(box.x >= line.x);
+        CHECK(box.right() <= line.right() + 1);
+        CHECK(box.w > 55);
+    }
+    f.r().key(SDLK_LEFT, 0);
+    f.settle();
+    CHECK(f.text("music.trace.info").find("Sine → Square") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-stage-wave.png");
+    f.r().key(SDLK_ESCAPE, 0);
+    f.frame();
+    CHECK_FALSE(f.node("music.trace.choices").visible);
+    CHECK(f.node("music.trace").visible);
+    CHECK(f.code().text() == stageTune);
+    f.r().key(SDLK_F, 0);
+    f.r().key(SDLK_RIGHT, 0);
+    f.settle();
+    REQUIRE(f.node("music.trace.use").enabled);
+    f.r().key(SDLK_RETURN, 0);
+    f.settle();
+    CHECK(f.code().text().find("triangle(pitch)") != std::string::npos);
+    CHECK(f.code().text().find("lowpass(bow") != std::string::npos);
+}
+
+TEST_CASE("music stage: a loop that builds several filters is left alone") {
+    InsideStudio f;
+    if (!f.music) return;
+    std::string src = "for i=1,2 do emit(lowpass(sine(i*150),500),i,.5) end";
+    f.inspect(src);
+    f.compare();
+    f.click("music.trace.option.1");
+    f.settle();
+    CHECK_FALSE(f.node("music.trace.use").enabled);
+    CHECK(f.text("music.trace.info").find("also change") != std::string::npos);
+    CHECK(f.code().text() == src);
+    f.click("music.trace.back");
+    f.frame();
+    CHECK(f.r().focused() == &f.node("music.trace.rows"));
+    f.click("music.trace.dry");
+    f.settle();
+    CHECK(f.app->auditionStatus().playing);
+}
+
+TEST_CASE("music stage: a comparison never outlives its address or the job that replaced it") {
+    InsideStudio f;
+    if (!f.music) return;
+    f.inspect();
+    f.compare();
+    f.bandpass();
+    auto use = dynamic_cast<ui::Button&>(f.node("music.trace.use")).onClick;
+    SUBCASE("another row") {
+        f.r().key(SDLK_UP, 0);
+        f.frame();
+        CHECK_FALSE(f.node("music.trace.choices").visible);
+    }
+    SUBCASE("tempo change before a frame") {
+        f.exec("tempo.set", requireValue(json::parse(R"({"points":[{"beat":0,"bpm":80}]})")));
+    }
+    SUBCASE("code") {
+        f.click("music.inside");
+        f.frame();
+        CHECK(f.code().visible);
+    }
+    SUBCASE("leave during the next comparison") {
+        f.click("music.trace.option.2");
+        auto job = f.music->jobId();
+        REQUIRE_FALSE(job.empty());
+        CHECK_FALSE(f.node("music.trace.use").enabled);
+        f.r().key(SDLK_ESCAPE, 0);
+        f.settle();
+        CHECK_FALSE(f.dispatcher->jobs().status(job));
+        CHECK_FALSE(f.app->auditionStatus().playing);
+    }
+    SUBCASE("stop while the new choice is rendering") {
+        f.click("music.trace.option.2");
+        REQUIRE_FALSE(f.music->jobId().empty());
+        f.click("music.preview");
+        f.settle();
+        CHECK_FALSE(f.node("music.trace.use").enabled);
+    }
+    SUBCASE("a newer comparison wins even before the first poll") {
+        f.click("music.trace.option.2");
+        f.click("music.trace.option.0");
+        f.settle();
+        CHECK_FALSE(f.node("music.trace.use").enabled);
+        CHECK(f.text("music.trace.info").find("As written") != std::string::npos);
+    }
+    use();
+    f.settle();
+    CHECK(f.code().text() == stageTune);
+}
+
+TEST_CASE(
+    "music stage: a changed wave reaches just this track with the same touch, hold and knob") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f(true);
+    if (!f.music) return;
+    auto fx = f.addVoice()["fx"], other = f.addVoice()["fx"];
+    f.setRing(fx, .42);
+    auto initial = f.read(fx), twin = f.read(other);
+    const auto version = f.app->head().version;
+    f.openVoice(fx);
+    auto keys = f.node("music.keys").bounds();
+    const ui::Point at{keys.x + keys.w * .55f, keys.y + keys.h * .72f};
+    f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = at, .button = 1});
+    f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = at, .button = 1});
+    f.settle();
+    f.click("music.hold");
+    f.choose("2 s");
+    f.settle();
+    f.click("music.inside");
+    f.settle();
+    REQUIRE(f.text("music.trace.rows").starts_with("Sine"));
+    f.click("music.trace.change");
+    f.frame();
+    f.click("music.trace.option.1");
+    f.settle();
+    REQUIRE(f.node("music.trace.use").enabled);
+    CHECK(f.text("music.trace.info").find("Glass") != std::string::npos);
+    CHECK(f.text("music.trace.info").find("0 notes") == std::string::npos);
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(2.002));  // 2 ms release
+    CHECK(f.node("music.status").hint.name.find("Velocity 0.81") != std::string::npos);
+    auto sound = [&] {
+        f.manualBackend->run(33);
+        f.app->tick();
+        f.frame();
+        const auto end = f.manualBackend->cycles() * 256;
+        const auto& samples = f.manualBackend->capture().channels[0];
+        return std::vector<float>(samples.begin() + end - 1024, samples.begin() + end);
+    };
+    auto tried = sound();
+    CHECK(*std::max_element(tried.begin(), tried.end()) > .01f);
+    gui::test::snapshot(f.r(), "music-stage-player.png");
+    f.click("music.trace.use");
+    f.settle();
+    CHECK(f.code().text().find("triangle(pitch)") != std::string::npos);
+    CHECK(f.music->draftKey() != "");
+    CHECK(f.text("music.ctrl.1.value") == "0.42");
+    CHECK(f.read(fx) == initial);
+    CHECK(f.app->head().version == version);
+    f.click("music.preview");
+    f.settle();
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(2.002));  // 2 ms release
+    CHECK(f.node("music.status").hint.name.find("Velocity 0.81") != std::string::npos);
+    const auto applied = sound();
+    float difference = 0;
+    for (std::size_t i = 0; i < tried.size(); ++i)
+        difference = std::max(difference, std::abs(applied[i] - tried[i]));
+    CHECK(difference < 2.e-7f);  // compare at the device, including the running mixer
+
+    f.click("music.write");
+    f.settle();
+    CHECK(f.app->head().version == version + 1);
+    auto saved = f.read(fx);
+    CHECK(saved["source"].asString() == f.code().text());
+    CHECK(saved["fx_hash"] != initial["fx_hash"]);
+    CHECK(saved["controls"] == initial["controls"]);
+    CHECK(f.read(other) == twin);
+    f.exec("history.undo");
+    CHECK(f.read(fx) == initial);
+}
+
+TEST_CASE("music stage: changing a filter during a word audition only writes the filter") {
+    InsideStudio f;
+    if (!f.music) return;
+    auto source = stageTune;
+    source.replace(source.find("open={Colour=.2}"), std::string_view("open={Colour=.2}").size(),
+                   "open={Colour=.2},shut={Colour=-.2}");
+    f.inspect(source);
+    f.click("music.note.next");
+    f.settle();
+    REQUIRE(f.text("music.trace.title").find("(shut)") != std::string::npos);
+    REQUIRE(f.node("music.note.use").enabled);
+    f.compare();
+    f.bandpass();
+    CHECK(f.text("music.trace.info").find("Sound only") != std::string::npos);
+    CHECK(f.node("music.status").hint.name.find("(shut)") != std::string::npos);
+    SUBCASE("return to the word comparison") {
+        f.click("music.trace.back");
+        f.settle();
+        REQUIRE(f.node("music.note.use").enabled);
+        f.click("music.note.use");
+        source.replace(source.find("(open)"), 6, "(shut)");
+    }
+    SUBCASE("apply the sound") {
+        f.click("music.trace.use");
+        source.replace(source.find("lowpass"), 7, "bandpass");
+    }
+    f.settle();
+    CHECK(f.code().text() == source);
+}
+
+TEST_CASE("music stage: with audio off the inspector never offers an unheard edit") {
+    InsideStudio f(true, false);
+    if (!f.music) return;
+    f.inspect();
+    f.compare();
+    f.click("music.trace.option.1");
+    f.settle();
+    CHECK_FALSE(f.node("music.trace.use").enabled);
+    CHECK(f.text("music.trace.info").find("Preparing") == std::string::npos);
+    CHECK(f.code().text() == stageTune);
+}
+
 }  // namespace

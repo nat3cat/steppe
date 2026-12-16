@@ -15,6 +15,18 @@ bool MusicEditor::inspecting() const { return w_.inside && w_.inside->visible; }
 
 void MusicEditor::wireInspector() {
     w_.inside->onPage = [this] { trace(); };
+    w_.inside->onTry = [this](std::string stage, std::string operation) {
+        auto r = strike_;
+        r.stage = std::move(stage);
+        r.operation = std::move(operation);
+        request(std::move(r));
+    };
+    w_.inside->onLeave = [this] {
+        if (measuringTrial_) cancelTrace();
+        if (job_ ? !job_->request.stage.empty() : !audition_.stage.empty() && !playing_.empty())
+            stop();
+    };
+    w_.inside->onUse = [this](Value edit) { useStage(std::move(edit)); };
     w_.inside->onSource = [this](int line) {
         if (line)
             jump(line);
@@ -98,6 +110,7 @@ void MusicEditor::inspect(Request strike) {
 // Measuring a note does not replace or reserve an audition. A preview may
 // finish before the waveforms, and a trace must not take the device from it.
 void MusicEditor::cancelTrace() {
+    measuringTrial_ = false;
     if (traceJob_.empty()) return;
     bus_.jobs().release(traceJob_);
     traceJob_.clear();
@@ -116,15 +129,24 @@ void MusicEditor::trace() {
     w_.phrase->setSelectedEvent(strike_.event);
     refresh();
     w_.inside->pending();
+    measurePath();
+}
+
+void MusicEditor::measurePath(const Value* patch) {
     auto args = arguments();
     if (!args) return;
     addStrike(*args, strike_);
+    if (patch) (*args)["patch"] = *patch;
     (*args)["bins"] = 128;
     (*args)["detail"] = w_.inside->detail();
     (*args)["first"] = w_.inside->first();
     (*args)["limit"] = 64;
     auto result = bus_.execute({"music.trace", std::move(*args), kOrigin});
-    if (!result) return w_.inside->failed(result.error().message);
+    if (!result) {
+        if (patch) return w_.inside->measured(nullptr);
+        return w_.inside->failed(result.error().message);
+    }
+    measuringTrial_ = patch != nullptr;
     traceJob_ = str(*result, "job");
 }
 
@@ -132,8 +154,10 @@ void MusicEditor::pollTrace() {
     if (traceJob_.empty()) return;
     auto work = bus_.jobs().status(traceJob_);
     if (work && str(*work, "status") == "running") return;
+    const bool trial = measuringTrial_;
     cancelTrace();
     if (!inspecting()) return;
+    if (trial) return w_.inside->measured(work ? work->find("result") : nullptr);
     if (!work) return w_.inside->failed(work.error().message);
     if (const auto* error = work->find("error")) {
         w_.inside->failed(str(*error, "message") + "    " + str(*error, "hint"));
@@ -145,4 +169,47 @@ void MusicEditor::pollTrace() {
         w_.inside->failed("Measurement cancelled");
 }
 
+void MusicEditor::heardStage(const Job& job, const Value& result, std::string& info) {
+    const auto& r = job.request;
+    if (!inspecting() || !checked_ || conflict_ || !valid() || job.revision != revision_ ||
+        !w_.inside->comparing(r.stage) || r.event != strike_.event || r.key != strike_.key ||
+        r.noteWord != strike_.noteWord)
+        return;
+    auto* edit = result.find("stage_edit");
+    w_.inside->heard(edit, r.noteWord.has_value());
+    if (!edit) return;
+    info = "Trying " + r.operation + "    ·    " + info;
+    measurePath(edit->find("patch"));
+}
+
+// The inspector discards its offer on every new measurement, strike or
+// choice. Check the exact draft bytes again after following project edits.
+void MusicEditor::useStage(Value edit) {
+    follow();
+    if (!inspecting() || !checked_ || job_ || conflict_ || !valid() ||
+        !w_.inside->comparing(audition_.stage) || w_.code->adjusting() ||
+        draft_.source != checkedSource_ || w_.code->text() != draft_.source)
+        return;
+    const auto& token = edit.find("patch")->at(0);
+    const auto start = sourceOffset(draft_.source, static_cast<int>(token.find("line")->asInt()),
+                                    static_cast<int>(token.find("column")->asInt()));
+    const auto before = str(token, "old"), after = str(token, "new");
+    if (start == draft_.source.npos || draft_.source.compare(start, before.size(), before) ||
+        after != audition_.operation)
+        return;
+    clearWordEdit();
+    auto replay = strike_;
+    if (replay.event) replay.eventLine = eventLine(replay.event);
+    showCode();
+    remember();
+    undo_.back().tune = replay;
+    draft_.source.replace(start, before.size(), after);
+    w_.code->setText(draft_.source);
+    w_.code->setCaret(start);
+    w_.code->setCaret(start + after.size(), true);
+    changed();
+    if (due_) due_ = Clock::now();
+    strike_ = replay;
+    status("In draft    " + before + " → " + after);
+}
 }  // namespace supple::gui

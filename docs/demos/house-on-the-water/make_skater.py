@@ -99,6 +99,28 @@ def change_one_note(run, item):
         raise AssertionError("The first take should be back")
 
 
+def try_another_body(run, score):
+    # Hear the sound of a different body on the very same bow stroke.
+    # A change to its filter reaches both parts, including the high E.
+    strike = dict(item=score, key=59, word="climb", hold=2, velocity=.75)
+    path = run("music.trace", **strike, limit=64)
+    body = next(stage for stage in path["stages"] if stage["op"] == "lowpass")
+    listen = dict(**strike, preview=False, include_audio=False)
+    original = digest(run("music.preview", **listen))
+    sounds = {original}
+    for op in ("bandpass", "highpass"):
+        trial = run("music.preview", **listen, swap=dict(stage=body["id"], op=op))
+        edit = trial["stage_edit"]
+        if edit["events"] != 37 or edit["instruments"] != ["Skater"]:
+            raise AssertionError(edit)
+        written = run("music.preview", **listen, patch=edit["patch"])
+        if digest(written) != digest(trial):
+            raise AssertionError("The filter in the draft should sound exactly as auditioned")
+        sounds.add(digest(trial))
+    if len(sounds) != 3 or digest(run("music.preview", **listen)) != original:
+        raise AssertionError("Three different sounds should leave the bow as written")
+
+
 def build(engine: Path, path: Path):
     with session(engine, path, create=True) as run:
         score, roll, first = write(run)
@@ -110,6 +132,7 @@ def build(engine: Path, path: Path):
             # The penultimate bin is inside the hold. The last includes the release.
             if max(map(abs, output["bins"][-2])) < .005 or trace["peak"] >= 1:
                 raise AssertionError(f"Check the sustained bow on MIDI key {key}")
+        try_another_body(run, score)
         transfer(run, "music.bring")
         run("branch.switch", name="Keys")
         if mix(run, "Keyboard", path.with_suffix(".wav")) != first:

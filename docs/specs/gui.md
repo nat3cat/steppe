@@ -2984,6 +2984,24 @@ undo history intact. A changed setting gets a fresh measurement. Enter
 or clicking the line number returns to the source site. Escape in the
 path returns to the code without moving the caret.
 
+When a stage has alternatives, show **Try wave…** for an oscillator
+or **Try filter…**. F opens a row of choices in the same space as the
+listening buttons. Put the written operation first. Click a choice or
+use Left and Right to hear the full dry strike with `music.preview`
+and `swap` ([ADR-0145](../decisions/0145-changing-a-stage.md)). D plays
+the original and Space repeats the selection. Keep the same touch,
+duration, word and separate turns throughout.
+
+Once the audition starts, show the change with the affected note count
+and instruments. Measure the trial with a separate trace of the proposed
+patch. Keep the written path's addresses for subsequent choices. Allow
+**Use in draft** or Enter only after a successful trial and only while
+the same draft and strike are current. Select the replacement in the
+source as one local undo step. A temporary word stays out of that edit.
+Back, Escape or switching rows ends the comparison. Release obsolete
+measurements and previews on leaving. If a call cannot be changed on its
+own, explain why and keep the original available.
+
 When an instrument has no written events, label the button **Inside key**
 and give the phrase strip's space to the code or signal path. Show the
 strip and **Inside note** again when the player adds a phrase.

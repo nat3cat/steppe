@@ -51,6 +51,19 @@ and try **climb** and **fall** on that same key. **Inside key** shows
 how the sound changes through the stroke and the release. For a live
 track, choose **Make playable… → New instrument track**.
 
+## Give the bow a different body
+
+In **Inside key**, select **Low-pass**. Click **Try filter…**. Hear
+**Low-pass**, **Band-pass**, then **High-pass** on B3 with **climb**.
+The bow keeps moving through the same two seconds of low A. Listen
+for the grain that survives when the body of the note falls away.
+
+Try it on the **main** branch's written part too. The editor shows
+that all 37 notes share this filter. **Use in draft** selects the
+changed word in the code. Listen to the two parts together before
+writing. You can undo the draft edit and the song keeps playing as
+before. The separate instrument on **Keys** keeps its own sound.
+
 ## Build it from the two scores
 
 Run this from the repository root with a dev build including Script

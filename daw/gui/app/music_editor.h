@@ -124,6 +124,7 @@ class MusicEditor {
         bool locate = false;
         std::optional<Opening> opening = {};
         std::optional<std::string> noteWord = {};  // absent means as written, empty means plain
+        std::string stage = {}, operation = {};    // original stage ID and proposed operation
         bool compareWord = false;  // commit the trial to the picker only after playback starts
     };
     struct Change {
@@ -279,6 +280,9 @@ class MusicEditor {
     void cancelTrace();
     void trace();
     void pollTrace();
+    void measurePath(const Value* patch = nullptr);
+    void useStage(Value edit);
+    void heardStage(const Job& job, const Value& result, std::string& info);
     void hearChange();
     void run(Request request);
     void stop();
@@ -313,6 +317,7 @@ class MusicEditor {
     std::optional<WordEdit> wordEdit_;
     std::string wordEditReason_;
     std::string traceJob_;
+    bool measuringTrial_ = false;
     std::string checkedSource_;
     std::uint64_t takeRev_ = 0, itemRev_ = 0, sourceRev_ = 0;
     struct SourceVersion {

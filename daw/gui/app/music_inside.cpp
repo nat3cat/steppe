@@ -9,6 +9,7 @@
 
 #include "music_keyboard.h"
 #include "music_widgets.h"
+#include "supple/ui/root.h"
 
 namespace supple::gui {
 namespace {
@@ -24,6 +25,7 @@ struct Stage {
     int line = 0, uses = 0;
     double peak = 0, rms = 0;
     std::vector<Bin> bins;
+    std::vector<std::string> options;
 };
 
 std::string db(double x) {
@@ -38,7 +40,7 @@ std::string reading(double value) {
     // Keep a filter frequency like 13200 readable in the narrow value column.
     return number(value, std::abs(value) >= 10000 ? 6 : 4);
 }
-std::string nameOf(const Value& v) {
+std::string operationName(std::string_view op) {
     static const std::map<std::string, std::string, std::less<>> names = {{"mul", "Multiply"},
                                                                           {"add", "Sum"},
                                                                           {"sub", "Difference"},
@@ -68,14 +70,19 @@ std::string nameOf(const Value& v) {
                                                                           {"velocity", "Velocity"},
                                                                           {"drift", "Drift"},
                                                                           {"stereo", "Stereo"}};
-    auto op = str(v, "op");
     if (const auto it = names.find(op); it != names.end()) return it->second;
-    return str(v, "label");
+    return {};
 }
 Stage readStage(const Value& v) {
     Stage s;
     s.id = str(v, "id");
-    s.name = nameOf(v);
+    auto op = str(v, "op");
+    s.name = operationName(op);
+    if (s.name.empty()) s.name = str(v, "label");
+    if (const auto* choices = v.find("alternatives")) {
+        s.options.push_back(op);
+        for (const auto& option : choices->asArray()) s.options.push_back(option.asString());
+    }
     s.unit = str(v, "unit");
     if (const auto* turn = v.find("turn")) {
         const auto delta = turn->find("amount")->asDouble();
@@ -127,7 +134,7 @@ void show(ui::Node& node, bool visible) {
 // so that quiet details stay visible. The numbers are the unscaled peaks.
 struct MusicInside::Stages final : ui::Node {
     MusicInside& pane;
-    std::vector<Stage> rows;
+    std::vector<Stage> rows, trial;
     int selected = -1, first = 1, total = 0, top = 0, hover = -1;
     bool pending = false, detail = false;
     float wheel = 0;
@@ -145,7 +152,9 @@ struct MusicInside::Stages final : ui::Node {
     int lastTop() const { return std::max(0, static_cast<int>(rows.size()) - shown()); }
     void select(int index) {
         if (rows.empty()) return;
-        selected = std::clamp(index, 0, static_cast<int>(rows.size()) - 1);
+        index = std::clamp(index, 0, static_cast<int>(rows.size()) - 1);
+        if (selected != index) pane.leave();
+        selected = index;
         top = std::clamp(top, std::max(0, selected - shown() + 1), selected);
         pane.update();
         invalidate();
@@ -172,6 +181,7 @@ struct MusicInside::Stages final : ui::Node {
 std::string MusicInside::Stages::valueText() const {
     const auto* s = current();
     if (!s) return message;
+    if (!trial.empty()) s = &trial[selected];
     const double t = cursor >= 0 ? cursor : head >= 0 ? head : 0;
     std::string info = s->name;
     if (!s->inputs.empty()) info += "    " + s->inputs;
@@ -224,11 +234,12 @@ void MusicInside::Stages::paint(ui::Canvas& c) {
     }
     c.line({b.x, b.y + kRuler}, {b.right(), b.y + kRuler}, rule);
     top = std::clamp(top, 0, lastTop());
-    const auto* active = current();
+    const auto& painted = trial.empty() ? rows : trial;
+    const auto* active = current() ? &painted[selected] : nullptr;
     const float opacity = pending ? .4f : 1.f;
     const int end = std::min(static_cast<int>(rows.size()), top + shown());
     for (int i = top; i < end; ++i) {
-        const auto& s = rows[i];
+        const auto& s = painted[i];
         const float y = b.y + kRuler + kRow * (i - top), mid = y + kRow * .5f;
         const bool chosen = i == selected;
         const auto tone = chosen ? accent : theme.color(s.sound ? "track-teal" : "track-violet");
@@ -320,7 +331,7 @@ bool MusicInside::Stages::onPointer(const ui::PointerEvent& e) {
         if (pos.x <= b.x + 36)
             pane.jump();
         else if (e.clicks >= 2)
-            pane.play(Listen::Tap);
+            pane.choices_->visible ? pane.hear(pane.selected_) : pane.play(Listen::Tap);
     } else
         pane.update();
     invalidate();
@@ -333,6 +344,33 @@ bool MusicInside::onKey(const ui::KeyEvent& e) { return stages_->key(e); }
 
 bool MusicInside::Stages::key(const ui::KeyEvent& e) {
     if (e.mods) return false;
+    if (pane.choices_->visible) {
+        switch (e.key) {
+            case SDLK_LEFT:
+            case SDLK_RIGHT:
+                pane.hear(pane.selected_ + (e.key == SDLK_LEFT ? -1 : 1));
+                return true;
+            case SDLK_D:
+            case SDLK_SPACE:
+                if (!e.repeat) pane.hear(e.key == SDLK_D ? 0 : pane.selected_);
+                return true;
+            case SDLK_RETURN:
+            case SDLK_KP_ENTER:
+                if (!e.repeat) pane.use();
+                return true;
+            case SDLK_ESCAPE:
+            case SDLK_F:
+                if (!e.repeat) pane.leave();
+                return true;
+            case SDLK_B:
+            case SDLK_A:
+                return true;
+        }
+    }
+    if (e.key == SDLK_F) {
+        if (!e.repeat) pane.choose();
+        return true;
+    }
     if (e.key == SDLK_ESCAPE) {
         if (pane.onSource) pane.onSource(0);
         return true;
@@ -419,6 +457,21 @@ MusicInside::MusicInside() : Node("music.trace") {
     second_ =
         &button(footer, "music.trace.second", "Mute B", [this] { play(Listen::Without, 1); }, 84);
     second_->hint.name = "B    Listen to the whole note with only this use of B muted";
+    change_ = &button(footer, "music.trace.change", "Try wave…", [this] { choose(); }, 112);
+    change_->hint.name = "F    Compare sounds on this strike. Use one in the draft if you like it.";
+    controls_ = &footer;
+    choices_ = &row(*this, "music.trace.choices", 28, 5);
+    choices_->visible = false;
+    for (std::size_t i = 0; i < options_.size(); ++i) {
+        options_[i] = &button(*choices_, "music.trace.option." + std::to_string(i), "",
+                              [this, i] { hear(static_cast<int>(i)); });
+        options_[i]->layout.width = SizeRule::fraction();
+    }
+    use_ = &button(*choices_, "music.trace.use", "Use in draft", [this] { use(); }, 109);
+    use_->setTextColor("accent");
+    button(
+        *choices_, "music.trace.back", "Back", [this] { leave(); }, 64)
+        .hint.name = "Escape    Leave the written sound alone";
     footer.emplace<ui::Node>("music.trace.space").layout.width = SizeRule::fraction();
     line_ = &button(footer, "music.trace.line", "Source", [this] { jump(); }, 92);
     line_->hint.name = "Enter    Go to the operation in the code";
@@ -431,6 +484,7 @@ bool MusicInside::detail() const { return stages_->detail; }
 int MusicInside::first() const { return stages_->first; }
 
 void MusicInside::reset() {
+    leave();
     auto& v = *stages_;
     v.selected = v.hover = -1;
     v.first = 1;
@@ -448,6 +502,7 @@ void MusicInside::reset() {
 }
 
 void MusicInside::pending() {
+    leave();
     stages_->pending = true;
     stages_->message = "Measuring the strike…";
     stages_->head = -1;
@@ -522,7 +577,8 @@ void MusicInside::playhead(double fraction) {
     if (stages_->head == fraction) return;
     stages_->head = fraction;
     stages_->invalidate();
-    if (stages_->cursor < 0 && !stages_->pending) info_->setText(stages_->valueText());
+    if (!choices_->visible && stages_->cursor < 0 && !stages_->pending)
+        info_->setText(stages_->valueText());
 }
 
 void MusicInside::move(int page) {
@@ -530,6 +586,128 @@ void MusicInside::move(int page) {
     stages_->top = 0;
     pending();
     if (onPage) onPage();
+}
+
+void MusicInside::choose() {
+    const auto* row = stages_->current();
+    if (!row || stages_->pending || row->options.size() < 2 ||
+        row->options.size() > options_.size())
+        return;
+    if (root()) root()->focus(stages_);
+    show(*controls_, false);
+    show(*choices_, true);
+    for (std::size_t i = 0; i < options_.size(); ++i) {
+        auto& button = *options_[i];
+        show(button, i < row->options.size());
+        if (!button.visible) continue;
+        button.setText(operationName(row->options[i]));
+        button.hint.name = i ? "Try " + button.valueText() + " on the same strike"
+                             : "D    Hear the original strike as written";
+    }
+    interrupted();
+}
+
+bool MusicInside::comparing(std::string_view stage) const {
+    const auto* s = stages_->current();
+    return choices_->visible && !stages_->pending && s && s->id == stage;
+}
+
+bool MusicInside::onChoice(const ui::Node* node) const {
+    return choices_->visible && node == options_[selected_];
+}
+
+void MusicInside::leave() {
+    if (!choices_->visible) return;
+    if (root() && root()->focused() && root()->focused()->parent() == choices_)
+        root()->focus(stages_);
+    show(*choices_, false);
+    show(*controls_, true);
+    enable(*use_, false);
+    stages_->trial.clear();
+    stages_->invalidate();
+    edit_ = {};
+    comparison_.clear();
+    update();
+    if (onLeave) onLeave();
+}
+
+void MusicInside::hear(int index) {
+    const auto* s = stages_->current();
+    if (!choices_->visible || !s || stages_->pending || !onTry) return;
+    auto n = static_cast<int>(s->options.size());
+    if (!n) return;
+    index = (index + n) % n;
+    if (root()) root()->focus(stages_);
+    onTry(s->id, index ? s->options[index] : std::string{});
+}
+
+void MusicInside::use() {
+    if (choices_->visible && use_->enabled && edit_.isObject() && onUse) onUse(edit_);
+}
+
+void MusicInside::interrupted(std::string message) {
+    if (!choices_->visible) return;
+    edit_ = {};
+    selected_ = 0;
+    enable(*use_, false);
+    use_->setText("Use in draft");
+    use_->hint.name = "Choose a different sound first";
+    stages_->trial.clear();
+    stages_->invalidate();
+    comparison_ = message.empty() ? "As written    ·    " + options_[0]->valueText() +
+                                        "    ·    Choose a sound to hear it"
+                                  : std::move(message);
+    update();
+}
+
+void MusicInside::rendering(std::string_view operation) {
+    if (!choices_->visible) return;
+    interrupted("Preparing the note…");
+    const auto& choices = stages_->current()->options;
+    for (std::size_t i = 1; i < choices.size(); ++i)
+        if (choices[i] == operation) selected_ = static_cast<int>(i);
+    update();
+}
+
+void MusicInside::heard(const Value* edit, bool temporaryWord) {
+    if (!choices_->visible) return;
+    if (!edit) return interrupted("As written    ·    " + options_[0]->valueText());
+    edit_ = *edit;
+    const auto count = edit->find("events")->asInt();
+    const auto& voices = edit->find("instruments")->asArray();
+    std::string scope;
+    if (count) scope = std::to_string(count) + (count == 1 ? " note" : " notes");
+    if (voices.size() > 1)
+        scope += (count ? "    ·    " : "") + std::to_string(voices.size()) + " instruments";
+    std::string names;
+    for (const auto& name : voices) {
+        if (!names.empty()) names += ", ";
+        names += name.asString();
+    }
+    if (!names.empty()) scope += (scope.empty() ? "" : "    ·    ") + names;
+    comparison_ = "Trial    ·    " + options_[0]->valueText() + " → " +
+                  options_[selected_]->valueText() + "    ·    " + scope;
+    if (temporaryWord) comparison_ = "Sound only    ·    " + comparison_;
+    use_->hint.name =
+        "Change the sound in the draft. " + scope +
+        (temporaryWord ? ". The trial word stays unwritten." : ". Undo restores the original.");
+    enable(*use_, true);
+    update();
+}
+
+// Keep the written rows and their addresses. A trial's paths belong to
+// different source text. Use them for display alone, never for a request.
+void MusicInside::measured(const Value* path) {
+    if (!choices_->visible || !edit_.isObject()) return;
+    if (!path || path->find("first")->asInt() != stages_->first ||
+        path->find("stages")->size() != stages_->rows.size()) {
+        comparison_ = "Original waveforms    ·    " + comparison_;
+    } else {
+        for (const auto& s : path->find("stages")->asArray())
+            stages_->trial.push_back(readStage(s));
+        stages_->invalidate();
+    }
+    update();
 }
 
 void MusicInside::play(Listen how, int slot) {
@@ -581,7 +759,16 @@ void MusicInside::update() {
     without_->setText(sum ? "Mute A" : "Bypass");
     without_->hint.name = sum ? "A    Listen to the whole note with only this use of A muted"
                               : "B    Listen to the note with this operation bypassed";
-    info_->setText(v.pending ? v.message : v.valueText());
+    show(*change_, s && !s->options.empty());
+    enable(*change_, ready);
+    change_->setText(s && !s->options.empty() && s->options[0].ends_with("pass") ? "Try filter…"
+                                                                                 : "Try wave…");
+    if (choices_->visible) {
+        for (std::size_t i = 0; i < options_.size(); ++i)
+            options_[i]->setTextColor(static_cast<int>(i) == selected_ ? "accent" : "");
+    }
+    info_->setText(choices_->visible ? comparison_ : v.pending ? v.message : v.valueText());
+    info_->hint.name = comparison_;
 }
 
 }  // namespace supple::gui

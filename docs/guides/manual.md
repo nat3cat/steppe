@@ -985,8 +985,25 @@ little keyboard. **Test key** means you’re hearing a new strike.
   which one was louder. A hollow dot is a reading, such as a pitch or an
   envelope. **All steps** shows the arithmetic too.
 - Press **Enter** to open the line that made the selected sound, or
-  **Escape** in the list to return to your previous place. The buttons
-  let you hear an idea. To keep it, change the code and write a take.
+  **Escape** in the list to return to your previous place.
+
+To change the sound, select an oscillator and choose **Try wave…**.
+On a filter choose **Try filter…**. **F** opens either comparison.
+Click a sound or step with **←** and **→**. The first button plays
+the original. **D** returns to it and **Space** repeats your choice.
+You hear the whole dry strike. Watch the waveforms change further down
+the path too.
+
+The line above the buttons tells you how many notes and instruments
+share that sound. **Use in draft** or **Enter** replaces the function
+and selects its name in the code. If you were also trying a word,
+the written word stays as it was. **Back** or **Escape** leaves the
+comparison without editing. If one call builds several different
+oscillators, make that change in the code.
+
+Try the [bow in The Skater](../demos/house-on-the-water/skater.md#give-the-bow-a-different-body)
+on B3. You can turn it into a reed with one change and hear the
+original again with Undo. Listen to the phrase before writing the take.
 
 Try **Ctrl+drag** on a digit in the code (**Cmd+drag** on Mac). Grab the
 last digit in `2.02` to change it in hundredths. Hold **Shift** for

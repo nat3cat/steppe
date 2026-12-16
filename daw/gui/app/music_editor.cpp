@@ -702,6 +702,7 @@ void MusicEditor::enterSheet(ui::Node& sheet, ui::Node& draft, ui::Node& focus) 
     root.releaseWithin(&draft);
     root.focus(nullptr);
     ++instrumentDialog_;
+    if (inspecting()) w_.inside->leave();
     stop();
     cancelTrace();
     due_.reset();
@@ -1377,6 +1378,7 @@ void MusicEditor::cancel() {
     // A completion can already be queued for this frame, including a preview
     // which won the device slot. Pick up its label so Stop still owns it.
     if (job_->request.action == Action::Preview) {
+        if (inspecting() && !job_->request.stage.empty()) w_.inside->interrupted();
         status_.clear();
         auto job = bus_.jobs().status(job_->id);
         if (job && job->find("result")) playing_ = str(*job->find("result"), "audition");
@@ -1518,6 +1520,12 @@ void MusicEditor::request(Request r) {
     if (publishing() || !w_.code) return;
     follow();
     if (conflict_ || draft_.source.empty()) return;
+    if (!r.stage.empty()) {
+        if (!checked_ || !inspecting() || !w_.inside->comparing(r.stage)) return;
+        if (measuringTrial_) cancelTrace();
+    } else if (inspecting()) {
+        w_.inside->leave();
+    }
     if (draft_.instrument && r.action == Action::Write) r.action = Action::Revise;
     // Controls, seed and song context can all switch between a report, a
     // single instrument and a phrase. Only a current check can pick a key.
@@ -1692,6 +1700,11 @@ void MusicEditor::run(Request r) {
             addStrike(args, r);
             if (!r.tap.empty()) args["tap"] = r.tap;
             if (!r.without.empty()) args["without"] = r.without;
+            if (!r.stage.empty()) {
+                w_.inside->rendering(r.operation);
+                if (!r.operation.empty())
+                    args["swap"] = Value::object({{"stage", r.stage}, {"op", r.operation}});
+            }
             if (mix) args["mix"] = true;
             status_ = mix ? "Rendering the arrangement…" : "Rendering preview…";
             break;
@@ -1717,7 +1730,10 @@ void MusicEditor::run(Request r) {
             break;
     }
     auto result = bus_.execute({command, std::move(args), kOrigin});
-    if (!result) return fail(cmd::encodeError(result.error(), cmd::ErrorFormat::Rpc), r.action);
+    if (!result) {
+        if (!r.stage.empty()) w_.inside->interrupted(result.error().message);
+        return fail(cmd::encodeError(result.error(), cmd::ErrorFormat::Rpc), r.action);
+    }
     job_ = Job{str(*result, "job"), r, revision_, {}, draft_};
     refresh();
 }
@@ -1727,6 +1743,10 @@ void MusicEditor::fail(const Value& error, Action action) {
         str(error, "path").find("/fx") != std::string::npos) {
         draft_.instrument->base.reset();
         follow();
+    }
+    if (action == Action::Preview && inspecting() && str(error, "code") == "music.stage") {
+        w_.inside->interrupted(str(error, "message"));
+        return status(str(error, "hint"));
     }
     checkAlert_ = action == Action::Check;
     if (!checkAlert_) resumeCheck();
@@ -1890,6 +1910,7 @@ void MusicEditor::completed(const Job& job, const Value& result) {
                     info += "    Trim " + number(trim->asDouble(), 3) + " dB";
                 if (result.find("dc_removed")->asBool()) info += "    DC removed";
             }
+            if (!job.request.stage.empty()) heardStage(job, result, info);
             if (peak > 1) info += "    Above full scale";
             if (result.find("truncated")->asBool()) info += "    Preview shortened";
             if (const auto* warnings = result.find("warnings"); warnings && warnings->size())
@@ -1996,6 +2017,9 @@ void MusicEditor::poll() {
     bus_.jobs().release(finished.id);
     job_.reset();
     const auto action = finished.request.action;
+    if (!finished.request.stage.empty() && inspecting() &&
+        (!work || str(*work, "status") != "done"))
+        w_.inside->interrupted();
     if (!work) return fail(cmd::encodeError(work.error(), cmd::ErrorFormat::Rpc), action);
     if (const auto* error = work->find("error")) return fail(*error, action);
     if (str(*work, "status") == "done")
@@ -2020,9 +2044,10 @@ void MusicEditor::sync(Clock::time_point now) {
     pollTrace();
     w_.phrase->setLine(inspecting() ? 0 : w_.code->caretLineColumn().first);
     const auto hover = panel_.root().hovered();
-    // Keep the just-heard word and its level under the pointer. The
+    // Keep the just-heard sound and its level under the pointer. The
     // navigation hint is useful until the player starts comparing sounds.
     const bool comparing =
+        (inspecting() && w_.inside->onChoice(hover) && !audition_.stage.empty()) ||
         (audition_.key >= 0 &&
          (hover == w_.previousWord || hover == w_.nextWord || hover == w_.hold)) ||
         (audition_.event && (hover == w_.previousNoteWord || hover == w_.nextNoteWord ||
