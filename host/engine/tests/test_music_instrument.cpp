@@ -231,6 +231,52 @@ TEST_CASE("music instruments: preserve accents, articulation, overlap and distin
     CHECK(requireError(k.call("music.instrument", args)).code == "music.signal");
 }
 
+TEST_CASE("music travel: a sampler turns back through its loop on both the page and the keys") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto sound =
+        k.run("music.write", Value::object({{"source", "emit(sine(105) + .2*sine(233),0,1,.6)"},
+                                            {"length", 1},
+                                            {"new_track", true}}));
+    k.run("track.set", Value::object({{"track", sound["track"]}, {"mute", true}}));
+    // The left channel repeatedly crosses a cut in both directions. On the
+    // right, amplify a one-bit difference before conversion to float: tiny
+    // negative phases must stay just below one in the generated player too.
+    const auto source = R"lua(
+local phase = travel(sine(2)*16)
+local tape = sample(.1+.08*wrap(phase),1)
+local edge = (1-wrap(-1e-20*(t+1)))*2^53
+local key = instrument("Shuttle",stereo(tape,edge))
+play(key,0,69,2,.5)
+)lua";
+    auto args = Value::object({{"source", source}, {"length", 2}, {"input", sound["item"]}});
+    auto listen = args;
+    listen["preview"] = false;
+    listen["include_audio"] = false;
+    auto heard = k.run("music.preview", listen);
+    auto written = requireValue(audio::readAudio(heard["path"].asString())).channels;
+    args["target"] = "track";
+    args["copy_notes"] = true;
+    k.run("music.instrument", args);
+    auto played =
+        requireValue(k.app->renderSession(k.app->head(), {.endSeconds = 1})).audio.channels;
+    REQUIRE(played.size() == 2);
+    REQUIRE(written.size() == 2);
+    for (std::size_t ch : {0u, 1u}) {
+        REQUIRE(played[ch].size() >= 48000);
+        REQUIRE(written[ch].size() >= 48000);
+        double error = 0, peak = 0;
+        for (std::size_t i = 0; i < 48000 - 128; ++i) {
+            peak = std::max(peak, std::abs(double(played[ch][i])));
+            error = std::max(error, std::abs(double(played[ch][i]) - double(written[ch][i])));
+        }
+        CAPTURE(ch);
+        CHECK(peak > .1);
+        CHECK(error < 1.e-5);
+    }
+    CHECK(played[1][24000] == .5f);
+}
+
 TEST_CASE("music instruments: the selected audio interval becomes a working Script Player sample") {
     Keys k;
     auto sound = k.run("music.write",
