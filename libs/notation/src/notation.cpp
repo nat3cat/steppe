@@ -957,12 +957,19 @@ class Compiler {
                         continue;
                     }
                     const auto colon = s.find(':');
+                    // Treat a separated word as one placement mistake.
+                    if (budget_ && colon == s.npos && i + 1 < row.size() &&
+                        row[i + 1].text.starts_with('(')) {
+                        add("word", "Put the word after the duration, with no space.", row[++i],
+                            "Try C4:q(oh) or [C4 E4]:h(oh).");
+                        continue;
+                    }
                     // Parentheses inside a chord symbol belong to its quality.
                     if (const auto open = s.find('(');
                         budget_ && open < colon && !s.starts_with('{')) {
                         add("word", "Put the word after the duration, with no space.",
                             Token{"", token.line, token.column + static_cast<int>(open)},
-                            "Try C4:q(oh) or [C4 E4]:h(oh).");
+                            "Try C4:q(oh) or [C4 E4]:h(oh). For a chord symbol, try {C7b9}:w.");
                         continue;
                     }
                     if (colon == std::string::npos) {

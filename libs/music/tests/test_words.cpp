@@ -345,7 +345,7 @@ TEST_CASE("music words: the fault finds a field in an inline table, or the call 
 
 TEST_CASE("music words: bad placement gives the example at the opening parenthesis") {
     Stage s;
-    for (const std::string bar : {"C4:w (oh)", "C4(oh):w", "[C4(oh) E4(ah)]:w"}) {
+    for (const std::string bar : {"C4:w (oh)", "C4(oh):w", "C4 (oh):w", "[C4(oh) E4(ah)]:w"}) {
         const auto error = s.fault(voice + "play(v,phrase([[\n1: " + bar + "\n]]))");
         CHECK(mentions(error, "C4:q(oh)"));
         REQUIRE(error.loc);
