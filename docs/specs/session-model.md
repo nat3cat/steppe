@@ -1645,11 +1645,13 @@ and naming. All `edit` unless marked (q) query or (a) action.
   unrolled, notes ending by their item's end; gaps empty, overlaps layered),
   or a lone item's MIDI takes layered into one take; the earliest item, its
   settings and take FX are kept.
-- **Turns on notes** (ADR-0133). `midi.notes {item, knobs:true}` includes
+- <a id="turns-on-notes"></a>**Turns on notes** (ADR-0133, ADR-0141). `midi.notes {item, knobs:true}` includes
   available controls in `knobs`. Each entry gives the effect in `fx`,
   the stored or default value in `base`, and a `knob` object with
   `key`, `name`, `min` and `max`. The first active player supplies
-  `turn_fx` and the base for any matching layers. These are saved settings.
+  `turn_fx` and the base for any matching layers. When there is a player,
+  `turn_players` lists every eligible `{fx,name}` in playing order, even
+  those with identical knobs. These are saved settings.
   Automation and modulation can move them during playback. Independently
   of this query option, a note with turns includes `turns`, an array
   of `{knob, amount}` pairs. The same array works on `midi.edit`'s
@@ -1664,6 +1666,25 @@ and naming. All `edit` unless marked (q) query or (a) action.
     clear its old turn first. A newly identical pair of notes collapses
     to one. The command reports the number of collapsed notes in `merged`
     when nonzero.
+  - `midi.words {item, fx?}` reads the chosen instrument's vocabulary
+    for an item or launcher clip. The default is `turn_fx`. The result
+    gives `fx`, `instrument`, the union of the words' knob descriptors in
+    `knobs`, and `words` keyed by name. Each word holds an array of
+    `{knob, amount}` pairs, limited to one full range as on a piano-roll
+    copy. Without a player the arrays and dictionary are empty and the
+    two identifiers are absent. An explicit ineligible player is an error.
+  - `midi.edit` accepts `{op:"word", notes:[1], word:"ah", fx?, keep_others?}`.
+    Omitted knobs in the vocabulary return to zero unless `keep_others`
+    is true. An explicit zero always clears its knob. Knobs outside the
+    vocabulary stay untouched. The choice of player determines the
+    meaning, and all matching layers hear the result. Unknown names and
+    ineligible players give `midi.word`.
+  - History records the equivalent `{op:"set_turns", notes, settings}`.
+    `settings` holds up to 64 `{knob,amount}` pairs with distinct keys.
+    Zeroes clear first, then the remaining amounts are set as in
+    `turn`. The eight-turn limit applies to the result. A command
+    containing either operation refuses a final merge of identical
+    notes with `midi.word_merge`. Replay never looks up a word.
   - `midi.get` and Standard MIDI File export leave out turns. They
     report `ignored_turns` when any notes carry them. Unisons that
     differed only in their turns can collapse. `midi.write` refuses to

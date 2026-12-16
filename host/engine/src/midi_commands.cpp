@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "clip_launcher.h"
-#include "command_validation.h"
+#include "command_helpers.h"
 #include "heard_midi.h"
 #include "midi_context.h"
 #include "midi_ticks.h"
-#include "midi_turns.h"
+#include "midi_words.h"
 #include "music_midi.h"
 // Note-level MIDI editing (the piano roll's commands, and an agent's when
 // notation is the wrong tool): midi.notes reads an item's notes and CCs in
@@ -27,15 +27,12 @@
 namespace supple::engine {
 namespace {
 
-using cmd::Command;
-using cmd::Context;
-using cmd::Kind;
-using model::Id;
-
-json::Value j(std::string_view s) { return json::parse(s).value(); }
-
 struct ItemArgs {
     std::string item;
+};
+struct WordsArgs {
+    std::string item;
+    std::optional<std::string> fx;
 };
 struct NotesArgs {
     std::string item;
@@ -50,6 +47,8 @@ enum class OpKind : std::uint8_t {
     Resize,
     Velocity,
     Turn,
+    Word,
+    SetTurns,
     Quantize,
     CcSet,
     CcClear,
@@ -63,10 +62,7 @@ struct CcPoint {
     std::int64_t value = 0;
 };
 
-struct TurnArg {
-    midi::Knob knob;
-    double amount = 0;
-};
+using TurnArg = detail::TurnSetting;
 
 struct MidiOp {
     OpKind op = OpKind::Add;
@@ -80,6 +76,9 @@ struct MidiOp {
     std::optional<midi::Knob> knob;
     std::optional<double> amount, delta;
     std::optional<bool> clear;
+    std::optional<std::string> word, fx;
+    std::optional<bool> keepOthers;
+    std::optional<std::vector<TurnArg>> settings;
     // move
     std::optional<double> beats;
     std::optional<std::int64_t> semitones;
@@ -248,6 +247,40 @@ Result<json::Value> describe(const model::Session& s, const Target& t, bool soun
     return out;
 }
 
+// Resolve live names only for an explicit edit. The log contains the
+// amounts and exact knob descriptors in one operation per selection.
+// Replaying an edit cannot consult a new player, a library or a Lua program.
+Status spellWords(EditArgs& edit, EngineApp& app, const model::Session& s, const Target& t) {
+    if (app.replaying())
+        return Error("midi.word", "the recorded word has no knob settings", "/ops",
+                     "repeat this edit with the original instrument");
+    const auto players = detail::turnPlayers(app, s, t.item, t.take);
+    std::map<std::string, detail::NoteWords> vocabularies;
+    for (std::size_t i = 0; i < edit.ops.size(); ++i) {
+        auto& op = edit.ops[i];
+        if (op.op != OpKind::Word) continue;
+        const auto here = "/ops/" + std::to_string(i);
+        if (!op.word || op.settings)
+            return Error("midi.word", "choose one word for the selected notes", here + "/word",
+                         "use a name from midi.words");
+        const auto fx = op.fx.value_or(players.empty() ? "" : players.front().fx.str());
+        auto found = vocabularies.find(fx);
+        if (found == vocabularies.end()) {
+            auto words = detail::noteWords(app, s, players, fx);
+            if (!words) return Error(words.error()).at(here + words.error().path);
+            found = vocabularies.emplace(fx, std::move(*words)).first;
+        }
+        auto settings = found->second.spell(*op.word, op.keepOthers.value_or(false));
+        if (!settings) return Error(settings.error()).at(here + "/word");
+        op.op = OpKind::SetTurns;
+        op.settings = std::move(*settings);
+        op.word.reset();
+        op.keepOthers.reset();
+        op.fx.reset();
+    }
+    return {};
+}
+
 // One working note: the original index (or -1 for an added note), alive, touched.
 struct Working {
     midi::Note note;
@@ -367,6 +400,12 @@ Status applyOp(const MidiOp& op, std::size_t at, std::vector<Working>& notes, st
         return out;
     };
     const std::int64_t minLength = std::max<std::int64_t>(1, seq.ppq / 64);
+    if (op.word || op.fx || op.keepOthers)
+        return Error("midi.word", "word, fx and keep_others belong to op word", here,
+                     "use a separate word operation");
+    if (op.settings && op.op != OpKind::SetTurns)
+        return Error("midi.turn", "settings belongs to set_turns", here + "/settings",
+                     "use a separate set_turns operation");
     if (op.turns && op.op != OpKind::Add)
         return Error("midi.turn", "turns belongs to add", here + "/turns",
                      "use op turn to change a knob on existing notes");
@@ -503,6 +542,34 @@ Status applyOp(const MidiOp& op, std::size_t at, std::vector<Working>& notes, st
                 else
                     SUPPLE_TRY(setTurn(work.note, knob, op.amount.value_or(op.delta.value_or(0.)),
                                        op.delta.has_value(), here));
+                work.touched = true;
+            }
+            return {};
+        }
+        case OpKind::Word:
+            return Error("midi.word", "unresolved word", here, "check the instrument");
+        case OpKind::SetTurns: {
+            if (!op.settings)
+                return Error("midi.turn", "set_turns needs settings", here + "/settings",
+                             "supply [{knob,amount}] or use op word");
+            auto sel = selection(false);
+            if (!sel) return std::move(sel).error();
+            std::set<std::string> seen;
+            std::vector<midi::Turn> settings;
+            for (const auto& t : *op.settings) {
+                if (!seen.insert(t.knob.key).second)
+                    return Error("midi.turn", "duplicate knob in settings", here + "/settings",
+                                 "give one amount for each knob");
+                settings.push_back({std::make_shared<const midi::Knob>(t.knob), t.amount});
+            }
+            // Clear the previous word's unused knobs before filling the
+            // eight available places, even if every place was occupied.
+            std::stable_partition(settings.begin(), settings.end(),
+                                  [](const auto& t) { return t.amount == 0; });
+            for (auto index : *sel) {
+                auto& work = notes[index];
+                for (const auto& t : settings)
+                    SUPPLE_TRY(setTurn(work.note, t.knob, t.amount, false, here));
                 work.touched = true;
             }
             return {};
@@ -1033,7 +1100,8 @@ void registerMidiCommands(cmd::Registry& registry) {
                 .field("knobs", &NotesArgs::knobs,
                        schema::boolean().doc(
                            "Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when "
-                           "available. "
+                           "available. turn_players lists the instruments in playing order for "
+                           "midi.words. "
                            "Any turn whose knob is absent stays on the note but is inactive."))
                 .defaultValue(false)
                 .field("sounding", &NotesArgs::sounding,
@@ -1073,6 +1141,36 @@ void registerMidiCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }
     {
+        Command<WordsArgs, json::Value> c("midi.words", Kind::Query);
+        c.summary = "Read a playing instrument's words and the knobs they change on notes.";
+        c.description =
+            "Use a name from words with midi.edit op word. Each word lists signed offsets "
+            "in the player's units. knobs lists the whole vocabulary's knobs. "
+            "The default player is turn_fx from midi.notes with knobs:true. Choose fx for "
+            "another layer. A roll without words returns empty words and knobs. "
+            "Checks the installed voice in the music sandbox without reading its recording. "
+            "Does not guess the names of existing gestures from their amounts.";
+        c.tags = {"midi", "music"};
+        c.args = schema::object<WordsArgs>("midi_words_args")
+                     .field("item", &WordsArgs::item, ownerIdArg())
+                     .field("fx", &WordsArgs::fx,
+                            idArg("fx", "Choose a layer from midi.notes turn_players."))
+                     .build();
+        c.examples = {{"Look for gestures on the current instrument", j(R"({"item":"it_1"})"),
+                       j(R"({"words":{},"knobs":[]})"), "song_with_item"}};
+        c.run = [](const WordsArgs& a, Context& ctx) -> Result<json::Value> {
+            auto& app = ctx.service<EngineApp>();
+            const auto s = app.view();
+            auto t = midiTarget(s, a.item);
+            if (!t) return t.error();
+            auto players = detail::turnPlayers(app, s, t->item, t->take);
+            auto words = detail::noteWords(app, s, players, a.fx.value_or(""));
+            if (!words) return words.error();
+            return words->describe();
+        };
+        addChecked(registry, std::move(c));
+    }
+    {
         Command<EditArgs, json::Value> c("midi.edit", Kind::Edit);
         c.summary =
             "Edit a MIDI item's notes and CCs: move, resize, quantize, fit to key or chord.";
@@ -1085,6 +1183,10 @@ void registerMidiCommands(cmd::Registry& registry) {
             "midi.notes with knobs:true. Give a signed amount in the knob's units, up to its "
             "full range. A delta stops at the range limits. Zero amount clears a turn. "
             "clear:true without knob clears every turn on those notes. "
+            "word {notes, word, fx?, keep_others?} uses a name from midi.words. It resets other "
+            "knobs in the vocabulary unless keep_others:true. Unrelated knobs stay untouched. "
+            "set_turns {notes, settings:[{knob,amount}]} applies literal offsets together. "
+            "Both refuse to merge unisons. "
             "The result lists the edited notes at their new indices. If identical notes "
             "combine, merged counts the duplicates removed. "
             "remove {notes}; move {notes, beats?, semitones?}; "
@@ -1116,8 +1218,12 @@ void registerMidiCommands(cmd::Registry& registry) {
                          .field("beat", &CcPoint::beat)
                          .field("value", &CcPoint::value, schema::integer().range(0, 127))
                          .build();
-        c.errors = {{"midi.turn", "invalid knob or offset for these notes",
-                     "read midi.notes with knobs:true and use a matching knob and signed amount"}};
+        c.errors = {
+            {"midi.word", "unknown word or player", "read midi.words for this item and player"},
+            {"midi.word_merge", "a word would merge notes",
+             "keep the strikes different or use individual turn operations"},
+            {"midi.turn", "invalid knob or offset for these notes",
+             "read midi.notes with knobs:true and use a matching knob and signed amount"}};
         const auto turn = schema::object<TurnArg>("note_turn")
                               .field("knob", &TurnArg::knob, model::schemaOf<midi::Knob>())
                               .field("amount", &TurnArg::amount)
@@ -1131,6 +1237,8 @@ void registerMidiCommands(cmd::Registry& registry) {
                                                     {OpKind::Resize, "resize"},
                                                     {OpKind::Velocity, "velocity"},
                                                     {OpKind::Turn, "turn"},
+                                                    {OpKind::Word, "word"},
+                                                    {OpKind::SetTurns, "set_turns"},
                                                     {OpKind::Quantize, "quantize"},
                                                     {OpKind::CcSet, "cc.set"},
                                                     {OpKind::CcClear, "cc.clear"},
@@ -1153,6 +1261,11 @@ void registerMidiCommands(cmd::Registry& registry) {
                 .field("amount", &MidiOp::amount)
                 .field("delta", &MidiOp::delta)
                 .field("clear", &MidiOp::clear)
+                .field("word", &MidiOp::word, schema::string().minLength(1).maxLength(32))
+                .field("fx", &MidiOp::fx,
+                       idArg("fx", "Player to read for word. Defaults to turn_fx."))
+                .field("keep_others", &MidiOp::keepOthers)
+                .field("settings", &MidiOp::settings, schema::arrayOf(turn).maxItems(64))
                 .field("grid", &MidiOp::grid, schema::number().exclusiveMin(0))
                 .field("strength", &MidiOp::strength, schema::number().range(0, 1))
                 .field("ends", &MidiOp::ends)
@@ -1180,12 +1293,20 @@ void registerMidiCommands(cmd::Registry& registry) {
             {"Move the first note up two degrees of C major",
              j(R"({"item": "it_1", "ops": [{"op": "transpose_degrees", "notes": [0], "degrees": 2, "key": "C major"}]})"),
              j(R"({"notes": "<any>"})"), "song_with_item"}};
-        c.run = [](const EditArgs& a, Context& ctx) -> Result<json::Value> {
+        c.run = [args = c.args](const EditArgs& request, Context& ctx) -> Result<json::Value> {
             EngineApp& app = ctx.service<EngineApp>();
             const model::Session s = app.view();
-            auto t = midiTarget(s, a.item);
+            auto t = midiTarget(s, request.item);
             if (!t) return std::move(t).error();
             SUPPLE_TRY(checkUnlocked(s, t->item));
+            std::optional<EditArgs> resolved;
+            if (std::any_of(request.ops.begin(), request.ops.end(),
+                            [](const auto& op) { return op.op == OpKind::Word; })) {
+                resolved = request;
+                SUPPLE_TRY(spellWords(*resolved, app, s, *t));
+                ctx.setResolvedArgs(args.encode(*resolved));
+            }
+            const auto& a = resolved ? *resolved : request;
             midi::Sequence seq = t->midi->sequence;
             std::vector<Working> notes;
             notes.reserve(seq.notes.size());
@@ -1207,6 +1328,11 @@ void registerMidiCommands(cmd::Registry& registry) {
             const auto prior = seq.notes.size();
             seq.canonicalize();
             const auto merged = prior - seq.notes.size();
+            if (merged && std::any_of(a.ops.begin(), a.ops.end(),
+                                      [](const auto& op) { return op.op == OpKind::SetTurns; }))
+                return Error("midi.word_merge", "this change would merge identical notes", "/ops",
+                             "keep a different length, touch or turn on each strike, or edit "
+                             "individual knobs to merge them");
             json::Value selected = json::Value::array();
             std::set<std::size_t> seen;
             for (const midi::Note& n : touched) {

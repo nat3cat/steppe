@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Edit a MIDI item's notes and CCs: move, resize, quantize, fit to key or chord.
 
-ops run in order and are one undo step. notes: indices into midi.notes' list as it was before this command (every op refers to that list, so later ops are not affected by earlier removals). Beats are from the item's start. add {pitch, start, length, velocity?, channel?, turns?} accepts the turns from midi.notes. turn {notes, knob, amount | delta | clear:true} uses the knob object from midi.notes with knobs:true. Give a signed amount in the knob's units, up to its full range. A delta stops at the range limits. Zero amount clears a turn. clear:true without knob clears every turn on those notes. The result lists the edited notes at their new indices. If identical notes combine, merged counts the duplicates removed. remove {notes}; move {notes, beats?, semitones?}; resize {notes, length? | length_delta? | start_delta?}; velocity {notes, velocity? and/or velocity_delta?}; quantize {notes? (all), grid (beats, on the project's grid, at the note's place in the item's roll), strength? 0-1, ends?}; cc.set {number, points [{beat, value}], channel?}; cc.clear {number, from?, to?}. Scale ops read the context track (key.set, chord.set) at the project beat each note starts, in the order of the ops: transpose_degrees {notes, degrees, key?} moves notes by scale degrees (a pitch outside the scale first goes down to the scale); snap_to_scale {notes? (all), mode? nearest|down|up, key?} moves notes outside the scale to it (nearest: a tie goes down); fit_to_chord {notes? (all), chord?} moves each note to the nearest tone of the chord (a tie goes down; a slash bass counts). key is "Eb major", chord is "Cm7"; given, they replace the context. A note that is looped or shared by another item in a different key or chord is refused with midi.context_varies; none holding is midi.no_key or midi.no_chord. On a clip they read the clip's own context (the key and chords it was written against, clip.set {context}) at the clip beat each note sounds, never the project's. On an item whose take follows (take.set {follow}) they read the take's own context at each note's context beat, and act on the notes as written: the answer says acts_on: "written" when some heard note sounds otherwise (take.bake writes what sounds). Returns the new indices of the notes the ops added or changed (to keep a selection).
+ops run in order and are one undo step. notes: indices into midi.notes' list as it was before this command (every op refers to that list, so later ops are not affected by earlier removals). Beats are from the item's start. add {pitch, start, length, velocity?, channel?, turns?} accepts the turns from midi.notes. turn {notes, knob, amount | delta | clear:true} uses the knob object from midi.notes with knobs:true. Give a signed amount in the knob's units, up to its full range. A delta stops at the range limits. Zero amount clears a turn. clear:true without knob clears every turn on those notes. word {notes, word, fx?, keep_others?} uses a name from midi.words. It resets other knobs in the vocabulary unless keep_others:true. Unrelated knobs stay untouched. set_turns {notes, settings:[{knob,amount}]} applies literal offsets together. Both refuse to merge unisons. The result lists the edited notes at their new indices. If identical notes combine, merged counts the duplicates removed. remove {notes}; move {notes, beats?, semitones?}; resize {notes, length? | length_delta? | start_delta?}; velocity {notes, velocity? and/or velocity_delta?}; quantize {notes? (all), grid (beats, on the project's grid, at the note's place in the item's roll), strength? 0-1, ends?}; cc.set {number, points [{beat, value}], channel?}; cc.clear {number, from?, to?}. Scale ops read the context track (key.set, chord.set) at the project beat each note starts, in the order of the ops: transpose_degrees {notes, degrees, key?} moves notes by scale degrees (a pitch outside the scale first goes down to the scale); snap_to_scale {notes? (all), mode? nearest|down|up, key?} moves notes outside the scale to it (nearest: a tie goes down); fit_to_chord {notes? (all), chord?} moves each note to the nearest tone of the chord (a tie goes down; a slash bass counts). key is "Eb major", chord is "Cm7"; given, they replace the context. A note that is looped or shared by another item in a different key or chord is refused with midi.context_varies; none holding is midi.no_key or midi.no_chord. On a clip they read the clip's own context (the key and chords it was written against, clip.set {context}) at the clip beat each note sounds, never the project's. On an item whose take follows (take.set {follow}) they read the take's own context at each note's context beat, and act on the notes as written: the answer says acts_on: "written" when some heard note sounds otherwise (take.bake writes what sounds). Returns the new indices of the notes the ops added or changed (to keep a selection).
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -22,7 +22,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `item` | string |  |  |  | Item or clip id, e.g. "it_1" or "cl_1". |
 | `ops` | array |  |  |  |  |
-| `ops[].op` | string |  |  |  | One of: add, remove, move, resize, velocity, turn, quantize, cc.set, cc.clear, transpose_degrees, snap_to_scale, fit_to_chord. |
+| `ops[].op` | string |  |  |  | One of: add, remove, move, resize, velocity, turn, word, set_turns, quantize, cc.set, cc.clear, transpose_degrees, snap_to_scale, fit_to_chord. |
 | `ops[].notes` | array |  |  |  |  |
 | `ops[].pitch` | integer |  | 0.0..127.0 |  |  |
 | `ops[].start` | number |  |  |  |  |
@@ -39,6 +39,10 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `ops[].amount` | number |  |  |  |  |
 | `ops[].delta` | number |  |  |  |  |
 | `ops[].clear` | boolean |  |  |  |  |
+| `ops[].word` | string |  |  |  |  |
+| `ops[].fx` | string |  |  |  | Player to read for word. Defaults to turn_fx. id, e.g. "fx_1". |
+| `ops[].keep_others` | boolean |  |  |  |  |
+| `ops[].settings` | array |  |  |  |  |
 | `ops[].grid` | number |  |  |  |  |
 | `ops[].strength` | number |  | 0.0..1.0 |  |  |
 | `ops[].ends` | boolean |  |  |  |  |
@@ -60,6 +64,8 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 ### Errors
 
+- `midi.word`: unknown word or player Hint: read midi.words for this item and player
+- `midi.word_merge`: a word would merge notes Hint: keep the strikes different or use individual turn operations
 - `midi.turn`: invalid knob or offset for these notes Hint: read midi.notes with knobs:true and use a matching knob and signed amount
 
 ### Examples
@@ -377,7 +383,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `item` | string |  |  |  | Item or clip id, e.g. "it_1" or "cl_1". |
-| `knobs` | boolean |  |  | false | Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when available. Any turn whose knob is absent stays on the note but is inactive. |
+| `knobs` | boolean |  |  | false | Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when available. turn_players lists the instruments in playing order for midi.words. Any turn whose knob is absent stays on the note but is inactive. |
 | `sounding` | boolean |  |  | false | Add each note's sounding pitch as `sounds` (a following take's notes as they play; the first pass of a looped item, and differs_by_pass when later passes differ). `pitch` stays the written one. A clip is refused: midi.sounding_clip. |
 
 ### Result
@@ -524,6 +530,49 @@ Result:
 ```json
 {
   "ports": "<any>"
+}
+
+```
+
+## `midi.words@1`
+
+Read a playing instrument's words and the knobs they change on notes.
+
+Use a name from words with midi.edit op word. Each word lists signed offsets in the player's units. knobs lists the whole vocabulary's knobs. The default player is turn_fx from midi.notes with knobs:true. Choose fx for another layer. A roll without words returns empty words and knobs. Checks the installed voice in the music sandbox without reading its recording. Does not guess the names of existing gestures from their amounts.
+
+Kind: `query`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `item` | string |  |  |  | Item or clip id, e.g. "it_1" or "cl_1". |
+| `fx` | string |  |  |  | Choose a layer from midi.notes turn_players. id, e.g. "fx_1". |
+
+### Result
+
+```json
+{}
+
+```
+
+### Examples
+
+**Look for gestures on the current instrument** (`song_with_item`)
+
+```json
+{
+  "item": "it_1"
+}
+
+```
+
+Result:
+
+```json
+{
+  "words": {},
+  "knobs": []
 }
 
 ```

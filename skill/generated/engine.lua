@@ -1279,7 +1279,7 @@ q = nil
 
 ---@class Steppe.midi_notes_args
 ---@field item string Item or clip id, e.g. "it_1" or "cl_1".
----@field knobs? boolean Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when available. Any turn whose knob is absent stays on the note but is inactive. (default: false)
+---@field knobs? boolean Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when available. turn_players lists the instruments in playing order for midi.words. Any turn whose knob is absent stays on the note but is inactive. (default: false)
 ---@field sounding? boolean Add each note's sounding pitch as `sounds` (a following take's notes as they play; the first pass of a looped item, and differs_by_pass when later passes differ). `pitch` stays the written one. A clip is refused: midi.sounding_clip. (default: false)
 
 ---@class Steppe.midi_outputs_set_args
@@ -1292,6 +1292,10 @@ q = nil
 ---@field spp? boolean
 ---@field mtc? boolean
 ---@field clock_while_stopped? boolean
+
+---@class Steppe.midi_words_args
+---@field item string Item or clip id, e.g. "it_1" or "cl_1".
+---@field fx? string Choose a layer from midi.notes turn_players. id, e.g. "fx_1".
 
 ---@class Steppe.midi_write_args
 ---@field item string Item or clip id, e.g. "it_1" or "cl_1".
@@ -3250,6 +3254,7 @@ q = nil
 ---@field edit fun(args: Steppe.midi_edit_args): table Edit a MIDI item's notes and CCs: move, resize, quantize, fit to key or chord.
 ---@field get fun(args: Steppe.midi_get_args): Steppe.midi_get_result Read an item's or clip's MIDI as notation, with its key and chords.
 ---@field notes fun(args: Steppe.midi_notes_args): table List a MIDI item's or clip's notes and CC points (beats from its start).
+---@field words fun(args: Steppe.midi_words_args): table Read a playing instrument's words and the knobs they change on notes.
 ---@field write fun(args: Steppe.midi_write_args): Steppe.midi_write_result Replace an item's or clip's MIDI with notation (keeping its place and length).
 
 ---@class Steppe.midi.inputs

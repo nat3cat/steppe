@@ -3,6 +3,9 @@
 **Status** Accepted for development on 2026-12-16. Extends
 [ADR-0133](0133-playing-a-turn.md) and [ADR-0128](0128-portable-instruments.md).
 
+[ADR-0141](0141-words-in-the-roll.md) describes applying those words
+to an existing piano-roll performance.
+
 ## A change in the middle of the tune
 
 A piece of glass rings, then starts making vowel sounds. Lua can already

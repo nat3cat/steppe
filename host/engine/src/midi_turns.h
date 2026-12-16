@@ -20,7 +20,14 @@ using TurnParams = std::map<midi::Knob, TurnParam>;
 // for discovery in the piano roll and binding for actual playback.
 TurnParams turnParams(const json::Value& schema, std::span<const host::ParamInfo> list);
 
+struct TurnPlayer {
+    model::Id fx;
+    std::map<midi::Knob, double> knobs;
+};
+
 // The take has priority. The first stage with a note port is the direct target.
+std::vector<TurnPlayer> turnPlayers(EngineApp& app, const model::Session& s, model::Id owner,
+                                    model::Id take);
 void describeKnobs(EngineApp& app, const model::Session& s, model::Id owner, model::Id take,
                    json::Value& result);
 std::set<midi::Knob> channelTurns(const model::Session& s, model::Id track);

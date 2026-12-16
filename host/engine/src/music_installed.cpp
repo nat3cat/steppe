@@ -338,27 +338,39 @@ struct Definition {
     Recording sample;
 };
 
-Result<Definition> identify(const Installed& installed) {
-    const auto folder = installed.library / installed.script;
-    if (!scriptDirectory(installed.library, folder))
+Result<Definition> definitionOf(const fs::path& library, const std::string& name) {
+    const auto folder = library / name;
+    if (!scriptDirectory(library, folder))
         return unavailable("cannot find the installed instrument");
     auto code = originText(folder);
     if (!code) return code.error();
-    const auto script = folder / (installed.script + ".cpp");
+    const auto script = folder / (name + ".cpp");
     if (!ordinary(script)) return unavailable("cannot find this instrument's generated script");
     auto dsp = readTextFile(script, 1u << 20);
     if (!dsp) return unavailable("cannot read this instrument's generated script");
     auto document = parseOrigin(*code);
     if (!document) return document.error();
-    auto& file = *document;
-    auto sample = libraryRecording(folder, installed.patch);
+    document->hash = sha256Hex(*code);
+    return Definition{std::move(*document), std::move(*dsp), {}};
+}
+
+bool readsMaterial(const Definition& definition) {
+    return definition.script.find("    AudioFile material = audioFile(") != std::string::npos;
+}
+
+Result<Definition> identify(const Installed& installed) {
+    auto definition = definitionOf(installed.library, installed.script);
+    if (!definition) return definition.error();
+    auto& file = definition->file;
+    auto sample = libraryRecording(installed.library / installed.script, installed.patch);
     if (!sample) return sample.error();
     // Always read the two short sources. Reuse the validated graph and WAV
     // for repeat key presses while the exact patch and sample are unchanged.
-    file.hash = "instance:" + installed.hash + sha256Hex(*code) + sha256Hex(*dsp) + ":" +
+    file.hash = "instance:" + installed.hash + file.hash + sha256Hex(definition->script) + ":" +
                 std::to_string(sample->size) + ":" +
                 std::to_string(sample->time.time_since_epoch().count());
-    return Definition{std::move(file), std::move(*dsp), std::move(*sample)};
+    definition->sample = std::move(*sample);
+    return definition;
 }
 
 Result<music::Instrument> rebuild(Definition& definition, const Installed& installed,
@@ -366,8 +378,7 @@ Result<music::Instrument> rebuild(Definition& definition, const Installed& insta
     auto& file = definition.file;
     if (!definition.sample.path.empty())
         SUPPLE_TRY(readRecording(file, definition.sample, cancelled));
-    if (definition.sample.path.empty() &&
-        definition.script.find("    AudioFile material = audioFile(") != std::string::npos)
+    if (definition.sample.path.empty() && readsMaterial(definition))
         return Error("music.material", "this sampler has no recording assigned",
                      "/properties/material",
                      "choose a recording in the score and make the sampler playable again");
@@ -380,6 +391,27 @@ Result<music::Instrument> rebuild(Definition& definition, const Installed& insta
     return voice;
 }
 }  // namespace
+
+// Only an explicit request to read or apply a word gets here. Words
+// belong to the installed definition, independently of today's settings,
+// modulation routes and sample. Rebuild its exact ID and script in the
+// score sandbox. A sampler needs a buffer to compile against, but the
+// generated player reads it at playback. Never open a recording for this.
+Result<PlayerWords> installedWords(const fs::path& library, const model::PluginRef& plugin) {
+    if (!isMusicInstrument(plugin)) return unavailable("choose a generated music instrument");
+    auto definition = definitionOf(library, "music_" + plugin.id.substr(plugin.id.size() - 32));
+    if (!definition) return definition.error();
+    if (readsMaterial(*definition)) {
+        auto dummy = std::make_shared<audio::AudioData>();
+        dummy->channels = {{0.f}, {0.f}};
+        definition->file.sound = std::move(dummy);
+    }
+    PlayerWords words;
+    auto voice = validateVoice(definition->file, {}, nullptr, &words);
+    if (!voice || voice->id != plugin.id || voice->source != definition->script)
+        return unavailable("the instrument source and the installed script no longer agree");
+    return words;
+}
 
 // Collection keeps the original defaults. Baking in the values of a
 // particular player would give the same instrument a different plug-in ID.

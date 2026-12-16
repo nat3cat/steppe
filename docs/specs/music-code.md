@@ -238,7 +238,15 @@ every entry overrides it. A direct `play` or
 a selected word in `note()` with the same code. Its turns and any extra
 `turn` must name disjoint knobs, up to eight in total (`music.turn`).
 The piano roll receives the additions and keeps them when the performer
-later redefines the word.
+later redefines the word. To use a player's words on existing MIDI
+notes, see [Turns on notes](session-model.md#turns-on-notes) and
+[ADR-0141](../decisions/0141-words-in-the-roll.md). An explicit
+`midi.words` or named `midi.edit` operation reads the installed voice
+in the same sandbox, checks the exact script and ID and verifies the
+knobs against the chosen player's parameters. This needs neither the
+patch nor the audio file. A sampler gets a silent frame for this check.
+An altered definition or missing independent source gives
+`music.instrument`. Reading `midi.notes` never runs the voice program.
 
 `music.check` returns `instrument_words` for voices with words, keyed
 by instrument then word. Each value has the same knob entries as an

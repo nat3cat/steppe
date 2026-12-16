@@ -28,9 +28,9 @@ TurnParams turnParams(const json::Value& schema, std::span<const host::ParamInfo
     return result;
 }
 
-void describeKnobs(EngineApp& app, const model::Session& s, model::Id owner, model::Id take,
-                   json::Value& result) {
-    result["knobs"] = json::Value::array();
+std::vector<TurnPlayer> turnPlayers(EngineApp& app, const model::Session& s, model::Id owner,
+                                    model::Id take) {
+    std::vector<TurnPlayer> players;
     const auto track =
         owner.kind == model::Kind::Clip ? s.clips.find(owner)->track : s.items.find(owner)->track;
     const auto& tc = s.takes.find(take)->chain;
@@ -39,8 +39,7 @@ void describeKnobs(EngineApp& app, const model::Session& s, model::Id owner, mod
     const auto generated = [&](model::Id id) { return isMusicInstrument(s.fx.find(id)->plugin); };
     if (std::none_of(tc.begin(), tc.end(), generated) &&
         std::none_of(chain.begin(), chain.end(), generated))
-        return;
-    std::set<midi::Knob> seen;
+        return players;
     for (const auto* path : {&tc, &chain}) {
         const bool bus = path == &chain && s.tracks.find(track)->chainMidi == model::ChainMidi::Bus;
         for (auto id : *path) {
@@ -50,33 +49,52 @@ void describeKnobs(EngineApp& app, const model::Session& s, model::Id owner, mod
                 if (bus) {
                     if (!fx.bypass && fx.midiOutput == model::MidiOutputMode::Replace) {
                         const auto sends = app.fxOutputsNotes(id, fx);
-                        if (sends && *sends) return;
+                        if (sends && *sends) return players;
                     }
                 } else {
                     const auto accepts = app.fxAcceptsNotes(id, fx);
-                    if (accepts && *accepts) return;
+                    if (accepts && *accepts) return players;
                 }
                 continue;
             }
             if (fx.bypass) {
-                if (!bus) return;
+                if (!bus) return players;
                 continue;
             }
             auto schema = app.fxSchema(fx);
             if (!schema) continue;
             auto list = app.fxParams(fx);
             if (!list) continue;
-            if (!result.find("turn_fx")) result["turn_fx"] = id.str();
+            auto& player = players.emplace_back(TurnPlayer{id, {}});
             const auto* stored = fx.patch ? fx.patch->find("params") : nullptr;
             for (const auto& [knob, param] : turnParams(*schema, *list)) {
-                if (!seen.insert(knob).second) continue;
                 const auto* base = stored ? stored->find(knob.key) : nullptr;
-                result["knobs"].push_back(json::Value::object(
-                    {{"knob", model::toJson(knob)},
-                     {"fx", id.str()},
-                     {"base", base && base->isNumber() ? base->asDouble() : param.initial}}));
+                player.knobs.emplace(knob,
+                                     base && base->isNumber() ? base->asDouble() : param.initial);
             }
-            if (!bus) return;
+            if (!bus) return players;
+        }
+    }
+    return players;
+}
+
+void describeKnobs(EngineApp& app, const model::Session& s, model::Id owner, model::Id take,
+                   json::Value& result) {
+    using Value = json::Value;
+    result["knobs"] = Value::array();
+    std::set<midi::Knob> seen;
+    const auto players = turnPlayers(app, s, owner, take);
+    if (players.empty()) return;
+    result["turn_fx"] = players.front().fx.str();
+    result["turn_players"] = Value::array();
+    for (const auto& player : players) {
+        const auto& plugin = s.fx.find(player.fx)->plugin;
+        result["turn_players"].push_back(
+            Value::object({{"fx", player.fx.str()}, {"name", plugin.name}}));
+        for (const auto& [knob, base] : player.knobs) {
+            if (!seen.insert(knob).second) continue;
+            result["knobs"].push_back(Value::object(
+                {{"knob", model::toJson(knob)}, {"fx", player.fx.str()}, {"base", base}}));
         }
     }
 }

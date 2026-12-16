@@ -84,7 +84,7 @@ Result<fs::path> filename(const std::string& path, bool writing) {
 // the performance, an analysis or the rest of the donor's program. The
 // sandbox and its normal work limits also apply to the initial read.
 Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<bool()>& cancelled,
-                                        const music::Instrument* original) {
+                                        const music::Instrument* original, PlayerWords* words) {
     const time::TimeMap tempo;
     music::Context context{tempo, {}, 48000, 0, 4, file.seed, {}};
     context.allowInstrumentOnly = true;
@@ -126,6 +126,17 @@ Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<boo
     if (original && voice->source != original->source)
         return Error("music.voice", "the extracted voice would sound different", "/instrument",
                      "keep the original program and simplify the voice before trying again");
+    if (words) {
+        words->instrument = file.instrument;
+        auto found = score.instrumentWords.find(file.instrument);
+        if (found != score.instrumentWords.end()) {
+            NoteKnobs knobs{*voice, score};
+            for (const auto& [name, turns] : found->second) {
+                auto& out = words->words[name];
+                for (const auto& turn : turns) out.push_back(knobs.copy(turn));
+            }
+        }
+    }
     return voice;
 }
 

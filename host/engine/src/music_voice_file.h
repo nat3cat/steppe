@@ -16,6 +16,21 @@ struct Knob {
 using Panel = std::map<std::string, Knob>;
 Panel instrumentPanel(const music::Instrument& voice, const music::Score& score);
 
+// The live player understands semantic knob keys. Keep the same spelling,
+// limits and saturation in a copied phrase and in a later word on the roll.
+struct NoteKnobs {
+    const music::Instrument& voice;
+    const music::Score& score;
+    std::map<std::size_t, std::shared_ptr<const midi::Knob>> knobs = {};
+    midi::Turn copy(const music::Turn& turn);
+};
+
+struct PlayerWords {
+    std::string instrument;
+    std::map<std::string, std::vector<midi::Turn>> words;
+};
+Result<PlayerWords> installedWords(const fs::path& library, const model::PluginRef& plugin);
+
 struct VoiceFile {
     std::string hash, instrument, source;
     int seed = 1;
@@ -52,7 +67,8 @@ Result<std::shared_ptr<const VoiceFile>> readSample(VoiceCache& cache, const fs:
                                                     std::string_view selector,
                                                     const std::function<bool()>& cancelled);
 Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<bool()>& cancelled,
-                                        const music::Instrument* original = nullptr);
+                                        const music::Instrument* original = nullptr,
+                                        PlayerWords* words = nullptr);
 Status loadVoiceAudio(VoiceFile& file, std::vector<std::uint8_t> wav,
                       const model::MediaSource& media, const std::function<bool()>& cancelled);
 std::shared_ptr<VoiceCache> makeVoiceCache();

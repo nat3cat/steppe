@@ -645,6 +645,24 @@ play(pipe, phrase([[
   copy_notes:true`. The notes keep the turns. `note()` alone has no
   instrument to tell it what *sigh* means.
 
+On the piano-roll copy, query `midi.words {item:"it_1"}` and
+`midi.notes {item:"it_1",knobs:true}`. Use the actual item ID. To make
+just the last key of the chord bright, leaving the other one breathy,
+edit the D5 alone. It has index 3 in the original four-note example.
+
+```json
+{"command":"midi.edit","args":{"item":"it_1","ops":[
+  {"op":"word","notes":[3],"word":"ah"}
+]}}
+```
+
+This sets Open and clears the Air turn. To keep the breath, add
+`"keep_others":true` to that op. Only knobs in this instrument's
+vocabulary are affected. On a layered track, pass the same `fx` from
+`turn_players` to `midi.words` and the word op. Other layers with
+matching knobs hear the same turns. A change that would combine two
+strikes is refused. Reread the notes for their new indices.
+
 ## Bend a string while it rings
 
 Pluck a D and lower it a semitone without a second attack. The second

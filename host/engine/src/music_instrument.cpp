@@ -13,6 +13,19 @@
 namespace supple::engine::music_code {
 using Value = json::Value;
 
+midi::Turn NoteKnobs::copy(const music::Turn& turn) {
+    auto& knob = knobs[turn.control];
+    if (!knob) {
+        const auto& c = score.controls[turn.control];
+        knob = std::make_shared<const midi::Knob>(
+            midi::Knob{voice.parameters.at(c.name), c.name, c.minimum, c.maximum});
+    }
+    // Preserve unused travel when the knob reaches a stop. More than
+    // one complete turn can never be heard.
+    const double width = knob->maximum - knob->minimum;
+    return {knob, std::clamp(turn.amount, -width, width)};
+}
+
 Value keyboardInfo(const music::Keyboard& keyboard) {
     return Value::object({{"gain", keyboard.gain},
                           {"voices", keyboard.voices},
@@ -104,7 +117,7 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
     }
     auto& phrase = live.phrase.emplace().sequence;
     phrase.length = std::llround(phrase.ppq * length);
-    std::map<std::size_t, std::shared_ptr<const midi::Knob>> knobs;
+    NoteKnobs knobs{live.instrument, program.score()};
     int soft = 0;
     for (const auto& e : program.score().events) {
         if (e.instrument != live.instrument.name || e.gain == 0) continue;
@@ -122,19 +135,8 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
         if (double(v) > asked * kOneDb || asked > double(v) * kOneDb) ++soft;
         phrase.notes.push_back({tick, end - tick, 0, static_cast<std::uint8_t>(e.pitch),
                                 static_cast<std::uint8_t>(v), 0});
-        for (const auto& t : e.turns) {
-            if (t.amount == 0) continue;
-            auto& knob = knobs[t.control];
-            if (!knob) {
-                const auto& c = program.score().controls[t.control];
-                knob = std::make_shared<const midi::Knob>(midi::Knob{
-                    live.instrument.parameters.at(c.name), c.name, c.minimum, c.maximum});
-            }
-            // Preserve the gesture, including its unused travel when the knob
-            // reaches a stop. More than one complete turn can never be heard.
-            const double width = knob->maximum - knob->minimum;
-            phrase.notes.back().turns.push_back({knob, std::clamp(t.amount, -width, width)});
-        }
+        for (const auto& t : e.turns)
+            if (t.amount != 0) phrase.notes.back().turns.push_back(knobs.copy(t));
     }
     const auto hits = phrase.notes.size();
     phrase.canonicalize();
