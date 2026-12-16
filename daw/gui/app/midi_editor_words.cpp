@@ -56,7 +56,7 @@ std::string targetTitle(const RollState& state, bool pooled) {
     if (state.selected.size() == 1) {
         const auto i = *state.selected.begin();
         const auto& n = state.notes[i];
-        title += harmony::spell(state.soundingPitch(i, n).value_or(n.pitch));
+        title += harmony::spell(state.drawnPitch(i, n), state.namePlace(i, n));
         if (n.chordSize > 1)
             title += " · " + std::to_string(n.chordIndex + 1) + "/" + std::to_string(n.chordSize);
     } else
@@ -87,6 +87,8 @@ class MidiEditor::WordPanel final : public ui::Node {
             if (const auto& turns = roll.notes[i].turns)
                 for (const auto& t : *turns) current_[*t.knob].include(t.amount);
         }
+        // Padding, labels and disabled buttons belong to this keyboard context too.
+        interactive = focusable = clipsChildren = true;
         layout.dir = Dir::Column;
         layout.padding = ui::Insets::all(16);
         layout.width = SizeRule::fixed(588);
@@ -108,6 +110,7 @@ class MidiEditor::WordPanel final : public ui::Node {
         after_ = &label(heading, "midi.words.after", "With word");
         after_->layout.width = SizeRule::fixed(kValueWidth);
         auto& body = row(*this, "midi.words.body", 156, 6);
+        body.layout.height = SizeRule::fraction();
         list_ = &body.emplace<ui::List>("midi.words.list");
         list_->layout.width = SizeRule::fixed(kWordsWidth);
         list_->layout.height = SizeRule::fraction();
@@ -116,18 +119,28 @@ class MidiEditor::WordPanel final : public ui::Node {
             if (i < choices_.size()) cell(c, r, 8, r.w - 16, choices_[i].name, "ink", highlighted);
         };
         list_->onSelect = [this](auto index) { choose(index); };
-        list_->onActivate = [this](auto) { listen(true); };
+        // Selection already starts the job on the second press of a double-click.
+        list_->onActivate = [this](auto) {
+            if (job_.empty() || !trying_) listen(true);
+        };
         detail_ = &body.emplace<ui::List>("midi.words.changes");
         detail_->layout.width = SizeRule::fraction();
         detail_->layout.height = SizeRule::fraction();
         detail_->rowHeight = 26;
+        // A click on amounts is for reading. Tab still reaches this list
+        // explicitly so a long comparison can be scrolled by keyboard.
+        detail_->focusable = false;
+        detail_->onSelect = [this](auto) {
+            if (!detail_->focused()) detail_->select(std::nullopt);
+        };
         detail_->paintRow = [this](auto& c, auto i, const auto& r, bool) {
             if (i >= changes_.size()) return;
             const auto& change = changes_[i];
-            const auto x = detail_->bounds().w - 2 * kValueWidth;
+            const auto width = after_->bounds().w;
+            const auto x = detail_->bounds().w - 2 * width;
             cell(c, r, 8, x - 14, change.knob, "ink");
-            cell(c, r, x, kValueWidth - 6, change.before, "ink-quiet");
-            cell(c, r, x + kValueWidth, r.w - x - kValueWidth - 5, change.after,
+            cell(c, r, x, width - 6, change.before, "ink-quiet");
+            cell(c, r, x + width, r.w - x - width - 5, change.after,
                  change.changes ? "accent" : "ink-quiet", change.changes);
         };
         auto& options = row(*this, "midi.words.options", 26);
@@ -167,6 +180,31 @@ class MidiEditor::WordPanel final : public ui::Node {
     void focusList() {
         if (!choices_.empty()) editor_.root_.focus(list_);
     }
+    void arrange(const ui::Canvas& canvas, const ui::Rect& r) override {
+        // Let the lists scroll before sacrificing any action. Keep the
+        // headings aligned with the columns as the window gets narrower.
+        const bool compact = r.w < 540 || r.h < 350;
+        const float margin = compact ? 8 : 16;
+        layout.padding = ui::Insets::all(margin);
+        layout.gap = compact ? 4 : 8;
+        const float room = std::max(0.f, r.w - margin * 2);
+        const auto names = std::min(kWordsWidth, room / 3);
+        const auto amounts = std::min(kValueWidth, room * .19f);
+        list_->layout.width = keep_->layout.width = SizeRule::fixed(names);
+        find("midi.words.word")->layout.width = SizeRule::fixed(names + 14);
+        find("midi.words.before")->layout.width = after_->layout.width = SizeRule::fixed(amounts);
+        if (layer_) layer_->layout.width = SizeRule::fixed(std::min(222.f, room * .45f));
+        auto& controls = currentButton_->parent()->layout;
+        controls.gap = layout.gap;
+        const auto buttons = {currentButton_, hear_, stop_, close_, apply_};
+        float needed = 0;
+        for (auto* b : buttons) needed += b->layout.width.value;
+        // There's also a flexible spacer before Close.
+        const float free = room - static_cast<float>(buttons.size()) * controls.gap;
+        const float scale = std::clamp(free / needed, 0.f, 1.f);
+        for (auto* b : buttons) b->layout.maxWidth = b->layout.width.value * scale;
+        Node::arrange(canvas, r);
+    }
     void paint(ui::Canvas&) override {}
     bool onKey(const ui::KeyEvent& key) override {
         if (key.key == SDLK_TAB && (key.mods == 0 || key.mods == ui::kShift)) {
@@ -180,6 +218,10 @@ class MidiEditor::WordPanel final : public ui::Node {
                 it = order.begin();
             editor_.root_.focus(*it);
             return true;
+        }
+        if (!key.mods && (key.key == SDLK_UP || key.key == SDLK_DOWN) && list_->enabled) {
+            focusList();
+            return list_->onKey(key);
         }
         if (key.mods || key.repeat) return false;
         if (key.key == SDLK_A || key.key == SDLK_B) {
@@ -279,6 +321,7 @@ class MidiEditor::WordPanel final : public ui::Node {
         stop();
         choice_.reset();
         picked_ = index;
+        frozen_ = false;
         refused_ = false;
         keep_->setOn(false);
         choices_.clear();
@@ -290,9 +333,10 @@ class MidiEditor::WordPanel final : public ui::Node {
         auto vocab = bus_.execute({"midi.words", std::move(args), kRoll});
         if (!vocab) {
             const auto& error = vocab.error();
-            if (error.code == "track.frozen")
+            if (error.code == "track.frozen") {
+                frozen_ = true;
                 issue_ = "Unfreeze this track to use the instrument’s words.";
-            else if (error.code == "plugin.disabled")
+            } else if (error.code == "plugin.disabled")
                 issue_ = "The instrument is disabled. Choose Enable in the FX window.";
             else if (error.code == "music.instrument")
                 issue_ = "Can’t read this instrument. Check File → Project instruments…";
@@ -329,6 +373,7 @@ class MidiEditor::WordPanel final : public ui::Node {
         if (word)
             for (const auto& [knob, value] : word->amounts) knobs.try_emplace(knob);
         changes_.clear();
+        conflict_ = false;
         bool changed = false;
         std::size_t omitted = 0;
         std::string other;
@@ -345,6 +390,16 @@ class MidiEditor::WordPanel final : public ui::Node {
                     if (!keep_->on()) set = 0;
                 }
             }
+            // set_turns also checks a descriptor when clearing a knob.
+            // A retired range must not look like an unchanged offset.
+            if (word && amounts.count && !scope_.contains(knob)) {
+                for (const auto& candidate : scope_)
+                    if (candidate.key == knob.key &&
+                        (!keep_->on() || word->amounts.contains(candidate))) {
+                        conflict_ = true;
+                        break;
+                    }
+            }
             const bool changing = set && (mixed || amounts.first != *set);
             changes_.push_back({knob.name, before,
                                 !word ? ""
@@ -353,7 +408,7 @@ class MidiEditor::WordPanel final : public ui::Node {
                                 changing});
             changed |= changing;
         }
-        noChange_ = word && !changed;
+        noChange_ = word && !changed && !conflict_;
         after_->setText(word ? word->name : "With word");
         detail_->select(std::nullopt);
         detail_->setCount(changes_.size());
@@ -378,13 +433,16 @@ class MidiEditor::WordPanel final : public ui::Node {
         enable(*list_, !stale_ && !choices_.empty());
         enable(*detail_, !changes_.empty());
         if (layer_) enable(*layer_, !stale_);
-        enable(*currentButton_, !stale_ && audio_);
+        enable(*currentButton_, !stale_ && !frozen_ && audio_);
         enable(*keep_, !stale_ && !choices_.empty());
-        enable(*hear_, word && audio_);
+        enable(*hear_, word && !conflict_ && audio_);
         enable(*stop_, busy());
-        enable(*apply_, word && !refused_ && !noChange_);
+        enable(*apply_, word && !conflict_ && !refused_ && !noChange_);
         if (stale_)
             status_->setText("The selection or song changed. Close and select the notes again.");
+        else if (conflict_)
+            status_->setText(
+                "A note already turns a different knob with this key. Clear the old turn first.");
         else if (!message_.empty())
             status_->setText(message_);
         else if (!issue_.empty())
@@ -402,9 +460,9 @@ class MidiEditor::WordPanel final : public ui::Node {
         if (i >= choices_.size()) return;
         choice_ = i;
         refused_ = false;
-        message_.clear();
+        stop();
         compare();
-        if (app_.engine())
+        if (app_.engine() && !conflict_)
             listen(true);
         else
             refresh();
@@ -426,7 +484,7 @@ class MidiEditor::WordPanel final : public ui::Node {
 
     void listen(bool proposed) {
         if (!current()) return poll();
-        if (!app_.engine() || (proposed && !choice_)) return;
+        if (!app_.engine() || frozen_ || (proposed && (!choice_ || conflict_))) return;
         stop();
         trying_ = proposed;
         auto args = request(proposed);
@@ -462,7 +520,7 @@ class MidiEditor::WordPanel final : public ui::Node {
     }
     void apply() {
         if (!current()) return poll();
-        if (!choice_ || noChange_ || refused_) return;
+        if (!choice_ || conflict_ || noChange_ || refused_) return;
         stop();
         auto op = request(true);
         op["op"] = "word";
@@ -491,6 +549,7 @@ class MidiEditor::WordPanel final : public ui::Node {
     std::vector<Change> changes_;
     std::size_t picked_ = 0;
     std::optional<std::size_t> choice_;
+    bool conflict_ = false, frozen_ = false;
     bool trying_ = false, noChange_ = false, stale_ = false, refused_ = false, audio_ = false;
     std::string job_, playing_, message_, issue_;
     ui::List *list_ = nullptr, *detail_ = nullptr;

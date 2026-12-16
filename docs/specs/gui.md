@@ -2496,12 +2496,18 @@ list compares signed offsets, with **Base** for zero, **Mixed** for
 a selection with different settings and changed amounts highlighted.
 Keep preserves a vocabulary knob omitted by the word. Knobs outside
 that vocabulary always stay. Matching layers share those turns.
+The comparison flags a stored turn whose knob key now means a different
+name or range, even with audio off. Keep can spare the old turn if the
+word omits that knob.
 
 Click a word or use Up and Down to hear the proposal. **Hear current**
 (`A`) and **Hear word** (`B`) call `midi.preview` as cancellable jobs,
 on the displayed pass when the roll has a pass selector. Changing Keep
 replays a selected word. Space stops, Tab moves between controls and
-Escape closes. Close, a new choice or a stale selection cancels the
+Escape closes. A click on a heading or amount keeps those keys in the
+popup. Tab into the comparison to scroll it with the arrow keys.
+The lists shrink in small windows so the action buttons stay in reach.
+Close, a new choice or a stale selection cancels the
 pending job and stops only this popup's audition. With audio off, the
 comparison and editing still work.
 

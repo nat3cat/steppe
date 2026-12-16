@@ -694,8 +694,10 @@ void MidiEditor::openLanesMenu() {
                 applyLanes();
             });
     }
-    if (!state_.audio && (!wordLayers_.empty() || !wordPathIssue_.empty()))
+    if (!state_.audio && (!wordLayers_.empty() || !wordPathIssue_.empty())) {
         add("Try a word…", false, [this] { openWords(); });
+        items.back().enabled = !state_.selected.empty();
+    }
     // The CC lane shows one controller: picking another switches it, picking
     // the shown one hides the lane.
     for (const auto& [number, name] : kCcs) {
@@ -2666,11 +2668,15 @@ void MidiEditor::follow(std::optional<std::chrono::steady_clock::time_point> pas
 
 std::optional<std::chrono::steady_clock::time_point> MidiEditor::nextDeadline() const {
     if (!isOpen()) return {};
-    if (hearingWords() && !compilePending_)
-        return std::chrono::steady_clock::now() + std::chrono::milliseconds(25);
-    if (!compilePending_) return {};
+    std::optional<std::chrono::steady_clock::time_point> next;
     // Typed in since the last pass: a pass is due at once, to start the pause.
-    return typedAt_ ? *typedAt_ + kCompileDelay : std::chrono::steady_clock::time_point{};
+    if (compilePending_)
+        next = typedAt_ ? *typedAt_ + kCompileDelay : std::chrono::steady_clock::time_point{};
+    if (hearingWords()) {
+        const auto poll = std::chrono::steady_clock::now() + std::chrono::milliseconds(25);
+        if (!next || poll < *next) next = poll;
+    }
+    return next;
 }
 
 }  // namespace supple::gui

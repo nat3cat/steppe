@@ -75,9 +75,10 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     bool ok = false;
 
     // `plugins`: the plug-in path (empty: the default).
-    explicit Fixture(std::vector<std::filesystem::path> plugins = {}) {
+    explicit Fixture(std::vector<std::filesystem::path> plugins = {}, int width = 1100,
+                     int height = 560) {
         dir = gui::test::freshConfigDir("midi");
-        if (!openWindow("midi-test", 1100, 560)) return;
+        if (!openWindow("midi-test", width, height)) return;
         engine::AppOptions options;
         options.workdir = dir;
         if (!plugins.empty()) options.pluginPath = std::move(plugins);
@@ -6266,7 +6267,8 @@ const std::vector<std::string> kWordRows{"ah", "da", "oo", "plain"};  // sorted 
 
 struct WordFixture : Fixture {
     json::Value made;
-    explicit WordFixture(const std::string& song = kWordSong) : Fixture({kTurnPlayer}) {
+    explicit WordFixture(const std::string& song = kWordSong, int width = 1100, int height = 560)
+        : Fixture({kTurnPlayer}, width, height) {
         if (!ok) return;
         made = exec("music.instrument",
                     json::writeCompact(json::Value::object({{"source", kWordVoice + song},
@@ -6731,4 +6733,113 @@ TEST_CASE("word popup: a unison collision is explained before Apply") {
     f.settleTrial();
     CHECK(f.root->find("midi.words.apply")->enabled);
     CHECK(f.app->head().version == v);
+}
+
+TEST_CASE("word popup: Apply and the knob columns fit a small window") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    int width = 480, height = 320;
+    SUBCASE("short") {
+        width = 800;
+        height = 300;
+    }
+    SUBCASE("narrow") {}
+    WordFixture f(kWordSong, width, height);
+    if (!f.ok) return;
+    f.openWords({0});
+    f.choose("ah");
+    const auto bounds = f.root->find("midi.words")->bounds();
+    for (const auto id : {"current", "hear", "close", "apply", "stop", "list", "changes"}) {
+        INFO(id);
+        const auto b = f.root->find(std::string("midi.words.") + id)->bounds();
+        CHECK(b.right() <= bounds.right());
+        CHECK(b.bottom() <= bounds.bottom());
+        CHECK(b.h >= 26);
+    }
+    CHECK(f.root->find("midi.words.knob")->bounds().w >= 58);
+    f.snapshot(width == 480 ? "midi-words-narrow.png" : "midi-words-short.png");
+    REQUIRE(f.press("midi.words.apply"));
+    CHECK_FALSE(f.root->popupOpen());
+    CHECK(f.offsets(0) == Amounts{{"Sing", .28}, {"Vowel", .35}, {"Hand", .1}});
+}
+
+TEST_CASE("word popup: the keyboard stays inside while reading the comparison") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    Hearing f;
+    if (!f.ok) return;
+    f.openWords({0});
+    f.press("midi.words.title");
+    f.root->key(SDLK_TAB, ui::kShift);
+    REQUIRE(f.root->focused() == f.root->find("midi.words.close"));
+    f.press("midi.words.message");
+    f.root->key(SDLK_A);
+    f.settleTrial();
+    f.press("midi.words.explain");
+    f.root->key(SDLK_SPACE);
+    f.frame();
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    f.press("midi.words.changes");
+    f.root->key(SDLK_DOWN);
+    f.settleTrial();
+    CHECK(f.list().valueText() == "0");
+    f.press("midi.words.knob");
+    f.root->key(SDLK_B);
+    f.settleTrial();
+    f.root->key(SDLK_ESCAPE);
+    f.frame();
+    CHECK_FALSE(f.app->auditionStatus().playing);
+}
+
+TEST_CASE("word popup: an older knob with the same key is not an unchanged proposal") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    WordFixture f;
+    if (!f.ok) return;
+    auto notes = f.notes();
+    json::Value sing;
+    for (const auto& turn : notes.at(0).find("turns")->asArray()) {
+        if (turn.find("knob")->find("name")->asString() == "Sing") sing = *turn.find("knob");
+    }
+    REQUIRE(sing.find("key"));
+    sing["max"] = 2;
+    f.exec("midi.edit", R"({"item":")" + f.item +
+                            R"(","ops":[{"op":"set_turns","notes":[2],"settings":[{"knob":)" +
+                            json::writeCompact(sing) + R"(,"amount":0.25}]}]})");
+    f.frame();
+    f.openWords({2});
+    f.choose("plain");
+    const auto status = [&] { return f.root->find("midi.words.message")->valueText(); };
+    INFO(status());
+    CHECK(status().find("different knob") != std::string::npos);
+    CHECK_FALSE(f.root->find("midi.words.apply")->enabled);
+    REQUIRE(f.press("midi.words.keep"));
+    CHECK(status().find("already") != std::string::npos);
+    f.choose("ah");
+    CHECK(status().find("different knob") != std::string::npos);
+    CHECK_FALSE(f.root->find("midi.words.apply")->enabled);
+}
+TEST_CASE("word popup: selection is required and the frozen track keeps its explanation") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    Hearing f;
+    if (!f.ok) return;
+    f.editor->state().selected.clear();
+    REQUIRE(f.press("midi.lanes"));
+    auto* menu = f.root->find("midi.lanes.menu");
+    REQUIRE(menu);
+    bool offered = false;
+    for (const auto& row : ui::menuItems(*menu))
+        if (row.label == "Try a word…") {
+            offered = true;
+            CHECK_FALSE(row.enabled);
+        }
+    CHECK(offered);
+    f.root->closePopup();
+    f.exec("track.freeze", json::writeCompact(json::Value::object({{"track", f.made["track"]}})));
+    f.frame();
+    f.openWords({0});
+    const auto before = f.root->find("midi.words.message")->valueText();
+    CHECK(before.find("Unfreeze") != std::string::npos);
+    CHECK_FALSE(f.root->find("midi.words.current")->enabled);
+    f.root->key(SDLK_A);
+    f.frame();
+    CHECK(f.editor->wordJob().empty());
+    CHECK(f.root->find("midi.words.message")->valueText() == before);
 }
