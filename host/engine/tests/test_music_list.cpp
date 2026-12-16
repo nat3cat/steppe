@@ -94,7 +94,7 @@ struct ListRig : Rig {
         row["adjusted"] = Value::array();
         for (const auto& control : recipe->controls) {
             row["controls"][control.name] = control.value;
-            if (control.value != control.initial) row["adjusted"].push_back(control.name);
+            if (control.adjusted()) row["adjusted"].push_back(control.name);
         }
         const auto saved = model::toJson(*recipe);
         if (const auto* input = saved.find("input")) row["input"] = *input;

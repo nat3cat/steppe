@@ -2650,7 +2650,10 @@ path is unchanged. The highlighter falls back to plain text past 256 KiB.
 `TextArea::onUndoPoint` lets the panel group typing with the other draft
 edits. `Root::onShortcut` gives the panel first refusal for Ctrl+Enter and
 local undo and redo, including when focus is on a slider. Group a drag as
-one change. Use platform shortcut labels. Keep errors visible over hover
+one change. Double-clicking a music slider clears its override, including
+when its value already matches a newly changed default. In that case the
+hover hint explains how to return the setting to the code.
+Use platform shortcut labels. Keep errors visible over hover
 hints. A blank program gets a starting hint.
 
 An opt-in `TextArea::onAdjust` accepts a Ctrl+drag on a glyph and returns

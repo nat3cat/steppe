@@ -347,7 +347,7 @@ Result<LibraryScore> capture(const Save& args, EngineApp& host) {
         score.material = recipe.input.has_value();
         score.usesPart = recipe.part.has_value();
         for (const auto& c : recipe.controls)
-            if (c.value != c.initial) score.controls[c.name] = c.value;
+            if (c.adjusted()) score.controls[c.name] = c.value;
     } else
         score.source = *args.source;
     if (args.about) score.about = *args.about;

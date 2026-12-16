@@ -1055,7 +1055,9 @@ follow"); 2.22 adds an audio clip's `fade_in` and `fade_out` ("Clip fades"); 2.2
 adds `project.console_encode` and `console_decode` (ADR-0106), replacing
 `console9` as written (older files' `console9` maps to both); 2.25 adds a take's
 and an automation item's `music`, and a MIDI source's `music_base` ("Take music
-recipes"). Schema 2.26 adds per-note knob turns (ADR-0133).
+recipes"). Schema 2.26 adds per-note knob turns (ADR-0133), counts them
+when omitted from a captured part, and remembers a control adjustment
+when a new default equals the player's setting.
 
 The loader accepts 1.x and 2.x documents and saves the current schema (2.26,
 §5). Migration allocates child channel IDs in track-ID order, inserts each
@@ -3295,7 +3297,7 @@ base" below).
 | `source` | Required. 1 to 65536 bytes, no NUL. |
 | `seed` | Integer, 0 to 2147483647; absent reads as 1. |
 | `length` | Length of the rendered source in quarter beats, its tail included: above 0, at most 4096; absent reads as 4. |
-| `controls` | At most 64; omitted when empty. `name` is 1 to 64 bytes, has no NUL and is unique in the recipe. `minimum` is below `maximum`, and `initial` and `value` lie from one to the other, all finite. Absent numbers read as 0 (`initial`, `minimum`, `value`) and 1 (`maximum`). `signal` is omitted when false. |
+| `controls` | At most 64; omitted when empty. `name` is 1 to 64 bytes, has no NUL and is unique in the recipe. `minimum` is below `maximum`, and `initial` and `value` lie from one to the other, all finite. Absent numbers read as 0 (`initial`, `minimum`, `value`) and 1 (`maximum`). `signal` and `retained` are omitted when false. `retained:true` keeps a control adjusted even when `initial` now equals `value`. |
 | `input` | Optional recording range `{hash,first_frame,frames}`. The media hash uses the same format as `output_hash`. `first_frame` is 0 through 2⁵³−1 and `frames` is 1 through 12,000,000. The range spans at most one turn. If it passes the end of the recording, it resumes at frame zero. The take stays playable if the input is missing. |
 | `origin` | Audio source origin in absolute quarter beats, 0 to 10⁹. Defaults to 0. |
 | `tempo` | Up to 4096 tempo points `{beat,bpm,ramp}` on the original timeline. The first beat is 0. Points observe the tempo map minimum spacing and 1 to 1000 BPM. Omitted when empty. |

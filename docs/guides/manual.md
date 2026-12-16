@@ -737,6 +737,10 @@ you can open separately. Start with **Mouth** at bar 13.
   preview normally goes straight to outputs 1 and 2. Turn on **In mix** to
   hear the proposed part with the other tracks, sends and effects. Switch
   it off to hear the score alone again. You can do this during playback.
+- Turn a control to give the bridge its own sound. If you later change the
+  default in the code, the bridge keeps your setting, even if the two
+  values happen to meet. Double-click the slider to follow the code
+  again. Write the take to keep your choice.
 - Choose a channel or **New track…** and click **Create item**. Change the
   code or a control and click **New take**. Switch takes to compare them.
   Each write is one project undo step. Undo in the code window works on

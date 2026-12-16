@@ -149,6 +149,16 @@ Result<json::Value> attach(const Commit& result, cmd::Context& ctx) {
 }
 }  // namespace
 
+void Request::rememberControls(model::MusicRecipe& result, const music::Score& score) const {
+    for (const auto& ctl : score.controls) {
+        const auto saved = adjustments.find(ctl.name);
+        const bool retained =
+            ctl.initial == ctl.value && saved != adjustments.end() && saved->second == ctl.value;
+        result.controls.push_back(
+            {ctl.name, ctl.initial, ctl.minimum, ctl.maximum, ctl.value, ctl.signal, retained});
+    }
+}
+
 Result<Performance> stageTake(const Request& work, const music::Program& program,
                               const std::function<bool()>& cancelled) {
     Performance output;
@@ -173,9 +183,7 @@ Result<Performance> stageTake(const Request& work, const music::Program& program
         edit.name = score.instruments.size() == 1 ? score.instruments.front() : "Music";
     edit.position = work.position;
     edit.recipe = work.recipe;
-    for (const auto& ctl : score.controls)
-        edit.recipe.controls.push_back(
-            {ctl.name, ctl.initial, ctl.minimum, ctl.maximum, ctl.value, ctl.signal});
+    work.rememberControls(edit.recipe, score);
     if (score.midi) {
         edit.midi = model::MidiSource{*score.midi, false};
         edit.recipe.outputHash = midiHash(*edit.midi);

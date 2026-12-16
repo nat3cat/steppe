@@ -1023,6 +1023,8 @@ const Schema<MusicRecipe>& schemaOf<MusicRecipe>() {
         control.field("value", &MusicControl::value, num()).defaultValue(c.value);
         control.field("signal", &MusicControl::signal, boolean());
         dflt(control, c.signal);
+        control.field("retained", &MusicControl::retained, boolean());
+        dflt(control, c.retained);
         // A record of what was rendered: its values are written even at their defaults, so
         // it reads the same should a default change.
         ObjectBuilder<MusicRecipe> b = schema::object<MusicRecipe>("music_recipe");

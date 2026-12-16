@@ -3252,4 +3252,47 @@ play(v,2,"C5",1.5,{turn={Open=.5,Cutoff=1200}}))");
     CHECK(f.text("music.trace.rows").find("12000 + 1200") != std::string::npos);
     gui::test::snapshot(f.r(), "music-inside-turn.png");
 }
+
+TEST_CASE(
+    "music editor: a player can keep a setting while its default moves through it and reset it "
+    "explicitly") {
+    Studio f;
+    if (!f.music) return;
+    auto source = [](const std::string& start) {
+        return "local v=knob('Air'," + start + ",0,1)\nemit(sine(440)*v,0,1)";
+    };
+    f.exec("music.write", Value::object({{"new_track", true},
+                                         {"source", source(".4")},
+                                         {"controls", Value::object({{"Air", .8}})}}));
+    REQUIRE(f.music->open("it_1"));
+    f.settle();
+    CHECK(f.text("music.ctrl.1.value") == "0.8");
+    f.type(source(".8"));
+    f.settle();
+    f.click("music.write");
+    f.settle();
+    auto score = f.exec("music.get", Value::object({{"item", "it_1"}}));
+    REQUIRE(score["recipe"]["controls"].at(0).find("retained"));
+    f.panel->close();
+    REQUIRE(f.music->open("it_1"));
+    f.settle();
+    auto& slider = f.node("music.ctrl.1");
+    REQUIRE(slider.hint.name.find("Kept") != std::string::npos);
+    bool reset = false;
+    SUBCASE("keep the adjustment") {}
+    SUBCASE("double-click while the value coincides with the new default") {
+        using Type = ui::PointerEvent::Type;
+        const auto b = slider.bounds();
+        const ui::Point p{b.x + b.w * .5f, b.y + b.h * .5f};
+        f.r().pointer({.type = Type::Down, .pos = p, .button = 1, .clicks = 2});
+        f.r().pointer({.type = Type::Up, .pos = p, .button = 1, .clicks = 2});
+        f.settle();
+        CHECK(f.node("music.ctrl.1").hint.name.find("Kept") == std::string::npos);
+        reset = true;
+    }
+    f.type(source(".6"));
+    f.settle();
+    CHECK(f.text("music.ctrl.1.value") == (reset ? "0.6" : "0.8"));
+}
+
 }  // namespace

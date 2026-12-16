@@ -207,10 +207,12 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
         if (!a.library && (!voice || a.source) && !a.recall &&
             (!a.source || *a.source == prior->source)) {
             for (const auto& c : prior->controls) {
-                if (!a.patch)
+                if (!a.patch) {
                     work.controls.emplace(c.name, c.value);
-                else if (c.value != c.initial)
+                    if (c.adjusted()) work.adjustments.emplace(c.name, c.value);
+                } else if (c.adjusted()) {
                     work.defaults.emplace(c.name, c.value);
+                }
             }
         }
     }
@@ -243,11 +245,20 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
     }
     if (a.seed) work.recipe.seed = *a.seed;
     if (a.name) work.name = *a.name;
+    work.adjustments.insert(work.defaults.begin(), work.defaults.end());
     if (a.controls) {
         if (a.controls->size() > 64)
             return Error("music.control", "too many control values", "/controls",
                          "pass at most 64 controls");
-        for (const auto& [key, value] : *a.controls) work.controls[key] = value;
+        for (const auto& [key, value] : *a.controls) {
+            work.controls[key] = value;
+            // The editor recalls only its overrides. An explicit set to
+            // the current default instead lets the code take over again.
+            if (a.recall)
+                work.adjustments[key] = value;
+            else
+                work.adjustments.erase(key);
+        }
     }
     if (a.copyNotes && a.target != "track")
         return Error("music.target", "copy_notes needs a new track", "/target",

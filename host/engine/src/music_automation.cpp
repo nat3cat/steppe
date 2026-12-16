@@ -364,9 +364,7 @@ Result<CurveCommit> drawCurve(const Request& work, const music::Score& score) {
     ai.length = ai.sourceLength = work.recipe.length;
     ai.name = work.name.empty() ? "Music" : work.name;
     ai.music = work.recipe;
-    for (const auto& ctl : score.controls)
-        ai.music->controls.push_back(
-            {ctl.name, ctl.initial, ctl.minimum, ctl.maximum, ctl.value, ctl.signal});
+    work.rememberControls(*ai.music, score);
     const auto* old = lane.item ? work.snapshot.autoItems.find(*lane.item) : nullptr;
     for (const auto& p : score.curve) {
         auto shape = model::schemaOf<model::PointShape>().decode(Value(p.shape));

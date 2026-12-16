@@ -360,6 +360,10 @@ struct MusicControl {
     std::string name;
     double initial = 0, minimum = 0, maximum = 1, value = 0;
     bool signal = false;
+    // A patch can bring the default to a value the player already chose.
+    // Remember that choice when a later patch moves the default away.
+    bool retained = false;
+    bool adjusted() const { return retained || value != initial; }
     bool operator==(const MusicControl&) const = default;
 };
 // A range in immutable project media. IDs may change across merges and

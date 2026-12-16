@@ -32,7 +32,7 @@ void summary(Value& row, const model::MusicRecipe& recipe) {
     row["adjusted"] = Value::array();
     for (const auto& c : recipe.controls) {
         row["controls"][c.name] = c.value;
-        if (c.value != c.initial) row["adjusted"].push_back(c.name);
+        if (c.adjusted()) row["adjusted"].push_back(c.name);
     }
     if (const auto& input = recipe.input)
         row["input"] = Value::object(

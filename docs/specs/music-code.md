@@ -386,6 +386,9 @@ the new performance. Saved control values apply while the source is unchanged.
 An explicit override wins. With `recall:true` the caller supplies the complete
 set of overrides and incompatible names or values are ignored. This lets a
 draft temporarily remove a control without forgetting its setting.
+On write, an override in this set remains adjusted even if the new
+default happens to agree with it. Without `recall:true`, explicitly
+setting a control to its current default returns it to following the code.
 
 | Action | Result |
 | --- | --- |
@@ -423,7 +426,8 @@ Each query reads a fresh view of the project.
 
 Each row carries the fields of `music.get` except `recipe`, plus
 `seed`, a `controls` object mapping every name to its written value,
-the names `adjusted` away from their defaults, and any `input` range.
+the names of `adjusted` controls (different from the default or retained
+at it), and any `input` range.
 Track rows include `track_name`. A drawing gives its `target` id and
 `param`, and a track target also gives `track`. For a part that can
 still be captured, the row adds `part.current_hash` to the summary.
@@ -450,6 +454,9 @@ Choose one or more of the following changes.
 - `patch` makes the same literal replacements in every program, with
   the matching rules below. Each adjusted control must still fit.
   Changing the default of an adjusted control keeps its written value.
+  Say the bridge is set to .8. When a patch takes the default from .4
+  to .8, its recipe stores `retained:true` on that control. When a second
+  patch takes the default to .6, the bridge stays at .8.
 - `controls` sets the given values on every selected score. These
   values take precedence over recalled settings and new defaults.
 - `refresh_part:true` rereads each score's saved MIDI item. Supply
@@ -514,7 +521,7 @@ Report the first two locations of an ambiguous match. For
 
 Patch the active recipe, the chosen library program or a supplied
 `source`, following the usual source selection rules. When patching
-a take or drawing, recall only nondefault settings that still fit
+a take or drawing, recall only adjusted settings that still fit
 the new declarations. A successful patch lists each saved setting it
 could no longer apply in `controls_dropped`, with `name` and `value`.
 Omit the list when empty. Explicit controls take precedence. The

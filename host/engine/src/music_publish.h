@@ -42,6 +42,8 @@ struct Request {
     std::uint64_t auditionTicket = 0;
     model::MusicRecipe recipe;
     std::map<std::string, double> controls, defaults;
+    std::map<std::string, double> adjustments;
+    void rememberControls(model::MusicRecipe& result, const music::Score& score) const;
 };
 
 std::string recipeHash(const model::MusicRecipe& recipe, json::Value* encoded = nullptr);

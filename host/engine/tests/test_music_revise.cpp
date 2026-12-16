@@ -623,4 +623,67 @@ for _,n in ipairs(part()) do play(sine(pitch)*decay(.1),n.beat,n.key,.5,level) e
     CHECK(*written["scores"].at(at).find("part") == actual);
 }
 
+TEST_CASE_FIXTURE(ReviseRig,
+                  "music revise: two patches cannot forget the bridge when the default passes "
+                  "through its setting") {
+    const auto verse = write(kTone, 0);
+    const auto bridge = write(kTone, 4, 2, R"({"Tone":0.8})");
+    const auto lane = run(
+        "env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":-3}]})")["env"];
+    const auto curve = ask("music.automate",
+                           Value::object({{"env", lane},
+                                          {"source", R"lua(local tone = control("Tone", .4, .1, 1)
+curve(0,-10*tone) curve(1,0))lua"},
+                                          {"controls", j(R"({"Tone":0.8})")}}))["automation_item"]
+                           .asString();
+    const Ids all{verse, bridge, curve};
+    const auto original = read(all);
+    revise(patch(all, ".4, .1", ".8, .1"));
+    auto together = read(all);
+    REQUIRE(!together[0]["recipe"]["controls"].at(0).find("retained"));
+    for (int i : {1, 2}) {
+        const auto& controlRow = together[static_cast<std::size_t>(i)]["recipe"]["controls"].at(0);
+        REQUIRE(controlRow.find("retained"));
+        CHECK(*controlRow.find("retained") == true);
+    }
+    auto listing = run("music.list");
+    for (auto& row : listing["scores"].asArray()) {
+        CHECK(row["controls"]["Tone"] == .8);
+        if (row.find("item") && row["item"] == verse)
+            CHECK(row["adjusted"].size() == 0);
+        else
+            CHECK(row["adjusted"] == j(R"(["Tone"])"));
+    }
+    run("history.undo");
+    CHECK(read(all) == original);
+    run("history.redo");
+    const auto path = (dir.path / "Song" / "saved.json").string();
+    ask("project.save", Value::object({{"path", path}, {"history", true}}));
+    CHECK_FALSE(ask("project.open", Value::object({{"path", path}})).find("warnings"));
+    CHECK(read(all) == together);
+    bool reset = false;
+    SUBCASE("a second patch alone") {}
+    SUBCASE("regenerate before the second patch") {
+        ask("music.write", ref(bridge));
+        ask("music.automate", ref(curve));
+    }
+    SUBCASE("an explicit reset to the default returns control to the program") {
+        reset = true;
+        auto change = request({bridge, curve});
+        change["controls"] = j(R"({"Tone":0.8})");
+        revise(change);
+    }
+    const auto later = patch(all, ".8, .1", ".6, .1");
+    for (auto result : {dry(later), revise(later)}) {
+        for (std::size_t i = 0; i < all.size(); ++i)
+            CHECK(control(result["scores"].at(i), "after", "Tone") == (i == 0 || reset ? .6 : .8));
+    }
+    auto final = read(all);
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const auto& c = final[i]["recipe"]["controls"].at(0);
+        CHECK(*c.find("value") == (i == 0 || reset ? .6 : .8));
+        CHECK_FALSE(c.find("retained"));
+    }
+}
+
 }  // namespace

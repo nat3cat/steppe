@@ -40,6 +40,23 @@ class ScoreSettings final : public ui::Node {
     }
 };
 
+// Resetting a tuned control releases its setting even if the program
+// now declares exactly the value the musician picked.
+class ScoreSlider final : public ui::Slider {
+  public:
+    using Slider::Slider;
+    bool retained = false;
+    bool onPointer(const ui::PointerEvent& e) override {
+        if (retained && e.type == ui::PointerEvent::Type::Down && e.button == 1 && e.clicks >= 2 &&
+            value() == defaultValue()) {
+            auto reset = onChange;
+            if (reset) reset(defaultValue(), ui::Gesture::Set);
+            return true;
+        }
+        return Slider::onPointer(e);
+    }
+};
+
 ui::MenuItem entry(std::string text, std::function<void()> callback, bool enabled = true) {
     ui::MenuItem result;
     result.label = std::move(text);
@@ -147,7 +164,8 @@ Result<MusicEditor::Draft> MusicEditor::read(const std::string& item) {
     }
     if (const auto* list = recipe.find("controls"))
         for (const auto& c : list->asArray())
-            if (c.find("initial")->asDouble() != c.find("value")->asDouble())
+            if (c.find("initial")->asDouble() != c.find("value")->asDouble() ||
+                (c.find("retained") && c.find("retained")->asBool()))
                 d.values.emplace(str(c, "name"), c.find("value")->asDouble());
     return d;
 }
@@ -908,11 +926,10 @@ void MusicEditor::controls(const Value& list) {
             label(caption, id + ".label", name, true).layout.width = SizeRule::fraction();
             auto& field = caption.emplace<ui::TextField>(id + ".value");
             field.layout.width = SizeRule::fixed(86);
-            auto& knob = group.emplace<ui::Slider>(id);
+            auto& knob = group.emplace<ScoreSlider>(id);
             knob.layout.height = SizeRule::fixed(22);
             knob.wheel = false;
             knob.setDefault(normalized(initial));
-            knob.hint.name = name + "    " + number(low) + " to " + number(high);
             auto set = [this, name, initial](double v) {
                 if (initial == v)
                     draft_.values.erase(name);
@@ -964,7 +981,12 @@ void MusicEditor::controls(const Value& list) {
             };
         }
         auto& field = *static_cast<ui::TextField*>(group.find(id + ".value"));
-        auto& knob = *static_cast<ui::Slider*>(group.find(id));
+        auto& knob = *static_cast<ScoreSlider*>(group.find(id));
+        knob.retained =
+            value == initial && draft_.values.contains(name) && draft_.values.at(name) == value;
+        knob.hint.name = name + "    " + number(low) + " to " + number(high);
+        if (knob.retained)
+            knob.hint.name += "    •    Kept at the default. Double-click to follow the code.";
         if (!knob.dragging()) knob.setValue(normalized(value));
         if (panel_.root().focused() != &field) field.setText(number(value, 5));
     }

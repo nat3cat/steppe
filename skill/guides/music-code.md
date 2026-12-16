@@ -49,7 +49,10 @@ change = dict(scores=scores,
 
 Send `change` as the arguments of `music.revise`. By default this only
 checks. Compare `before.Tone` and `after.Tone` for each row. The
-bridge keeps the value you chose. To give every selected section the
+bridge keeps the value you chose, even if one patch brings the default
+to that value and another moves it away. Set the control explicitly to
+its current default to let it follow the code again.
+To give every selected section the
 same setting, send `controls:{"Tone":1.25}` in place of the patch.
 When `ready` is true and the changes look right, repeat with
 `dry_run:false, job:true`. Follow the returned job with `job.wait`.
