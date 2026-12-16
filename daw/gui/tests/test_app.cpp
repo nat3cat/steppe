@@ -1058,6 +1058,38 @@ TEST_CASE("file dialogs: completions belong to their project and discard revisio
     }
 }
 
+TEST_CASE("file actions: instrument saves keep the suffix and guard the native answer") {
+    App a;
+    REQUIRE(a.ok);
+    std::vector<std::function<void()>> posted;
+    std::function<void(gui::DialogLifetime::Paths)> answer;
+    std::string suggestion, path;
+    gui::FileActions files(
+        *a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
+        [&](auto task) { posted.push_back(std::move(task)); },
+        [&](const auto& name, auto done) {
+            suggestion = name;
+            answer = std::move(done);
+        });
+    files.chooseInstrument("Beat / Reed:2", [&](auto chosen) { path = std::move(chosen); });
+    CHECK(std::filesystem::path(suggestion).filename() == "Beat - Reed-2.instrument");
+    REQUIRE(answer);
+    auto picked = a.dir / "Stage 1.4";
+    bool stale = false;
+    SUBCASE("add extension") {}
+    SUBCASE("already named") { picked += ".instrument"; }
+    SUBCASE("the project changes before delivery") { stale = true; }
+    answer({picked});
+    REQUIRE(posted.size() == 1);
+    CHECK(path.empty());
+    if (stale) a.exec("project.new");
+    posted.front()();
+    if (stale)
+        CHECK(path.empty());
+    else
+        CHECK(std::filesystem::path(path) == a.dir / "Stage 1.4.instrument");
+}
+
 TEST_CASE("file actions: stale discard buttons cannot affect a replacement project") {
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
     App a;

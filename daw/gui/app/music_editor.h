@@ -44,6 +44,9 @@ class MusicEditor {
     std::optional<std::chrono::steady_clock::time_point> nextDeadline() const;
     std::string draftKey() const;
     std::function<Status(model::Id fx)> openEditor;
+    // A nonempty name asks to save. FileActions guards delivery on the UI thread.
+    using InstrumentPath = std::function<void(std::string)>;
+    std::function<void(std::string name, InstrumentPath)> chooseInstrument;
     // The playhead (or loop start), in quarter beats, and the length of the loop or bar.
     std::function<std::pair<double, double>()> range;
     std::string jobId() const;
@@ -53,6 +56,8 @@ class MusicEditor {
     using Value = json::Value;
     struct Sources {
         std::string input = "none", part = "none";
+        // The "file" selector is draft-local. The take gets a project recording.
+        std::string voicePath = {}, voiceHash = {};
         bool operator==(const Sources&) const = default;
     };
     struct Content : Sources {
@@ -65,8 +70,9 @@ class MusicEditor {
     struct LibraryFile {
         std::string name, hash, about, length;
         bool material = false, usesPart = false;
+        std::string voiceProgram = {};
     };
-    enum class Action { Check, Preview, Write, Library, Keyboard, Phrase };
+    enum class Action { Check, Preview, Write, Library, Keyboard, Phrase, OpenFile, SaveFile };
     struct Request {
         Action action = Action::Check;
         int event = 0;
@@ -75,6 +81,8 @@ class MusicEditor {
         std::string tap = {}, without = {};
         bool followStrike = false, tuning = false;
         int eventLine = 0;
+        std::string path = {};
+        bool locate = false;
     };
     struct Change {
         Content content;
@@ -100,7 +108,7 @@ class MusicEditor {
         ui::Button *target = nullptr, *preview = nullptr, *write = nullptr, *voice = nullptr,
                    *live = nullptr, *examples = nullptr, *library = nullptr, *menu = nullptr,
                    *cost = nullptr, *material = nullptr, *part = nullptr, *report = nullptr,
-                   *inspect = nullptr, *midiLane = nullptr;
+                   *inspect = nullptr, *midiLane = nullptr, *addPhrase = nullptr;
         ui::TextArea *code = nullptr, *readings = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
         ui::ScrollView* controls = nullptr;
@@ -167,6 +175,13 @@ class MusicEditor {
     void menu();
     void voices();
     void live();
+    void showProgram();
+    enum class VoiceDialog { Open, Save, Locate };
+    void chooseVoiceFile(VoiceDialog dialog);
+    void addTestPhrase();
+    void saveVoiceFile();
+    void readVoiceFile(std::string path, bool locate);
+    void importVoice(const Job& job, const Value& result);
     void costs();
     void showReport();
 
@@ -220,7 +235,7 @@ class MusicEditor {
         std::uint64_t binding = 0, item = 0, take = 0, midi = 0;
         bool operator==(const SourceVersion&) const = default;
     } recordingRev_, partRev_;
-    std::uint64_t revision_ = 0;
+    std::uint64_t revision_ = 0, instrumentDialog_ = 0, checkRevision_ = 0;
     bool conflict_ = false, checked_ = false, dragging_ = false, loop_ = false;
     bool mix_ = false, cover_ = false, laneLocked_ = false;
     model::IdMap<model::AutomationItem> drawings_;

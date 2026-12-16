@@ -2570,7 +2570,8 @@ Pin both selectors in draft history on publication. Typing during the
 write keeps that new source text on the saved take. Undoing a text edit
 cannot silently reconnect the draft to the live item. Changing a selector
 is its own undo step. Moving a draft to a different project or branch
-clears both selectors. Library Open keeps both. Save offers separate
+clears project references. A recording from an instrument file remains
+available by filename and hash. Library Open copy keeps both selectors. Save offers separate
 Recording and MIDI part flags and saves no binding.
 
 `ui.music.automate` opens a mixer lane or an existing drawing. On a
@@ -2633,6 +2634,32 @@ Keep this association on a move. Only the remembered revision can be
 replaced. Let the author edit the stored example length and material flag
 separately from the destination. A library save is independent of a take
 write and does not dismiss the warning about an unwritten project draft.
+
+**Library… → Open instrument…** is available on a valid score draft.
+`FileActions::chooseInstrument` guards the native dialog like other file
+operations. Check the chosen file on a worker before asking to replace a
+dirty draft. A failed open leaves the draft intact. A later edit, closing
+the panel or opening a new chooser invalidates the old request. Install
+the independent voice and its seed in the draft as one local undo step.
+Keep the destination, period and MIDI part. A synth clears Material.
+A sampler offers **Instrument file** as Material and guards further
+reads with `voice_hash`. **Locate instrument file…** in Material accepts
+the same bytes at a different location without losing the draft or its
+undo history. **Add phrase** on an imported voice appends five strikes
+using the current key and playable neighbours, scaled to the first four
+beats or the available length. It is one local edit. Writing pins the
+recording in project media,
+including in matching undo entries.
+
+**Make playable… → Save instrument file…** offers the selected voice's
+name and the `.instrument` suffix. If it reads samples, show the duration
+of the entire recording interval and ask before sharing. A change of
+draft, source interval or score context while choosing the filename
+invalidates the save. Unrelated edits, such as renaming a track, are
+safe.
+Once submitted, an export finishes even if the panel closes and leaves
+the existing draft and project history intact. See
+[Portable instrument files](music-code.md#portable-instrument-files).
 
 After a typing pause, a transient `music.check` supplies the control ranges,
 event strip, work estimate, named voices and error locations. Clicking an

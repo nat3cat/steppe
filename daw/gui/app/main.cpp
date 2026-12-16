@@ -570,6 +570,9 @@ int frontendMain(int argc, char** argv) {
     // The unsaved-work question finalizes and counts the launcher's take.
     fileActions.setCapture(&shell.capture());
     fileActions.setMusicDraft([&] { return musicEditor.draftKey(); });
+    musicEditor.chooseInstrument = [&](std::string name, std::function<void(std::string)> done) {
+        fileActions.chooseInstrument(std::move(name), std::move(done));
+    };
     fileActions.registerQuit([&] { quit = true; }, !o.offscreen && o.frames <= 0);
     // Unsaved projects earlier runs left behind: offered, never opened unasked
     // (ADR-0078).

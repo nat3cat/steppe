@@ -145,6 +145,7 @@ void MusicEditor::sourceLabels(bool ready) {
     auto name = [&](const std::string& selector, bool midi) -> std::string {
         if (conflict_) return "Unavailable";
         if (selector == "none") return "None";
+        if (!midi && selector == "file") return "Instrument file";
         if (!selector.starts_with(kSaved)) {
             if (auto id = Id::parse(selector)) return caption(app_.head(), *id, midi);
             return "Unavailable";
@@ -159,9 +160,12 @@ void MusicEditor::sourceLabels(bool ready) {
         return "Saved part";
     };
     w_.material->setText(name(draft_.input, false) + "…");
-    w_.material->hint.name =
-        "Read an audio item's source interval before effects. Choose Turning tape or Follow the "
-        "hits to try it.";
+    w_.material->hint.name = draft_.input == "file"
+                                 ? "Recording from " + draft_.voicePath +
+                                       "    Write a take to keep a copy in the project."
+                                 : "Read an audio item's source interval before effects. Choose "
+                                   "Turning tape or Follow the "
+                                   "hits to try it.";
     w_.part->setText(name(draft_.part, true) + "…");
     w_.part->hint.name =
         draft_.part.starts_with(kSaved)
@@ -194,6 +198,14 @@ void MusicEditor::material(Material kind) {
         choice.shortcut = std::move(where);
     };
     add("none", "None");
+    if (!midi && !draft_.voicePath.empty()) {
+        add("file", "Instrument file");
+        if (chooseInstrument) {
+            auto& locate = items.emplace_back();
+            locate.label = "Locate instrument file…";
+            locate.run = [this] { chooseVoiceFile(VoiceDialog::Locate); };
+        }
+    }
     auto saved = draft_.take ? draft_.take : draft_.drawing;
     if (selector.starts_with(kSaved))
         saved = Id::parse(std::string_view(selector).substr(kSaved.size()));
@@ -236,6 +248,8 @@ void MusicEditor::keepSources(Draft& next) const {
         }
         dest = source;
     };
+    next.voicePath = draft_.voicePath;
+    next.voiceHash = draft_.voiceHash;
     keep(draft_.input, next.input);
     keep(draft_.part, next.part);
 }
@@ -244,7 +258,13 @@ void MusicEditor::keepSources(Draft& next) const {
 // reconnect that draft to a piano roll that may have changed since the write.
 void MusicEditor::pinSources(const Sources& written, const Sources& saved) {
     auto pin = [&](Sources& x) {
-        if (x.input == written.input) x.input = saved.input;
+        if (x.input == written.input &&
+            (written.input != "file" ||
+             (x.voicePath == written.voicePath && x.voiceHash == written.voiceHash))) {
+            x.input = saved.input;
+            x.voicePath.clear();
+            x.voiceHash.clear();
+        }
         if (x.part == written.part) x.part = saved.part;
     };
     pin(draft_);

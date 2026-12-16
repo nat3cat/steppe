@@ -116,6 +116,8 @@ class FileActions {
     // The system's open dialog for a PNG or JPEG (a render cover).
     void chooseImage(const std::filesystem::path& start,
                      std::function<void(std::filesystem::path)> done);
+    // One portable voice. An empty suggested name opens a file.
+    void chooseInstrument(std::string suggested, std::function<void(std::string)> done);
     // The item menu's Export…: the system's save dialog (WAV or MIDI), named
     // after the heard take, in the project's folder (else mediaHome()), then
     // item.export; `status` gets the outcome (the status bar).

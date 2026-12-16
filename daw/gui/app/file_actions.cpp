@@ -47,6 +47,8 @@ const SDL_DialogFileFilter kImportFilter[] = {{"Audio and MIDI", "wav;flac;mp3;m
                                               {"MIDI files", "mid;midi"},
                                               {"All files", "*"}};
 const SDL_DialogFileFilter kImageFilter[] = {{"Images", "png;jpg;jpeg"}, {"All files", "*"}};
+const SDL_DialogFileFilter kInstrumentFilter[] = {{"Instruments", "instrument"},
+                                                  {"All files", "*"}};
 const SDL_DialogFileFilter kWavFilter[] = {{"WAV audio", "wav"}, {"All files", "*"}};
 const SDL_DialogFileFilter kMidiFilter[] = {{"MIDI files", "mid;midi"}, {"All files", "*"}};
 
@@ -762,6 +764,34 @@ void FileActions::chooseImage(const std::filesystem::path& start,
     if (!start.empty() && std::filesystem::is_directory(start, ec)) where = start.string() + "/";
     SDL_ShowOpenFileDialog(onDialog, req, window_, kImageFilter, 2,
                            where.empty() ? nullptr : where.c_str(), false);
+}
+
+void FileActions::chooseInstrument(std::string name, std::function<void(std::string)> done) {
+    const bool save = !name.empty();
+    auto guarded = guardDialog([done = std::move(done), save](auto paths) {
+        auto& path = paths.front();
+        if (save && !supple::paths::extensionIs(path, ".instrument")) path += ".instrument";
+        done(path.string());
+    });
+    if (!save) {
+        auto* req = new DialogRequest{std::move(guarded)};
+        SDL_ShowOpenFileDialog(onDialog, req, window_, kInstrumentFilter, 2, nullptr, false);
+        return;
+    }
+    for (char& c : name)
+        if (static_cast<unsigned char>(c) < 32 ||
+            std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos)
+            c = '-';
+    auto folder = mediaHome();
+    std::error_code ec;
+    if (!folder.empty() && !std::filesystem::is_directory(folder, ec)) folder.clear();
+    auto candidate = folder / (name + ".instrument");
+    for (int n = 2; !folder.empty() && n <= 1000 && std::filesystem::exists(candidate, ec); ++n)
+        candidate = folder / (name + " " + std::to_string(n) + ".instrument");
+    const auto start = candidate.string();
+    if (saveDialog_) return saveDialog_(start, std::move(guarded));
+    auto* req = new DialogRequest{std::move(guarded)};
+    SDL_ShowSaveFileDialog(onDialog, req, window_, kInstrumentFilter, 2, start.c_str());
 }
 
 void FileActions::exportItem(model::Id item, std::function<void(const std::string&)> status) {

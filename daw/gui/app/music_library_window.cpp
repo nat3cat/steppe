@@ -22,10 +22,10 @@ class LibraryWindow final : public ui::Node {
   public:
     std::function<void(Value, bool)> onOpen;
     std::function<void(std::string)> onInsert;
-    std::function<void()> onSave;
+    std::function<void()> onSave, onInstrument;
 
     LibraryWindow(cmd::Dispatcher& bus, ui::Root& parent, bool fixed, const std::string& length,
-                  bool canSave, const std::string& current)
+                  bool canSave, const std::string& current, bool instrument)
         : Node("music.shelf"), bus_(bus), root_(parent) {
         layout.dir = Dir::Column;
         layout.width = SizeRule::fixed(764);
@@ -36,6 +36,15 @@ class LibraryWindow final : public ui::Node {
         auto& title =
             heading.emplace<ui::Label>("music.shelf.heading", "Music library", ui::Font::UiBold);
         title.layout.width = SizeRule::fraction();
+        if (instrument)
+            button(
+                heading, "music.shelf.instrument", "Open instrument…",
+                [this] {
+                    auto callback = onInstrument;
+                    root_.closePopup();
+                    callback();
+                },
+                154);
         auto& save = button(
             heading, "music.shelf.save", "Save current draft…",
             [this] {
@@ -245,7 +254,9 @@ void MusicEditor::library() {
     if (publishing()) return;
     auto& root = panel_.root();
     auto page = std::make_unique<LibraryWindow>(bus_, root, draft_.pinned(), draft_.length,
-                                                !draft_.source.empty(), file_->name);
+                                                !draft_.source.empty(), file_->name,
+                                                !draft_.env && !conflict_ && !!chooseInstrument);
+    page->onInstrument = [this] { chooseVoiceFile(VoiceDialog::Open); };
     page->onOpen = [this](Value program, bool keep) {
         replace([this, program = std::move(program), keep] { openProgram(program, keep); });
     };
@@ -273,16 +284,7 @@ void MusicEditor::openProgram(Value program, bool keepLength) {
     draft_.values.clear();
     for (const auto& [key, value] : program["controls"].asObject())
         draft_.values[key] = value.asDouble();
-    showCode();
-    w_.code->setText(draft_.source);
-    w_.code->setCaret(0);
-    panel_.root().focus(w_.code);
-    w_.seed->setText(draft_.seed);
-    w_.length->setText(draft_.length);
-    voice_.clear();
-    controls(Value::array());
-    changed();
-    schedule(Clock::now());
+    showProgram();
 }
 
 void MusicEditor::insertFunctions(std::string text) {

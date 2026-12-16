@@ -312,7 +312,7 @@ void MusicPhrase::paint(ui::Canvas& c) {
     c.fillRound(b, 5, theme.color("well"));
     if (notes_.empty() && points_.empty()) {
         c.text(b,
-               instrument_ ? "Try the instrument on the keyboard, or add notes with play()"
+               instrument_ ? "Try the instrument on the keyboard below its name"
                            : "Notes appear here when the score is ready",
                ui::Font::Ui, 12, quiet, ui::kCenter | ui::kMiddle);
         return;

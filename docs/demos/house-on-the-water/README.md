@@ -10,7 +10,8 @@ You can play all six instruments on the little keyboard in the music editor.
 ## Play just the piano
 
 [Water Piano](water-piano.instrument) holds the instrument from the
-opening study, with its five knobs. Try a low A twice, first lightly
+opening study, with its five knobs. In the music editor choose
+**Library… → Open instrument…**. Try a low A twice, first lightly
 and then firmly. Raise **Ripple** and hold the second note. This is
 the original version 1.0 export, also used to check that older files
 still open. [Read the score](water-piano.lua) for the annotated design

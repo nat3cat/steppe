@@ -770,6 +770,32 @@ supplies the reed, drums, bass, bows and backwards swells.
   shared effects stay on the original recording. Save the generated script
   along with the project when taking a live instrument to another machine.
 
+### Take an instrument with you
+
+To give somebody the sound you have under your fingers, select its name
+above the keyboard. Turn the knobs to the settings you want them to hear
+first. Choose **Make playable… → Save instrument file…** and give the
+instrument a new filename.
+
+For a sampler, check the duration Steppe shows. You are sharing **all
+the audio selected as Material**, even if your tune uses only the first
+hit. Trim the recording first if it contains anything private. The file
+keeps the voice and its controls. The rest of your score stays with you.
+
+Try the [Water Piano](../demos/house-on-the-water/water-piano.instrument)
+in a new song. Choose **Item → New music code…**, then **Library… →
+Open instrument…**. Play a low A. Turn **Ripple** up and play it again.
+To keep playing, choose **Make playable… → New instrument track**.
+Choose **Add phrase** to put five notes in the code starting on the key
+you picked. Try changing one pitch or dragging a duration. Undo removes
+the test phrase in one step. You can also write a note yourself with
+`play(voice, 0, "A2", 2)` and press Preview.
+
+A sampler needs its file while you're writing. If you move it, choose
+**Material → Locate instrument file…** to point to the same file again.
+Writing a take brings the audio into the project, so you can put the
+instrument file away.
+
 ### Answer the pianist
 
 For a quick example, write **Held question** to a new track. Open the
