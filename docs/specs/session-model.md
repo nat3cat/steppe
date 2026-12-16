@@ -1029,7 +1029,7 @@ routes: sd_1 tr_2 → tr_6 ch 1/2→3/4 pre-fader −6 dB (sidechain)
 markers: mk_1 "Verse" bar 1 · regions: rg_1 "Chorus" bars 9–17
 ```
 
-## 5. Project file (`supple.project/2.25`)
+## 5. Project file (`supple.project/2.26`)
 
 ### 5.1 Shape
 
@@ -1055,9 +1055,9 @@ follow"); 2.22 adds an audio clip's `fade_in` and `fade_out` ("Clip fades"); 2.2
 adds `project.console_encode` and `console_decode` (ADR-0106), replacing
 `console9` as written (older files' `console9` maps to both); 2.25 adds a take's
 and an automation item's `music`, and a MIDI source's `music_base` ("Take music
-recipes").
+recipes"). Schema 2.26 adds per-note knob turns (ADR-0133).
 
-The loader accepts 1.x and 2.x documents and saves the current schema (2.25,
+The loader accepts 1.x and 2.x documents and saves the current schema (2.26,
 §5). Migration allocates child channel IDs in track-ID order, inserts each
 child first, and moves the source items and record/input FX there while
 keeping user inserts on the buss. Hardware/MIDI record routes follow the new
@@ -1085,15 +1085,50 @@ Shared model enum choices (`Monitor`, `FadeShape`, `ChannelMode`, `Isolation`,
 project-file and command argument schemas. Objects keyed by ID in ID order
 (numeric by kind). Compact array forms for bulk data:
 
-- MIDI notes: `[[start, length, channel, pitch, velocity, off_velocity], …]`
-  (ticks; channel 1-based); controls `[[tick, kind, channel, number, value], …]`
-  with `kind` `cc|program|pressure|poly|bend`; sysex `[[tick, "F0 … F7"], …]`.
+- MIDI notes use `[[start, length, channel, pitch, velocity, off_velocity], …]`
+  in ticks with 1-based channels. A note with knob turns adds a seventh
+  cell as described below. Controls use `[[tick, kind, channel, number, value], …]`
+  with `kind` `cc|program|pressure|poly|bend`. Sysex uses `[[tick, "F0 … F7"], …]`.
 - Envelope points `[[pos, value, shape, tension], …]`.
 
 These arrays are the one place canonical form prints one inner array per
 line (scalar arrays of arrays: each inner array on one line, outer array one
 element per line) — a writer option `compactRows` in core-json. *(Not needed so far: the canonical writer already prints these rows one
 per line.)*
+
+**Knob turns (2.26, ADR-0133).** A note with one or more turns writes
+the release velocity even when zero, followed by an array of one to eight
+`[index, amount]` pairs in ascending parameter key order. Each index
+refers to the sequence's `knobs` array, starting at zero. The first
+reference to each distinct definition gives it the next index on save.
+A definition has `key` (an ASCII lowercase letter followed by lowercase
+letters, digits or underscores, up to 63 bytes), `name` (1–63 UTF-8
+bytes, excluding ASCII control characters and DEL), and numeric `min`
+and `max` with a finite, positive difference. Two definitions can have
+the same key if their names or ranges differ. Each note can refer to
+a key only once. Reject missing, duplicate or unused definitions. An
+amount is a finite, nonzero signed addition in the knob's units with
+magnitude at most the width of its range.
+
+For example, a note at tick zero on channel 1 turns **Ring** down by
+0.2 seconds.
+
+```json
+{
+  "ppq": 960,
+  "length": 3840,
+  "notes": [[0, 480, 1, 60, 96, 0, [[0, -0.2]]]],
+  "knobs": [{"key": "ring", "name": "Ring", "min": 0.05, "max": 2}]
+}
+```
+
+Turns compare by definition and amount after the six usual sort fields.
+This preserves unisons with different turns. Shared definitions are
+immutable and count toward history memory. The sequence and its
+`music_base` each have their own table. Plain notes omit the seventh
+cell and a plain sequence omits `knobs`. Old MIDI hashes stay unchanged.
+A pre-2.26 reader refuses a seven-field note. This prevents an older
+writer from losing a performance when resaving.
 
 ### 5.2 Compatibility policy
 
@@ -3208,7 +3243,7 @@ whose start rule is the only rule.)*
 
 ### Take music recipes (schema 2.25)
 
-Writers emit `supple.project/2.25`. A take gains one optional member, `music`:
+Schema `supple.project/2.25` introduced the optional `music` member on a take.
 the code its audio or MIDI was rendered from. A take without one omits it, so a
 project that uses none differs from a 2.24 file only in its `schema`. Earlier
 files load unchanged and nothing migrates; a 2.24 build drops the member with
@@ -3316,7 +3351,8 @@ transfer cuts through beats after a tempo change. See [music code](music-code.md
     `poly`, and 0 for `program`, `pressure` and `bend`, which have none. `value`
     is −8192 to 8191 for `bend` and 0 to 127 for the rest.
   - Notes are in strictly increasing order of start, pitch, channel, length,
-    velocity and off velocity. Controls are in order of tick, kind (`cc`,
+    velocity and off velocity. A saved part contains plain MIDI without
+    instrument knob turns. Controls are in order of tick, kind (`cc`,
     `program`, `pressure`, `poly`, `bend`), channel and number. Controls that
     agree in all four keep the order they were played in, and two in a row may
     not be identical.

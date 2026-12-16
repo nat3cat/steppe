@@ -249,9 +249,9 @@ Kind: `edit`. Exposure: `internal`.
 | `material.channels` | integer |  | 0.0.. |  |  |
 | `material.frames` | integer |  | 0.0.. |  |  |
 | `midi` | object |  |  |  |  |
-| `midi.sequence` | object |  |  |  | MIDI item: ppq, length (ticks), notes [[start, length, channel, pitch, velocity, off_velocity]], controls [[tick, kind, channel, number, value]], sysex [[tick, "F0 .. F7"]] |
+| `midi.sequence` | object |  |  |  | MIDI item: ppq, length (ticks), notes [[start, length, channel, pitch, velocity, off_velocity, turns?]], optional turns [[knob index, amount]] referring to knobs [{key, name, min, max}], controls [[tick, kind, channel, number, value]], sysex [[tick, "F0 .. F7"]] |
 | `midi.pooled` | boolean |  |  | false |  |
-| `midi.music_base` | object |  |  |  | MIDI item: ppq, length (ticks), notes [[start, length, channel, pitch, velocity, off_velocity]], controls [[tick, kind, channel, number, value]], sysex [[tick, "F0 .. F7"]] |
+| `midi.music_base` | object |  |  |  | MIDI item: ppq, length (ticks), notes [[start, length, channel, pitch, velocity, off_velocity, turns?]], optional turns [[knob index, amount]] referring to knobs [{key, name, min, max}], controls [[tick, kind, channel, number, value]], sysex [[tick, "F0 .. F7"]] |
 | `basis_hash` | string |  |  |  |  |
 | `played_hash` | string |  |  |  |  |
 | `offset` | number |  |  |  |  |

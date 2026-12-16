@@ -3,6 +3,7 @@
 #include "supple/model/schemas.h"
 #include "migration.h"
 #include "music_recipe.h"
+#include "note_turns.h"
 #include "project_codec.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"
@@ -19,6 +20,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <set>
 
 namespace supple::model {
@@ -110,7 +112,8 @@ std::string hex2(unsigned v) {
 }
 
 // MIDI sequences in the compact row form (session-model §5.1): notes
-// [start, length, channel (1-based), pitch, velocity, off_velocity], controls
+// [start, length, channel (1-based), pitch, velocity, off_velocity, turns?],
+// turns [[index into knobs, signed amount], …], controls
 // [tick, kind, channel, number, value], sysex [tick, "F0 .. F7"].
 Schema<midi::Sequence> sequenceSchema() {
     static constexpr std::pair<midi::ControlKind, const char*> kKinds[] = {
@@ -128,7 +131,7 @@ Schema<midi::Sequence> sequenceSchema() {
         if (c.warnings)
             for (const auto& field : v.asObject())
                 if (field.key != "ppq" && field.key != "length" && field.key != "notes" &&
-                    field.key != "controls" && field.key != "sysex")
+                    field.key != "controls" && field.key != "sysex" && field.key != "knobs")
                     c.warnings->push_back({"schema.unknown_member", "ignored unknown member",
                                            json::pointerJoin(p, field.key)});
         auto intAt = [&](const json::Value& row, std::size_t i, std::int64_t lo, std::int64_t hi,
@@ -156,14 +159,36 @@ Schema<midi::Sequence> sequenceSchema() {
                 c.error("schema.type", "expected an array", p + "/" + key);
                 ok = false;
             }
+        std::vector<std::shared_ptr<const midi::Knob>> knobs;
+        if (const auto* table = v.find("knobs")) {
+            if (!table->isArray()) {
+                c.error("schema.type", "expected an array of instrument knobs", p + "/knobs");
+                return false;
+            }
+            std::set<midi::Knob> unique;
+            for (std::size_t i = 0; i < table->size(); ++i) {
+                const auto at = p + "/knobs/" + std::to_string(i);
+                midi::Knob knob;
+                if (!schemaOf<midi::Knob>().decodeInto(table->at(i), knob, c, at)) return false;
+                if (!unique.insert(knob).second) {
+                    c.error("schema.key", "duplicate instrument knob definition", at,
+                            "refer to the same knob from each note");
+                    return false;
+                }
+                knobs.push_back(std::make_shared<const midi::Knob>(std::move(knob)));
+            }
+        }
+        std::vector<bool> used(knobs.size());
         if (const auto* notes = v.find("notes"); notes && notes->isArray()) {
             for (std::size_t i = 0; i < notes->size(); ++i) {
                 const auto& row = notes->at(i);
                 const std::string at = p + "/notes/" + std::to_string(i);
                 std::int64_t s = 0, l = 0, ch = 0, key = 0, vel = 0, off = 0;
-                if (!row.isArray() || row.size() < 5 || row.size() > 6) {
+                if (!row.isArray() || row.size() < 5 || row.size() > 7 ||
+                    (row.size() == 7 && !row.at(6).isArray())) {
                     c.error("schema.type",
-                            "a note is [start, length, channel, pitch, velocity, off_velocity?]",
+                            "a note is [start, length, channel, pitch, velocity, off_velocity?, "
+                            "turns?]",
                             at);
                     ok = false;
                     continue;
@@ -178,7 +203,44 @@ Schema<midi::Sequence> sequenceSchema() {
                 out.notes.push_back({s, l, static_cast<std::uint8_t>(ch - 1),
                                      static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(vel),
                                      static_cast<std::uint8_t>(off)});
+                if (row.size() < 7) continue;
+                const auto& cell = row.at(6);
+                const std::string path = at + "/6";
+                if (cell.size() == 0 || cell.size() > midi::kMaxTurns) {
+                    c.error("schema.out_of_range", "expected one to eight turns", path,
+                            "omit the seventh field on a plain note");
+                    return false;
+                }
+                auto& turns = out.notes.back().turns;
+                turns.reserve(cell.size());
+                for (std::size_t j = 0; j < cell.size(); ++j) {
+                    const auto& entry = cell.at(j);
+                    const auto where = path + "/" + std::to_string(j);
+                    if (!entry.isArray() || entry.size() != 2) {
+                        c.error("schema.type", "a turn is [knob index, amount]", where);
+                        return false;
+                    }
+                    std::int64_t index = 0;
+                    double amount = 0;
+                    if (!intAt(entry, 0, 0, static_cast<std::int64_t>(knobs.size()) - 1, where,
+                               index) ||
+                        !schema::number().decodeInto(entry.at(1), amount, c, where + "/1"))
+                        return false;
+                    const auto ref = static_cast<std::size_t>(index);
+                    used[ref] = true;
+                    turns.push_back({knobs[ref], amount});
+                }
+                if (auto valid = detail::checkTurns(turns, path); !valid) {
+                    const auto& err = valid.error();
+                    c.error(err.code, err.message, err.path, err.hint);
+                    return false;
+                }
             }
+        }
+        if (ok && std::find(used.begin(), used.end(), false) != used.end()) {
+            c.error("schema.key", "unused instrument knob", p + "/knobs",
+                    "keep only knobs referenced by a note");
+            return false;
         }
         if (const auto* controls = v.find("controls"); controls && controls->isArray()) {
             for (std::size_t i = 0; i < controls->size(); ++i) {
@@ -258,6 +320,8 @@ Schema<midi::Sequence> sequenceSchema() {
     };
     auto encode = [](const midi::Sequence& s) {
         auto v = json::Value::object({{"ppq", s.ppq}, {"length", s.length}});
+        std::map<midi::Knob, std::int64_t> indices;
+        auto knobs = json::Value::array();
         json::Value notes = json::Value::array();
         for (const auto& n : s.notes) {
             json::Value row = json::Value::array();
@@ -267,9 +331,29 @@ Schema<midi::Sequence> sequenceSchema() {
             row.push_back(n.pitch);
             row.push_back(n.velocity);
             row.push_back(n.offVelocity);
+            if (!n.turns.empty()) {
+                auto cell = json::Value::array();
+                for (const auto& turn : n.turns) {
+                    // A transaction may be diffed before its invariants run.
+                    // Use an invalid reference for a missing descriptor.
+                    std::int64_t index = -1;
+                    if (turn.knob) {
+                        const auto [it, added] = indices.try_emplace(
+                            *turn.knob, static_cast<std::int64_t>(indices.size()));
+                        if (added) knobs.push_back(toJson(*turn.knob));
+                        index = it->second;
+                    }
+                    auto entry = json::Value::array();
+                    entry.push_back(index);
+                    entry.push_back(turn.amount);
+                    cell.push_back(std::move(entry));
+                }
+                row.push_back(std::move(cell));
+            }
             notes.push_back(std::move(row));
         }
         v["notes"] = std::move(notes);
+        if (knobs.size()) v["knobs"] = std::move(knobs);
         if (!s.controls.empty()) {
             json::Value controls = json::Value::array();
             for (const auto& c : s.controls) {
@@ -304,7 +388,8 @@ Schema<midi::Sequence> sequenceSchema() {
     ex["type"] = "object";
     ex["description"] =
         "MIDI item: ppq, length (ticks), notes [[start, length, channel, pitch, "
-        "velocity, off_velocity]], controls [[tick, kind, channel, number, "
+        "velocity, off_velocity, turns?]], optional turns [[knob index, amount]] referring to "
+        "knobs [{key, name, min, max}], controls [[tick, kind, channel, number, "
         "value]], sysex [[tick, \"F0 .. F7\"]]";
     return Schema<midi::Sequence>("midi sequence", decode, encode, ex);
 }
@@ -1877,7 +1962,7 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
         auto migrated = migrateProject1(std::move(doc), warnings);
         if (!migrated) return std::move(migrated).error();
         doc = std::move(*migrated);
-    } else if (version->minor > 25 && warnings)  // 2.14: branches; 2.15: autosaved_through;
+    } else if (version->minor > 26 && warnings)  // 2.14: branches; 2.15: autosaved_through;
                                                  // 2.16: modulation; 2.17: context;
                                                  // 2.18: scenes, clips; 2.19: clip take FX
                                                  // envelopes in clip time; 2.20: clip context;
@@ -1887,6 +1972,7 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
                                                  // 2.24: console_encode/_decode;
                                                  // 2.25: take and automation item
                                                  // music recipes, MIDI music_base
+                                                 // 2.26: optional MIDI knob turns
         warnings->push_back(
             {"project.newer_minor", "loading a newer project minor version", "/schema"});
     // Before 2.10 a Notes module heard only its source track's own MIDI, never

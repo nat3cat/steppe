@@ -7,11 +7,23 @@
 
 namespace supple::midi {
 
+std::partial_ordering Turn::operator<=>(const Turn& other) const {
+    if (knob != other.knob) {
+        if (!knob || !other.knob) return static_cast<bool>(knob) <=> static_cast<bool>(other.knob);
+        if (auto order = *knob <=> *other.knob; order != 0) return order;
+    }
+    return amount <=> other.amount;
+}
+
+bool NoteLess::operator()(const Note& a, const Note& b) const {
+    return std::tie(a.start, a.pitch, a.channel, a.length, a.velocity, a.offVelocity, a.turns) <
+           std::tie(b.start, b.pitch, b.channel, b.length, b.velocity, b.offVelocity, b.turns);
+}
+
 void Sequence::canonicalize() {
-    std::stable_sort(notes.begin(), notes.end(), [](const Note& a, const Note& b) {
-        return std::tie(a.start, a.pitch, a.channel, a.length, a.velocity, a.offVelocity) <
-               std::tie(b.start, b.pitch, b.channel, b.length, b.velocity, b.offVelocity);
-    });
+    for (auto& n : notes)
+        if (n.turns.size() > 1) std::sort(n.turns.begin(), n.turns.end());
+    std::stable_sort(notes.begin(), notes.end(), NoteLess{});
     notes.erase(std::unique(notes.begin(), notes.end()), notes.end());
     std::stable_sort(controls.begin(), controls.end(), [](const Control& a, const Control& b) {
         return std::tie(a.tick, a.kind, a.channel, a.number) <

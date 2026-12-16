@@ -41,10 +41,7 @@ void checkNoNul(std::string_view text, const std::string& path, const std::strin
 
 // The orders of midi::Sequence::canonicalize. Controls at one tick and address keep the
 // order they were played in, so only an exact repeat is out of place there.
-bool inOrder(const midi::Note& a, const midi::Note& b) {
-    return std::tie(a.start, a.pitch, a.channel, a.length, a.velocity, a.offVelocity) <
-           std::tie(b.start, b.pitch, b.channel, b.length, b.velocity, b.offVelocity);
-}
+bool inOrder(const midi::Note& a, const midi::Note& b) { return midi::NoteLess{}(a, b); }
 bool inOrder(const midi::Control& a, const midi::Control& b) {
     const auto x = std::tie(a.tick, a.kind, a.channel, a.number);
     const auto y = std::tie(b.tick, b.kind, b.channel, b.number);
@@ -57,6 +54,9 @@ struct EventFault {
 };
 
 EventFault noteFault(const midi::Note& n, std::int64_t length) {
+    if (!n.turns.empty())
+        return {"a captured MIDI performance cannot include instrument knob turns",
+                "capture the plain notes and controls"};
     if (n.start < 0 || n.start >= length)
         return {"a note starts outside the part", "use a tick from 0 to length - 1"};
     if (n.length < 1 || n.length > length - n.start)

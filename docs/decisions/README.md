@@ -149,3 +149,6 @@ current state.
 | [0128](0128-portable-instruments.md) | Take the instrument to another song | Accepted |
 | [0129](0129-instrument-revisions.md) | Reopen the instrument a player shaped | Accepted |
 | [0130](0130-revise-a-playing-voice.md) | Revise one instrument on its track | Accepted |
+| [0131](0131-ringing-modes.md) | Let a recording set a tuned body ringing | Accepted |
+| [0132](0132-harmonic-bands.md) | Move a band across the harmonics of a note | Accepted |
+| [0133](0133-playing-a-turn.md) | Let each strike turn a knob | Accepted |

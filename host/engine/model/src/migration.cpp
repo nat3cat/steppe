@@ -7,6 +7,8 @@
 #include <map>
 #include <set>
 
+// 2.26 is additive. An old MIDI row already represents a plain note.
+// Leave it and the sequence's bytes alone so recipe hashes still verify.
 namespace supple::model {
 namespace {
 bool nonempty(const json::Value* v) { return v && v->isArray() && v->size() != 0; }

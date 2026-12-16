@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/model/session.h"
 #include "music_recipe.h"
+#include "note_turns.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"
 #include "supple/model/groups.h"
@@ -931,6 +932,8 @@ Status validateNumbers(const Session& s) {
             const auto& n = seq.notes[i];
             if (n.start < 0 || n.length < 0 || n.start > limit || n.length > limit - n.start)
                 return numericError(p + "/notes/" + std::to_string(i));
+            if (!n.turns.empty())
+                SUPPLE_TRY(detail::checkTurns(n.turns, p + "/notes/" + std::to_string(i) + "/6"));
         }
         for (const auto& c : seq.controls)
             if (c.tick < 0 || c.tick > limit) return numericError(p + "/controls");

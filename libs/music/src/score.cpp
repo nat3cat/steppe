@@ -377,7 +377,8 @@ std::vector<Turn> readTurns(lua_State* L, int slot, int root) {
     bool malformed = false;
     lua_pushnil(L);
     while (lua_next(L, slot)) {
-        if (++count > 8) fail(L, "music.turn", "turn at most eight knobs on one strike");
+        if (++count > midi::kMaxTurns)
+            fail(L, "music.turn", "turn at most eight knobs on one strike");
         if (lua_type(L, -2) != LUA_TSTRING || lua_type(L, -1) != LUA_TNUMBER ||
             !std::isfinite(lua_tonumber(L, -1))) {
             malformed = true;

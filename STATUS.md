@@ -43,7 +43,7 @@ WASAPI/ASIO/WinMM, Win32).
   `plugins/`, `modules/`, and plugin-linked libraries are MIT, enforced by
   `license-check`.
 - **Session, history & branching** (`docs/specs/session-model.md`, ADR-0008,
-  ADR-0076, ADR-0110). Immutable versioned model (`supple.project/2.25`,
+  ADR-0076, ADR-0110). Immutable versioned model (`supple.project/2.26`,
   migrating 1.x+), copy-on-write session drafts, sparse saved history,
   per-branch undo, diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches, and crash recovery of

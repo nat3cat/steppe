@@ -3,7 +3,9 @@
 // Canonical MIDI item model and Standard MIDI File conversion. Non-real-time.
 #pragma once
 
+#include <compare>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -13,6 +15,24 @@
 
 namespace supple::midi {
 
+// The identity a note needs to turn a knob on a generated instrument.
+// A matching key alone is not enough when two names share a spelling.
+struct Knob {
+    std::string key, name;
+    double minimum = 0, maximum = 1;
+    auto operator<=>(const Knob&) const = default;
+};
+
+inline constexpr std::size_t kMaxTurns = 8;
+struct Turn {
+    // Retain the definition even when a note moves to another sequence.
+    // It is shared by strikes and history entries, compared by value.
+    std::shared_ptr<const Knob> knob;
+    double amount = 0;
+    std::partial_ordering operator<=>(const Turn& other) const;
+    bool operator==(const Turn& other) const { return (*this <=> other) == 0; }
+};
+
 struct Note {
     std::int64_t start = 0;
     std::int64_t length = 0;
@@ -20,7 +40,13 @@ struct Note {
     std::uint8_t pitch = 60;
     std::uint8_t velocity = 96;
     std::uint8_t offVelocity = 0;
+    std::vector<Turn> turns = {};  // in parameter key order, at most one per key
     friend bool operator==(const Note&, const Note&) = default;
+};
+
+// The order used by canonicalize, including distinct performed unisons.
+struct NoteLess {
+    bool operator()(const Note& a, const Note& b) const;
 };
 
 enum class ControlKind : std::uint8_t {

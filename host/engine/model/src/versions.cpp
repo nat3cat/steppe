@@ -543,6 +543,13 @@ std::uint64_t sequenceHeapBytes(const midi::Sequence& s) {
     std::uint64_t bytes = s.notes.size() * sizeof(midi::Note) +
                           s.controls.size() * sizeof(midi::Control) +
                           s.sysex.size() * sizeof(midi::Sysex);
+    std::set<const midi::Knob*> seen;
+    for (const auto& note : s.notes) {
+        bytes += note.turns.size() * sizeof(midi::Turn);
+        for (const auto& turn : note.turns)
+            if (turn.knob && seen.insert(turn.knob.get()).second)
+                bytes += sizeof(midi::Knob) + turn.knob->name.size() + turn.knob->key.size();
+    }
     for (const auto& event : s.sysex) bytes += event.bytes.size();
     return bytes;
 }

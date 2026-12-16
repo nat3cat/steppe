@@ -21,12 +21,7 @@ constexpr Tick kCaution = 240;
 constexpr Tick kMaxTicks = 4096 * 960;
 constexpr std::size_t kMaxNotes = 32768;
 
-struct Less {
-    bool operator()(const Note& a, const Note& b) const {
-        return std::tie(a.start, a.pitch, a.channel, a.length, a.velocity, a.offVelocity) <
-               std::tie(b.start, b.pitch, b.channel, b.length, b.velocity, b.offVelocity);
-    }
-};
+using Less = midi::NoteLess;
 int address(const Note& n) { return n.channel * 128 + n.pitch; }
 Tick end(const Note& n) { return n.start + std::max<Tick>(1, n.length); }
 
