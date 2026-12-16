@@ -957,6 +957,15 @@ const Schema<MusicRecipe>& schemaOf<MusicRecipe>() {
         b.field("tempo", &MusicRecipe::tempo,
                 schema::arrayOf(schemaOf<TempoPointObj>()).maxItems(detail::kMaxMusicTempoPoints));
         dflt(b, d.tempo);
+        b.field(
+            "input", &MusicRecipe::input,
+            schema::object<MusicInput>("music_input")
+                .field("hash", &MusicInput::hash,
+                       str().pattern("^sha256:[0-9a-f]{64}$", "sha256:<64 lower-case hex digits>"))
+                .field("first_frame", &MusicInput::firstFrame,
+                       schema::integer().range(0, detail::kMaxMusicFirstFrame))
+                .field("frames", &MusicInput::frames, intS().range(1, detail::kMaxMusicInputFrames))
+                .build());
         b.field("output_hash", &MusicRecipe::outputHash,
                 str().pattern("^sha256:[0-9a-f]{64}$", "sha256:<64 lower-case hex digits>"));
         // The rest: lengths in bytes, NUL, unique names and each control's range.

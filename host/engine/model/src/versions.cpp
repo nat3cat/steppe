@@ -557,6 +557,7 @@ std::uint64_t objectBytes(const T& v) {
         if (v.music) {
             bytes += v.music->language.size() + v.music->source.size() + v.music->outputHash.size();
             bytes += sizeof(TempoPointObj) * v.music->tempo.size();
+            if (v.music->input) bytes += v.music->input->hash.size();
             for (const auto& c : v.music->controls) bytes += sizeof(c) + c.name.size();
         }
     if constexpr (requires { v.patch; })

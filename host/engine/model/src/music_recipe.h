@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 
@@ -15,7 +16,9 @@ inline constexpr std::size_t kMaxMusicLanguage = 64;   // bytes
 inline constexpr std::size_t kMaxMusicControls = 64;
 inline constexpr std::size_t kMaxMusicTempoPoints = 4096;
 inline constexpr std::size_t kMaxMusicControlName = 64;  // bytes
-inline constexpr double kMaxMusicLength = 4096.0;        // quarter beats
+inline constexpr int kMaxMusicInputFrames = 12000000;
+inline constexpr std::int64_t kMaxMusicFirstFrame = 9007199254740991;
+inline constexpr double kMaxMusicLength = 4096.0;  // quarter beats
 
 // Reports each rule `recipe` breaks, with the member's path inside it
 // ("/controls/2/value"). The file's schema and the commit share these rules.

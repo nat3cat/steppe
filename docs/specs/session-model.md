@@ -3212,6 +3212,7 @@ its newer-minor and unknown-field warnings, and the take sounds the same there.
 | `seed` | Integer, 0 to 2147483647; absent reads as 1. |
 | `length` | Length of the rendered source in quarter beats, its tail included: above 0, at most 4096; absent reads as 4. |
 | `controls` | At most 64; omitted when empty. `name` is 1 to 64 bytes, has no NUL and is unique in the recipe. `minimum` is below `maximum`, and `initial` and `value` lie from one to the other, all finite. Absent numbers read as 0 (`initial`, `minimum`, `value`) and 1 (`maximum`). `signal` is omitted when false. |
+| `input` | Optional recording range `{hash,first_frame,frames}`. The media hash uses the same format as `output_hash`. `first_frame` is 0 through 2⁵³−1 and `frames` is 1 through 12,000,000. The take stays playable if the input is missing. |
 | `origin` | Audio source origin in absolute quarter beats, 0 to 10⁹. Defaults to 0. |
 | `tempo` | Up to 4096 tempo points `{beat,bpm,ramp}` on the original timeline. The first beat is 0. Points observe the tempo map minimum spacing and 1 to 1000 BPM. Omitted when empty. |
 | `output_hash` | Required. `sha256:` followed by 64 lower-case hex digits. Hash the entire WAV file for audio. For MIDI hash the compact JSON of the generated MIDI source with `pooled` set to false. |

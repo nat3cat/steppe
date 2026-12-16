@@ -111,6 +111,17 @@ const std::vector<BadRecipe>& badRecipes() {
         {"long source", "/source", [](auto& r) { r.source.assign(65537, 'x'); }},
         {"long source in bytes", "/source", [](auto& r) { r.source = utf8("\xc3\xa9", 32769); }},
         {"NUL in source", "/source", [](auto& r) { r.source.push_back('\0'); }},
+        {"negative input offset", "/input/first_frame",
+         [](auto& r) { r.input = MusicInput{kHash, -1, 1}; }},
+        {"missing input length", "/input/frames",
+         [](auto& r) { r.input = MusicInput{kHash, 0, 0}; }},
+        {"long input", "/input/frames", [](auto& r) { r.input = MusicInput{kHash, 0, 12000001}; }},
+        {"input path", "/input/hash", [](auto& r) { r.input = MusicInput{"voice.wav", 0, 1}; }},
+        {"negative origin", "/origin", [](auto& r) { r.origin = -1; }},
+        {"tempo before beat zero", "/tempo/0/beat", [](auto& r) { r.tempo = {{-1, 120, false}}; }},
+        {"tempo without origin", "/tempo/0/beat", [](auto& r) { r.tempo = {{2, 120, false}}; }},
+        {"tempo at same beat", "/tempo/1/beat",
+         [](auto& r) { r.tempo = {{0, 120, true}, {0, 95, false}}; }},
         {"negative seed", "/seed", [](auto& r) { r.seed = -1; }},
         {"no length", "/length", [](auto& r) { r.length = 0; }},
         {"long length", "/length", [](auto& r) { r.length = 4096.5; }},
@@ -177,6 +188,21 @@ TEST_CASE("music recipe: MIDI, audio and clip takes save, reopen and serialize t
         "output_hash": ")" + kHash + "\"}")
                               .value();
     CHECK(toJson(recipe()) == expected);
+}
+
+TEST_CASE(
+    "music recipe: an audio input and the original tempo survive independently of media IDs") {
+    auto r = recipe();
+    r.input = MusicInput{kHash, 3200000042LL, 12000000};
+    r.origin = 7.25;
+    r.tempo = {{0, 100, false}, {7, 105, true}, {15, 125, false}};
+    auto encoded = toJson(r);
+    CHECK(encoded["input"]["first_frame"].asInt() == 3200000042LL);
+    CHECK(requireValue(schemaOf<MusicRecipe>().decode(encoded)) == r);
+    // Cache-only project opens must remain possible with missing material.
+    auto f = rig();
+    const auto s = requireValue(withMusic(f.s, f.midiTake, r));
+    CHECK(s.takes.find(f.midiTake)->music == r);
 }
 
 TEST_CASE("music recipe: defaults are written, and filled in when absent") {

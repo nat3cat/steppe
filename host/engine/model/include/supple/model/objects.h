@@ -361,6 +361,15 @@ struct MusicControl {
     bool signal = false;
     bool operator==(const MusicControl&) const = default;
 };
+// A range in immutable project media. IDs may change across merges and
+// paths across saves. Never accept a path from a program or its recipe.
+struct MusicInput {
+    std::string hash;
+    std::int64_t firstFrame = 0;
+    int frames = 0;
+    bool operator==(const MusicInput&) const = default;
+};
+
 struct MusicRecipe {
     std::string language = "lua/1", source;  // a language this build does not know is kept
     int seed = 1;
@@ -372,6 +381,7 @@ struct MusicRecipe {
     // source-second offset back to its original musical beat.
     double origin = 0;
     std::vector<TempoPointObj> tempo;
+    std::optional<MusicInput> input;
     bool operator==(const MusicRecipe&) const = default;
 };
 

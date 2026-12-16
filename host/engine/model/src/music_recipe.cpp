@@ -65,6 +65,15 @@ void checkMusicRecipe(const MusicRecipe& recipe, const MusicFault& fault) {
                 fault(path + "/beat", "invalid tempo map",
                       "start at zero and use increasing beats");
         }
+    if (const auto& in = recipe.input) {
+        if (!validHash(in->hash))
+            fault("/input/hash", "invalid media hash", "use sha256: and 64 lower-case hex digits");
+        if (in->firstFrame < 0 || in->firstFrame > kMaxMusicFirstFrame)
+            fault("/input/first_frame", "invalid source frame",
+                  "use a nonnegative frame within the recording");
+        if (in->frames <= 0 || in->frames > kMaxMusicInputFrames)
+            fault("/input/frames", "invalid input length", "use a range of 1 to 12000000 frames");
+    }
     if (!validHash(recipe.outputHash))
         fault("/output_hash", "the output hash must be sha256: and 64 lower-case hex digits",
               "write the rendered output's SHA-256 as sha256:<hex>");
