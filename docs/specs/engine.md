@@ -3573,6 +3573,12 @@ not suppress a key connected later; a missing block key supplies silence.
 
 ## 5. Plugin isolation (`host/clap-host/bridge`)
 
+Bridge protocol 29 (30 on Windows) uses the existing `Event::noteId`
+for `ParamMod`. Pass it to CLAP as `note_id`, with port, channel and
+key all `-1`. An ID of `-1` applies to the whole parameter. A running
+note ID targets just that voice. The version check prevents an old
+bridge from applying a note’s modulation globally (ADR-0133).
+
 **Default isolation (ADR-0081).** An fx's `isolation` names its process;
 `inherit` is resolved when its instance is made
 (`InstancePool::setDefaultIsolation`, from `EngineApp::setPluginIsolation`,
@@ -3834,7 +3840,11 @@ instance).
   incoming audio for instruments). Because `OutputEvents::lost` is set (also
   for a failed bridge), the chain's MIDI bus ends what the stage held and resets the
   controllers it moved (ADR-0088, below). At most
-  `RemoteInstance::kMaxCarried` (512) are carried; beyond that, or when they
+  `RemoteInstance::kMaxCarried` (512) are carried. A note-on and its
+  adjacent per-voice parameter amounts at the same frame and note ID
+  enter the carry as a unit. An addressed amount is discarded with its
+  note on reset or overflow. Only global amounts count as parameters
+  for recovery (ADR-0133). Beyond 512 events, or when they
   and the next block's would not fit the arena's 2048, the notes and MIDI are
   dropped, each parameter keeps its latest value, and, if anything but
   parameters went, the plug-in is reset before that block, so no note whose

@@ -1615,7 +1615,7 @@ Instance::ProcessResult Instance::processBackend(const ProcessBlock& b,
                 ce.mod.header = {sizeof(clap_event_param_mod_t), t, CLAP_CORE_EVENT_SPACE_ID,
                                  CLAP_EVENT_PARAM_MOD, 0};
                 ce.mod.param_id = e.paramId;
-                ce.mod.note_id = -1;
+                ce.mod.note_id = e.noteId;
                 ce.mod.port_index = -1;
                 ce.mod.channel = -1;
                 ce.mod.key = -1;

@@ -140,6 +140,8 @@ struct ParamInfo {
 
 // ParamMod: CLAP param_mod, `value` the modulation amount added to the
 // parameter in its CLAP value units (a VST3 plug-in ignores it).
+// noteId -1 is global. A nonnegative noteId addresses a single voice.
+// The other note fields are ignored, including the default key 60.
 struct Event {
     enum class Kind : std::uint8_t { NoteOn, NoteOff, NoteChoke, Param, Midi, ParamMod };
     Kind kind = Kind::NoteOn;

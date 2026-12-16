@@ -68,10 +68,12 @@ inline constexpr std::uint32_t kMagic = 0x31474253;  // "SBG1"
 // 27/28: AttachCaptureSlot hands the bridge the shared-memory slot it writes its own crash
 // capsule into (ADR-0083 topic 6c).
 // 28/29: NoteNames queries CLAP_EXT_NOTE_NAME over the control plane.
+// 29/30: a ParamMod with a note id is per voice. An older bridge would
+// apply the amount to every voice in the instrument.
 #if defined(_WIN32)
-inline constexpr std::uint32_t kVersion = 29;  // Windows runs one ahead: native control handles
+inline constexpr std::uint32_t kVersion = 30;  // Windows runs one ahead: native control handles
 #else
-inline constexpr std::uint32_t kVersion = 28;
+inline constexpr std::uint32_t kVersion = 29;
 #endif
 inline constexpr int kControlFd = 3;  // the bridge's end of the socketpair
 inline constexpr std::uint32_t kMaxChannels = 16;

@@ -1465,9 +1465,9 @@ TEST_CASE("bridge protocol v6 retains nested structured error details") {
     REQUIRE(decoded.details[0].details.size() == 1);
     CHECK(decoded.details[0].details[0].code == "leaf");
 #if defined(_WIN32)
-    CHECK(bridge::kVersion == 29);
+    CHECK(bridge::kVersion == 30);
 #else
-    CHECK(bridge::kVersion == 28);
+    CHECK(bridge::kVersion == 29);
 #endif
 }
 
@@ -2894,6 +2894,234 @@ TEST_CASE("a late bridge's carry full of parameters still takes a later value of
           1);
     // A 513th target has no room: it is the one value lost.
     CHECK(std::none_of(got.begin(), got.end(), [](const Event& e) { return e.paramId == 9999; }));
+}
+
+namespace {
+Event mod(std::uint32_t id, double value, std::uint32_t time = 0, std::int32_t noteId = -1) {
+    Event e = param(id, value, time);
+    e.kind = Event::Kind::ParamMod;
+    e.noteId = noteId;
+    return e;
+}
+// A note on and the amounts of its own voice, as the engine sends them:
+// adjacent, at one time, under one note id.
+std::vector<Event> strike(std::int32_t noteId, std::uint32_t mods, std::uint32_t time = 0) {
+    std::vector<Event> events{note(Event::Kind::NoteOn, 64, time)};
+    events[0].port = 1;
+    events[0].channel = 5;
+    events[0].noteId = noteId;
+    events[0].velocity = 0.5;
+    for (std::uint32_t id = 0; id < mods; ++id)
+        events.push_back(mod(id, noteId + id / 16.0, time, noteId));
+    return events;
+}
+void append(std::vector<Event>& to, const std::vector<Event>& events) {
+    to.insert(to.end(), events.begin(), events.end());
+}
+std::vector<Event> atStart(std::vector<Event> events) {
+    for (Event& e : events) e.time = 0;
+    return events;
+}
+bool sameEvent(const Event& a, const Event& b) {
+    return a.kind == b.kind && a.time == b.time && a.port == b.port && a.channel == b.channel &&
+           a.key == b.key && a.noteId == b.noteId && a.velocity == b.velocity &&
+           a.paramId == b.paramId && a.value == b.value;
+}
+void checkEvents(const std::vector<Event>& got, const std::vector<Event>& expected) {
+    REQUIRE(got.size() == expected.size());
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        CAPTURE(i);
+        CHECK(sameEvent(got[i], expected[i]));
+    }
+}
+// Whether the carried `events` of one note id arrived. A part of them, or
+// all of them apart or out of order, fails.
+bool arrivedWhole(const std::vector<Event>& got, const std::vector<Event>& events) {
+    const std::int32_t id = events.front().noteId;
+    CAPTURE(id);
+    const auto count =
+        std::count_if(got.begin(), got.end(), [&](const Event& e) { return e.noteId == id; });
+    if (count == 0) return false;
+    CHECK(count == std::ssize(events));
+    const std::vector<Event> whole = atStart(events);
+    CHECK(std::search(got.begin(), got.end(), whole.begin(), whole.end(), sameEvent) != got.end());
+    return true;
+}
+// Leaves an empty block outstanding, held by the peer.
+void holdBlock(GatedPeer& peer, Buffers& buf) {
+    {
+        Past past;
+        CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Late);
+    }
+    GatedPeer::waitFor(peer.accepted, 1);
+}
+void skipBlock(GatedPeer& peer, Buffers& buf, const std::vector<Event>& events) {
+    Past past;
+    CHECK(peer.instance->process(buf.block(64, events), nullptr) == Outcome::Late);
+}
+void processBlock(GatedPeer& peer, Buffers& buf, const std::vector<Event>& events = {}) {
+    Patient patient;
+    CHECK(peer.instance->process(buf.block(64, events), nullptr) == Outcome::Ok);
+}
+}  // namespace
+
+TEST_CASE("skipped strikes reach a late bridge whole, in order and with their addresses") {
+    GatedPeer peer;
+    Buffers buf(64);
+    holdBlock(peer, buf);
+    // Two voices of one key moving the same parameters, a global amount for
+    // one of those parameters, and a strike without amounts.
+    std::vector<Event> first{mod(0, 0.125, 2)};
+    append(first, strike(7, 8, 5));
+    append(first, strike(8, 8, 5));
+    first.push_back(param(0, 0.25, 6));
+    std::vector<Event> second = strike(9, 0, 3);
+    second.push_back(note(Event::Kind::NoteOff, 64, 11));
+    second.back().noteId = 7;
+    append(second, strike(10, 3, 12));
+    skipBlock(peer, buf, first);
+    skipBlock(peer, buf, second);
+    peer.release();
+    const std::vector<Event> own = strike(11, 8, 9);
+    processBlock(peer, buf, own);
+
+    using bridge::Cmd;
+    CHECK(peer.commands == std::vector{Cmd::Process, Cmd::Process});
+    std::vector<Event> expected = atStart(first);
+    append(expected, atStart(second));
+    append(expected, own);  // at its own time
+    REQUIRE(peer.blocks.size() == 2);
+    checkEvents(peer.blocks[1], expected);
+    CHECK_FALSE(peer.instance->failed());
+}
+
+TEST_CASE("a reset drops a carried strike with its amounts and keeps the global ones") {
+    GatedPeer peer;
+    Buffers buf(64);
+    holdBlock(peer, buf);
+    std::vector<Event> skipped{param(0, 0.25, 1), mod(0, 0.125, 2)};
+    append(skipped, strike(7, 8, 5));
+    skipped.push_back(mod(1, 0.375, 6));
+    skipBlock(peer, buf, skipped);
+    {
+        Past past;
+        peer.instance->reset();
+    }
+    // Struck after the reset, so not dropped by it.
+    const std::vector<Event> later = strike(8, 8, 4);
+    skipBlock(peer, buf, later);
+    peer.release();
+    processBlock(peer, buf);
+
+    using bridge::Cmd;
+    CHECK(peer.commands == std::vector{Cmd::Process, Cmd::Reset, Cmd::Process});
+    std::vector<Event> expected{param(0, 0.25), mod(0, 0.125), mod(1, 0.375)};
+    append(expected, atStart(later));
+    REQUIRE(peer.blocks.size() == 2);
+    checkEvents(peer.blocks[1], expected);
+}
+
+TEST_CASE("a full block after a late bridge drops a carried strike with its amounts") {
+    GatedPeer peer;
+    Buffers buf(64);
+    holdBlock(peer, buf);
+    std::vector<Event> skipped{mod(0, 0.125, 2)};
+    append(skipped, strike(7, 8, 5));
+    skipped.push_back(param(1, 0.25, 6));
+    skipBlock(peer, buf, skipped);
+    // A legal block, full of strikes. Their amounts move parameters 0 and 1
+    // too, each for its own voice, so they replace neither global value.
+    std::vector<Event> full;
+    for (std::int32_t id = 100; full.size() + 9 <= bridge::kMaxEvents; ++id)
+        append(full, strike(id, 8, 1));
+    while (full.size() < bridge::kMaxEvents)
+        full.push_back(param(100 + static_cast<std::uint32_t>(full.size()), 0.5, 2));
+    peer.release();
+    processBlock(peer, buf, full);
+    processBlock(peer, buf);
+
+    using bridge::Cmd;
+    CHECK(peer.commands == std::vector{Cmd::Process, Cmd::Reset, Cmd::Process, Cmd::Process});
+    REQUIRE(peer.blocks.size() == 3);
+    checkEvents(peer.blocks[1], full);
+    checkEvents(peer.blocks[2], {mod(0, 0.125), param(1, 0.25)});
+}
+
+TEST_CASE("a strike that straddles the end of a late bridge's carry is never split") {
+    // 56 strikes of nine events and `globals` others leave the last strike
+    // room for eight of its nine events down to none.
+    for (std::uint32_t globals = 0; globals <= 8; ++globals) {
+        CAPTURE(globals);
+        GatedPeer peer;
+        Buffers buf(64);
+        holdBlock(peer, buf);
+        std::vector<Event> kept;
+        for (std::uint32_t id = 0; id < globals; ++id)
+            kept.push_back(id % 2 ? param(id, 0.25, 1) : mod(id, 0.125, 1));
+        std::vector<std::vector<Event>> strikes;
+        for (std::int32_t id = 0; id < 57; ++id) strikes.push_back(strike(id, 8, 2));
+        std::vector<Event> skipped = kept;
+        for (const auto& s : strikes) append(skipped, s);
+        REQUIRE(skipped.size() - 9 <= RemoteInstance::kMaxCarried);
+        REQUIRE(skipped.size() > RemoteInstance::kMaxCarried);
+        skipBlock(peer, buf, skipped);
+        peer.release();
+        processBlock(peer, buf);
+
+        // Not all of them fit. Whichever went, the plug-in is reset first.
+        using bridge::Cmd;
+        CHECK(peer.commands == std::vector{Cmd::Process, Cmd::Reset, Cmd::Process});
+        REQUIRE(peer.blocks.size() == 2);
+        const std::vector<Event>& got = peer.blocks[1];
+        CHECK(got.size() <= RemoteInstance::kMaxCarried);
+        for (const auto& s : strikes) (void)arrivedWhole(got, s);
+        std::vector<Event> global;
+        for (const Event& e : got)
+            if (e.noteId == -1) global.push_back(e);
+        checkEvents(global, atStart(kept));
+    }
+}
+
+TEST_CASE("a strike crowded out of a late bridge's carry by global parameters leaves no part") {
+    // Distinct parameters cannot give way to each other, so only a strike
+    // with room for all nine of its events fits beside them.
+    for (std::uint32_t room = 0; room <= 9; ++room) {
+        CAPTURE(room);
+        GatedPeer peer;
+        Buffers buf(64);
+        holdBlock(peer, buf);
+        const std::uint32_t globals = RemoteInstance::kMaxCarried - room;
+        std::vector<Event> skipped;
+        for (std::uint32_t id = 0; id < globals; ++id)
+            skipped.push_back(id % 2 ? param(id, id, 1) : mod(id, id, 1));
+        const std::vector<Event> struck = strike(7, 8, 2);
+        append(skipped, struck);
+        // After a strike that was crowded out, a later global value still counts.
+        const bool fits = room == struck.size();
+        if (!fits) skipped.push_back(mod(0, 0.75, 3));
+        skipBlock(peer, buf, skipped);
+        peer.release();
+        processBlock(peer, buf);
+
+        using bridge::Cmd;
+        if (fits)
+            CHECK(peer.commands == std::vector{Cmd::Process, Cmd::Process});
+        else
+            CHECK(peer.commands == std::vector{Cmd::Process, Cmd::Reset, Cmd::Process});
+        REQUIRE(peer.blocks.size() == 2);
+        const std::vector<Event>& got = peer.blocks[1];
+        CHECK(got.size() <= RemoteInstance::kMaxCarried);
+        CHECK(arrivedWhole(got, struck) == fits);
+        for (std::uint32_t id = 0; id < globals; ++id) {
+            CAPTURE(id);
+            const auto last = std::find_if(got.rbegin(), got.rend(), [&](const Event& e) {
+                return e.noteId == -1 && e.paramId == id;
+            });
+            REQUIRE(last != got.rend());
+            CHECK(last->kind == (id % 2 ? Event::Kind::Param : Event::Kind::ParamMod));
+            CHECK(last->value == (id == 0 && !fits ? 0.75 : double(id)));
+        }
+    }
 }
 
 TEST_CASE("a start posted under a live deadline is waited for off the callback for what is left") {

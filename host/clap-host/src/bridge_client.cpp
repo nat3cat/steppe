@@ -1251,8 +1251,10 @@ std::uint8_t keepBit(Cmd cmd) SUPPLE_RT {
            : cmd == Cmd::Flush          ? kKeepFlush
                                         : 0;
 }
+// Only global parameters survive a reset. A per-note amount belongs
+// to the strike that created its voice.
 bool isParam(const Event& e) SUPPLE_RT {
-    return e.kind == Event::Kind::Param || e.kind == Event::Kind::ParamMod;
+    return e.kind == Event::Kind::Param || (e.kind == Event::Kind::ParamMod && e.noteId == -1);
 }
 // The same parameter of the same voice (CLAP's wildcards included as such).
 bool sameTarget(const Event& a, const Event& b) SUPPLE_RT {
@@ -1332,8 +1334,23 @@ void RemoteInstance::overflow() SUPPLE_RT {
 }
 
 void RemoteInstance::carry(std::span<const Event> events) SUPPLE_RT {
-    for (const Event& e : events) {
-        if (carriedCount_ == kMaxCarried) overflow();
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        const Event& e = events[i];
+        // Reserve the complete strike before storing its note-on. Otherwise
+        // overflow in the middle could discard the note but keep its tail
+        // of per-voice amounts in the next group.
+        std::size_t end = i + 1;
+        if (e.kind == Event::Kind::NoteOn && e.noteId >= 0) {
+            while (end < events.size() && events[end].kind == Event::Kind::ParamMod &&
+                   events[end].noteId == e.noteId && events[end].time == e.time)
+                ++end;
+        }
+        if (end - i > kMaxCarried - carriedCount_) overflow();
+        if (end - i > 1 && end - i > kMaxCarried - carriedCount_) {
+            lifecycle_ = static_cast<std::uint8_t>(lifecycle_ | kKeepReset);
+            i = end - 1;
+            continue;
+        }
         if (carriedCount_ < kMaxCarried) {
             Event& kept = carried_[carriedCount_++];
             kept = e;
@@ -1347,10 +1364,10 @@ void RemoteInstance::carry(std::span<const Event> events) SUPPLE_RT {
             lifecycle_ = static_cast<std::uint8_t>(lifecycle_ | kKeepReset);
             continue;
         }
-        for (std::uint32_t i = 0; i < carriedCount_; ++i)
-            if (sameTarget(carried_[i], e)) {
-                carried_[i] = e;
-                carried_[i].time = 0;
+        for (std::uint32_t j = 0; j < carriedCount_; ++j)
+            if (sameTarget(carried_[j], e)) {
+                carried_[j] = e;
+                carried_[j].time = 0;
                 break;
             }
     }
