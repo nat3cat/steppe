@@ -386,13 +386,18 @@ void MusicScores::read(bool keepSelection) {
                 if (auto sourceId = Id::parse(str(*link, "item"))) {
                     if (!s.sourceName.empty()) s.sourceName += " · ";
                     s.sourceName += sourceName(song, *sourceId, recording);
+                    if (const auto* originItem = song.items.find(*sourceId))
+                        s.sourceTracks += " " + model::trackLabel(song, originItem->track);
                 }
                 if (state.empty() || state == "detached") {
                     if (s.info.empty()) s.info = recording ? "Saved recording" : "Saved part";
                     return;
                 }
                 if (!s.sourceState.empty() && s.sourceState != "current") {
-                    if (s.sourceState == "changed" && state == "changed") s.info = "Both changed";
+                    if (s.sourceState == "changed" && state == "changed")
+                        s.info = "Both changed";
+                    else if (state != "current")
+                        s.info += " · recording " + state;
                     return;
                 }
                 s.sourceState = state;
@@ -465,8 +470,8 @@ void MusicScores::filter() {
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         const auto& item = rows_[i];
         if (!search.empty() &&
-            fold(item.name + " " + item.owner + " " + item.section + " " + item.sourceName + " " +
-                 item.kind + " bar " + std::to_string(item.bar))
+            fold(item.name + " " + item.owner + " " + item.section + " " + item.sourceName +
+                 item.sourceTracks + " " + item.kind + " bar " + std::to_string(item.bar))
                     .find(search) == std::string::npos)
             continue;
         filtered_.push_back(i);
@@ -484,7 +489,10 @@ const MusicScores::Score* MusicScores::selected() const {
 std::optional<Id> MusicScores::binding(std::string_view field) const {
     const auto* item = selected();
     if (!item || changing()) return {};
-    if (const auto* link = item->facts.find(field)) return Id::parse(str(*link, "item"));
+    if (const auto* link = item->facts.find(field)) {
+        auto id = Id::parse(str(*link, "item"));
+        if (id != item->id) return id;
+    }
     return {};
 }
 
@@ -593,6 +601,10 @@ void MusicScores::display() {
     std::string summary;
     if (done && !current())
         summary = "This list shows an earlier update.";
+    else if (done && pendingAnswers_)
+        summary = countText(pendingAnswers_) +
+                  (pendingAnswers_ == 1 ? " still uses" : " still use") +
+                  " an earlier take. Choose All scores to find the answers.";
     else if (done)
         summary = "Updated " + countLabel + ". Return to the editor or undo the update here.";
     else if (mode_ == Mode::Control && repeating_)
@@ -807,7 +819,7 @@ void MusicScores::undone() {
     reloadDraft(true);
     read(true);
     redo_ = step;
-    message_ = mode_ == Mode::Input  ? "Update undone. The new recording is still on the lead."
+    message_ = mode_ == Mode::Input  ? "Update undone. The lead recording is unchanged."
                : mode_ == Mode::Part ? "Update undone. The MIDI item still has your edits."
                                      : "Update undone. The earlier settings are back.";
     display();
@@ -845,6 +857,7 @@ void MusicScores::poll() {
             written_ = version_;
             redo_.reset();
             const auto count = static_cast<std::size_t>(reply.find("written")->asInt());
+            pendingAnswers_ = static_cast<std::size_t>(reply.find("pending_answers")->asInt());
             message_ = "Updated " + countText(count) + " in one undo step.";
             if (mode_ == Mode::Control) {
                 last_ = {project_, branch_, name_, anchor_, {}};

@@ -351,6 +351,33 @@ Status generate(Revision& group, const Cancel& cancel = {}, const Progress& prog
     return {};
 }
 
+// A reply can also be a lead. Count each score still answering the older
+// sound or performance once, even when it borrows both. Never cascade.
+std::int64_t pendingAnswers(const model::Session& song, const Revision& group) {
+    std::set<Id> leads;
+    for (const auto& e : group.entries)
+        if (const auto id = e.work->item) leads.insert(*id);
+    if (leads.empty()) return 0;
+
+    PartHashes cache;
+    auto pending = [&](Id id, const std::optional<model::MusicRecipe>& recipe) {
+        if (!recipe) return false;
+        if (const auto& in = recipe->input; in && in->item && in->item != id &&
+                                            leads.contains(*in->item) &&
+                                            describeInput(song, *in)["status"] == "changed")
+            return true;
+        const auto& part = recipe->part;
+        return part && part->item && part->item != id && leads.contains(*part->item) &&
+               describePart(song, *part, false, &cache)["status"] == "changed";
+    };
+    std::int64_t count = 0;
+    for (const auto& item : song.items)
+        if (const auto take = item.value->activeTake)
+            count += pending(item.id, song.takes.find(*take)->music);
+    for (const auto& drawing : song.autoItems) count += pending(drawing.id, drawing.value->music);
+    return count;
+}
+
 Result<Value> apply(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
                     Revision& group) {
     if (group.dry) return report(group);
@@ -386,7 +413,9 @@ Result<Value> apply(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& or
             if (const auto& input = e.work->recipe.input)
                 e.row["input"] = describeInput(written, *input);
         }
-        return report(group);
+        auto result = report(group);
+        result["pending_answers"] = pendingAnswers(written, group);
+        return result;
     });
     if (installed) {
         created.files.clear();
@@ -452,7 +481,8 @@ void registerRevise(cmd::Registry& registry, const std::shared_ptr<InputCache>& 
         "With dry_run=false render and attach every take and drawing together. A stale score, "
         "change of output kind, lost adjusted control or MIDI conflict stops the whole edit. "
         "MIDI always keeps the player's edits. Earlier takes remain available. For large edits "
-        "use job=true. No automatic updates or links are created.";
+        "use job=true. A write counts scores still reading an earlier version of a revised item "
+        "in pending_answers. No automatic updates or links are created.";
     command.args = changeSchema();
     command.tags = {"music", "code"};
     command.examples = {

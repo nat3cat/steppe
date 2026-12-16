@@ -47,7 +47,7 @@ class MusicScores {
     enum class Mode { Song, Here, Part, Input, Control };
     struct Score {
         model::Id id;
-        std::string name, owner, section, kind, sourceName, sourceState, info, issue;
+        std::string name, owner, section, kind, sourceName, sourceTracks, sourceState, info, issue;
         int bar = 1;
         double beat = 0;
         Value facts;
@@ -83,6 +83,7 @@ class MusicScores {
     std::optional<std::uint64_t> written_, redo_;
     std::map<model::Id, std::string> applied_;
     std::string appliedAmount_;
+    std::size_t pendingAnswers_ = 0;
     bool writing_ = false, ready_ = false, stale_ = false, repeating_ = false;
     std::uint64_t observed_ = 0;
     Value checked_;

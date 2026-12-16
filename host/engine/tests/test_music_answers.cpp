@@ -490,6 +490,27 @@ TEST_CASE_FIXTURE(AnswerRig, "music answers: sampling the same item again is an 
     CHECK(sound(lead) == .0625);
 }
 
+TEST_CASE_FIXTURE(AnswerRig,
+                  "music answers: count the players still waiting after a group change") {
+    const auto lead = write(score(kQuiet));
+    const auto echo = write(score(kEcho, lead));
+    const auto part = write(score("local _,p = level(0,.1) note(0,40+p*16,1,74)", lead));
+    const auto dual = write(with(score(kSung, echo), "part", part));
+    const auto band = answers(echo);
+    play(lead, kLoud);
+    auto result = revise(refresh({echo, part}));
+    CHECK(result["pending_answers"] == 4);
+    CHECK(input(dual)["status"] == "changed");
+    CHECK(get(dual)["part"]["status"] == "changed");
+    for (const auto& id : band) CHECK(input(id)["status"] == "changed");
+
+    // Revising the same leads without changing their sound again still
+    // reports the old answers. No one heard the new performance for us.
+    CHECK(revise(refresh({echo, part}))["pending_answers"] == 4);
+    CHECK(revise(refresh(band))["pending_answers"] == 0);
+    CHECK(revise(refresh({echo, part}))["pending_answers"] == 1);
+}
+
 TEST_CASE_FIXTURE(AnswerRig, "music answers: a chain always reads an explicit saved performance") {
     const auto original = write(score(kQuiet));
     constexpr const char* line = R"lua(local amount=control("Amount",1,0,1)
@@ -507,14 +528,16 @@ emit(sample(t),0,2,amount))lua";
     auto checked = dry(change);
     REQUIRE(checked["ready"] == true);
     auto proposed = checked["scores"].at(1);
+    CHECK_FALSE(checked.find("pending_answers"));
     CHECK(proposed["input"]["status"] == "pending");
     CHECK_FALSE(proposed["input"].find("current_hash"));
     auto done = revise(change);
+    CHECK(done["pending_answers"] == 1);
     auto actual = done["scores"].at(1);
     CHECK(actual["input"]["status"] == "changed");
     CHECK(actual["input"] == get(second)["input"]);
     CHECK(sound(second) == .125);
-    revise(refresh({second}));
+    CHECK(revise(refresh({second}))["pending_answers"] == 0);
     CHECK(sound(second) == .0625);
 }
 

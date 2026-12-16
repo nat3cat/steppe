@@ -4624,4 +4624,71 @@ TEST_CASE("music scores: a score sampling itself cannot block the other answers"
     CHECK(f.reading("it_1") == "changed");
     for (auto id : {"it_2", "it_3", "ai_1"}) CHECK(f.reading(id) == "current");
 }
+
+TEST_CASE("music scores: find the answers by a plain vocal track and follow the next echo") {
+    Stairwell f;
+    if (!f.music) return;
+    f.flight();
+    f.exec("music.detach", Value::object({{"item", "it_1"}}));
+    f.exec("track.set", Value::object({{"track", "tr_1"}, {"name", "Rooftop singer"}}));
+    f.exec("music.write",
+           Value::object(
+               {{"new_track", true}, {"input", "it_2"}, {"source", "emit(sample(t)*.5,0,4)"}}));
+    CHECK(f.reading("it_4") == "current");
+    f.actions->invoke("ui.music.scores");
+    f.settle();
+    f.fill("music.scores.search", "rooftop");
+    f.frame();
+    REQUIRE(f.scores().count() == 3);
+    REQUIRE(f.node("music.scores.recording").visible);
+    f.click("music.scores.recording");
+    f.settle();
+    REQUIRE(f.node("music.scores.write").enabled);
+    f.click("music.scores.write");
+    f.settle();
+    CHECK(f.reading("it_4") == "changed");
+    CHECK(f.text("music.scores.summary").find("1 score still uses") != std::string::npos);
+    gui::test::snapshot(f.r(), "music-scores-more.png");
+    f.click("music.scores.undo");
+    f.settle();
+    CHECK(f.reading("it_4") == "current");
+    CHECK(f.text("music.scores.summary").find("1 score still uses") == std::string::npos);
+    f.exec("history.redo");
+    f.settle();
+    CHECK(f.text("music.scores.summary").find("1 score still uses") != std::string::npos);
+}
+
+TEST_CASE("music scores: a score sampling only its own take offers neither update") {
+    Stairwell f;
+    if (!f.music) return;
+    f.exec("music.write",
+           Value::object({{"new_track", true}, {"name", "Alone"}, {"source", "emit(.25,0,2)"}}));
+    f.exec("music.write",
+           Value::object(
+               {{"item", "it_1"}, {"input", "it_1"}, {"source", "emit(sample(t)*.75,0,2)"}}));
+    f.findScore("alone");
+    CHECK_FALSE(f.node("music.scores.answers").visible);
+    CHECK_FALSE(f.node("music.scores.recording").visible);
+}
+
+TEST_CASE("music scores: a missing part leaves a changed recording visible and vice versa") {
+    Stairwell f;
+    if (!f.music) return;
+    f.flight(true);
+    SUBCASE("lost the MIDI item") {
+        f.exec("item.remove", Value::object({{"item", "it_3"}}));
+        f.findScore("double reading");
+        CHECK(f.text("music.scores.detail").find("Part missing · recording changed") !=
+              std::string::npos);
+        REQUIRE(f.node("music.scores.recording").visible);
+        gui::test::snapshot(f.r(), "music-scores-half.png");
+    }
+    SUBCASE("lost the recording") {
+        f.exec("item.remove", Value::object({{"item", "it_1"}}));
+        f.findScore("double reading");
+        CHECK(f.text("music.scores.detail").find("Part changed · recording missing") !=
+              std::string::npos);
+        REQUIRE(f.node("music.scores.part").visible);
+    }
+}
 }  // namespace

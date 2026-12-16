@@ -100,6 +100,9 @@ covers the actual interval. Using `input.hash` would miss a trim.
 On a single score, choose `input:"it_7"` again to sample today's take,
 or omit `input` to keep the old recording. A check gives you
 `input.range_hash` to guard that choice with `expect_input_hash`.
+After a write, check `pending_answers`. If the echo itself has readers
+still using an earlier take, find them with `music.list` on the echo's
+item ID. Leave them alone unless you want a second update.
 
 Choose up to 32 scores. MIDI always keeps the player's edits. The
 whole change stops if a note conflicts, a drawing has been edited

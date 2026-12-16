@@ -2551,11 +2551,11 @@ TEST_CASE("arrange menu: update the scores that heard this recording from the it
     g.recordingReaders = [&](model::Id id) -> std::size_t { return id == lead ? 3 : 0; };
     g.onUpdateMusic = [&](model::Id item) { selected = item; };
     rightClick(f, onItem(f, lead, f.rectOf(lead).y + f.rectOf(lead).h / 2));
-    pick(f, "Update 3 scores");
+    pick(f, "Scores using this recording (3)");
     CHECK(selected == lead);
     selected.reset();
     barMenu(f, lead);
-    pick(f, "Update 3 scores");
+    pick(f, "Scores using this recording (3)");
     CHECK(selected == lead);
 }
 

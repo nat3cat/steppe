@@ -511,7 +511,11 @@ zero for a check and the row count for a successful write. A write
 also returns the resulting project `version`. A client offering to
 undo this edit should verify that it is still the head on the same
 project and branch. Written rows include the new `recipe_hash`, take id where applicable and MIDI
-hash for MIDI takes.
+hash for MIDI takes. `pending_answers` on a successful write counts active
+scores and drawings still reading an earlier recording or performance of a
+revised item. Count a reader once, even if both its inputs changed. Ignore
+self-sampling. Use `music.list` with `input` or `part` to see those readers.
+There is no automatic second update.
 
 Use `job:true` for a cancellable background check or write. As with
 a single write, publication runs on the model thread. Cancellation

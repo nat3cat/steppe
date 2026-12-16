@@ -1539,8 +1539,7 @@ void ItemGestures::addRecordingUpdate(std::vector<ui::MenuItem>& items,
     const auto count = recordingReaders(*target);
     if (!count) return;
     ui::MenuItem music;
-    music.label = "Update " + std::to_string(count) + (count == 1 ? " score" : " scores") +
-                  " from recording…";
+    music.label = "Scores using this recording (" + std::to_string(count) + ")…";
     if (keysFor) music.shortcut = keysFor("ui.music.update");
     music.run = [this, id = *target] { onUpdateMusic(id); };
     items.push_back(std::move(music));

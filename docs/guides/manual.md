@@ -837,16 +837,21 @@ in **Music scores…** and choose **Update from part…**.
 
 **Try a different vocal take.** When you switch takes, the echo might
 still answer the old one. Right-click the vocal item and choose
-**Update … scores from recording…**. Steppe ticks the answers that
+**Scores using this recording…**. Steppe ticks the answers that
 heard a different recording or a different stretch of it. Untick one
 to keep the old reply. The scores hear the original recording, before
 changes to playback speed, fades and effects.
 
-In **Music scores…**, choose the lead and click **Update answers…**,
-or select an echo and click **Update from recording…**. If it also
+In **Music scores…**, select an echo and click **Update from recording…**.
+Try searching for the lead's track name. If the lead is itself a written
+score, you can also choose it and click **Update answers…**. If an echo
 reads a MIDI part, you can update the recording while keeping the old
 notes. A missing lead leaves the saved audio intact. Open the score
 and choose a new item under **Material** to change it.
+
+An echo can have an answer of its own. After an update, look for a count
+of scores still listening to an earlier take. Choose **All scores** to
+find them and decide which ones should change.
 
 The check runs as you choose. If a drawing has been edited by hand,
 untick it to leave those points alone. Update up to 32 scores together.

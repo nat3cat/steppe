@@ -25,7 +25,7 @@ struct PartReaders {
     bool available = false;
 };
 PartReaders readers(const model::Session& song, model::Id item);
-// Count scores using an interval from this audio item, including drawings.
+// Count other scores using an interval from this audio item, including drawings.
 // The arrange menu only needs the count. No file access or score evaluation.
 std::size_t recordingReaders(const model::Session& song, model::Id item);
 }  // namespace music_code

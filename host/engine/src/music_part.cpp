@@ -120,7 +120,8 @@ PartReaders readers(const model::Session& song, Id item) {
         if (reading && reading->sequence != recipe->part->sequence) ++result.changed;
     };
     for (const auto& entry : song.items)
-        if (const auto take = entry.value->activeTake) count(song.takes.find(*take)->music);
+        if (const auto take = entry.value->activeTake; take && entry.id != item)
+            count(song.takes.find(*take)->music);
     for (const auto& entry : song.autoItems) count(entry.value->music);
     return result;
 }

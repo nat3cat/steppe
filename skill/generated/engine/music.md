@@ -929,7 +929,7 @@ Result:
 
 Check a change across scores or apply it in one undo step.
 
-Pass explicit scores and guards from music.list. Give patch, controls, refresh_part or refresh_input. By default check all rows and inspect ready, before, after and any error in scores. With dry_run=false render and attach every take and drawing together. A stale score, change of output kind, lost adjusted control or MIDI conflict stops the whole edit. MIDI always keeps the player's edits. Earlier takes remain available. For large edits use job=true. No automatic updates or links are created.
+Pass explicit scores and guards from music.list. Give patch, controls, refresh_part or refresh_input. By default check all rows and inspect ready, before, after and any error in scores. With dry_run=false render and attach every take and drawing together. A stale score, change of output kind, lost adjusted control or MIDI conflict stops the whole edit. MIDI always keeps the player's edits. Earlier takes remain available. For large edits use job=true. A write counts scores still reading an earlier version of a revised item in pending_answers. No automatic updates or links are created.
 
 Kind: `action`. Exposure: `mcp-exec`.
 

@@ -2636,8 +2636,12 @@ even if the arrangement selection has moved. Preselect changed readings.
 
 On an audio item the same action offers to update scores from the
 recording. Count its readers when building the pointer and Item menus
-and show **Update N scores from recording…** only if there are any.
-**Update answers…** opens the same list from a lead in Scores.
+and show **Scores using this recording (N)…** only if there are any.
+Exclude the source's own score from both reader counts and hide its
+self-update action. Keep the explanatory row when there are other readers.
+**Update answers…** opens the same list from a written lead in Scores.
+Include the lead track in the search and show both issues when two
+different inputs have changed or gone missing.
 **Update from recording…** opens it from an answer. If a score reads
 both a recording and MIDI, offer each update separately. Check only
 the selected kind of input and keep the other reading. For recordings
@@ -2648,6 +2652,8 @@ that samples its own item unavailable for a group refresh. If the source
 is missing, explain how to choose a new one. Warn when playback speed
 or timing edits leave the recording's original timing in use. Undoing
 a refresh puts the previous readings back and leaves the lead alone.
+Show a nonzero `pending_answers` after a write. Leave the choice to
+refresh those further answers to the musician.
 
 Right-click or Shift+F10 on a written score's slider offers **Set in
 other scores…** on the same track or automation target. Preselect the
