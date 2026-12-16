@@ -97,6 +97,11 @@ TEST_CASE("sha256File hashes the file's bytes, however large") {
         CHECK(isLowerHex);
     }
 
+    int chunks = 0;
+    auto cancelled = sha256File(dir / "big", [&] { return ++chunks == 2; });
+    REQUIRE_FALSE(cancelled);
+    CHECK(cancelled.error().code == "file.cancelled");
+
     // A missing file is a structured error, not a digest of nothing.
     auto missing = sha256File(dir / "no-such-file");
     REQUIRE_FALSE(missing.ok());

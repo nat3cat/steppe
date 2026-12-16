@@ -73,11 +73,20 @@ Result<AudioData> readAudio(std::span<const std::uint8_t> bytes);
 // first `maxChannels` channels (the rest are decoded and dropped), so memory
 // is bounded however long or wide the file is. `stop` (optional) is asked
 // between chunks; true ends the read with "audio.cancelled". `cut`, when
-// given, says whether the file holds more frames than were read.
+// given, says whether the file holds more frames after the last one returned.
+//
+// `firstFrame` moves that window into the file: the result is readAudio's
+// frames [firstFrame, firstFrame + maxFrames), sample for sample, in every
+// format. At or past the end it holds no frames (its channels are empty) and
+// nothing is cut; a negative one is "audio.range". PCM, float and companded
+// WAV seek there. ADPCM WAV, FLAC and MP3 are decoded from the start, the
+// frames before the window dropped a chunk at a time (so memory stays bounded
+// and `stop` is still asked): their time grows with `firstFrame`.
 struct HeadOptions {
     std::int64_t maxFrames = std::numeric_limits<std::int64_t>::max();
     int maxChannels = 64;
     std::function<bool()> stop;
+    std::int64_t firstFrame = 0;
 };
 Result<AudioData> readAudioHead(const std::filesystem::path& path, const HeadOptions& options,
                                 bool* cut = nullptr);

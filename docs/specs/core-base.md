@@ -225,3 +225,11 @@ Unavailable is tag0 (the bridge wire's none); its spelling avoids Xlib's None ma
 `paths::localData()` returns the uncreated non-roaming data root: Linux
 XDG_DATA_HOME or HOME/.local/share; macOS HOME/Library/Application Support; Windows
 LOCALAPPDATA. Empty means unavailable. No roaming or temporary fallback.
+
+## Hashing files
+
+`sha256File(path, stop)` in `supple/base/sha256.h` reads a file in 64 KiB
+chunks on a non-audio thread and returns `sha256:` followed by 64 lowercase
+hex digits. The optional stop predicate cancels between reads with
+`file.cancelled`. A partial digest is never returned. The other errors are
+`file.open` and `file.read`.

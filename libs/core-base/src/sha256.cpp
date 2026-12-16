@@ -147,13 +147,14 @@ std::string sha256Hex(std::string_view text) {
 
 std::string sha256Hex(const std::array<std::uint8_t, 32>& digest) { return hex(digest); }
 
-Result<std::string> sha256File(const fs::path& path) {
+Result<std::string> sha256File(const fs::path& path, const std::function<bool()>& stop) {
     std::ifstream in(path, std::ios::binary);
     if (!in)
         return Error("file.open", "cannot open " + path.string(), path.string(), "check the path");
     Sha256 hash;
     std::array<std::uint8_t, 1 << 16> buffer{};
     while (in) {
+        if (stop && stop()) return Error("file.cancelled", "file hashing cancelled", path.string());
         in.read(reinterpret_cast<char*>(buffer.data()),
                 static_cast<std::streamsize>(buffer.size()));
         const auto got = in.gcount();

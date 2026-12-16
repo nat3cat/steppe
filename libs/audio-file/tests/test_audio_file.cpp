@@ -1145,3 +1145,136 @@ TEST_CASE("readAudioHead reads a file's start as readAudio decodes it, and no fu
     auto missing = requireError(readAudioHead(dir / "missing.wav", {}));
     CHECK(missing.code == "audio.open");
 }
+
+TEST_CASE("readAudioHead reads a window from firstFrame exactly as readAudio decodes it") {
+    const fs::path dir =
+        fs::temp_directory_path() /
+        ("supple-window-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    struct Cleanup {
+        fs::path dir;
+        ~Cleanup() { fs::remove_all(dir); }
+    } cleanup{dir};
+    constexpr std::int64_t kLong = 50000;  // more than one 16384-frame chunk
+    const auto wide = tone(kLong, 48000, 3);
+    REQUIRE(writeWav(dir / "wide.wav", wide));
+    REQUIRE(writeWav(dir / "pcm24.wav", wide, {.format = SampleFormat::Pcm24}));
+    REQUIRE(writeFlac(dir / "wide.flac", wide));
+    // A FLAC with a damaged frame, which readAudio drops, closing the gap.
+    auto damaged = requireValue(supple::readFile(dir / "wide.flac"));
+    damaged[damaged.size() / 3] ^= 0x55;
+    REQUIRE(supple::writeFileAtomic(dir / "damaged.flac", damaged));
+    REQUIRE(requireValue(readAudio(dir / "damaged.flac")).frames() < wide.frames());
+    // A-law with a "fact" frame count below what the data holds, and IMA ADPCM
+    // (mono, 36-byte blocks: a 4-byte header and 64 nibbles, 65 frames).
+    auto put = [](std::vector<std::uint8_t>& out, std::uint32_t value, int bytes) {
+        for (int b = 0; b < bytes; ++b) out.push_back(static_cast<std::uint8_t>(value >> (8 * b)));
+    };
+    auto tag = [](std::vector<std::uint8_t>& out, const char* text) {
+        out.insert(out.end(), text, text + 4);
+    };
+    auto writeCoded = [&](const fs::path& path, std::uint32_t format, std::uint32_t align,
+                          std::uint32_t bits, std::uint32_t fact,
+                          const std::vector<std::uint8_t>& data) {
+        std::vector<std::uint8_t> wav;
+        tag(wav, "RIFF");
+        put(wav, static_cast<std::uint32_t>(4 + 28 + 12 + 8 + data.size()), 4);
+        tag(wav, "WAVE");
+        tag(wav, "fmt ");
+        put(wav, 20, 4);
+        put(wav, format, 2);
+        put(wav, 1, 2);
+        put(wav, 8000, 4);
+        put(wav, 8000, 4);
+        put(wav, align, 2);
+        put(wav, bits, 2);
+        put(wav, 2, 2);
+        put(wav, 65, 2);
+        tag(wav, "fact");
+        put(wav, 4, 4);
+        put(wav, fact, 4);
+        tag(wav, "data");
+        put(wav, static_cast<std::uint32_t>(data.size()), 4);
+        wav.insert(wav.end(), data.begin(), data.end());
+        REQUIRE(supple::writeFileAtomic(path, wav));
+    };
+    std::vector<std::uint8_t> coded(36 * 600);
+    for (std::size_t i = 0; i < coded.size(); ++i)
+        coded[i] = i % 36 < 4 ? 0 : static_cast<std::uint8_t>(i * 37 + i / 36);
+    writeCoded(dir / "alaw.wav", 6, 1, 8, 20000, coded);
+    writeCoded(dir / "ima.wav", 0x11, 36, 4, 65 * 600, coded);
+    // An MP3 of several chunks: the fixture's frames repeated, without the
+    // first (417 bytes), whose LAME tag would end the decode at one copy.
+    auto once = requireValue(supple::readFile(kData / "sine440.mp3"));
+    once.erase(once.begin(), once.begin() + 417);
+    std::vector<std::uint8_t> repeated;
+    for (int i = 0; i < 5; ++i) repeated.insert(repeated.end(), once.begin(), once.end());
+    REQUIRE(supple::writeFileAtomic(dir / "repeated.mp3", repeated));
+    REQUIRE(requireValue(readAudio(dir / "repeated.mp3")).frames() > 40000);
+
+    for (const auto& file : {dir / "wide.wav", dir / "pcm24.wav", dir / "alaw.wav", dir / "ima.wav",
+                             dir / "wide.flac", dir / "damaged.flac", kData / "sine440.flac",
+                             kData / "sine440.mp3", dir / "repeated.mp3"}) {
+        CAPTURE(file.string());
+        const auto whole = requireValue(readAudio(file));
+        const auto frames = static_cast<std::int64_t>(whole.frames());
+        REQUIRE(frames > 5000);
+        auto check = [&](std::int64_t first, std::int64_t limit, int channels) {
+            CAPTURE(first);
+            CAPTURE(limit);
+            bool cut = false;
+            const auto window = requireValue(readAudioHead(
+                file, {.maxFrames = limit, .maxChannels = channels, .firstFrame = first}, &cut));
+            const auto left = std::max<std::int64_t>(0, frames - first);
+            const auto expected = std::min(left, limit);
+            CHECK(window.sampleRate == whole.sampleRate);
+            REQUIRE(window.channelCount() ==
+                    std::min(static_cast<std::size_t>(channels), whole.channelCount()));
+            REQUIRE(window.frames() == static_cast<std::size_t>(expected));
+            CHECK(cut == (left > limit));
+            for (std::size_t c = 0; c < window.channelCount(); ++c) {
+                CHECK(window.channels[c].size() == window.frames());
+                CHECK(std::equal(window.channels[c].begin(), window.channels[c].end(),
+                                 whole.channels[c].begin() + std::min(first, frames)));
+            }
+        };
+        constexpr auto kAll = std::numeric_limits<std::int64_t>::max();
+        for (const std::int64_t first :
+             {std::int64_t{0}, std::int64_t{1}, std::int64_t{4095}, std::int64_t{4096},
+              std::int64_t{4097}, frames / 2, frames * 3 / 4, frames - 1}) {
+            check(first, 1, 2);
+            check(first, 1000, 2);
+            check(first, frames - first, 64);  // up to the end exactly: not cut
+            check(first, kAll, 64);
+            check(first, 0, 2);  // nothing asked for, but the file goes on
+        }
+        check(frames - 10, 9, 2);
+        for (const std::int64_t first : {frames, frames + 1, frames + 100000, kAll}) {
+            check(first, 1000, 2);
+            check(first, 0, 2);
+            check(first, kAll, 2);
+        }
+    }
+
+    // Cancelled while the frames before the window are being dropped.
+    for (const auto& file : {dir / "wide.flac", dir / "repeated.mp3", dir / "ima.wav"}) {
+        CAPTURE(file.string());
+        int asked = 0;
+        const auto cancelled = requireError(readAudioHead(
+            file, {.maxFrames = 10, .stop = [&] { return ++asked == 2; }, .firstFrame = 35000}));
+        CHECK(cancelled.code == "audio.cancelled");
+        CHECK(asked == 2);
+    }
+    // A WAV seeks there, so its first chunk is the window's.
+    int asked = 0;
+    auto count = [&] { return ++asked > 1; };
+    CHECK(requireValue(readAudioHead(dir / "wide.wav",
+                                     {.maxFrames = 10, .stop = count, .firstFrame = kLong - 10}))
+              .frames() == 10);
+    CHECK(asked == 1);
+
+    for (const std::int64_t first : {std::int64_t{-1}, std::numeric_limits<std::int64_t>::min()})
+        CHECK(requireError(readAudioHead(dir / "wide.wav", {.firstFrame = first})).code ==
+              "audio.range");
+}

@@ -185,6 +185,9 @@ int originOf(Origin origin, Origin set, Origin current) {
 }  // namespace
 
 Result<AudioData> readAudioHead(const fs::path& path, const HeadOptions& options, bool* cut) {
+    if (options.firstFrame < 0)
+        return Error("audio.range", "the first frame to read must not be negative", {},
+                     "pass 0 for the start of the file");
     g_decodes.fetch_add(1, std::memory_order_relaxed);
     Stream stream;
     stream.in.open(path, std::ios::binary);
@@ -296,27 +299,54 @@ Result<AudioData> readAudioHead(const fs::path& path, const HeadOptions& options
     constexpr std::uint64_t kChunk = 16384;
     std::vector<float> interleaved(kChunk * channels);
     const auto limit = static_cast<std::uint64_t>(std::max<std::int64_t>(0, options.maxFrames));
+    const auto first = static_cast<std::uint64_t>(options.firstFrame);
     // A lying header reserves no more than the limit, nor more than two
     // frames a byte (the read stops at the file's end whatever it says).
     std::error_code sizeError;
     const auto bytes = fs::file_size(path, sizeError);
     if (!sizeError) declared = std::min<std::uint64_t>(declared, 2 * bytes);  // as readAudio
-    if (declared > 0)
+    if (declared > first)
         for (auto& channel : out.channels)
-            channel.reserve(static_cast<std::size_t>(std::min(declared, limit)));
+            channel.reserve(static_cast<std::size_t>(std::min(declared - first, limit)));
+    std::uint64_t skip = first;  // frames still to drop before the window
+    bool ended = false;          // the decoder has no more frames
+    bool spare = false;          // frames past the window were decoded with it
+    // WAV whose frames have a fixed size moves its read cursor without
+    // reading. (drwav_seek_to_pcm_frame would trust a "fact" frame count that
+    // disagrees with the data; the cursor is bounded by both.)
+    if (container == Container::Wav && wav.translatedFormatTag != DR_WAVE_FORMAT_ADPCM &&
+        wav.translatedFormatTag != DR_WAVE_FORMAT_DVI_ADPCM) {
+        while (skip > 0 && !ended) {
+            const std::uint64_t got = drwav_read_pcm_frames(&wav, skip, nullptr);
+            skip -= got;
+            ended = got == 0;
+        }
+    }
+    // dr_flac's seek goes by the positions in the frame headers, but
+    // readAudio closes the gap a damaged frame leaves and may read on after
+    // one, depending on where its reads fall. A window is therefore decoded
+    // from the start in the steps readAudio takes (4096 samples, until one
+    // comes back empty), which is the only way to be sure of its frames.
+    const bool flacWindow = container == Container::Flac;
+    const std::uint64_t flacStep = std::max<std::uint64_t>(1, 4096 / channels);
     std::uint64_t total = 0;
-    while (total < limit) {
+    while (!ended && (skip > 0 || total < limit)) {
         if (options.stop && options.stop())
             return Error("audio.cancelled", name + ": the read was cancelled");
-        const std::uint64_t want = std::min(kChunk, limit - total);
+        const std::uint64_t want =
+            flacWindow ? flacStep : std::min(kChunk, skip > 0 ? skip : limit - total);
         const std::uint64_t got = readFrames(want, interleaved.data());
+        ended = flacWindow ? got == 0 : got < want;
+        const std::uint64_t from = std::min(skip, got);
+        const std::uint64_t to = from + std::min(got - from, limit - total);
         for (unsigned c = 0; c < kept; ++c)
-            for (std::uint64_t i = 0; i < got; ++i)
+            for (std::uint64_t i = from; i < to; ++i)
                 out.channels[c].push_back(interleaved[i * channels + c]);
-        total += got;
-        if (got < want) break;  // the end of the file
+        skip -= from;
+        total += to - from;
+        spare = to < got;
     }
-    if (cut) *cut = total == limit && readFrames(1, interleaved.data()) == 1;
+    if (cut) *cut = !ended && total == limit && (spare || readFrames(1, interleaved.data()) == 1);
     return out;
 }
 

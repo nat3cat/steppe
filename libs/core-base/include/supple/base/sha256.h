@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -47,7 +48,8 @@ std::string sha256Hex(std::string_view text);
 // The hex form of a digest Sha256::finish() returned.
 std::string sha256Hex(const std::array<std::uint8_t, 32>& digest);
 // "sha256:<lowercase hex>" of the file's bytes. Error codes as files.h:
-// "file.open", "file.read".
-Result<std::string> sha256File(const std::filesystem::path& path);
+// "file.open", "file.read", "file.cancelled" (stop requested between chunks).
+Result<std::string> sha256File(const std::filesystem::path& path,
+                               const std::function<bool()>& stop = {});
 
 }  // namespace supple

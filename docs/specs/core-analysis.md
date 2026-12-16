@@ -327,15 +327,22 @@ one class's code runs on the other's objects (a script `Stft`, destroyed
 by core-dsp's FFT destructor, freed memory it did not own).
 `engine-dsp-link.tests` builds the pairs side by side.
 
-**audio-file:** `Result<AudioData> readAudio(path)` (WAV all PCM/float
-formats via dr_wav, FLAC via dr_flac, MP3 via dr_mp3) → planar float +
-sample rate + channel count; `readAudioHead(path, {maxFrames, maxChannels,
-stop}, &cut)` decodes only a file's start, a chunk at a time through the same
-decoders, so memory is bounded by the limits however long or wide the file is
-(`stop` cancels between chunks with `audio.cancelled`; `cut` says the file
-holds more; the file audition reads with it, ADR-0094); `Status writeWav(path,
-data, format)` (16/24-bit PCM with TPDF dither — seeded — or 32-bit float).
-Round-trip tests.
+**audio-file** decodes WAV PCM and float via dr_wav, FLAC via dr_flac and
+MP3 via dr_mp3. `readAudio(path)` returns planar float samples, rate and
+channel count. `writeWav(path, data, format)` supports 16 or 24 bit PCM
+with seeded TPDF dither and 32 bit float.
+
+`readAudioHead(path, {maxFrames, maxChannels, stop, firstFrame}, &cut)`
+decodes a bounded window starting at `firstFrame` (default 0) in the same
+frame coordinates as `readAudio`. Memory depends on the requested limits.
+A start at or past the end returns empty channels and `cut=false`. A negative
+start gives `audio.range`. `cut` indicates more audio after the returned
+end. `stop` cancels between chunks with `audio.cancelled`. WAV with fixed
+frame sizes (PCM, float, A-law, mu-law) can seek directly. ADPCM WAV, FLAC
+and MP3 decode from the start and discard earlier frames. FLAC uses the
+same chunk size as a full decode so a damaged frame leaves the same gap
+in both paths. File audition uses the default start (ADR-0094).
+
 `inspect(path)` reads container metadata without decoding PCM (for WAV also
 the stored bits per sample and whether they are IEEE float). PCM and
 IEEE-float WAV headers, including those EXTENSIBLE subformats, must have
