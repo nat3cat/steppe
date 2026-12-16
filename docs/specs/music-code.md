@@ -761,6 +761,17 @@ seconds through the original tempo map to the new one. Preserve the item's
 own placement and the item side of its stretch markers. Refuse a source
 origin before beat zero.
 
+A new score take gets independent copies of the active take's effects,
+take and effect envelopes, automation items and modulation routes, as
+for an ordinary take copy. In-mix preview uses the same operation in
+private. A new audio take can still use an earlier audio take's timing.
+Switching between audio and MIDI with take processing requires a new
+item. A plug-in or envelope added, removed or reordered during a job
+cannot redirect later edits. The commit records the object order and
+plug-in identities and checks them again on branch replay. Compatible
+settings follow the take. Earlier recorded edits without this field
+keep the old behaviour and leave processing on the previous take.
+
 Publish a complete stereo float WAV under a digest-derived name without
 overwriting an existing file. MIDI travels in the edit itself. The internal
 `music.commit` verifies the rendered material again. It never runs a score,

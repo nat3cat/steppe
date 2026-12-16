@@ -68,6 +68,15 @@ std::int64_t sourceFrame(const Request& work, const music::Score& score, double 
 std::function<double(double)> scoreClock(const Request& work, const music::Score& score,
                                          std::optional<int> event);
 
+// Branch replay pairs copied objects by creation order. Guard that
+// order and the plug-in identity, while allowing a newer setting on
+// the same knob to follow its take.
+struct Processing {
+    std::vector<Id> objects;
+    std::vector<std::string> plugins;
+    bool operator==(const Processing&) const = default;
+};
+
 struct Commit {
     Id track;
     std::optional<Id> item, previous;
@@ -79,6 +88,8 @@ struct Commit {
     std::optional<double> offset;
     std::optional<std::vector<double>> anchors;
     std::optional<std::string> basisHash, playedHash;
+    // Earlier commits deliberately left all processing on the old take.
+    std::optional<Processing> processing;
     bool notesOnly = false;  // an independent piano-roll copy, with no generator
 };
 

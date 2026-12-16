@@ -1,0 +1,535 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// A new take of a score keeps what the player did to the sound of the earlier one. Its take FX
+// and envelopes are copied by value, as any other copied take's are, so a quiet take can't jump
+// to full gain and the two can be edited apart.
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <set>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "music_fixture.h"
+#include "supple/audio/audio_file.h"
+
+namespace {
+using namespace supple;
+using namespace music_fixture;
+using model::Id;
+using Audio = std::vector<std::vector<float>>;
+
+// Revising only the comment makes a new take of exactly the same material: any difference in a
+// mix is then the take's processing.
+constexpr const char* kTone = "--\nplay(sine(pitch), 0, 'A4', 1)";
+constexpr const char* kNotes = "--\nnote(0, 69, 1.5, 97)";
+
+Value j(const char* text) { return requireValue(json::parse(text)); }
+Id id(const std::string& text) {
+    const auto parsed = Id::parse(text);
+    REQUIRE_MESSAGE(parsed.has_value(), text);
+    return *parsed;
+}
+double peak(const Audio& audio) {
+    double out = 0;
+    for (const auto& channel : audio)
+        for (const float x : channel) out = std::max(out, std::abs(double{x}));
+    return out;
+}
+// `original` as the merge's target knows it.
+Id mapped(const Value& merged, Id original) {
+    const auto* remapped = merged.find("remapped");
+    REQUIRE(remapped);
+    const auto* fresh = remapped->find(original.str());
+    return fresh ? id(fresh->asString()) : original;
+}
+
+// Everything that shapes one take's sound, by value: no object of the project is named, so equal
+// processing on two takes compares equal.
+struct Processing {
+    using Drawing = std::tuple<double, double, std::vector<model::EnvPoint>>;
+    struct Lane {
+        model::Envelope curve;
+        std::vector<Drawing> drawings;
+        bool operator==(const Lane&) const = default;
+    };
+    std::vector<model::FxInstance> fx;
+    std::map<std::string, Lane> lanes;  // "take.volume", or "Near.gain" by the FX's label
+    bool operator==(const Processing&) const = default;
+};
+
+struct ProcessingRig : Rig {
+    int mixes = 0;
+
+    // Named apart from run: a JSON literal would convert to either argument type.
+    Value ask(const std::string& command, Value args) {
+        INFO(command);
+        return requireValue(bus->execute({command, std::move(args), origin}));
+    }
+
+    // --- scores -----------------------------------------------------------------------------
+    std::pair<std::string, Id> write(const char* source, double position = 0) {
+        auto made = ask(
+            "music.write",
+            Value::object(
+                {{"track", "tr_1"}, {"position", position}, {"length", 2}, {"source", source}}));
+        return {made["item"].asString(), id(made["take"].asString())};
+    }
+    static Value patch() { return j(R"([{"old":"--","new":"--+"}])"); }
+    Value revision(const std::vector<std::string>& items) {
+        auto listed = run("music.list");
+        auto scores = Value::array();
+        for (const auto& item : items)
+            for (auto& row : listed["scores"].asArray()) {
+                const auto* name = row.find("item");
+                if (!name || name->asString() != item) continue;
+                auto score = Value::object({{"item", item}, {"expect_hash", row["recipe_hash"]}});
+                if (const auto* midi = row.find("midi_hash")) score["expect_midi_hash"] = *midi;
+                scores.push_back(std::move(score));
+            }
+        REQUIRE(scores.size() == items.size());
+        return Value::object({{"scores", std::move(scores)}, {"patch", patch()}});
+    }
+    // Another take of the same material, made by music.write or music.revise.
+    Id again(const std::string& item, const std::string& command = "music.write") {
+        const Id before = active(item);
+        if (command == "music.revise") {
+            auto args = revision({item});
+            args["dry_run"] = false;
+            REQUIRE(ask(command, args)["ready"] == true);
+        } else {
+            ask(command, Value::object({{"item", item}, {"patch", patch()}}));
+        }
+        REQUIRE(active(item) != before);
+        return active(item);
+    }
+    Id active(const std::string& item) const {
+        const auto* found = app->head().items.find(id(item));
+        REQUIRE(found);
+        REQUIRE(found->activeTake.has_value());
+        return *found->activeTake;
+    }
+
+    // --- the player's processing ------------------------------------------------------------
+    Id addGain(Id take, const char* label, double db) {
+        const auto fx =
+            ask("fx.add", Value::object({{"take", take.str()}, {"plugin", "Test Gain"}}))["fx"]
+                .asString();
+        ask("fx.set", Value::object({{"fx", fx}, {"label", label}}));
+        setGain(id(fx), db);
+        return id(fx);
+    }
+    void setGain(Id fx, double db) {
+        ask("fx.param.set",
+            Value::object({{"fx", fx.str()}, {"values", Value::object({{"gain", db}})}}));
+    }
+    static Value points(double db) {
+        auto out = Value::array();
+        for (const double beat : {0., 2.})
+            out.push_back(Value::object({{"beat", beat}, {"value", db}}));
+        return out;
+    }
+    Id addLane(Id on, const char* param, double db) {
+        const char* key = on.kind == model::Kind::Take ? "take" : "fx";
+        return id(
+            ask("env.add",
+                Value::object({{key, on.str()}, {"param", param}, {"points", points(db)}}))["env"]
+                .asString());
+    }
+    void setLane(Id env, double db) {
+        ask("env.points.set", Value::object({{"env", env.str()}, {"points", points(db)}}));
+    }
+    // Two gains, both automated, one with an automation item. A MIDI take is heard through an
+    // instrument of its own, which its volume envelope also needs.
+    void addFx(Id take) {
+        if (app->head().takes.find(take)->source->kind == model::Kind::Midi)
+            ask("fx.add", Value::object({{"take", take.str()}, {"plugin", "Test Sine"}}));
+        const Id near = addGain(take, "Near", -2), far = addGain(take, "Far", -4);
+        const Id lane = addLane(near, "gain", -3);
+        addLane(far, "gain", -5);
+        ask("autoitem.add", Value::object({{"env", lane.str()},
+                                           {"position", .5},
+                                           {"length", .5},
+                                           {"points", j(R"([{"beat":0,"value":-9}])")}}));
+    }
+    void process(Id take, double volume = -30) {
+        addFx(take);
+        addLane(take, "volume", volume);
+    }
+
+    // --- what the project holds -------------------------------------------------------------
+    std::vector<Id> chain(Id take) const {
+        const auto* found = app->head().takes.find(take);
+        REQUIRE_MESSAGE(found, take.str());
+        return found->chain;
+    }
+    Id fx(Id take, const std::string& label) const {
+        for (const Id f : chain(take))
+            if (app->head().fx.find(f)->label == label) return f;
+        FAIL("no take FX labelled " << label << " on " << take.str());
+        return {};
+    }
+    std::map<std::string, Id> lanes(Id take) const {
+        const auto& song = app->head();
+        const auto fxs = chain(take);
+        std::map<std::string, Id> out;
+        for (const auto& e : song.envelopes) {
+            const Id on = e.value->target.object;
+            if (on == take)
+                out["take." + e.value->target.param] = e.id;
+            else if (std::find(fxs.begin(), fxs.end(), on) != fxs.end())
+                out[song.fx.find(on)->label + "." + e.value->target.param] = e.id;
+        }
+        return out;
+    }
+    Id lane(Id take, const std::string& name) const {
+        const auto all = lanes(take);
+        const auto found = all.find(name);
+        REQUIRE_MESSAGE(found != all.end(), name);
+        return found->second;
+    }
+    Processing processing(Id take) const {
+        const auto& song = app->head();
+        Processing out;
+        for (const Id f : chain(take)) out.fx.push_back(*song.fx.find(f));
+        for (const auto& [name, env] : lanes(take)) {
+            auto& held = out.lanes[name];
+            held.curve = *song.envelopes.find(env);
+            held.curve.target.object = {};
+            for (const auto& drawn : song.autoItems)
+                if (drawn.value->envelope == env)
+                    held.drawings.emplace_back(drawn.value->position, drawn.value->length,
+                                               drawn.value->points);
+        }
+        return out;
+    }
+    std::set<Id> objects(Id take) const {
+        const auto fxs = chain(take);
+        std::set<Id> out(fxs.begin(), fxs.end());
+        for (const auto& [name, env] : lanes(take)) out.insert(env);
+        return out;
+    }
+    void checkSeparate(Id a, Id b) const {
+        for (const Id object : objects(a))
+            CHECK_MESSAGE(!objects(b).contains(object), object.str());
+    }
+    std::vector<std::size_t> counts() const {
+        const auto& s = app->head();
+        return {s.items.size(),     s.takes.size(),     s.fx.size(),
+                s.envelopes.size(), s.autoItems.size(), s.modulations.size()};
+    }
+    Audio mix(double start = 0) {
+        auto made = ask("render.mix", Value::object({{"name", "mix" + std::to_string(++mixes)},
+                                                     {"start_beat", start},
+                                                     {"end_beat", start + 2}}));
+        return requireValue(audio::readAudio(made["path"].asString())).channels;
+    }
+    void activate(const std::string& item, Id take) {
+        ask("take.activate", Value::object({{"item", item}, {"take", take.str()}}));
+    }
+};
+
+TEST_CASE("music processing: a take at -30 dB stays there when its score is revised") {
+    for (const char* source : {kTone, kNotes})
+        for (const std::string command : {"music.write", "music.revise"}) {
+            CAPTURE(source);
+            CAPTURE(command);
+            ProcessingRig r;
+            const auto [item, first] = r.write(source);
+            r.addFx(first);
+            const auto loud = peak(r.mix());
+            REQUIRE(loud > .01);
+            r.addLane(first, "volume", -30);
+            const auto quiet = r.mix();
+            REQUIRE(peak(quiet) / loud == doctest::Approx(std::pow(10., -1.5)).epsilon(.01));
+            const auto processed = r.processing(first);
+            REQUIRE(processed.lanes.size() == 3);
+            const auto before = r.counts();
+            const auto version = r.app->head().version;
+
+            const auto second = r.again(item, command);
+            CHECK(r.mix() == quiet);
+            CHECK(r.processing(second) == processed);
+            CHECK(r.processing(first) == processed);
+            r.checkSeparate(first, second);
+            const auto after = r.counts();
+            const auto copied = r.objects(second);
+
+            // The take and its processing are one step.
+            r.run("history.undo");
+            CHECK(r.app->head().version == version);
+            CHECK(r.active(item) == first);
+            CHECK(r.counts() == before);
+            CHECK(r.processing(first) == processed);
+            CHECK(r.mix() == quiet);
+            r.run("history.redo");
+            CHECK(r.active(item) == second);
+            CHECK(r.counts() == after);
+            CHECK(r.objects(second) == copied);
+            CHECK(r.processing(second) == processed);
+            CHECK(r.mix() == quiet);
+        }
+}
+
+TEST_CASE("music processing: the two takes are edited apart, and the active one is continued") {
+    for (const char* source : {kTone, kNotes}) {
+        CAPTURE(source);
+        ProcessingRig r;
+        const auto [item, first] = r.write(source);
+        r.process(first);
+        const auto original = r.processing(first);
+        const auto quiet = r.mix();
+        const auto second = r.again(item);
+
+        r.setLane(r.lane(second, "take.volume"), -6);
+        r.setLane(r.lane(second, "Near.gain"), -1);
+        r.setGain(r.fx(second, "Far"), -12);
+        r.ask("env.remove", Value::object({{"env", r.lane(second, "Far.gain").str()}}));
+        CHECK(r.processing(first) == original);
+        const auto edited = r.processing(second);
+        CHECK_FALSE(edited == original);
+        const auto louder = r.mix();
+        CHECK(peak(louder) > peak(quiet) * 2);
+
+        // Nor does the later take follow the earlier one.
+        r.activate(item, first);
+        CHECK(r.mix() == quiet);
+        r.setLane(r.lane(first, "take.volume"), -20);
+        r.ask("fx.remove", Value::object({{"fx", r.fx(first, "Near").str()}}));
+        const auto reduced = r.processing(first);
+        CHECK(r.processing(second) == edited);
+
+        // The next take comes from the one being heard, not from the newest.
+        const auto third = r.again(item);
+        CHECK(r.processing(third) == reduced);
+        r.activate(item, second);
+        CHECK(r.mix() == louder);
+        CHECK(r.processing(r.again(item)) == edited);
+        CHECK(r.mix() == louder);
+    }
+}
+
+TEST_CASE("music processing: a preview in the mix has the take's processing and publishes none") {
+    for (const char* source : {kTone, kNotes}) {
+        CAPTURE(source);
+        ProcessingRig r;
+        const auto [item, first] = r.write(source);
+        r.process(first);
+        const auto quiet = r.mix();
+        const auto original = r.processing(first);
+        const auto before = r.counts();
+        const auto version = r.app->head().version;
+
+        auto heard = r.ask("music.preview", Value::object({{"item", item},
+                                                           {"patch", ProcessingRig::patch()},
+                                                           {"mix", true},
+                                                           {"preview", false},
+                                                           {"include_audio", false}}));
+        CHECK(requireValue(audio::readAudio(heard["path"].asString())).channels == quiet);
+        CHECK(r.app->head().version == version);
+        CHECK(r.counts() == before);
+        CHECK(r.active(item) == first);
+        CHECK(r.processing(first) == original);
+    }
+}
+
+TEST_CASE("music processing: scores revised together each keep their own") {
+    ProcessingRig r;
+    const auto [tone, toneTake] = r.write(kTone);
+    const auto [keys, keysTake] = r.write(kNotes, 4);
+    r.process(toneTake, -30);
+    r.process(keysTake, -12);
+    const auto onTone = r.processing(toneTake), onKeys = r.processing(keysTake);
+    REQUIRE_FALSE(onTone == onKeys);
+    const auto first = r.mix(0), second = r.mix(4);
+    const auto before = r.counts();
+
+    auto args = r.revision({keys, tone});
+    CHECK(r.ask("music.revise", args)["ready"] == true);
+    CHECK(r.counts() == before);  // a dry run
+    args["dry_run"] = false;
+    CHECK(r.ask("music.revise", args)["written"] == 2);
+    REQUIRE(r.active(tone) != toneTake);
+    REQUIRE(r.active(keys) != keysTake);
+    CHECK(r.processing(r.active(tone)) == onTone);
+    CHECK(r.processing(r.active(keys)) == onKeys);
+    CHECK(r.processing(toneTake) == onTone);
+    CHECK(r.processing(keysTake) == onKeys);
+    r.checkSeparate(r.active(tone), toneTake);
+    r.checkSeparate(r.active(keys), keysTake);
+    CHECK(r.mix(0) == first);
+    CHECK(r.mix(4) == second);
+    r.run("history.undo");
+    CHECK(r.counts() == before);
+    CHECK(r.active(tone) == toneTake);
+    CHECK(r.active(keys) == keysTake);
+}
+
+TEST_CASE("music processing: a modulated take FX keeps its route") {
+    ProcessingRig r;
+    const auto [item, first] = r.write(kTone);
+    const auto gain = r.addGain(first, "Near", -6);
+    r.ask("modulate",
+          Value::object({{"target", Value::object({{"fx", gain.str()}, {"param", "gain"}})},
+                         {"source", "lfo"},
+                         {"depth", .2}}));
+    REQUIRE(r.app->head().modulations.size() == 1);
+    const Id route = r.app->head().modulations.begin()->id;
+    auto expected = *r.app->head().modulations.find(route);
+    const auto second = r.again(item);
+
+    const auto& routes = r.app->head().modulations;
+    REQUIRE(routes.size() == 2);
+    CHECK(*routes.find(route) == expected);
+    expected.target.object = r.fx(second, "Near");
+    for (const auto& e : routes)
+        if (e.id != route) CHECK(*e.value == expected);
+}
+
+TEST_CASE("music processing: edits to the copies follow them through a merge") {
+    for (const std::string command : {"music.write", "music.revise"}) {
+        CAPTURE(command);
+        ProcessingRig r;
+        const auto [item, first] = r.write(kTone);
+        r.process(first);
+        const auto original = r.processing(first);
+
+        r.run("branch.create", R"({"name":"variation"})");
+        const auto second = r.again(item, command);
+        const auto far = r.fx(second, "Far");
+        const auto volume = r.lane(second, "take.volume"), near = r.lane(second, "Near.gain");
+        r.setGain(far, -12);
+        r.setLane(volume, -18);
+        r.setLane(near, -1);
+        const auto onBranch = r.processing(second);
+        const auto sound = r.mix();
+
+        // Main uses the same ids for FX and envelopes of its own. The track is muted so that the
+        // two mixes can be compared.
+        r.run("branch.switch", R"({"name":"main"})");
+        r.run("track.add", R"({"name":"Other"})");
+        r.run("track.set", R"({"track":"tr_2","mute":true})");
+        std::map<Id, model::FxInstance> otherFx;
+        std::map<Id, model::Envelope> otherLanes;
+        for (std::size_t i = 0; i < onBranch.lanes.size(); ++i) {
+            const auto fx =
+                id(r.run("fx.add", R"({"track":"tr_2","plugin":"Test Gain"})")["fx"].asString());
+            const auto env = r.addLane(fx, "gain", -7);
+            otherFx[fx] = *r.app->head().fx.find(fx);
+            otherLanes[env] = *r.app->head().envelopes.find(env);
+        }
+        REQUIRE(otherFx.contains(far));
+        REQUIRE(otherLanes.contains(volume));
+        REQUIRE(otherLanes.contains(near));
+
+        const auto merged = r.run("branch.merge", R"({"from":"variation"})");
+        const auto arrived = mapped(merged, second);
+        CHECK(r.active(item) == arrived);
+        CHECK(mapped(merged, far) == r.fx(arrived, "Far"));
+        CHECK(mapped(merged, volume) == r.lane(arrived, "take.volume"));
+        CHECK(mapped(merged, near) == r.lane(arrived, "Near.gain"));
+        CHECK(r.processing(arrived) == onBranch);
+        CHECK(r.processing(first) == original);
+        r.checkSeparate(first, arrived);
+        for (const auto& [fx, held] : otherFx) CHECK(*r.app->head().fx.find(fx) == held);
+        for (const auto& [env, held] : otherLanes)
+            CHECK(*r.app->head().envelopes.find(env) == held);
+        CHECK(r.mix() == sound);
+    }
+}
+
+// The merge makes the take again from what main holds. If main has since changed what there is to
+// copy, the branch's ids could pair up with other objects, and its edits land on the wrong knob.
+// Stopping is fine, and so is arriving intact. Changing something else without a word is not.
+TEST_CASE("music processing: a merge never moves an edit to another FX or envelope") {
+    for (const std::string change : {"reordered", "replaced FX", "added FX", "removed FX",
+                                     "replaced envelope", "removed envelope"}) {
+        CAPTURE(change);
+        ProcessingRig r;
+        const auto [item, first] = r.write(kTone);
+        r.process(first);
+
+        r.run("branch.create", R"({"name":"variation"})");
+        const auto second = r.again(item);
+        r.setGain(r.fx(second, "Near"), -11);
+        r.setLane(r.lane(second, "take.volume"), -18);
+        r.setLane(r.lane(second, "Far.gain"), -1);
+        std::map<Id, model::FxInstance> fxs;
+        std::map<Id, model::Envelope> curves;
+        for (const Id fx : r.chain(second)) fxs[fx] = *r.app->head().fx.find(fx);
+        for (const auto& [name, env] : r.lanes(second))
+            curves[env] = *r.app->head().envelopes.find(env);
+
+        r.run("branch.switch", R"({"name":"main"})");
+        const auto near = r.fx(first, "Near"), far = r.fx(first, "Far");
+        if (change == "reordered") {
+            r.ask("fx.move", Value::object({{"fx", far.str()}, {"index", 0}}));
+        } else if (change == "replaced FX") {  // as many FX and envelopes as before
+            r.ask("fx.remove", Value::object({{"fx", far.str()}}));
+            r.addLane(r.addGain(first, "Third", -8), "gain", -8);
+        } else if (change == "added FX") {
+            r.addGain(first, "Third", -8);
+        } else if (change == "removed FX") {
+            r.ask("fx.remove", Value::object({{"fx", near.str()}}));
+        } else {
+            r.ask("env.remove", Value::object({{"env", r.lane(first, "take.volume").str()}}));
+            if (change == "replaced envelope") r.addLane(first, "pan", 20);
+        }
+        const auto onMain = r.processing(first);
+        const auto before = r.counts();
+        const auto version = r.app->head().version;
+
+        const auto merged = r.call("branch.merge", R"({"from":"variation"})");
+        CHECK(r.processing(first) == onMain);
+        if (!merged) {
+            CHECK(merged.error().code == "branch.conflict");
+            CHECK(r.app->head().version == version);
+            CHECK(r.counts() == before);
+            CHECK(r.active(item) == first);
+            continue;
+        }
+        const auto& song = r.app->head();
+        const auto arrived = mapped(*merged, second);
+        CHECK(r.active(item) == arrived);
+        r.checkSeparate(first, arrived);
+        for (const auto& [fx, held] : fxs) {
+            CAPTURE(held.label);
+            const auto now = mapped(*merged, fx);
+            const auto chain = r.chain(arrived);
+            CHECK(std::find(chain.begin(), chain.end(), now) != chain.end());
+            const auto* found = song.fx.find(now);
+            REQUIRE(found);
+            CHECK(*found == held);
+        }
+        for (const auto& [env, held] : curves) {
+            CAPTURE(held.target.param);
+            auto expected = held;
+            expected.target.object = mapped(*merged, held.target.object);
+            const auto* found = song.envelopes.find(mapped(*merged, env));
+            REQUIRE(found);
+            CHECK(*found == expected);
+        }
+    }
+}
+
+TEST_CASE("music processing: an output type change cannot quietly discard a player's effect") {
+    for (const bool fromMidi : {true, false}) {
+        ProcessingRig r;
+        const auto [item, take] = r.write(fromMidi ? kNotes : kTone);
+        auto args = Value::object({{"item", item}, {"source", fromMidi ? kTone : kNotes}});
+        r.ask("music.write", args);
+        CHECK(r.active(item) != take);
+        r.run("history.undo");
+        REQUIRE(r.active(item) == take);
+        r.addFx(take);
+        const auto version = r.app->head().version;
+        CHECK(requireError(r.call("music.write", json::writeCompact(args))).code == "music.kind");
+        args["mix"] = true;
+        CHECK(requireError(r.call("music.preview", json::writeCompact(args))).code == "music.kind");
+        CHECK(r.app->head().version == version);
+    }
+}
+
+}  // namespace

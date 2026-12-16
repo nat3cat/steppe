@@ -397,7 +397,7 @@ TEST_CASE_FIXTURE(ReviseRig,
 }
 
 TEST_CASE("music revise: a finished job publishes every score or none") {
-    for (const std::string change : {"mixer", "cancel", "notes", "tempo"}) {
+    for (const std::string change : {"mixer", "cancel", "notes", "tempo", "envelope"}) {
         CAPTURE(change);
         music_fixture::PendingJobs queued;
         ReviseRig r(queued.options());
@@ -411,6 +411,9 @@ TEST_CASE("music revise: a finished job publishes every score or none") {
         hold.finish();
         if (change == "mixer") r.run("track.set", R"({"track":"tr_1","volume_db":-6})");
         if (change == "cancel") REQUIRE(r.bus->jobs().cancel(job));
+        if (change == "envelope")
+            r.run("env.add",
+                  R"({"take":"tk_1","param":"volume","points":[{"beat":0,"value":-30}]})");
         // The last score goes stale, after the first could have been attached.
         if (change == "notes") r.edit(keys, R"([{"op":"velocity","notes":[0],"velocity":33}])");
         if (change == "tempo") r.run("tempo.set", R"({"points":[{"beat":0,"bpm":117}]})");

@@ -20,7 +20,35 @@ std::string recipeHash(const model::MusicRecipe& recipe, json::Value* encoded) {
 }
 
 namespace {
+Processing processing(const model::Session& s, Id id) {
+    Processing result;
+    const auto& fx = s.takes.find(id)->chain;
+    result.objects = fx;
+    for (const auto effect : fx) {
+        const auto& plugin = s.fx.find(effect)->plugin;
+        result.plugins.push_back(plugin.format + ":" + plugin.id);
+    }
+    const auto owns = [&](Id target) {
+        return target == id || std::find(fx.begin(), fx.end(), target) != fx.end();
+    };
+    for (const auto& lane : s.envelopes) {
+        if (!owns(lane.value->target.object)) continue;
+        result.objects.push_back(lane.id);
+        for (const auto& drawing : s.autoItems)
+            if (drawing.value->envelope == lane.id) result.objects.push_back(drawing.id);
+    }
+    if (!fx.empty())
+        for (const auto& route : s.modulations)
+            if (owns(route.value->target.object)) result.objects.push_back(route.id);
+    return result;
+}
+
 auto commitSchema() {
+    const auto processingSchema =
+        schema::object<Processing>("music_take_processing")
+            .field("objects", &Processing::objects, schema::arrayOf(model::idSchema()))
+            .field("plugins", &Processing::plugins, schema::arrayOf(schema::string()))
+            .build();
     return schema::object<Commit>("music_commit")
         .field("track", &Commit::track, model::idSchema())
         .field("item", &Commit::item, model::idSchema())
@@ -38,6 +66,7 @@ auto commitSchema() {
         .field("offset", &Commit::offset, schema::number())
         .field("anchors", &Commit::anchors,
                schema::arrayOf(schema::number()).maxItems(model::kMaxAudioMarkers))
+        .field("processing", &Commit::processing, processingSchema)
         .field("notes_only", &Commit::notesOnly)
         .defaultValue(false)
         .build();
@@ -130,6 +159,12 @@ Result<Performance> stageTake(const Request& work, const music::Program& program
     edit.previous = work.previous;
     if (work.previous) {
         const auto& previous = *work.snapshot.takes.find(*work.previous);
+        edit.processing = processing(work.snapshot, *work.previous);
+        if (!edit.processing->objects.empty() &&
+            (previous.source->kind == model::Kind::Midi) != score.midi.has_value())
+            return Error("music.kind",
+                         "changing output type would leave the take's processing behind", "/source",
+                         "keep the same output or write a new item");
         if (const auto* source = work.snapshot.midi.find(*previous.source))
             edit.basisHash = midiHash(*source);
     }
@@ -194,7 +229,7 @@ Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& re
     SUPPLE_TRY(model::checkedBeat(s, result.position, "/position"));
     SUPPLE_TRY(model::checkedBeat(s, result.position + result.recipe.length, "/length"));
     if (result.audio.has_value() == result.midi.has_value()) return invalid();
-    if (result.basisHash && !result.previous) return invalid();
+    if ((result.processing || result.basisHash) && !result.previous) return invalid();
     if (result.playedHash && (!result.basisHash || !result.midi || !result.midi->musicBase))
         return invalid();
     model::Take take;
@@ -209,9 +244,13 @@ Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& re
                 return Error("music.stale", "the previous MIDI performance has changed", "/item",
                              "compare the two performances before choosing the active take");
         }
+        if (result.processing && processing(s, *result.previous) != *result.processing)
+            return Error("music.stale", "the take's effects or envelopes have changed", "/item",
+                         "check the active take's processing before revising it");
         if ((previous->source->kind == model::Kind::Media) == result.audio.has_value()) {
-            // Preserve how the source is read. FX and envelopes belong to
-            // the earlier take. Analysis and peer links are source specific.
+            // Preserve how the source is read. The private processing
+            // chain is cloned below. Analysis and warp peers belong to
+            // this particular recording.
             take = *previous;
             take.chain.clear();
             take.transients.reset();
@@ -224,7 +263,9 @@ Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& re
                         take.stretchMarkers[i].sourcePos = (*result.anchors)[i];
                 }
             }
-        } else if (previous->startOffset != 0 || !previous->stretchMarkers.empty())
+        } else if (result.processing && !result.processing->objects.empty())
+            return invalid();
+        else if (previous->startOffset != 0 || !previous->stretchMarkers.empty())
             return Error("music.kind", "a trimmed or warped take cannot change source type",
                          "/source", "write a new item when switching between audio and MIDI");
     }
@@ -247,7 +288,15 @@ Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& re
             return invalid();
         take.source = tx.create(midi);
     }
-    const auto tk = tx.create(std::move(take));
+    Id tk;
+    const bool clone = result.processing && !result.processing->objects.empty();
+    if (clone) {
+        auto copy = copyTake(s, tx, *result.previous, std::move(take));
+        if (!copy) return copy.error();
+        tk = *copy;
+    } else {
+        tk = tx.create(std::move(take));
+    }
     Id item;
     if (result.item) {
         item = *result.item;
@@ -262,6 +311,12 @@ Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& re
         created.takes = {tk};
         created.activeTake = tk;
         item = tx.create(std::move(created));
+    }
+    if (clone) {
+        const auto dropped = settleCopiedRoutes(tx, false);
+        if (!dropped.empty())
+            return Error("music.processing", "the new take cannot keep its modulation", "/item",
+                         dropped.front().message);
     }
     return item;
 }
