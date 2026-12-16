@@ -461,6 +461,72 @@ TEST_CASE("music editor: new at another destination offers to move an unwritten 
     CHECK(f.item()["position"].asDouble() == 16.25);
     CHECK(f.item()["track"].asString() == other);
 }
+TEST_CASE("music editor: turn a recording into a new performance and keep the original interval") {
+    Studio f(true);
+    if (!f.music) return;
+    auto input =
+        f.exec("music.write", Value::object({{"new_track", true},
+                                             {"position", 8},
+                                             {"name", "Strike"},
+                                             {"source", "emit(sine(550)*decay(.25),0,2,.5)"}}));
+    const auto recording = f.item()["recipe"]["output_hash"];
+    f.state.selectedItems = {input["item"].asString()};
+    f.actions->invoke("ui.music.sample");
+    REQUIRE(f.panel->isOpen());
+    f.settle();
+    CHECK(f.text("music.material") == "Strike…");
+    CHECK(f.text("music.place").starts_with("Bar 3"));
+    CHECK(f.text("music.target") == "New track…");
+    CHECK(f.node("music.live").enabled);
+    CHECK(f.code().text().find("sample(x") != std::string::npos);
+    f.click("music.preview");
+    f.settle();
+    REQUIRE(f.app->auditionStatus().playing);
+    f.click("music.write");
+    f.settle();
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK(f.text("music.material") == "Saved recording…");
+    auto saved = f.exec("music.get", Value::object({{"item", "it_2"}}));
+    CHECK(saved["recipe"]["input"]["hash"] == recording);
+    CHECK(f.app->head().items.size() == 2);
+    f.click("music.material");
+    f.choose("None");
+    f.settle();
+    CHECK(f.text("music.material") == "None…");
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    CHECK(f.text("music.material") == "Saved recording…");
+    CHECK(f.music->draftKey().empty());
+    f.click("music.draft");
+    f.choose("Keep code on a new track");
+    f.settle();
+    f.click("music.write");
+    f.settle();
+    CHECK(f.exec("music.get", Value::object({{"item", "it_3"}}))["recipe"]["input"]["hash"] ==
+          recording);
+}
+
+TEST_CASE("music editor: a draft never silently reads a different project's audio by reused ID") {
+    Studio f;
+    if (!f.music) return;
+    const auto source =
+        Value::object({{"new_track", true}, {"name", "Cup"}, {"source", "emit(sine(220),0,2)"}});
+    f.exec("music.write", source);
+    f.create();
+    f.click("music.material");
+    f.choose("Cup   ·   it_1");
+    f.settle();
+    CHECK(f.text("music.material") == "Cup…");
+    f.exec("project.new");
+    f.exec("music.write", source);
+    f.frame();
+    CHECK_FALSE(f.node("music.write").enabled);
+    f.click("music.draft");
+    f.choose("Keep code on a new track");
+    f.settle();
+    CHECK(f.text("music.material") == "None…");
+}
+
 TEST_CASE("music editor: a failed or stopped audition does not leave the check stranded") {
     SUBCASE("preview without an engine while adjusting a slider") {
         Studio f;

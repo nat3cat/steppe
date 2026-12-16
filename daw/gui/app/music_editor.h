@@ -32,6 +32,7 @@ class MusicEditor {
                 engine::EngineApp& app, UiState& state);
     ~MusicEditor();
     Status open(const std::string& item);
+    Status fromAudio(model::Id item);
     Status create(std::optional<model::Id> track, double position, double length);
     void sync(std::chrono::steady_clock::time_point now);
     std::optional<std::chrono::steady_clock::time_point> nextDeadline() const;
@@ -45,7 +46,7 @@ class MusicEditor {
     using Clock = std::chrono::steady_clock;
     using Value = json::Value;
     struct Content {
-        std::string source, length = "4", seed = "1", name;
+        std::string source, length = "4", seed = "1", name, input = "none";
         std::map<std::string, double> values;
         bool operator==(const Content&) const = default;
     };
@@ -63,7 +64,8 @@ class MusicEditor {
     struct Widgets {
         ui::Label *title = nullptr, *info = nullptr, *status = nullptr, *summary = nullptr;
         ui::Button *target = nullptr, *preview = nullptr, *write = nullptr, *voice = nullptr,
-                   *live = nullptr, *examples = nullptr, *menu = nullptr, *cost = nullptr;
+                   *live = nullptr, *examples = nullptr, *menu = nullptr, *cost = nullptr,
+                   *material = nullptr;
         ui::TextArea* code = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
         ui::ScrollView* controls = nullptr;
@@ -96,6 +98,9 @@ class MusicEditor {
     void jump(int line);
     void popup(ui::Node& anchor, std::vector<ui::MenuItem> items);
     void destination();
+    void material();
+    void moveToProject(Draft& draft) const;
+    Status readExamples();
     void examples();
     void menu();
     void voices();
@@ -131,6 +136,7 @@ class MusicEditor {
     std::string alert_;
     bool checkAlert_ = false, pendingControls_ = false;
     std::uint64_t takeRev_ = 0, itemRev_ = 0, sourceRev_ = 0;
+    std::uint64_t inputItemRev_ = 0, inputTakeRev_ = 0;
     std::uint64_t revision_ = 0;
     bool conflict_ = false, checked_ = false, dragging_ = false, loop_ = false;
     std::optional<Job> job_;

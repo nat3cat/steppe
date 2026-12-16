@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <utility>
 
 #include "music_phrase.h"
@@ -18,6 +19,7 @@
 #include "supple/ui/text_area.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
+#include "supple/views/lanes.h"
 
 namespace supple::gui {
 namespace {
@@ -30,6 +32,21 @@ std::string str(const Value& object, const char* key) {
     const auto* x = object.find(key);
     return x && x->isString() ? x->asString() : std::string();
 }
+const model::Take* recording(const model::Session& s, const model::Item* item) {
+    const auto* take = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+    return take && take->source && take->source->kind == model::Kind::Media ? take : nullptr;
+}
+
+std::string inputName(const model::Session& s, const std::string& selector) {
+    if (selector == "none") return "None";
+    if (selector.starts_with("saved:")) return "Saved recording";
+    const auto id = model::Id::parse(selector);
+    const auto* item = id ? s.items.find(*id) : nullptr;
+    if (!recording(s, item)) return "Missing recording";
+    auto name = views::Lanes::itemLabel(s, *item);
+    return name.empty() ? selector : name;
+}
+
 std::string number(double n, int digits = 0) {
     char buffer[64];
     auto out = digits
@@ -92,6 +109,18 @@ MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatc
         } else
             actions_.invoke("ui.music.new");
     });
+    actions.addUiFor("ui.music.sample", "Item: make music from audio", "item",
+                     [this](const Value& v) -> Status {
+                         if (v.isString()) {
+                             if (auto id = model::Id::parse(v.asString())) return fromAudio(*id);
+                         } else {
+                             for (const auto& selected : state_.selectedItems)
+                                 if (auto id = model::Id::parse(selected);
+                                     id && recording(app_.head(), app_.head().items.find(*id)))
+                                     return fromAudio(*id);
+                         }
+                         return Error("gui.music", "select an audio item to use as material");
+                     });
     actions.addUiFor("ui.music.edit", "Item: edit music code", "item",
                      [this](const Value& v) -> Status {
                          if (v.isString()) return open(v.asString());
@@ -128,6 +157,7 @@ Result<MusicEditor::Draft> MusicEditor::read(const std::string& item) {
     d.take = model::Id::parse(str(*result, "take"));
     d.name = str(*result, "name");
     d.source = str(recipe, "source");
+    if (recipe.find("input")) d.input = "saved:" + d.take->str();
     d.length = number(recipe["length"].asDouble());
     d.seed = std::to_string(recipe["seed"].asInt());
     d.position = (*result)["position"].asDouble();
@@ -139,6 +169,55 @@ Result<MusicEditor::Draft> MusicEditor::read(const std::string& item) {
     return d;
 }
 
+Status MusicEditor::readExamples() {
+    if (!examples_.isNull()) return {};
+    auto result = bus_.execute({"music.examples", Value::object(), kOrigin});
+    if (!result) return result.error();
+    examples_ = std::move((*result)["examples"]);
+    return {};
+}
+
+void MusicEditor::moveToProject(Draft& draft) const {
+    const auto generation = app_.projectGeneration();
+    const auto& branch = app_.versions().branch();
+    // A reused it_1 or tk_1 may refer to entirely different sound here.
+    if (draft.project != generation || draft.branch != branch) draft.input = "none";
+    draft.project = generation;
+    draft.branch = branch;
+    draft.item.reset();
+    draft.take.reset();
+    draft.modified = false;
+}
+
+Status MusicEditor::fromAudio(model::Id id) {
+    if (publishing()) return show();
+    const auto& s = app_.head();
+    const auto* item = s.items.find(id);
+    if (id.kind != model::Kind::Item || !recording(s, item))
+        return Error("gui.music", "choose an item with an active audio take");
+    SUPPLE_TRY(readExamples());
+    const auto& list = examples_.asArray();
+    const auto starter = std::find_if(
+        list.begin(), list.end(), [](const auto& e) { return str(e, "name") == "Turning tape"; });
+    if (starter == list.end()) return Error("gui.music", "the sampler example is missing");
+    Draft d;
+    d.project = app_.projectGeneration();
+    d.branch = app_.versions().branch();
+    d.input = id.str();
+    d.position = model::itemSpan(s, *item).startBeat;
+    const int bar = s.timeMap->barBeat(d.position).bar;
+    d.length = number(s.timeMap->beatOfBar(bar + 1) - s.timeMap->beatOfBar(bar));
+    d.source = str(*starter, "source");
+    d.name = str(*starter, "name");
+    if (!draft_.dirty) {
+        load(std::move(d));
+        return show();
+    }
+    SUPPLE_TRY(show());
+    replace([this, d = std::move(d)]() mutable { load(std::move(d)); });
+    return {};
+}
+
 Status MusicEditor::create(std::optional<model::Id> track, double position, double length) {
     if (publishing()) return show();
     if (draft_.dirty) {
@@ -147,10 +226,7 @@ Status MusicEditor::create(std::optional<model::Id> track, double position, doub
             return {};
         auto move = [this, track, position] {
             auto copy = draft_;
-            copy.project = app_.projectGeneration();
-            copy.branch = app_.versions().branch();
-            copy.item.reset();
-            copy.take.reset();
+            moveToProject(copy);
             copy.track = track;
             copy.position = position;
             copy.modified = false;
@@ -167,11 +243,7 @@ Status MusicEditor::create(std::optional<model::Id> track, double position, doub
                entry("Discard and start here…", std::move(start))});
         return {};
     }
-    if (examples_.isNull()) {
-        auto result = bus_.execute({"music.examples", Value::object(), kOrigin});
-        if (!result) return result.error();
-        examples_ = std::move((*result)["examples"]);
-    }
+    SUPPLE_TRY(readExamples());
     const auto& first = examples_.asArray().front();
     Draft d;
     d.track = track;
@@ -273,6 +345,17 @@ void MusicEditor::follow() {
             takeRev_ = take.rev;
             sourceRev_ = sourceRev;
         }
+    }
+    if (const auto input = model::Id::parse(draft_.input);
+        input && input->kind == model::Kind::Item) {
+        const auto* item = s.items.entry(*input);
+        const auto* take =
+            item && item->value->activeTake ? s.takes.entry(*item->value->activeTake) : nullptr;
+        const auto itemRev = item ? item->rev : 0;
+        const auto takeRev = take ? take->rev : 0;
+        recheck |= inputItemRev_ != itemRev || inputTakeRev_ != takeRev;
+        inputItemRev_ = itemRev;
+        inputTakeRev_ = takeRev;
     }
     if (recheck && !publishing()) schedule(Clock::now());
     refresh();
@@ -405,6 +488,9 @@ Status MusicEditor::show() {
         },
         56);
     roll.hint.name = "Try the next seed and listen";
+    auto& input = row(right, "music.material.row", 26);
+    label(input, "music.material.label", "Material", true).layout.width = SizeRule::fraction();
+    w_.material = &button(input, "music.material", "", [this] { material(); }, 158);
     label(right, "music.controls.label", "Controls", true).layout.height = SizeRule::fixed(20);
     w_.controls = &right.emplace<ui::ScrollView>("music.controls");
     w_.controls->content().layout.gap = 5;
@@ -453,6 +539,12 @@ void MusicEditor::refresh() {
         track ? (track->name.empty() ? draft_.track->str() : track->name) : "New track";
     w_.target->setText(conflict_ ? "Changed" : target + (draft_.item ? "" : "…"));
     enable(*w_.target, ready && !draft_.item);
+    const auto source = conflict_ ? "Unavailable" : inputName(app_.head(), draft_.input);
+    w_.material->setText(source + "…");
+    w_.material->hint.name =
+        "Read an audio item's source interval before effects. Choose Turning tape or Follow the "
+        "hits to try it.";
+    enable(*w_.material, ready);
     w_.preview->setText(playing ? "Stop" : "Preview");
     w_.preview->setTextColor(playing ? "playing" : "");
     w_.write->setText(busy ? "Working…" : draft_.item ? "New take" : "Create item");
@@ -481,6 +573,8 @@ void MusicEditor::refresh() {
     else if (line.empty()) {
         if (count > maxNodes)
             line = "This voice needs fewer nodes to play live. The offline score is unchanged.";
+        else if (const auto* in = result_.find("input"); checked_ && in && in->find("notice"))
+            line = str(*in, "notice");
         else if (draft_.modified)
             line = "This take has edits. A new take keeps them on the previous take.";
         else if (str(result_, "kind") == "midi")
@@ -672,12 +766,52 @@ void MusicEditor::destination() {
     popup(*w_.target, std::move(items));
 }
 
-void MusicEditor::examples() {
-    if (examples_.isNull()) {
-        auto result = bus_.execute({"music.examples", Value::object(), kOrigin});
-        if (!result) return status(result.error().message);
-        examples_ = std::move((*result)["examples"]);
+void MusicEditor::material() {
+    if (!valid() || publishing()) return;
+    const auto& s = app_.head();
+    std::vector<ui::MenuItem> items;
+    auto add = [&](std::string value, std::string caption, std::string where = {}) {
+        auto choice = entry(std::move(caption), [this, value] {
+            if (!valid() || publishing() || draft_.input == value) return;
+            remember();
+            draft_.input = value;
+            changed();
+            schedule(Clock::now());
+        });
+        choice.checked = value == draft_.input;
+        choice.shortcut = std::move(where);
+        items.push_back(std::move(choice));
+    };
+    add("none", "None");
+    if (draft_.take) {
+        const auto* previous = s.takes.find(*draft_.take);
+        if (previous && previous->music && previous->music->input)
+            add("saved:" + draft_.take->str(), "Saved recording");
+    } else if (draft_.input.starts_with("saved:")) {
+        add(draft_.input, "Saved recording");
     }
+    auto option = [&](model::Id id) {
+        const auto* item = s.items.find(id);
+        if (!recording(s, item)) return;
+        const auto key = id.str();
+        const auto* track = s.tracks.find(item->track);
+        const auto beat = model::itemSpan(s, *item).startBeat;
+        const auto bar = s.timeMap->barBeat(beat).bar;
+        const auto where = (track && !track->name.empty() ? track->name : item->track.str()) +
+                           "    Bar " + std::to_string(bar);
+        add(key, inputName(s, key) + "   ·   " + key, where);
+    };
+    std::set<model::Id> selected;
+    for (const auto& text : state_.selectedItems)
+        if (auto id = model::Id::parse(text); id && selected.insert(*id).second) option(*id);
+    for (const auto& item : s.items)
+        if (!selected.contains(item.id)) option(item.id);
+    if (items.size() == 1) items.push_back(entry("Add an audio item to use it here", {}, false));
+    popup(*w_.material, std::move(items));
+}
+
+void MusicEditor::examples() {
+    if (auto read = readExamples(); !read) return status(read.error().message);
     std::vector<ui::MenuItem> items;
     for (const auto& e : examples_.asArray()) {
         auto option = entry(str(e, "name"), [this, &e] {
@@ -709,11 +843,8 @@ void MusicEditor::menu() {
     }));
     items.push_back(entry("Keep code on a new track", [this] {
         Draft copy = draft_;
-        copy.project = app_.projectGeneration();
-        copy.branch = app_.versions().branch();
+        moveToProject(copy);
         copy.track.reset();
-        copy.item.reset();
-        copy.take.reset();
         if (conflict_ && range) copy.position = std::max(0., range().first);
         copy.dirty = true;
         copy.modified = false;
@@ -739,6 +870,13 @@ void MusicEditor::menu() {
             auto next = read(draft_.item->str());
             if (!next) return status(next.error().message);
             next->values = draft_.values;
+            if (draft_.branch == app_.versions().branch()) {
+                if (!draft_.input.starts_with("saved:"))
+                    next->input = draft_.input;
+                else if (auto id = model::Id::parse(draft_.input.substr(6));
+                         id && app_.head().takes.contains(*id))
+                    next->input = draft_.input;
+            }
             next->source = draft_.source;
             next->seed = draft_.seed;
             next->dirty = true;
@@ -911,6 +1049,7 @@ void MusicEditor::run(Request r) {
         args["position"] = draft_.position;
         args["length"] = length;
     }
+    args["input"] = draft_.input;
     args["recall"] = true;
     if (!draft_.values.empty()) {
         args["controls"] = Value::object();
@@ -1043,6 +1182,7 @@ void MusicEditor::completed(const Job& job, const Value& result) {
             const bool revised = job.revision != revision_;
             if (revised) {
                 next->source = draft_.source;
+                next->input = draft_.input;
                 next->values = draft_.values;
                 next->seed = draft_.seed;
                 next->dirty = true;
@@ -1068,6 +1208,8 @@ void MusicEditor::completed(const Job& job, const Value& result) {
             std::string info = job.request.action == Action::Library
                                    ? "Saved " + voice_ + " to the instrument library."
                                    : "Created instrument track for " + voice_ + ".";
+            if (job.request.action == Action::Library && result.find("requires_material"))
+                info += " Choose the WAV next to the script as Material when loading it.";
             if (const auto* notes = result.find("notes"))
                 info += "    " + std::to_string(notes->asInt()) + " notes copied.";
             if (const auto* warnings = result.find("warnings"))

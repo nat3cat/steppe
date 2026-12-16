@@ -2520,6 +2520,13 @@ playhead. The empty-lane command uses the clicked channel and beat.
 Double-click opens code on generated audio and still opens the roll on MIDI.
 The panel persists its layout and participates in snapshots as `music`.
 
+`ui.music.sample` starts the Turning tape program at the clicked audio
+item's start and targets a new channel. The Material menu puts selected
+audio items first. A write captures the original interval. The saved
+recording, a fresh source item and no recording are distinct choices in
+the draft history. Moving a draft across projects or branches clears an
+input reference that could otherwise point to unrelated media.
+
 The source uses `TextArea::lua` for optional syntax colours. The default
 path is unchanged. The highlighter falls back to plain text past 256 KiB.
 `TextArea::onUndoPoint` lets the panel group typing with the other draft

@@ -738,6 +738,23 @@ to return to its starting value. **Vary** gives the same rules a new seed.
   shared effects stay on the original recording. Save the generated script
   along with the project when taking a live instrument to another machine.
 
+### Play a recording as an instrument
+
+Right-click an audio item and choose **Make music from audio…**. Press
+**Preview** to hear **Turning tape**. Move **Start** until a small detail
+catches your ear. **Reverse** brings in the same sound backwards. Use
+**Make playable…** to put it on a keyboard. Alternatively, choose **Follow
+the hits** from Examples for bass notes in the rhythm of your recording.
+The **Material** menu lets you try a different recording.
+
+A written take remembers the selected audio. Changing the original item
+later leaves that sound alone. Material reads the original recording at
+its own speed, starting at the source offset and wrapping once for a loop.
+To include a timing edit or several repetitions, consolidate the item first.
+Keep the recording to run the program again. A playable sampler also needs
+the WAV placed beside its library script. A new instrument track loads the
+WAV for you. On another machine, select that file again in the instrument.
+
 The source belongs to its take. You can cut and loop the item, and the
 editor will still show the whole original phrase. A fresh performance uses
 the project's current tempo and chords. For code examples, controls and
