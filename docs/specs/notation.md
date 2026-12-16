@@ -296,7 +296,8 @@ the root):
 | `C9` | 0 4 7 10 14 | `Cmaj9` | 0 4 7 11 14 |
 | `Cm9` | 0 3 7 10 14 | `C7b9` | 0 4 7 10 13 |
 | `C7#9` | 0 4 7 10 15 | `C11` | 0 7 10 14 17 |
-| `C13` | 0 4 10 14 21 | `C5` | 0 7 |
+| `Cm11` | 0 3 7 10 14 17 | `C13` | 0 4 10 14 21 |
+| `C5` | 0 7 | | |
 
 Roots accept accidentals (`{F#m7}`, `{Bbmaj7}`). Unknown qualities are errors
 listing the table's closest match.

@@ -2118,7 +2118,7 @@ the member).
 **Load.** A missing or low `cx` counter is raised to the highest `cx` id plus
 one (`project.counter_derived` warning). Of two points of one type at one
 beat the lowest id is kept and the rest dropped with a warning naming them.
-An unknown scale name and a chord symbol the parser does not take (`Cm11`
+An unknown scale name and a chord symbol the parser does not take (`Cmaj13`
 from a later build) are kept as data; only the commands refuse them, and
 readers treat the symbol as an unknown chord. The open never fails for any of
 this.

@@ -1568,7 +1568,7 @@ TEST_CASE(
     model::ContextPoint chord;  // a chord quality from a later build, at beat 20
     chord.beat = 20;
     chord.type = model::ContextType::Chord;
-    chord.symbol = "Cm11";
+    chord.symbol = "Cmaj13";
     l.app->txn().create(chord);
     REQUIRE(l.app->commitTransaction(tx));
     const auto dropped = [](const json::Value& r) {
@@ -1592,10 +1592,10 @@ TEST_CASE(
     CHECK(dropped(spanned).find("no chord from there") != std::string::npos);
     CHECK(dropped(spanned).find("earlier key carries on") != std::string::npos);
     CHECK(dropped(spanned).find("zz_future_scale") != std::string::npos);
-    CHECK(dropped(spanned).find("Cm11") != std::string::npos);
+    CHECK(dropped(spanned).find("Cmaj13") != std::string::npos);
     const std::string text = lastRecorded(l).find("context")->asString();
     CHECK(text.find("zz_future_scale") == std::string::npos);
-    CHECK(text.find("Cm11") == std::string::npos);
+    CHECK(text.find("Cmaj13") == std::string::npos);
     // The unreadable key holds at the start: the clip has no key (so it cannot follow), the
     // answer names the key and the later chord, and no context.no_key is added to it.
     const auto held = l.run("clip.add", std::string(R"({"track": "tr_1", "scene": "sc_2", )") +

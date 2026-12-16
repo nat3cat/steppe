@@ -91,7 +91,7 @@ TEST_CASE("the view follows the points' storage, not every commit") {
 
 TEST_CASE("an unparsable point is data: it is kept, listed and answers nothing") {
     const Session s =
-        withPoints({key(0, "C", "wholetone"), chord(0, "Cm11"), key(4, "H", "major")});
+        withPoints({key(0, "C", "wholetone"), chord(0, "Cmaj13"), key(4, "H", "major")});
     CHECK(keyPointAt(s, 0).has_value());
     CHECK_FALSE(keyAt(s, 0));
     CHECK(keyWords(*s.context.find(*keyPointAt(s, 0))) == "C wholetone?");
@@ -266,11 +266,11 @@ TEST_CASE("a hand-edited context section opens: derived counter, repaired duplic
     SUBCASE("a chord quality and a scale this build lacks are kept as data") {
         auto doc = base();
         doc["context"]["points"]["cx_1"]["scale"] = "whole_tone";
-        doc["context"]["points"]["cx_3"]["symbol"] = "Cm11";
+        doc["context"]["points"]["cx_3"]["symbol"] = "Cmaj13";
         std::vector<schema::Warning> warnings;
         auto s = projectFromJson(doc, &warnings);  // the open never fails for these
         REQUIRE(s);
-        CHECK(s->context.find({Kind::Context, 3})->symbol == "Cm11");
+        CHECK(s->context.find({Kind::Context, 3})->symbol == "Cmaj13");
         CHECK(s->context.find({Kind::Context, 1})->scale == "whole_tone");
         CHECK_FALSE(chordAt(*s, 5));
         CHECK_FALSE(keyAt(*s, 0));

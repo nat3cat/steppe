@@ -159,7 +159,7 @@ constexpr D kDom7 = {"1", "3", "5", "b7"};
 constexpr D kMaj7 = {"1", "3", "5", "7"};
 constexpr D kMin7 = {"1", "b3", "5", "b7"};
 constexpr D kHalfDim = {"1", "b3", "b5", "b7"};
-constexpr std::array<QualityRow, 31> kQualityRows = {{
+constexpr std::array<QualityRow, 32> kQualityRows = {{
     {"", 3, {0, 4, 7, 0, 0, 0}, kTriadMajor},
     {"maj", 3, {0, 4, 7, 0, 0, 0}, kTriadMajor},
     {"m", 3, {0, 3, 7, 0, 0, 0}, kTriadMinor},
@@ -189,6 +189,7 @@ constexpr std::array<QualityRow, 31> kQualityRows = {{
     {"7b9", 5, {0, 4, 7, 10, 13, 0}, {"1", "3", "5", "b7", "b9"}},
     {"7#9", 5, {0, 4, 7, 10, 15, 0}, {"1", "3", "5", "b7", "#9"}},
     {"11", 5, {0, 7, 10, 14, 17, 0}, {"1", "5", "b7", "9", "11"}},
+    {"m11", 6, {0, 3, 7, 10, 14, 17}, {"1", "b3", "5", "b7", "9", "11"}},
     {"13", 5, {0, 4, 10, 14, 21, 0}, {"1", "3", "b7", "9", "13"}},
     {"5", 2, {0, 7, 0, 0, 0, 0}, {"1", "5"}},
 }};

@@ -162,19 +162,19 @@ the quality table beside the intervals (`kQualityRows`), so no quality exists wi
 |---|---|---|
 | 0 | 1 | all |
 | 2 | 2 | sus2 |
-| 3 | b3 | m, dim, m6, m7, mMaj7, dim7, m7b5, m9 |
+| 3 | b3 | m, dim, m6, m7, mMaj7, dim7, m7b5, m9, m11 |
 | 4 | 3 | major, aug, 6, 7, maj7, add9, 9, maj9, 7b9, 7#9, 13 |
 | 5 | 4 | sus4, 7sus4 |
 | 6 | b5 | dim, dim7, m7b5 |
 | 7 | 5 | all but aug, dim, dim7, m7b5, 13 |
 | 8 | #5 | aug |
 | 9 | 6, or bb7 | 6 and m6 take the sixth; dim7, the only quality with 3, 6 and 9, the double-flat seventh |
-| 10 | b7 | 7, m7, m7b5, 9, m9, 11, 13, 7sus4, 7b9, 7#9 |
+| 10 | b7 | 7, m7, m7b5, 9, m9, 11, m11, 13, 7sus4, 7b9, 7#9 |
 | 11 | 7 | maj7, mMaj7, maj9 |
 | 13 | b9 | 7b9 |
-| 14 | 9 | add9, 9, maj9, m9, 11, 13 |
+| 14 | 9 | add9, 9, maj9, m9, 11, m11, 13 |
 | 15 | #9, **lettered as the b3** | 7#9 |
-| 17 | 11 | 11 |
+| 17 | 11 | 11, m11 |
 | 21 | 13 | 13 |
 
 The sharp nine takes the third's letter, as printed music writes it: `G` over E7#9, `Eb` over C7#9,

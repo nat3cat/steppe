@@ -103,7 +103,7 @@ TEST_CASE("key.set and chord.set refuse what the harmony library does not take, 
     CHECK(unsupported.code == "key.unsupported");
     CHECK(unsupported.hint.find("Ab major") != std::string::npos);
     CHECK(b.fail("key.set", R"({"at":0,"tonic":"C"})").code == "key.args");
-    auto quality = b.fail("chord.set", R"({"at":0,"symbol":"Cm11"})");
+    auto quality = b.fail("chord.set", R"({"at":0,"symbol":"Cmaj13"})");
     CHECK(quality.code == "chord.unknown_quality");
     CHECK(quality.hint.find("maj7") != std::string::npos);
     CHECK(b.fail("chord.set", R"({"at":0,"symbol":"H7"})").code == "chord.bad_root");
@@ -150,7 +150,7 @@ TEST_CASE("a point this build cannot read is listed and says known false") {
     auto tx = requireValue(b.app->beginTransaction(kOrigin, "later build's points"));
     model::ContextPoint chord;
     chord.type = model::ContextType::Chord;
-    chord.symbol = "Cm11";
+    chord.symbol = "Cmaj13";
     b.app->txn().create(chord);
     model::ContextPoint key;
     key.tonic = "C";
@@ -158,11 +158,11 @@ TEST_CASE("a point this build cannot read is listed and says known false") {
     b.app->txn().create(key);
     REQUIRE(b.app->commitTransaction(tx));
     auto at = b.run("context.at", R"({"at":1})");
-    CHECK(at["chord"]["symbol"].asString() == "Cm11");
+    CHECK(at["chord"]["symbol"].asString() == "Cmaj13");
     CHECK_FALSE(at["chord"]["known"].asBool());
     CHECK_FALSE(at["key"]["known"].asBool());
     const auto text = b.describe();
-    CHECK(has(text, "Cm11?"));
+    CHECK(has(text, "Cmaj13?"));
     CHECK(has(text, "C whole tone?"));
     // Changing the key's tonic alone cannot make its unknown scale known.
     CHECK(b.fail("key.set", R"({"at":0,"tonic":"D"})").code == "scale.unknown");
@@ -454,7 +454,7 @@ TEST_CASE("a pipe or semicolon in the lead sheet is checked as strictly as a new
             "bar 2 holds 0");  // a trailing pipe is an empty bar
     refuses("1: {C}:w; {G}:w\n", "context.syntax", "expected a bar number");
     refuses("1: {C}:w; 3: {G}:w\n", "context.bar_order", "bar 3 follows bar 1");
-    refuses("1: {C}:w | 2: {Cm11}:w\n", "chord.unknown_quality", "bar 2");
+    refuses("1: {C}:w | 2: {Cmaj13}:w\n", "chord.unknown_quality", "bar 2");
     // A pipe that is not a token of its own is not a separator.
     refuses("1: {C}:w| {G}:w\n", "context.syntax", "bar 1");
 }
@@ -550,7 +550,7 @@ TEST_CASE("context.write refuses what is wrong, naming the bar, and changes noth
     refuses("2: {C}:w {G}:q\n", "context.bar_length", "bar 2");       // long
     refuses("2: {C}:w\n4: {C}:w\n", "context.bar_order", "bar 4 follows bar 2");
     refuses("2: {C}:w\n2: {C}:w\n", "context.bar_order");
-    refuses("2: {Cm11}:w\n", "chord.unknown_quality", "bar 2");
+    refuses("2: {Cmaj13}:w\n", "chord.unknown_quality", "bar 2");
     refuses("2: {H7}:w\n", "chord.bad_root", "bar 2");
     refuses("2: Cm7:w\n", "context.syntax", "Cm7:w");
     refuses("2: {Cm7}:z\n", "context.syntax", "bar 2");
@@ -704,7 +704,7 @@ TEST_CASE("snap_to_scale modes and fit_to_chord") {
     // An explicit chord replaces the context; a slash bass is a tone.
     CHECK(run(R"([{"op":"fit_to_chord","chord":"C/D"}])") ==
           std::vector<int>{60, 67, 67, 72, 62, 67, 72, 67});
-    CHECK(editFails(b, R"([{"op":"fit_to_chord","chord":"Cm11"}])").code ==
+    CHECK(editFails(b, R"([{"op":"fit_to_chord","chord":"Cmaj13"}])").code ==
           "chord.unknown_quality");
     CHECK(editFails(b, R"([{"op":"fit_to_chord","key":"C major"}])").code == "midi.args");
     CHECK(editFails(b, R"([{"op":"snap_to_scale","chord":"C"}])").code == "midi.args");

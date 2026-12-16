@@ -246,7 +246,7 @@ TEST_CASE("chord symbols parse to a canonical form and print back") {
         // Aliases share intervals with their canonical name.
         CHECK(chordQualities().at(std::string(canonicalQuality(quality))) == intervals);
     }
-    CHECK(chordQualities().size() == 31);
+    CHECK(chordQualities().size() == 32);
 }
 
 TEST_CASE("chord symbols that do not parse say why") {
@@ -563,6 +563,10 @@ TEST_CASE("follow in chords mode: tones map by function") {
     CHECK(cls(chordFollow(note("Bb4"), c11, dm7).pitch) == 0);
     CHECK(cls(chordFollow(note("D5"), c11, dm7).pitch) == 2);
     CHECK(cls(chordFollow(note("F5"), c11, dm7).pitch) == 5);
+    // All six degrees of a minor eleventh move with their own voice.
+    const auto minor = chordOnly("Bm11"), next = chordOnly("Cm11");
+    for (const auto* key : {"B3", "D4", "F#4", "A4", "C#5", "E5"})
+        CHECK(chordFollow(note(key), minor, next).pitch == note(key) + 1);
     // C5 -> Dm maps G to A.
     CHECK(cls(chordFollow(note("G4"), chordOnly("C5"), chordOnly("Dm")).pitch) == 9);
     // C13 -> D maps C, E, Bb, D, A to D, F#, A, D, A.
@@ -766,6 +770,12 @@ TEST_CASE("a chord tone is named by its degree") {
     CHECK(toneNames("Cmaj9") == "C E G B D");
     CHECK(toneNames("Cm9") == "C Eb G Bb D");
     CHECK(toneNames("C11") == "C G Bb D F");  // no third
+    CHECK(toneNames("Bm11") == "B D F# A C# E");
+    CHECK(toneNames("Cm11/Db") == "C Eb G Bb D F");
+    const auto slash = chordTones(chord("Cm11/Db"));
+    REQUIRE(slash.size() == 7);
+    CHECK(slash.back().degree == "bass");
+    CHECK(printPitchClass(slash.back().name) == "Db");
     CHECK(toneNames("C13") == "C E Bb D A");  // no fifth
     CHECK(toneNames("Caug") == "C E G#");
     CHECK(toneNames("Cdim") == "C Eb Gb");

@@ -86,6 +86,22 @@ TEST_CASE(
     CHECK(release.channels[0][12000] == 0);
 }
 
+TEST_CASE("music: the project, score and notation agree on all six notes of B minor eleven") {
+    Rig rig;
+    rig.harmony = harmony::ContextIndex({}, {{0, requireValue(harmony::parseChord("Bm11"))}});
+    const auto p = rig.program(R"(
+local played = chord_at(0,3)
+local written = chord("Bm11",3)
+local list = phrase("1: {Bm11}:w")
+assert(#list==6 and #written==6 and #played==6)
+for i,v in ipairs({59,62,66,69,73,76}) do
+    assert(written[i]==v and played[i]==v and list[i].key==v)
+end
+note(list)
+)");
+    CHECK(p.score().events.size() == 6);
+}
+
 TEST_CASE("music: project time, meter, ramps and context guide audio and MIDI") {
     Rig rig;
     rig.context.position = 4.375;

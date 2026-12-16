@@ -130,7 +130,7 @@ WASAPI/ASIO/WinMM, Win32).
   spreads each hop over about 10 ms. The control thread primes predicted
   clip switches so a matching handoff needs no audio-thread priming.
 - **Context track & harmonic follow** (`docs/specs/harmony.md`, ADR-0095,
-  ADR-0098, ADR-0100). Key changes, chord row, lead-sheet text
+  ADR-0098, ADR-0100). Key changes, chord row (including minor elevenths), lead-sheet text
   (`context.get`, `context.write`), context-aware note spelling, scale and
   chord MIDI ops, and live harmonic follow (`none`, `key`, `chords`) on
   launcher clips and timeline takes with ghosts, degree editing, and
