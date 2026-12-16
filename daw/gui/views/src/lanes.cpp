@@ -493,6 +493,7 @@ void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
     drawBand([&](float x) {
         return played.valueAt(s.timeMap->beatAt(std::max(0.0, timeAt(x))), fallback);
     });
+    float titleRoom = 200;
     std::vector<std::pair<double, double>> covered;
     for (const auto& e : s.autoItems) {
         const model::AutomationItem& ai = *e.value;
@@ -508,8 +509,14 @@ void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
         std::string label = ai.name.empty() ? "item" : ai.name;
         if (ai.music) label = "</>  " + label;
         if (ai.pool > 0) label += "  pool " + std::to_string(ai.pool);
-        c.text({box.x + 4, box.y - 1, std::max(0.0f, box.w - 6), kAutoHeader}, label, ui::Font::Ui,
-               t.type("caption"), t.color("ink"));
+        // Keep the item's header readable after scrolling into a long curve.
+        // The strip already names the lane if the item takes the whole row.
+        const float left = std::max(box.x, bounds().x);
+        titleRoom = std::min(titleRoom, left - r.x - 10);
+        const float w = box.right() - left - 6;
+        if (w > 0)
+            c.text({left + 4, box.y - 1, w, kAutoHeader}, label, ui::Font::Ui, t.type("caption"),
+                   t.color("ink"));
         std::size_t glyphs = 0;
         for (const double base : model::visibleLoopPasses(ai.position, ai.length, ai.sourceLength,
                                                           ai.loop, visibleFrom, visibleTo)) {
@@ -551,8 +558,10 @@ void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
         c.fillRect({x - 3, yOf(pt.value) - 3, 6, 6}, ink);
     }
     dimSilent();
-    c.text({r.x + 6, r.y, 200, 14}, envTitle(*env, s, &*scale) + (env->active ? "" : " (off)"),
-           ui::Font::Ui, t.type("caption"), t.color("ink-quiet"));
+    if (titleRoom > 0)
+        c.text({r.x + 6, r.y, titleRoom, 14},
+               envTitle(*env, s, &*scale) + (env->active ? "" : " (off)"), ui::Font::Ui,
+               t.type("caption"), t.color("ink-quiet"));
 }
 
 bool Lanes::showsTakeLanes(const ui::Rect& item, std::size_t takes) {

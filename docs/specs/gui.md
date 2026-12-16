@@ -1120,7 +1120,10 @@ no lane.
 The core arrange gestures (P0) let you drop files onto tracks or the timeline,
 move items, trim edges, split (S), duplicate, slip (Alt-drag), stretch, drag
 fade and crossfade handles, and switch takes. Stretching shows the rate and
-pitch-preservation mode.
+pitch-preservation mode. Automatic crossfades skip a pair whose active
+takes both carry generated audio scores. The earlier section can ring
+under the next attack. Moving, copying, trimming or stretching either
+section leaves any manual fades alone.
 Each gesture previews locally (a ghost) and commits **one** command or batch
 on release, so a drag is one undo step and never floods versions;
 continuous controls (faders) send coalesced `*.set` edits during the drag
@@ -1516,7 +1519,9 @@ second menu: linear, square, slow start/end, fast start, fast end, bezier);
 (pooled, or a copy), **Unpool**, **Loop** and **Delete**; and **Bypass**,
 **Hide** or **Remove envelope** (`env.set active/visible`, `env.remove`).
 Points pasted into an envelope of another kind (volume into pan) keep their
-height on the lane. An automation item's header moves it; dragging its right
+height on the lane. The name in a long item's header follows the left
+edge of the view. Show the lane title only in the space before the first
+visible item. An automation item's header moves it; dragging its right
 edge stretches its shape with it (its points and the span they repeat over,
 for every item of its pool), and Alt-drag extends or shortens it by
 repeating the shape instead. Point edits inside an automation item are refused

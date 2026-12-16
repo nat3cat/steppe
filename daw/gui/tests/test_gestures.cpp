@@ -744,6 +744,73 @@ TEST_CASE("arrange gestures: a move that overlaps another item crossfades both o
     CHECK(f.item(audio).fadeOut.length == doctest::Approx(overlap));  // unchanged
 }
 
+TEST_CASE("arrange gestures: a generated release rings under the next score's downbeat") {
+    Fixture f;
+    if (!f.ok) return;
+    auto command = [&](const char* name, json::Value args) {
+        return requireValue(f.dispatcher->execute({name, std::move(args), kUi}));
+    };
+    auto track =
+        command("track.add", json::Value::object({{"index", 0}, {"name", "Tines"}}))["track"]
+            .asString();
+    const auto write = [&](int beat) {
+        auto made =
+            command("music.write",
+                    json::Value::object({{"track", track},
+                                         {"position", beat},
+                                         {"length", 8},
+                                         {"source", "play(sine(pitch)*adsr(0,0,1,1),0,60,6)"}}));
+        return *model::Id::parse(made["item"].asString());
+    };
+    const auto earlier = write(0), later = write(10);
+    command("item.set", json::Value::object({{"item", earlier.str()}, {"fade_out", .04}}));
+    auto v = f.view->viewport();
+    v.pixelsPerSecond = 64;
+    f.view->setViewport(v);
+    f.sync();
+    const ui::Rect r = f.rectOf(later);
+    const float y = r.y + r.h / 2;
+    const float d = 4 * f.beatPx();
+    auto shift = [&](unsigned mods = 0) { f.drag({r.x + 22, y}, {r.x + 22 - d, y}, mods); };
+    SUBCASE("move") {
+        shift();
+        REQUIRE(f.item(later).position == doctest::Approx(6));
+    }
+    SUBCASE("duplicate") {
+        shift(ui::kCtrl);
+        REQUIRE(f.item(later).position == doctest::Approx(10));
+        bool copied = false;
+        for (const auto& e : f.app->head().items)
+            if (e.value->track.str() == track && e.id != earlier && e.id != later) {
+                copied = true;
+                CHECK(e.value->position == doctest::Approx(6));
+                CHECK(e.value->fadeIn.length == 0);
+                CHECK(e.value->fadeOut.length == 0);
+            }
+        REQUIRE(copied);
+    }
+    SUBCASE("extend the opening") {
+        f.drag({r.x + 2, y}, {r.x + 2 - d, y});
+        REQUIRE(f.item(later).position == doctest::Approx(6));
+    }
+    SUBCASE("extend the tail") {
+        const float x = f.rectOf(earlier).right() - 2;
+        f.drag({x, y}, {x + d, y});
+        REQUIRE(f.item(earlier).length == doctest::Approx(12));
+    }
+    SUBCASE("ordinary recorded audio still crossfades after detaching") {
+        command("music.detach", json::Value::object({{"item", later.str()}}));
+        f.sync();
+        shift();
+        REQUIRE(f.item(later).position == doctest::Approx(6));
+        CHECK(f.item(earlier).fadeOut.length > .04);
+        CHECK(f.item(later).fadeIn.length == f.item(earlier).fadeOut.length);
+        return;
+    }
+    CHECK(f.item(earlier).fadeOut.length == doctest::Approx(.04));
+    CHECK(f.item(later).fadeIn.length == 0);
+}
+
 TEST_CASE("automation lanes: a plugin parameter's lane uses the plugin's range and curve") {
     Fixture f;
     if (!f.ok) return;

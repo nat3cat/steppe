@@ -136,6 +136,11 @@ const model::Take* activeTake(const model::Session& s, const model::Item& it) {
 }
 bool isMidi(const model::Take* t) { return t && t->source && t->source->kind == model::Kind::Midi; }
 
+bool scoreAudio(const model::Session& s, const model::Item& item) {
+    const auto* take = activeTake(s, item);
+    return take && take->music && take->source && take->source->kind == model::Kind::Media;
+}
+
 // Where a gesture puts an item: its reference in the steps (an id, or
 // "$stepN.id" for a copy made by an earlier step), its track and beats.
 struct Placed {
@@ -143,6 +148,7 @@ struct Placed {
     std::optional<model::Id> id;
     model::Id track;
     double start = 0, end = 0;
+    bool score;
 };
 
 // The comp `item` belongs to and the stretch (compSpans) that ends at the
@@ -197,8 +203,12 @@ void addCrossfades(const model::Session& s, const std::vector<Placed>& placed,
         const auto track = byTrack.find(e.value->track);
         if (track == byTrack.end() || moving.contains(e.id)) continue;
         const double os = startBeat(s, *e.value), oe = os + lengthBeats(s, *e.value);
+        const bool score = scoreAudio(s, *e.value);
         for (const Placed* placement : track->second) {
             const auto& p = *placement;
+            // Overlapping scores can be a release under a new downbeat.
+            // Keep the attack and any fades the player set by hand.
+            if (score && p.score) continue;
             if (os < p.start && p.start < oe && oe < p.end) {  // o, then p
                 const double len = seconds(p.start, oe);
                 fades[e.id.str()].second = len;
@@ -2259,7 +2269,8 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                     placed.push_back({"$step" + std::to_string(steps.size() - 1) + ".id",
                                       std::nullopt, track.value_or(it->track),
                                       startBeat(s, *it) + state_.deltaBeats,
-                                      startBeat(s, *it) + state_.deltaBeats + lengthBeats(s, *it)});
+                                      startBeat(s, *it) + state_.deltaBeats + lengthBeats(s, *it),
+                                      scoreAudio(s, *it)});
                     if (!track) continue;
                     auto mv = json::Value::object(
                         {{"item", "$step" + std::to_string(steps.size() - 1) + ".id"},
@@ -2273,7 +2284,8 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                 steps.push_back({"item.move", std::move(args)});
                 placed.push_back({id.str(), id, track.value_or(it->track),
                                   startBeat(s, *it) + state_.deltaBeats,
-                                  startBeat(s, *it) + state_.deltaBeats + lengthBeats(s, *it)});
+                                  startBeat(s, *it) + state_.deltaBeats + lengthBeats(s, *it),
+                                  scoreAudio(s, *it)});
             }
             const std::size_t edits = steps.size();
             if (autoCrossfade) addCrossfades(s, placed, steps);
@@ -2309,7 +2321,8 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                             targs["rebase_seconds"] = shift;
                         steps.push_back({"take.set", std::move(targs)});
                     }
-                placed.push_back({id.str(), id, it.track, start + d, start + lengthBeats(s, it)});
+                placed.push_back({id.str(), id, it.track, start + d, start + lengthBeats(s, it),
+                                  scoreAudio(s, it)});
             }
             if (autoCrossfade) addCrossfades(s, placed, steps);
             runSteps(items.size() == 1 ? "Trim item start" : "Trim item starts", steps);
@@ -2336,7 +2349,7 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                     stretched = true;
                 }
                 placed.push_back({id.str(), id, it.track, startBeat(s, it),
-                                  startBeat(s, it) + lengthBeats(s, it) + d});
+                                  startBeat(s, it) + lengthBeats(s, it) + d, scoreAudio(s, it)});
             }
             if (autoCrossfade) addCrossfades(s, placed, steps);
             const bool one = items.size() == 1;
