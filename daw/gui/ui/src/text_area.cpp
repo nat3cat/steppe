@@ -251,6 +251,10 @@ Size TextArea::measure(const Canvas&, Size available) { return available; }
 
 void TextArea::ensureCaretVisible() {
     const Rect box = textBox();
+    // A viewer can be populated before its first layout. A zero-sized
+    // viewport must not scroll past the very caret it is trying to show.
+    revealOnPaint_ = box.w < charW_ || box.h < lineH_;
+    if (revealOnPaint_) return;
     const int line = lineOf(caret_);
     const float y = static_cast<float>(line) * lineH_;
     if (y < scrollY_) scrollY_ = y;
@@ -327,6 +331,7 @@ void TextArea::paint(Canvas& c) {
     fontSize_ = t.type("mono");
     charW_ = c.textWidth("M", Font::Mono, fontSize_);
     lineH_ = std::round(fontSize_ * 1.5f);
+    if (revealOnPaint_) ensureCaretVisible();
     c.fillRect(b, t.color("ground"));
     if (focused()) c.strokeRect(b, t.color("focus"));
     const float g = gutterWidth();

@@ -104,6 +104,7 @@ class TextArea : public Node {
     int composingCursor_ = 0;
     std::size_t caret_ = 0, anchor_ = 0;
     int wantColumn_ = -1;  // kept across Up/Down
+    bool revealOnPaint_ = false;
     float scrollX_ = 0, scrollY_ = 0;
     float charW_ = 7.2f, lineH_ = 18.0f, fontSize_ = 12.0f;
     bool dragging_ = false;

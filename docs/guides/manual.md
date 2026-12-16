@@ -738,6 +738,32 @@ to return to its starting value. **Vary** gives the same rules a new seed.
   shared effects stay on the original recording. Save the generated script
   along with the project when taking a live instrument to another machine.
 
+### Keep a sound for another song
+
+Open **Rain glass**, set **Ring** to taste, then choose **Library… →
+Save current draft…**. Name it *Two rims*. Even an unfinished score can
+be saved here. Press **Copy folder path** in the library to find the
+`.lua` files on disk. Each one includes the source, the settings and any
+description you wrote. Choose the recording separately in each song.
+
+In a new score, open **Library…** and select *Two rims*. **Open copy**
+brings back the phrase and your settings. **Keep 4 beats** (or your own
+length) fits the code to the current span where it uses `beats`. A new
+take always keeps the item's original period.
+
+To borrow just the instrument, start a blank score, choose **Insert
+functions** and add `play(rainGlass(.45, .3, .02), 0, "D4", 3)` at the
+bottom. Try changing `"D4"` to `"D3"`. The glass is yours to change here.
+No earlier recording will change with it. In your own programs put a line
+containing only `-- @example` just before the demonstration notes and
+control declarations. Insert copies everything above that line.
+
+**Replace** updates the file you opened. The save dialog shows the example
+length and whether you used a recording. You can keep a nine-beat example
+even while trying it on a four-beat take. Choose another name to keep both
+versions. A library save is independent of project undo. Use **Create
+item** or **New take** to keep the performance in the project.
+
 ### Play a recording as an instrument
 
 Right-click an audio item and choose **Make music from audio…**. Press

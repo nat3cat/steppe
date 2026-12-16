@@ -2535,6 +2535,19 @@ local undo and redo, including when focus is on a slider. Group a drag as
 one change. Use platform shortcut labels. Keep errors visible over hover
 hints. A blank program gets a starting hint.
 
+The Library popup lists local programs, searches by name and shows the
+selected revision as read-only Lua. Positioning a `TextArea` caret before
+layout defers scrolling to the first paint with a usable viewport. Reading
+the list and saving even an unfinished draft run no program. Opening a
+copy keeps the current destination and material. Keep the item period for
+a new take, or let the user keep the draft length for a new item. Confirm
+replacement of a dirty draft. Inserting functions prepends their text in
+one local undo step. Remember the file revision across edits, undo and redo.
+Keep this association on a move. Only the remembered revision can be
+replaced. Let the author edit the stored example length and material flag
+separately from the destination. A library save is independent of a take
+write and does not dismiss the warning about an unwritten project draft.
+
 After a typing pause, a transient `music.check` supplies the control ranges,
 event strip, work estimate, named voices and error locations. Clicking an
 event takes the caret to its scheduling line and auditions the isolated

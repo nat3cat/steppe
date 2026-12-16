@@ -1056,7 +1056,8 @@ Theme syntaxTheme(const Theme& base, const std::string& only, const std::string&
 
 // A text area alone in the window, set up by `setup`, as it paints.
 gui::Image paintArea(const Theme& theme, const std::string& text, bool lua,
-                     const std::function<void(Root&, TextArea&)>& setup = {}) {
+                     const std::function<void(Root&, TextArea&)>& setup = {},
+                     bool beforeLayout = false) {
     Root root(*fixture().window, fixture().fonts, theme);
     auto content = std::make_unique<Node>("root");
     content->layout.dir = Layout::Dir::Column;
@@ -1064,9 +1065,10 @@ gui::Image paintArea(const Theme& theme, const std::string& text, bool lua,
     area.layout.height = SizeRule::fraction();
     area.lineNumbers = false;
     area.lua = lua;
+    if (beforeLayout && setup) setup(root, area);
     root.setContent(std::move(content));
     root.frame(false);
-    if (setup) setup(root, area);
+    if (!beforeLayout && setup) setup(root, area);
     root.frame(false);
     CHECK(area.lua == lua);
     return root.readBack();
@@ -1355,6 +1357,17 @@ TEST_CASE("a text area made read-only keeps its undo for when it is editable aga
     area.readOnly = true;
     CHECK(area.onKey({SDLK_Y, kCtrl}));
     CHECK(area.text() == "a");
+}
+
+TEST_CASE("a text area reveals a caret requested before its first layout") {
+    REQUIRE_GL();
+    std::string source;
+    for (int i = 0; i < 50; ++i) source += "note(" + std::to_string(i) + ", 61, .5)\n";
+    for (auto pos : {std::size_t{0}, source.size()}) {
+        auto place = [pos](Root&, TextArea& area) { area.setCaret(pos); };
+        const auto normal = paintArea(Theme::dark(), source, true, place);
+        CHECK(pixelDistance(normal, paintArea(Theme::dark(), source, true, place, true)) == 0);
+    }
 }
 
 TEST_CASE("a read-only text area paints as an editor does, scrolls, and shows no composition") {

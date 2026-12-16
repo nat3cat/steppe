@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#pragma once
+#include <supple/base/chars.h>
+#include <supple/cmd/bus.h>
+#include <supple/ui/widgets.h>
+#include <charconv>
+#include <cmath>
+#include <functional>
+#include <string>
+#include <utility>
+
+namespace supple::gui::music_ui {
+using Value = json::Value;
+using ui::SizeRule;
+using Dir = ui::Layout::Dir;
+inline const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "music", {}};
+
+inline std::string str(const Value& object, const char* key) {
+    const auto* x = object.find(key);
+    return x && x->isString() ? x->asString() : std::string();
+}
+inline std::string number(double n, int digits = 0) {
+    char buffer[64];
+    auto out = digits
+                   ? std::to_chars(buffer, std::end(buffer), n, std::chars_format::general, digits)
+                   : std::to_chars(buffer, std::end(buffer), n);
+    return {buffer, out.ptr};
+}
+inline bool parse(const std::string& text, double& n) {
+    const auto* end = text.data() + text.size();
+    const auto got = fromChars(text.data(), end, n);
+    return got.ec == std::errc{} && got.ptr == end && std::isfinite(n);
+}
+inline bool parse(const std::string& text, int& n) {
+    const auto* end = text.data() + text.size();
+    const auto got = std::from_chars(text.data(), end, n);
+    return got.ec == std::errc{} && got.ptr == end;
+}
+inline void enable(ui::Node& node, bool on) {
+    if (node.enabled == on) return;
+    node.enabled = on;
+    node.invalidate();
+}
+inline ui::Node& row(ui::Node& in, const char* id, float height, float gap = 8) {
+    auto& node = in.emplace<ui::Node>(id);
+    node.layout.dir = Dir::Row;
+    node.layout.height = SizeRule::fixed(height);
+    node.layout.gap = gap;
+    return node;
+}
+inline ui::Label& label(ui::Node& in, const std::string& id, const std::string& text,
+                        bool bold = false) {
+    return in.emplace<ui::Label>(id, text, bold ? ui::Font::UiBold : ui::Font::Ui, "small",
+                                 bold ? "ink" : "ink-quiet");
+}
+inline ui::Button& button(ui::Node& in, const std::string& id, const std::string& text,
+                          std::function<void()> callback, float width = 0) {
+    auto& node = in.emplace<ui::Button>(id, text, std::move(callback));
+    if (width > 0) node.layout.width = SizeRule::fixed(width);
+    return node;
+}
+}  // namespace supple::gui::music_ui

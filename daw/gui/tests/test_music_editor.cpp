@@ -105,6 +105,17 @@ struct Studio : gui::test::OffscreenWindow, gui::test::TestEngine {
         INFO(id);
         REQUIRE(r().click(id));
     }
+    void fill(const char* id, const std::string& text) {
+        r().focus(&node(id));
+        r().key(SDLK_A, ui::kCtrl);
+        r().text(text);
+    }
+    void beginSave() {
+        click("music.library");
+        frame();
+        click("music.shelf.save");
+        frame();
+    }
     void choose(const char* label) {
         frame();
         auto list = ui::menuItems(node("music.menu"));
@@ -706,4 +717,236 @@ TEST_CASE("music editor: looped listening continues while editing, Ctrl+Enter ha
     CHECK(f.exec("job.list")["jobs"].size() == 0);
 }
 
+TEST_CASE("music editor: save unfinished code separately and protect external changes") {
+    Studio f(false, true);
+    if (!f.music) return;
+    f.create();
+    const auto head = f.app->head().version;
+    f.type("local draft = ");
+    f.settle();
+    f.beginSave();
+    f.fill("music.save.name", "Unfinished rivers");
+    f.fill("music.save.about", "Voice sketches");
+    f.frame();
+    gui::test::snapshot(f.r(), "music-save.png");
+    f.click("music.save.confirm");
+    f.frame();
+    REQUIRE_FALSE(f.r().find("music.save"));
+    CHECK_FALSE(f.music->draftKey().empty());
+    auto args = Value::object({{"name", "Unfinished rivers"}});
+    const auto first = f.exec("music.library.get", args);
+    CHECK(first.find("source")->asString() == "local draft = ");
+    CHECK(first.find("about")->asString() == "Voice sketches");
+    f.type("note(0,60,1)");
+    f.settle();
+    f.beginSave();
+    CHECK(f.text("music.save.confirm") == "Replace");
+    f.click("music.save.confirm");
+    f.frame();
+    auto second = f.exec("music.library.get", args);
+    CHECK(second["source"] == f.code().text());
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    f.beginSave();
+    CHECK(f.text("music.save.confirm") == "Replace");
+    f.exec("music.library.save", Value::object({{"name", "Unfinished rivers"},
+                                                {"source", "note(0,75,1)"},
+                                                {"expect_hash", second["hash"]}}));
+    f.click("music.save.confirm");
+    f.frame();
+    CHECK(f.text("music.save.status").find("changed") != std::string::npos);
+    f.fill("music.save.name", "Older idea");
+    CHECK(f.text("music.save.confirm") == "Save");
+    f.click("music.save.confirm");
+    f.frame();
+    CHECK(f.exec("music.library.get", args)["source"] == "note(0,75,1)");
+    CHECK(f.exec("music.library.get", Value::object({{"name", "Older idea"}}))["source"] ==
+          f.code().text());
+    CHECK(f.app->head().version == head);
+}
+
+TEST_CASE("music editor: opening a copy recalls settings but keeps the chosen destination") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    const auto rain = f.code().text();
+    f.exec("music.library.save", Value::object({{"name", "Two rims"},
+                                                {"source", rain},
+                                                {"about", "A glass bell that bends into tune."},
+                                                {"length", 7},
+                                                {"seed", 26},
+                                                {"controls", Value::object({{"Ring", .65}})}}));
+    f.exec("music.library.save",
+           Value::object({{"name", "Walking bass"}, {"source", "note(0,45,3)"}}));
+    f.type("note(0,64,2)");
+    f.settle();
+    f.click("music.library");
+    f.frame();
+    gui::test::snapshot(f.r(), "music-library.png");
+    CHECK(f.text("music.shelf.title") == "Two rims");
+    CHECK(f.text("music.shelf.code") == rain);
+    f.fill("music.shelf.search", "BASS");
+    CHECK(f.text("music.shelf.title") == "Walking bass");
+    CHECK_FALSE(f.node("music.shelf.insert").enabled);
+    f.fill("music.shelf.search", "unknown");
+    CHECK_FALSE(f.node("music.shelf.open").enabled);
+    f.fill("music.shelf.search", "rims");
+    f.click("music.shelf.open");
+    f.frame();
+    f.click("music.keep");
+    f.frame();
+    CHECK(f.code().text() == "note(0,64,2)");
+    f.click("music.library");
+    f.frame();
+    f.click("music.shelf.open");
+    f.frame();
+    f.click("music.discard");
+    f.settle();
+    CHECK(f.code().text() == rain);
+    CHECK(f.text("music.length") == "7");
+    CHECK(f.text("music.seed") == "26");
+    CHECK(f.text("music.ctrl.1.value") == "0.65");
+    CHECK(f.text("music.place").starts_with("Bar 3"));
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    CHECK(f.code().text() == "note(0,64,2)");
+    CHECK(f.text("music.length") == "4");
+    f.r().key(SDLK_Y, ui::kCtrl);
+    f.settle();
+    f.click("music.write");
+    f.settle();
+    CHECK(f.item()["recipe"]["source"] == rain);
+    CHECK(f.item()["recipe"]["length"].asDouble() == 7);
+    CHECK(f.app->head().items.size() == 1);
+    f.beginSave();
+    CHECK(f.text("music.save.confirm") == "Replace");
+}
+
+TEST_CASE(
+    "music editor: insert functions as a single local edit without the example or its settings") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.beginSave();
+    f.click("music.save.confirm");
+    f.frame();
+    const std::string myScore = "play(rainGlass(.3,.4,.02), 0, 'C4', 1)";
+    f.type(myScore);
+    f.settle();
+    f.click("music.library");
+    f.frame();
+    REQUIRE(f.node("music.shelf.insert").enabled);
+    f.click("music.shelf.insert");
+    f.settle();
+    CHECK(f.code().text().find("function rainGlass") != std::string::npos);
+    CHECK(f.code().text().find("@example") == std::string::npos);
+    CHECK(f.code().text().ends_with(myScore));
+    CHECK(f.text("music.summary").find("Audio") != std::string::npos);
+    auto inserted = f.code().text();
+    f.click("music.library");
+    f.frame();
+    f.click("music.shelf.insert");
+    f.settle();
+    CHECK(f.code().text() == inserted);
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    CHECK(f.code().text() == myScore);
+    f.r().key(SDLK_Y, ui::kCtrl);
+    f.settle();
+    CHECK(f.code().text() == inserted);
+}
+
+TEST_CASE("music editor: a library program uses this song's material and keeps the take period") {
+    Studio f(false, true);
+    if (!f.music) return;
+    auto input = f.exec("music.write",
+                        Value::object({{"new_track", true}, {"source", "emit(sine(440),0,1)"}}));
+    f.exec("music.library.save", Value::object({{"name", "Borrowed time"},
+                                                {"length", 9},
+                                                {"material", true},
+                                                {"source", "emit(sample(t),0,beats)"}}));
+    REQUIRE(f.music->fromAudio(*model::Id::parse(input["item"].asString())));
+    f.settle();
+    f.click("music.write");
+    f.settle();
+    const auto length = f.text("music.length");
+    f.click("music.library");
+    f.frame();
+    CHECK_FALSE(f.node("music.shelf.keep").enabled);
+    gui::test::snapshot(f.r(), "music-library-light.png");
+    f.click("music.shelf.open");
+    f.settle();
+    CHECK(f.text("music.length") == length);
+    CHECK(f.text("music.material") == "Saved recording…");
+    f.click("music.write");
+    f.settle();
+    auto take = f.exec("music.get", Value::object({{"item", "it_2"}}));
+    CHECK(take["recipe"]["source"] == "emit(sample(t),0,beats)");
+    CHECK(take["recipe"]["input"]["hash"] == f.item()["recipe"]["output_hash"]);
+    CHECK(f.app->head().items.size() == 2);
+}
+TEST_CASE("music editor: moving an opened program keeps its library example independent") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.click("music.write");
+    f.settle();
+    f.exec("music.library.save", Value::object({{"name", "Ferry"},
+                                                {"length", 9},
+                                                {"about", "Stretch"},
+                                                {"material", true},
+                                                {"source", "note(0,46,1)"}}));
+    f.click("music.library");
+    f.frame();
+    f.click("music.shelf.open");
+    f.settle();
+    CHECK(f.text("music.length") == "4");
+    CHECK(f.text("music.material") == "None…");
+    f.beginSave();
+    CHECK(f.text("music.save.length") == "9");
+    CHECK(f.text("music.save.material") == "on");
+    f.click("music.save.confirm");
+    f.frame();
+    auto fetch = [&] { return f.exec("music.library.get", Value::object({{"name", "Ferry"}})); };
+    CHECK(fetch()["length"].asDouble() == 9);
+    CHECK(fetch()["material"].asBool());
+    f.type("note(0,66,2)");
+    f.click("music.draft");
+    f.choose("Keep code on a new track");
+    f.settle();
+    f.beginSave();
+    CHECK(f.text("music.save.confirm") == "Replace");
+    CHECK(f.text("music.save.about") == "Stretch");
+    f.fill("music.save.length", "11");
+    f.click("music.save.material");
+    f.click("music.save.confirm");
+    f.frame();
+    CHECK(fetch()["length"].asDouble() == 11);
+    CHECK_FALSE(fetch()["material"].asBool());
+    CHECK(fetch()["source"] == "note(0,66,2)");
+    CHECK(f.text("music.length") == "4");
+}
+
+TEST_CASE("music editor: find the current program beyond the first library page") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.beginSave();
+    f.fill("music.save.name", "Zither");
+    f.click("music.save.confirm");
+    f.frame();
+    for (int i = 0; i < 25; ++i)
+        f.exec("music.library.save",
+               Value::object({{"name", "Bell " + std::to_string(i)}, {"source", "note(0,60,1)"}}));
+    f.click("music.library");
+    f.frame();
+    CHECK(f.text("music.shelf.title") == "Zither");
+    f.fill("music.shelf.search", "Bell");
+    f.click("music.shelf.next");
+    f.frame();
+    CHECK(f.text("music.shelf.title") == "Bell 9");
+    f.click("music.shelf.back");
+    f.frame();
+    CHECK(f.text("music.shelf.title") == "Bell 0");
+}
 }  // namespace

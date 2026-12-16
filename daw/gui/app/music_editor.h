@@ -5,6 +5,7 @@
 #include <chrono>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -50,8 +51,15 @@ class MusicEditor {
         std::map<std::string, double> values;
         bool operator==(const Content&) const = default;
     };
+    // Editing a program and undoing a keystroke keep its last saved revision.
+    // Opening another program starts a new association. No take depends on it.
+    struct LibraryFile {
+        std::string name, hash, about, length;
+        bool material = false;
+    };
     struct Change {
         Content content;
+        std::shared_ptr<LibraryFile> file;
         std::size_t caret = 0;
     };
     struct Draft : Content {
@@ -64,8 +72,8 @@ class MusicEditor {
     struct Widgets {
         ui::Label *title = nullptr, *info = nullptr, *status = nullptr, *summary = nullptr;
         ui::Button *target = nullptr, *preview = nullptr, *write = nullptr, *voice = nullptr,
-                   *live = nullptr, *examples = nullptr, *menu = nullptr, *cost = nullptr,
-                   *material = nullptr, *report = nullptr;
+                   *live = nullptr, *examples = nullptr, *library = nullptr, *menu = nullptr,
+                   *cost = nullptr, *material = nullptr, *report = nullptr;
         ui::TextArea *code = nullptr, *readings = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
         ui::ScrollView* controls = nullptr;
@@ -85,7 +93,7 @@ class MusicEditor {
 
     Status show();
     void closed();
-    void load(Draft draft);
+    void load(Draft draft, bool keepFile = false);
     void setSource(std::string text, std::string title);
     void replace(std::function<void()> change);
     void fresh();
@@ -102,6 +110,10 @@ class MusicEditor {
     void moveToProject(Draft& draft) const;
     Status readExamples();
     void examples();
+    void library();
+    void saveProgram();
+    void openProgram(Value program, bool keepLength);
+    void insertFunctions(std::string text);
     void menu();
     void voices();
     void live();
@@ -132,6 +144,7 @@ class MusicEditor {
     engine::EngineApp& app_;
     UiState& state_;
     Draft draft_;
+    std::shared_ptr<LibraryFile> file_ = std::make_shared<LibraryFile>();
     std::optional<Content> clean_;
     std::vector<Change> undo_, redo_;
     std::string alert_;

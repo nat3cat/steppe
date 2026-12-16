@@ -3,10 +3,8 @@
 #include "music_editor.h"
 
 #include <SDL3/SDL_keycode.h>
-#include <supple/base/chars.h>
 #include <supple/ui/shortcut.h>
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -14,6 +12,7 @@
 
 #include "music_phrase.h"
 #include "music_report.h"
+#include "music_widgets.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
@@ -24,15 +23,7 @@
 
 namespace supple::gui {
 namespace {
-using Value = json::Value;
-using ui::SizeRule;
-using Dir = ui::Layout::Dir;
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "music", {}};
-
-std::string str(const Value& object, const char* key) {
-    const auto* x = object.find(key);
-    return x && x->isString() ? x->asString() : std::string();
-}
+using namespace music_ui;
 const model::Take* recording(const model::Session& s, const model::Item* item) {
     const auto* take = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
     return take && take->source && take->source->kind == model::Kind::Media ? take : nullptr;
@@ -48,45 +39,6 @@ std::string inputName(const model::Session& s, const std::string& selector) {
     return name.empty() ? selector : name;
 }
 
-std::string number(double n, int digits = 0) {
-    char buffer[64];
-    auto out = digits
-                   ? std::to_chars(buffer, std::end(buffer), n, std::chars_format::general, digits)
-                   : std::to_chars(buffer, std::end(buffer), n);
-    return {buffer, out.ptr};
-}
-bool parse(const std::string& text, double& n) {
-    const auto* end = text.data() + text.size();
-    const auto got = fromChars(text.data(), end, n);
-    return got.ec == std::errc{} && got.ptr == end && std::isfinite(n);
-}
-bool parse(const std::string& text, int& n) {
-    const auto* end = text.data() + text.size();
-    const auto got = std::from_chars(text.data(), end, n);
-    return got.ec == std::errc{} && got.ptr == end;
-}
-void enable(ui::Node& node, bool on) {
-    if (node.enabled == on) return;
-    node.enabled = on;
-    node.invalidate();
-}
-ui::Node& row(ui::Node& in, const char* id, float height, float gap = 8) {
-    auto& node = in.emplace<ui::Node>(id);
-    node.layout.dir = Dir::Row;
-    node.layout.height = SizeRule::fixed(height);
-    node.layout.gap = gap;
-    return node;
-}
-ui::Label& label(ui::Node& in, const std::string& id, const std::string& text, bool bold = false) {
-    return in.emplace<ui::Label>(id, text, bold ? ui::Font::UiBold : ui::Font::Ui, "small",
-                                 bold ? "ink" : "ink-quiet");
-}
-ui::Button& button(ui::Node& in, const std::string& id, const std::string& text,
-                   std::function<void()> callback, float width = 0) {
-    auto& node = in.emplace<ui::Button>(id, text, std::move(callback));
-    if (width > 0) node.layout.width = SizeRule::fixed(width);
-    return node;
-}
 ui::MenuItem entry(std::string text, std::function<void()> callback, bool enabled = true) {
     ui::MenuItem result;
     result.label = std::move(text);
@@ -231,7 +183,7 @@ Status MusicEditor::create(std::optional<model::Id> track, double position, doub
             copy.track = track;
             copy.position = position;
             copy.modified = false;
-            load(std::move(copy));
+            load(std::move(copy), true);
         };
         auto start = [this, track, position, length] {
             replace([this, track, position, length] {
@@ -275,10 +227,11 @@ Status MusicEditor::open(const std::string& item) {
     return show();
 }
 
-void MusicEditor::load(Draft draft) {
+void MusicEditor::load(Draft draft, bool keepFile) {
     stop();
     ++revision_;
     draft_ = std::move(draft);
+    if (!keepFile) file_ = std::make_shared<LibraryFile>();
     clean_.reset();
     checkedSource_.clear();
     if (!draft_.dirty) clean_ = draft_;
@@ -393,6 +346,8 @@ Status MusicEditor::show() {
     w_.title = &top.emplace<ui::Label>("music.title", "", ui::Font::UiBold);
     w_.title->layout.width = SizeRule::fraction();
     w_.examples = &button(top, "music.examples", "Examples…", [this] { examples(); }, 96);
+    w_.library = &button(top, "music.library", "Library…", [this] { library(); }, 84);
+    w_.library->hint.name = "Save this score, open a copy or borrow its functions";
     w_.menu = &button(top, "music.draft", "Draft…", [this] { menu(); }, 78);
     w_.loop = &top.emplace<ui::Toggle>("music.loop", "Loop", "playing", [this](bool on) {
         loop_ = on;
@@ -580,6 +535,7 @@ void MusicEditor::refresh() {
     enable(*w_.loop, ready && !analysis);
     enable(*w_.preview, (ready && !draft_.source.empty() && (!analysis || checked_)) || playing);
     enable(*w_.examples, !busy);
+    enable(*w_.library, !busy);
     enable(*w_.menu, !busy);
     enable(*w_.length, !draft_.item && !busy);
     enable(*w_.seed, !busy);
@@ -762,6 +718,7 @@ void MusicEditor::replace(std::function<void()> change) {
 void MusicEditor::setSource(std::string text, std::string title) {
     if (!w_.code || publishing()) return;
     remember();
+    file_ = std::make_shared<LibraryFile>();
     draft_.values.clear();
     draft_.name = std::move(title);
     draft_.source = std::move(text);
@@ -876,7 +833,7 @@ void MusicEditor::menu() {
         if (conflict_ && range) copy.position = std::max(0., range().first);
         copy.dirty = true;
         copy.modified = false;
-        load(std::move(copy));
+        load(std::move(copy), true);
     }));
     items.push_back(entry(
         "Reload active take",
@@ -908,7 +865,7 @@ void MusicEditor::menu() {
             next->source = draft_.source;
             next->seed = draft_.seed;
             next->dirty = true;
-            load(std::move(*next));
+            load(std::move(*next), true);
         }));
     }
     items.push_back(entry("Discard and close", [this] { replace([this] { fresh(); }); }));
@@ -1023,7 +980,7 @@ bool MusicEditor::shortcut(const ui::KeyEvent& e) {
 
 void MusicEditor::remember() {
     if (!w_.code) return;
-    undo_.push_back({draft_, w_.code->caret()});
+    undo_.push_back({draft_, file_, w_.code->caret()});
     if (undo_.size() > 100) undo_.erase(undo_.begin());
     redo_.clear();
 }
@@ -1033,11 +990,12 @@ void MusicEditor::restore(bool redo) {
     auto& from = redo ? redo_ : undo_;
     auto& to = redo ? undo_ : redo_;
     if (from.empty()) return;
-    to.push_back({draft_, w_.code->caret()});
+    to.push_back({draft_, file_, w_.code->caret()});
     auto edit = std::move(from.back());
     from.pop_back();
     if (draft_.item) edit.content.length = draft_.length;
     static_cast<Content&>(draft_) = std::move(edit.content);
+    file_ = std::move(edit.file);
     w_.code->setText(draft_.source);
     w_.code->setCaret(edit.caret);
     w_.length->setText(draft_.length);

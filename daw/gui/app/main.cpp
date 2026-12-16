@@ -322,6 +322,7 @@ int frontendMain(int argc, char** argv) {
     // DSP scripts are the user's, shared by every project: <data>/<slug>/scripts;
     // under --workdir (tests) <workdir>/scripts.
     if (o.workdir.empty()) options.scriptDir = dataFolder() / "scripts";
+    if (o.workdir.empty()) options.musicDir = dataFolder() / "music-code";
     // The module library and rack presets likewise: <data>/<slug>/modules and
     // <data>/<slug>/rack-presets (ADR-0062).
     if (o.workdir.empty()) options.moduleDir = dataFolder() / "modules";
