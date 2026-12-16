@@ -734,8 +734,14 @@ live voice reading `offset` compiles it as `0` and reports `live_offset:0`.
 Calling `music.instrument` with `copy_notes:true` refuses when the chosen
 voice has any sounding note with a nonzero `offset`. Map fixed slices with
 `by_key()`, or export without `copy_notes` and use a `knob()` for a live
-start position. A piano-roll note carries one velocity. If both gain and
-articulation vary, the copy preserves the accents and uses one articulation.
+start position.
+
+A piano-roll note carries one velocity. To copy changes in both loudness
+and timbre, use `play(voice, line, {gain=0.2})` or give each strike
+`{gain=0.2*touch, velocity=touch}`. With varying touch the copy uses
+`dynamics="both"` and keeps the strike velocities. The gain at full touch,
+including `master`, must fit in 0 to 1. If the two vary independently, the
+copy preserves the accents and uses the strongest articulation throughout.
 Check `warnings` for details about dynamics, tuning, pan or voice stealing.
 Add track effects and automate the returned parameter keys just like any
 other instrument.

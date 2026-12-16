@@ -2103,4 +2103,57 @@ instrument("Mouth",(a*.26+b+c*.6)*oneshot(.38),{gain=.16})
         }
     }
 }
+TEST_CASE("music instruments: a copied phrase keeps touch and level on the same keys") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    const auto source = R"lua(
+local v=instrument("Choir",formant(pitch,440+velocity*880,230)*decay(.13)*adsr(0,0,1,.025),
+                   {gain=.17,dynamics="level"})
+local line=phrase("1: A4:q:40 A4:q:96 r:h")
+play(v,line,{gain=.36})
+master(.75)
+)lua";
+    const auto args =
+        Value::object({{"target", "track"}, {"copy_notes", true}, {"source", source}});
+    auto made = k.run("music.instrument", args);
+    CHECK(made["keyboard"]["dynamics"] == "both");
+    CHECK(made["keyboard"]["gain"].asDouble() == doctest::Approx(.27));
+    CHECK(made.find("warnings") == nullptr);
+    const auto patch = currentSettings(k, made["fx"]);
+    CHECK(patch.find("params")->find("key_dynamics")->asString() == "both");
+    auto notes = k.run("midi.notes", Value::object({{"item", made["item"]}}))["notes"];
+    REQUIRE(notes.size() == 2);
+    CHECK(notes.at(0).find("velocity")->asInt() == 40);
+    CHECK(notes.at(1).find("velocity")->asInt() == 96);
+    auto score =
+        k.run("music.preview",
+              Value::object({{"source", source}, {"preview", false}, {"include_audio", false}}));
+    const auto dry = requireValue(audio::readAudio(score["path"].asString()));
+    const auto played = k.mix("touch");
+    REQUIRE(played[0].size() == 48000);
+    REQUIRE(loudest(played[0], 0, 24000) > .02);
+    CHECK(furthest(played, 0, dry.channels, 48000) < 1e-5);
+}
+
+TEST_CASE("music instruments: independent dynamics still give the musician a warning") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto args = k.keys();
+    std::string hits;
+    SUBCASE("gain and articulation move in opposite directions") {
+        hits = "play(v,0,69,.5,.24,0,.1) play(v,1,69,.5,.12,0,.9)";
+    }
+    SUBCASE("following touch would need a keyboard gain above one") {
+        hits = "play(v,0,69,.5,.24,0,.2) play(v,1,69,.5,.12,0,.1)";
+    }
+    SUBCASE("a silent articulation still has an audible level") {
+        hits = "play(v,0,69,.5,.24,0,.5) play(v,1,69,.5,.12,0,0)";
+    }
+    args["source"] = "local v=instrument('Glass',sine(pitch)*(1-.5*velocity)) " + hits;
+    auto made = k.run("music.instrument", args);
+    CHECK(made["keyboard"]["dynamics"] == "level");
+    CHECK(made["keyboard"]["gain"].asDouble() == doctest::Approx(.24));
+    REQUIRE(made.find("warnings"));
+    CHECK(made["warnings"].at(0).asString().find("Both level") != std::string::npos);
+}
 }  // namespace

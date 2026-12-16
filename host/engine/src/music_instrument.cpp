@@ -70,17 +70,28 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
     std::sort(edges.begin(), edges.end());
     for (const auto& edge : edges) polyphony = std::max(polyphony, count += edge.second);
     live.params["voice_limit"] = std::clamp(polyphony, live.instrument.keyboard.voices, 64);
-    live.params["output_gain"] = std::min(1., peak * program.score().master);
+    // A phrase often drives gain and timbre with the same touch. Keep
+    // its absolute velocities, even when nobody played at full force.
+    const bool varies = live.instrument.usesVelocity && lowest != highest;
+    const bool articulation = varies && peak == quiet;
+    const double loudest = peak * program.score().master;
+    constexpr double kTolerance = 1.e-12;
+    const bool both =
+        varies && !articulation && loudest <= highest * (1 + kTolerance) &&
+        std::all_of(program.score().events.begin(), program.score().events.end(),
+                    [&](const music::Event& e) {
+                        return e.instrument != live.instrument.name || e.gain == 0 ||
+                               std::abs(e.gain / peak - e.velocity / highest) <= kTolerance;
+                    });
+    live.params["output_gain"] = std::min(1., both ? loudest / highest : loudest);
     if (polyphony > 64)
         live.warnings.push_back("More than 64 simultaneous voices. Older notes will be stolen.");
-    if (peak * program.score().master > 1)
-        live.warnings.push_back("Copied levels scaled down so the loudest gain is 1.");
+    if (loudest > 1) live.warnings.push_back("Copied levels scaled down so the loudest gain is 1.");
     if (fine) live.warnings.push_back("Piano-roll pitches are rounded to the nearest key.");
     if (pan) live.warnings.push_back("Per-note pan stays in the audio score.");
-    const bool articulation = live.instrument.usesVelocity && peak == quiet && lowest != highest;
     if (live.instrument.usesVelocity) {
-        live.params["key_dynamics"] = articulation ? "articulation" : "level";
-        if (!articulation) {
+        live.params["key_dynamics"] = both ? "both" : articulation ? "articulation" : "level";
+        if (!articulation && !both) {
             live.params["articulation"] = highest;
             if (lowest != highest)
                 live.warnings.push_back(
@@ -98,8 +109,8 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
             return Error("music.timing", "a hit cannot be represented at 960 PPQ", "/copy_notes",
                          "lengthen the event or create the instrument without copying notes")
                 .withLoc({e.line, 1});
-        const auto v =
-            std::clamp(std::lround(127 * (articulation ? e.velocity : e.gain / peak)), 1L, 127L);
+        const auto v = std::clamp(
+            std::lround(127 * (articulation || both ? e.velocity : e.gain / peak)), 1L, 127L);
         phrase.notes.push_back({tick, end - tick, 0, static_cast<std::uint8_t>(e.pitch),
                                 static_cast<std::uint8_t>(v), 0});
     }

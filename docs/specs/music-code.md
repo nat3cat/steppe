@@ -636,11 +636,18 @@ take use the ordinary merge conflict rules.
 Installation is separate from the project edit. The library refuses to
 overwrite an edited script. An installed script remains when adding its
 track fails or the user undoes it. The channel, instrument and any copied
-notes undo together. A copied phrase uses its peak gain to set output level
-and its overlap to raise the chosen voice limit when necessary. The returned
-`keyboard` includes the copy's changes. One MIDI velocity cannot vary gain
-and articulation independently. The copy reports compromises in dynamics,
-pan, fine tuning and polyphony. The original take keeps the full mix.
+notes undo together. A copied phrase uses its overlap to raise the chosen
+voice limit when necessary. The returned `keyboard` includes these changes.
+
+Choose keyboard dynamics from the sounding events of this voice only.
+If only articulation varies, give the keys fixed gain. If gain and
+articulation both vary and are proportional, keep the original strike
+velocities and use `both`. The output gain at full velocity, including
+`master`, must fit in 0 to 1. This preserves a phrase's dynamics even
+when its strongest strike was below full velocity. Otherwise scale the
+velocities to the phrase's peak gain and hold articulation at its highest
+value. Report compromises in dynamics, pan, fine tuning and polyphony.
+The original take keeps the full mix.
 
 ## Portable instrument files
 
