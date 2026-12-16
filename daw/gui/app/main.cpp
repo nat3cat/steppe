@@ -58,6 +58,7 @@
 #include "mixer.h"
 #include "mod_source.h"
 #include "mouse_dialog.h"
+#include "music_editor.h"
 #include "plugin_windows.h"
 #include "preferences.h"
 #include "rack_window.h"
@@ -438,6 +439,8 @@ int frontendMain(int argc, char** argv) {
                                     860, 560, 800, 360);
     gui::FloatingPanel rackPanel(**platform, **window, root, SUPPLE_GUI_FONTS_DIR, "Racks", 1180,
                                  720, 640, 400);
+    gui::FloatingPanel musicPanel(**platform, **window, root, SUPPLE_GUI_FONTS_DIR, "Music code",
+                                  1040, 680, 820, 480);
     bool quit = false;
     std::vector<std::filesystem::path> dropped;  // files of a drop in progress
     ui::Point dropAt{};
@@ -453,6 +456,18 @@ int frontendMain(int argc, char** argv) {
     appActions.onNotice = [&shell](const std::string& message) { shell.setStatus(message); };
     // Before the chrome: the toolbar and menus list the actions it adds.
     gui::RackWindow racks(rackPanel, appActions, dispatcher, **app, uiState);
+    gui::MusicEditor musicEditor(musicPanel, appActions, dispatcher, **app, uiState);
+    musicEditor.range = [&] {
+        const auto& arrange = *shell.arrange();
+        const auto& map = *(*app)->head().timeMap;
+        const bool loopOn = arrange.loopEnabled() && arrange.loopEnd() > arrange.loopStart();
+        const auto from =
+            std::max(0., map.beatAt(loopOn ? arrange.loopStart() : arrange.playhead()));
+        const auto bar = map.barBeat(from).bar;
+        const auto length = loopOn ? map.beatAt(arrange.loopEnd()) - from
+                                   : map.beatOfBar(bar + 1) - map.beatOfBar(bar);
+        return std::pair{from, length};
+    };
     auto chromeLayout = gui::ChromeLayout::load(gui::ChromeLayout::defaultFile(product::kSlug));
     if (!chromeLayout)
         std::fprintf(stderr, "menus: %s (using the defaults)\n",
@@ -476,6 +491,7 @@ int frontendMain(int argc, char** argv) {
         fxPanel.setTheme(root.theme());
         routingPanel.setTheme(root.theme());
         rackPanel.setTheme(root.theme());
+        musicPanel.setTheme(root.theme());
         if (o.offscreen) return;
         if (auto saved = look.save(appearanceFile); !saved)
             std::fprintf(stderr, "appearance: %s\n", saved.error().toString().c_str());
@@ -524,6 +540,7 @@ int frontendMain(int argc, char** argv) {
         routing.open(anchor);
     };
     racks.openEditor = [&](model::Id fx) { return pluginWindows.toggle(fx); };
+    musicEditor.openEditor = racks.openEditor;
     racks.spaceTap = [&] { (void)appActions.run("transport.toggle"); };
     racks.favouritesFile = gui::Favourites::defaultFile(product::kSlug);
     gui::Mixer mixer(root, appActions, dispatcher, **app, meterFeed);
@@ -551,6 +568,7 @@ int frontendMain(int argc, char** argv) {
                                  [&](std::function<void()> f) { loop.post(std::move(f)); });
     // The unsaved-work question finalizes and counts the launcher's take.
     fileActions.setCapture(&shell.capture());
+    fileActions.setMusicDraft([&] { return musicEditor.draftKey(); });
     fileActions.registerQuit([&] { quit = true; }, !o.offscreen && o.frames <= 0);
     // Unsaved projects earlier runs left behind: offered, never opened unasked
     // (ADR-0078).
@@ -696,7 +714,8 @@ int frontendMain(int argc, char** argv) {
         return appActions.key(e.key, e.mods, typing, gui::keySections(source));
     };
     root.onUnhandledKey = [&](const ui::KeyEvent& e) { return unhandledKey(e, root); };
-    fxPanel.onUnhandledKey = routingPanel.onUnhandledKey = rackPanel.onUnhandledKey = unhandledKey;
+    fxPanel.onUnhandledKey = routingPanel.onUnhandledKey = rackPanel.onUnhandledKey =
+        musicPanel.onUnhandledKey = unhandledKey;
     {
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Column;
@@ -956,6 +975,19 @@ int frontendMain(int argc, char** argv) {
                 uiState.tracksFocused = false;
                 uiState.clipsFocused = false;
             }
+        };
+        g.onOpenMusic = [&](model::Id item) {
+            if (auto opened = musicEditor.open(item.str()); !opened && appActions.onError)
+                appActions.onError(opened.error().message);
+        };
+        g.onNewMusic = [&](std::optional<model::Id> track, double beat) {
+            if (!track) return appActions.invoke("ui.music.new");
+            const auto& map = *(*app)->head().timeMap;
+            const int bar = map.barBeat(beat).bar;
+            if (auto opened =
+                    musicEditor.create(track, beat, map.beatOfBar(bar + 1) - map.beatOfBar(bar));
+                !opened && appActions.onError)
+                appActions.onError(opened.error().message);
         };
         g.onOpenMidi = [&](model::Id item) {
             if (auto r = midiEditor.open(item.str()); !r)
@@ -1337,6 +1369,7 @@ int frontendMain(int argc, char** argv) {
                                    : routing.midiMode()         ? "midi"
                                                                 : "audio";
             v["rack"] = rackPanel.saveLayout();
+            v["music"] = musicPanel.saveLayout();
             return v;
         },
         [&](const json::Value& v) {
@@ -1353,6 +1386,7 @@ int frontendMain(int argc, char** argv) {
                                         ? *routingState->find("audio_splits")
                                         : json::Value());
             rackPanel.loadLayout(v.find("rack") ? *v.find("rack") : json::Value());
+            musicPanel.loadLayout(v.find("music") ? *v.find("music") : json::Value());
         });
     uiFile.add(
         "racks", [&] { return racks.saveLayout(); },
@@ -1488,6 +1522,7 @@ int frontendMain(int argc, char** argv) {
             routing.sync();
             racks.sync();
             racks.tick(now);
+            musicEditor.sync(now);
             mixer.sync(now);
             history.sync();
             inspector.sync();
@@ -1535,6 +1570,8 @@ int frontendMain(int argc, char** argv) {
         include(routingPanel.frameDeadline());
         include(rackPanel.frameDeadline());
         include(racks.nextDeadline());
+        include(musicPanel.frameDeadline());
+        include(musicEditor.nextDeadline());
         include(fxWindow.nextDeadline());
         // The playhead has a frame deadline only during playback/recording.
         if (shell.arrange()->playing()) include(now + std::chrono::milliseconds(16));
@@ -1572,7 +1609,8 @@ int frontendMain(int argc, char** argv) {
         // its latest position goes now, as input, when a frame is due.
         for (ui::Root* r : {&root, fxPanel.isOpen() ? &fxPanel.root() : nullptr,
                             routingPanel.isOpen() ? &routingPanel.root() : nullptr,
-                            rackPanel.isOpen() ? &rackPanel.root() : nullptr})
+                            rackPanel.isOpen() ? &rackPanel.root() : nullptr,
+                            musicPanel.isOpen() ? &musicPanel.root() : nullptr})
             if (r && r->motionPending() && r->frameReady(Clock::now()))
                 timed([&] { preserveUi([&] { r->flushMotion(); }); });
         if (inputChanged) next = service();
@@ -1590,6 +1628,7 @@ int frontendMain(int argc, char** argv) {
         fxPanel.frame();
         routingPanel.frame();
         rackPanel.frame();
+        musicPanel.frame();
         if (o.frames > 0) root.requestAnimationFrame();  // benchmark runs draw every pass
         if (o.frames > 0 ? root.wantsFrame() : root.frameReady(Clock::now())) {
             const double cpu0 = gui::threadCpuMs();
@@ -1622,7 +1661,8 @@ int frontendMain(int argc, char** argv) {
             timed([&] {
                 preserveUi([&] {
                     fxWindow.syncProject();
-                    panelEvent = fxPanel.handle(e) || routingPanel.handle(e) || rackPanel.handle(e);
+                    panelEvent = fxPanel.handle(e) || routingPanel.handle(e) ||
+                                 rackPanel.handle(e) || musicPanel.handle(e);
                 });
             });
             if (panelEvent) continue;
@@ -1655,6 +1695,7 @@ int frontendMain(int argc, char** argv) {
             fxPanel.frame();
             routingPanel.frame();
             rackPanel.frame();
+            musicPanel.frame();
             if (root.frameReady(Clock::now())) root.frame();
             SDL_Event e;
             const double left = o.idleSeconds * 1000 - (gui::wallMs() - w0);
@@ -1677,6 +1718,7 @@ int frontendMain(int argc, char** argv) {
         routing.sync();
         racks.sync();
         racks.tick(now);
+        musicEditor.sync(now);
         mixer.sync(now);
         history.sync();
         inspector.sync();
@@ -1684,8 +1726,10 @@ int frontendMain(int argc, char** argv) {
         meterFeed.poll(now);
         root.damageAll();
         root.frame(false);
-        for (const auto& [name, panel] :
-             {std::pair{"fx", &fxPanel}, {"routing", &routingPanel}, {"rack", &rackPanel}}) {
+        for (const auto& [name, panel] : {std::pair{"fx", &fxPanel},
+                                          {"routing", &routingPanel},
+                                          {"rack", &rackPanel},
+                                          {"music", &musicPanel}}) {
             const fs::path path =
                 o.snapshot.parent_path() /
                 (o.snapshot.stem().string() + "." + name + o.snapshot.extension().string());

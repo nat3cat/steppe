@@ -973,7 +973,11 @@ bool ItemGestures::pointer(const ui::PointerEvent& e) {
         } else {
             state_.anchor = h->item;
             if (e.clicks >= 2) {
-                if (isMidi(activeTake(s, *itemOf(s, h->item))) && onOpenMidi) onOpenMidi(h->item);
+                const auto* take = activeTake(s, *itemOf(s, h->item));
+                if (isMidi(take) && onOpenMidi)
+                    onOpenMidi(h->item);
+                else if (take && take->music && onOpenMusic)
+                    onOpenMusic(h->item);
                 state_ = State{};
                 return true;
             }
@@ -1404,7 +1408,14 @@ void ItemGestures::addEditItems(std::vector<ui::MenuItem>& items, const MenuPlac
         });
     }
     add("Paste", "ui.item.paste", canPaste(), [this, beat, track] { return paste(beat, track); });
-    if (!onItem) return;
+    if (!onItem) {
+        if (onNewMusic && track)
+            add("New music code…", "ui.music.new", true, [this, track, beat] {
+                onNewMusic(track, beat);
+                return Status{};
+            });
+        return;
+    }
     add("Duplicate" + count, "ui.item.duplicate", any, [this] { return duplicateSelection(); });
     add("Delete" + count, "edit.delete", any, [this] { return deleteSelection(); });
     // Always listed (greyed when it does not apply), so the rows keep their places.
@@ -1432,6 +1443,11 @@ void ItemGestures::addEditItems(std::vector<ui::MenuItem>& items, const MenuPlac
     ui::MenuItem rule;
     rule.separator = true;
     items.push_back(rule);
+    if (onOpenMusic && heard && heard->music)
+        add("Edit music code…", "ui.music.edit", true, [this, target] {
+            onOpenMusic(*target);
+            return Status{};
+        });
     add("Edit MIDI", "ui.midi.edit", isMidi(heard) && onOpenMidi, [this, target] {
         onOpenMidi(*target);
         return Status{};
@@ -1538,6 +1554,24 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
             items.push_back(std::move(m));
         }
         return items;
+    }
+    if (onNewMusic) {
+        ui::MenuItem music;
+        music.label = "New music code…";
+        if (keysFor) music.shortcut = keysFor("ui.music.new");
+        music.run = [this] { onNewMusic({}, 0); };
+        items.push_back(std::move(music));
+    }
+    if (onOpenMusic) {
+        ui::MenuItem music;
+        music.label = "Edit music code…";
+        const auto* active = item ? activeTake(s, *item) : nullptr;
+        music.enabled = active && active->music;
+        if (keysFor) music.shortcut = keysFor("ui.music.edit");
+        music.run = [this, target] {
+            if (target) onOpenMusic(*target);
+        };
+        items.push_back(std::move(music));
     }
     // The clicked item's heard take, raw (item.export); greyed for an empty take.
     const model::Take* heard = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;

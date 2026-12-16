@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Music code through the floating window, its own input path and the real
+// dispatcher. A manual device and job.wait keep timing out of the tests.
+#include <SDL3/SDL_keycode.h>
+#include <doctest/doctest.h>
+#include <chrono>
+#include <filesystem>
+#include <memory>
+
+#include "gui_fixture.h"
+#include "music_editor.h"
+#include "product_fixture.h"
+#include "supple/ui/controls.h"
+#include "supple/ui/popup.h"
+#include "supple/ui/text_area.h"
+#include "supple/ui/text_field.h"
+
+namespace {
+using namespace supple;
+using Value = json::Value;
+const cmd::Origin kTest{cmd::Origin::Type::Ui, "test", {}};
+
+struct Studio : gui::test::OffscreenWindow, gui::test::TestEngine {
+    using Clock = std::chrono::steady_clock;
+    gui::UiState state;
+    std::filesystem::path dir = gui::test::freshConfigDir("music-editor");
+    std::unique_ptr<ui::Root> root;
+    std::unique_ptr<gui::AppActions> actions;
+    std::unique_ptr<gui::FloatingPanel> panel;
+    std::unique_ptr<gui::MusicEditor> music;
+    explicit Studio(bool device = false, bool small = false) {
+        if (!openWindow("score", 1280, 860)) return;
+        engine::AppOptions options;
+        options.workdir = dir;
+        options.pluginPath = {FIXTURE_CLAP_PATH};
+        startEngine(std::move(options), gui::test::Attach::Yes);
+        if (device) {
+            manualBackend = std::make_unique<engine::DummyBackend>(engine::DummyBackend::Options{
+                .mode = engine::DummyBackend::Mode::Manual, .captureFrames = 65536});
+            REQUIRE(app->startEngine(*manualBackend, {.sampleRate = 48000, .blockSize = 256},
+                                     {.anticipative = false}));
+        }
+        root = std::make_unique<ui::Root>(*window, fonts,
+                                          small ? ui::Theme::light() : ui::Theme::dark());
+        root->setContent(std::make_unique<ui::Node>("window"));
+        actions = std::make_unique<gui::AppActions>(
+            registry, *dispatcher, *app, state, actions::Keymap::defaultFile(gui::test::slug()));
+        panel = std::make_unique<gui::FloatingPanel>(
+            *platform, *window, *root, SUPPLE_GUI_FONTS_DIR, "Music code", small ? 820 : 1040,
+            small ? 480 : 680, 820, 480);
+        music = std::make_unique<gui::MusicEditor>(*panel, *actions, *dispatcher, *app, state);
+        music->range = [] { return std::pair{8., 4.}; };
+    }
+    ~Studio() {
+        music.reset();
+        panel.reset();
+        actions.reset();
+        root.reset();
+        if (app) app->stopEngine();
+        dispatcher.reset();
+        app.reset();
+        std::filesystem::remove_all(dir);
+    }
+    ui::Root& r() { return panel->root(); }
+    Value exec(const std::string& name, Value args = Value::object()) {
+        auto v = dispatcher->execute({name, std::move(args), kTest});
+        INFO(name << ' ' << (v ? "" : v.error().toString()));
+        REQUIRE(v);
+        return *v;
+    }
+    ui::Node& node(std::string_view id) {
+        auto* n = r().find(id);
+        INFO(id);
+        REQUIRE(n);
+        return *n;
+    }
+    std::string text(std::string_view id) { return node(id).valueText(); }
+    ui::TextArea& code() { return dynamic_cast<ui::TextArea&>(node("music.code")); }
+    void frame() {
+        music->sync(Clock::now() + std::chrono::seconds(1));
+        if (panel->isOpen()) r().frame(false);
+    }
+    void settle() {
+        frame();
+        for (int i = 0; i < 6 && !music->jobId().empty(); ++i) {
+            exec("job.wait", Value::object({{"job", music->jobId()}}));
+            frame();
+        }
+        REQUIRE(music->jobId().empty());
+    }
+    void create() {
+        actions->invoke("ui.music.new");
+        REQUIRE(panel->isOpen());
+        settle();
+    }
+    void type(const std::string& source) {
+        r().focus(&code());
+        r().key(SDLK_A, ui::kCtrl);
+        r().text(source);
+        REQUIRE(code().text() == source);
+    }
+    void click(const char* id) {
+        INFO(id);
+        REQUIRE(r().click(id));
+    }
+    void choose(const char* label) {
+        frame();
+        auto list = ui::menuItems(node("music.menu"));
+        for (const auto& entry : list) {
+            if (entry.label != label) continue;
+            REQUIRE(entry.enabled);
+            auto run = entry.run;
+            r().closePopup();
+            run();
+            frame();
+            return;
+        }
+        FAIL("missing music menu entry " << label);
+    }
+    auto item() { return exec("music.get", Value::object({{"item", "it_1"}})); }
+};
+
+TEST_CASE("music editor: choose a phrase, write a track and keep both takes") {
+    Studio f;
+    if (!f.music) return;
+    const auto start = f.app->head().version;
+    f.create();
+    CHECK(f.text("music.place").starts_with("Bar 3"));
+    CHECK(f.code().lua);
+    CHECK(f.text("music.phrase") == "6");
+    CHECK(f.text("music.ctrl.1.label") == "Ring");
+    CHECK(f.node("music.live").enabled);
+    CHECK(f.music->draftKey().empty());
+    CHECK(f.app->head().version == start);
+    f.click("music.write");
+    f.settle();
+    INFO(f.text("music.status"));
+    REQUIRE(f.app->head().items.size() == 1);
+    auto first = f.item();
+    CHECK(first["position"].asDouble() == 8);
+    CHECK(first["recipe"]["source"].asString() == f.code().text());
+    CHECK_FALSE(f.node("music.length").enabled);
+    CHECK(f.text("music.write") == "New take");
+    const std::string next = "local amp=knob('Amp',.3,0,1)\nplay(amp*sine(pitch),0,'D4',.5)";
+    f.type(next);
+    f.settle();
+    CHECK(f.text("music.ctrl.1.label") == "Amp");
+    CHECK(f.text("music.phrase") == "1");
+    CHECK_FALSE(f.music->draftKey().empty());
+    f.click("music.write");
+    f.settle();
+    CHECK(f.item()["recipe"]["source"].asString() == next);
+    CHECK(f.app->head().takes.size() == 2);
+    CHECK(f.music->draftKey().empty());
+    f.exec("history.undo");
+    f.frame();
+    CHECK(f.item()["take"] == first["take"]);
+    CHECK_FALSE(f.node("music.write").enabled);
+    CHECK(f.code().text() == next);
+    f.click("music.draft");
+    f.choose("Reload active take");
+    f.settle();
+    CHECK(f.code().text() == first["recipe"]["source"].asString());
+    CHECK(f.node("music.write").enabled);
+    f.exec("history.undo");
+    CHECK(f.app->head().items.empty());
+    CHECK(f.app->head().version == start);
+}
+
+TEST_CASE("music editor: a broken draft outlives its window and cannot write across projects") {
+    Studio f(false, true);
+    if (!f.music) return;
+    f.create();
+    f.type("\n\nwhile true do end");
+    f.settle();
+    REQUIRE(!f.code().marks().empty());
+    CHECK(f.code().marks().front().line == 3);
+    CHECK(f.text("music.status").find("limit") != std::string::npos);
+    const auto draft = f.music->draftKey();
+    REQUIRE_FALSE(draft.empty());
+    f.panel->close();
+    CHECK(f.music->draftKey() == draft);
+    f.create();
+    CHECK(f.code().text() == "\n\nwhile true do end");
+    f.click("music.examples");
+    f.choose("Countersteps");
+    f.click("music.keep");
+    CHECK(f.music->draftKey() == draft);
+    f.click("music.examples");
+    f.choose("Countersteps");
+    f.click("music.discard");
+    f.settle();
+    CHECK(f.code().marks().empty());
+    CHECK(f.text("music.summary").starts_with("MIDI"));
+    CHECK_FALSE(f.node("music.live").enabled);
+    f.exec("project.new");
+    f.frame();
+    CHECK_FALSE(f.node("music.write").enabled);
+    CHECK(f.text("music.status").find("changed") != std::string::npos);
+    CHECK(f.app->head().items.empty());
+    f.click("music.draft");
+    f.choose("Keep code on a new track");
+    f.settle();
+    f.click("music.write");
+    f.settle();
+    CHECK(f.item()["kind"].asString() == "midi");
+}
+
+TEST_CASE("music editor: a note leads to its source and plays through the shared audition") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.type("local f=sine(pitch)\nplay(f,0,48,1)\nplay(f,2,72,1)");
+    f.settle();
+    const auto b = f.node("music.phrase").bounds();
+    const ui::Point point{b.x + b.w * .6f, b.y + 28};
+    CHECK(f.node("music.phrase").hintAt(point).name.find("Line 3") != std::string::npos);
+    f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = point, .button = 1});
+    f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = point, .button = 1});
+    f.settle();
+    INFO(f.text("music.status"));
+    CHECK(f.code().caretLineColumn().first == 3);
+    REQUIRE(f.app->auditionStatus().playing);
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.5));
+    CHECK(f.text("music.preview") == "Stop");
+    f.manualBackend->run(4);
+    f.app->tick();
+    f.frame();
+    CHECK(f.app->auditionStatus().position > 0);
+    CHECK(f.music->nextDeadline().has_value());
+    f.click("music.preview");
+    f.frame();
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    f.r().focus(&f.code());
+    f.r().key(SDLK_RETURN, ui::kCtrl);
+    f.settle();
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(2));
+    CHECK(f.app->head().items.empty());
+    CHECK_FALSE(std::filesystem::exists(f.app->rendersDir() / "auditions"));
+    // The editor must never stop another owner's audition.
+    f.exec("music.preview", Value::object({{"source", "note(0,60,1)"}, {"play", true}}));
+    const auto other = f.app->auditionStatus().path;
+    f.panel->close();
+    CHECK(f.app->auditionStatus().path == other);
+}
+
+TEST_CASE("music editor: numeric controls survive a rename and superseded jobs") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.r().focus(&f.node("music.ctrl.1.value"));
+    f.r().key(SDLK_A, ui::kCtrl);
+    f.r().text("0.7");
+    f.r().key(SDLK_RETURN);
+    f.settle();
+    CHECK(f.text("music.ctrl.1.value") == "0.7");
+    f.click("music.preview");
+    f.settle();
+    CHECK(f.text("music.status").find("engine") != std::string::npos);
+    f.type("note(0,60,1)");
+    f.frame();
+    auto oldJob = f.music->jobId();
+    REQUIRE_FALSE(oldJob.empty());
+    f.type("local x=knob('New',.4,0,1)\nemit(x*sine(440),0,1)");
+    f.settle();
+    CHECK(f.text("music.ctrl.1.label") == "New");
+    CHECK(f.text("music.ctrl.1.value") == "0.4");
+    CHECK_FALSE(f.r().find("music.ctrl.2"));
+    CHECK(f.text("music.summary").starts_with("Audio"));
+    CHECK(f.app->head().items.empty());
+}
+
+TEST_CASE("music editor: changing selection leaves the pinned track alone") {
+    Studio f;
+    if (!f.music) return;
+    auto tr = f.exec("track.add")["track"].asString();
+    f.state.selectedTracks = {tr};
+    f.create();
+    f.state.selectedTracks = {f.exec("track.add")["track"].asString()};
+    f.click("music.write");
+    f.settle();
+    CHECK(f.item()["track"].asString() == tr);
+    f.panel->close();
+    f.state.selectedItems = {"it_1"};
+    f.actions->invoke("ui.music.edit");
+    f.settle();
+    REQUIRE(f.panel->isOpen());
+    f.type("note(0,62,1)");
+    f.settle();
+    f.exec("music.detach", Value::object({{"item", "it_1"}}));
+    f.frame();
+    CHECK_FALSE(f.node("music.write").enabled);
+    f.exec("history.undo");
+    f.settle();
+    CHECK(f.node("music.write").enabled);
+    CHECK(f.code().text() == "note(0,62,1)");
+}
+
+TEST_CASE("music editor: Vary changes the seed, not the saved source") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.click("music.vary");
+    f.settle();
+    REQUIRE(f.app->auditionStatus().playing);
+    CHECK(f.text("music.seed") == "2");
+    CHECK_FALSE(f.music->draftKey().empty());
+    f.click("music.write");
+    f.settle();
+    CHECK(f.item()["recipe"]["seed"].asInt() == 2);
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    f.click("music.vary");
+    f.settle();
+    CHECK(f.text("music.seed") == "3");
+    CHECK(f.item()["recipe"]["seed"].asInt() == 2);
+    CHECK(f.item()["recipe"]["source"].asString() == f.code().text());
+}
+
+TEST_CASE("music editor: a write owns the clicked revision even if typing continues") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.type("note(0,60,1)");
+    f.frame();  // the check has not returned
+    REQUIRE_FALSE(f.music->jobId().empty());
+    f.click("music.write");
+    REQUIRE_FALSE(f.node("music.write").enabled);
+    f.type("note(0,62,1)");
+    f.settle();
+    REQUIRE(f.app->head().items.size() == 1);
+    CHECK(f.item()["recipe"]["source"].asString() == "note(0,60,1)");
+    CHECK(f.code().text() == "note(0,62,1)");
+    CHECK(f.node("music.write").enabled);
+    CHECK(f.text("music.write") == "New take");
+    f.click("music.write");
+    f.type("note(0,64,1)");
+    f.settle();
+    CHECK(f.app->head().items.size() == 1);
+    CHECK(f.app->head().takes.size() == 2);
+    CHECK(f.item()["recipe"]["source"].asString() == "note(0,62,1)");
+    CHECK(f.node("music.write").enabled);
+    CHECK(f.code().text() == "note(0,64,1)");
+    f.exec("history.undo");
+    f.frame();
+    f.click("music.draft");
+    f.choose("Use this code on the active take");
+    f.settle();
+    CHECK(f.code().text() == "note(0,64,1)");
+    f.click("music.write");
+    f.settle();
+    CHECK(f.item()["recipe"]["source"].asString() == "note(0,64,1)");
+    CHECK(f.music->draftKey().empty());
+}
+
+TEST_CASE("music editor: a closed window completes a write and reports a stale one") {
+    Studio f;
+    if (!f.music) return;
+    std::string error;
+    f.actions->onError = [&](const std::string& e) { error = e; };
+    f.create();
+    f.type("note(0,62,1)");
+    f.click("music.write");
+    f.panel->close();
+    SUBCASE("tempo changes after the click") {
+        f.exec("tempo.set", json::parse(R"({"points":[{"beat":0,"bpm":95}]})").value());
+        f.settle();
+        CHECK_FALSE(error.empty());
+        CHECK(f.app->head().items.empty());
+        f.actions->invoke("ui.music.resume");
+        f.settle();
+        CHECK(f.text("music.status").find("changed") != std::string::npos);
+        CHECK(f.code().text() == "note(0,62,1)");
+    }
+    SUBCASE("unchanged destination") {
+        f.settle();
+        CHECK(error.empty());
+        CHECK(f.app->head().items.size() == 1);
+        CHECK(f.music->draftKey().empty());
+    }
+}
+
+TEST_CASE("music editor: draft history owns the shortcut throughout the panel") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.click("music.write");
+    f.settle();
+    const auto written = f.app->head().version;
+    bool reachedProject = false;
+    f.panel->onUnhandledKey = [&](const auto&, auto&) {
+        reachedProject = true;
+        return true;
+    };
+    f.r().focus(&f.node("music.ctrl.1"));
+    f.r().key(SDLK_RIGHT);
+    f.settle();
+    const auto tuned = f.text("music.ctrl.1.value");
+    CHECK(tuned != "0.38");
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    CHECK(f.text("music.ctrl.1.value") == "0.38");
+    CHECK(f.music->draftKey().empty());
+    f.r().key(SDLK_Z, ui::kCtrl | ui::kShift);
+    f.settle();
+    CHECK(f.text("music.ctrl.1.value") == tuned);
+    const auto source = f.code().text();
+    f.type("note(1,63,2)");
+    f.settle();
+    CHECK_FALSE(f.r().find("music.ctrl.1"));
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    CHECK(f.code().text() == source);
+    CHECK(f.text("music.ctrl.1.value") == tuned);
+    f.r().focus(&f.node("music.write"));
+    f.r().key(SDLK_RETURN, ui::kCtrl);
+    f.settle();
+    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->head().version == written);
+    CHECK_FALSE(reachedProject);
+}
+
+TEST_CASE("music editor: changing a control name temporarily preserves its override") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    auto source = f.code().text();
+    f.r().focus(&f.node("music.ctrl.1.value"));
+    f.r().key(SDLK_A, ui::kCtrl);
+    f.r().text("0.72");
+    f.r().key(SDLK_RETURN);
+    f.settle();
+    auto rename = source;
+    rename.replace(rename.find("Ring"), 4, "Tin");
+    f.type(rename);
+    f.settle();
+    CHECK(f.text("music.ctrl.1.label") == "Tin");
+    f.type(source);
+    f.settle();
+    CHECK(f.text("music.ctrl.1.value") == "0.72");
+    f.click("music.write");
+    f.settle();
+    CHECK(f.item()["recipe"]["controls"].at(0).find("value")->asDouble() == doctest::Approx(.72));
+}
+
+TEST_CASE("music editor: new at another destination offers to move an unwritten draft") {
+    Studio f;
+    if (!f.music) return;
+    f.create();
+    f.type("note(0,42,1)");
+    f.settle();
+    const auto other = f.exec("track.add")["track"].asString();
+    REQUIRE(f.music->create(model::Id::parse(other), 16.25, 4));
+    f.choose("Move draft here");
+    f.settle();
+    CHECK(f.text("music.place").find("0.25") != std::string::npos);
+    CHECK(f.code().text() == "note(0,42,1)");
+    f.click("music.write");
+    f.settle();
+    CHECK(f.item()["position"].asDouble() == 16.25);
+    CHECK(f.item()["track"].asString() == other);
+}
+TEST_CASE("music editor: looped listening continues while editing, Ctrl+Enter hands over") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.type("emit(sine(490),0,.125)");
+    f.r().focus(&f.node("music.length"));
+    f.r().key(SDLK_A, ui::kCtrl);
+    f.r().text(".125");
+    f.click("music.loop");
+    f.click("music.preview");
+    f.settle();
+    REQUIRE(f.app->auditionStatus().playing);
+    const auto first = f.app->auditionStatus().path;
+    f.manualBackend->run(28);
+    f.app->tick();
+    f.frame();
+    CHECK(f.app->auditionStatus().path == first);
+    f.type("emit(sine(230),0,.125)");
+    f.settle();
+    CHECK(f.app->auditionStatus().path == first);
+    f.r().key(SDLK_RETURN, ui::kCtrl);
+    f.settle();
+    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->auditionStatus().path != first);
+    f.click("music.preview");
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK(f.exec("job.list")["jobs"].size() == 0);
+}
+
+}  // namespace

@@ -77,6 +77,7 @@ class LaneLabels : public ui::Node {
                 // An unnamed item draws no name on its lane (its place says
                 // where it is); elsewhere views::objectName says it.
                 std::string name = Lanes::itemLabel(s, *item);
+                if (take && take->music) name = "</>  " + name;
                 if (take && std::abs(take->playrate - 1.0) > 1e-6) {  // a stretched take says so
                     char rate[48];
                     std::snprintf(rate, sizeof rate, "%s%.3gx%s", name.empty() ? "" : "  \u00b7 ",

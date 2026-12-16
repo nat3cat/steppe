@@ -7,6 +7,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <utility>
@@ -27,12 +28,21 @@ class TextArea : public Node {
     explicit TextArea(std::string id, std::string text = {});
 
     std::function<void(const std::string&)> onChange;  // every edit
+    // For an editor with a shared undo history. Called before each new
+    // typing group. Its owner provides undo and redo via Root::onShortcut.
+    std::function<void()> onUndoPoint;
     std::function<void(const std::string&)> onSubmit;  // Ctrl+Enter
     std::function<void()> onCancel;                    // Escape
     std::function<void(bool focused)> onFocusChange;
     // The gutter with the line numbers and the marks' dots. Off for prose
     // (a notes field); set before the first layout.
     bool lineNumbers = true;
+    // Lua syntax colours (keywords, strings, numbers, comments, calls) over
+    // the same glyphs. Display only: the text is never changed or checked, and
+    // a text past kLuaMaxBytes shows plain. Set before the first layout, or
+    // invalidate() after a change.
+    bool lua = false;
+    static constexpr std::size_t kLuaMaxBytes = 256 * 1024;
 
     const std::string& text() const { return text_; }
     // Replaces the text (no onChange); the caret stays at the same line and
@@ -59,7 +69,14 @@ class TextArea : public Node {
     std::string valueText() const override { return text_; }
 
   private:
+    enum class Syntax : std::uint8_t { Keyword, String, Number, Comment, Call };
+    struct Span {  // a coloured token, in bytes; the rest is plain
+        std::size_t begin, end;
+        Syntax kind;
+    };
     void reindex();
+    void lexLua();  // text_ into spans_, when it changed
+    void paintLuaLine(Canvas& c, int line, float x0, float y) const;
     int lineOf(std::size_t byte) const;
     std::size_t lineStart(int line) const { return lines_[static_cast<std::size_t>(line)]; }
     std::size_t lineEnd(int line) const;
@@ -77,6 +94,8 @@ class TextArea : public Node {
     std::string text_, composing_;
     std::vector<std::size_t> lines_{0};  // byte offset of each line start
     std::vector<Mark> marks_;
+    std::vector<Span> spans_;  // ascending, for `lua`; may cross lines
+    bool spansStale_ = true;
     int composingCursor_ = 0;
     std::size_t caret_ = 0, anchor_ = 0;
     int wantColumn_ = -1;  // kept across Up/Down

@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#pragma once
+
+#include <functional>
+#include <vector>
+#include "supple/json/value.h"
+#include "supple/ui/node.h"
+
+namespace supple::gui {
+
+// A miniature of the checked score, not of the item after trims, looping or FX.
+// Its note numbers are the indices accepted by music.preview.
+class MusicPhrase final : public ui::Node {
+  public:
+    MusicPhrase();
+    std::function<void(int event, int line)> onListen;
+    void setScore(const json::Value& check);
+    void setPlayhead(double beat);
+    void setLine(int line);
+    void paint(ui::Canvas& canvas) override;
+    bool onPointer(const ui::PointerEvent& e) override;
+    ui::Hint hintAt(ui::Point point) const override;
+    std::string valueText() const override;
+
+  private:
+    struct Note {
+        int number, line, pitch, voice;
+        double start, end;
+        std::string name;
+        float level;
+    };
+    ui::Rect bar(const Note& note) const;
+    int hit(ui::Point point) const;
+    std::string caption(int note) const;
+    std::vector<Note> notes_;
+    double beats_ = 1, head_ = -1;
+    int low_ = 0, high_ = 0, voices_ = 0;
+    int hover_ = -1, line_ = -1;
+    bool more_ = false;
+};
+
+}  // namespace supple::gui

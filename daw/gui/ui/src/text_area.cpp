@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <string_view>
 
 #include "supple/ui/root.h"
 
@@ -51,6 +52,57 @@ std::size_t prevWord(const std::string& s, std::size_t i) {
 constexpr float kPad = 6.0f;
 constexpr auto kBurst = std::chrono::milliseconds(1000);
 
+// Lua's lexical classes, independent of the locale. A byte of a UTF-8
+// character counts as a letter, so no token starts or ends inside one.
+bool luaDigit(char c) { return c >= '0' && c <= '9'; }
+bool luaLetter(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' ||
+           (static_cast<unsigned char>(c) & 0x80);
+}
+bool luaSpace(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+
+bool luaKeyword(std::string_view word) {
+    static constexpr std::string_view kWords[] = {
+        "and",      "break",  "do",   "else", "elseif", "end",  "false", "for",
+        "function", "goto",   "if",   "in",   "local",  "nil",  "not",   "or",
+        "repeat",   "return", "then", "true", "until",  "while"};
+    return std::find(std::begin(kWords), std::end(kWords), word) != std::end(kWords);
+}
+
+// The end of the long bracket ([[…]], [=[…]=]) that opens at `i`, the end of
+// the text when it is not closed; `i` when none opens there.
+std::size_t luaLongBracket(const std::string& s, std::size_t i) {
+    if (i >= s.size() || s[i] != '[') return i;
+    std::size_t open = i + 1;
+    while (open < s.size() && s[open] == '=') ++open;
+    if (open >= s.size() || s[open] != '[') return i;
+    const std::string close = "]" + std::string(open - i - 1, '=') + "]";
+    const std::size_t at = s.find(close, open + 1);
+    return at == std::string::npos ? s.size() : at + close.size();
+}
+
+// The end of the quoted string that opens at `i`: past its closing quote, or
+// at the end of the line when it is not closed.
+std::size_t luaQuoted(const std::string& s, std::size_t i) {
+    const char quote = s[i++];
+    while (i < s.size() && s[i] != '\n') {
+        if (s[i] == quote) return i + 1;
+        if (s[i++] != '\\' || i >= s.size()) continue;
+        const char escaped = s[i++];  // a quote or a newline here does not end the string
+        if (escaped == 'z')           // \z skips the space after it, newlines too
+            while (i < s.size() && luaSpace(s[i])) ++i;
+        else if (escaped == '\r' && i < s.size() && s[i] == '\n')
+            ++i;
+    }
+    return i;
+}
+
+// A syntax colour, drawn toward the ink: quieter, and it reads on both themes.
+Color towardInk(Color c, Color ink) {
+    constexpr float k = 0.3f;
+    return {c.r + (ink.r - c.r) * k, c.g + (ink.g - c.g) * k, c.b + (ink.b - c.b) * k, ink.a};
+}
+
 }  // namespace
 
 TextArea::TextArea(std::string id, std::string text)
@@ -64,6 +116,70 @@ void TextArea::reindex() {
     lines_.assign(1, 0);
     for (std::size_t i = 0; i < text_.size(); ++i)
         if (text_[i] == '\n') lines_.push_back(i + 1);
+    spansStale_ = true;
+}
+
+// One pass over the whole text: a long string or comment above the visible
+// lines colours them too. The spans are kept until the text changes.
+void TextArea::lexLua() {
+    if (!spansStale_) return;
+    spansStale_ = false;
+    spans_.clear();
+    const std::string& s = text_;
+    if (s.size() > kLuaMaxBytes) return;
+    std::size_t i = 0;
+    auto add = [&](std::size_t end, Syntax kind) {
+        spans_.push_back({i, end, kind});
+        i = end;
+    };
+    while (i < s.size()) {
+        const char ch = s[i];
+        const char next = i + 1 < s.size() ? s[i + 1] : '\0';
+        if (ch == '-' && next == '-') {
+            std::size_t end = luaLongBracket(s, i + 2);
+            if (end == i + 2) end = std::min(s.find('\n', i), s.size());
+            add(end, Syntax::Comment);
+        } else if (ch == '"' || ch == '\'') {
+            add(luaQuoted(s, i), Syntax::String);
+        } else if (ch == '[') {
+            if (const std::size_t end = luaLongBracket(s, i); end != i)
+                add(end, Syntax::String);
+            else
+                ++i;
+        } else if (luaDigit(ch) || (ch == '.' && luaDigit(next))) {
+            const bool hex = ch == '0' && (next == 'x' || next == 'X');
+            std::size_t end = i + 1;
+            while (end < s.size()) {
+                const char lower = static_cast<char>(s[end - 1] | 0x20);
+                const bool exponent = lower == (hex ? 'p' : 'e');
+                if (!luaDigit(s[end]) && !luaLetter(s[end]) && s[end] != '.' &&
+                    !(exponent && (s[end] == '+' || s[end] == '-')))
+                    break;
+                ++end;
+            }
+            add(end, Syntax::Number);
+        } else if (ch == '.') {
+            while (i < s.size() && s[i] == '.') ++i;  // "..5" joins, it is not ".5"
+        } else if (luaLetter(ch)) {
+            std::size_t end = i + 1;
+            while (end < s.size() && (luaLetter(s[end]) || luaDigit(s[end]))) ++end;
+            if (luaKeyword(std::string_view(s).substr(i, end - i))) {
+                add(end, Syntax::Keyword);
+                continue;
+            }
+            // A call: its arguments, a table or a string follow on the line.
+            std::size_t at = end;
+            while (at < s.size() && (s[at] == ' ' || s[at] == '\t')) ++at;
+            const char after = at < s.size() ? s[at] : '\0';
+            if (after == '(' || after == '{' || after == '"' || after == '\'' ||
+                (after == '[' && at + 1 < s.size() && (s[at + 1] == '[' || s[at + 1] == '=')))
+                add(end, Syntax::Call);
+            else
+                i = end;
+        } else {
+            ++i;
+        }
+    }
 }
 
 int TextArea::lineOf(std::size_t byte) const {
@@ -145,7 +261,67 @@ void TextArea::ensureCaretVisible() {
     scrollY_ = std::max(0.0f, scrollY_);
 }
 
+// The line as paint() draws it in one piece, in runs of one colour. Each run
+// starts where the glyphs before it end, so every glyph stays in its place.
+void TextArea::paintLuaLine(Canvas& c, int line, float x0, float y) const {
+    const Theme& t = c.theme();
+    const Rect box = textBox();
+    const Color ink = t.color("ink");
+    const std::size_t le = lineEnd(line);
+    double x = static_cast<double>(x0);
+    bool moved = false;
+    auto run = [&](std::string_view s, Color col) {
+        if (s.empty() || x > static_cast<double>(box.right() + charW_)) return;
+        const float w = c.textWidth(s, Font::Mono, fontSize_);
+        // Glyphs snap down to whole pixels: the hair's breadth keeps a rounded
+        // sum of widths from landing one pixel short.
+        const float at = static_cast<float>(x) + (moved ? 1.0f / 512 : 0.0f);
+        if (at + w >= box.x - charW_)
+            c.text({at, y, w + charW_, lineH_}, s, Font::Mono, fontSize_, col, kLeft | kMiddle);
+        x += static_cast<double>(w);
+        moved = true;
+    };
+    std::size_t i = lineStart(line);
+    bool composing = !composing_.empty() && line == lineOf(caret_);
+    // The text up to `end`, with the composition in ink at the caret.
+    auto upTo = [&](std::size_t end, Color col) {
+        const std::string_view s = text_;
+        if (composing && caret_ <= end) {
+            run(s.substr(i, caret_ - i), col);
+            run(composing_, ink);
+            i = caret_;
+            composing = false;
+        }
+        run(s.substr(i, end - i), col);
+        i = end;
+    };
+    auto colorOf = [&](Syntax kind) {
+        switch (kind) {
+            case Syntax::Keyword:
+                return towardInk(t.color("track-violet"), ink);
+            case Syntax::String:
+                return towardInk(t.color("track-teal"), ink);
+            case Syntax::Number:
+                return towardInk(t.color("track-orange"), ink);
+            case Syntax::Call:
+                return towardInk(t.color("track-blue"), ink);
+            case Syntax::Comment:
+                return t.color("ink-quiet");
+        }
+        return ink;
+    };
+    auto span = std::partition_point(spans_.begin(), spans_.end(),
+                                     [&](const Span& s) { return s.end <= i; });
+    for (; span != spans_.end() && span->begin < le; ++span) {
+        if (x > static_cast<double>(box.right() + charW_)) return;  // the rest is out of sight
+        if (span->begin > i) upTo(span->begin, ink);
+        upTo(std::min(span->end, le), colorOf(span->kind));
+    }
+    upTo(le, ink);
+}
+
 void TextArea::paint(Canvas& c) {
+    if (lua) lexLua();
     const Theme& t = c.theme();
     const Rect b = bounds();
     fontSize_ = t.type("mono");
@@ -195,11 +371,15 @@ void TextArea::paint(Canvas& c) {
             if (s1 > le) w += charW_ * 0.6f;  // the newline is selected
             c.fillRect({xOf(a), y, w, lineH_}, t.color("selection"));
         }
-        std::string shown = text_.substr(ls, le - ls);
         const int caretLine = lineOf(caret_);
-        if (!composing_.empty() && line == caretLine) shown.insert(caret_ - ls, composing_);
-        c.text({x0, y, static_cast<float>(shown.size() + 2) * charW_ + 4, lineH_}, shown,
-               Font::Mono, fontSize_, t.color("ink"), kLeft | kMiddle);
+        if (lua) {
+            paintLuaLine(c, line, x0, y);
+        } else {
+            std::string shown = text_.substr(ls, le - ls);
+            if (!composing_.empty() && line == caretLine) shown.insert(caret_ - ls, composing_);
+            c.text({x0, y, static_cast<float>(shown.size() + 2) * charW_ + 4, lineH_}, shown,
+                   Font::Mono, fontSize_, t.color("ink"), kLeft | kMiddle);
+        }
         for (const Mark& m : marks_) {
             if (m.line != line + 1) continue;
             // Underline the token at the mark (to the next space).
@@ -244,8 +424,12 @@ void TextArea::snapshot(bool typing) {
         lastTyping_ = now;
         return;
     }
-    undo_.push_back({text_, caret_, anchor_});
-    if (undo_.size() > 200) undo_.erase(undo_.begin());
+    if (onUndoPoint)
+        onUndoPoint();
+    else {
+        undo_.push_back({text_, caret_, anchor_});
+        if (undo_.size() > 200) undo_.erase(undo_.begin());
+    }
     redo_.clear();
     typingBurst_ = typing;
     lastTyping_ = now;

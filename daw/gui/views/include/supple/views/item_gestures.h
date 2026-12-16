@@ -88,7 +88,9 @@ class ItemGestures {
     // Keep the copied version available to item.paste until the clipboard changes.
     std::function<std::shared_ptr<const model::Session>(std::uint64_t)> pinVersion;
     std::function<void(const std::vector<model::Id>&)> onSelection;  // after every change
-    std::function<void(model::Id item)> onOpenMidi;                  // double-click on a MIDI item
+    std::function<void(model::Id item)> onOpenMusic;
+    std::function<void(std::optional<model::Id> track, double beat)> onNewMusic;
+    std::function<void(model::Id item)> onOpenMidi;  // double-click on a MIDI item
     std::function<void(model::Id take)> onTakeFx;  // the item menu's Take FX… (the app's FX window)
     // The Item menu's take entries for a MIDI take (ADR-0098 amended): Play as
     // written and Follow the song's key or chords (take.set {follow}, the

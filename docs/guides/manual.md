@@ -17,6 +17,7 @@ the public commands and GUI actions (`Shift+/` or `Ctrl+Shift+P`,
 - [Tracks and items](#tracks-and-items)
 - [Editing items](#editing-items)
 - [The song's key and chords](#the-songs-key-and-chords)
+- [Music code](#music-code)
 - [The MIDI editor](#the-midi-editor)
 - [Plugins](#plugins)
 - [Mixing](#mixing)
@@ -704,6 +705,43 @@ editing commands (`midi.edit` with `snap_to_scale`, `transpose_degrees` and
 the song names (a verse, a chorus): `context.at` names the one that holds,
 and `scene.insert` and `arrangement.build` add one for each scene they lay out
 (see The clip launcher).
+
+## Music code
+
+Try **Item → New music code…**. Start with **Rain glass** and press
+**Preview** (Ctrl+Enter, or Cmd+Enter on macOS). Increase **Ring** and
+listen for the notes starting to overlap. Bring up **Edge** to hear the
+brighter partials in the first instant of each strike. Double-click a slider
+to return to its starting value. **Vary** gives the same rules a new seed.
+
+- The window starts with the current loop, or one bar at the playhead.
+  Right-click empty space on a channel to start at that point instead. Set
+  **Length in beats** to include the end of the last note and any room tail.
+- Click a note below the code. You'll hear that strike on its own and land
+  on the line that played it. Try changing a pitch in `tones`. Turn on
+  **Loop** to keep the full phrase playing as you try new settings. The
+  preview goes straight to outputs 1 and 2, bypassing track effects.
+- Choose a channel or **New track…** and click **Create item**. Change the
+  code or a control and click **New take**. Switch takes to compare them.
+  Each write is one project undo step. Undo in the code window works on
+  the draft. Close the window and use **Resume music draft** in the actions
+  list to return to it. Write a take before saving to keep the code in
+  the project.
+- Double-click a generated audio item to reopen its code. Double-clicking
+  generated MIDI opens the piano roll. Use **Edit music code…** on its
+  item menu to return to the program. The MIDI preview uses a reference
+  voice. Put an instrument on the channel to hear those notes in the song.
+  A new take leaves piano-roll edits on the earlier take.
+- **Make playable…** turns a named sound into an instrument. Choose **New
+  track with piano-roll notes** to play and change the phrase, or **New
+  instrument track** to play it yourself. This needs Script Player. The
+  shared effects stay on the original recording. Save the generated script
+  along with the project when taking a live instrument to another machine.
+
+The source belongs to its take. You can cut and loop the item, and the
+editor will still show the whole original phrase. A fresh performance uses
+the project's current tempo and chords. For code examples, controls and
+synthesis functions, see the [music code guide](../../skill/guides/music-code.md).
 
 ## The MIDI editor
 

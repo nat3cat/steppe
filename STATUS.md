@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-15. Present capabilities, active limits, and open items for
+Updated 2026-12-16. Present capabilities, active limits, and open items for
 Steppe **0.7.3**. History lives in git, and contracts live in `docs/specs/`
 and `docs/decisions/`.
 
@@ -12,6 +12,8 @@ Cocoa/OpenGL, plus Metal for stock plug-in editors and headless DSP preview),
 and **Windows** (x86_64, Windows 10 1903+, UTF-8 process code page,
 WASAPI/ASIO/WinMM, Win32).
 
+- The music-code branch still needs native macOS and Windows CI and a
+  physical keyboard and audio-device trial.
 - `c32789b79` passed all six local Linux presets, license and format checks,
   and a disconnected build from a fresh clone. Native CI passed on
   [Linux](https://github.com/nat3cat/steppe/actions/runs/49512294024/job/152430037609)
@@ -41,11 +43,15 @@ WASAPI/ASIO/WinMM, Win32).
   `plugins/`, `modules/`, and plugin-linked libraries are MIT, enforced by
   `license-check`.
 - **Session, history & branching** (`docs/specs/session-model.md`, ADR-0008,
-  ADR-0076, ADR-0110). Immutable versioned model (`supple.project/2.24`,
+  ADR-0076, ADR-0110). Immutable versioned model (`supple.project/2.25`,
   migrating 1.x+), copy-on-write session drafts, sparse saved history,
   per-branch undo, diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches, and crash recovery of
   unsaved projects and recordings.
+- **Music code** ([spec](docs/specs/music-code.md), ADR-0121). The editor
+  and MCP compile Lua scores to stereo audio or editable MIDI, audition a
+  phrase or an isolated event, and keep the program on a take. Named voices
+  become Script Player instruments with keyboard and piano-roll control.
 - **Command bus, Lua & MCP** (`docs/specs/command-bus.md`, ADR-0007, ADR-0105,
   ADR-0110). One shared immutable typed command registry drives GUI, Lua,
   JSON-RPC socket, and MCP (live app or headless `steppe-engine`) with
@@ -132,6 +138,11 @@ WASAPI/ASIO/WinMM, Win32).
 ## Known limits
 
 ### Engine, audio & sync
+
+- **Music code.** Offline scores have a fixed render budget. Drafts live in
+  the editor until written. Live tracks depend on Script Player and the
+  generated library script. A copied MIDI part cannot carry every per-note
+  gain, articulation, pan and fine-tuning choice in an audio score.
 
 - **Hardware & OS backends.** PortAudio (CoreAudio, WASAPI, ASIO), CoreMIDI
   and WinMM, macOS CoreAudio workgroup join, and mixed-DPI scaling pass

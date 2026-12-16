@@ -505,6 +505,7 @@ void Root::keyUp(int keycode, unsigned mods) {
 void Root::key(int keycode, unsigned mods, bool repeat) {
     Dispatch dispatch(*this);
     const KeyEvent e{keycode, mods, repeat};
+    if (auto callback = onShortcut; popups_.empty() && callback && callback(e)) return;
     for (Node* n = focused_; attached(n); n = attached(n) ? n->parent() : nullptr)
         if (n->enabled && n->onKey(e)) return;
     if (keycode == SDLK_ESCAPE && !popups_.empty()) {

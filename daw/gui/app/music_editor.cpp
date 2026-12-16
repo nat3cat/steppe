@@ -1,0 +1,1104 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "music_editor.h"
+
+#include <SDL3/SDL_keycode.h>
+#include <supple/base/chars.h>
+#include <supple/ui/shortcut.h>
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <limits>
+#include <utility>
+
+#include "music_phrase.h"
+#include "supple/ui/controls.h"
+#include "supple/ui/popup.h"
+#include "supple/ui/scroll_view.h"
+#include "supple/ui/text_area.h"
+#include "supple/ui/text_field.h"
+#include "supple/ui/widgets.h"
+
+namespace supple::gui {
+namespace {
+using Value = json::Value;
+using ui::SizeRule;
+using Dir = ui::Layout::Dir;
+const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "music", {}};
+
+std::string str(const Value& object, const char* key) {
+    const auto* x = object.find(key);
+    return x && x->isString() ? x->asString() : std::string();
+}
+std::string number(double n, int digits = 0) {
+    char buffer[64];
+    auto out = digits
+                   ? std::to_chars(buffer, std::end(buffer), n, std::chars_format::general, digits)
+                   : std::to_chars(buffer, std::end(buffer), n);
+    return {buffer, out.ptr};
+}
+bool parse(const std::string& text, double& n) {
+    const auto* end = text.data() + text.size();
+    const auto got = fromChars(text.data(), end, n);
+    return got.ec == std::errc{} && got.ptr == end && std::isfinite(n);
+}
+bool parse(const std::string& text, int& n) {
+    const auto* end = text.data() + text.size();
+    const auto got = std::from_chars(text.data(), end, n);
+    return got.ec == std::errc{} && got.ptr == end;
+}
+void enable(ui::Node& node, bool on) {
+    if (node.enabled == on) return;
+    node.enabled = on;
+    node.invalidate();
+}
+ui::Node& row(ui::Node& in, const char* id, float height, float gap = 8) {
+    auto& node = in.emplace<ui::Node>(id);
+    node.layout.dir = Dir::Row;
+    node.layout.height = SizeRule::fixed(height);
+    node.layout.gap = gap;
+    return node;
+}
+ui::Label& label(ui::Node& in, const std::string& id, const std::string& text, bool bold = false) {
+    return in.emplace<ui::Label>(id, text, bold ? ui::Font::UiBold : ui::Font::Ui, "small",
+                                 bold ? "ink" : "ink-quiet");
+}
+ui::Button& button(ui::Node& in, const std::string& id, const std::string& text,
+                   std::function<void()> callback, float width = 0) {
+    auto& node = in.emplace<ui::Button>(id, text, std::move(callback));
+    if (width > 0) node.layout.width = SizeRule::fixed(width);
+    return node;
+}
+ui::MenuItem entry(std::string text, std::function<void()> callback, bool enabled = true) {
+    ui::MenuItem result;
+    result.label = std::move(text);
+    result.run = std::move(callback);
+    result.enabled = enabled;
+    return result;
+}
+}  // namespace
+
+MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& bus,
+                         engine::EngineApp& app, UiState& state)
+    : panel_(panel), actions_(actions), bus_(bus), app_(app), state_(state) {
+    actions.addUi("ui.music.new", "Item: new music code", [this, &actions] {
+        const auto [position, length] = range ? range() : std::pair{0., 4.};
+        if (auto done = create(selectedTrack(), position, length); !done && actions.onError)
+            actions.onError(done.error().message);
+    });
+    actions.addUi("ui.music.resume", "Item: resume music draft", [this] {
+        if (draft_.dirty || publishing()) {
+            if (auto s = show(); !s && actions_.onError) actions_.onError(s.error().message);
+        } else
+            actions_.invoke("ui.music.new");
+    });
+    actions.addUiFor("ui.music.edit", "Item: edit music code", "item",
+                     [this](const Value& v) -> Status {
+                         if (v.isString()) return open(v.asString());
+                         for (const auto& id : state_.selectedItems)
+                             if (open(id)) return {};
+                         if (draft_.dirty) return show();
+                         return Error("gui.music", "select an item with music code to edit");
+                     });
+}
+
+MusicEditor::~MusicEditor() {
+    panel_.close();
+    cancel();
+}
+
+std::optional<model::Id> MusicEditor::selectedTrack() const {
+    for (const auto& t : state_.selectedTracks)
+        if (auto id = model::Id::parse(t)) {
+            const auto* track = app_.head().tracks.find(*id);
+            if (track && track->type == model::StripType::Channel) return id;
+        }
+    return {};
+}
+
+Result<MusicEditor::Draft> MusicEditor::read(const std::string& item) {
+    auto result = bus_.execute({"music.get", Value::object({{"item", item}}), kOrigin});
+    if (!result) return result.error();
+    auto& recipe = (*result)["recipe"];
+    Draft d;
+    d.project = app_.projectGeneration();
+    d.branch = app_.versions().branch();
+    d.track = model::Id::parse(str(*result, "track"));
+    d.item = model::Id::parse(item);
+    d.take = model::Id::parse(str(*result, "take"));
+    d.name = str(*result, "name");
+    d.source = str(recipe, "source");
+    d.length = number(recipe["length"].asDouble());
+    d.seed = std::to_string(recipe["seed"].asInt());
+    d.position = (*result)["position"].asDouble();
+    d.modified = (*result)["modified"].asBool();
+    if (const auto* list = recipe.find("controls"))
+        for (const auto& c : list->asArray())
+            if (c.find("initial")->asDouble() != c.find("value")->asDouble())
+                d.values.emplace(str(c, "name"), c.find("value")->asDouble());
+    return d;
+}
+
+Status MusicEditor::create(std::optional<model::Id> track, double position, double length) {
+    if (publishing()) return show();
+    if (draft_.dirty) {
+        SUPPLE_TRY(show());
+        if (valid() && !draft_.item && track == draft_.track && position == draft_.position)
+            return {};
+        auto move = [this, track, position] {
+            auto copy = draft_;
+            copy.project = app_.projectGeneration();
+            copy.branch = app_.versions().branch();
+            copy.item.reset();
+            copy.take.reset();
+            copy.track = track;
+            copy.position = position;
+            copy.modified = false;
+            load(std::move(copy));
+        };
+        auto start = [this, track, position, length] {
+            replace([this, track, position, length] {
+                draft_.dirty = false;
+                if (auto s = create(track, position, length); !s) status(s.error().message);
+            });
+        };
+        popup(*w_.menu,
+              {entry("Continue original draft", [] {}), entry("Move draft here", std::move(move)),
+               entry("Discard and start here…", std::move(start))});
+        return {};
+    }
+    if (examples_.isNull()) {
+        auto result = bus_.execute({"music.examples", Value::object(), kOrigin});
+        if (!result) return result.error();
+        examples_ = std::move((*result)["examples"]);
+    }
+    const auto& first = examples_.asArray().front();
+    Draft d;
+    d.track = track;
+    d.project = app_.projectGeneration();
+    d.branch = app_.versions().branch();
+    d.position = std::max(0., position);
+    d.length = number(length);
+    d.source = str(first, "source");
+    d.name = str(first, "name");
+    load(std::move(d));
+    return show();
+}
+
+Status MusicEditor::open(const std::string& item) {
+    auto d = read(item);
+    if (!d) return d.error();
+    if (publishing() || (draft_.dirty && draft_.item == d->item && valid())) return show();
+    if (draft_.dirty) {
+        SUPPLE_TRY(show());
+        replace([this, item] {
+            auto now = read(item);
+            if (!now) return status(now.error().message);
+            load(std::move(*now));
+        });
+        return {};
+    }
+    load(std::move(*d));
+    return show();
+}
+
+void MusicEditor::load(Draft draft) {
+    stop();
+    ++revision_;
+    draft_ = std::move(draft);
+    clean_.reset();
+    if (!draft_.dirty) clean_ = draft_;
+    undo_.clear();
+    redo_.clear();
+    alert_.clear();
+    takeRev_ = itemRev_ = sourceRev_ = 0;
+    voice_.clear();
+    conflict_ = !valid();
+    version_ = app_.head().version;
+    tempo_ = app_.head().timeMap;
+    harmony_ = app_.head().contextView;
+    sampleRate_ = app_.head().project->sampleRate;
+    status_.clear();
+    if (!w_.code) return;
+    w_.code->setText(draft_.source);
+    w_.code->setCaret(0);
+    w_.seed->setText(draft_.seed);
+    w_.length->setText(draft_.length);
+    panel_.root().focus(w_.code);
+    controls(Value::array());
+    schedule(Clock::now());
+}
+
+bool MusicEditor::valid() const {
+    if (app_.projectGeneration() != draft_.project || app_.versions().branch() != draft_.branch)
+        return false;
+    const auto& s = app_.head();
+    if (!draft_.item) return !draft_.track || s.tracks.contains(*draft_.track);
+    const auto* item = s.items.find(*draft_.item);
+    const auto* take = draft_.take ? s.takes.find(*draft_.take) : nullptr;
+    return item && item->activeTake == draft_.take && take && take->music;
+}
+
+void MusicEditor::follow() {
+    const auto& s = app_.head();
+    const bool invalid = !valid();
+    if (invalid == conflict_ && s.version == version_) return;
+    const bool changedTarget = invalid != conflict_;
+    conflict_ = invalid;
+    version_ = s.version;
+    if (conflict_) {
+        if (!publishing()) stop();
+        return refresh();
+    }
+    bool recheck = changedTarget || tempo_ != s.timeMap || harmony_ != s.contextView ||
+                   sampleRate_ != s.project->sampleRate;
+    tempo_ = s.timeMap;
+    harmony_ = s.contextView;
+    sampleRate_ = s.project->sampleRate;
+    if (draft_.item) {
+        const auto& item = *s.items.entry(*draft_.item);
+        const auto& take = *s.takes.entry(*draft_.take);
+        const auto* source = take.value->source ? s.midi.entry(*take.value->source) : nullptr;
+        const auto sourceRev = source ? source->rev : 0;
+        // Faders and unrelated edits never serialize a recipe or hash MIDI.
+        if (item.rev != itemRev_ || take.rev != takeRev_ || sourceRev != sourceRev_) {
+            auto info = read(draft_.item->str());
+            if (info) {
+                recheck |= draft_.position != info->position || (takeRev_ && takeRev_ != take.rev);
+                draft_.position = info->position;
+                draft_.track = info->track;
+                draft_.modified = info->modified;
+            }
+            itemRev_ = item.rev;
+            takeRev_ = take.rev;
+            sourceRev_ = sourceRev;
+        }
+    }
+    if (recheck && !publishing()) schedule(Clock::now());
+    refresh();
+}
+
+std::string MusicEditor::draftKey() const {
+    return draft_.dirty ? "music-" + std::to_string(revision_) : std::string();
+}
+std::string MusicEditor::jobId() const { return job_ ? job_->id : std::string(); }
+bool MusicEditor::publishing() const {
+    return job_ && job_->request.action != Action::Check && job_->request.action != Action::Preview;
+}
+
+void MusicEditor::status(std::string message) {
+    status_ = std::move(message);
+    refresh();
+}
+
+Status MusicEditor::show() {
+    if (panel_.isOpen()) {
+        panel_.raise();
+        follow();
+        return {};
+    }
+    SUPPLE_TRY(panel_.ensure());
+    auto page = std::make_unique<ui::Node>("music");
+    page->layout.dir = Dir::Column;
+    page->layout.padding = ui::Insets::all(12);
+    page->layout.gap = 10;
+
+    auto& top = row(*page, "music.header", 32);
+    w_.title = &top.emplace<ui::Label>("music.title", "", ui::Font::UiBold);
+    w_.title->layout.width = SizeRule::fraction();
+    w_.examples = &button(top, "music.examples", "Examples…", [this] { examples(); }, 96);
+    w_.menu = &button(top, "music.draft", "Draft…", [this] { menu(); }, 78);
+    w_.loop = &top.emplace<ui::Toggle>("music.loop", "Loop", "playing", [this](bool on) {
+        loop_ = on;
+        if (!playing_.empty()) request({Action::Preview});
+    });
+    w_.loop->layout.width = SizeRule::fixed(64);
+    w_.loop->setOn(loop_);
+    w_.loop->textSize = "small";
+    w_.loop->hint.name = "Repeat the full preview until Stop";
+    w_.preview = &button(
+        top, "music.preview", "Preview",
+        [this] {
+            if (!playing_.empty() || (job_ && job_->request.action == Action::Preview))
+                stop();
+            else
+                request({Action::Preview});
+        },
+        100);
+    w_.preview->hint.name =
+        ui::shortcutLabel("Preview the full score on outputs 1 and 2  (Ctrl+Enter)");
+    w_.write =
+        &button(top, "music.write", "Create item", [this] { request({Action::Write}); }, 122);
+    w_.write->setTextColor("accent");
+
+    auto& body = page->emplace<ui::Node>("music.body");
+    body.layout.dir = Dir::Row;
+    body.layout.gap = 14;
+    auto& left = body.emplace<ui::Node>("music.source");
+    left.layout.dir = Dir::Column;
+    left.layout.gap = 8;
+    w_.code = &left.emplace<ui::TextArea>("music.code", draft_.source);
+    w_.code->lua = true;
+    w_.code->onUndoPoint = [this] { remember(); };
+    w_.code->onChange = [this](const std::string& code) {
+        draft_.source = code;
+        changed();
+    };
+    w_.code->onSubmit = [this](const auto&) { request({Action::Preview}); };
+    w_.code->onCancel = [this] {
+        if (!playing_.empty() || (job_ && job_->request.action == Action::Preview))
+            stop();
+        else
+            panel_.close();
+    };
+
+    auto& stats = row(left, "music.stats", 21);
+    w_.summary = &label(stats, "music.summary", "", true);
+    w_.summary->layout.width = SizeRule::fraction();
+    w_.cost = &button(stats, "music.cost", "", [this] { costs(); }, 172);
+    w_.cost->quiet = true;
+    w_.phrase = &left.emplace<MusicPhrase>();
+    w_.phrase->onListen = [this](int event, int line) {
+        jump(line);
+        request({Action::Preview, event});
+    };
+
+    auto& right = body.emplace<ui::Node>("music.settings");
+    right.layout.dir = Dir::Column;
+    right.layout.width = SizeRule::fixed(248);
+    right.layout.gap = 8;
+    auto& target = row(right, "music.target.row", 26);
+    w_.info = &label(target, "music.place", "");
+    w_.info->layout.width = SizeRule::fraction();
+    w_.target = &button(target, "music.target", "", [this] { destination(); }, 158);
+    auto& length = row(right, "music.length.row", 26);
+    label(length, "music.length.label", "Length in beats", true).layout.width =
+        SizeRule::fraction();
+    w_.length = &length.emplace<ui::TextField>("music.length", draft_.length);
+    w_.length->layout.width = SizeRule::fixed(100);
+    w_.length->onChange = [this](const std::string& value) {
+        remember();
+        draft_.length = value;
+        changed();
+    };
+    auto& seed = row(right, "music.seed.row", 26);
+    label(seed, "music.seed.label", "Seed", true).layout.width = SizeRule::fraction();
+    w_.seed = &seed.emplace<ui::TextField>("music.seed", draft_.seed);
+    w_.seed->layout.width = SizeRule::fixed(100);
+    w_.seed->onChange = [this](const std::string& value) {
+        remember();
+        draft_.seed = value;
+        changed();
+    };
+    w_.length->onSubmit = w_.seed->onSubmit = [this](const auto&) { request({Action::Preview}); };
+    auto& roll = button(
+        seed, "music.vary", "Vary",
+        [this] {
+            int n = 0;
+            if (!parse(draft_.seed, n) || n < 0 || n == std::numeric_limits<int>::max()) n = 0;
+            remember();
+            draft_.seed = std::to_string(n + 1);
+            w_.seed->setText(draft_.seed);
+            changed();
+            request({Action::Preview});
+        },
+        56);
+    roll.hint.name = "Try the next seed and listen";
+    label(right, "music.controls.label", "Controls", true).layout.height = SizeRule::fixed(20);
+    w_.controls = &right.emplace<ui::ScrollView>("music.controls");
+    w_.controls->content().layout.gap = 5;
+    label(right, "music.live.label", "Playable instrument", true).layout.height =
+        SizeRule::fixed(20);
+    w_.voice = &button(right, "music.voice", "", [this] { voices(); });
+    w_.voice->layout.height = SizeRule::fixed(26);
+    w_.live = &button(right, "music.live", "Make playable…", [this] { live(); });
+    w_.live->layout.height = SizeRule::fixed(30);
+    w_.status = &label(*page, "music.status", "");
+    w_.status->layout.height = SizeRule::fixed(20);
+    panel_.root().onShortcut = [this](const ui::KeyEvent& e) { return shortcut(e); };
+    panel_.open(std::move(page), [this] { closed(); });
+    panel_.root().focus(w_.code);
+    follow();
+    if (!publishing()) schedule(Clock::now());
+    refresh();
+    return {};
+}
+
+void MusicEditor::closed() {
+    panel_.root().onShortcut = {};
+    w_ = {};
+    knobs_ = {};
+    due_.reset();
+    if (!publishing()) stop();
+}
+
+void MusicEditor::refresh() {
+    if (!w_.code) return;
+    const bool busy = publishing();
+    const bool ready = !busy && !conflict_;
+    const bool playing = !playing_.empty() || (job_ && job_->request.action == Action::Preview);
+    const auto* track =
+        draft_.track && !conflict_ ? app_.head().tracks.find(*draft_.track) : nullptr;
+    auto title = draft_.name.empty() ? "Music code" : draft_.name;
+    w_.title->setText(title);
+    w_.title->setMark(draft_.dirty ? "Draft" : draft_.item ? "Take" : "New", "track-orange");
+    const auto position = app_.head().timeMap->barBeat(draft_.position);
+    w_.info->setText(
+        conflict_ ? "Target"
+                  : "Bar " + std::to_string(position.bar) + "." + std::to_string(position.beat) +
+                        (position.fraction > .0001 ? "+" + number(position.fraction, 2) : ""));
+    const auto target =
+        track ? (track->name.empty() ? draft_.track->str() : track->name) : "New track";
+    w_.target->setText(conflict_ ? "Changed" : target + (draft_.item ? "" : "…"));
+    enable(*w_.target, ready && !draft_.item);
+    w_.preview->setText(playing ? "Stop" : "Preview");
+    w_.preview->setTextColor(playing ? "playing" : "");
+    w_.write->setText(busy ? "Working…" : draft_.item ? "New take" : "Create item");
+    enable(*w_.write, ready && !draft_.source.empty());
+    enable(*w_.loop, ready);
+    enable(*w_.preview, (ready && !draft_.source.empty()) || playing);
+    enable(*w_.examples, !busy);
+    enable(*w_.menu, !busy);
+    enable(*w_.length, !draft_.item && !busy);
+    enable(*w_.seed, !busy);
+    const bool instrument = checked_ && !voice_.empty();
+    const auto count = instrument ? result_.find("instrument_nodes")->find(voice_)->asInt() : 0;
+    const auto maxNodes = instrument ? result_.find("live_node_limit")->asInt() : 0;
+    w_.voice->setText(instrument ? voice_ + "   ·   " + std::to_string(count) + " / " +
+                                       std::to_string(maxNodes)
+                                 : "No named instrument");
+    w_.voice->hint.name = "Choose a named voice. The numbers show its nodes and the live limit.";
+    w_.voice->setTextColor(count > maxNodes ? "meter-hot" : "");
+    enable(*w_.voice, ready && instrument);
+    enable(*w_.live, ready && instrument && count <= maxNodes);
+    enable(*w_.cost, checked_ && !busy && result_.find("voice_costs") &&
+                         result_.find("voice_costs")->size() > 0);
+    std::string line = alert_.empty() ? status_ : alert_;
+    if (conflict_)
+        line = "The project, branch or active take changed. Use Draft to keep a copy or reload.";
+    else if (line.empty()) {
+        if (count > maxNodes)
+            line = "This voice needs fewer nodes to play live. The offline score is unchanged.";
+        else if (draft_.modified)
+            line = "This take has edits. A new take keeps them on the previous take.";
+        else if (str(result_, "kind") == "midi")
+            line = "MIDI preview uses a reference voice. The written notes play through the track.";
+        else
+            line =
+                "Ctrl+Enter to preview    •    Preview bypasses track effects    •    Double-click "
+                "a control to reset";
+    }
+    w_.status->hint.name = ui::shortcutLabel(line);
+    w_.status->setText(w_.status->hint.name);
+}
+
+void MusicEditor::controls(const Value& list) {
+    if (!w_.controls) return;
+    // Keeping the same widgets while a slider is down preserves mouse capture
+    // across a quick check and avoids resetting the controls' scroll position.
+    auto definitions = list;
+    for (auto& x : definitions.asArray()) x["value"] = 0;
+    const bool rebuild = definitions != knobs_;
+    auto& group = w_.controls->content();
+    if (rebuild) {
+        group.clear();
+        knobs_ = std::move(definitions);
+        if (list.size() == 0) {
+            auto& text = group.emplace<ui::TextBlock>(
+                "music.knobs.help", "Declare a knob or control in the score to adjust it here.",
+                ui::Font::Ui, "small", "ink-quiet");
+            text.layout.height = SizeRule::content();
+        }
+    }
+    int index = 0;
+    for (const auto& c : list.asArray()) {
+        const auto id = "music.ctrl." + std::to_string(++index);
+        const std::string name = str(c, "name");
+        const double low = c.find("minimum")->asDouble(), high = c.find("maximum")->asDouble();
+        const double initial = c.find("initial")->asDouble(), value = c.find("value")->asDouble();
+        const auto normalized = [low, high](double x) {
+            if (std::isfinite(high - low)) return (x - low) / (high - low);
+            return (x * .5 - low * .5) / (high * .5 - low * .5);
+        };
+        if (rebuild) {
+            auto& caption = row(group, (id + ".row").c_str(), 23);
+            label(caption, id + ".label", name, true).layout.width = SizeRule::fraction();
+            auto& field = caption.emplace<ui::TextField>(id + ".value");
+            field.layout.width = SizeRule::fixed(86);
+            auto& knob = group.emplace<ui::Slider>(id);
+            knob.layout.height = SizeRule::fixed(22);
+            knob.wheel = false;
+            knob.setDefault(normalized(initial));
+            knob.hint.name = name + "    " + number(low) + " to " + number(high);
+            auto set = [this, name, initial](double v) {
+                if (initial == v)
+                    draft_.values.erase(name);
+                else
+                    draft_.values[name] = v;
+                // Keep hidden and temporarily renamed controls recoverable.
+                // Evict only unused names if the draft outgrows the score limit.
+                if (draft_.values.size() > 64) {
+                    const auto& current = knobs_.asArray();
+                    std::erase_if(draft_.values, [&](const auto& pair) {
+                        return std::none_of(current.begin(), current.end(), [&](const Value& row) {
+                            return str(row, "name") == pair.first;
+                        });
+                    });
+                }
+                changed();
+            };
+            knob.onChange = [this, low, high, initial, &field, &knob, set](double v,
+                                                                           ui::Gesture g) {
+                if (g == ui::Gesture::Begin) {
+                    dragging_ = false;
+                    return;
+                }
+                if (g != ui::Gesture::End) {
+                    if (!dragging_) remember();
+                    dragging_ = true;
+                    const double actual =
+                        v == knob.defaultValue() ? initial : std::lerp(low, high, v);
+                    field.setText(number(actual, 5));
+                    set(actual);
+                }
+                if ((g == ui::Gesture::End || g == ui::Gesture::Set) &&
+                    std::exchange(dragging_, false))
+                    request({Action::Preview});
+            };
+            field.onBlur = field.onSubmit = [this, low, high, normalized, &knob, &field,
+                                             set](const std::string& text) {
+                const auto current = std::lerp(low, high, knob.value());
+                if (text == number(current, 5)) return;
+                double n = 0;
+                if (!parse(text, n) || n < low || n > high) {
+                    field.setText(number(current, 5));
+                    return status("Choose a number from " + number(low) + " to " + number(high));
+                }
+                remember();
+                knob.setValue(normalized(n));
+                field.setText(number(n, 5));
+                set(n);
+            };
+        }
+        auto& field = *static_cast<ui::TextField*>(group.find(id + ".value"));
+        auto& knob = *static_cast<ui::Slider*>(group.find(id));
+        if (!knob.dragging()) knob.setValue(normalized(value));
+        if (panel_.root().focused() != &field) field.setText(number(value, 5));
+    }
+    if (rebuild) group.relayout();
+}
+
+void MusicEditor::jump(int line) {
+    auto& text = draft_.source;
+    std::size_t pos = 0;
+    while (line-- > 1 && pos < text.size()) {
+        const auto end = text.find('\n', pos);
+        pos = end == text.npos ? text.size() : end + 1;
+    }
+    panel_.root().focus(w_.code);
+    w_.code->setCaret(pos);
+}
+
+void MusicEditor::popup(ui::Node& anchor, std::vector<ui::MenuItem> items) {
+    panel_.root().openPopup(
+        ui::makeMenu("music.menu", std::move(items), [this] { panel_.root().closePopup(); }),
+        anchor.bounds(), ui::Placement::Below);
+}
+
+void MusicEditor::replace(std::function<void()> change) {
+    if (!draft_.dirty) return change();
+    auto confirm = std::make_unique<ui::Node>("music.confirm");
+    confirm->layout.dir = Dir::Column;
+    confirm->layout.width = SizeRule::fixed(378);
+    confirm->layout.height = SizeRule::fixed(126);
+    confirm->layout.padding = ui::Insets::all(14);
+    confirm->layout.gap = 7;
+    label(*confirm, "music.confirm.title", "Discard this draft?", true);
+    label(*confirm, "music.confirm.about", "The changes have not been written to a take.");
+    auto& buttons = row(*confirm, "music.confirm.buttons", 28);
+    button(buttons, "music.keep", "Keep editing", [this] { panel_.root().closePopup(); });
+    const auto revision = revision_;
+    button(buttons, "music.discard", "Discard draft", [this, change = std::move(change), revision] {
+        panel_.root().closePopup();
+        if (revision == revision_ && !publishing()) change();
+    });
+    panel_.root().openPopup(std::move(confirm), w_.menu->bounds(), ui::Placement::Center);
+}
+
+void MusicEditor::setSource(std::string text, std::string title) {
+    if (!w_.code || publishing()) return;
+    remember();
+    draft_.values.clear();
+    draft_.name = std::move(title);
+    draft_.source = std::move(text);
+    w_.code->setText(draft_.source);
+    w_.code->setCaret(0);
+    panel_.root().focus(w_.code);
+    voice_.clear();
+    controls(Value::array());
+    changed();
+    schedule(Clock::now());
+}
+
+void MusicEditor::destination() {
+    if (draft_.item || !valid()) return;
+    std::vector<ui::MenuItem> items;
+    auto choose = [this](std::optional<model::Id> id) {
+        if (draft_.item || !valid() || publishing()) return;
+        draft_.track = id;
+        refresh();
+    };
+    items.push_back(entry("New track", [choose] { choose({}); }));
+    items.back().checked = !draft_.track;
+    for (const auto& t : app_.head().tracks) {
+        if (t.value->type != model::StripType::Channel) continue;
+        items.push_back(entry(
+            t.value->name.empty() ? t.id.str() : t.value->name, [choose, id = t.id] { choose(id); },
+            !t.value->freeze));
+        items.back().checked = draft_.track == t.id;
+    }
+    popup(*w_.target, std::move(items));
+}
+
+void MusicEditor::examples() {
+    if (examples_.isNull()) {
+        auto result = bus_.execute({"music.examples", Value::object(), kOrigin});
+        if (!result) return status(result.error().message);
+        examples_ = std::move((*result)["examples"]);
+    }
+    std::vector<ui::MenuItem> items;
+    for (const auto& e : examples_.asArray()) {
+        auto option = entry(str(e, "name"), [this, &e] {
+            replace([this, &e] { setSource(str(e, "source"), str(e, "name")); });
+        });
+        option.shortcut = str(e, "about");
+        items.push_back(std::move(option));
+    }
+    items.push_back(
+        entry("Blank score", [this] { replace([this] { setSource({}, "Untitled"); }); }));
+    popup(*w_.examples, std::move(items));
+}
+
+void MusicEditor::fresh() {
+    draft_.dirty = false;
+    panel_.close();
+    draft_ = {};
+}
+
+void MusicEditor::menu() {
+    std::vector<ui::MenuItem> items;
+    items.push_back(entry("Start a new item", [this] {
+        replace([this] {
+            const auto [position, length] = range ? range() : std::pair{0., 4.};
+            draft_.dirty = false;
+            if (auto st = create(selectedTrack(), position, length); !st)
+                status(st.error().message);
+        });
+    }));
+    items.push_back(entry("Keep code on a new track", [this] {
+        Draft copy = draft_;
+        copy.project = app_.projectGeneration();
+        copy.branch = app_.versions().branch();
+        copy.track.reset();
+        copy.item.reset();
+        copy.take.reset();
+        if (conflict_ && range) copy.position = std::max(0., range().first);
+        copy.dirty = true;
+        copy.modified = false;
+        load(std::move(copy));
+    }));
+    items.push_back(entry(
+        "Reload active take",
+        [this] {
+            replace([this] {
+                if (!draft_.item || draft_.project != app_.projectGeneration())
+                    return status("The original project has closed.");
+                auto d = read(draft_.item->str());
+                if (d)
+                    load(std::move(*d));
+                else
+                    status(d.error().message);
+            });
+        },
+        draft_.item && draft_.project == app_.projectGeneration()));
+    if (conflict_ && draft_.item && draft_.project == app_.projectGeneration()) {
+        items.push_back(entry("Use this code on the active take", [this] {
+            if (!draft_.item || draft_.project != app_.projectGeneration()) return;
+            auto next = read(draft_.item->str());
+            if (!next) return status(next.error().message);
+            next->values = draft_.values;
+            next->source = draft_.source;
+            next->seed = draft_.seed;
+            next->dirty = true;
+            load(std::move(*next));
+        }));
+    }
+    items.push_back(entry("Discard and close", [this] { replace([this] { fresh(); }); }));
+    popup(*w_.menu, std::move(items));
+}
+
+void MusicEditor::voices() {
+    std::vector<ui::MenuItem> items;
+    for (const auto& name : result_.find("instruments")->asArray()) {
+        auto option = entry(name.asString(), [this, text = name.asString()] {
+            voice_ = text;
+            refresh();
+        });
+        option.checked = name.asString() == voice_;
+        items.push_back(std::move(option));
+    }
+    popup(*w_.voice, std::move(items));
+}
+
+void MusicEditor::live() {
+    popup(*w_.live, {entry("New instrument track", [this] { request({Action::Keyboard}); }),
+                     entry(
+                         "New track with piano-roll notes", [this] { request({Action::Phrase}); },
+                         result_.find("events")->asInt() > 0),
+                     entry("Save instrument to library", [this] { request({Action::Library}); })});
+}
+
+void MusicEditor::costs() {
+    std::vector<ui::MenuItem> entries;
+    const auto budget = result_.find("render_budget")->asDouble();
+    for (const auto& voice : result_.find("voice_costs")->asArray()) {
+        const int line = static_cast<int>(voice.find("line")->asInt());
+        const auto name = str(voice, "instrument");
+        auto item = entry((name.empty() ? "Voice" : name) + "    Line " + std::to_string(line),
+                          [this, line] { jump(line); });
+        item.shortcut = std::to_string(voice.find("events")->asInt()) + " events    " +
+                        number(100 * voice.find("node_samples")->asDouble() / budget, 3) + "%";
+        entries.push_back(std::move(item));
+    }
+    popup(*w_.cost, std::move(entries));
+}
+
+void MusicEditor::cancel() {
+    if (!job_) return;
+    // A completion can already be queued for this frame, including a preview
+    // which won the device slot. Pick up its label so Stop still owns it.
+    if (job_->request.action == Action::Preview) {
+        auto job = bus_.jobs().status(job_->id);
+        if (job && job->find("result")) playing_ = str(*job->find("result"), "audition");
+    }
+    (void)bus_.jobs().cancel(job_->id);
+    bus_.jobs().release(job_->id);
+    job_.reset();
+}
+
+void MusicEditor::stop() {
+    if (!publishing()) cancel();
+    if (!playing_.empty() && app_.auditionStatus().path == playing_)
+        (void)bus_.execute({"audition.stop", Value::object(), kOrigin});
+    playing_.clear();
+    animation_.reset();
+    if (w_.phrase) w_.phrase->setPlayhead(-1);
+    refresh();
+}
+
+bool MusicEditor::shortcut(const ui::KeyEvent& e) {
+    if (!(e.mods & ui::kCtrl) || (e.mods & ui::kAlt)) return false;
+    if (e.key == SDLK_Z || e.key == SDLK_Y) {
+        restore(e.key == SDLK_Y || (e.mods & ui::kShift));
+        return true;
+    }
+    if (e.key == SDLK_RETURN || e.key == SDLK_KP_ENTER) {
+        if (!e.repeat) {
+            panel_.root().focus(w_.code);  // commit any active numeric field
+            request({Action::Preview});
+        }
+        return true;
+    }
+    return false;
+}
+
+void MusicEditor::remember() {
+    if (!w_.code) return;
+    undo_.push_back({draft_, w_.code->caret()});
+    if (undo_.size() > 100) undo_.erase(undo_.begin());
+    redo_.clear();
+}
+void MusicEditor::restore(bool redo) {
+    if (!w_.code) return;
+    panel_.root().focus(w_.code);
+    auto& from = redo ? redo_ : undo_;
+    auto& to = redo ? undo_ : redo_;
+    if (from.empty()) return;
+    to.push_back({draft_, w_.code->caret()});
+    auto edit = std::move(from.back());
+    from.pop_back();
+    if (draft_.item) edit.content.length = draft_.length;
+    static_cast<Content&>(draft_) = std::move(edit.content);
+    w_.code->setText(draft_.source);
+    w_.code->setCaret(edit.caret);
+    w_.length->setText(draft_.length);
+    w_.seed->setText(draft_.seed);
+    changed();
+    schedule(Clock::now());
+}
+
+void MusicEditor::changed() {
+    ++revision_;
+    alert_.clear();
+    draft_.dirty = !clean_ || *clean_ != static_cast<const Content&>(draft_);
+    schedule(Clock::now() + std::chrono::milliseconds(180));
+}
+void MusicEditor::schedule(Clock::time_point when) {
+    if (!publishing()) cancel();
+    checked_ = false;
+    status_.clear();
+    const bool blank = draft_.source.empty();
+    due_ = conflict_ || blank ? std::nullopt : std::optional(when);
+    if (w_.code) {
+        w_.code->setMarks({});
+        w_.phrase->setScore({});
+        w_.summary->setText(conflict_ ? "Not checked" : blank ? "Start a score" : "Checking…");
+        w_.cost->setText({});
+        if (blank) status_ = "Try note(0, 'C4', 1) or choose Examples to hear a complete phrase.";
+    }
+    refresh();
+}
+
+void MusicEditor::request(Request r) {
+    if (publishing() || !w_.code) return;
+    follow();
+    if (conflict_ || draft_.source.empty()) return;
+    // A write owns its own revision immediately, even if a check was in
+    // flight. A later edit schedules a new check, never cancels a write.
+    if (r.action == Action::Preview && loop_ && r.event == 0)
+        cancel();
+    else
+        stop();
+    alert_.clear();
+    due_.reset();
+    run(r);
+}
+
+void MusicEditor::run(Request r) {
+    if (!valid()) return follow();
+    double length = 0;
+    int seed = 0;
+    if (!parse(draft_.seed, seed) || seed < 0) {
+        w_.summary->setText("Invalid seed");
+        return status("Enter a whole seed between 0 and 2147483647.");
+    }
+    if (!parse(draft_.length, length) || length <= 0 || length > 4096) {
+        w_.summary->setText("Invalid length");
+        return status("Choose a length above zero, up to 4096 quarter beats.");
+    }
+    auto args = Value::object({{"source", draft_.source}, {"seed", seed}, {"job", true}});
+    if (draft_.item)
+        args["item"] = draft_.item->str();
+    else {
+        args["position"] = draft_.position;
+        args["length"] = length;
+    }
+    args["recall"] = true;
+    if (!draft_.values.empty()) {
+        args["controls"] = Value::object();
+        for (const auto& [name, value] : draft_.values) args["controls"][name] = value;
+    }
+    std::string command;
+    switch (r.action) {
+        case Action::Check:
+            command = "music.check";
+            args["outline"] = true;
+            break;
+        case Action::Preview:
+            command = "music.preview";
+            args["play"] = true;
+            args["loop"] = loop_ && r.event == 0;
+            if (r.event > 0) args["event"] = r.event;
+            status_ = "Rendering preview…";
+            break;
+        case Action::Write:
+            command = "music.write";
+            if (!draft_.item) {
+                if (draft_.track)
+                    args["track"] = draft_.track->str();
+                else
+                    args["new_track"] = true;
+                if (!draft_.name.empty()) args["name"] = draft_.name;
+            }
+            status_ = "Writing a performance…";
+            break;
+        default:
+            command = "music.instrument";
+            args["target"] = r.action == Action::Library ? "library" : "track";
+            args["instrument"] = voice_;
+            args["copy_notes"] = r.action == Action::Phrase;
+            status_ = "Building " + voice_ + "…";
+            break;
+    }
+    auto result = bus_.execute({command, std::move(args), kOrigin});
+    if (!result) return fail(cmd::encodeError(result.error(), cmd::ErrorFormat::Rpc));
+    job_ = Job{str(*result, "job"), r, revision_};
+    refresh();
+}
+
+void MusicEditor::fail(const Value& error) {
+    if (!w_.code) {
+        alert_ = str(error, "message");
+        if (actions_.onError) actions_.onError("Music code: " + alert_);
+        return;
+    }
+    const auto text = str(error, "message");
+    const auto hint = str(error, "hint");
+    if (const auto* line = error.find("line"); line && line->isInt() && line->asInt() > 0) {
+        const auto* column = error.find("column");
+        w_.code->setMarks({{static_cast<int>(line->asInt()),
+                            column ? std::max(1, static_cast<int>(column->asInt())) : 1, text}});
+    }
+    if (!checked_) w_.summary->setText("Check the score");
+    alert_ = text + (hint.empty() ? "" : "    " + hint);
+    status(alert_);
+}
+
+void MusicEditor::checked(const Value& report) {
+    const auto& list = *report.find("controls");
+    result_ = report;
+    checked_ = true;
+    controls(list);
+    const auto& names = report.find("instruments")->asArray();
+    if (std::none_of(names.begin(), names.end(),
+                     [this](const auto& s) { return s.asString() == voice_; }))
+        voice_ = names.empty() ? "" : names.front().asString();
+    origin_ = report.find("position")->asDouble();
+    w_.phrase->setScore(report);
+    w_.code->setMarks({});
+    const bool midi = str(report, "kind") == "midi";
+    const auto count = report.find("events")->asInt();
+    w_.summary->setText((midi ? "MIDI    " : "Audio    ") + std::to_string(count) +
+                        (count == 1 ? " note    " : " notes    ") +
+                        number(report.find("seconds")->asDouble(), 4) + " s");
+    const double pct =
+        100 * report.find("node_samples")->asDouble() / report.find("render_budget")->asDouble();
+    w_.cost->setText(number(pct, 3) + "% of render budget");
+    w_.cost->setTextColor(pct > 100 ? "meter-hot" : "");
+    w_.cost->hint.name = "Cost by voice. Choose a voice to find its source.";
+    if (count == 0)
+        status("Ready to make playable. Add play() to hear a phrase or write a take.");
+    else if (!report.find("renderable")->asBool())
+        status(midi ? "Too large for preview. You can still write the MIDI notes."
+                    : "Over the render budget. Click the cost to find expensive voices.");
+    else
+        refresh();
+}
+
+void MusicEditor::completed(const Job& job, const Value& result) {
+    switch (job.request.action) {
+        case Action::Check:
+            if (w_.code) checked(result);
+            break;
+        case Action::Preview: {
+            playing_ = str(result, "audition");
+            const auto* solo = result.find("solo");
+            solo_ = solo ? solo->find("beat")->asDouble() : 0;
+            const double peak = result.find("peak")->asDouble();
+            std::string info =
+                solo ? "Dry note    Line " + std::to_string(solo->find("line")->asInt())
+                : result.find("reference_voice")->asBool() ? "MIDI reference voice"
+                                                           : "Full score";
+            info +=
+                peak == 0 ? "    Silent" : "    Peak " + number(20 * std::log10(peak), 3) + " dBFS";
+            if (peak > 1) info += "    Above full scale";
+            if (result.find("truncated")->asBool()) info += "    Preview shortened";
+            status(info);
+            break;
+        }
+        case Action::Write: {
+            if (draft_.project != app_.projectGeneration() ||
+                draft_.branch != app_.versions().branch())
+                return follow();
+            auto next = read(str(result, "item"));
+            if (!next || !next->take || next->take->str() != str(result, "take"))
+                return status("Written. The active take has since changed.");
+            const bool item = draft_.item.has_value();
+            clean_ = *next;
+            const bool revised = job.revision != revision_;
+            if (revised) {
+                next->source = draft_.source;
+                next->values = draft_.values;
+                next->seed = draft_.seed;
+                next->dirty = true;
+            }
+            draft_ = std::move(*next);
+            ++revision_;
+            conflict_ = false;
+            takeRev_ = sourceRev_ = itemRev_ = 0;
+            if (revised)
+                status("Previous revision written. Your newer edits are still in the draft.");
+            else if (str(result, "kind") == "midi" && !item)
+                status("MIDI item created. Add a track instrument to play the notes.");
+            else
+                status(item ? "New take active. The previous take is still available."
+                            : "Item created. Write again to add another take.");
+            break;
+        }
+        default: {
+            std::string info = job.request.action == Action::Library
+                                   ? "Saved " + voice_ + " to the instrument library."
+                                   : "Created instrument track for " + voice_ + ".";
+            if (const auto* notes = result.find("notes"))
+                info += "    " + std::to_string(notes->asInt()) + " notes copied.";
+            if (const auto* warnings = result.find("warnings"))
+                for (const auto& warning : warnings->asArray()) info += "    " + warning.asString();
+            if (openEditor && w_.code)
+                if (auto fx = model::Id::parse(str(result, "fx")))
+                    if (auto opened = openEditor(*fx); !opened)
+                        info += "    " + opened.error().message;
+            status(info);
+        }
+    }
+}
+
+void MusicEditor::poll() {
+    if (!job_) return;
+    auto work = bus_.jobs().status(job_->id);
+    if (work && str(*work, "status") == "running") return;
+    auto finished = std::move(*job_);
+    bus_.jobs().release(job_->id);
+    job_.reset();
+    if (!checked_ && finished.request.action != Action::Check && w_.code && !conflict_)
+        due_ = Clock::now();
+    if (!work) return fail(cmd::encodeError(work.error(), cmd::ErrorFormat::Rpc));
+    if (const auto* error = work->find("error")) {
+        if (finished.request.action != Action::Check && finished.revision == revision_)
+            alert_ = str(*error, "message");
+        return fail(*error);
+    }
+    if (str(*work, "status") == "done") return completed(finished, *work->find("result"));
+    status("Cancelled");
+}
+
+void MusicEditor::sync(Clock::time_point now) {
+    poll();
+    if (!w_.code) return;
+    follow();
+    if (due_ && now >= *due_ && !job_) {
+        due_.reset();
+        if (!conflict_) run({Action::Check});
+    }
+    w_.phrase->setLine(w_.code->caretLineColumn().first);
+    const auto hover = panel_.root().hovered();
+    const auto& hint = hover ? hover->hint.name : std::string();
+    if (alert_.empty() && !conflict_)
+        w_.status->setText(hint.empty() ? w_.status->hint.name : hint);
+    if (playing_.empty()) return;
+    const auto audition = app_.auditionStatus();
+    if (audition.path != playing_) {
+        playing_.clear();
+        animation_.reset();
+        w_.phrase->setPlayhead(-1);
+        return refresh();
+    }
+    const auto& map = *app_.head().timeMap;
+    w_.phrase->setPlayhead(map.beatAt(map.secondsAt(origin_ + solo_) + audition.position) -
+                           origin_);
+    animation_ = now + std::chrono::milliseconds(25);
+}
+std::optional<MusicEditor::Clock::time_point> MusicEditor::nextDeadline() const {
+    if (!w_.code) return {};
+    return job_ ? animation_ : due_ ? due_ : animation_;
+}
+}  // namespace supple::gui

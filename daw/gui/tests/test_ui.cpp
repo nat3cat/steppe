@@ -1040,6 +1040,214 @@ TEST_CASE("text area replacement preserves the UTF-8 caret column") {
     CHECK(area.caretLineColumn() == std::pair{1, 3});  // same code-point column
 }
 
+namespace {
+
+// The syntax colours' tokens, each with the colour given here.
+Theme syntaxTheme(const Theme& base, const std::string& only, const std::string& hex) {
+    std::string colors;
+    for (const char* token :
+         {"track-violet", "track-teal", "track-orange", "track-blue", "ink-quiet"})
+        if (only.empty() || only == token)
+            colors += (colors.empty() ? "\"" : ", \"") + std::string(token) + "\": \"" + hex + "\"";
+    const auto doc = requireValue(
+        json::parse("{\"schema\": \"supple.theme/1.0\", \"colors\": {" + colors + "}}"));
+    return requireValue(Theme::fromJson(doc, base));
+}
+
+// A text area alone in the window, set up by `setup`, as it paints.
+gui::Image paintArea(const Theme& theme, const std::string& text, bool lua,
+                     const std::function<void(Root&, TextArea&)>& setup = {}) {
+    Root root(*fixture().window, fixture().fonts, theme);
+    auto content = std::make_unique<Node>("root");
+    content->layout.dir = Layout::Dir::Column;
+    auto& area = content->emplace<TextArea>("area", text);
+    area.layout.height = SizeRule::fraction();
+    area.lineNumbers = false;
+    area.lua = lua;
+    root.setContent(std::move(content));
+    root.frame(false);
+    if (setup) setup(root, area);
+    root.frame(false);
+    CHECK(area.lua == lua);
+    return root.readBack();
+}
+
+// `text` (ASCII) with every character that is not drawn in `token` as a dot:
+// the cells whose pixels change with that token's colour.
+std::string drawnIn(const std::string& token, const std::string& text) {
+    const Theme dark = Theme::dark();
+    const gui::Image a = paintArea(syntaxTheme(dark, token, "#ff0000"), text, true);
+    const gui::Image b = paintArea(syntaxTheme(dark, token, "#00ff00"), text, true);
+    REQUIRE(a.rgba.size() == b.rgba.size());
+    Canvas canvas(fixture().window->vg(), fixture().fonts, dark);
+    const float size = dark.type("mono");
+    const float cell = canvas.textWidth("M", Font::Mono, size), row = std::round(size * 1.5f);
+    const float ratio = static_cast<float>(a.width) / 320.0f;
+    std::string out;
+    int line = 0, column = 0;
+    for (const char ch : text) {
+        if (ch == '\n') {
+            out += ch;
+            ++line;
+            column = 0;
+            continue;
+        }
+        // The middle of the cell: a neighbour's edge may reach into the rest.
+        const float x = 6 + static_cast<float>(column++) * cell;
+        const float y = 6 + static_cast<float>(line) * row;
+        bool changed = false;
+        for (int py = static_cast<int>(y * ratio); py < static_cast<int>((y + row) * ratio); ++py)
+            for (int px = static_cast<int>((x + 2) * ratio);
+                 px < static_cast<int>((x + cell - 2) * ratio); ++px) {
+                REQUIRE(px < a.width);
+                REQUIRE(py < a.height);
+                const auto i = (static_cast<std::size_t>(py) * static_cast<std::size_t>(a.width) +
+                                static_cast<std::size_t>(px)) *
+                               4;
+                changed = changed || a.rgba[i] != b.rgba[i];
+            }
+        out += changed ? ch : '.';
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("a text area colours Lua tokens when asked") {
+    REQUIRE_GL();
+    const std::string source =
+        "local n = 0x1F + 2.5e-3 .. x\n"
+        "endless = play(\"a\\\"end\", 'b')\n"
+        "note{4} s:up (n) t[1] = nil\n"
+        "--[[ if 1\n"
+        "\"end\" ]] do\n"
+        "t = [=[ 7 ]]\n"
+        "end ]=] 8 -- for \"9\"\n"
+        "print(\"open\n"
+        "return";
+    CHECK(drawnIn("track-violet", source) ==
+          "local.......................\n"
+          ".............................\n"
+          "........................nil\n"
+          ".........\n"
+          ".........do\n"
+          "............\n"
+          "....................\n"
+          "...........\n"
+          "return");
+    CHECK(drawnIn("track-orange", source) ==
+          "..........0x1F...2.5e-3.....\n"
+          ".............................\n"
+          ".....4.............1.......\n"
+          ".........\n"
+          "...........\n"
+          "............\n"
+          "........8...........\n"
+          "...........\n"
+          "......");
+    CHECK(drawnIn("track-blue", source) ==
+          "............................\n"
+          "..........play...............\n"
+          "note......up...............\n"
+          ".........\n"
+          "...........\n"
+          "............\n"
+          "....................\n"
+          "print......\n"
+          "......");
+    CHECK(drawnIn("track-teal", source) ==
+          "............................\n"
+          "...............\"a\\\"end\"..'b'.\n"
+          "...........................\n"
+          ".........\n"
+          "...........\n"
+          "....[=[.7.]]\n"
+          "end.]=].............\n"
+          "......\"open\n"
+          "......");
+    CHECK(drawnIn("ink-quiet", source) ==
+          "............................\n"
+          ".............................\n"
+          "...........................\n"
+          "--[[.if.1\n"
+          "\"end\".]]...\n"
+          "............\n"
+          "..........--.for.\"9\"\n"
+          "...........\n"
+          "......");
+}
+
+TEST_CASE("a text area's Lua colours follow edits and leave the text alone") {
+    REQUIRE_GL();
+    const Theme dark = Theme::dark();
+    const std::string source = "local a = 1\nplay(a)";
+    const gui::Image plain = paintArea(dark, source, false);
+    CHECK(pixelDistance(plain, paintArea(dark, source, true)) > 0);
+    auto focus = [](Root& root, TextArea& area) { root.focus(&area); };
+    const gui::Image typed = paintArea(dark, source, true, [&](Root& root, TextArea& area) {
+        focus(root, area);
+        root.frame(false);  // coloured once before the edit
+        root.text("--[[");
+        CHECK(area.text() == "--[[" + source);
+    });
+    const gui::Image fresh =
+        paintArea(dark, "--[[" + source, true, [&](Root& root, TextArea& area) {
+            focus(root, area);
+            area.setCaret(4);
+        });
+    CHECK(pixelDistance(typed, fresh) == 0);
+    // Past the bound the text shows plain.
+    const std::string large = source + "\n" + std::string(TextArea::kLuaMaxBytes, ' ');
+    CHECK(pixelDistance(paintArea(dark, large, false), paintArea(dark, large, true)) == 0);
+}
+
+TEST_CASE("a text area's Lua colours move no glyph, mark, caret or selection") {
+    REQUIRE_GL();
+    const std::string source =
+        "local é界 = \"ü界…\" -- naïve 界 note\n"
+        "for i = 1, 16 do play(\"C4\", i * 0.25, { velocity = 0.5 }) wait(1) end\n"
+        "\tlead:note{'é', 2} return x";
+    const std::vector<std::function<void(Root&, TextArea&)>> states = {
+        {},
+        [](Root&, TextArea& area) {
+            area.lineNumbers = true;
+            area.setMarks({{1, 7, "unknown", true}, {2, 18, "late", false}});
+        },
+        [](Root& root, TextArea& area) {  // a selection across lines, from inside a token
+            root.focus(&area);
+            area.setCaret(2);
+            area.setCaret(area.text().find("play") + 2, true);
+        },
+        [](Root& root, TextArea& area) {  // scrolled sideways
+            root.focus(&area);
+            area.setCaret(area.text().find(" end\n") + 4);
+        },
+        [](Root& root, TextArea& area) {  // a composition inside a token
+            root.focus(&area);
+            area.setCaret(area.text().find("cal "));
+            area.onComposition("に1", 1);
+            area.invalidate();
+        },
+        [](Root& root, TextArea& area) {  // and at the end of the text
+            root.focus(&area);
+            area.setCaret(area.text().size());
+            area.onComposition("end", 3);
+            area.invalidate();
+        },
+    };
+    for (const Theme& base : {Theme::dark(), Theme::light()}) {
+        // With every syntax token in ink, only the placement could differ.
+        const Theme theme = syntaxTheme(base, "", base.name() == "dark" ? "#ebe6da" : "#1f1c18");
+        REQUIRE(theme.color("track-blue") == theme.color("ink"));
+        for (std::size_t i = 0; i < states.size(); ++i) {
+            CAPTURE(base.name());
+            CAPTURE(i);
+            CHECK(pixelDistance(paintArea(theme, source, false, states[i]),
+                                paintArea(theme, source, true, states[i])) == 0);
+        }
+    }
+}
+
 TEST_CASE("the pointer's shape is the cursor of the node under it, its parents or a drag") {
     if (!fixture().ok) return;
     Root root(*fixture().window, fixture().fonts, Theme::dark());

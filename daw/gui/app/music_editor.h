@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#pragma once
+
+#include <chrono>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+#include "app_actions.h"
+#include "floating_panel.h"
+
+namespace supple::ui {
+class TextArea;
+class TextField;
+class Toggle;
+class Label;
+class Button;
+class ScrollView;
+struct MenuItem;
+}  // namespace supple::ui
+
+namespace supple::gui {
+class MusicPhrase;
+
+// One pinned draft. It outlives the panel's widget tree. A project, branch or
+// active-take change never silently retargets a draft, even if ids are reused.
+class MusicEditor {
+  public:
+    MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& bus,
+                engine::EngineApp& app, UiState& state);
+    ~MusicEditor();
+    Status open(const std::string& item);
+    Status create(std::optional<model::Id> track, double position, double length);
+    void sync(std::chrono::steady_clock::time_point now);
+    std::optional<std::chrono::steady_clock::time_point> nextDeadline() const;
+    std::string draftKey() const;
+    std::function<Status(model::Id fx)> openEditor;
+    // The playhead (or loop start), in quarter beats, and the length of the loop or bar.
+    std::function<std::pair<double, double>()> range;
+    std::string jobId() const;
+
+  private:
+    using Clock = std::chrono::steady_clock;
+    using Value = json::Value;
+    struct Content {
+        std::string source, length = "4", seed = "1", name;
+        std::map<std::string, double> values;
+        bool operator==(const Content&) const = default;
+    };
+    struct Change {
+        Content content;
+        std::size_t caret = 0;
+    };
+    struct Draft : Content {
+        std::uint64_t project = 0;
+        std::string branch;
+        std::optional<model::Id> track, item, take;
+        double position = 0;
+        bool dirty = false, modified = false;
+    };
+    struct Widgets {
+        ui::Label *title = nullptr, *info = nullptr, *status = nullptr, *summary = nullptr;
+        ui::Button *target = nullptr, *preview = nullptr, *write = nullptr, *voice = nullptr,
+                   *live = nullptr, *examples = nullptr, *menu = nullptr, *cost = nullptr;
+        ui::TextArea* code = nullptr;
+        ui::TextField *length = nullptr, *seed = nullptr;
+        ui::ScrollView* controls = nullptr;
+        ui::Toggle* loop = nullptr;
+        MusicPhrase* phrase = nullptr;
+    } w_;
+    enum class Action { Check, Preview, Write, Library, Keyboard, Phrase };
+    struct Request {
+        Action action = Action::Check;
+        int event = 0;
+    };
+    struct Job {
+        std::string id;
+        Request request;
+        std::uint64_t revision;
+    };
+
+    Status show();
+    void closed();
+    void load(Draft draft);
+    void setSource(std::string text, std::string title);
+    void replace(std::function<void()> change);
+    void fresh();
+    std::optional<model::Id> selectedTrack() const;
+    Result<Draft> read(const std::string& item);
+    bool valid() const;
+    void follow();
+    void refresh();
+    void controls(const Value& list);
+    void jump(int line);
+    void popup(ui::Node& anchor, std::vector<ui::MenuItem> items);
+    void destination();
+    void examples();
+    void menu();
+    void voices();
+    void live();
+    void costs();
+
+    bool publishing() const;
+    bool shortcut(const ui::KeyEvent& e);
+    void remember();
+    void restore(bool redo);
+    void changed();
+    void schedule(Clock::time_point when);
+    void request(Request request);
+    void run(Request request);
+    void stop();
+    void cancel();
+    void poll();
+    void checked(const Value& report);
+    void completed(const Job& job, const Value& result);
+    void fail(const Value& error);
+    void status(std::string message);
+
+    FloatingPanel& panel_;
+    AppActions& actions_;
+    cmd::Dispatcher& bus_;
+    engine::EngineApp& app_;
+    UiState& state_;
+    Draft draft_;
+    std::optional<Content> clean_;
+    std::vector<Change> undo_, redo_;
+    std::string alert_;
+    std::uint64_t takeRev_ = 0, itemRev_ = 0, sourceRev_ = 0;
+    std::uint64_t revision_ = 0;
+    bool conflict_ = false, checked_ = false, dragging_ = false, loop_ = false;
+    std::optional<Job> job_;
+    std::optional<Clock::time_point> due_, animation_;
+    std::shared_ptr<const model::SessionTimeMap> tempo_;
+    std::shared_ptr<const model::ContextView> harmony_;
+    std::uint64_t version_ = 0;
+    double sampleRate_ = 0;
+    Value examples_, result_, knobs_;
+    std::string status_, voice_, playing_;
+    double origin_ = 0, solo_ = 0;
+};
+}  // namespace supple::gui

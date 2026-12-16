@@ -225,7 +225,8 @@ void FileActions::registerQuit(std::function<void()> quit, bool prompt) {
     actions_.addUi("ui.quit", "File: quit", [this, quit = std::move(quit), prompt] {
         // A popup only holds interactive quits that may need a discard decision.
         const bool idle = !(app_.engine() && app_.engine()->recording()) && !dirty() &&
-                          !(capture_ && (capture_->lit() || capture_->kept()));
+                          !(capture_ && (capture_->lit() || capture_->kept())) &&
+                          musicDraft().empty();
         if (!prompt || idle || !root_.popupOpen()) confirmDiscard("Quit?", quit, prompt);
     });
 }
@@ -245,7 +246,8 @@ std::function<void(DialogLifetime::Paths)> FileActions::guardDialog(
     // would lose): a capture begun, or a take refused, while the dialog is
     // open needs the question again (review round 170 F1).
     const std::string take = opening ? keptTake() : std::string();
-    return dialogs_.guard(post_, [this, generation, version, branch, take, opening,
+    const std::string draft = opening ? musicDraft() : std::string();
+    return dialogs_.guard(post_, [this, generation, version, branch, take, draft, opening,
                                   done = std::move(done)](auto paths) {
         if (paths.empty()) return;
         auto current = [this, generation] { return currentProject(generation); };
@@ -254,9 +256,10 @@ std::function<void(DialogLifetime::Paths)> FileActions::guardDialog(
             // A replacement can also happen while the renewed prompt is open.
             if (current()) done(paths);
         };
-        if (opening && (app_.head().version != version || app_.versions().branch() != branch ||
-                        (app_.engine() && app_.engine()->recording()) ||
-                        (capture_ && (capture_->lit() || keptTake() != take))))
+        if (opening &&
+            (app_.head().version != version || app_.versions().branch() != branch ||
+             (app_.engine() && app_.engine()->recording()) ||
+             (capture_ && (capture_->lit() || keptTake() != take)) || newMusicDraft(draft)))
             confirmDiscard("Open another project?", std::move(complete));
         else
             complete();
@@ -653,14 +656,16 @@ void FileActions::checked(const std::string& what, json::Value args,
     const auto version = app_.head().version;
     const auto branch = app_.versions().branch();
     const std::string take = keptTake();
+    const std::string draft = musicDraft();
     json::Value again = args;
-    safeLoad_->check(std::move(args), [this, what, generation, version, branch, take,
+    safeLoad_->check(std::move(args), [this, what, generation, version, branch, take, draft,
                                        again = std::move(again),
                                        then = std::move(then)](const json::Value& found) {
         if (!currentProject(generation)) return false;
         const bool changed = app_.head().version != version || app_.versions().branch() != branch ||
                              (app_.engine() && app_.engine()->recording()) ||
-                             (capture_ && (capture_->lit() || keptTake() != take));
+                             (capture_ && (capture_->lit() || keptTake() != take)) ||
+                             newMusicDraft(draft);
         if (!changed) return then(found);
         post_([this, generation, what, again, then] {
             if (!currentProject(generation)) return;
@@ -962,7 +967,8 @@ struct FileActions::DiscardRequest {
     std::function<void()> then;
     std::uint64_t generation, version;
     std::string branch;
-    std::string take;  // the kept take it was asked about (CaptureControl::takeKey)
+    std::string take;   // the kept take it was asked about (CaptureControl::takeKey)
+    std::string draft;  // the music draft's revision it was asked about (setMusicDraft)
 };
 
 bool FileActions::finalize() {
@@ -979,13 +985,19 @@ bool FileActions::finalize() {
 
 std::string FileActions::keptTake() { return capture_ ? capture_->takeKey() : std::string(); }
 
+bool FileActions::newMusicDraft(const std::string& decided) const {
+    const std::string now = musicDraft();
+    return !now.empty() && now != decided;
+}
+
 bool FileActions::revalidateDiscard(const std::shared_ptr<DiscardRequest>& request) {
     // A stale request must not even stop recording in the replacement project.
     if (!currentProject(request->generation)) return false;
     const bool recording = app_.engine() && app_.engine()->recording();
     if (!finalize()) return false;
     if (recording || app_.head().version != request->version ||
-        app_.versions().branch() != request->branch || keptTake() != request->take) {
+        app_.versions().branch() != request->branch || keptTake() != request->take ||
+        newMusicDraft(request->draft)) {
         // The old decision did not cover these takes/edits. Ask even if an
         // intervening save made this revision clean, or capture was empty.
         showDiscard(request->what, request->then);
@@ -996,14 +1008,14 @@ bool FileActions::revalidateDiscard(const std::shared_ptr<DiscardRequest>& reque
 
 void FileActions::confirmDiscard(const std::string& what, std::function<void()> then, bool prompt) {
     if (!finalize()) return;
-    if (!prompt || (!dirty() && keptTake().empty())) return then();
+    if (!prompt || (!dirty() && keptTake().empty() && musicDraft().empty())) return then();
     showDiscard(what, std::move(then));
 }
 
 void FileActions::showDiscard(const std::string& what, std::function<void()> then) {
     auto request = std::make_shared<DiscardRequest>(
         DiscardRequest{what, std::move(then), app_.projectGeneration(), app_.head().version,
-                       app_.versions().branch(), keptTake()});
+                       app_.versions().branch(), keptTake(), musicDraft()});
     // A take whose commit was refused: what is lost, and that Cancel keeps it.
     // With nothing else unsaved there is nothing to save: the question is
     // only whether to go on and lose it, asked with the action's own verb
@@ -1012,11 +1024,22 @@ void FileActions::showDiscard(const std::string& what, std::function<void()> the
     const std::string lost = capture_ ? capture_->lostLine(unsaved) : std::string();
     std::string text = unsaved ? "The project has unsaved changes." : "";
     if (!lost.empty()) text += (text.empty() ? "" : " ") + lost;
+    // Music code lives in its editor, not the project: no save here keeps it.
+    const bool draft = !request->draft.empty();
+    if (draft) {
+        text += text.empty() ? "" : " ";
+        text +=
+            "Your music code has not been written as a take and may be lost. Cancel to go back "
+            "and write a take.";
+        if (unsaved) text += " Save project saves only the project changes, not this code.";
+    }
+    const std::string save = draft ? "Save project" : "Save";
     const std::string verb = what.substr(0, what.find_first_of(" ?"));
     auto form = std::make_unique<ui::Node>("file.confirm");
     form->layout.dir = ui::Layout::Dir::Column;
     form->layout.width = ui::SizeRule::fixed(420);
-    form->layout.height = ui::SizeRule::fixed(lost.empty() ? 130 : 160);
+    form->layout.height =
+        ui::SizeRule::fixed((lost.empty() ? 130.0f : 160.0f) + (draft ? 56.0f : 0.0f));
     form->layout.padding = ui::Insets::all(14);
     form->layout.gap = 10;
     form->emplace<ui::Label>("file.confirm.title", what, ui::Font::UiBold, "body");
@@ -1027,7 +1050,7 @@ void FileActions::showDiscard(const std::string& what, std::function<void()> the
     row.layout.gap = 8;
     // Each button copies what it needs first: closePopup destroys the button.
     if (unsaved)
-        row.emplace<ui::Button>("file.confirm.save", "Save", [this, request] {
+        row.emplace<ui::Button>("file.confirm.save", save, [this, request] {
             auto keep = request;
             root_.closePopup();
             if (!revalidateDiscard(keep)) return;

@@ -85,7 +85,7 @@ add_library(gui-app STATIC app/shell.cpp app/clip_context_edit.cpp app/take_foll
   app/midi_event_list.cpp app/appearance.cpp app/track_menu.cpp app/mouse_dialog.cpp app/selection_edit.cpp app/preferences.cpp app/audio_device.cpp app/timecode_dialog.cpp app/sync_dialog.cpp
   app/control_map.cpp app/learn_dialog.cpp app/help_actions.cpp app/help_support.cpp
   app/rack_controls.cpp app/rack_device.cpp app/rack_engine.cpp app/rack_face.cpp app/rack_labels.cpp app/rack_plugin_params.cpp app/rack_scene.cpp app/rack_space.cpp
-  app/rack_window.cpp)
+  app/music_editor.cpp app/music_phrase.cpp app/rack_window.cpp)
 target_include_directories(gui-app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(gui-app PUBLIC supple::gui-persistence supple::gui-service-watcher supple::gui-actions supple::gui-views supple::gui-ui supple::gui-platform
                       supple::engine supple::diagnostics supple::control-protocol supple::core-params supple::product-info SDL3::SDL3)
@@ -156,7 +156,7 @@ if(SUPPLE_BUILD_TESTS)
   # One CTest entry per file: the whole suite takes most of the timeout on
   # the slower CI runners.
   set(gui_app_sources tests/test_app.cpp tests/test_help.cpp tests/test_plugin_windows.cpp tests/test_gestures.cpp
-                      tests/test_midi_editor.cpp tests/test_fx_render.cpp tests/test_ruler.cpp tests/test_launcher.cpp tests/test_tcp_sends.cpp
+                      tests/test_midi_editor.cpp tests/test_music_editor.cpp tests/test_fx_render.cpp tests/test_ruler.cpp tests/test_launcher.cpp tests/test_tcp_sends.cpp
                       tests/test_mixer.cpp tests/test_racks.cpp tests/test_sync.cpp tests/test_side_panel.cpp)
   supple_add_tests(gui-app SOURCES ${gui_app_sources} DEPS supple::script-compiler LABELS gui SPLIT)
   supple_precompile(gui-app.tests doctest/doctest.h supple/engine/app.h supple/ui/root.h)

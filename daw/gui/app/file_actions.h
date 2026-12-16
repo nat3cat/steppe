@@ -64,12 +64,15 @@ class FileActions {
 
     // Menu/shortcut and native window-close requests share the registered action.
     void registerQuit(std::function<void()> quit, bool prompt = true);
-    bool dirty() const;  // changes since the last save/open/new
+    // Changes to the project since the last save/open/new; an unwritten music
+    // draft (setMusicDraft) is not one.
+    bool dirty() const;
     // Finalizes recording through Stop and the launcher's capture through its
     // commit (CaptureControl::finalize), then runs `then` if nothing would be
     // lost; otherwise asks Save / Don't save / Cancel, naming a take whose
-    // commit was refused. A Stop error aborts. Hidden/finite test runs
-    // suppress the prompt, but still finalize recording and the capture.
+    // commit was refused and music code not written as a take. A Stop error
+    // aborts. Hidden/finite test runs suppress the prompt, but still finalize
+    // recording and the capture.
     void confirmDiscard(const std::string& what, std::function<void()> then, bool prompt = true);
     // Native results belong to the project that opened the dialog. For Open,
     // changed revisions require a fresh discard decision before delivery.
@@ -82,6 +85,12 @@ class FileActions {
     // The launcher's Capture (the shell's, which outlives this), whose take
     // the unsaved-work question finalizes and counts. Without one, none is.
     void setCapture(CaptureControl* capture) { capture_ = capture; }
+    // Music code not written as a take yet: `token` returns a key unique to
+    // the draft's current revision, empty when there is none. A draft is asked
+    // about even in a clean project, and a revision made while a question or a
+    // dialog is open is asked about again. UI thread only; what `token` reads
+    // must outlive this.
+    void setMusicDraft(std::function<std::string()> token) { musicDraft_ = std::move(token); }
     void openPath(const std::filesystem::path& path);
     // In projectFolderPath(); `history` keeps main's undo history too.
     void saveAs(const std::filesystem::path& path, bool history = false);
@@ -129,6 +138,10 @@ class FileActions {
     // Stop's recording and the capture's commit; false when Stop failed.
     bool finalize();
     std::string keptTake();  // CaptureControl::takeKey, empty without one
+    std::string musicDraft() const { return musicDraft_ ? musicDraft_() : std::string(); }
+    // A draft the decision made about `decided` does not cover. One that is
+    // gone (written or cleared) leaves nothing more to lose.
+    bool newMusicDraft(const std::string& decided) const;
     void chooseSave(std::function<void(DialogLifetime::Paths)> done);
     std::string dialogStart() const;  // the project's file, else mediaHome()
     Result<json::Value> exec(const std::string& command, json::Value args);
@@ -147,12 +160,13 @@ class FileActions {
     // Runs `project.plugins {args}` through safe-load, then `then` with its result; nothing when
     // the question is cancelled. Without safe-load, `then` at once with an empty object.
     // `what` titles the discard question asked again when the decision's
-    // revision, a recording or the launcher's take changed while the
-    // safe-load question was open.
+    // revision, a recording, the launcher's take or the music draft changed
+    // while the safe-load question was open.
     void checked(const std::string& what, json::Value args,
                  std::function<bool(const json::Value&)> then);
     SafeLoad* safeLoad_ = nullptr;
     CaptureControl* capture_ = nullptr;
+    std::function<std::string()> musicDraft_;
     ui::Root& root_;
     AppActions& actions_;
     cmd::Dispatcher& dispatcher_;

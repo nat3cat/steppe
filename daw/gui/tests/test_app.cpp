@@ -1571,6 +1571,164 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
+TEST_CASE("file actions: an unwritten music draft is asked about, also in a clean project") {
+    App a;
+    REQUIRE(a.ok);
+    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
+                           [](auto task) { task(); });
+    std::string draft = "draft:1";
+    files.setMusicDraft([&] { return draft; });
+    bool quit = false;
+    files.registerQuit([&] { quit = true; });
+    const auto text = [&] {
+        a.root->frame(false);
+        REQUIRE(a.root->find("file.confirm"));
+        return a.root->find("file.confirm.text")->valueText();
+    };
+    REQUIRE_FALSE(files.dirty());
+    SUBCASE("without a draft a clean project quits unasked") {
+        draft.clear();
+        REQUIRE(a.actions->run("ui.quit"));
+        CHECK(quit);
+    }
+    SUBCASE("without a draft the usual question is unchanged") {
+        draft.clear();
+        a.key("Ctrl+T");
+        REQUIRE(a.actions->run("ui.quit"));
+        CHECK(text() == "The project has unsaved changes.");
+        CHECK(a.root->find("file.confirm.save")->valueText() == "Save");
+    }
+    SUBCASE("clean project: nothing to save, Cancel returns to the code") {
+        REQUIRE(a.actions->run("ui.quit"));
+        CHECK_FALSE(quit);
+        const std::string asked = text();
+        CHECK(asked.find("music code has not been written as a take") != std::string::npos);
+        CHECK(asked.find("Cancel to go back and write a take") != std::string::npos);
+        CHECK(asked.find("unsaved changes") == std::string::npos);
+        CHECK(a.root->find("file.confirm.save") == nullptr);
+        CHECK(a.root->find("file.confirm.discard")->valueText() == "Quit");
+        CHECK(a.root->focused() == a.root->find("file.confirm.cancel"));
+        CHECK_FALSE(files.dirty());  // the draft is no project change
+        REQUIRE(a.root->click("file.confirm.cancel"));
+        CHECK_FALSE(quit);
+        REQUIRE(a.actions->run("ui.quit"));
+        (void)text();
+        REQUIRE(a.root->click("file.confirm.discard"));
+        CHECK(quit);
+    }
+    SUBCASE("New asks too") {
+        const auto generation = a.app->projectGeneration();
+        REQUIRE(a.actions->run("ui.file.new"));
+        CHECK(text().find("music code") != std::string::npos);
+        CHECK(a.app->projectGeneration() == generation);
+        REQUIRE(a.root->click("file.confirm.discard"));
+        CHECK(a.app->projectGeneration() != generation);
+    }
+    SUBCASE("with project changes, Save says it saves only those") {
+        files.saveAs(a.dir / "drafted");
+        a.key("Ctrl+T");
+        REQUIRE(files.dirty());
+        REQUIRE(a.actions->run("ui.quit"));
+        const std::string asked = text();
+        CHECK(asked.rfind("The project has unsaved changes. Your music code", 0) == 0);
+        CHECK(asked.find("saves only the project changes, not this code") != std::string::npos);
+        CHECK(a.root->find("file.confirm.save")->valueText() == "Save project");
+        CHECK(a.root->find("file.confirm.discard")->valueText() == "Don't save");
+        REQUIRE(a.root->click("file.confirm.save"));
+        CHECK(quit);
+        CHECK_FALSE(files.dirty());
+        CHECK(draft == "draft:1");
+    }
+    SUBCASE("an open popup holds Quit") {
+        a.root->openPopup(std::make_unique<ui::Node>("other.popup"), {});
+        REQUIRE(a.actions->run("ui.quit"));
+        CHECK_FALSE(quit);
+        CHECK(a.root->find("other.popup"));
+    }
+    SUBCASE("a suppressed prompt goes ahead") {
+        files.confirmDiscard("Quit?", [&] { quit = true; }, false);
+        CHECK(quit);
+    }
+}
+
+TEST_CASE("file actions: a music draft revised while a question is open is asked about again") {
+    App a;
+    REQUIRE(a.ok);
+    std::function<void(gui::DialogLifetime::Paths)> saveAnswer;
+    gui::FileActions files(
+        *a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
+        [](auto task) { task(); }, [&](const auto&, auto done) { saveAnswer = std::move(done); });
+    std::string draft = "draft:1";
+    files.setMusicDraft([&] { return draft; });
+    int continued = 0;
+    const auto ask = [&] { files.confirmDiscard("Quit?", [&] { ++continued; }); };
+    const auto click = [&](const char* button) {
+        a.root->frame(false);
+        REQUIRE(a.root->click(button));
+    };
+    SUBCASE("the discard button") {
+        ask();
+        draft = "draft:2";
+        click("file.confirm.discard");
+        CHECK(continued == 0);
+        REQUIRE(a.root->find("file.confirm"));
+        click("file.confirm.discard");
+        CHECK(continued == 1);
+    }
+    SUBCASE("a draft begun during the usual question") {
+        draft.clear();
+        a.key("Ctrl+T");
+        ask();
+        draft = "draft:1";
+        click("file.confirm.discard");
+        CHECK(continued == 0);
+        REQUIRE(a.root->find("file.confirm.text"));
+        CHECK(a.root->find("file.confirm.text")->valueText().find("music code") !=
+              std::string::npos);
+    }
+    SUBCASE("a draft cleared meanwhile needs no second question") {
+        ask();
+        draft.clear();
+        click("file.confirm.discard");
+        CHECK(continued == 1);
+        CHECK_FALSE(a.root->popupOpen());
+    }
+    SUBCASE("Save As: nothing is saved or left until the new revision is decided") {
+        a.key("Ctrl+T");
+        ask();
+        click("file.confirm.save");
+        REQUIRE(saveAnswer);
+        draft = "draft:2";
+        saveAnswer({a.dir / "drafted"});
+        CHECK(continued == 0);
+        CHECK(a.app->projectPath().empty());
+        click("file.confirm.save");
+        saveAnswer({a.dir / "drafted"});
+        CHECK(continued == 1);
+        CHECK_FALSE(a.app->projectPath().empty());
+    }
+    SUBCASE("Open's native dialog") {
+        auto result = files.guardDialog([&](auto) { ++continued; }, true);
+        SUBCASE("an unchanged draft was already decided") {
+            result({a.dir / "other.json"});
+            CHECK(continued == 1);
+        }
+        SUBCASE("a revised one is asked about") {
+            draft = "draft:2";
+            result({a.dir / "other.json"});
+            CHECK(continued == 0);
+            click("file.confirm.cancel");
+            CHECK(continued == 0);
+        }
+    }
+    SUBCASE("other dialogs do not ask") {
+        auto result = files.guardDialog([&](auto) { ++continued; });
+        draft = "draft:2";
+        result({a.dir / "other.json"});
+        CHECK(continued == 1);
+    }
+}
+
 TEST_CASE("file actions: registered Quit shares the popup and prompt policy") {
     App a;
     REQUIRE(a.ok);
@@ -6198,6 +6356,25 @@ TEST_CASE("safe-load: a capture an agent starts while the question is open is fi
     CHECK(r.name() == "Saved");
     CHECK(r.mode(r.canaryId) == "bridge");
     r.a.exec("engine.stop", "{}");
+}
+
+TEST_CASE("safe-load: a music draft revised while the question is open is asked about first") {
+    SafeLoadRig r;
+    std::string draft = "draft:1";
+    r.files->setMusicDraft([&] { return draft; });
+    r.ask();
+    REQUIRE(r.a.root->find("safeload"));
+    draft = "draft:2";
+    r.pick("safeload.bridge");
+    r.pump();
+    CHECK(r.name() == "Open now");
+    REQUIRE(r.a.root->find("file.confirm.text"));
+    CHECK(r.a.root->find("file.confirm.text")->valueText().find("music code") != std::string::npos);
+    REQUIRE(r.a.root->click("file.confirm.discard"));
+    r.a.root->frame(false);
+    REQUIRE(r.a.root->find("safeload"));
+    r.pick("safeload.bridge");
+    CHECK(r.name() == "Saved");
 }
 
 TEST_CASE("safe-load: two suspects on a recovery path are asked one after the other") {

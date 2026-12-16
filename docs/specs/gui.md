@@ -2511,6 +2511,42 @@ rows.
 Native file-dialog completions check owner lifetime before posting and again
 on the UI thread; outstanding dialogs may safely outlive shutdown.
 
+### 4.7a Music code editor
+
+`ui.music.new` opens a floating utility window on the loop or a bar at the
+playhead. The empty-lane command uses the clicked channel and beat.
+`ui.music.edit` binds to the item's active generated take, and
+`ui.music.resume` reopens the draft. Mark generated items with `</>`.
+Double-click opens code on generated audio and still opens the roll on MIDI.
+The panel persists its layout and participates in snapshots as `music`.
+
+The source uses `TextArea::lua` for optional syntax colours. The default
+path is unchanged. The highlighter falls back to plain text past 256 KiB.
+`TextArea::onUndoPoint` lets the panel group typing with the other draft
+edits. `Root::onShortcut` gives the panel first refusal for Ctrl+Enter and
+local undo and redo, including when focus is on a slider. Group a drag as
+one change. Use platform shortcut labels. Keep errors visible over hover
+hints. A blank program gets a starting hint.
+
+After a typing pause, a transient `music.check` supplies the control ranges,
+event strip, work estimate, named voices and error locations. Clicking an
+event takes the caret to its scheduling line and auditions the isolated
+strike. The main Preview button uses `music.preview` with `play:true` and
+the requested loop state. Stop, replacement and panel close respect
+audition ownership. A new edit can leave the previous audio playing.
+Changing the draft cancels obsolete checks. Temporary jobs are released on
+pickup or abandonment. See [music code](music-code.md) for the command
+contract and its preview and track boundaries.
+
+Keep one draft outside the widget tree, pinned to a project generation,
+branch, destination and active take. Changing selection never moves a
+draft. When asked to start elsewhere offer to keep, move or replace it.
+An invalid target requires explicit rebinding, a copy onto a new track, or
+a reload. A write captures its revision immediately and can finish after the
+window closes. Adopt the new item and take even if typing continued. Keep
+newer edits dirty. Surface closed-window publication failures through the
+application's error handler.
+
 ### 4.8 Render dialog
 
 A front end to `render.*` (`engine.md` §3, ADR-0055). Every control maps to a
@@ -2796,6 +2832,12 @@ version, branch list or current branch name, including branch changes that
 leave the head version unchanged.
 
 ### 4.11 Project files, folders and templates
+
+`FileActions::setMusicDraft` supplies a revision token independent of project
+dirtiness. A nonempty token adds an unwritten-code warning to actions that
+would leave the project, including Quit, Open, New, template load and
+recovery. Revalidate it after dialogs and before discarding work. A new
+revision requires a new choice. Saving a project writes its takes only.
 
 File > New, Open…, Save, Save as… and Import… use the system's file
 dialogs (asynchronous; results run on the UI thread), and ask Save / Don't
