@@ -654,8 +654,14 @@ Status MusicEditor::show() {
     wordWidgets(right);
     w_.keys = &right.emplace<MusicKeyboard>();
     wireInspector();
-    w_.live = &button(right, "music.live", "Make playable…", [this] { live(); });
-    w_.live->layout.height = SizeRule::fixed(30);
+    w_.liveRow = &row(right, "music.live.row", 30, 6);
+    w_.hold = &button(
+        *w_.liveRow, "music.hold", "Hold " + number(holdSeconds_) + " s", [this] { holdMenu(); },
+        103);
+    w_.hold->hint.name =
+        "How long to hold a test key before release. Written notes keep their length.";
+    w_.live = &button(*w_.liveRow, "music.live", "Make playable…", [this] { live(); });
+    w_.live->layout.width = SizeRule::fraction();
     w_.laneInfo = &label(right, "music.lane.info", "");
     w_.laneInfo->layout.height = SizeRule::fixed(22);
     w_.cover = &right.emplace<ui::Toggle>("music.cover", "Cover original curve", "track-orange",
@@ -821,7 +827,9 @@ void MusicEditor::refresh() {
     midiDisplay(ready);
     show(*w_.voice, showInstrument);
     w_.live->setText(revising ? "Make a copy…" : "Make playable…");
+    show(*w_.liveRow, showInstrument);
     show(*w_.live, showInstrument);
+    show(*w_.hold, showInstrument && w_.keys->visible);
     const bool hasWords = showInstrument && words();
     show(*w_.words, hasWords);
     show(*w_.liveLabel, gesture || (showInstrument && !hasWords));
@@ -914,6 +922,7 @@ void MusicEditor::refresh() {
     // A click can commit a numeric field on blur. Keep the last map
     // interactive until its replacement arrives, and validate before sound.
     enable(*w_.keys, ready && !voice_.empty() && draft_.source == checkedSource_);
+    enable(*w_.hold, w_.keys->enabled);
     if (hasWords) wordDisplay(w_.keys->enabled);
     if (!w_.keys->enabled || !w_.keys->visible) w_.keys->endGesture();
     enable(*w_.live, ready && instrument && count <= maxNodes);
@@ -1287,6 +1296,25 @@ void MusicEditor::voices() {
     popup(*w_.voice, std::move(items));
 }
 
+void MusicEditor::holdMenu() {
+    std::vector<ui::MenuItem> items;
+    for (const double seconds : {.05, .1, .35, 1., 2., 5., 8.}) {
+        auto option = entry(number(seconds) + " s", [this, seconds] {
+            follow();
+            if (!w_.hold || !w_.hold->visible || !w_.hold->enabled || conflict_ || publishing())
+                return;
+            holdSeconds_ = seconds;
+            w_.hold->setText("Hold " + number(seconds) + " s");
+            // A written attack may still have a word comparison open. Leave its
+            // selection, preview and trace alone until the next keyboard strike.
+            if (!strike_.event) w_.keys->onPlay(w_.keys->selected(), w_.keys->touch());
+        });
+        option.checked = seconds == holdSeconds_;
+        items.push_back(std::move(option));
+    }
+    popup(*w_.hold, std::move(items));
+}
+
 void MusicEditor::live() {
     popup(*w_.live,
           {entry("New instrument track", [this] { request({Action::Keyboard}); }),
@@ -1535,7 +1563,10 @@ void MusicEditor::request(Request r) {
         return refresh();
     if (instrumentOnly()) {
         if (r.action == Action::Write) return;
-        if (r.action == Action::Preview && r.key < 0) r.key = w_.keys->selected();
+        if (r.action == Action::Preview && r.key < 0) {
+            r.key = w_.keys->selected();
+            r.velocity = w_.keys->touch();
+        }
     }
     if (r.action == Action::Preview && loop_ && r.event == 0 && r.key < 0)
         cancel();
@@ -1600,6 +1631,7 @@ void MusicEditor::addStrike(Value& args, const Request& r) const {
         args["instrument"] = voice_;
         args["key"] = r.key;
         args["velocity"] = r.velocity;
+        args["hold"] = holdSeconds_;
         if (!word_.empty()) args["word"] = word_;
     }
     if (r.event > 0) {
@@ -1987,7 +2019,8 @@ void MusicEditor::sync(Clock::time_point now) {
     // Keep the just-heard word and its level under the pointer. The
     // navigation hint is useful until the player starts comparing sounds.
     const bool comparing =
-        (audition_.key >= 0 && (hover == w_.previousWord || hover == w_.nextWord)) ||
+        (audition_.key >= 0 &&
+         (hover == w_.previousWord || hover == w_.nextWord || hover == w_.hold)) ||
         (audition_.event && (hover == w_.previousNoteWord || hover == w_.nextNoteWord ||
                              (hover == w_.noteWord && strike_.noteWord)));
     const auto hint = comparing                                  ? std::string()

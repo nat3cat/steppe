@@ -5253,4 +5253,111 @@ TEST_CASE("music words: reopening a publishing draft does not revive the trial")
     }
     CHECK(f.code().text().find("[E4 B4]:q(frost)") != std::string::npos);
 }
+TEST_CASE("music hold: compare the same soft key and word from a tap through a long release") {
+    Studio f(true, true);
+    if (!f.music) return;
+    f.create();
+    f.type(R"(local lift=knob("Lift",.35,0,1)
+instrument("Bow",lift*sine(pitch)*adsr(.02,.1,.8,.25),
+           {words={sing={Lift=.2}}}))");
+    f.settle();
+    const auto source = f.code().text();
+    const auto draft = f.music->draftKey();
+    const auto version = f.app->head().version;
+    const auto keys = f.node("music.keys").bounds();
+    CHECK(f.node("music.live").bounds().x > f.node("music.hold").bounds().right());
+    CHECK(f.text("music.hold") == "Hold 0.35 s");
+    const ui::Point at{keys.x + keys.w * .55f, keys.y + keys.h * .72f};
+    f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = at, .button = 1});
+    f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = at, .button = 1});
+    f.settle();
+    f.click("music.word.next");
+    f.settle();
+    REQUIRE(f.app->auditionStatus().seconds == doctest::Approx(.6));
+    // In-memory auditions get a fresh ticket every time, even for identical sound.
+    const auto level = [&] {
+        f.manualBackend->run(30);
+        f.app->tick();
+        f.frame();
+        const auto end = f.manualBackend->cycles() * 256;
+        const auto& samples = f.manualBackend->capture().channels[0];
+        float peak = 0;
+        for (auto i = end - 1024; i < end; ++i) peak = std::max(peak, std::abs(samples[i]));
+        return static_cast<double>(peak);
+    };
+    const auto original = level();
+    REQUIRE(original > .01);
+    f.click("music.inside");
+    f.settle();
+    f.click("music.hold");
+    f.frame();
+    {
+        const auto list = ui::menuItems(f.node("music.menu"));
+        REQUIRE(list.size() == 7);
+        CHECK(list[2].checked);
+        CHECK(list[2].label == "0.35 s");
+    }
+    f.r().key(SDLK_END, 0);
+    f.r().key(SDLK_UP, 0);
+    f.r().key(SDLK_RETURN, 0);
+    f.settle();
+    CHECK(f.text("music.hold") == "Hold 5 s");
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(5.25));
+    CHECK(f.text("music.trace.title").find("5.25 s") != std::string::npos);
+    CHECK(f.text("music.status").find("C4    Velocity 0.81") != std::string::npos);
+    CHECK(f.text("music.status").find("(sing)") != std::string::npos);
+    CHECK(level() == doctest::Approx(original).epsilon(.001));
+    gui::test::snapshot(f.r(), "music-hold.png");
+    f.click("music.preview");  // Stop, then Try key.
+    f.frame();
+    f.click("music.preview");
+    f.settle();
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(5.25));
+    CHECK(level() == doctest::Approx(original).epsilon(.001));
+    f.click("music.hold");
+    f.choose("8 s");
+    f.click("music.hold");
+    f.choose("0.05 s");
+    f.settle();
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.3));
+    CHECK(f.text("music.trace.title").find("300 ms") != std::string::npos);
+    f.click("music.hold");
+    f.choose("0.35 s");
+    f.settle();
+    CHECK(level() == doctest::Approx(original).epsilon(.001));
+    CHECK(f.music->draftKey() == draft);
+    CHECK(f.code().text() == source);
+    CHECK(f.app->head().version == version);
+}
+
+TEST_CASE("music hold: a written chord keeps its timing and a pending word edit") {
+    WordStudio f;
+    if (!f.music) return;
+    f.pane();
+    const auto source = f.code().text();
+    f.listen(.6f, 30, true);
+    f.say("oh");
+    REQUIRE(f.node("music.note.use").enabled);
+    const auto offered = f.app->auditionStatus().path;
+    const auto title = f.text("music.trace.title");
+    const auto duration = f.app->auditionStatus().seconds;
+    REQUIRE(duration < 2);
+    f.click("music.hold");
+    f.choose("5 s");
+    f.settle();
+    CHECK(f.text("music.hold") == "Hold 5 s");
+    CHECK(f.app->auditionStatus().path == offered);
+    CHECK(f.text("music.trace.title") == title);
+    REQUIRE(f.node("music.note.use").enabled);
+    CHECK(f.code().text() == source);
+    f.click("music.note.use");
+    f.settle();
+    CHECK(f.code().text().find("[E4 B4]:q(oh)") != std::string::npos);
+    f.listen(.6f, 30);
+    CHECK(f.app->auditionStatus().seconds == duration);
+    f.r().focus(&f.node("music.keys"));
+    f.r().key(SDLK_SPACE, 0);
+    f.settle();
+    CHECK(f.app->auditionStatus().seconds >= 5);
+}
 }  // namespace

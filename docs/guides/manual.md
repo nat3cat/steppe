@@ -773,8 +773,11 @@ you can open separately. Start with **Mouth** at bar 13.
   the bottom of a key for a harder strike. Drag across keys to hear them
   in turn. When the keyboard has focus, Left and Right try the next
   playable note. Up and Down change the range. Space repeats the note.
-  Each strike plays the dry instrument. You can try a key even before
-  writing a phrase. To let your touch change the tone at a steady level,
+  Each strike plays the dry instrument. **Hold** sets the time before
+  release. Try 0.05 s for a tap and 5 s to hear how the sound develops.
+  **Inside note** follows the same key and hold. Written notes keep their
+  own lengths. You can try a key even before writing a phrase.
+  To let your touch change the tone at a steady level,
   use `velocity` in the sound and give `instrument` a third argument
   such as `{gain=.3, voices=12, dynamics="articulation"}`.
 - In a four-beat bar choose **Examples → Pane**. Play C4. Use the

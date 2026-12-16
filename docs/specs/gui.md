@@ -2980,7 +2980,14 @@ stepping between pitches and when paging to the next range. Drag or
 click to strike, with higher velocity towards the bottom of each key.
 With focus, Left and Right audition adjacent mapped notes, Up and Down
 page through the range and Space or Enter repeats the selection.
-Send the name, key and velocity to `music.preview` with `play:true`.
+**Hold** chooses the time before release for test keys, initially
+0.35 seconds. Offer 0.05, 0.1, 0.35, 1, 2, 5 and 8 seconds. Changing
+it replays the current key with its word and touch. If a written event
+is selected, leave that event and its word comparison alone and use
+the new duration on the next key. Keep this choice in the editor,
+outside the project and draft history. Send the same instrument,
+key, velocity, hold and word to `music.preview` with `play:true` and
+to the key's signal path in `music.trace`.
 These are isolated, one-at-a-time strikes. Changing **Loop** or **In mix**
 leaves a key strike alone. With a voice and no phrase, show **Try key**
 and disable writing until the score schedules events. Installing an

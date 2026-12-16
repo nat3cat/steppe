@@ -146,12 +146,12 @@ class MusicEditor {
     struct Widgets {
         ui::Label *title = nullptr, *info = nullptr, *status = nullptr, *summary = nullptr;
         ui::Button *target = nullptr, *preview = nullptr, *write = nullptr, *voice = nullptr,
-                   *live = nullptr, *examples = nullptr, *library = nullptr, *menu = nullptr,
-                   *cost = nullptr, *material = nullptr, *part = nullptr, *report = nullptr,
-                   *inspect = nullptr, *midiLane = nullptr, *addPhrase = nullptr;
+                   *live = nullptr, *hold = nullptr, *examples = nullptr, *library = nullptr,
+                   *menu = nullptr, *cost = nullptr, *material = nullptr, *part = nullptr,
+                   *report = nullptr, *inspect = nullptr, *midiLane = nullptr, *addPhrase = nullptr;
         ui::TextArea *code = nullptr, *readings = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
-        ui::Node *words = nullptr, *noteWords = nullptr;
+        ui::Node *words = nullptr, *noteWords = nullptr, *liveRow = nullptr;
         ui::Button *noteWord = nullptr, *previousNoteWord = nullptr, *nextNoteWord = nullptr,
                    *useWord = nullptr, *doneWord = nullptr;
         ui::Button *word = nullptr, *previousWord = nullptr, *nextWord = nullptr;
@@ -221,6 +221,7 @@ class MusicEditor {
     void insertFunctions(std::string text);
     void menu();
     void voices();
+    void holdMenu();
     const Value* words() const;
     void wordWidgets(ui::Node& right);
     void wordDisplay(bool enabled);
@@ -323,7 +324,7 @@ class MusicEditor {
     std::shared_ptr<const model::ContextView> harmony_;
     std::uint64_t version_ = 0;
     std::optional<double> locate_;
-    double sampleRate_ = 0;
+    double sampleRate_ = 0, holdSeconds_ = .35;
     Value examples_, gestures_, result_, knobs_;
     std::string status_, voice_, word_, playing_, midiLane_;
     bool canResetLane_ = false;

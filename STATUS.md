@@ -52,7 +52,8 @@ WASAPI/ASIO/WinMM, Win32).
   and MCP compile Lua scores to stereo audio or editable MIDI, audition a
   phrase or an isolated event, and keep the program on a take. Piano-roll
   notation becomes a list of notes that a score can reshape and play.
-  Try the words of **Pane** on the Music keyboard. Write `D4:q(oh)` in a
+  Try the words of **Pane** on the Music keyboard and hold a key for
+  up to eight seconds before release. Write `D4:q(oh)` in a
   phrase and carry the instrument's knob turns into the piano roll.
   Try a word on a written note. The editor and `music.preview` check
   exactly which notes would change, including chords and copied bars.

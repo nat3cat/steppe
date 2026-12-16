@@ -46,7 +46,10 @@ Only that slice goes into the portable player. The project keeps the
 whole piano study as well. You can give the instrument to someone
 else by sending just the `.instrument` file under `media/instruments`.
 Open it with **Item → New music code… → Library… → Open instrument…**.
-For a live track, choose **Make playable… → New instrument track**.
+Try B3, the white key just to the left of C4. Set **Hold** to **5 s**
+and try **climb** and **fall** on that same key. **Inside note** shows
+how the sound changes through the stroke and the release. For a live
+track, choose **Make playable… → New instrument track**.
 
 ## Build it from the two scores
 
