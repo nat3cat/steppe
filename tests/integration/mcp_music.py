@@ -252,6 +252,12 @@ def main():
             refused = mcp.tool("exec", {"command": "music.preview",
                                         "args": dict(bell, tap=pitch["id"])}, refused=True)
             assert refused["structuredContent"]["code"] == "music.trace.control"
+            # A struck string has a pitch even with no oscillator driving it.
+            wire = dict(source="instrument('Wire',resonate(0,pitch,1,velocity)*oneshot(.5))", key=60)
+            struck = mirrored(run("trace", **wire))["stages"]
+            mode = next(x for x in struck if x["op"] == "resonate")
+            assert mode["listen"] and not mode["bypass"]
+            assert mirrored(run("preview", **wire, tap=mode["id"], preview=False))["peak"] > 0
             # Try a tiny change against the exact source seen in the trace.
             assert path_info["lines"]["1"] == bell["source"]
             item = mirrored(run("write", new_track=True, source=bell["source"]))["item"]

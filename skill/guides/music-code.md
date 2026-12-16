@@ -435,9 +435,12 @@ end
 ~~~~
 
 A long sine at the right pitch builds up to roughly its own level.
-A brief noisy hit often needs much more drive. Set **Air** by ear and
-keep an eye on the peak. To hear both a finger and the room, try
-**Lintel** in `music.examples`. Each played key starts the recording
+A brief noisy hit needs more drive as the ring gets longer. Set **Air**
+by ear and keep an eye on the peak. To hear both a finger and the room,
+try **Lintel** in `music.examples`. Its drive compensates partly for ring
+time and backs off for sustained recordings. Its fallback scales the
+noise burst by `math.sqrt(sample_rate/48000)` to keep roughly the same
+energy in the string's frequency band. Each played key starts the recording
 from the beginning. In the example score, `offset` keeps the strings
 with the performance as the chord changes.
 

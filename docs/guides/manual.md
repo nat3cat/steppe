@@ -945,8 +945,10 @@ Choose **Lintel** and try a handclap, a drum loop or a speaking voice.
 Turn **Touch** down to zero. Each hit in the recording sets strings
 ringing in the current chord. **Ring** controls how long the strings
 remember each hit. Turn **Air** down and **Touch** back up to pluck
-them yourself. To hear what one string adds, right-click its note and
-select **Resonator**. Compare **Listen here** and **Bypass**.
+them yourself. Right-click a note and select **Resonator**. **Listen
+here** plays just that ringing mode. **Bypass** sends its drive straight
+through, which can be loud and distorted. To hear the note without one
+of its modes, select the sum that adds it and use **Mute A** or **Mute B**.
 
 To make a kit, choose **Pocket kit**. The first eight keys from C2 play
 separate attacks from the recording. A dot marks each playable key.

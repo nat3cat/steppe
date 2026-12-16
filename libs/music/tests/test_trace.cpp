@@ -475,10 +475,20 @@ TEST_CASE("trace: a ringing body exposes the sound that set it going") {
     CHECK(without(p, mode.id).channels == r.hear(source("x")).channels);
     const music::KeyPress key{69, "Glass", .4, .02};
     CHECK(bypassed(p, "resonate", 0, key).channels == r.hear(source("x"), key).channels);
-    auto dry = stage(look(r.program("emit(resonate(0,390,.6,.4),0,1)")), "resonate");
-    CHECK(dry.sound);
-    CHECK(dry.listen);
-    CHECK_FALSE(dry.bypass);
+    for (const auto* hz : {"390", "stereo(390,440)", "stereo(14,390)"}) {
+        CAPTURE(hz);
+        const auto struck = r.program("emit(tanh(resonate(0," + std::string(hz) + ",.6,.4)),0,1)");
+        const auto path = look(struck);
+        const auto dry = stage(path, "resonate");
+        CHECK(dry.sound);
+        CHECK_FALSE(dry.bypass);
+        for (const auto& audible : {dry, output(path)}) {
+            REQUIRE(audible.listen);
+            const auto tap =
+                requireValue(music::compare(struck, kFirst, music::Listen::Tap, audible.id));
+            CHECK(tap.audio.channels.size() == 2);
+        }
+    }
     auto steady = stage(look(r.program("emit(resonate(pitch,440,.1,.2),0,1)")), "resonate");
     CHECK_FALSE(steady.bypass);
     auto driven = stage(look(r.program("emit(resonate(sine(440),440,.2),0,1)")), "resonate");

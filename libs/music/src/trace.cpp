@@ -96,6 +96,11 @@ std::string_view operation(Op op) {
 bool oscillator(Op op) {
     return op == Op::Sine || op == Op::Saw || op == Op::Square || op == Op::Triangle;
 }
+// Measuring and tapping must agree about which input carries a pitch.
+int frequencyInput(const Node& node) {
+    if (node.op == Op::Resonate) return node.b;
+    return oscillator(node.op) ? node.a : -1;
+}
 bool generator(Op op) {
     return oscillator(op) || op == Op::Resonate || op == Op::Noise || op == Op::Sample ||
            op == Op::Sin || op == Op::Cos;
@@ -271,9 +276,8 @@ struct Path {
             if (!audible[i]) continue;
             // A slow square or saw has sharp edges. First differences
             // alone mistake those clicks for a tone.
-            result[i] = n.op == Op::Resonate
-                            ? peak(n.b) >= 20.
-                            : generator(n.op) && (!oscillator(n.op) || peak(n.a) >= 20.);
+            const int frequency = frequencyInput(n);
+            result[i] = generator(n.op) && (frequency < 0 || peak(frequency) >= 20.);
             int slot = 0;
             for (int child : n.inputs()) {
                 if (child >= 0 && port(n.op, slot).signal && result[child]) result[i] = true;
@@ -546,7 +550,7 @@ Status tap(Path& path, std::string_view address, Comparison& out,
     Meter meters[2];
     std::vector<double> frequency(path.view.nodes.size(), -1.);
     for (const auto& n : path.view.nodes)
-        if (oscillator(n.op)) frequency[n.a] = 0;
+        if (const int input = frequencyInput(n); input >= 0) frequency[input] = 0;
     const auto& e = path.plan.score.events[path.index];
     const double gain = e.gain * path.plan.score.master;
     const double level[] = {gain * std::sqrt(1 - e.pan), gain * std::sqrt(1 + e.pan)};
