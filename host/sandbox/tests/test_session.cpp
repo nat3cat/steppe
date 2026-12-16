@@ -502,8 +502,8 @@ TEST_CASE("render rejects overflowing and negative MIDI times before converting 
     REQUIRE(session->load(kSine));
     RenderInput input;
     input.notes.emplace();
-    for (const midi::Note note : {midi::Note{INT64_MAX, 1}, midi::Note{1, INT64_MAX},
-                                  midi::Note{-1, 1}, midi::Note{0, -1}}) {
+    for (const midi::Note& note : {midi::Note{INT64_MAX, 1}, midi::Note{1, INT64_MAX},
+                                   midi::Note{-1, 1}, midi::Note{0, -1}}) {
         input.notes->notes = {note};
         CHECK_FALSE(session->render(input));
     }
