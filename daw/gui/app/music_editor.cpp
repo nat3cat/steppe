@@ -1967,9 +1967,13 @@ void MusicEditor::sync(Clock::time_point now) {
     pollTrace();
     w_.phrase->setLine(inspecting() ? 0 : w_.code->caretLineColumn().first);
     const auto hover = panel_.root().hovered();
-    const auto hint = (hover == w_.keys || hover == w_.phrase) ? panel_.root().hint().name
-                      : hover                                  ? hover->hint.name
-                                                               : std::string();
+    // Keep the just-heard word and its level under the pointer. The
+    // navigation hint is useful until the player starts comparing sounds.
+    const bool comparing = audition_.key >= 0 && (hover == w_.previousWord || hover == w_.nextWord);
+    const auto hint = comparing                                  ? std::string()
+                      : (hover == w_.keys || hover == w_.phrase) ? panel_.root().hint().name
+                      : hover                                    ? hover->hint.name
+                                                                 : std::string();
     if (w_.code->adjusting()) {
         const auto [begin, end] = w_.code->selection();
         w_.status->setText(

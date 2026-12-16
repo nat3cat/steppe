@@ -505,7 +505,7 @@ local glass = sine(f)*decay(.73) + .41*sine(f*2.72)*decay(.092)
 local sung = .35*sine(f) + formant(f, max(f, 405+316*vowel), 216)
            + .47*formant(f, 940+435*vowel, 240)
 local air = bandpass(noise(), 1860, .8)*fog*(.4 + decay(.086))
-local sound = glass*(1-throat) + sung*throat*attack(.043) + air
+local sound = glass*(1-throat) + sung*throat*min(1,pitch/256)*attack(.043) + air
 local pane = instrument("Pane", sound*adsr(.003,.1,.74,.29), {
     gain=.21, words={
         ping={}, oh={Throat=.92}, ah={Throat=.92,Vowel=.83},

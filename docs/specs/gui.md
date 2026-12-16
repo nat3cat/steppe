@@ -2874,7 +2874,9 @@ When the selected instrument defines words, show **Word** with its
 keyboard. Offer the plain key and each word with its knob changes. The
 two arrow buttons step through the same list and wrap. Choosing one
 auditions it on the selected key, reusing the last touch for that key.
-Keep that choice on subsequent test keys and their signal paths. Reset
+Keep that choice on subsequent test keys and their signal paths. Hearing
+a score event or previewing the phrase does not change the keyboard's
+touch. Space repeats the selected key at that touch. Reset
 it when switching instruments or when the definition disappears. The
 choice is local to the editor. It leaves the written notes, draft and
 project history alone. **Add phrase** includes the chosen word in each

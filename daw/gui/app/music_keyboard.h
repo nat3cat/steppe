@@ -20,6 +20,7 @@ class MusicKeyboard final : public ui::Node {
     void onHover(bool hovered) override;
     bool mapped(int key) const;
     int selected() const { return selected_; }
+    double touch() const { return touch_; }
     std::string valueText() const override;
     ui::Hint hintAt(ui::Point point) const override;
     void paint(ui::Canvas& canvas) override;
@@ -40,6 +41,7 @@ class MusicKeyboard final : public ui::Node {
     int first_ = 48, selected_ = 60;
     int hover_ = -1, playing_ = -1;
     bool dragging_ = false;
+    double touch_ = 1.;
     float wheel_ = 0;
 };
 

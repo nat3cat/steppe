@@ -3,6 +3,7 @@
 #pragma once
 #include <supple/base/chars.h>
 #include <supple/cmd/bus.h>
+#include <supple/json/utf8.h>
 #include <supple/ui/widgets.h>
 #include <charconv>
 #include <cmath>
@@ -33,7 +34,15 @@ inline std::string turnText(const Value& turns, std::size_t maxBytes = std::stri
         const auto delta = turn.find("amount")->asDouble();
         auto piece = "    " + name + (delta < 0 ? " −" : " +") + number(std::abs(delta), 6);
         if (turn.find("clamped")->asBool()) piece += " (at limit)";
-        if (text.size() + piece.size() > maxBytes) return text + "    …";
+        if (text.size() + piece.size() > maxBytes) {
+            if (!text.empty()) return text + "    …";
+            // Show at least the start of a long first name and the amount.
+            // The keyboard button's full hint keeps every turn.
+            auto prefix = std::string_view(name).substr(0, 20);
+            if (auto cut = json::firstInvalidUtf8(prefix); cut != prefix.npos)
+                prefix = prefix.substr(0, cut);
+            return "    " + std::string(prefix) + "…" + piece.substr(4 + name.size());
+        }
         text += piece;
     }
     return text;

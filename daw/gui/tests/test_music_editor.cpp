@@ -4822,4 +4822,63 @@ instrument("Pane",lip*sine(pitch),{words={mm={Lip=.25}}}))"},
     CHECK(f.code().text() == fromFile);
 }
 
+TEST_CASE("music words: a written note and the whole tune leave the player's touch alone") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.click("music.examples");
+    f.choose("Pane");
+    f.settle();
+    const auto click = [&](ui::Point point) {
+        f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = point, .button = 1});
+        f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = point, .button = 1});
+        f.settle();
+    };
+    const auto keys = f.node("music.keys").bounds();
+    click({keys.x + keys.w * .55f, keys.y + keys.h * .72f});
+    REQUIRE(f.text("music.keys") == "C4");
+    const auto compare = [&](const std::string& word) {
+        f.click("music.word.next");
+        f.settle();
+        INFO(f.diagnostic("music.status"));
+        CHECK(f.text("music.status").find("C4    Velocity 0.81") != std::string::npos);
+        CHECK(f.text("music.status").find("Peak ") != std::string::npos);
+        CHECK(f.text("music.status").find("(" + word + ")") != std::string::npos);
+    };
+    compare("ah");
+    const auto phrase = f.node("music.phrase").bounds();
+    click({phrase.x + phrase.w * .6f, phrase.y + 30});
+    REQUIRE(f.node("music.status").hint.name.find("(frost)") != std::string::npos);
+    compare("frost");
+    f.click("music.preview");
+    f.frame();
+    f.click("music.preview");
+    f.settle();
+    REQUIRE(f.node("music.status").hint.name.find("Full score") != std::string::npos);
+    compare("oh");
+    f.r().focus(&f.node("music.keys"));
+    f.r().key(SDLK_SPACE, 0);
+    f.settle();
+    CHECK(f.node("music.status").hint.name.find("Velocity 0.81") != std::string::npos);
+}
+
+TEST_CASE("music words: a long first knob keeps a readable name and amount in the menu") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    const std::string name = "A very long controlé name stretching across a keyboard";
+    f.type("local k=knob('" + name +
+           "',.25,0,1)\n"
+           "instrument('Pane',sine(pitch)*k,{words={near={['" +
+           name + "']=.3}}})");
+    f.settle();
+    f.click("music.word");
+    f.frame();
+    const auto entries = ui::menuItems(f.node("music.menu"));
+    REQUIRE(entries.size() == 2);
+    CHECK(entries[1].shortcut == "    A very long control… +0.3");
+    f.choose("near");
+    f.settle();
+    CHECK(f.node("music.word").hint.name.find(name) != std::string::npos);
+}
 }  // namespace

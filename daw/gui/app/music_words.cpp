@@ -42,8 +42,7 @@ void MusicEditor::chooseWord(std::string name) {
         return;
     word_ = std::move(name);
     wordDisplay(true);
-    const auto key = w_.keys->selected();
-    w_.keys->onPlay(key, strike_.key == key ? strike_.velocity : 1.);
+    w_.keys->onPlay(w_.keys->selected(), w_.keys->touch());
 }
 
 void MusicEditor::stepWord(int amount) {

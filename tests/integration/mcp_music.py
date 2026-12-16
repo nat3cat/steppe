@@ -91,6 +91,14 @@ def main():
                 if not index:
                     original = item
                     original_track = track
+            # A fixed-width vowel band catches more harmonics on a low key.
+            # The starter should stay playable below the written phrase.
+            pane = next(s["source"] for s in starters if s["name"] == "Pane")
+            for word in ("ping", "oh", "ah", "frost"):
+                for key in (12, 24, 36, 48, 60, 84, 108):
+                    hit = mirrored(run("preview", source=pane, key=key, word=word,
+                                       velocity=1, preview=False, include_audio=False))
+                    assert hit["word"] == word and .04 < hit["peak"] < .6, (word, key, hit)
             # A matched pair of editor examples. Keep the fingers and move
             # the pedal across the pause. The far player loses a chance to enter.
             question = next(s["source"] for s in starters if s["name"] == "Held question")

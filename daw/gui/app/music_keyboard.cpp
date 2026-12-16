@@ -35,6 +35,7 @@ void MusicKeyboard::setMap(const std::string& voice, std::bitset<128> keys) {
     voice_ = voice;
     keys_ = keys;
     selected_ = keys_.all() ? 60 : next(-1, 1);
+    touch_ = 1.;
     first_ = keys_.all() ? 48 : std::clamp((selected_ / 12) * 12, 0, 108);
     playing_ = -1;
     endGesture();
@@ -73,7 +74,10 @@ void MusicKeyboard::shift(int step) {
     const int key = next(end, step);
     if (key < 0) return;
     first_ = std::clamp((key / 12 - (step > 0 ? 1 : 0)) * 12, 0, 108);
-    if (selected_ < first_ || selected_ >= first_ + 24) selected_ = key;
+    if (selected_ < first_ || selected_ >= first_ + 24) {
+        selected_ = key;
+        touch_ = 1.;
+    }
     hover_ = -1;
     invalidate();
 }
@@ -112,6 +116,7 @@ ui::Hint MusicKeyboard::hintAt(ui::Point point) const {
 void MusicKeyboard::strike(int key, double velocity) {
     if (!enabled || !mapped(key)) return;
     selected_ = key;
+    touch_ = velocity;
     if (key < first_) first_ = key / 12 * 12;
     if (key > first_ + 23) first_ = key / 12 * 12 - 12;
     invalidate();
@@ -165,7 +170,7 @@ bool MusicKeyboard::onKey(const ui::KeyEvent& e) {
         case SDLK_SPACE:
         case SDLK_RETURN:
         case SDLK_KP_ENTER:
-            if (!e.repeat) strike(selected_, 1.);
+            if (!e.repeat) strike(selected_, touch_);
             return true;
         default:
             return false;
