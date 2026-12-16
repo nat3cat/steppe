@@ -941,6 +941,12 @@ catches your ear. **Reverse** brings in the same sound backwards. Use
 the hits** from Examples for bass notes in the rhythm of your recording.
 The **Material** menu lets you try a different recording.
 
+Try bending a note on **Turning tape**. The tape changes speed without
+skipping ahead. In the code, `travel(rate)` keeps track of how far the
+tape has moved since you pressed the key. Try changing the line
+`local at = travel(rate)` to `local at = travel(rate * decay(.25))`.
+Hold a key. The tape winds down under your finger.
+
 To play a voice with no recording, choose **Mouth** and try E4.
 Press softly, then play the same note harder and hold it for a second.
 The vowel opens and brightens. Turn **Word** to stretch the syllable

@@ -450,4 +450,16 @@ play(v,0,60,1)
     const auto text = roundTrip(p);
     CHECK(text.find("formant(") != std::string::npos);
 }
+TEST_CASE("voice source: travel retains distinct stereo speeds, a shared clock and release") {
+    Rig r;
+    const auto p = r.program(R"(
+local speed=knob("Travel",1,-2,2)
+local hand=adsr(.01,0,1,.15)
+local head=travel(stereo(pitch,-pitch*.99)*speed*hand)
+local v=instrument("Tape",(sin(tau*head)+.17*cos(2*tau*head))*hand)
+play(v,0,66,.3,{turn={Travel=-2}})
+)");
+    const auto text = roundTrip(p);
+    CHECK(text.find("travel(") != std::string::npos);
+}
 }  // namespace

@@ -269,6 +269,9 @@ struct Source {
             case Op::Max:
                 set("signal", "max(" + a + ", " + b + ")");
                 break;
+            case Op::Travel:
+                unary("distance", "travel");
+                break;
             case Op::Sine:
                 unary("tone", "sine");
                 break;

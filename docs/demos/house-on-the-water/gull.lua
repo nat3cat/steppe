@@ -3,7 +3,7 @@
 
 -- Gull • listen to the treble splashes coming backwards
 local function reverse(endPoint)
-    local read = endPoint + offset - t * pitch / 440
+    local read = endPoint + offset - travel(pitch / 440)
     local shell = stereo(sample(read, 1), sample(read, 2))
     return highpass(shell, 275, .68) * attack(.31) * adsr(.43, .18, .8, .195)
 end

@@ -3,7 +3,7 @@
 
 -- Jetty • a close-miked bass from the piano's lowest note
 local function buoy()
-    local bass = sample(.018 + t * pitch / 55.06)
+    local bass = sample(.018 + travel(pitch / 55.06))
     return lowpass(bass, 180 + velocity * 300, .65) * adsr(.003, .22, .74, .054)
 end
 

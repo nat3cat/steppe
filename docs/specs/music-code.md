@@ -260,6 +260,25 @@ notes as needed, up to 64. The live script limits each voice to ±4 on
 each output to contain extreme signals while allowing peaks above unity.
 The offline score reports peaks without limiting them.
 
+### Keeping a moving rate continuous
+
+`travel(rate)` integrates a number, mono signal or stereo pair from
+note-on. A mono operand gives a mono result. For each channel, begin
+with a double sum of zero. At frame `i` output `sum / sample_rate`,
+then add `rate[i]` to the sum. This order makes `travel(1)` equal to
+`t` and gives a pitch in Hz the phase of an unwrapped oscillator in
+cycles. The first frame is zero at every strike, including a stolen
+voice's new strike. Continue through release. Keep the position at
+zero speed and retrace at negative speeds. Never wrap at one cycle
+or at the end of a recording. The usual non-finite signal error applies.
+
+One channel costs one ordinary node. Identical expressions may share a
+sum within a strike. The score renderer and the keyboard script both
+keep the sum across blocks. The portable program keeps `travel`.
+The signal path shows the distance and its `rate` input. This is a
+control stage. A sample reader or sinusoid driven by it can be audible.
+See [ADR-0134](../decisions/0134-travel.md).
+
 ### A ringing body
 
 `resonate(excitation, hz, ring_seconds [, strike])` returns one ringing

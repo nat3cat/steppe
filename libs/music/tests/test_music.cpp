@@ -823,4 +823,77 @@ play(f,0,24,32)
     CHECK(requireError(music::renderEvent(p, 0)).code == "music.limit");
     CHECK(requireError(music::renderKey(p, {24, "Crowd", 1, 8})).code == "music.limit");
 }
+TEST_CASE("music: travel accumulates speed up to the start of each frame, without wrapping") {
+    Rig r;
+    for (const int rate : {44100, 48000, 96000}) {
+        CAPTURE(rate);
+        r.context.sampleRate = rate;
+        // Exact at constant speed, including the attack and release of a second key.
+        CHECK(r.hear("play(travel(1)*adsr(0,0,1,.12),.13,60,3,1)").channels ==
+              r.hear("play(t*adsr(0,0,1,.12),.13,60,3,1)").channels);
+        // For x(t)=2-8t the discrete integral is 2t-4t(t-dt). The left
+        // stops, then runs backwards. The right never stops or resets.
+        const auto y = r.hear("emit(travel(stereo(2-8*t,3)),0,2,1)");
+        double error = 0;
+        for (int i = 0; i < rate - 200; ++i) {
+            const double t = static_cast<double>(i) / rate;
+            error = std::max({error,
+                              std::abs(static_cast<double>(y.channels[0][i]) -
+                                       (2 * t - 4 * t * (t - 1. / rate))),
+                              std::abs(static_cast<double>(y.channels[1][i]) - 3 * t)});
+        }
+        CHECK(error < 2.e-7);
+    }
+}
+
+TEST_CASE("music: changing playback speed holds the tape in place, even beyond the recording") {
+    Rig r;
+    auto tape = std::make_shared<audio::AudioData>();
+    tape->sampleRate = 48000;
+    tape->channels = {{.125f, .25f, .5f, .75f}};
+    r.context.input = tape;
+    // Two frames forward, 511 at rest, four forward past the end and back.
+    const auto y = r.hear(R"(
+local function from(i) return min(1,max(0,(t*sample_rate-i+.5)*2)) end
+local head=travel(1-from(2)+from(513)-2*from(517))
+emit(sample(head),0,1,1)
+)");
+    const auto& v = y.channels.front();
+    CHECK(v[0] == .125f);
+    CHECK(v[1] == .25f);
+    CHECK(std::all_of(v.begin() + 2, v.begin() + 514, [](float a) { return a == .5f; }));
+    CHECK(v[514] == .75f);
+    CHECK(std::all_of(v.begin() + 515, v.begin() + 520, [](float a) { return a == 0.f; }));
+    CHECK(v[520] == .75f);
+    CHECK(v[523] == .125f);
+    CHECK(v[524] == 0.f);
+}
+
+TEST_CASE("music: travel follows each note's own pitch and release across render blocks") {
+    Rig r;
+    const auto both = r.hear(R"(
+local bend = pitch * (.98+.02*attack(.3))
+local phase = travel(bend)
+local pair=instrument("Phase", stereo(sin(tau*phase),sine(bend))*adsr(.002,0,1,.1))
+play(pair,0,43,.73,.24)
+play(pair,.37,78,.86,.31)
+play(pair,.61,65,.25,.32)
+)");
+    double diff = 0;
+    for (std::size_t i = 0; i < both.frames(); ++i)
+        diff = std::max(diff, std::abs(static_cast<double>(both.channels[0][i]) -
+                                       static_cast<double>(both.channels[1][i])));
+    CHECK(diff < 1.e-6);
+    CHECK(std::abs(both.channels[0][30000]) > .001);
+}
+
+TEST_CASE("music: travel accepts just one finite rate or signal") {
+    Rig r;
+    for (auto bad : {"travel()", "travel(1,2)", "travel(1,nil)", "travel('2')", "travel({})",
+                     "travel(false)", "travel(0/0)", "travel(math.huge)"}) {
+        CAPTURE(bad);
+        CHECK(requireError(music::compile(bad, r.context)).code == "music.arguments");
+    }
+    CHECK(requireError(music::render(r.program("emit(travel(1e308),0,1)"))).code == "music.signal");
+}
 }  // namespace

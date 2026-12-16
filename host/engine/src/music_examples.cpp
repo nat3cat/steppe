@@ -243,7 +243,7 @@ local start = knob("Start", 0, 0, 1)
 local back = knob("Reverse", 0.42, 0, 1)
 local ring = knob("Ring", 0.2, 0.04, 0.8)
 local rate = pitch / hz("C4")
-local at = t * rate
+local at = travel(rate)
 local length = math.min(0.34, input_seconds)
 local x = start * (input_seconds - length)
 local voice
@@ -352,7 +352,7 @@ local function pocketKit(speed, spread)
             lengths[key] = math.max(0.01, math.min(width, 0.24))
             trims[key] = 0.8 / math.max(peak, 0.1)
         end
-        local x = t * speed
+        local x = travel(speed)
         local length = by_key(lengths)
         local edge = max(0, min(1, (length-x)*300))
         sound = sample(by_key(starts) + x) * by_key(trims) * edge
@@ -384,7 +384,7 @@ room(0.62, 0.14))lua"},
      R"lua(-- A cloud of grains. With Material, the cloud drifts through
 -- a recording. Each grain gets a start time of its own.
 local function pollen()
-    local x = offset + t * pitch/hz("C4")
+    local x = offset + travel(pitch/hz("C4"))
     local signal
     if input_frames > 0 then
         signal = stereo(sample(x, 1), sample(x, 2))
@@ -392,7 +392,7 @@ local function pollen()
         signal = signal / math.max(peak, 0.08)
     else
         signal = sine(stereo(pitch, pitch*1.008))
-            + 0.35 * sin(tau*3*pitch*(t + offset))
+            + 0.35 * sin(tau*3*(travel(pitch) + pitch*offset))
     end
     return signal * sin(pi*t/0.16)^2 * oneshot(0.16)
 end
@@ -469,7 +469,7 @@ local function mouth()
 
     local bend = 0.15 * sin(34*t) * min(1, t*4) - dip*velocity*decay(0.046)
     local f = pitch * 2^(bend / 12)
-    local x = velocity * (1 - cos(math.pi * min(1, t/word)))
+    local x = velocity * (1 - cos(math.pi * min(1, travel(1/word))))
     local function move(o, a, e)
         return (o + (a-o)*min(1,x) + (e-a)*max(0,x-1)) / size
     end

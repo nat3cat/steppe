@@ -104,6 +104,15 @@ struct Player {
             case Op::Time:
                 map(seconds);
                 break;
+            case Op::Travel:
+                // Count before stepping, like an oscillator, but never wrap.
+                // Summing in frames makes travel(1) exactly the same as t.
+                map([&](int i) {
+                    const double position = state.memory / rate;
+                    state.memory += a[i];
+                    return position;
+                });
+                break;
             case Op::Pitch:
                 fill(440 * std::exp2((note.pitch + note.cents * .01 - 69) / 12.));
                 break;

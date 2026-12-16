@@ -155,6 +155,12 @@ struct Writer {
                 return real(n.x);
             case Op::Time:
                 return "t";
+            case Op::Travel: {
+                const auto m = memory(i), p = "position" + i;
+                emit("const double " + p + " = " + m + " / rate;");
+                emit(m + " += " + a + ";");
+                return p;
+            }
             case Op::Pitch:
                 return "voiceHz(v, i)";
             case Op::Velocity:

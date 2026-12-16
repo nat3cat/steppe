@@ -530,4 +530,31 @@ play(v,0,69,.5)
     CHECK(tone.listen);
     (void)requireValue(music::compare(low, kFirst, music::Listen::Tap, tone.id));
 }
+TEST_CASE("music trace: travel shows distance and rate, with no control tap") {
+    Rig r;
+    const auto p = r.program(R"(
+local head=travel(stereo(440,-220))
+emit(sin(tau*head),0,1,.3)
+)");
+    const auto path = look(p, kFirst, 12, .125);
+    const auto head = stage(path, "travel");
+    REQUIRE(head.stereo);
+    CHECK(head.value == doctest::Approx(55.));
+    REQUIRE(head.right.has_value());
+    CHECK(*head.right == doctest::Approx(-27.5));
+    REQUIRE(head.inputs.size() == 1);
+    const auto& rate = head.inputs.front();
+    CHECK(rate.name == "rate");
+    CHECK(rate.value == 440);
+    REQUIRE(rate.right.has_value());
+    CHECK(*rate.right == -220);
+    CHECK_FALSE(head.sound);
+    CHECK_FALSE(head.bypass);
+    CHECK_FALSE(head.listen);
+    CHECK(requireError(music::compare(p, kFirst, music::Listen::Tap, head.id)).code ==
+          "music.trace.control");
+    const auto tone = stage(path, "sin");
+    REQUIRE(tone.listen);
+    (void)requireValue(music::compare(p, kFirst, music::Listen::Tap, tone.id));
+}
 }  // namespace

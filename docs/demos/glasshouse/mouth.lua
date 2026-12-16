@@ -1,18 +1,17 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Copyright (c) 2026 Supple Audio
 
--- Four bars in 4/4, quarter = 125. Use length 16 and seed 2709.
 -- The Glasshouse lead, voiced for hands.
 local scoop = knob("Scoop", -1, -6, 6)
 -- At 0 all four vowels speak. Turn up to bring them toward the same "oo".
 local start = knob("Vowel", 0, 0, 3)
-local travel = knob("Word", .5, .025, 2.5)
+local word = knob("Word", .5, .025, 2.5)
 local breath = knob("Breath", .09, 0, .3)
 local size = knob("Size", 1, .7, 1.5)
 
 local bend = scoop*decay(.046)+.15*sin(t*34)*min(t*4,1)-.14*decay(1/45)
 local f = pitch*2^(bend/12)
-local x = start + velocity*(.5-.5*cos(math.pi*min(1,t/travel)))
+local x = start + velocity*(.5-.5*cos(math.pi*min(1,travel(1/word))))
 local function vowel(o,a,e,u)
     return (o + (a-o)*x + (e-2*a+o)*max(0,x-1)
         + (u-2*e+a)*max(0,x-2) + (o-2*u+e)*max(0,x-3)) / size
@@ -28,6 +27,7 @@ local env = attack(.019)*adsr(0,0,1,.09)*(1+.07*sin(33*t))
 local mouth = instrument("Mouth", (y+air)*env, {gain=.14, dynamics="both"})
 
 -- @example
+-- Four bars in 4/4, quarter = 125. Use length 16 and seed 2709.
 local hook = {
     {{0,73,.68,-2},{.79,76,.34,0},{1.52,78,1.14,-2},{3.27,73,.4,0}},
     {{.03,71,.42,2},{.78,68,.96,0},{2.53,64,.36,0},{3,68,.63,-1}},

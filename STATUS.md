@@ -79,6 +79,7 @@ WASAPI/ASIO/WinMM, Win32).
   Set how touch changes tone and level, then try a key without a phrase.
   A voice can use stereo signals, pads with
   individual slices and tails, or grains with independent starting times.
+  `travel` follows a moving speed through a bend, stop or reversal.
   A recording or key strike can excite a resonator with moving pitch and
   damping. **Lintel** sets strings ringing in the project's chords.
   **Mouth** sings the hook from *Glasshouse* with three moving bands

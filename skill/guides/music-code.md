@@ -317,6 +317,7 @@ All frequency and cutoff arguments are in Hz and accept signals or finite number
 | `oneshot(sec)` | `0.002..30` s or `by_key` map | One-shot gate (`1`, then 2 ms end fade), extends event to at least `sec` |
 | `by_key(table [, fallback])` | pitch-keyed table, optional number | Number at the event's nearest MIDI key. Sparse without `fallback` |
 | `stereo(left, right)` | two mono signals | Stereo pair carried through math, oscillators, filters, envelopes, and `sample()` |
+| `travel(rate)` | units per second, either sign | Distance since note-on, starting at zero. Use for tape, phase or progress through a gesture |
 | `channels(sig)` | signal | Returns mono `left, right` (duplicates mono input) |
 | `pan(sig, pos)` | signal, mono `-1..1` | Constant-power stereo balance inside the voice graph |
 | `lowpass(sig, hz [, Q])` | signal, Hz, resonance | One pole by default. With Q, a resonant lowpass |
@@ -588,7 +589,7 @@ This plays it at its original speed on D4 and follows the pianist's touch.
 
 ~~~~~lua
 local rate = pitch / hz("D4")
-local key = instrument("Bellows", sample(t * rate) * adsr(.003, .3, .67, .12))
+local key = instrument("Bellows", sample(travel(rate)) * adsr(.003, .3, .67, .12))
 local tune = part()
 for _, n in ipairs(tune) do
     play(key, n, {duration = n.ring, gain = .43})
@@ -643,13 +644,22 @@ Try the scores **Turning tape** and **Follow the hits** from `music.examples`.
 - `input_seconds`, `input_frames`, `input_channels` and `input_rate`
   describe one mono or stereo recording, up to 12 million frames. All
   four are zero with no input.
-- `sample(t)` plays from the start. `sample(t * pitch / hz("C4"))` plays
+- `sample(t)` plays from the start. `sample(travel(pitch / hz("C4")))` plays
   at the original speed on C4 and twice as fast on C5. For backwards
   playback use `sample((input_frames-1)/input_rate - t)`. The optional
   second argument picks the mean (0), left (1) or right (2). Combine left
   and right with `stereo(sample(x, 1), sample(x, 2))` to keep a stereo
   recording intact, and use `sample(offset + t)` when each hit starts at
   a different point. Outside the recording you hear silence.
+- Use `t` for a fixed speed and `travel(rate)` when a hand can change
+  it. A rate of zero holds the current position. Negative rates move
+  backwards. The distance keeps changing during the release, even
+  past the ends of a recording. To slow the tape on key-up, set
+  `local hand = adsr(0,0,1,.4)` and play
+  `sample(travel(pitch/hz("C4") * hand)) * hand`.
+  For an oscillator with phase modulation, use
+  `sin(tau * travel(pitch) + wobble)`. A pitch bend changes the
+  speed of the phase from that moment on.
 - `local rms, peak = level(0.4, 0.1)` measures the 100 ms starting at
   400 ms. The default window is 20 ms. For example, set the brightness
   of a new voice from the RMS of the previous phrase.
@@ -796,8 +806,12 @@ copy preserves the accents and uses the strongest articulation throughout.
 Check `warnings` for changes to very soft strikes and unisons as well as
 dynamics, tuning, pan or voice stealing. Identical MIDI notes merge.
 For a doubled line, layer the two sounds inside the instrument.
-Add track effects and automate the returned parameter keys just like any
-other instrument.
+When calling `env.add`, use the parameter key from `parameters`
+to write points in the knob's own units. For example, a knob named
+**Speed** with a range of −2 to 2 and key `speed` stops the tape at
+`param:"speed"` with `value:0`. Addressing it by display name
+(`param:"Speed"`) uses the plug-in's 0 to 1 range. There, 0.5 stops
+the tape and 0 runs it backwards at twice the original speed.
 
 ### Take a voice to another studio
 

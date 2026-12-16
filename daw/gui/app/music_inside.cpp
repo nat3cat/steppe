@@ -54,6 +54,7 @@ std::string nameOf(const Value& v) {
                                                                           {"oneshot", "One-shot"},
                                                                           {"by_key", "Key map"},
                                                                           {"t", "Time"},
+                                                                          {"travel", "Travel"},
                                                                           {"sine", "Sine"},
                                                                           {"saw", "Saw"},
                                                                           {"triangle", "Triangle"},

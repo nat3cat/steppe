@@ -6,8 +6,9 @@
 -- starts flat, then the pitch bends to meet the finger.
 local function gannet(start, throat)
     local rate = pitch / 1319.35
-    local point = t - .00145 * (1 - decay(.027)) + .00045 * attack(.34) * sine(4.3)
-    local vowel = sample(start + rate * point)
+    local point = travel(rate * (1 - .00145/.027 * decay(.027)))
+    local tremble = .0001 * attack(.34) * sine(4.3)
+    local vowel = sample(start + point + tremble)
     local mouth = highpass(highpass(vowel, pitch * .58, 1), pitch * .75, 1.4)
     local tube = bandpass(mouth, pitch, 2.5) + throat * bandpass(mouth, pitch * 2.02, 3)
     return tanh(tube * 3.6) * attack(.010) * adsr(.005, .15, .74, .125)

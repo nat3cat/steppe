@@ -6,7 +6,7 @@
 -- along the string, as long as its first vibration matches the last.
 local function stringSection(period, frequency)
     local speed = pitch / frequency
-    local inside = sample(offset + t * speed)
+    local inside = sample(offset + travel(speed))
     local window = sin(pi * t / period)^2
     return lowpass(inside, 1400 + pitch * .7, .8) * window * oneshot(period)
 end

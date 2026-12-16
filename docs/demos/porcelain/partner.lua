@@ -28,11 +28,11 @@ end
 
 -- ---------------------------------------------------------------- three voices
 assert(rim_b - rim_a > 1, "The finger needs a second or more on the rim")
-local speed = t * pitch / cup
+local read = travel(pitch / cup)
 local GRAIN = .84
-local rim = instrument("Rim", lowpass(sample(rim_a + offset + speed), pitch * (1.2 + 5 * velocity))
+local rim = instrument("Rim", lowpass(sample(rim_a + offset + read), pitch * (1.2 + 5 * velocity))
                               * sin(pi * t / GRAIN) ^ 2 * oneshot(GRAIN))
-local nail = instrument("Nail", sample(first - .004 + speed) * decay(.5) * adsr(0, 0, 1, .12))
+local nail = instrument("Nail", sample(first - .004 + read) * decay(.5) * adsr(0, 0, 1, .12))
 local saucer = instrument("Saucer", sample(last_tap - .004 + t) * adsr(0, 0, 1, .05))
 
 -- Let the cup's own modes swell instead of dying away. Each

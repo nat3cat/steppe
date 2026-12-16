@@ -50,7 +50,8 @@ enum class Op {
     ResonantLowpass,
     ResonantHighpass,
     Resonate,
-    Formant
+    Formant,
+    Travel
 };
 struct Node {
     Op op;

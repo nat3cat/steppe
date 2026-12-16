@@ -22,6 +22,8 @@ std::string_view operation(Op op) {
             return "pan";
         case Op::Time:
             return "t";
+        case Op::Travel:
+            return "travel";
         case Op::Pitch:
             return "pitch";
         case Op::Velocity:
@@ -130,6 +132,7 @@ Port port(Op op, int slot) {
     if (oscillator(op) || op == Op::Drift) return {"frequency", "Hz", false};
     if (op == Op::Sin || op == Op::Cos) return {"phase", "rad", false};
     if (op == Op::Sample) return {"position", "s", false};
+    if (op == Op::Travel) return {"rate", "", false};
     if (op == Op::Attack || op == Op::Decay || op == Op::OneShot) return {"time", "s", false};
     if (op == Op::Resonate) {
         if (slot == 0) return {"excitation", "", true};
