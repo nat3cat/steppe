@@ -7,6 +7,15 @@ played forwards, slowed down until a high E fits in the player's throat.
 The five musicians share one recording. Steppe makes that recording too.
 You can play all six instruments on the little keyboard in the music editor.
 
+## Play just the piano
+
+[Water Piano](water-piano.instrument) holds the instrument from the
+opening study, with its five knobs. Try a low A twice, first lightly
+and then firmly. Raise **Ripple** and hold the second note. This is
+the original version 1.0 export, also used to check that older files
+still open. [Read the score](water-piano.lua) for the annotated design
+and the pianist's part.
+
 ## Open the session
 
 With a dev build, run this from the repository root.

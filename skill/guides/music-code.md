@@ -654,6 +654,38 @@ Check `warnings` for details about dynamics, tuning, pan or voice stealing.
 Add track effects and automate the returned parameter keys just like any
 other instrument.
 
+### Take a voice to another studio
+
+Use `music.instrument` with `item`, `instrument`, `target:"file"` and a
+new absolute `path` ending in `.instrument`. You can also export a draft
+from `source`. Turn the knobs first. Their current settings become the
+defaults for the next player.
+
+Check `instrument_material` in `music.check` before sharing. If your
+voice is on the list, the file will contain **the whole bound recording
+interval**, even if the score plays a single short slice. Trim the input
+first if you need to. The 64 MiB file limit allows about two minutes of
+48 kHz stereo. The file leaves the written phrase, other voices and
+comments behind. A table of pitches or sample starts can still reflect
+the performance.
+
+Try the [Water Piano](../../docs/demos/house-on-the-water/water-piano.instrument)
+in a new project.
+
+1. Run `music.check` with `voice_file` set to the absolute filename and
+   `include_source:true`. Save the returned `voice_hash` and pass it with
+   `voice_file` on the following calls.
+2. Try `music.preview` with `key:57`, `velocity:0.6` and `hold:1.2`.
+   Compare `controls:{"Ripple":0.1}` with `controls:{"Ripple":0.95}`.
+3. To play it yourself, call `music.instrument` with `target:"track"`.
+   To compose, append a new line containing `play(voice, 0, 57, 2)` to
+   the returned `source`. Send the combined text as `source` to
+   `music.write` with `new_track:true`. Keep `voice_file` for a sampler
+   so the engine can find the recording. You can replace it with a
+   different recording by giving `input`.
+4. Use the new `item` for later edits. Its take now has the program and
+   its own copy of any recording. You can put the instrument file away.
+
 ### Try a note before installing
 
 Pass `key` (`0..127`) to `music.preview` to strike one note on a named

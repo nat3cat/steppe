@@ -121,6 +121,7 @@ struct Score {
     std::vector<Event> events;
     std::vector<std::string> instruments;
     std::map<std::string, std::size_t> instrumentNodes;
+    std::vector<std::string> instrumentMaterial;             // named graphs that read the recording
     std::map<std::string, std::vector<int>> instrumentKeys;  // sparse voices only
     std::optional<midi::Sequence> midi;
     std::optional<CarriedMidi> edits;

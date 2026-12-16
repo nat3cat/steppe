@@ -26,6 +26,7 @@ auto commitSchema() {
         .field("position", &Commit::position, schema::number().min(0))
         .field("recipe", &Commit::recipe, model::schemaOf<model::MusicRecipe>())
         .field("audio", &Commit::audio, model::schemaOf<model::MediaSource>())
+        .field("material", &Commit::material, model::schemaOf<model::MediaSource>())
         .field("midi", &Commit::midi, model::schemaOf<model::MidiSource>())
         .field("basis_hash", &Commit::basisHash,
                schema::string().pattern("^sha256:[a-f0-9]{64}$", "hash of the previous MIDI"))
@@ -53,9 +54,9 @@ std::string filename(const model::MusicRecipe& recipe) {
 
 // Content-addressed names make regeneration idempotent. No publication may
 // replace a file, including one still used by a branch or an undo step.
-Status checkAudio(EngineApp& host, const Commit& result) {
-    const auto& media = *result.audio;
-    const std::string name = filename(result.recipe);
+Status checkAudio(EngineApp& host, const model::MediaSource& media, const std::string& hash) {
+    if (!hash.starts_with("sha256:") || hash.size() != 71) return invalid();
+    const std::string name = "music-" + hash.substr(7) + ".wav";
     // A headless session without scratch storage records an absolute media
     // path. A first save elsewhere keeps that file (including branch steps).
     // A replay only reads the recorded WAV. It never copies or replaces it.
@@ -63,30 +64,43 @@ Status checkAudio(EngineApp& host, const Commit& result) {
     const fs::path folder = saved.is_absolute() ? saved.parent_path() : host.mediaDir();
     const fs::path file = folder / name;
     if ((saved.is_absolute() ? saved.filename() != name : media.path != name) ||
-        media.hash != result.recipe.outputHash || media.format != "wav" || media.channels != 2 ||
-        media.sampleRate != host.view().project->sampleRate || media.frames < 1 ||
+        media.hash != hash || media.format != "wav" || media.channels < 1 || media.channels > 2 ||
+        media.sampleRate < 8000 || media.sampleRate > 384000 || media.frames < 1 ||
         media.frames > 12000000)
         return invalid();
     SUPPLE_TRY(detail::recoveryFileInside(folder, file));
     std::error_code ec;
     if (fs::file_size(file, ec) > 12000000 * 8 + 4096 || ec) return invalid();
     auto info = audio::inspect(file);
-    if (!info) return info.error();
-    if (info->container != audio::Container::Wav || info->truncated ||
+    if (!info || info->container != audio::Container::Wav || info->truncated ||
         info->sampleRate != media.sampleRate || info->channels != media.channels ||
         info->frames != media.frames)
         return invalid();
-    auto hash = sha256File(file);
-    if (!hash) return hash.error();
-    if (*hash != media.hash) return invalid();
+    auto verified = sha256File(file);
+    if (!verified) return verified.error();
+    if (*verified != media.hash) return invalid();
     return {};
 }
 
 Result<json::Value> attach(const Commit& result, cmd::Context& ctx) {
     auto& host = app(ctx);
     const auto s = host.view();
-    if (result.audio) SUPPLE_TRY(checkAudio(host, result));
+    if (result.audio) {
+        if (result.audio->channels != 2 || result.audio->sampleRate != s.project->sampleRate)
+            return invalid();
+        SUPPLE_TRY(checkAudio(host, *result.audio, result.recipe.outputHash));
+    }
     auto& txn = host.txn();
+    if (result.material) {
+        const auto& binding = result.recipe.input;
+        if (result.notesOnly || !binding || binding->firstFrame != 0 ||
+            binding->frames != result.material->frames)
+            return invalid();
+        SUPPLE_TRY(checkAudio(host, *result.material, binding->hash));
+        // This source has no item of its own. Only the take's input uses
+        // it. Record the allocation so branch replay does the same work.
+        (void)txn.create(*result.material);
+    }
     auto placed = putTake(s, txn, result);
     if (!placed) return placed.error();
     const auto item = *placed;
@@ -298,32 +312,55 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
     SUPPLE_TRY(current(host, work));
     if (!work.newTrack)
         SUPPLE_TRY(destination(host.view(), result.track, result.item, result.previous));
-    fs::path created;
-    if (result.audio) {
-        const auto name = filename(result.recipe);
-        const auto file = work.mediaDir / name;
-        result.audio->path = work.projectDir.empty() ? file.string() : name;
-        if (!work.projectDir.empty()) SUPPLE_TRY(host.replayMayWriteMedia());
-        auto written = writeFileNew(file, bytes);
-        if (written) {
-            created = file;
-        } else if (written.error().code != "file.exists")
+    const bool sampling = work.voiceFile && !work.inputMedia && work.recipe.input;
+    if ((result.audio || sampling) && !work.projectDir.empty())
+        SUPPLE_TRY(host.replayMayWriteMedia());
+    std::vector<fs::path> created;
+    auto store = [&](model::MediaSource& media, std::span<const std::uint8_t> payload) -> Status {
+        const auto file = work.mediaDir / media.path;
+        if (work.projectDir.empty()) media.path = file.string();
+        auto written = writeFileNew(file, payload);
+        if (written)
+            created.push_back(file);
+        else if (written.error().code != "file.exists")
             return written.error();
-    }
+        return {};
+    };
+    auto record = [&]() -> Result<json::Value> {
+        if (result.audio) SUPPLE_TRY(store(*result.audio, bytes));
+        if (sampling) {
+            auto material = work.voiceFile->media;
+            SUPPLE_TRY(store(material, work.voiceFile->wav));
+            // Reuse an already imported copy when available. A recording
+            // with the same hash outside the project may disappear later.
+            bool known = result.audio && result.audio->hash == material.hash;
+            const auto now = host.view();
+            for (const auto& source : now.media) {
+                if (source.value->hash == material.hash && source.value->path == material.path) {
+                    known = true;
+                    break;
+                }
+            }
+            if (!known)
+                result.material = std::move(material);
+            else
+                SUPPLE_TRY(checkAudio(host, material, material.hash));
+        }
+        return commit(bus, origin, result);
+    };
     auto create = [&]() -> Result<json::Value> {
         auto track =
             bus.execute({"track.add", json::Value::object({{"name", result.name}}), origin});
         if (!track) return track.error();
         result.track = *Id::parse((*track)["track"].asString());
-        auto added = commit(bus, origin, result);
+        auto added = record();
         if (added) (*added)["track"] = result.track.str();
         return added;
     };
-    auto published = work.newTrack ? bus.transact("Create music track", origin, create)
-                                   : commit(bus, origin, result);
-    if (!published && !created.empty()) {
+    auto published = work.newTrack ? bus.transact("Create music track", origin, create) : record();
+    if (!published) {
         std::error_code ignored;
-        fs::remove(created, ignored);
+        for (const auto& file : created) fs::remove(file, ignored);
     }
     return published;
 }

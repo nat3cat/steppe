@@ -28,6 +28,7 @@ struct Args {
     std::optional<std::string> source, name, track, item, input, library, libraryHash;
     std::optional<std::string> env, automation, expectHash, edits, expectMidiHash;
     std::optional<std::string> part, expectPartHash;
+    std::optional<std::string> voiceFile, voiceHash, path;
     std::optional<std::vector<music_code::Replacement>> patch;
     std::optional<std::vector<std::string>> codeLanes;
     bool cover = false, mix = false, includeSource = false;
@@ -99,6 +100,15 @@ schema::Schema<Args> argsSchema(Operation operation) {
     builder.field("library_hash", &Args::libraryHash,
                   schema::string().pattern("^sha256:[a-f0-9]{64}$",
                                            "the expected hash of the named program"));
+    if (operation != Operation::Automate) {
+        builder.field("voice_file", &Args::voiceFile,
+                      schema::string().minLength(1).doc(
+                          "Absolute path to a portable .instrument file. Reads the independent "
+                          "voice and its sample. Explicit source or input overrides either."));
+        builder.field("voice_hash", &Args::voiceHash,
+                      schema::string().pattern("^sha256:[a-f0-9]{64}$",
+                                               "Guard voice_file with the hash from music.check."));
+    }
     if (operation != Operation::Automate)
         builder.field("item", &Args::item, idArg("it", "an item with music on its active take"));
     if (operation == Operation::Check || operation == Operation::Automate ||
@@ -140,8 +150,14 @@ schema::Schema<Args> argsSchema(Operation operation) {
     if (operation == Operation::Instrument) {
         builder
             .field("target", &Args::target,
-                   schema::string().pattern("^(source|library|track)$", "source, library or track"))
+                   schema::string().pattern("^(source|library|track|file)$",
+                                            "source, library, track or file"))
             .defaultValue("source");
+        builder.field(
+            "path", &Args::path,
+            schema::string().minLength(1).doc(
+                "With target=file, create this new absolute .instrument path. A sampling voice "
+                "includes the complete selected recording interval."));
         builder
             .field("copy_notes", &Args::copyNotes,
                    schema::boolean().doc(
@@ -284,6 +300,15 @@ Result<Id> musicItem(const model::Session& s, const std::string& text) {
 Result<Request> request(EngineApp& host, Args a, Operation op) {
     Request work;
     const bool drawing = a.env || a.automation;
+    if (a.voiceHash && !a.voiceFile)
+        return Error("music.voice", "voice_hash needs an instrument file", "/voice_hash",
+                     "give voice_file or omit the hash");
+    if (a.voiceFile && (drawing || a.library))
+        return Error("music.voice", "choose one source for the voice", "/voice_file",
+                     "give voice_file without a lane or library program");
+    if ((a.target == "file") != a.path.has_value())
+        return Error("music.target", "an instrument filename and target=file go together", "/path",
+                     "give target=file and a new absolute .instrument path, or omit path");
     bool usePartLength = !a.item && !a.automation && !a.length;
     const bool usePartStart = !a.item && !a.automation && !a.position && !a.bar;
     const bool placing = op == Operation::Write || (a.mix && !drawing);
@@ -379,9 +404,9 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
             if (!id) return id.error();
             envelope = *id;
         }
-        if (!a.source)
+        if (!a.source && !a.voiceFile)
             return Error("music.source", "a score needs a source", "/source",
-                         "supply source, library or an existing music item");
+                         "supply source, library, voice_file or an existing music item");
         if (a.position && a.bar)
             return Error("music.position", "two starts supplied", "/position",
                          "give position or bar");
@@ -406,10 +431,13 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
                          a.automation ? "/automation_item" : "/item",
                          "the saved result still plays. Use music.get to inspect it");
         work.recipe.seed = prior->seed;
-        work.recipe.input = prior->input;
+        // With explicit code, a file supplies its recording only. If it
+        // has no recording, keep the take's own binding.
+        if (!a.voiceFile || a.source) work.recipe.input = prior->input;
         work.recipe.part = prior->part;
         work.recipe.source = prior->source;
-        if (!a.library && !a.recall && (!a.source || *a.source == prior->source)) {
+        if (!a.library && (!a.voiceFile || a.source) && !a.recall &&
+            (!a.source || *a.source == prior->source)) {
             for (const auto& c : prior->controls) {
                 if (!a.patch)
                     work.controls.emplace(c.name, c.value);
@@ -432,9 +460,11 @@ Result<Request> request(EngineApp& host, Args a, Operation op) {
     if (envelope)
         SUPPLE_TRY(
             music_code::bindLane(work, *envelope, automation, op == Operation::Automate, a.cover));
-    SUPPLE_TRY(music_code::bindInput(work, a.input));
+    // An embedded recording can replace a missing take input. Resolve
+    // the old one only once the file has been read on the worker.
+    if (!a.voiceFile || a.input) SUPPLE_TRY(music_code::bindInput(work, a.input));
     if (a.source) work.recipe.source = *a.source;
-    if (a.patch) {
+    if (a.patch && !a.voiceFile) {
         auto edited = music_code::patch(work.recipe.source, *a.patch);
         if (!edited) return edited.error();
         work.recipe.source = std::move(*edited);
@@ -525,7 +555,8 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
     }
     if (work.recipe.input) {
         const auto& range = *work.recipe.input;
-        const auto& media = *work.snapshot.media.find(*work.inputMedia);
+        const auto& media =
+            work.inputMedia ? *work.snapshot.media.find(*work.inputMedia) : work.voiceFile->media;
         out["input"] = Value::object({{"hash", range.hash},
                                       {"first_frame", range.firstFrame},
                                       {"frames", range.frames},
@@ -641,6 +672,24 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
                         const std::function<bool()>& cancelled = {}) {
     const auto& s = work.snapshot;
     const auto& recipe = work.recipe;
+    if (args.voiceFile) {
+        auto file =
+            music_code::readVoiceFile(*work.voiceCache, *args.voiceFile, args.voiceHash, cancelled);
+        if (!file) return file.error();
+        work.voiceFile = *file;
+        if (!args.source) work.recipe.source = (*file)->source;
+        if (!args.seed && (!args.item || !args.source)) work.recipe.seed = (*file)->seed;
+        if (!args.input && (*file)->sound)
+            work.recipe.input =
+                model::MusicInput{(*file)->media.hash, 0, static_cast<int>((*file)->media.frames)};
+        else if (!args.input)
+            SUPPLE_TRY(music_code::bindInput(work, std::nullopt));
+        if (args.patch) {
+            auto edited = music_code::patch(work.recipe.source, *args.patch);
+            if (!edited) return edited.error();
+            work.recipe.source = std::move(*edited);
+        }
+    }
     SUPPLE_TRY(music_code::readPart(work, args.expectPartHash));
     std::optional<music::EditedMidi> edits;
     if (args.edits == "keep" || args.expectMidiHash) {
@@ -734,6 +783,14 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         auto live = music_code::prepareLive(*program, args.instrument.value_or(""), args.target,
                                             args.copyNotes, recipe.length);
         if (!live) return live.error();
+        if (args.target == "file") {
+            auto code = music::voiceSource(*program, live->instrument.name);
+            if (!code) return code.error();
+            auto file = music_code::encodeVoiceFile(*args.path, live->instrument, std::move(*code),
+                                                    recipe.seed, live->material, cancelled);
+            if (!file) return file.error();
+            live->file = std::move(*file);
+        }
         output.live = std::move(*live);
         return output;
     }
@@ -750,6 +807,11 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         report["instrument_nodes"] = Value::object();
         for (const auto& [name, count] : score.instrumentNodes)
             report["instrument_nodes"][name] = static_cast<std::int64_t>(count);
+        if (!score.instrumentMaterial.empty()) {
+            auto sampling = Value::array();
+            for (const auto& name : score.instrumentMaterial) sampling.push_back(name);
+            report["instrument_material"] = std::move(sampling);
+        }
         if (!score.instrumentKeys.empty()) {
             auto keys = Value::object();
             for (const auto& [name, pitches] : score.instrumentKeys) {
@@ -893,10 +955,13 @@ Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Or
     }
     if (result && edits) (*result)["edits"] = std::move(*edits);
     if (result && work.partInfo) (*result)["part"] = *work.partInfo;
+    if (result && work.voiceFile && !result->find("voice_hash"))
+        (*result)["voice_hash"] = work.voiceFile->hash;
     return result;
 }
 Result<Value> perform(Operation op, const Args& args, Context& ctx,
-                      const std::shared_ptr<music_code::InputCache>& inputCache) {
+                      const std::shared_ptr<music_code::InputCache>& inputCache,
+                      const std::shared_ptr<music_code::VoiceCache>& voiceCache) {
     auto& host = app(ctx);
     auto& dispatcher = ctx.service<cmd::Dispatcher>();
     if (args.codeLanes && args.edits != "keep")
@@ -908,6 +973,7 @@ Result<Value> perform(Operation op, const Args& args, Context& ctx,
     auto work = request(host, args, op);
     if (!work) return work.error();
     work->inputCache = inputCache;
+    work->voiceCache = voiceCache;
     if (!args.job) {
         auto result = evaluate(*work, args, op);
         if (!result) return result.error();
@@ -959,6 +1025,7 @@ Result<Value> perform(Operation op, const Args& args, Context& ctx,
 
 void registerMusicCommands(cmd::Registry& registry) {
     const auto inputCache = music_code::makeInputCache();
+    const auto voiceCache = music_code::makeVoiceCache();
     music_code::registerExamples(registry);
     music_code::registerLibrary(registry);
     music_code::registerCommit(registry);
@@ -1020,7 +1087,9 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "Echo, room and event pans stay in "
                 "the original score. Track creation requires Script Player. A voice reading "
                 "sample() reports requires_material. Installation saves the selected interval "
-                "beside the script and returns properties.material for the new instance.";
+                "beside the script and returns properties.material for the new instance. "
+                "file creates a portable instrument at path, including the selected recording "
+                "when sampled, with no library or project edit.";
             command.examples = {
                 {"Get DSP for an instrument without writing files",
                  j(R"json({"source":"instrument('Glass',sine(pitch)*decay(.35))"})json"),
@@ -1087,7 +1156,8 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "sounding events, including release but excluding shared echo and room tails. "
                 "Line and event numbers start at 1. MIDI note_index is the zero-based position "
                 "in midi.notes after writing. Use phrase('1: C4:q D4:q G4:h') with play or note "
-                "to read a bar of piano-roll notation. instrument_keys lists playable MIDI keys "
+                "to read a bar of piano-roll notation. instrument_material lists voices that read "
+                "the recording. instrument_keys lists playable MIDI keys "
                 "for voices "
                 "with sparse by_key maps. Try one with music.preview and key. "
                 "report(name, value) adds results under report, even "
@@ -1116,8 +1186,13 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "of each lane. Return individual lanes to the program with code_lanes. "
                 "A conflict stops the operation. The default, leave, "
                 "keeps edits on the earlier take. Pass its midi_hash as expect_midi_hash.";
-        command.run = [op, inputCache](const Args& args, Context& ctx) {
-            return perform(op, args, ctx, inputCache);
+        if (op != Operation::Automate)
+            command.description +=
+                " Read a portable .instrument with voice_file. Check with include_source "
+                "to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file "
+                "for its recording and guard the file with voice_hash.";
+        command.run = [op, inputCache, voiceCache](const Args& args, Context& ctx) {
+            return perform(op, args, ctx, inputCache, voiceCache);
         };
         registry.add(std::move(command));
     }

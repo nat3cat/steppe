@@ -4,6 +4,7 @@
 #include <supple/music/music.h>
 #include "command_helpers.h"
 #include "music_midi.h"
+#include "music_voice_file.h"
 #include "render_commands.h"
 
 namespace supple::engine::music_code {
@@ -27,6 +28,8 @@ struct Request {
     std::optional<json::Value> partInfo;
     std::string inputNotice, libraryHash, recipeHash;
     std::shared_ptr<InputCache> inputCache;
+    std::shared_ptr<VoiceCache> voiceCache;
+    std::shared_ptr<const VoiceFile> voiceFile;
     std::shared_ptr<Mix> mix;
     std::optional<model::Take> playback;
     bool newTrack = false;
@@ -66,7 +69,7 @@ struct Commit {
     std::string name;
     double position = 0;
     model::MusicRecipe recipe;
-    std::optional<model::MediaSource> audio;
+    std::optional<model::MediaSource> audio, material;
     std::optional<model::MidiSource> midi;
     std::optional<double> offset;
     std::optional<std::vector<double>> anchors;
@@ -91,6 +94,7 @@ struct Live {
     std::string target;
     std::vector<std::uint8_t> material;
     std::string materialHash;
+    std::optional<Export> file;
     std::optional<model::MidiSource> phrase;
     json::Value params = json::Value::object();
     std::vector<std::string> warnings;

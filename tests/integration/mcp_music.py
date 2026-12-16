@@ -38,6 +38,22 @@ def main():
                 return mirrored(mcp.tool("query", {"command": "music.get",
                                                     "args": {"item": item}}))
 
+            # Keep this original 1.0 file independent of the current exporter.
+            house = Path(__file__).resolve().parents[2] / "docs/demos/house-on-the-water"
+            water = dict(voice_file=str(house / "water-piano.instrument"))
+            keyboard = mirrored(run("check", include_source=True, **water))
+            assert keyboard["instruments"] == ["Water Piano"] and keyboard["events"] == 0
+            assert [c["name"] for c in keyboard["controls"]] == [
+                "Hammer", "Splash", "Ripple", "Current", "Ring"]
+            original = dict(source=(house / "water-piano.lua").read_text(encoding="utf-8"),
+                            seed=1, length=32)
+            for key in (38, 69, 80):
+                strike = dict(key=key, velocity=.65, hold=.35)
+                placed = run("preview", **water, **strike)
+                assert 0 < mirrored(placed)["peak"] < 1
+                assert placed["content"][1]["data"] == run(
+                    "preview", **original, **strike)["content"][1]["data"]
+
             # Start in a named project so its media can be checked independently.
             path = str(Path(folder) / "score.json")
             mcp.tool("project_save", {"path": path})
@@ -132,6 +148,23 @@ def main():
                     assert live["mapped_keys"] == keys and live["requires_material"]
                     pad = run("preview", item=made["item"], key=36, hold=.02, velocity=.8)
                     assert pad["content"][1]["type"] == "audio" and mirrored(pad)["peak"] > 0
+                    # One file is enough to strike a pad or write another phrase.
+                    voice_file = Path(folder).resolve() / "pocket.instrument"
+                    packed = mirrored(run("instrument", item=made["item"], target="file",
+                                          path=str(voice_file)))
+                    assert packed["voice_hash"] == "sha256:" + hashlib.sha256(voice_file.read_bytes()).hexdigest()
+                    guard = dict(voice_file=str(voice_file), voice_hash=packed["voice_hash"])
+                    opened = mirrored(run("check", include_source=True, **guard))
+                    assert opened["events"] == 0 and opened["instrument_keys"][name] == keys
+                    assert mirrored(run("instrument", **guard))["plugin"] == live["plugin"]
+                    struck = run("preview", key=36, hold=.02, velocity=.8, **guard)
+                    assert struck["content"][1]["data"] == pad["content"][1]["data"]
+                    draft = opened["source"] + "\nplay(voice, 1, 36, .25)"
+                    reply = mirrored(run("write", new_track=True, source=draft, **guard))
+                    voice_file.unlink()
+                    after = saved(reply["item"])["recipe"]
+                    assert after["source"] == draft
+                    assert mirrored(run("check", item=reply["item"]))["input"]["hash"] == after["input"]["hash"]
                 elif name == "Pollen":
                     parts = mirrored(run("check", item=made["item"], outline=True))
                     assert parts["events"] == 68

@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// A portable instrument is music code plus, only for a sampler, the exact
+// recording the voice can read. It carries neither plug-in code nor paths.
+#include "music_voice_file.h"
+
+#include <algorithm>
+#include <cmath>
+#include <mutex>
+
+#include "supple/base/files.h"
+#include "supple/base/sha256.h"
+#include "supple/json/utf8.h"
+
+namespace supple::engine::music_code {
+namespace {
+constexpr std::size_t kFileLimit = 64u << 20;
+constexpr std::string_view kSchema = "supple.instrument/1.0";
+
+struct Material {
+    std::string hash;
+    int frames = 0, channels = 0, rate = 0;
+    std::string wav;
+};
+struct Document {
+    std::string schema, language, instrument, source;
+    int seed = 1;
+    std::optional<Material> material;
+};
+
+const schema::Schema<Document>& fileSchema() {
+    static const auto material =
+        schema::object<Material>("instrument_material")
+            .field("hash", &Material::hash,
+                   schema::string().pattern("^sha256:[a-f0-9]{64}$", "WAV SHA-256"))
+            .field("frames", &Material::frames, schema::integerOf<int>().min(1).max(12000000))
+            .field("channels", &Material::channels, schema::integerOf<int>().min(1).max(2))
+            .field("sample_rate", &Material::rate, schema::integerOf<int>().min(8000).max(384000))
+            .field("wav_base64", &Material::wav,
+                   schema::string().minLength(1).maxLength(kFileLimit))
+            .build();
+    static const auto header =
+        schema::object<Document>("instrument_file")
+            .field("schema", &Document::schema)
+            .field("language", &Document::language)
+            .field("instrument", &Document::instrument, schema::string().minLength(1).maxLength(63))
+            .field("source", &Document::source, schema::string().minLength(1).maxLength(65536))
+            .field("seed", &Document::seed, schema::integerOf<int>().min(0))
+            .field("material", &Document::material, material)
+            .build();
+    return header;
+}
+
+Error damaged(std::string message) {
+    return Error("music.voice", std::move(message), "/voice_file",
+                 "choose an intact .instrument file or export the voice again");
+}
+Error tooLarge(const char* path) {
+    return Error("music.voice", "the instrument file exceeds 64 MiB", path,
+                 "trim the recording and export the voice again");
+}
+Status stopIfRequested(const std::function<bool()>& cancelled) {
+    if (cancelled && cancelled())
+        return Error("job.cancelled", "instrument transfer cancelled", {}, "retry when ready");
+    return {};
+}
+Result<fs::path> filename(const std::string& path, bool writing) {
+    const auto invalid = [&] {
+        return Error("music.voice", "invalid instrument filename",
+                     writing ? "/path" : "/voice_file",
+                     "use an absolute path ending in .instrument");
+    };
+    if (path.find('\0') != path.npos || json::firstInvalidUtf8(path) != path.npos) return invalid();
+    const fs::path file = std::u8string(path.begin(), path.end());
+    if (!file.is_absolute() || file.extension() != ".instrument") return invalid();
+    return file;
+}
+
+// Validate an isolated voice in an empty song. A file cannot smuggle in
+// the performance, an analysis or the rest of the donor's program. The
+// sandbox and its normal work limits also apply to the initial read.
+Status checkVoice(VoiceFile& file, const std::function<bool()>& cancelled,
+                  const music::Instrument* original = nullptr) {
+    const time::TimeMap tempo;
+    music::Context context{tempo, {}, 48000, 0, 4, file.seed, {}};
+    context.allowInstrumentOnly = true;
+    context.input = file.sound;
+    auto program = music::compile(file.source, context, cancelled);
+    if (!program) {
+        if (program.error().code == "job.cancelled") return program.error();
+        return damaged("cannot read this instrument: " + program.error().message);
+    }
+    const auto& score = program->score();
+    if (score.instruments.size() != 1 || score.instruments.front() != file.instrument ||
+        !score.events.empty() || score.midi || !score.curve.empty() || score.report.size() ||
+        score.hitCount || score.master != 1)
+        return damaged("expected one independent music voice");
+    auto code = music::voiceSource(*program, file.instrument);
+    if (!code || (original && *code != file.source))
+        return damaged("cannot extract this instrument");
+    auto voice = music::instrument(*program, file.instrument);
+    if (!voice) return voice.error();
+    if (score.controls.size() != voice->parameters.size())
+        return damaged("the file contains settings outside this instrument");
+    // The formatting of older extracts can differ. Only the reachable
+    // graph enters the receiving song, never the caller's unfiltered Lua.
+    if (*code != file.source) {
+        auto normalized = music::compile(*code, context, cancelled);
+        if (!normalized) return normalized.error();
+        auto rebuilt = music::instrument(*normalized, file.instrument);
+        if (!rebuilt || rebuilt->source != voice->source)
+            return damaged("cannot reproduce this voice");
+        file.source = std::move(*code);
+    }
+    if (voice->material != file.sound) return damaged("the recording does not belong to the voice");
+    if (original && voice->source != original->source)
+        return Error("music.voice", "the extracted voice would sound different", "/instrument",
+                     "keep the original program and simplify the voice before trying again");
+    return {};
+}
+
+Status decodeAudio(VoiceFile& file, const Material& material,
+                   const std::function<bool()>& cancelled) {
+    auto bad = [] { return damaged("the embedded recording is damaged or incomplete"); };
+    if (material.frames > 600 * material.rate) return bad();
+    auto header = audio::wavHeader(material.frames, material.channels, material.rate,
+                                   audio::SampleFormat::Float32);
+    if (!header) return bad();
+    const auto bytes = header->size() + 4u * material.frames * material.channels;
+    if (material.wav.size() != ((bytes + 2) / 3) * 4) return bad();
+    auto decoded = base64Decode(material.wav);
+    if (!decoded || decoded->size() != bytes ||
+        !std::equal(header->begin(), header->end(), decoded->begin()))
+        return bad();
+    SUPPLE_TRY(stopIfRequested(cancelled));
+    if ("sha256:" + sha256Hex(*decoded) != material.hash) return bad();
+    SUPPLE_TRY(stopIfRequested(cancelled));
+    auto audio = audio::readAudio(*decoded);
+    if (!audio || audio->truncated ||
+        audio->frames() != static_cast<std::size_t>(material.frames) ||
+        audio->channelCount() != static_cast<std::size_t>(material.channels) ||
+        audio->sampleRate != material.rate)
+        return bad();
+    for (const auto& channel : audio->channels)
+        if (!std::all_of(channel.begin(), channel.end(),
+                         [](float value) { return std::isfinite(value); }))
+            return bad();
+    file.media = {"music-" + material.hash.substr(7) + ".wav",
+                  material.hash,
+                  "wav",
+                  audio->sampleRate,
+                  material.channels,
+                  material.frames};
+    file.sound = std::make_shared<const audio::AudioData>(std::move(*audio));
+    file.wav = std::move(*decoded);
+    return {};
+}
+
+Result<Document> decode(std::string_view bytes) {
+    auto parsed = json::parse(bytes, {.maxDepth = 8, .maxBytes = kFileLimit, .maxValues = 256});
+    if (!parsed) return damaged("invalid instrument JSON");
+    auto doc = fileSchema().decode(*parsed);
+    if (!doc) return damaged("invalid instrument settings: " + doc.error().message);
+    if (doc->schema != kSchema || doc->language != music::kLanguage)
+        return damaged("unsupported instrument file or music language");
+    if (doc->instrument.size() > 63 || doc->source.size() > 65536)
+        return damaged("the instrument name or voice is too long");
+    return doc;
+}
+}  // namespace
+
+// Cache one validated keyboard voice per registry. Hash the bytes that we
+// actually read so replacing a file cannot silently reuse the previous sound.
+struct VoiceCache {
+    std::mutex mutex;
+    std::shared_ptr<const VoiceFile> last;
+};
+std::shared_ptr<VoiceCache> makeVoiceCache() { return std::make_shared<VoiceCache>(); }
+
+Result<std::shared_ptr<const VoiceFile>> readVoiceFile(VoiceCache& cache, const std::string& path,
+                                                       const std::optional<std::string>& expected,
+                                                       const std::function<bool()>& cancelled) {
+    auto native = filename(path, false);
+    if (!native) return native.error();
+    std::error_code ec;
+    if (!fs::is_regular_file(*native, ec)) return damaged("cannot find that instrument file");
+    VoiceFile file;
+    Document doc;
+    {
+        auto bytes = readFile(*native, kFileLimit);
+        if (!bytes) {
+            if (bytes.error().code == "file.too_large") return tooLarge("/voice_file");
+            return damaged("cannot read the instrument file");
+        }
+        SUPPLE_TRY(stopIfRequested(cancelled));
+        file.hash = "sha256:" + sha256Hex(*bytes);
+        if (expected && *expected != file.hash)
+            return Error("music.stale", "the instrument file has changed", "/voice_hash",
+                         "check the new file before using it");
+        {
+            std::lock_guard lock(cache.mutex);
+            if (cache.last && cache.last->hash == file.hash) return cache.last;
+        }
+        SUPPLE_TRY(stopIfRequested(cancelled));
+        if (bytes->empty()) return damaged("the instrument file is empty");
+        auto decoded =
+            decode(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+        if (!decoded) return decoded.error();
+        doc = std::move(*decoded);
+    }
+    SUPPLE_TRY(stopIfRequested(cancelled));
+    file.source = std::move(doc.source);
+    file.instrument = std::move(doc.instrument);
+    file.seed = doc.seed;
+    if (doc.material) SUPPLE_TRY(decodeAudio(file, *doc.material, cancelled));
+    SUPPLE_TRY(checkVoice(file, cancelled));
+    auto ready = std::make_shared<const VoiceFile>(std::move(file));
+    {
+        std::lock_guard lock(cache.mutex);
+        cache.last = ready;
+    }
+    return ready;
+}
+
+Result<Export> encodeVoiceFile(const std::string& path, const music::Instrument& voice,
+                               std::string source, int seed, std::span<const std::uint8_t> wav,
+                               const std::function<bool()>& cancelled) {
+    auto native = filename(path, true);
+    if (!native) return native.error();
+    if (((wav.size() + 2) / 3) * 4 > kFileLimit) return tooLarge("/path");
+    VoiceFile file;
+    file.instrument = voice.name;
+    file.source = std::move(source);
+    file.seed = seed;
+    file.sound = voice.material;
+    SUPPLE_TRY(checkVoice(file, cancelled, &voice));
+    Document doc{std::string(kSchema),
+                 std::string(music::kLanguage),
+                 file.instrument,
+                 std::move(file.source),
+                 seed,
+                 {}};
+    if (voice.material) {
+        const auto& audio = *voice.material;
+        doc.material = Material{"sha256:" + sha256Hex(wav), static_cast<int>(audio.frames()),
+                                static_cast<int>(audio.channelCount()),
+                                static_cast<int>(audio.sampleRate), base64Encode(wav)};
+    }
+    SUPPLE_TRY(stopIfRequested(cancelled));
+    auto text = json::writeCanonical(fileSchema().encode(doc));
+    if (text.size() > kFileLimit) return tooLarge("/path");
+    const auto digest = "sha256:" + sha256Hex(text);
+    return Export{path, std::move(text), digest};
+}
+
+Status publishVoiceFile(const Export& file) {
+    auto path = filename(file.path, true);
+    if (!path) return path.error();
+    if (auto st = writeFileNew(
+            *path, {reinterpret_cast<const std::uint8_t*>(file.bytes.data()), file.bytes.size()});
+        !st) {
+        auto error = st.error();
+        error.path = "/path";
+        if (error.code == "file.exists")
+            error.hint = "choose a new instrument filename";
+        else if (error.hint.empty())
+            error.hint = "check the destination folder and available space";
+        return error;
+    }
+    return {};
+}
+}  // namespace supple::engine::music_code

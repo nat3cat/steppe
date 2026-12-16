@@ -1476,6 +1476,8 @@ q = nil
 ---@field expect_midi_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
+---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
+---@field voice_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field env? string An existing lane for a new drawing. id, e.g. "en_1".
 ---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
@@ -1502,6 +1504,7 @@ q = nil
 ---@field position number
 ---@field recipe table
 ---@field audio? table
+---@field material? table
 ---@field midi? table
 ---@field basis_hash? string
 ---@field played_hash? string
@@ -1526,12 +1529,15 @@ q = nil
 ---@field expect_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
+---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
+---@field voice_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
 ---@field expect_part_hash? string
 ---@field input? string Audio item for sampling, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input.
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field target? string (default: "source")
+---@field path? string With target=file, create this new absolute .instrument path. A sampling voice includes the complete selected recording interval.
 ---@field copy_notes? boolean With target track, add a separate piano-roll copy of this voice's notes. (default: false)
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
@@ -1572,6 +1578,8 @@ q = nil
 ---@field expect_midi_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
+---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
+---@field voice_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field env? string An existing lane for a new drawing. id, e.g. "en_1".
 ---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
@@ -1607,6 +1615,8 @@ q = nil
 ---@field expect_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
+---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
+---@field voice_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
 ---@field expect_part_hash? string
@@ -1638,6 +1648,8 @@ q = nil
 ---@field expect_midi_hash? string
 ---@field library? string A saved program name instead of source. Choose material with input.
 ---@field library_hash? string
+---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
+---@field voice_hash? string
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
 ---@field expect_part_hash? string

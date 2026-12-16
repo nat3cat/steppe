@@ -275,7 +275,7 @@ draft temporarily remove a control without forgetting its setting.
 | `music.preview` | Score alone, one dry `event`, an instrument `key` or the proposed change in the arrangement. By default a synchronous call returns an inline audio descriptor for MCP and a 48 kHz MP3 in `renders/auditions`. `preview:false` selects project-rate float WAV. `play:true` uses a prepared in-memory audition on the running device, optionally in a loop. A subsequent audition or Stop supersedes a pending one. |
 | `music.write` | New item on a channel, new channel with an item, or new active take on an existing item. Each write is one undo step. Earlier takes, including hand edits, remain available. |
 | `music.automate` | Draw a new item over an `env` or regenerate an `automation_item`. The lane and the points are described below. |
-| `music.instrument` | Checked DSP source, a library installation or a new channel running Script Player. `copy_notes:true` on a new channel copies just the notes of the named voice to independent MIDI. |
+| `music.instrument` | Checked DSP source, a portable instrument file, a library installation or a new channel running Script Player. `copy_notes:true` on a new channel copies just the notes of the named voice to independent MIDI. |
 
 For a background action use `job:true` and follow its ID with `job.get`.
 The worker compiles, renders and prepares the result against a snapshot.
@@ -561,6 +561,52 @@ notes undo together. A copied phrase uses its peak gain to set output level
 and its overlap to set the voice limit. One MIDI velocity cannot vary gain
 and articulation independently. The copy reports compromises in dynamics,
 pan, fine tuning and polyphony. The original take keeps the full mix.
+
+## Portable instrument files
+
+[ADR-0128](../decisions/0128-portable-instruments.md) defines the boundary.
+`music.instrument` with `target:"file"` requires an absolute `path` ending
+in `.instrument`. Choose `instrument` whenever several voices are present.
+The file is created once, outside the project and its undo history. No
+local script is installed. The result gives `path`, `bytes` and
+`voice_hash`, a `sha256:` digest of the complete file. Use `job:true`
+to move compilation, validation and encoding off the dispatcher.
+
+The UTF-8 JSON document uses the canonical writer. It contains `schema`
+(`supple.instrument/1.0`), `language` (`lua/1`), `instrument`, `source`
+(the isolated program described above) and `seed`. `music.check` lists
+voices reading a recording in `instrument_material`, omitted when empty.
+Only those voices carry `material`, an object with `hash` (SHA-256 of
+the WAV bytes), `frames`, `sample_rate`, `channels` and `wav_base64`.
+Encode the complete bound interval in playback order as mono or stereo
+float32 WAV. Require the canonical WAV header, dimensions and digest to
+agree and every sample to be finite. The file must fit in 64 MiB including
+base64. The recording limits of 12 million frames and 600 seconds both
+apply. No external paths are accepted.
+
+Read an absolute `voice_file` on `music.check`, `music.preview`,
+`music.trace`, `music.write` or `music.instrument`. Combine with
+`voice_hash` to refuse changed bytes with `music.stale`. Read one complete
+revision for the operation. Reject a library name or an automation target
+alongside it. Run the program in an isolated four-beat context at 48 kHz.
+Require exactly one named voice, no scheduled events, extra controls or
+report, and a recording exactly when the voice needs one. Re-extract the
+voice before use. A difference in Lua formatting is acceptable if the
+regenerated script is identical.
+
+`include_source:true` on a check returns this independent program. A
+`patch` operates on the program. Explicit `source` replaces it. New
+items and the file's own program use its seed unless overridden. When
+supplying `source` for an existing item, retain the item's seed and the
+usual saved values for unchanged code. The embedded recording replaces
+the saved one when present. Explicit `input` takes precedence, including
+`"none"`. A MIDI part is an independent choice.
+
+An in-mix preview leases any embedded recording for the private render.
+A write publishes it as ordinary digest-addressed project media in the
+same edit as the take. Reuse a matching file. The internal commit can
+carry the input media description for replay. Neither the recipe nor
+project history needs the exchange file or any of the donor's objects.
 
 ## Working from a MIDI part
 

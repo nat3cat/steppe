@@ -101,7 +101,20 @@ Status bindInput(Request& work, const std::optional<std::string>& selector) {
         }
     }
     if (!binding) return {};
-    if (!work.inputMedia) work.inputMedia = model::mediaSourceWithHash(s, binding->hash);
+    if (!work.inputMedia) {
+        work.inputMedia = model::mediaSourceWithHash(s, binding->hash);
+        // A portable voice can bring a project copy of a file which
+        // was also imported elsewhere. Prefer the local digest name.
+        const auto name = "music-" + binding->hash.substr(7) + ".wav";
+        for (const auto& media : s.media) {
+            if (media.value->hash == binding->hash &&
+                (media.value->path == name ||
+                 fs::path(media.value->path) == work.mediaDir / name)) {
+                work.inputMedia = media.id;
+                break;
+            }
+        }
+    }
     if (!work.inputMedia) return inputError("the saved input is missing from this project");
     const auto& media = *s.media.find(*work.inputMedia);
     if (media.channels < 1 || media.channels > 2)
@@ -157,6 +170,7 @@ std::shared_ptr<InputCache> makeInputCache() { return std::make_shared<InputCach
 
 Result<Sound> loadInput(const Request& work, const std::function<bool()>& cancelled) {
     if (!work.recipe.input) return Sound{};
+    if (!work.inputMedia && work.voiceFile) return work.voiceFile->sound;
     const auto& binding = *work.recipe.input;
     const auto& media = *work.snapshot.media.find(*work.inputMedia);
     std::error_code ec;

@@ -144,6 +144,13 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
         return out;
     }
     SUPPLE_TRY(current(host, work));
+    if (live.file) {
+        SUPPLE_TRY(publishVoiceFile(*live.file));
+        out["path"] = live.file->path;
+        out["voice_hash"] = live.file->hash;
+        out["bytes"] = static_cast<std::int64_t>(live.file->bytes.size());
+        return out;
+    }
     const auto path = host.scriptDir() / voice.script / (voice.script + ".cpp");
     std::error_code ec;
     fs::create_directories(host.scriptDir(), ec);

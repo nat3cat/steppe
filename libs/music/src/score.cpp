@@ -284,6 +284,9 @@ int instrument(lua_State* L) {
     b.plan.instruments.emplace(label, id);
     const auto& voice = b.plan.voices[id];
     b.plan.score.instrumentNodes.emplace(label, voice.nodes.size());
+    if (std::any_of(voice.nodes.begin(), voice.nodes.end(),
+                    [](const Node& n) { return n.op == Op::Sample; }))
+        b.plan.score.instrumentMaterial.push_back(label);
     if (!voice.keys.all()) {
         auto& keys = b.plan.score.instrumentKeys[label];
         for (int i = 0; i < 128; ++i)

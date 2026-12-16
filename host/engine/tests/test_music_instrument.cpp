@@ -28,12 +28,13 @@ emit(hiss,0,.25,.04)
 )lua";
 
 struct Keys {
-    ProcessTempDir dir{"supple-music-instrument-"};
+    ProcessTempDir dir;
     DummyBackend backend{{.mode = DummyBackend::Mode::Manual, .captureFrames = 54016}};
     EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
-    explicit Keys(bool usePlayer = true) {
+    explicit Keys(bool usePlayer = true, const std::string& prefix = "supple-music-instrument-")
+        : dir(prefix) {
         AppOptions opts;
         opts.workdir = dir.path;
         opts.pluginPath = {usePlayer ? kPlayer : fs::path(FIXTURE_CLAP_PATH)};
@@ -555,4 +556,78 @@ TEST_CASE("music instruments: the placement and ring of each key are in the patc
         CHECK(error < 1e-4);
     }
 }
+
+TEST_CASE("music instruments: export a kit, then play the same keys in a clean studio") {
+    if (!fs::exists(kPlayer)) {
+        MESSAGE("no Script Player in this configuration");
+        return;
+    }
+    ProcessTempDir folder{"supple-music-travel-"};
+    const auto path = folder.path / "carry.instrument";
+    const auto play = [](Keys& k, const Value& track) {
+        k.run("music.write",
+              Value::object({{"track", track},
+                             {"source", "note(.25,36,.1) note(.75,38,.1) note(1.25,40,.1)"}}));
+    };
+    Value file;
+    std::string original;
+    std::vector<std::vector<float>> reference;
+    {
+        Keys first;
+        const auto input = recordSlices(first);
+        auto args = Value::object({{"input", input}, {"source", kKit}, {"target", "track"}});
+        auto made = first.run("music.instrument", args);
+        original = made["properties"]["material"].asString();
+        play(first, made["track"]);
+        reference = first.mix("original");
+        REQUIRE(loudest(reference[0], 6000, 12000) > .01);
+        args["target"] = "file";
+        args["path"] = path.string();
+        file = first.run("music.instrument", args);
+        CHECK(file["plugin"] == made["plugin"]);
+    }
+    REQUIRE_FALSE(fs::exists(original));
+    Keys second(true, "supple-music-second-studio-");
+    auto args = Value::object(
+        {{"voice_file", path.string()}, {"voice_hash", file["voice_hash"]}, {"target", "track"}});
+    const auto before = second.app->head().version;
+    auto made = second.run("music.instrument", args);
+    CHECK(second.app->head().version == before + 1);
+    REQUIRE(fs::remove(path));
+    const auto material = made["properties"]["material"].asString();
+    CHECK(material != original);
+    CHECK(made["plugin"] == file["plugin"]);
+    CHECK(made["mapped_keys"] == Value(json::Array{36, 38, 40}));
+    CHECK(second.app->head().items.empty());
+    play(second, made["track"]);
+    CHECK(second.mix("arrived") == reference);
+    auto project = Value::object({{"path", (second.dir.path / "unpacked.json").string()}});
+    second.run("project.save", project);
+    second.run("project.open", project);
+    CHECK(second.mix("restored") == reference);
+    SUBCASE("the real-time executor uses the installed copy too") {
+        REQUIRE(second.app->startEngine(second.backend, {.sampleRate = 48000, .blockSize = 128},
+                                        {.anticipative = false}));
+        second.run("transport.play");
+        second.backend.run(420);
+        const auto latency = second.app->engine()->outputLatency();
+        second.app->stopEngine();
+        for (int c = 0; c < 2; ++c) {
+            const auto& live = second.backend.capture().channels[c];
+            REQUIRE(live.size() >= latency + 48000);
+            CHECK(std::equal(reference[c].begin(), reference[c].begin() + 48000,
+                             live.begin() + latency));
+        }
+    }
+    SUBCASE("a missing installed sample is not silently replaced with another") {
+        REQUIRE(fs::remove(material));
+        second.run("project.open", project);
+        auto result = second.run("render.mix", Value::object({{"name", "lost"}, {"end_beat", 2}}));
+        const auto lost = requireValue(audio::readAudio(fs::path(result["path"].asString())));
+        CHECK(loudest(lost.channels[0], 0, 48000) == 0.);
+        INFO(json::writeCompact(result));
+        CHECK(result.find("warnings"));
+    }
+}
+
 }  // namespace
