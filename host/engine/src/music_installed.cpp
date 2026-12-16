@@ -193,9 +193,12 @@ Status storedLevels(EngineApp& app, const model::Session& s, Id id, const model:
         const auto& env = *row.value;
         if (env.target.object == id && env.active) automated.insert(env.target.param);
     }
-    if (!automated.empty()) {
+    if (!automated.empty())
         warnings.push_back(
             "The voice uses its saved knob settings. Automation stays on the track.");
+    if (const auto* live = app.instanceOf(id); live && live->info().id == base.plugin.id)
+        for (const auto& [param, key] : app.instances().automatedKeys(id)) automated.insert(key);
+    if (!automated.empty()) {
         if (patch.isObject()) {
             Value defaults;
             const auto* saved = base.patch ? &*base.patch : nullptr;

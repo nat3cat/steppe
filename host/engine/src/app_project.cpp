@@ -826,6 +826,82 @@ Status EngineApp::switchBranch(std::string_view name) {
     return okStatus();
 }
 
+namespace {
+// An envelope, a learn binding or a modulation can be added on one branch
+// while its destination changes instruments on another. Both definitions
+// may still accept the key. Verify what it controls after replay, including
+// the case where a display name now resolves to a different canonical key.
+Status checkConnections(EngineApp& app, const model::Version& source,
+                        const model::Session& replayed, const std::map<Id, Id>& remap) {
+    const auto mapped = [&](Id id) {
+        const auto it = remap.find(id);
+        return it == remap.end() ? id : it->second;
+    };
+    const auto check = [&](const model::EnvTarget& target,
+                           const model::EnvTarget& received) -> Status {
+        if (target.object.kind != model::Kind::Fx) return {};
+        const auto* before = source.session->fx.find(target.object);
+        const auto* after = replayed.fx.find(mapped(target.object));
+        if (!before || !after ||
+            (before->plugin.id == after->plugin.id &&
+             before->plugin.format == after->plugin.format))
+            return {};
+        const auto conflict = [&] {
+            return Error(
+                "branch.conflict",
+                "the instrument changed under parameter '" + target.param + "' on " +
+                    mapped(target.object).str(),
+                "/fx", "check the new knob and reconnect it on a branch of the revised instrument");
+        };
+        if (received.object != mapped(target.object) || received.param != target.param)
+            return conflict();
+        const auto oldSchema = app.fxSchema(*before);
+        const auto newSchema = app.fxSchema(*after);
+        if (!oldSchema || !newSchema) return conflict();
+        const auto control = [&](const json::Value& schema) -> const json::Value* {
+            const auto* params = schema.find("params");
+            return params ? params->find(target.param) : nullptr;
+        };
+        const auto* a = control(*oldSchema);
+        const auto* b = control(*newSchema);
+        if (!a || !b || !a->find("name") || !a->find("type")) return conflict();
+        // A new default is fine. Reinterpreting a physical value isn't.
+        for (const auto* key : {"name", "type", "min", "max", "curve", "keys", "choices", "unit"}) {
+            const auto *x = a->find(key), *y = b->find(key);
+            if (x ? !y || *x != *y : y != nullptr) return conflict();
+        }
+        return {};
+    };
+    for (const auto& change : source.changes) {
+        if (change.op == model::Change::Op::Remove) continue;
+        const auto id = change.id;
+        if (id.kind == model::Kind::Envelope) {
+            const auto* old = source.session->envelopes.find(id);
+            const auto* now = replayed.envelopes.find(mapped(id));
+            if (old && now) SUPPLE_TRY(check(old->target, now->target));
+        } else if (id.kind == model::Kind::Modulation) {
+            const auto* old = source.session->modulations.find(id);
+            const auto* now = replayed.modulations.find(mapped(id));
+            if (old && now) SUPPLE_TRY(check(old->target, now->target));
+        } else if (id.kind == model::Kind::Fx) {
+            const auto* old = source.session->fx.find(id);
+            const auto* now = replayed.fx.find(mapped(id));
+            if (!old || !now || old->learn.empty()) continue;
+            const auto* parent =
+                source.parents.empty() ? nullptr : app.versions().version(source.parents.front());
+            const auto* prior = parent ? parent->session->fx.find(id) : nullptr;
+            for (const auto& link : old->learn) {
+                if (prior &&
+                    std::find(prior->learn.begin(), prior->learn.end(), link) != prior->learn.end())
+                    continue;
+                SUPPLE_TRY(check({id, link.param}, {mapped(id), link.param}));
+            }
+        }
+    }
+    return {};
+}
+}  // namespace
+
 model::MergeOutcome EngineApp::mergeBranch(const cmd::Registry& registry, std::string_view from,
                                            std::string_view into) {
     const bool recordingTarget = engine_ && engine_->recording() && versions_->branch() == into;
@@ -871,7 +947,11 @@ model::MergeOutcome EngineApp::mergeBranch(const cmd::Registry& registry, std::s
             const cmd::CommandInfo* info = registry.find(command);
             return info ? &info->argsSchema : nullptr;
         },
-        clockMs());
+        clockMs(),
+        [&](const model::Version& source, const model::Session& replayed,
+            const std::map<Id, Id>& remap) {
+            return checkConnections(*this, source, replayed, remap);
+        });
     mergeCreated_ = nullptr;
     if (!outcome.conflicts.empty())  // files first, then the folders deepest first
         for (auto it = created.rbegin(); it != created.rend(); ++it) fs::remove(*it, ec);

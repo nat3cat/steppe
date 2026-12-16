@@ -442,6 +442,19 @@ void EngineApp::consumePluginOutputs() {
                 continue;
             }
             auto& gesture = outputGestures_[key];
+            if (gesture.begun && !(event.flags & host::OutputEvent::DontRecord)) {
+                // A value after a real grab can supersede an old automation
+                // value. An active lane still owns the parameter.
+                const auto& keys = pool_->automatedKeys(output.fx);
+                const auto foundKey = keys.find(event.paramId);
+                if (foundKey != keys.end() &&
+                    std::none_of(
+                        head().envelopes.begin(), head().envelopes.end(), [&](const auto& row) {
+                            return row.value->active && row.value->target.object == output.fx &&
+                                   row.value->target.param == foundKey->second;
+                        }))
+                    pool_->noteManualValue(output.fx, event.paramId);
+            }
             gesture.latest = output;
             if (engine_ && !output.idle && engine_->transport().playing &&
                 !(event.flags & host::OutputEvent::DontRecord)) {

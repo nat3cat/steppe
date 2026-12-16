@@ -107,6 +107,11 @@ using Replayer = std::function<Result<Replayed>(
 // A command's argument JSON Schema (the command layer provides it; null for an
 // unknown command). Merges rewrite only what these schemas declare as IDs.
 using ArgSchemas = std::function<const json::Value*(std::string_view command)>;
+// A step can replay successfully against an object with a different meaning
+// (for instance, a plug-in with a different knob under the same key). Let
+// the host compare the resolved objects before making any step permanent.
+using ReplayCheck = std::function<Status(const Version& source, const Session& replayed,
+                                         const std::map<Id, Id>& remap)>;
 
 class VersionStore {
   public:
@@ -177,7 +182,8 @@ class VersionStore {
     std::vector<std::string> branches() const;
 
     MergeOutcome merge(std::string_view from, std::string_view into, const Replayer& replay,
-                       const ArgSchemas& schemas, std::uint64_t timeMs = 0);
+                       const ArgSchemas& schemas, std::uint64_t timeMs = 0,
+                       const ReplayCheck& check = {});
 
   private:
     friend struct VersionStoreAccountingTest;

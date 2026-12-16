@@ -484,6 +484,7 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
         e.appliedFx.reset();
         e.failure.reset();
         e.clearedAutomation.clear();
+        e.automated.clear();
         e.latencyHit = false;
         e.modulationOff.reset();
     }
@@ -754,6 +755,21 @@ bool InstancePool::modulationDisabled(Id id, const std::string& routes) {
 bool InstancePool::modulationDisabled(Id id) const {
     const auto it = instances_.find(id);
     return it != instances_.end() && (it->second.latencyHit || it->second.modulationOff);
+}
+
+void InstancePool::noteAutomation(Id id, std::uint32_t param, const std::string& key) {
+    if (auto it = instances_.find(id); it != instances_.end())
+        it->second.automated.insert_or_assign(param, key);
+}
+
+void InstancePool::noteManualValue(Id id, std::uint32_t param) {
+    if (auto it = instances_.find(id); it != instances_.end()) it->second.automated.erase(param);
+}
+
+const std::map<std::uint32_t, std::string>& InstancePool::automatedKeys(Id id) const {
+    static const std::map<std::uint32_t, std::string> empty;
+    const auto found = instances_.find(id);
+    return found == instances_.end() ? empty : found->second.automated;
 }
 
 bool InstancePool::anyAutomationCleared() const {

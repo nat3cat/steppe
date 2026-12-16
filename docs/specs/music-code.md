@@ -634,7 +634,10 @@ its track untouched.
 Capture the current semantic patch on the model thread, using the running
 instance where available. For each parameter with active automation, take
 the stored base value regardless of the transport position. Report that
-choice in `warnings`. A patch with internal modulation routes is refused.
+choice in `warnings`. A running plug-in can retain the last automated
+level after a lane is disabled, removed or undone. Keep using the
+project's value for that control until a new manual gesture on it or
+replacement of the instance. A patch with internal modulation routes is refused.
 Save a full plug-in preset to preserve them. Metadata such as the patch's
 author and notes stays private. An untouched synth may use the defaults in its
 installed voice with no patch in the project. Return `fx_hash`, a
@@ -643,6 +646,10 @@ hash gives `music.stale`. Check the instance again before a project
 edit, device audition, library installation or file creation, including
 on background completion. Track gain, effects, routing, MIDI, envelopes
 and modulation assignments are outside the voice.
+
+If a knob is called Output gain, Voices, Key dynamics or Articulation,
+qualify the matching built-in label with “(keyboard)” and a number if
+needed. The musician's knob keeps its name. Patch keys stay distinct.
 
 New track and library installations write the separate `voice.lua`
 beside the generated script, with exclusive creation. Its header is
@@ -685,7 +692,9 @@ reduced keyboard. A missing sidecar or an unreadable or uneditable
 replacement stops the edit.
 
 Return `fx`, `track`, `plugin`, `previous_fx_hash`, `fx_hash`
-and `changed`. Keeping the same script and settings makes no history
+and `changed`. The flag `standalone` identifies a draft the editor can
+recover as an independent voice. A score with extra comments, helpers
+or a test phrase stays in the draft. Keeping the same script and settings makes no history
 step. Otherwise record `music.instrument.commit`, a single edit of the
 plug-in reference and patch. Leave the chain, effects, MIDI, label, wet
 level, bypass, pins and external assignments alone. Preserve private
@@ -695,6 +704,8 @@ previous sound. Both library installations remain available.
 Branch replay checks the stored sound fingerprint and connections against
 the current head. It can keep independent mixer changes. A concurrent
 change to the sound, or a new connection to an incompatible key, conflicts.
+This applies whichever branch revised the voice. Replaying the connection
+compares its original parameter with the new instrument's description.
 The recorded edit never installs code, loads a patch into a plug-in or
 evaluates Lua. See [ADR-0130](../decisions/0130-revise-a-playing-voice.md).
 

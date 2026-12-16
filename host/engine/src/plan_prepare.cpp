@@ -618,6 +618,8 @@ void prepareLanes(Plan& p, const Session& s) {
                                          " cannot be automated by this plugin");
                     continue;
                 }
+                if (st.instance->info().semantic)
+                    p.pool->noteAutomation(st.fx, resolved->lane.clapId, env.target.param);
                 resolved->lane.envelope = entry.id;
                 resolved->lane.writes =
                     !clipOf && p.gestureHolds &&

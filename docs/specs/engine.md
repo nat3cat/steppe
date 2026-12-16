@@ -4685,6 +4685,12 @@ The app-side consumer belongs in `EngineApp::tick()` after engine main servicing
    while the current value may still be reflected in the model/UI. Outputs for
    read-only parameters (meters, readouts) are display values: they never
    enter the model, history or automation.
+   A semantic instance retains the keys its prepared plans have automated
+   until a new manual gesture on a released parameter or a new instance.
+   Music instrument capture reads the project base at those keys, since
+   deleting an envelope can leave the last automation value in the live
+   plug-in. A retained instance of an older plug-in cannot supply a patch
+   for an effect now using another one.
 3. GestureBegin starts a pending model edit keyed by FX and parameter; values
    update that pending edit; GestureEnd commits one undo version. Do not invoke
    `fx.param.set`/`Instance::setParam` for these values. For semantic patch changes,

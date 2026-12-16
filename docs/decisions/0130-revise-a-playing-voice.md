@@ -34,7 +34,11 @@ lost keys.
 The history step carries the new sound, the compatible parameter keys
 and a fingerprint of the previous **stored** sound. A merge can keep a
 different label or wet level. It checks new connections and refuses a
-concurrent sound edit. Replay reads no script and installs nothing.
+concurrent sound edit. Replaying a revision needs no instrument file.
+In the other direction, when the revision is already on the destination,
+check the two plug-in descriptions before accepting a new connection.
+It must still address the same knob with the same range. A change to
+the starting value alone can merge either way.
 
 ## Consequences
 

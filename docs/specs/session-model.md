@@ -1449,6 +1449,12 @@ source branch's transactions (in order) onto `into`'s head:
 3. Before applying, compare the `rev` of every object the invocation touches
    against the fork point: if `into` changed that object since the fork,
    it is a **conflict** of kind `concurrent_edit`.
+   The engine also checks the resolved destination when a step replays an
+   envelope, modulation or new MIDI binding against a different plug-in
+   on the same effect. A missing description, changed key, name, type,
+   unit, curve, choices or range is a concurrent edit. A different default
+   alone is compatible. The check runs on the staged session before any
+   merge step becomes permanent.
    A branch merged before reaches `into` only as replayed steps, so its
    objects may have other IDs there. Each replayed step records which branch
    version it replays and the remap reached so far, including objects removed

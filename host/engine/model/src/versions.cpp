@@ -994,7 +994,7 @@ std::uint64_t VersionStore::forkPoint(std::uint64_t a, std::uint64_t b) const {
 
 MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
                                  const Replayer& replay, const ArgSchemas& schemas,
-                                 std::uint64_t timeMs) {
+                                 std::uint64_t timeMs, const ReplayCheck& check) {
     MergeOutcome out;
     const Branch* src = lookup(from);
     const Branch* dstc = lookup(into);
@@ -1186,6 +1186,13 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
             out.conflicts.push_back({Conflict::Kind::Invalid, step, v.id, std::nullopt,
                                      "replay creation count differs from the original"});
             return out;
+        }
+        if (check) {
+            if (auto safe = check(v, result.session, out.remap); !safe) {
+                out.conflicts.push_back({Conflict::Kind::ConcurrentEdit, step, v.id, std::nullopt,
+                                         safe.error().toString()});
+                return out;
+            }
         }
         Version nv;
         nv.id = nextId++;

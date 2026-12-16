@@ -301,7 +301,11 @@ Status captureLiveState(EngineApp& app, Id id, model::FxInstance& fx,
                         std::shared_ptr<const model::Blob>& blob) {
     if (model::frozenOwner(app.view(), id)) return {};
     host::Instance* live = app.instanceOf(id);
-    if (!live || live->failed()) return {};
+    // A plan retained during source preparation can still refer to the
+    // previous plug-in in this slot. Its patch belongs to that sound.
+    if (!live || live->failed() || live->info().id != fx.plugin.id ||
+        live->info().format != fx.plugin.format)
+        return {};
     if (live->info().semantic) {
         auto patch = live->getPatch(false);
         if (!patch) return std::move(patch).error();

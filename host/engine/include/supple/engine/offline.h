@@ -160,8 +160,14 @@ class InstancePool {
     void rememberLatency(model::Id id, std::uint32_t latency);  // what a plan compensated
     bool automationCleared(model::Id id, std::uint32_t param) const;
     bool automationCleared(model::Id id) const;  // for any of its parameters
-    bool anyAutomationCleared() const;           // for any instance
-    void resetAutomation(model::Id id);          // explicit model reload
+    // A parameter can retain the last value its lane sent long after the
+    // lane has gone. Distinguish it from a manual change when capturing a
+    // patch. These records belong to the main thread and to one instance.
+    void noteAutomation(model::Id id, std::uint32_t param, const std::string& key);
+    void noteManualValue(model::Id id, std::uint32_t param);
+    const std::map<std::uint32_t, std::string>& automatedKeys(model::Id id) const;
+    bool anyAutomationCleared() const;   // for any instance
+    void resetAutomation(model::Id id);  // explicit model reload
     // Main thread, from a plan's prepare: the CLAP parameters of `id` any plan
     // has modulated, `now` added, sorted (ADR-0096). A plan keeps a memo slot
     // for each, so one carried from an earlier plan always fits, and a
@@ -204,6 +210,7 @@ class InstancePool {
         std::filesystem::file_time_type activatedAt;  // when that was first seen
         std::optional<Error> failure;
         std::vector<std::uint32_t> clearedAutomation;
+        std::map<std::uint32_t, std::string> automated;
         std::vector<std::uint32_t> modulated;      // modulatedParams(), sorted
         bool modulatedNow = false;                 // the last prepare bound a route
         bool latencyHit = false;                   // its latency moved meanwhile

@@ -1783,4 +1783,125 @@ TEST_CASE("music instruments: a narrower map warns and a new seed survives the s
     CHECK(readVoice(k, fx)["seed"] == 83);
 }
 
+TEST_CASE("music instruments: replaying a connection checks the revised control") {
+    if (!fs::exists(kPlayer)) return;
+    const auto install =
+        Value::object({{"source",
+                        "local tone=knob('Tone',.3,0,1)\nlocal ring=knob('Ring time',.25,.05,.8)\n"
+                        "instrument('Glass',sine(pitch)*(tone+.2)*decay(ring)*velocity)"},
+                       {"target", "track"}});
+    for (int action : {0, 1, 2}) {
+        CAPTURE(action);
+        Keys k;
+        const auto fx = k.run("music.instrument", install)["fx"];
+        k.run("branch.create", Value::object({{"name", "wiring"}}));
+        if (action == 0)
+            k.run("env.add",
+                  Value::object(
+                      {{"fx", fx},
+                       {"param", "Ring time"},
+                       {"points", json::Array{Value::object({{"beat", 0}, {"value", .4}})}}}));
+        else if (action == 1)
+            k.run("fx.learn.set",
+                  Value::object(
+                      {{"fx", fx},
+                       {"param", "ring_time"},
+                       {"midi", Value::object({{"kind", "cc"}, {"channel", 1}, {"number", 8}})}}));
+        else
+            k.run("modulate",
+                  Value::object({{"target", Value::object({{"fx", fx}, {"param", "ring_time"}})},
+                                 {"source", "macro"}}));
+        k.run("branch.switch", Value::object({{"name", "main"}}));
+        auto merge = Value::object({{"from", "wiring"}});
+        // Keep the same key, first with a different name and then a different range.
+        for (const auto& edit :
+             {replaceText("\"Tone\"", "\"Ring-time\""), replaceText("0.05, 0.8", "0.05, 8")}) {
+            CAPTURE(json::writeCompact(edit));
+            k.run("music.instrument", revision(k, fx, {edit}));
+            const auto version = k.app->head().version;
+            CHECK(requireError(k.call("branch.merge", merge)).code == "branch.conflict");
+            CHECK(k.app->head().version == version);
+            CHECK(k.app->head().envelopes.empty());
+            CHECK(k.app->head().modulations.empty());
+            CHECK(storedFx(k, fx).learn.empty());
+            k.run("history.undo");
+        }
+        k.run("music.instrument", revision(k, fx, {replaceText("0.25, 0.05", "0.35, 0.05")}));
+        CHECK_FALSE(k.run("branch.merge", merge)["fast_forward"].asBool());
+        if (action == 0) CHECK(k.app->head().envelopes.size() == 1);
+        if (action == 1) CHECK(storedFx(k, fx).learn.size() == 1);
+        if (action == 2) CHECK(k.app->head().modulations.size() == 1);
+        CHECK(currentSettings(k, fx)["params"]["ring_time"].asDouble() == doctest::Approx(.35));
+    }
+}
+
+TEST_CASE("music instruments: releasing automation keeps its last value out of the patch") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    auto made = k.run("music.instrument", k.keys());
+    const auto fx = made["fx"];
+    const auto id = *model::Id::parse(fx.asString());
+    k.run("fx.param.set", Value::object({{"fx", fx}, {"values", Value::object({{"ring", .12}})}}));
+    auto before = readVoice(k, fx);
+    auto lane = k.run(
+        "env.add",
+        Value::object({{"fx", fx},
+                       {"param", "Ring"},
+                       {"points", json::Array{Value::object({{"beat", 0}, {"value", .7}})}}}));
+    REQUIRE(k.app->startEngine(k.backend, {.sampleRate = 48000, .blockSize = 128},
+                               {.anticipative = false}));
+    auto* instance = k.app->instanceOf(id);
+    REQUIRE(instance);
+    k.run("transport.play");
+    k.backend.run(10);
+    k.run("transport.stop");
+    k.backend.run(1);
+    auto actual = requireValue(json::parse(requireValue(instance->getPatch(false))));
+    // Effect lanes use normalized values. Ring runs from .05 to .8.
+    REQUIRE(actual["params"]["ring"].asDouble() == doctest::Approx(.05 + .75 * .7));
+    SUBCASE("remove") { k.run("env.remove", Value::object({{"env", lane["env"]}})); }
+    SUBCASE("disable") {
+        k.run("env.set", Value::object({{"env", lane["env"]}, {"active", false}}));
+    }
+    SUBCASE("undo") { k.run("history.undo"); }
+    auto restored = readVoice(k, fx);
+    CHECK(restored["source"] == before["source"]);
+    // A different live knob can still be ahead of the model.
+    actual["params"]["output_gain"] = .33;
+    REQUIRE(instance->setPatch(json::writeCompact(actual), CLAP_SUPPLE_SET_REPLACE));
+    auto result =
+        k.run("music.instrument", revision(k, fx, {replaceText("\"Glass\"", "\"Polished\"")}));
+    CHECK(result["changed"].asBool());
+    const auto settings = currentSettings(k, fx);
+    CHECK(settings.find("params")->find("ring")->asDouble() == doctest::Approx(.12));
+    CHECK(settings.find("params")->find("output_gain")->asDouble() == doctest::Approx(.33));
+    CHECK(k.app->versions().history(1).front()->txn.label == "Revise instrument");
+    k.app->stopEngine();
+}
+TEST_CASE("music instruments: keyboard controls and user knobs can share a name") {
+    if (!fs::exists(kPlayer)) return;
+    Keys k;
+    const auto sound = R"lua(
+local x=knob("Output gain", .33, 0, 1)+knob("Output gain (keyboard)", .4, 0, 1)
+local y=knob("Voices", .32, 0, 1)+knob("Articulation", .5, 0, 1)+knob("Key dynamics", .1, 0, 1)
+instrument("Confetti",sine(pitch)*velocity*x*y,{gain=.17,voices=12})
+)lua";
+    auto made = k.run("music.instrument", Value::object({{"source", sound}, {"target", "track"}}));
+    const auto fx = made["fx"];
+    CHECK(made["parameters"]["Output gain"] == "output_gain_2");
+    CHECK(made["parameters"]["Voices"] == "voices");
+    CHECK(made["parameters"]["Articulation"] == "articulation_2");
+    CHECK(made["parameters"]["Key dynamics"] == "key_dynamics_2");
+    auto params = currentSettings(k, fx)["params"];
+    CHECK(params["output_gain_2"].asDouble() == doctest::Approx(.33));
+    CHECK(params["output_gain"].asDouble() == doctest::Approx(.17));
+    CHECK(params["voices"].asDouble() == doctest::Approx(.32));
+    CHECK(params["voice_limit"].asDouble() == 12);
+    auto voice = readVoice(k, fx);
+    CHECK(voice["controls"].size() == 5);
+    CHECK(voice["source"].asString().find("Output gain (keyboard 2)") == std::string::npos);
+    auto same = k.run("music.instrument",
+                      Value::object({{"target", "fx"}, {"fx", fx}, {"fx_hash", voice["fx_hash"]}}));
+    CHECK_FALSE(same["changed"].asBool());
+}
 }  // namespace

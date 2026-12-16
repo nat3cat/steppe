@@ -270,7 +270,17 @@ struct Writer {
         return {};
     }
 
-    string script(const Voice& voice, const Keyboard& keyboard) {
+    string script(const Voice& voice, const Instrument& instrument) {
+        const auto& keyboard = instrument.keyboard;
+        // Script Player requires distinct display names as well as distinct
+        // keys. Preserve the musician's labels and the built-in patch keys.
+        const auto label = [&](const string& name) {
+            if (!instrument.parameters.contains(name)) return literal(name);
+            auto extra = name + " (keyboard)";
+            for (int i = 2; instrument.parameters.contains(extra); ++i)
+                extra = name + " (keyboard " + to_string(i) + ")";
+            return literal(extra);
+        };
         const string tail = real(std::max(.002, voice.release));
         const auto& output = voice.nodes.back();
         const bool stereo = output.op == Op::Stereo;
@@ -308,13 +318,15 @@ struct Writer {
             reset = "        hits = (hits + 1) % 1000003;\n" + reset;
         }
         if (velocity) {
-            params +=
-                R"dsp(    Param keyDynamics = choice("Key dynamics", {"Level", "Articulation", "Both"}, )dsp" +
-                to_string(static_cast<int>(keyboard.dynamics)) + R"dsp()
+            params += R"dsp(    Param keyDynamics = choice()dsp" + label("Key dynamics") +
+                      R"dsp(, {"Level", "Articulation", "Both"}, )dsp" +
+                      to_string(static_cast<int>(keyboard.dynamics)) + R"dsp()
                             .keys({"level", "articulation", "both"})
                             .help("Choose how key velocity shapes the sound.");
-    Param articulation = continuous("Articulation", 0, 1, )dsp" +
-                (keyboard.articulation == 1 ? string("1") : real(keyboard.articulation)) + R"dsp()
+    Param articulation = continuous()dsp" +
+                      label("Articulation") + R"dsp(, 0, 1, )dsp" +
+                      (keyboard.articulation == 1 ? string("1") : real(keyboard.articulation)) +
+                      R"dsp()
                              .help("Fixed articulation when the key controls level only.");
 )dsp";
             setup +=
@@ -326,10 +338,11 @@ struct Writer {
         // Leave headroom for an extra pad tap. The player allocates a
         // voice before the patch can dismiss a key outside its map.
         const auto voiceLimit = to_string(keyboard.voices);
-        return params + R"dsp(    Param voiceLimit = integer("Voices", 1, 64, )dsp" + voiceLimit +
+        return params + R"dsp(    Param voiceLimit = integer()dsp" + label("Voices") +
+               R"dsp(, 1, 64, )dsp" + voiceLimit +
                R"dsp().help("Maximum simultaneous notes.");
-    Param outputGain = continuous("Output gain", 0, 1, )dsp" +
-               real(keyboard.gain) + R"dsp()
+    Param outputGain = continuous()dsp" +
+               label("Output gain") + R"dsp(, 0, 1, )dsp" + real(keyboard.gain) + R"dsp()
                            .smoothed(10).help("Gain per voice at full key velocity.");
 
     struct Voice {
@@ -514,7 +527,7 @@ Result<Instrument> instrument(const Program& program, std::string_view name) {
 struct MusicVoice : Instrument {
     static constexpr Info info = {.name = )dsp" +
                        literal(name) + ", .id = \"";
-    const auto back = "\", .voices = 64};\n\n" + writer.script(voice, out.keyboard);
+    const auto back = "\", .voices = 64};\n\n" + writer.script(voice, out);
     if (writer.noise) out.randomSeed = static_cast<int>(plan.seed);
     out.usesVelocity = writer.velocity;
     const auto digest = sha256Hex(front + back).substr(0, 32);

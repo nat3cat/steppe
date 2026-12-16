@@ -160,6 +160,12 @@ Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin
     result["fx"] = fx.str();
     result["track"] = model::trackOfFx(song, fx)->str();
     result["previous_fx_hash"] = original.hash;
+    // The single instrument cannot store an example phrase, a helper
+    // outside the graph or a comment. A UI must keep that draft available.
+    const auto header = live.origin.find('\n');
+    result["standalone"] = work.recipe.source == work.voiceFile->source ||
+                           (header != std::string::npos &&
+                            std::string_view(live.origin).substr(header + 1) == work.recipe.source);
     const auto unchanged = now->plugin.id == change.sound.plugin.id &&
                            (!live.instrument.material ||
                             (original.patch.find("properties") &&
@@ -167,8 +173,10 @@ Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin
                            (!original.patch.isObject() || original.patch == *change.sound.patch);
     result["changed"] = !unchanged;
     if (!unchanged) {
-        auto applied =
-            bus.execute({"music.instrument.commit", revisionSchema().encode(change), origin});
+        auto applied = bus.transact("Revise instrument", origin, [&] {
+            return bus.execute(
+                {"music.instrument.commit", revisionSchema().encode(change), origin});
+        });
         if (!applied) return applied.error();
     }
     // A live instance may round a setting to its internal precision.
