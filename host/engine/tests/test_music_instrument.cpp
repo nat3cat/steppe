@@ -7,8 +7,7 @@
 #include <supple/test/result.h>
 #include <algorithm>
 #include <cmath>
-#include <future>
-#include "engine_fixture.h"
+#include "music_jobs.h"
 
 namespace {
 using namespace supple;
@@ -36,11 +35,9 @@ struct Keys {
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
     explicit Keys(bool usePlayer = true, const std::string& prefix = "supple-music-instrument-",
-                  std::function<void()> jobFinished = {})
+                  AppOptions opts = {})
         : dir(prefix) {
-        AppOptions opts;
         opts.workdir = dir.path;
-        opts.jobFinishedHook = std::move(jobFinished);
         opts.pluginPath = {usePlayer ? kPlayer : fs::path(FIXTURE_CLAP_PATH)};
         app = createApp(opts, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
@@ -982,14 +979,15 @@ TEST_CASE("music instruments: refuse another script or a relinked library record
 
 TEST_CASE("music instruments: an edit before job publication leaves no stale instrument file") {
     if (!fs::exists(kPlayer)) return;
-    std::promise<void> done;
-    Keys k(true, "supple-music-stale-", [&] { done.set_value(); });
+    music_fixture::PendingJobs queued;
+    Keys k(true, "supple-music-stale-", queued.options());
+    music_fixture::PendingJobs::Hold hold{queued};
     auto made = k.run("music.instrument", k.keys());
     auto path = k.dir.path / "mine.instrument";
     auto args = Value::object(
         {{"fx", made["fx"]}, {"target", "file"}, {"path", path.string()}, {"job", true}});
     auto job = k.run("music.instrument", args);
-    done.get_future().wait();
+    hold.finish();
     k.run("fx.param.set",
           Value::object({{"fx", made["fx"]}, {"values", Value::object({{"ring", .33}})}}));
     k.bus->flushJobEvents();
@@ -1001,8 +999,9 @@ TEST_CASE("music instruments: an edit before job publication leaves no stale ins
 }
 TEST_CASE("music instruments: capture what is in the plug-in before the model consumes it") {
     if (!fs::exists(kPlayer)) return;
-    std::promise<void> done;
-    Keys k(true, "supple-music-in-flight-", [&] { done.set_value(); });
+    music_fixture::PendingJobs queued;
+    Keys k(true, "supple-music-in-flight-", queued.options());
+    music_fixture::PendingJobs::Hold hold{queued};
     auto a = k.run("music.instrument", k.keys());
     auto source = Value::object({{"fx", a["fx"]}, {"include_source", true}});
     const auto id = *model::Id::parse(a["fx"].asString());
@@ -1033,7 +1032,7 @@ TEST_CASE("music instruments: capture what is in the plug-in before the model co
     send["path"] = late.string();
     send["job"] = true;
     auto job = k.run("music.instrument", send);
-    done.get_future().wait();
+    hold.finish();
     patch["params"]["ring"] = .35;
     REQUIRE(instance->setPatch(json::writeCompact(patch), CLAP_SUPPLE_SET_REPLACE));
     k.bus->flushJobEvents();
@@ -1606,8 +1605,9 @@ TEST_CASE("music instruments: a revision refuses a plug-in that music code did n
 
 TEST_CASE("music instruments: a revision job checks the effect again before publication") {
     if (!fs::exists(kPlayer)) return;
-    std::promise<void> done;
-    Keys k(true, "supple-music-revise-", [&] { done.set_value(); });
+    music_fixture::PendingJobs queued;
+    Keys k(true, "supple-music-revise-", queued.options());
+    music_fixture::PendingJobs::Hold hold{queued};
     auto made = k.run("music.instrument", k.keys());
     const auto fx = made["fx"];
     const auto scripts = [&] {
@@ -1648,7 +1648,7 @@ TEST_CASE("music instruments: a revision job checks the effect again before publ
     auto args = revision(k, fx, std::move(edits));
     args["job"] = true;
     auto job = k.run("music.instrument", args);
-    done.get_future().wait();
+    hold.finish();
     const auto playerStep = k.app->versions().nextVersion();
     // execute() drains queued publications after running the player's edit.
     meanwhile();

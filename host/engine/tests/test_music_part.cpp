@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <algorithm>
-#include <condition_variable>
 #include <memory>
-#include <mutex>
 #include "music_fixture.h"
+#include "music_jobs.h"
 #include "supple/audio/audio_file.h"
 #include "supple/model/follow.h"
 
@@ -298,25 +297,15 @@ TEST_CASE("music part: bound type, references and repeated passes are checked be
 
 TEST_CASE("music part: only a request for a fresh reading depends on later item changes") {
     for (const bool fresh : {false, true}) {
-        std::mutex m;
-        std::condition_variable cv;
-        bool ready = false;
-        engine::AppOptions options;
-        options.jobFinishedHook = [&] {
-            std::lock_guard lock(m);
-            ready = true;
-            cv.notify_all();
-        };
-        Rig r(options);
+        music_fixture::PendingJobs queued;
+        Rig r(queued.options());
+        music_fixture::PendingJobs::Hold hold{queued};
         r.run("music.write", R"x({"track":"tr_1","source":"note(0,66,.5)"})x");
         r.run("music.write", R"x({"new_track":true,"part":"it_1","source":"note(part())"})x");
         auto args = Value::object({{"item", "it_2"}, {"job", true}});
         if (fresh) args["part"] = "it_1";
         auto j = r.run("music.write", json::writeCompact(args));
-        {
-            std::unique_lock lock(m);
-            cv.wait(lock, [&] { return ready; });
-        }
+        hold.finish();
         r.run("midi.edit", R"({"item":"it_1","ops":[{"op":"move","notes":[0],"semitones":1}]})");
         const auto before = r.app->head().version;
         auto result = r.run("job.wait", json::writeCompact(j));

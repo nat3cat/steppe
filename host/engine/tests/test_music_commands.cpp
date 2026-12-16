@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <supple/test/result.h>
-#include <condition_variable>
-#include <mutex>
 #include "music_fixture.h"
+#include "music_jobs.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -227,16 +226,9 @@ TEST_CASE("music: a failed check job keeps the editor's source location") {
 }
 
 TEST_CASE("music: jobs on different tracks survive a fader move and one another") {
-    std::mutex mutex;
-    std::condition_variable cv;
-    int finished = 0;
-    engine::AppOptions options;
-    options.jobFinishedHook = [&] {
-        std::lock_guard lock(mutex);
-        ++finished;
-        cv.notify_all();
-    };
-    Rig r(options);
+    music_fixture::PendingJobs queued{2};
+    Rig r(queued.options());
+    music_fixture::PendingJobs::Hold hold{queued};
     r.run("track.add", R"({"name":"More bells"})");
     std::vector<std::string> jobs;
     for (auto track : {"tr_1", "tr_2"}) {
@@ -247,10 +239,7 @@ TEST_CASE("music: jobs on different tracks survive a fader move and one another"
         jobs.push_back(job["job"].asString());
     }
     r.run("track.set", R"({"track":"tr_1","volume_db":-6})");
-    {
-        std::unique_lock lock(mutex);
-        cv.wait(lock, [&] { return finished == 2; });
-    }
+    hold.finish();
     r.bus->flushJobEvents();
     for (auto& id : jobs) {
         auto state = requireValue(r.bus->jobs().status(id));
@@ -263,24 +252,14 @@ TEST_CASE("music: jobs on different tracks survive a fader move and one another"
 TEST_CASE("music: a queued performance publishes once, never after cancellation or a stale edit") {
     for (int which = 0; which < 4; ++which) {
         CAPTURE(which);
-        std::mutex mutex;
-        std::condition_variable cv;
-        bool finished = false;
-        engine::AppOptions options;
-        options.jobFinishedHook = [&] {
-            std::lock_guard lock(mutex);
-            finished = true;
-            cv.notify_all();
-        };
-        Rig r(options);
+        music_fixture::PendingJobs queued;
+        Rig r(queued.options());
+        music_fixture::PendingJobs::Hold hold{queued};
         auto args = requireValue(json::parse(kBell));
         args["job"] = true;
         auto result = requireValue(r.bus->execute({"music.write", args, origin}));
         const auto job = result["job"].asString();
-        {
-            std::unique_lock lock(mutex);
-            cv.wait(lock, [&] { return finished; });
-        }
+        hold.finish();
         if (which == 1) REQUIRE(r.bus->jobs().cancel(job));
         if (which == 2) r.run("tempo.set", R"({"points":[{"beat":0,"bpm":117}]})");
         if (which == 3) r.run("branch.create", R"({"name":"fork","switch":true})");
@@ -432,24 +411,14 @@ TEST_CASE("music material: transients drive an editable part after the recording
 }
 
 TEST_CASE("music material: a background write cannot adopt an input trimmed under it") {
-    std::mutex mutex;
-    std::condition_variable cv;
-    bool finished = false;
-    engine::AppOptions options;
-    options.jobFinishedHook = [&] {
-        std::lock_guard lock(mutex);
-        finished = true;
-        cv.notify_all();
-    };
-    Rig r(options);
+    music_fixture::PendingJobs queued;
+    Rig r(queued.options());
+    music_fixture::PendingJobs::Hold hold{queued};
     r.run("music.write", kBell);
     auto job = r.run(
         "music.write",
         R"json({"input":"it_1","source":"emit(sample(t),0,2)","new_track":true,"job":true})json");
-    {
-        std::unique_lock lock(mutex);
-        cv.wait(lock, [&] { return finished; });
-    }
+    hold.finish();
     r.run("item.set", R"({"item":"it_1","length":1})");
     auto result = r.run("job.wait", json::writeCompact(job));
     CHECK(result["status"] == "failed");
@@ -668,16 +637,9 @@ TEST_CASE("music mix: ambiguous or unwritable targets fail before rendering") {
 TEST_CASE("music automation: the lane and span are checked again at publication") {
     for (const std::string edit : {"mixer", "lane", "overlap", "abutting", "cancel", "hand"}) {
         CAPTURE(edit);
-        std::mutex mutex;
-        std::condition_variable cv;
-        bool finished = false;
-        engine::AppOptions options;
-        options.jobFinishedHook = [&] {
-            std::lock_guard lock(mutex);
-            finished = true;
-            cv.notify_all();
-        };
-        Rig r(options);
+        music_fixture::PendingJobs queued;
+        Rig r(queued.options());
+        music_fixture::PendingJobs::Hold hold{queued};
         r.run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":-3}]})");
         auto a = Value::object({{"env", "en_1"}, {"length", 4}, {"source", "curve(0,base(0)-1)"}});
         if (edit == "hand") {
@@ -687,10 +649,7 @@ TEST_CASE("music automation: the lane and span are checked again at publication"
         a["job"] = true;
         const auto before = r.app->head().version;
         const auto job = r.run("music.automate", json::writeCompact(a))["job"].asString();
-        {
-            std::unique_lock lock(mutex);
-            cv.wait(lock, [&] { return finished; });
-        }
+        hold.finish();
         if (edit == "cancel") REQUIRE(r.bus->jobs().cancel(job));
         if (edit == "mixer") r.run("track.set", R"({"track":"tr_1","pan":24})");
         if (edit == "lane")
@@ -1325,24 +1284,14 @@ TEST_CASE("music patch: flag the settings a replacement cannot carry") {
 
 TEST_CASE("music edits: a piano-roll change wins against an outstanding write") {
     for (const bool keep : {true, false}) {
-        std::mutex mutex;
-        std::condition_variable cv;
-        bool ready = false;
-        engine::AppOptions options;
-        options.jobFinishedHook = [&] {
-            std::lock_guard lock(mutex);
-            ready = true;
-            cv.notify_all();
-        };
-        Rig r(options);
+        music_fixture::PendingJobs queued;
+        Rig r(queued.options());
+        music_fixture::PendingJobs::Hold hold{queued};
         r.run("music.write", R"json({"track":"tr_1","source":"note(0,60,1) note(2,67,1)"})json");
         auto args =
             Value::object({{"item", "it_1"}, {"job", true}, {"edits", keep ? "keep" : "leave"}});
         const auto job = r.run("music.write", json::writeCompact(args))["job"].asString();
-        {
-            std::unique_lock lock(mutex);
-            cv.wait(lock, [&] { return ready; });
-        }
+        hold.finish();
         r.run("midi.edit",
               R"({"item":"it_1","ops":[{"op":"velocity","notes":[0],"velocity":44}]})");
         const auto version = r.app->head().version;
