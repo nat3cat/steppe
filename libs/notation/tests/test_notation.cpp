@@ -670,6 +670,48 @@ TEST_CASE("compilePhrase gives identical notes the first declared voice's origin
     CHECK(originsOf(out) == "0 60 alpha 4:4\n0 60 zed 2:4\n");
 }
 
+TEST_CASE("compilePhrase keeps one word on an attack, including copied chords and unisons") {
+    PhraseBudget budget;
+    const auto out = requireValue(compilePhrase(
+        "1: [C4 E4]:h~(low-a) [C4 E4]:h\n2: G4:q.>(dùm) A4:e'(ki) {Dm}:h(oh)\n3-4 = 1-2",
+        CompileContext{}, budget));
+    REQUIRE(out.origins.size() == 14);
+    for (const auto i : {0, 7}) {
+        CHECK(out.origins[i].word == "low-a");
+        CHECK(out.origins[i + 1].word == "low-a");
+        CHECK(out.origins[i].wordColumn == 15);
+        CHECK(out.origins[i].loc.line == 1);
+        CHECK(out.sequence.notes[i].length == 3840);
+        CHECK(out.origins[i + 2].word == "dùm");
+        CHECK(out.origins[i + 2].wordColumn == 11);
+        CHECK(out.origins[i + 3].word == "ki");
+        for (int j = 4; j <= 6; ++j) CHECK(out.origins[i + j].word == "oh");
+    }
+    const auto twins = requireValue(
+        compilePhrase("1: C4:w&(zip) C4:w&(air) C4:w&(zip) C4:w", CompileContext{}, budget));
+    REQUIRE(twins.origins.size() == 3);
+    CHECK(twins.origins[0].word == "zip");
+    CHECK(twins.origins[1].word == "air");
+    CHECK(twins.origins[2].word.empty());
+    CHECK(twins.origins[2].wordColumn == 0);
+}
+
+TEST_CASE("Words are only for phrase attacks and are charged with the origin") {
+    CHECK_FALSE(compile("1: C4:w(blow)"));
+    for (const auto* text :
+         {"1: r:w(blow)", "1: C4:h~ C4:h(blow)", "1: C4:w()", "1: C4:w(aa)(bb)", "1: C4:w(3)",
+          "1: C4:w(scoop", "1: C4:w(abcdefghijklmnopqrstuvwxyz1234567)"}) {
+        CAPTURE(text);
+        PhraseBudget budget;
+        const auto error = requireError(compilePhrase(text, CompileContext{}, budget));
+        CHECK_FALSE(error.hint.empty());
+    }
+    PhraseBudget plain, with;
+    REQUIRE(compilePhrase("1: C4:w\n2-9 = 1", CompileContext{}, plain));
+    REQUIRE(compilePhrase("1: C4:w(drum)\n2-9 = 1", CompileContext{}, with));
+    CHECK(with.work + 9 * 4 < plain.work);
+}
+
 TEST_CASE("compilePhrase uses the host's PPQ and meter") {
     CompileContext context;
     context.ppq = 480;

@@ -189,6 +189,9 @@ schema::Schema<Args> argsSchema(Operation operation) {
         builder.field("key", &Args::key,
                       schema::integerOf<int>().min(0).max(127).doc(
                           "Try a MIDI key on one named instrument, even without a phrase."));
+        builder.field("word", &Args::word,
+                      schema::string().minLength(1).maxLength(32).doc(
+                          "With key, play one word from music.check instrument_words."));
         builder.field("velocity", &Args::velocity,
                       schema::number().min(0).max(1).doc("Strike velocity with key, default 1."));
         builder.field("hold", &Args::hold,
@@ -265,6 +268,12 @@ auto refSchema() {
         .field("automation_item", &ItemRef::automation, idArg("ai", "a generated automation item"))
         .build();
 }
+Value describeTurns(const music::Score& score, const std::vector<music::Turn>& turns) {
+    auto out = Value::object();
+    for (const auto& t : turns) out[score.controls[t.control].name] = music_code::describeTurn(t);
+    return out;
+}
+
 Value describeEvent(const music::Score& score, size_t index) {
     const auto& e = score.events[index];
     auto out = Value::object({{"event", static_cast<std::int64_t>(index + 1)},
@@ -281,11 +290,8 @@ Value describeEvent(const music::Score& score, size_t index) {
                               {"instrument", e.instrument},
                               {"start_frame", e.start},
                               {"end_frame", e.end}});
-    if (!e.turns.empty()) {
-        out["turn"] = Value::object();
-        for (const auto& t : e.turns)
-            out["turn"][score.controls[t.control].name] = music_code::describeTurn(t);
-    }
+    if (!e.word.empty()) out["word"] = e.word;
+    if (!e.turns.empty()) out["turn"] = describeTurns(score, e.turns);
     if (e.ring > 0) out["ring"] = e.ring;
     if (e.channel) out["channel"] = e.channel;
     if (e.noteIndex >= 0) out["note_index"] = e.noteIndex;
@@ -533,6 +539,16 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
                 keyboards[name] = music_code::keyboardInfo(keys);
             report["instrument_keyboard"] = std::move(keyboards);
         }
+        if (!score.instrumentWords.empty()) {
+            auto vocabularies = Value::object();
+            for (const auto& [name, words] : score.instrumentWords) {
+                auto meanings = Value::object();
+                for (const auto& [word, turns] : words)
+                    meanings[word] = describeTurns(score, turns);
+                vocabularies[name] = std::move(meanings);
+            }
+            report["instrument_words"] = std::move(vocabularies);
+        }
         if (!score.instrumentMaterial.empty()) {
             auto sampling = Value::array();
             for (const auto& name : score.instrumentMaterial) sampling.push_back(name);
@@ -566,7 +582,7 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
     const auto strike = [&]() -> music::Strike {
         if (args.event) return static_cast<std::size_t>(*args.event - 1);
         return music::KeyPress{*args.key, args.instrument.value_or(""), args.velocity.value_or(1),
-                               args.hold.value_or(.35)};
+                               args.hold.value_or(.35), args.word.value_or("")};
     };
     const auto describeKey = [&](Value& report) {
         report["kind"] = "audio";
@@ -576,6 +592,10 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         const auto& name = args.instrument ? *args.instrument : score.instruments.front();
         report["instrument"] = name;
         report["keyboard"] = music_code::keyboardInfo(score.keyboards.at(name));
+        if (args.word) {
+            report["word"] = *args.word;
+            report["turn"] = describeTurns(score, score.instrumentWords.at(name).at(*args.word));
+        }
     };
     if (op == Operation::Trace) {
         auto path = music::trace(*program, strike(), args.bins, args.seconds, cancelled);
@@ -887,7 +907,7 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.description +=
                 "MP3 at 48 kHz by default. preview false gives project-rate float WAV. "
                 "Dry by default, with a neutral voice for MIDI. Try one instrument with key "
-                "and optional velocity and hold, without installing or scheduling it. "
+                "and optional word, velocity and hold, without installing or scheduling it. "
                 "For one event or key, use tap or without from music.trace to listen inside it. "
                 "listen_gain_db and dc_removed describe the audition treatment. "
                 "To hear the arrangement with "
@@ -915,7 +935,9 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "to read a bar of piano-roll notation. instrument_material lists voices that read "
                 "the recording. instrument_keys lists playable MIDI keys for sparse by_key maps. "
                 "instrument_keyboard gives each voice's starting gain, touch response and "
-                "polyphony. Use play(v,0,60,1,{turn={Ring=.1}}) to add .1 to a voice knob "
+                "polyphony. instrument_words lists named turns per voice. Play C4:q(oh) in "
+                "a phrase, or audition a key with word 'oh'. "
+                "Use play(v,0,60,1,{turn={Ring=.1}}) to add .1 to a voice knob "
                 "for one strike. turns counts affected events and events clamped at a knob limit. "
                 "See outline or active for each knob's base, amount and value. "
                 "Try a strike with music.preview and key. "

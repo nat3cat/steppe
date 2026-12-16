@@ -76,9 +76,10 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
                 "give event or key, with no mix or lane. Listen with tap or without separately");
     }
     if (op == Operation::Preview || op == Operation::Trace) {
-        if (!a.key && (a.instrument || a.hold || a.velocity))
-            return Error("music.key", "an instrument strike needs a key", "/key",
-                         "choose a MIDI key from 0 to 127, or omit instrument, hold and velocity");
+        if (!a.key && (a.instrument || a.hold || a.velocity || a.word))
+            return Error(
+                "music.key", "an instrument strike needs a key", "/key",
+                "choose a MIDI key from 0 to 127, or omit instrument, hold, velocity and word");
         if (a.key && (a.mix || drawing || a.event))
             return Error("music.key", "key is a dry instrument preview", "/key",
                          "give key without event, mix or a lane");

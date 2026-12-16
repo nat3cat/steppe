@@ -120,6 +120,9 @@ struct Plan {
     double roomTime = 0, roomWet = 0;
 };
 
+// Use exactly the same word on a scored note and a single-key audition.
+Status applyWord(const Score& score, Event& event, std::string_view path);
+
 // The high bits of a SplitMix64 step. Score decisions and the noise of
 // each note use independent streams. No platform-specific distributions.
 inline double randomUnit(std::uint64_t& state) {

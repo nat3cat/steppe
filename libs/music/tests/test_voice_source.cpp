@@ -462,4 +462,47 @@ play(v,0,66,.3,{turn={Travel=-2}})
     const auto text = roundTrip(p);
     CHECK(text.find("travel(") != std::string::npos);
 }
+
+TEST_CASE(
+    "music words: the vocabulary travels with the voice and distinguishes installed players") {
+    Rig r;
+    auto pane = [&](std::string vocabulary) {
+        return r.program(R"(
+local tuning=control("Elsewhere",2,1,3)
+local fog=knob("Cold air",.3,0,1)
+local vowel=knob("Say \"ah\"",.1,0,1)
+local f=sine(pitch)*(1-vowel)+sine(pitch*2)*vowel
+local voice=instrument("Pane",f*fog*adsr(.005,0,1,.1),{gain=.2,words=)" +
+                         vocabulary + "})");
+    };
+    const auto a = pane(
+        R"({["tow-2"]={["Cold air"]=-.25},["dùm"]={["Say \"ah\""]=.65,["Cold air"]=.125},["end"]={}})");
+    const auto b = pane(
+        R"({["dùm"]={["Cold air"]=.125,["Say \"ah\""]=.65},["end"]={},["tow-2"]={["Cold air"]=-.25}})");
+    const auto text = roundTrip(a);
+    const auto copy = r.program(text);
+    CHECK(text == roundTrip(b));
+    CHECK(text.find("Elsewhere") == std::string::npos);
+    CHECK(text.find("tow-2") != std::string::npos);
+    const auto live = requireValue(music::instrument(a));
+    CHECK(live.source.find("tow-2") == std::string::npos);
+    CHECK(live.id == requireValue(music::instrument(b)).id);
+    CHECK(live.id != requireValue(music::instrument(pane("{}"))).id);
+    CHECK(requireValue(music::instrument(pane("{mm={}}"))).id !=
+          requireValue(music::instrument(pane("{oh={}}"))).id);
+    CHECK(requireValue(music::instrument(pane(R"({mm={["Cold air"]=.2}})"))).id !=
+          requireValue(music::instrument(pane(R"({mm={["Cold air"]=.3}})"))).id);
+    const auto plain = requireValue(music::renderKey(a, {63, "", .8, .15}));
+    for (auto word : {"dùm", "tow-2", "end"}) {
+        CAPTURE(word);
+        const auto heard = requireValue(music::renderKey(a, {63, "Pane", .8, .15, word}));
+        const auto again = requireValue(music::renderKey(copy, {63, "", .8, .15, word}));
+        CHECK(heard.channels == again.channels);
+        CHECK((heard.channels == plain.channels) == (std::string_view(word) == "end"));
+    }
+    const auto error = requireError(music::renderKey(copy, {63, "", .8, .15, "cold"}));
+    CHECK(error.code == "music.word");
+    CHECK(error.path == "/word");
+    CHECK(error.hint.find("dùm") != std::string::npos);
+}
 }  // namespace

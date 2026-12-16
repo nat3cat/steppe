@@ -154,3 +154,7 @@ current state.
 | [0133](0133-playing-a-turn.md) | Let each strike turn a knob | Accepted |
 | [0134](0134-travel.md) | A speed change starts here | Accepted |
 | [0135](0135-revising-scores.md) | One change across a song | Accepted |
+| [0136](0136-collect-instruments.md) | Take the band to another studio | Accepted |
+| [0137](0137-recordings-in-another-studio.md) | A player keeps the same recording in every studio | Accepted |
+| [0138](0138-refresh-recording.md) | Keep the recording an answer heard | Accepted |
+| [0139](0139-instrument-words.md) | Let a player give names to the sounds of a note | Accepted |

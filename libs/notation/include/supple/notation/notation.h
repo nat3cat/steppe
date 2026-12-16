@@ -47,7 +47,13 @@ struct ChordSymbol {
 struct NoteOrigin {
     std::string voice;
     SourceLoc loc;
+    std::string word = {};  // optional performance instruction on the attack
+    int wordColumn = 0;     // first byte inside the parentheses
 };
+
+// Lexical rule for (word) in a UTF-8 phrase. The embedding language
+// validates UTF-8 and asks the instrument what the word means.
+bool validWord(std::string_view text);
 
 struct Compiled {
     midi::Sequence sequence;
@@ -60,7 +66,7 @@ struct Compiled {
     // with no voice line has one implicit voice, declared first). A tied
     // continuation adds none, and a symbol that failed to compile adds none.
     std::vector<ChordSymbol> chords;
-    // compilePhrase only. One origin per canonical note, in the same order.
+    // compilePhrase only. One origin per note. Different words distinguish unisons.
     std::vector<NoteOrigin> origins;
 };
 

@@ -353,7 +353,7 @@ if the contents themselves include two closing brackets.
 - Give `step` to play the selected notes evenly in list order, starting
   at `at` (default 0). A note lasts one step unless you specify `duration`.
   Both are in quarter beats. `duration` works on its own too.
-- Audio accepts `gain`, `pan`, `send`, `offset` and `turn`. The level and the
+- Audio accepts `gain`, `pan`, `send`, `offset`, `word` and `turn`. The level and the
   voice's `velocity` both follow the written velocity divided by 127,
   just like a keyboard. To change all notes at once, pass `velocity`
   in the settings (0 to 1 for audio, 1 to 127 for MIDI). Use positional `play` when you want independent
@@ -427,7 +427,7 @@ Signal operators `+`, `-`, `*`, `/`, `^`, and unary `-` work with signals and fi
 
 ### Scheduling and effects
 
-After `dur`, `play`, `emit`, and `note` accept either positional optional arguments (passing `nil` to keep a default) or one named options table. Mixing positional values and a table in one call, or misspelling an option name, raises an error. For `play` and `emit`, the table keys are `gain` (`0..4`, default `0.25`), `pan` (`-1..1`, default `0`), `velocity` (`0..1`, default `1`), `send` (`0..1`, default `1`), `offset` (`0..86400` s, default `0`), and `turn` (a table of knob amounts). `send` sets how much of that strike reaches the shared effects, from dry at 0 to full at 1. `offset` is set through the table and supplies the voice's `offset` signal, so a nonzero `offset` requires a voice that reads `offset`. For `note`, the table keys are `velocity` (`1..127`, default `96`) and `channel` (`1..16`, default `1`).
+After `dur`, `play`, `emit`, and `note` accept either positional optional arguments (passing `nil` to keep a default) or one named options table. Mixing positional values and a table in one call, or misspelling an option name, raises an error. For `play` and `emit`, the table keys are `gain` (`0..4`, default `0.25`), `pan` (`-1..1`, default `0`), `velocity` (`0..1`, default `1`), `send` (`0..1`, default `1`), `offset` (`0..86400` s, default `0`), `word` (an instrument's name for a gesture) and `turn` (a table of knob amounts). `send` sets how much of that strike reaches the shared effects, from dry at 0 to full at 1. `offset` is set through the table and supplies the voice's `offset` signal, so a nonzero `offset` requires a voice that reads `offset`. For `note`, the table keys are `velocity` (`1..127`, default `96`) and `channel` (`1..16`, default `1`).
 
 | Function | Arguments and defaults | Notes |
 |---|---|---|
@@ -540,7 +540,7 @@ play(reed, 1, "A4", 2, {turn={Scoop=2}})
   With `outline:true`, inspect `turn.Scoop` for the base, amount and
   resulting value. The knob in `music.trace` shows the same calculation.
 - These gestures belong to the performance. A portable instrument
-  carries the knob setting alone. With `target:"track", copy_notes:true`
+  carries the knob settings and any word definitions. With `target:"track", copy_notes:true`
   the piano roll keeps the turns on the individual notes. Move the
   instrument knob to change the whole phrase while the differences
   between notes stay audible. A MIDI file or a captured `part()` leaves
@@ -565,6 +565,41 @@ even if you move it to a track that cannot play it.
 [The four-bar Glasshouse lead](../../docs/demos/glasshouse/mouth.lua)
 turns **Scoop**, **Vowel** and **Word** together, keeping a single
 playable instrument for all fourteen syllables.
+
+### Give the instrument its own words
+
+A note on this little pipe can be round, bright or breathy. Try changing
+the first `oh` to `ah`. Then replace the rest in the middle with
+`B4:e(oh)`. The chord still breathes in the same place.
+
+```lua
+local open = knob("Open", .2, 0, 1)
+local air = knob("Air", .02, 0, .4)
+local tone = sine(pitch) + open * sine(pitch*3) + air * noise()
+local pipe = instrument("Pipe", tone * adsr(.012,.1,.8,.13), {
+    words={oh={}, ah={Open=.6}, sigh={Open=.25, Air=.15}}
+})
+play(pipe, phrase([[
+1: D4:q(oh) F4:e(ah) r:e [A4 D5]:h(sigh)
+]]), {gain=.13})
+```
+
+- A word names a set of signed knob turns. `oh={}` plays an ordinary
+  key. Move Open to change the whole line. A hard stop still applies
+  to each strike.
+- Put one word at the very end of the attack, as in `D4:q.>(ah)`
+  or `D4:h~(oh) D4:h`. Copies and chords carry it with them. Read or
+  set `n.word` on a Lua note. With a list, `{word="oh"}` fills only
+  unmarked notes. A single `play` or `emit` accepts `word` too.
+- Choose up to 32 names. Start with a letter, omit spaces and keep
+  each within 32 UTF-8 bytes. An extra `turn` can move different knobs,
+  up to eight in all.
+- Read `instrument_words.Pipe` from `music.check`. Try
+  `music.preview` or `music.trace` with `key:62, word:"sigh"`.
+  The words travel in the instrument file. To put that performance
+  on the piano roll, use `music.instrument` with `target:"track",
+  copy_notes:true`. The notes keep the turns. `note()` alone has no
+  instrument to tell it what *sigh* means.
 
 ## Bend a string while it rings
 

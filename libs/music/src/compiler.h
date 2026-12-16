@@ -107,13 +107,16 @@ double tunedPitch(lua_State* L, int index);
 bool options(lua_State* L, int slot, std::initializer_list<const char*> fields,
              const char* example);
 std::vector<Turn> readTurns(lua_State* L, int slot, int root);
+void readWords(lua_State* L, int slot, int root, const std::string& instrument);
+std::string readWord(lua_State* L, int slot, SourceLoc at);
 int phrase(lua_State* L);
 Status validatePart(const midi::Sequence& part);
 void bindPart(lua_State* L);
 void pushPhraseNote(lua_State* L, const midi::Note& n, int first, double beat, double duration,
                     double ring, std::string_view voice, int origin);
 int schedulePhrase(lua_State* L, bool midi);
-int addEvent(lua_State* L, Event event, int root, int channel, bool pitched = true);
+int addEvent(lua_State* L, Event event, int root, int channel, bool pitched = true,
+             int wordColumn = 1);
 void bindScore(lua_State* L);
 void bindInput(lua_State* L);
 void bindCurve(lua_State* L);

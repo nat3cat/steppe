@@ -342,15 +342,38 @@ struct Source {
         if (keyboard.dynamics != Keyboard::Dynamics::Both)
             field("dynamics", literal(keyboard.response()));
         if (keyboard.articulation != 1.) field("articulation", number(keyboard.articulation));
+        auto words = wordTable(plan.score, name);
+        if (!words.empty()) field("words", words);
         if (!settings.empty()) text += ",\n    {" + settings + "}";
         text += ")\n";
         if (text.size() > 65536)
             return Error("music.instrument", "the extracted voice exceeds 64 KiB of music code",
-                         "/instrument", "use fewer keys or smaller maps");
+                         "/instrument", "use fewer keys or words, or smaller maps");
         return text;
     }
 };
 }  // namespace
+
+std::string detail::wordTable(const Score& score, std::string_view name) {
+    const auto found = score.instrumentWords.find(std::string(name));
+    if (found == score.instrumentWords.end()) return {};
+    std::string table = "{\n";
+    for (const auto& [word, turns] : found->second) {
+        table += "        [" + literal(word) + "] = {";
+        // Control numbers and declaration order can change on extraction.
+        // Key the amounts by the names the player sees.
+        std::map<std::string_view, double> amounts;
+        for (const auto& t : turns) amounts.emplace(score.controls[t.control].name, t.amount);
+        bool first = true;
+        for (const auto& [knob, amount] : amounts) {
+            if (!first) table += ", ";
+            table += "[" + literal(knob) + "] = " + number(amount);
+            first = false;
+        }
+        table += "},\n";
+    }
+    return table + "    }";
+}
 
 Result<std::string> voiceSource(const Program& program, std::string_view name,
                                 std::optional<Keyboard> keyboard) {

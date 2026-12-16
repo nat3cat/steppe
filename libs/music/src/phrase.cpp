@@ -165,6 +165,12 @@ int phrase(lua_State* L) {
         const auto duration = static_cast<double>(n.length) * tick;
         pushPhraseNote(L, n, first, beat, duration, duration, src.voice,
                        location(literal, src.loc, call).line);
+        if (!src.word.empty()) {
+            lua_pushlstring(L, src.word.data(), src.word.size());
+            lua_setfield(L, -2, "word");
+            putInt(L, "word_column",
+                   location(literal, {src.loc.line, src.wordColumn}, call).column);
+        }
         lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
     }
     return 1;
@@ -177,7 +183,7 @@ struct Performance {
     int channel = 0;
     std::optional<double> velocity;
     std::vector<Turn> turns;
-    std::string voice;
+    std::string voice, word;
 };
 
 Performance settings(lua_State* L, int slot, bool midi, int root) {
@@ -191,9 +197,9 @@ Performance settings(lua_State* L, int slot, bool midi, int root) {
     else
         options(L, slot,
                 {"at", "transpose", "step", "duration", "voice", "velocity", "gain", "pan", "send",
-                 "offset", "turn"},
+                 "offset", "turn", "word"},
                 "play list options are at, transpose, step, duration, voice, velocity, gain, pan, "
-                "send, offset and turn");
+                "send, offset, turn and word");
     if (!lua_isnil(L, slot))
         result.at = range(L, slot, -4096, 4096, "at shifts by -4096..4096 beats");
     if (!lua_isnil(L, slot + 1))
@@ -221,6 +227,7 @@ Performance settings(lua_State* L, int slot, bool midi, int root) {
         if (!lua_isnil(L, slot + 9))
             result.offset = range(L, slot + 9, 0, 86400, "offset must be 0..86400 seconds");
         result.turns = readTurns(L, slot + 10, root);
+        result.word = readWord(L, slot + 11, {line(L), 1});
     }
     return result;
 }
@@ -229,6 +236,8 @@ struct Entry {
     double beat, key, duration, velocity;
     int channel, line, releaseVelocity;
     bool selected;
+    std::string word;
+    int wordColumn;
 };
 
 // Fields on a note come from its table, not positional arguments to play.
@@ -243,9 +252,9 @@ Entry readEntry(lua_State* L, std::size_t i, int call, const std::string& voice)
     };
     if (!options(L, slot,
                  {"beat", "key", "duration", "velocity", "channel", "voice", "line", "bar",
-                  "beat_in_bar", "ring", "release_velocity"},
+                  "beat_in_bar", "ring", "release_velocity", "word", "word_column"},
                  "notes use beat, key, duration, velocity, channel, voice, line, bar, beat_in_bar, "
-                 "ring and release_velocity"))
+                 "ring, release_velocity, word and word_column"))
         bad("must be a table with beat, key and duration");
     auto numeric = [&](int field, const char* text) {
         if (lua_type(L, field) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, field))) bad(text);
@@ -290,7 +299,20 @@ Entry readEntry(lua_State* L, std::size_t i, int call, const std::string& voice)
         lua_isnil(L, slot + 10) ? 0 : numeric(slot + 10, "release_velocity must be 0..127");
     if (release < 0 || release > 127 || release != std::round(release))
         bad("release_velocity must be an integer from 0 to 127");
-    return {when, key, duration, velocity, channel, at, static_cast<int>(release), selected};
+    const int wordColumn =
+        lua_isnil(L, slot + 12)
+            ? 1
+            : whole(slot + 12, 65537, "word_column must be a column in the source");
+    return {when,
+            key,
+            duration,
+            velocity,
+            channel,
+            at,
+            static_cast<int>(release),
+            selected,
+            readWord(L, slot + 11, {at, wordColumn}),
+            wordColumn};
 }
 }  // namespace
 
@@ -357,8 +379,15 @@ int schedulePhrase(lua_State* L, bool midi) {
         Event event{when, gate, nearest, p.gain * touch,        p.pan,  touch,   n.line,
                     {},   0,    0,       (key - nearest) * 100, p.send, p.offset};
         event.turns = p.turns;
+        event.word = n.word.empty() ? p.word : n.word;
+        if (midi && !event.word.empty())
+            return fail(
+                L, Error("music.word", "a written word needs an instrument", "/source",
+                         "use play with a named instrument, then copy its notes to the piano roll")
+                       .withLoc({n.line, n.wordColumn}));
         if (midi) event.releaseVelocity = n.releaseVelocity;
-        addEvent(L, std::move(event), root, midi ? (p.channel ? p.channel : n.channel) : 0);
+        addEvent(L, std::move(event), root, midi ? (p.channel ? p.channel : n.channel) : 0, true,
+                 n.word.empty() ? 1 : n.wordColumn);
         ++played;
     }
     if (!played && !p.voice.empty())

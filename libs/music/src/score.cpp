@@ -290,8 +290,9 @@ int instrument(lua_State* L) {
     Keyboard keys;
     keys.voices = voice.keys.all() ? 8 : 16;
     if (lua_gettop(L) == 3) {
-        const char* help = "use instrument(name, signal, {gain, voices, dynamics, articulation})";
-        if (!options(L, 3, {"gain", "voices", "dynamics", "articulation"}, help))
+        const char* help =
+            "use instrument(name, signal, {gain, voices, dynamics, articulation, words})";
+        if (!options(L, 3, {"gain", "voices", "dynamics", "articulation", "words"}, help))
             return fail(L, "music.arguments", help);
         if (!lua_isnil(L, 3)) keys.gain = range(L, 3, 0, 1, "keyboard gain must be 0..1");
         if (!lua_isnil(L, 4)) keys.voices = integer(L, 4, 1, 64, "voices must be 1..64");
@@ -311,6 +312,7 @@ int instrument(lua_State* L) {
                             "choose dynamics 'both', 'level' or 'articulation'");
         }
         if (!lua_isnil(L, 6)) keys.articulation = range(L, 6, 0, 1, "articulation must be 0..1");
+        if (!lua_isnil(L, 7)) readWords(L, 7, root, label);
     }
     b.plan.score.keyboards.emplace(label, keys);
     b.plan.score.instrumentNodes.emplace(label, voice.work);
@@ -438,8 +440,9 @@ int schedule(lua_State* L) {
     if (midi)
         options(L, j + 1, {"velocity", "channel"}, "note options are velocity and channel");
     else
-        named = options(L, j + 1, {"gain", "pan", "velocity", "send", "offset", "turn"},
-                        "play and emit options are gain, pan, velocity, send, offset and turn");
+        named =
+            options(L, j + 1, {"gain", "pan", "velocity", "send", "offset", "turn", "word"},
+                    "play and emit options are gain, pan, velocity, send, offset, turn and word");
     Event event{at, beat(L, j), key, .25, 0, 1, line(L), {}, 0, 0};
     event.cents = (semitones - key) * 100;
     if (midi) {
@@ -456,12 +459,15 @@ int schedule(lua_State* L) {
     if (supplied(j + 4)) event.send = range(L, j + 4, 0, 1, "effect send must be 0..1");
     if (named && supplied(j + 5))
         event.offset = range(L, j + 5, 0, 86400, "offset must be 0..86400 seconds");
-    if (named) event.turns = readTurns(L, j + 6, root);
+    if (named) {
+        event.turns = readTurns(L, j + 6, root);
+        event.word = readWord(L, j + 7, {event.line, 1});
+    }
     return addEvent(L, std::move(event), root, 0, pitched);
 }
 }  // namespace
 
-int addEvent(lua_State* L, Event event, int root, int channel, bool pitched) {
+int addEvent(lua_State* L, Event event, int root, int channel, bool pitched, int wordColumn) {
     const bool midi = channel != 0;
     auto& b = builder(L);
     auto& score = b.plan.score;
@@ -513,6 +519,10 @@ int addEvent(lua_State* L, Event event, int root, int channel, bool pitched) {
     } else {
         voice = b.voice(L, root);
         if (auto it = b.labels.find(root); it != b.labels.end()) event.instrument = it->second;
+        if (!event.word.empty()) {
+            if (auto ok = applyWord(score, event, "/source"); !ok)
+                return fail(L, std::move(ok).error().withLoc({event.line, wordColumn}));
+        }
         if (event.send != 1) b.plan.separateSend = true;
         if (event.offset != 0 && !b.plan.voices[voice].usesOffset)
             return fail(L, Error("music.offset", "the voice does not use offset", "/source",

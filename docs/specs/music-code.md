@@ -67,7 +67,7 @@ downbeat and must fit before it within the item. A phrase can extend beyond
 the item while editing its data. Check the actual start and end of each
 strike when scheduling it. The song supplies tempo throughout.
 
-The result is a plain ordered list of tables, one per canonical MIDI note.
+The result is a plain ordered list of tables, one per attack in MIDI order.
 Each has `beat` and `duration` in item-relative quarter beats, `key` in
 MIDI semitones, `velocity` in 1–127, `channel` in 1–16, `voice` from the
 notation and a one-based `line` in the Lua source. For notation, `ring`
@@ -95,7 +95,7 @@ An explicit `velocity` overrides the written touch for all selected notes
 (1–127 on MIDI, 0–1 on audio).
 `note` accepts a channel override, rounds velocities and requires whole
 resulting pitches. Audio allows fractional keys. Its options include
-`gain`, `pan`, `send`, `offset` and `turn` as for a single strike. Performance
+`gain`, `pan`, `send`, `offset`, `turn` and `word` as for a single strike. Performance
 velocity is the written velocity divided by 127. It drives both the signal
 named `velocity` and a multiplier on gain, as on the live keyboard.
 Single positional `play` calls retain independent gain and velocity.
@@ -186,7 +186,7 @@ interval in the work estimate. A held note can outlast a one-shot.
 
 The optional arguments to `play` and `emit` accept either positional
 values or one table with any of `gain`, `pan`, `velocity`, `send`,
-`offset` and `turn`. The last two are available only by name. A number in `0..86400`
+`offset`, `turn` and `word`. The last three are available only by name. A number in `0..86400`
 sets the `offset` signal for the strike, in seconds, with a default of
 zero. A nonzero value requires a voice that reads it. Both `outline` and
 `active` include the offset. A live voice reads zero. Copying nonzero
@@ -203,14 +203,43 @@ and addition, clamped to the knob range, through the entire release.
 Ignore a floating-point rounding error of up to four machine epsilons
 relative to the largest operand or endpoint when reporting a clamp.
 Overlapping strikes stay independent. Graph identity, keyboard settings
-and portable voice source do not depend on turns. A key audition has
-none. With `copy_notes:true`, copy each sounding strike's nonzero turns
+and portable voice source do not depend on the scheduled turns. With `copy_notes:true`, copy each sounding strike's nonzero turns
 onto its piano-roll note. Use the generated instrument's parameter key,
 the knob name and both limits. Limit the signed amount to one full
 range in either direction. Preserve any travel past the knob's current
 stop within that range, so turning the knob back can reveal it.
 Unisons with different turns remain distinct. See
 [playback](engine.md#note-turns-adr-0133).
+
+**Instrument words (ADR-0139).** An optional `words` setting on
+`instrument` maps up to 32 names to turn tables. Each entry is copied and
+checked against that voice at declaration, including unused entries. An
+empty turn table means the plain key. The same spelling can mean different
+things to different instruments. A word is case-sensitive and occupies
+1–32 UTF-8 bytes. Use ASCII letters or non-ASCII characters, with digits,
+`_` and `-` also allowed after the first character.
+
+In `phrase` only, put one `(word)` at the end of a note or chord token,
+after modifiers, as in `E5:q.>(ah)`. Only the first note of a tie can
+carry it. A rest cannot. Distinct words distinguish otherwise identical
+unisons in declaration order. The returned entry has a mutable `word`
+and a one-based byte `word_column` for diagnostics when marked. Resolve
+the word on the selected voice when scheduling. A `word` setting on
+a list supplies a default for unmarked entries. A direct `play` or
+`emit` accepts `word` too. An unknown word gives `music.word`. Reject
+a selected word in `note()` with the same code. Its turns and any extra
+`turn` must name disjoint knobs, up to eight in total (`music.turn`).
+The piano roll receives the additions and keeps them when the performer
+later redefines the word.
+
+`music.check` returns `instrument_words` for voices with words, keyed
+by instrument then word. Each value has the same knob entries as an
+event's `turn` below. A named attack carries its `word` in `outline`,
+`active` and `solo`. With `key`, `music.preview` and `music.trace`
+take an optional `word` and return that name and its `turn`. The
+extracted voice keeps the dictionary, ordered by word then knob name.
+A nonempty dictionary contributes a SHA-256 digest to the generated
+script so two vocabularies cannot share one installed source file.
 
 When there are turns, return `turns.events` and `turns.clamped`,
 counting events with at least one turn and the subset with at least one
@@ -241,7 +270,7 @@ their own gain and velocity. `music.check` returns `instrument_keyboard`
 by name. Key previews, key traces and `music.instrument` return `keyboard`.
 
 `renderKey` sounds a named voice in isolation. `music.preview` accepts
-`key` (0 to 127) and optional `instrument`, `velocity` (0 to 1, default
+`key` (0 to 127) and optional `instrument`, `word`, `velocity` (0 to 1, default
 1) and `hold` (0.01 to 8 seconds, default 0.35). The name is optional
 when there is only one voice. This path works without events and without
 Script Player. It uses the starting patch's key response and at least

@@ -26,7 +26,7 @@ struct ScoreArgs {
     bool outline = false, newTrack = false, recall = false;
     std::optional<std::map<std::string, double>> controls;
     bool job = false, preview = true, play = false, loop = false, copyNotes = false;
-    std::optional<std::string> instrument;
+    std::optional<std::string> instrument, word;
     std::string target = "source";
     std::optional<bool> includeAudio;
 };

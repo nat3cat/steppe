@@ -11,17 +11,28 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 
 namespace supple::notation {
 
 std::optional<int> parsePitch(std::string_view text) { return internal::pitch(text); }
+
+bool validWord(std::string_view text) {
+    if (text.empty() || text.size() > 32) return false;
+    const auto letter = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               static_cast<unsigned char>(c) >= 128;
+    };
+    return letter(text.front()) && std::all_of(text.begin() + 1, text.end(), [&](char c) {
+               return letter(c) || (c >= '0' && c <= '9') || c == '-' || c == '_';
+           });
+}
 
 namespace {
 
@@ -262,8 +273,8 @@ class Compiler {
         return true;
     }
 
-    bool markNote(const Voice& voice, const Token& at) {
-        if (!spend(voice.name.size(), at)) return false;
+    bool markNote(const Voice& voice, const Token& at, std::string_view word = {}, int column = 0) {
+        if (!spend(voice.name.size() + word.size(), at)) return false;
         if (!budget_->notes) {
             halt_ = Error("notation.limit", "Phrase note limit reached.",
                           std::to_string(at.line) + ":" + std::to_string(at.column),
@@ -272,26 +283,35 @@ class Compiler {
             return false;
         }
         --budget_->notes;
-        result_.origins.push_back({voice.name, {at.line, at.column}});
+        result_.origins.push_back({voice.name, {at.line, at.column}, std::string(word), column});
         return true;
     }
 
     void canonicalizePhrase() {
-        // Match by the finished note, after ties. Keep the first origin
-        // when two voices generate the same note. MIDI owns the sort order.
-        auto identity = [](const midi::Note& note) {
-            return std::tuple{note.start, note.length,   note.channel,
-                              note.pitch, note.velocity, note.offVelocity};
-        };
-        auto& notes = result_.sequence.notes;
-        std::map<decltype(identity(midi::Note{})), std::size_t> first;
-        for (std::size_t i = 0; i < notes.size(); ++i) first.try_emplace(identity(notes[i]), i);
-        result_.sequence.canonicalize();
+        // A phrase contains only notes. Sort the finished gates after ties,
+        // keeping unisons in declaration order even if a word gets renamed.
+        auto notes = std::move(result_.sequence.notes);
         auto origins = std::move(result_.origins);
+        std::vector<std::size_t> order(notes.size());
+        std::iota(order.begin(), order.end(), std::size_t{0});
+        std::stable_sort(order.begin(), order.end(),
+                         [&](auto a, auto b) { return midi::NoteLess{}(notes[a], notes[b]); });
+        auto& out = result_.sequence.notes;
+        out.clear();
+        out.reserve(notes.size());
         result_.origins.clear();
         result_.origins.reserve(notes.size());
-        for (const auto& note : notes)
-            result_.origins.push_back(std::move(origins[first.at(identity(note))]));
+        std::set<std::string> words;
+        for (auto i : order) {
+            if (out.empty() || out.back() != notes[i]) {
+                words.clear();
+            } else {
+                if (words.empty()) words.insert(result_.origins.back().word);
+                if (!words.insert(origins[i].word).second) continue;
+            }
+            out.push_back(std::move(notes[i]));
+            result_.origins.push_back(std::move(origins[i]));
+        }
     }
 
     void add(std::string code, std::string message, const Token& at, std::string hint) {
@@ -913,6 +933,11 @@ class Compiler {
                         running = it->second;
                         continue;
                     }
+                    if (budget_ && s.starts_with("r:") && s.find('(') != s.npos) {
+                        add("word", "A rest has no attack.", token,
+                            "Put the word on a note or chord, e.g. C4:q(oh).");
+                        continue;
+                    }
                     if (s == "r:*") {
                         if (i + 1 < row.size())
                             add("fill_not_last", "Fill rest must end the bar.", token,
@@ -961,6 +986,21 @@ class Compiler {
                         if (auto value = pitch(p)) pitches.push_back(*value);
                     }
                     std::string tail = s.substr(colon + 1);
+                    std::string word;
+                    int wordColumn = 0;
+                    if (const auto open = tail.find_first_of("()"); budget_ && open != tail.npos) {
+                        wordColumn = token.column + static_cast<int>(colon + open + 2);
+                        if (tail[open] == '(' && tail.back() == ')')
+                            word = tail.substr(open + 1, tail.size() - open - 2);
+                        if (!validWord(word)) {
+                            add("word", "Expected one word at the end of the note.",
+                                Token{"", token.line, wordColumn - 1},
+                                "Try C4:q(oh). Start with a letter, omit spaces and use at most 32 "
+                                "bytes.");
+                            continue;
+                        }
+                        tail.resize(open);
+                    }
                     const bool layered = !tail.empty() && tail.back() == '&';
                     if (layered) tail.pop_back();
                     const bool tied = !tail.empty() && tail.back() == '~';
@@ -1011,6 +1051,11 @@ class Compiler {
                     }
                     const auto start = base + cursor;
                     if (tie && tie->end == start && tie->pitches == pitches) {
+                        if (!word.empty()) {
+                            add("word", "A tie continues the first attack.",
+                                Token{"", token.line, wordColumn},
+                                "Give the word only on the first note of the tie.");
+                        }
                         for (auto index : tie->indices) {
                             if (noteLength > std::numeric_limits<std::int64_t>::max() -
                                                  result_.sequence.notes[index].length) {
@@ -1036,7 +1081,7 @@ class Compiler {
                         if (symbol) result_.chords.push_back({start, *symbol, voice.name});
                         Tie next{pitches, {}, start + noteLength, token};
                         for (int p : pitches) {
-                            if (budget_ && !markNote(voice, token)) return;
+                            if (budget_ && !markNote(voice, token, word, wordColumn)) return;
                             next.indices.push_back(result_.sequence.notes.size());
                             result_.sequence.notes.push_back(
                                 {start, noteLength, static_cast<std::uint8_t>(voice.channel),

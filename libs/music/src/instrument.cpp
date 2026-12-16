@@ -524,7 +524,12 @@ Result<std::shared_ptr<detail::Plan>> detail::keyPlan(const Plan& plan, const Ke
                      "shorten the hold or envelope, or simplify this voice");
     auto note = singleNote(plan, voice, plan.score.keyboards.at(string(name)), press.key,
                            press.velocity, gate, frames);
-    note->score.events.front().instrument = name;
+    auto& event = note->score.events.front();
+    event.instrument = name;
+    if (!press.word.empty()) {
+        event.word = press.word;
+        if (auto ok = detail::applyWord(plan.score, event, "/word"); !ok) return ok.error();
+    }
     return note;
 }
 
@@ -594,7 +599,11 @@ Result<Instrument> instrument(const Program& program, std::string_view name) {
 struct MusicVoice : Instrument {
     static constexpr Info info = {.name = )dsp" +
                        literal(name) + ", .id = \"";
-    const auto back = "\", .voices = 64};\n\n" + writer.script(voice, out);
+    auto back = "\", .voices = 64};\n\n" + writer.script(voice, out);
+    // One ID owns one editable voice.lua. Keep different vocabularies
+    // distinct, without sending a single word of Lua into the DSP.
+    if (const auto words = wordTable(plan.score, name); !words.empty())
+        back += "\n// Performance words " + sha256Hex(words) + "\n";
     if (writer.noise) out.randomSeed = static_cast<int>(plan.seed);
     out.usesVelocity = writer.velocity;
     const auto digest = sha256Hex(front + back).substr(0, 32);

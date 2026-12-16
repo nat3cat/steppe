@@ -84,6 +84,10 @@ struct Turn {
     bool clamped;
 };
 
+// The vocabulary of a single instrument. The amounts are in the same
+// units as direct turns. An empty word plays the plain key.
+using Words = std::map<std::string, std::vector<Turn>>;
+
 struct Event {
     double beat, duration;  // relative quarter beats
     int pitch;              // MIDI, 69 for an unpitched emit
@@ -100,6 +104,7 @@ struct Event {
     int noteIndex = -1;            // zero-based in the resulting piano roll, MIDI only
     double ring = 0;               // extended MIDI gate in quarter beats, zero unless sustained
     std::vector<Turn> turns = {};  // up to eight, in control declaration order
+    std::string word = {};         // written name, if any. Playback reads the resolved turns.
 
     const Turn* turn(std::size_t index) const {
         for (const auto& t : turns)
@@ -152,6 +157,7 @@ struct Score {
     std::vector<std::string> instruments;
     std::map<std::string, std::size_t> instrumentNodes;
     std::map<std::string, Keyboard> keyboards;
+    std::map<std::string, Words> instrumentWords;            // only voices with words
     std::vector<std::string> instrumentMaterial;             // named graphs that read the recording
     std::map<std::string, std::vector<int>> instrumentKeys;  // sparse voices only
     std::optional<midi::Sequence> midi;
@@ -192,6 +198,7 @@ struct KeyPress {
     std::string instrument = {};
     double velocity = 1;
     double hold = .35;  // seconds
+    std::string word = {};
 };
 
 class Program {
