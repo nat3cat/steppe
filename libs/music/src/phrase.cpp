@@ -166,8 +166,12 @@ int phrase(lua_State* L) {
         const auto& src = result->origins[i];
         const auto beat = std::max(0., start) + static_cast<double>(n.start) * tick;
         const auto duration = static_cast<double>(n.length) * tick;
-        pushPhraseNote(L, n, first, beat, duration, duration, src.voice,
-                       location(literal, src.loc, call).line);
+        const auto at = location(literal, src.loc, call);
+        pushPhraseNote(L, n, first, beat, duration, duration, src.voice, at.line);
+        if (literal && src.tokenBytes) {
+            b.attacks.try_emplace(std::pair{at.line, at.column}, src.tokenBytes, src.word);
+            putInt(L, "column", at.column);
+        }
         if (!src.word.empty()) {
             lua_pushlstring(L, src.word.data(), src.word.size());
             lua_setfield(L, -2, "word");
@@ -249,7 +253,7 @@ struct Entry {
     int channel, line, releaseVelocity;
     bool selected;
     std::string word;
-    int wordColumn;
+    int wordColumn, column;
 };
 
 // Fields on a note come from its table, not positional arguments to play.
@@ -264,9 +268,9 @@ Entry readEntry(lua_State* L, std::size_t i, int call, const std::string& voice)
     };
     if (!options(L, slot,
                  {"beat", "key", "duration", "velocity", "channel", "voice", "line", "bar",
-                  "beat_in_bar", "ring", "release_velocity", "word", "word_column"},
+                  "beat_in_bar", "ring", "release_velocity", "word", "word_column", "column"},
                  "notes use beat, key, duration, velocity, channel, voice, line, bar, beat_in_bar, "
-                 "ring, release_velocity, word and word_column"))
+                 "ring, release_velocity, word, word_column and column"))
         bad("must be a table with beat, key and duration");
     auto numeric = [&](int field, const char* text) {
         if (lua_type(L, field) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, field))) bad(text);
@@ -278,7 +282,8 @@ Entry readEntry(lua_State* L, std::size_t i, int call, const std::string& voice)
         return static_cast<int>(v);
     };
     if (!lua_isnil(L, slot + 6))
-        at = whole(slot + 6, builder(L).lines, "line must refer to the source");
+        at = whole(slot + 6, static_cast<int>(builder(L).lineStarts.size()),
+                   "line must refer to the source");
     if (lua_isnil(L, slot) || lua_isnil(L, slot + 1) || lua_isnil(L, slot + 2))
         bad("needs beat, key and duration");
     const auto when = numeric(slot, "beat must be a finite number");
@@ -324,7 +329,10 @@ Entry readEntry(lua_State* L, std::size_t i, int call, const std::string& voice)
             static_cast<int>(release),
             selected,
             readWord(L, slot + 11, {at, wordColumn}),
-            wordColumn};
+            wordColumn,
+            lua_isnil(L, slot + 13)
+                ? 0
+                : whole(slot + 13, 65537, "column must be a column in the source")};
 }
 }  // namespace
 
@@ -390,6 +398,10 @@ int schedulePhrase(lua_State* L, bool midi) {
         if (midi) touch = std::round(touch * 127) / 127.;
         Event event{when, gate, nearest, p.gain * touch,        p.pan,  touch,   n.line,
                     {},   0,    0,       (key - nearest) * 100, p.send, p.offset};
+        if (n.column) {
+            const auto token = b.attacks.find({n.line, n.column});
+            if (token != b.attacks.end() && token->second.word == n.word) event.column = n.column;
+        }
         event.turns = p.turns;
         event.word = n.word.empty() ? p.word : n.word;
         if (midi && !event.word.empty())

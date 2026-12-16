@@ -132,6 +132,68 @@ TEST_CASE("music words: borrow another word for one noisy unison at its exact to
     CHECK(mentions(overlap, "Fog"));
 }
 
+TEST_CASE("music words: plain is an ordinary strike, with or without a vocabulary") {
+    Stage s;
+    for (const auto& source : {std::string("note(0,60,1)"), std::string("play(sine(pitch),0,60,1)"),
+                               voice + "play(v,phrase('1: G4:w'))"}) {
+        const auto base = s.score(source);
+        Stage trial;
+        trial.context.tryWord = music::WordTrial{0, "", true};
+        const auto plain = trial.score(source);
+        CHECK(plain.score().events == base.score().events);
+        CHECK_FALSE(base.score().wordEdit);
+        REQUIRE(plain.score().wordEdit);
+        CHECK_FALSE(plain.score().wordEdit->reason.empty());
+    }
+}
+
+TEST_CASE("music words: prove a change beyond the outline at the full note limit") {
+    Stage s;
+    s.context.length = 512;
+    s.context.sampleRate = 8000;
+    s.context.inspectOnly = true;
+    // 16 keys, eight chords per bar. All the origins and words have to fit
+    // in the normal Lua allocation and notation work budgets in both runs.
+    const std::string chord = "[C3 D3 E3 F3 G3 A3 B3 C4 D4 E4 F4 G4 A4 B4 C5 D5]:e(oh)";
+    auto source = voice + "play(v,phrase([[\n1:";
+    for (int i = 0; i < 8; ++i) source += " " + chord;
+    source += "\n2-128 = 1\n]]))";
+    s.context.tryWord = music::WordTrial{16383, "ah", true};
+    const auto p = s.score(source);
+    REQUIRE(p.score().events.size() == 16384);
+    REQUIRE(p.score().wordEdit);
+    const auto& change = *p.score().wordEdit;
+    INFO(change.reason);
+    REQUIRE(change.reason.empty());
+    REQUIRE(change.events.size() == 2048);
+    CHECK(change.events.front() == 112);
+    CHECK(change.events.back() == 16383);
+    CHECK(change.before == chord);
+    CHECK(change.after == chord.substr(0, chord.size() - 4) + "(ah)");
+    CHECK(change.offset == source.rfind(chord));
+}
+
+TEST_CASE("music words: checking the change can be cancelled and cannot exceed the source limit") {
+    Stage s;
+    auto source = voice + "play(v,phrase('1: D4:w'))\n--";
+    s.context.tryWord = music::WordTrial{0, "oh", false};
+    int checks = 0;
+    auto first = requireValue(music::compile(source, s.context, [&] {
+        ++checks;
+        return false;
+    }));
+    CHECK_FALSE(first.score().wordEdit);
+    s.context.tryWord->suggestEdit = true;
+    int budget = checks;
+    auto error = requireError(music::compile(source, s.context, [&] { return --budget < 0; }));
+    CHECK(error.code == "job.cancelled");
+    source.resize(65536, ' ');
+    const auto p = s.score(source);
+    REQUIRE(p.score().wordEdit);
+    CHECK_FALSE(p.score().wordEdit->reason.empty());
+    CHECK(p.score().events[0].word == "oh");
+}
+
 TEST_CASE("music words: chords and repeated bars match written turns to the last bit") {
     Stage s;
     s.context.length = 16;

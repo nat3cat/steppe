@@ -392,8 +392,8 @@ Error diagnostic(lua_State* L, const Builder& b, int status) {
 namespace supple::music {
 const Score& Program::score() const { return plan_->score; }
 
-Result<Program> compile(std::string_view source, const Context& c,
-                        const std::function<bool()>& cancelled) {
+Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c,
+                                       const std::function<bool()>& cancelled) {
     using namespace detail;
     if (source.empty() || source.size() > 65536 || source.find('\0') != source.npos ||
         json::firstInvalidUtf8(source) != source.npos)
@@ -484,7 +484,10 @@ Result<Program> compile(std::string_view source, const Context& c,
         return Error("music.length", "a performance needs 1..12000000 audio frames", "/length",
                      "split long performances into shorter items");
     }
-    if (c.tryWord) SUPPLE_TRY(tryWord(score, *c.tryWord));
+    if (c.tryWord) {
+        if (c.tryWord->suggestEdit) proposeWordEdit(b, *c.tryWord);
+        SUPPLE_TRY(tryWord(score, *c.tryWord));
+    }
     // Many scores build a fresh, slightly different graph per note. Combine
     // variants of an unnamed voice by the line that built the signal.
     std::map<std::pair<std::string, int>, size_t> groups;
@@ -519,7 +522,17 @@ Result<Program> compile(std::string_view source, const Context& c,
             .withLoc({first.line, 1});
     }
     b.plan.wiring = std::make_shared<const Wiring>(Wiring{std::move(b.nodes), sha256Hex(source)});
-    return Program(std::make_shared<const Plan>(std::move(b.plan)));
+    return std::move(b.plan);
+}
+
+Result<Program> compile(std::string_view source, const Context& c,
+                        const std::function<bool()>& cancelled) {
+    auto plan = detail::buildPlan(source, c, cancelled);
+    if (!plan) return std::move(plan).error();
+    // The first Lua state and all compiler scratch space have been released.
+    if (plan->score.wordEdit && plan->score.wordEdit->reason.empty())
+        SUPPLE_TRY(detail::checkWordEdit(*plan, source, c, cancelled));
+    return Program(std::make_shared<const detail::Plan>(std::move(*plan)));
 }
 
 }  // namespace supple::music

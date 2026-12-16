@@ -47,8 +47,9 @@ struct ChordSymbol {
 struct NoteOrigin {
     std::string voice;
     SourceLoc loc;
-    std::string word = {};  // optional performance instruction on the attack
-    int wordColumn = 0;     // first byte inside the parentheses
+    std::string word = {};       // optional performance instruction on the attack
+    int wordColumn = 0;          // first byte inside the parentheses
+    std::size_t tokenBytes = 0;  // complete pitched attack, zero for drum patterns
 };
 
 // Lexical rule for (word) in a UTF-8 phrase. The embedding language

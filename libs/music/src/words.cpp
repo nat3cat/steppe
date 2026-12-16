@@ -168,7 +168,11 @@ Status tryWord(Score& score, const WordTrial& trial) {
     if (trial.event >= score.events.size())
         return Error("music.event", "event outside the score", "/event",
                      "choose an event from music.check with outline true");
-    auto& event = score.events[trial.event];
+    return replaceWord(score, score.events[trial.event], trial.word);
+}
+
+Status replaceWord(const Score& score, Event& event, const std::string& word) {
+    if (event.word.empty() && word.empty()) return {};
     const auto voice = score.instrumentWords.find(event.instrument);
     if (voice == score.instrumentWords.end())
         return Error("music.word", "this note's instrument has no words", "/word",
@@ -180,7 +184,7 @@ Status tryWord(Score& score, const WordTrial& trial) {
                                [&](const Turn& w) { return w.control == t.control; });
         });
     }
-    event.word = trial.word;
+    event.word = word;
     if (event.word.empty()) return {};
     return applyWord(score, event, "/word");
 }

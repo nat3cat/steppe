@@ -634,7 +634,13 @@ play(pipe, phrase([[
   Use `event:2, word:"sigh"` to hear the written F4 with that word
   at the same touch and length. Pass `word:""` to take off the word
   and leave any separate turns. Omit `word` to hear the original.
-  The words travel in the instrument file. To put that performance
+- On a note audition, check `word_edit.events` before using
+  `word_edit.patch` with the same source in `music.check`. Trying
+  `event:3, word:"oh"` on the A changes both keys of the chord if
+  you write it. A repeated bar can change many more. If you get
+  `word_edit.reason`, edit the code yourself. A generated note may
+  have no single place to type the word.
+- The words travel in the instrument file. To put that performance
   on the piano roll, use `music.instrument` with `target:"track",
   copy_notes:true`. The notes keep the turns. `note()` alone has no
   instrument to tell it what *sigh* means.

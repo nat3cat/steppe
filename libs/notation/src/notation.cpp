@@ -76,6 +76,7 @@ std::vector<Statement> lex(std::string_view input) {
             ++column;
             continue;
         }
+        const int firstLine = line;
         const int start = column;
         const auto begin = i;
         int bracket = 0;
@@ -84,11 +85,15 @@ std::vector<Statement> lex(std::string_view input) {
             if (next == '[' || next == '{') ++bracket;
             if (next == ']' || next == '}') --bracket;
             ++i;
-            ++column;
+            if (next == '\n') {
+                ++line;
+                column = 1;
+            } else
+                ++column;
         } while (i < input.size() &&
                  (bracket > 0 || (input[i] != ' ' && input[i] != '\t' && input[i] != '\r' &&
                                   input[i] != '\n' && input[i] != ';')));
-        statement.tokens.push_back({std::string(input.substr(begin, i - begin)), line, start});
+        statement.tokens.push_back({std::string(input.substr(begin, i - begin)), firstLine, start});
     }
     if (!statement.tokens.empty()) result.push_back(std::move(statement));
     return result;
@@ -273,7 +278,8 @@ class Compiler {
         return true;
     }
 
-    bool markNote(const Voice& voice, const Token& at, std::string_view word = {}, int column = 0) {
+    bool markNote(const Voice& voice, const Token& at, std::string_view word = {}, int column = 0,
+                  std::size_t bytes = 0) {
         if (!spend(voice.name.size() + word.size(), at)) return false;
         if (!budget_->notes) {
             halt_ = Error("notation.limit", "Phrase note limit reached.",
@@ -283,7 +289,8 @@ class Compiler {
             return false;
         }
         --budget_->notes;
-        result_.origins.push_back({voice.name, {at.line, at.column}, std::string(word), column});
+        result_.origins.push_back(
+            {voice.name, {at.line, at.column}, std::string(word), column, bytes});
         return true;
     }
 
@@ -1096,7 +1103,9 @@ class Compiler {
                         if (symbol) result_.chords.push_back({start, *symbol, voice.name});
                         Tie next{pitches, {}, start + noteLength, token};
                         for (int p : pitches) {
-                            if (budget_ && !markNote(voice, token, word, wordColumn)) return;
+                            if (budget_ &&
+                                !markNote(voice, token, word, wordColumn, token.text.size()))
+                                return;
                             next.indices.push_back(result_.sequence.notes.size());
                             result_.sequence.notes.push_back(
                                 {start, noteLength, static_cast<std::uint8_t>(voice.channel),

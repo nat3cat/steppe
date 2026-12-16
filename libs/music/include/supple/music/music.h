@@ -47,8 +47,19 @@ struct EditedMidi {
 };
 
 struct WordTrial {
-    std::size_t event;  // zero-based scheduled strike
-    std::string word;   // empty plays it without the written word
+    std::size_t event;         // zero-based scheduled strike
+    std::string word;          // empty plays it without the written word
+    bool suggestEdit = false;  // also check a change to the note's literal spelling
+};
+
+// A proposed replacement for one token in this exact source. Compilation
+// checks its effect on the entire performance, including repeated bars.
+struct WordEdit {
+    SourceLoc at{};
+    std::size_t offset = 0;
+    std::string before, after;
+    std::vector<std::size_t> events;  // zero-based, including the selected strike
+    std::string reason;               // audition only if nonempty
 };
 
 struct Context {
@@ -81,6 +92,7 @@ struct Control {
     std::string name;
     double initial, minimum, maximum, value;
     bool signal;
+    bool operator==(const Control&) const = default;
 };
 
 // A performance can move a knob for one strike. Keep the requested
@@ -89,6 +101,7 @@ struct Turn {
     std::size_t control;  // index in Score::controls
     double base, amount, value;
     bool clamped;
+    bool operator==(const Turn&) const = default;
 };
 
 // The vocabulary of a single instrument. The amounts are in the same
@@ -112,6 +125,9 @@ struct Event {
     double ring = 0;               // extended MIDI gate in quarter beats, zero unless sustained
     std::vector<Turn> turns = {};  // up to eight, in control declaration order
     std::string word = {};         // written name, if any. Playback reads the resolved turns.
+
+    int column = 0;  // first byte of a known phrase token, from 1
+    bool operator==(const Event&) const = default;
 
     const Turn* turn(std::size_t index) const {
         for (const auto& t : turns)
@@ -175,6 +191,7 @@ struct Score {
     std::vector<VoiceCost> costs;  // descending node samples
     double master = 1;
     std::optional<int> hitCount;
+    std::optional<WordEdit> wordEdit;
     json::Value report = json::Value::object();  // inert snapshots from report()
 };
 

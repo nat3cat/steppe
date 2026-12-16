@@ -158,3 +158,4 @@ current state.
 | [0137](0137-recordings-in-another-studio.md) | A player keeps the same recording in every studio | Accepted |
 | [0138](0138-refresh-recording.md) | Keep the recording an answer heard | Accepted |
 | [0139](0139-instrument-words.md) | Let a player give names to the sounds of a note | Accepted |
+| [0140](0140-trying-a-word.md) | Try a word on a written note before changing the score | Accepted |

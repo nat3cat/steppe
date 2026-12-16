@@ -291,6 +291,7 @@ Value describeEvent(const music::Score& score, size_t index) {
                               {"instrument", e.instrument},
                               {"start_frame", e.start},
                               {"end_frame", e.end}});
+    if (e.column) out["column"] = e.column;
     if (!e.word.empty()) out["word"] = e.word;
     if (!e.turns.empty()) out["turn"] = describeTurns(score, e.turns);
     if (e.ring > 0) out["ring"] = e.ring;
@@ -614,6 +615,22 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
     }
     if (op == Operation::Preview) {
         auto report = describe(work, score, {});
+        if (score.wordEdit) {
+            const auto& edit = *score.wordEdit;
+            if (!edit.reason.empty()) {
+                report["word_edit"] = Value::object({{"reason", edit.reason}});
+            } else {
+                auto events = Value::array();
+                for (auto i : edit.events) events.push_back(static_cast<int>(i + 1));
+                auto patch = Value::array();
+                patch.push_back(Value::object({{"line", edit.at.line},
+                                               {"column", edit.at.column},
+                                               {"old", edit.before},
+                                               {"new", edit.after}}));
+                report["word_edit"] =
+                    Value::object({{"patch", std::move(patch)}, {"events", std::move(events)}});
+            }
+        }
         auto hear = [&]() -> Result<audio::AudioData> {
             if (work.mix) return music_code::mixPreview(work, *program, report, cancelled);
             if (args.tap || args.without) {
@@ -911,6 +928,8 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "Dry by default, with a neutral voice for MIDI. Try one instrument with key "
                 "and optional word, velocity and hold, without installing or scheduling it. "
                 "With event, try a different word on that strike at its written touch and length. "
+                "Check word_edit.events before applying word_edit.patch to this score. A chord "
+                "or repeated bar can change several notes. Otherwise word_edit.reason explains. "
                 "For one event or key, use tap or without from music.trace to listen inside it. "
                 "listen_gain_db and dc_removed describe the audition treatment. "
                 "To hear the arrangement with "

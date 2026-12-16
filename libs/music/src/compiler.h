@@ -16,7 +16,13 @@ inline constexpr const char* kSignal = "music.signal";
 struct Builder {
     const Context& context;
     std::string_view source;
-    int lines = 1;
+    std::vector<std::size_t> lineStarts{0};
+    struct Attack {
+        std::size_t bytes;
+        std::string word;
+    };
+    // Only a suggestion. The Lua note table carrying this address is mutable.
+    std::map<std::pair<int, int>, Attack> attacks;
     notation::PhraseBudget phraseBudget;
     std::size_t tableBudget = 4 * 1024 * 1024;
     std::size_t phrases = 0, emptyLists = 0, noteVisits = 0;
@@ -59,10 +65,10 @@ struct Builder {
         for (std::size_t i = 0; i < text.size(); ++i) {
             const auto ch = text[i];
             if (ch != '\n' && ch != '\r') continue;
-            ++lines;
             if (i + 1 < text.size() && text[i + 1] != ch &&
                 (text[i + 1] == '\n' || text[i + 1] == '\r'))
                 ++i;
+            lineStarts.push_back(i + 1);
         }
         phraseBudget.cancelled = stop;
         plan.seed = c.seed;
@@ -113,6 +119,11 @@ std::string readWord(lua_State* L, int slot, SourceLoc at);
 Result<const std::vector<Turn>*> wordTurns(const Score& score, const std::string& instrument,
                                            const std::string& word, std::string_view path);
 Status tryWord(Score& score, const WordTrial& trial);
+Status replaceWord(const Score& score, Event& event, const std::string& word);
+Result<Plan> buildPlan(std::string_view, const Context&, const std::function<bool()>&);
+void proposeWordEdit(Builder& b, const WordTrial& trial);
+Status checkWordEdit(Plan& plan, std::string_view source, const Context& context,
+                     const std::function<bool()>& cancelled);
 int phrase(lua_State* L);
 Status validatePart(const midi::Sequence& part);
 void bindPart(lua_State* L);

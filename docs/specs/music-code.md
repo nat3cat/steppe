@@ -77,8 +77,9 @@ to the item's first bar, even for a pickup. They do not change when a
 program retimes a note. For both `phrase()` and `part()`, express
 `beat_in_bar` as whole ticks within the bar divided by 960. Lua tables
 keyed by positions such as `1/3` then work across bars and meter changes.
-Use the writing token
-for a unique literal and the call site for generated or ambiguous text.
+For a pitched token located in a unique literal, also give its first
+byte as `column`, from 1. Use the call site for unlocated text. As
+with `line`, a program can change `column`. Both are hints.
 The `lua-source` scanner skips comments and handles long delimiters, Lua
 newlines and the optional initial newline. The same tokens identify the
 library's section boundary and supply the editor's syntax colours.
@@ -252,8 +253,32 @@ First remove the old word's turns, then apply the trial word under the
 same overlap and eight-knob rules. An explicitly empty `word` plays the
 strike without a word. Omitting it plays the score as written. The
 `solo` response describes what you hear, including in a tap or bypass
-comparison. This never edits the recipe. A missing word or vocabulary
-gives `music.word`, a clash with a separate turn gives `music.turn`.
+comparison. This never edits the recipe. An unknown nonempty word or
+a voice without the requested vocabulary gives `music.word`. A clash
+with a separate turn gives `music.turn`. The empty word is valid even
+on an instrument with no vocabulary.
+
+**Checking a change ([ADR-0140](../decisions/0140-trying-a-word.md)).**
+A known pitched phrase attack includes `column` in its event description.
+With both `event` and `word`, `music.preview` also returns `word_edit`
+unless listening to a tap or bypass. On success it contains a `patch`
+array for this exact source and `events`, the ascending one-based numbers
+of every affected attack. The one replacement keeps the original pitch,
+duration and modifiers. It changes, appends or removes only the final
+word. Use the whole token of the attack, including the entire chord or
+the start of a tie. Copies can affect more than the first 1,024 events.
+
+Recompile at most once with the same context and fresh limits after
+releasing the audition's Lua state. Check all events against the trial,
+including explicit turns and note order, and compare the instruments,
+signal paths, effects and mix. Other changes are allowed only on strikes
+of the same token and instrument that would play exactly as if tried
+with this word too. If that cannot be shown, return only `word_edit.reason`
+and keep the audition. Examples include generated notes, a default that
+would surface after removal, a unison that would collapse and a word that
+also changes the rhythm. Cancellation still stops the entire operation.
+This checks only the current performance. Use a fresh audition after
+changing the text, seed, controls, input, part or musical context.
 
 The extracted voice keeps the dictionary, ordered by word then knob name.
 A nonempty dictionary contributes a SHA-256 digest to the generated

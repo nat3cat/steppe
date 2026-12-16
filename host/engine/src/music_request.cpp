@@ -382,7 +382,8 @@ Result<music::Program> compileScore(Request& work, const ScoreArgs& args, Operat
         edits,
         recipe.part ? &recipe.part->sequence : nullptr};
     if (args.event && args.word)
-        c.tryWord = music::WordTrial{static_cast<std::size_t>(*args.event - 1), *args.word};
+        c.tryWord = music::WordTrial{static_cast<std::size_t>(*args.event - 1), *args.word,
+                                     op == Operation::Preview && !args.tap && !args.without};
     return music::compile(recipe.source, c, cancelled);
 }
 

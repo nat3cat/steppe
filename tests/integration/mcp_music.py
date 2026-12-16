@@ -99,6 +99,16 @@ def main():
                     hit = mirrored(run("preview", source=pane, key=key, word=word,
                                        velocity=1, preview=False, include_audio=False))
                     assert hit["word"] == word and .04 < hit["peak"] < .6, (word, key, hit)
+            # The last two notes of Pane share one written word. Compare just
+            # the upper one, then try the returned edit against this source.
+            on_b = dict(source=pane, event=5, preview=False, include_audio=False)
+            heard = mirrored(run("preview", word="ah", **on_b))
+            edit = heard["word_edit"]
+            assert edit["events"] == [4, 5], edit
+            assert edit["patch"][0]["new"] == "[E4 B4]:q(ah)"
+            written = mirrored(run("preview", patch=edit["patch"], **on_b))
+            assert written["path"] == heard["path"] and written["solo"] == heard["solo"]
+            assert "word_edit" not in written
             # A matched pair of editor examples. Keep the fingers and move
             # the pedal across the pause. The far player loses a chance to enter.
             question = next(s["source"] for s in starters if s["name"] == "Held question")

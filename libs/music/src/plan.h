@@ -61,6 +61,7 @@ struct Node {
     int c = -1, d = -1;
     int partner = -1;  // other side of one stereo operation, before interning
 
+    bool operator==(const Node&) const = default;
     static constexpr int kInputs = 4;
     std::array<int, kInputs> inputs() const { return {a, b, c, d}; }
 };
@@ -78,6 +79,7 @@ inline std::size_t workPerFrame(const std::vector<Node>& nodes) {
 struct KeyMap {
     std::array<double, 128> values{};
     std::bitset<128> keys;
+    bool operator==(const KeyMap&) const = default;
 };
 
 struct Voice {
@@ -96,6 +98,7 @@ struct Voice {
     bool usesOffset = false;
     std::bitset<64> knobs;
     std::bitset<128> keys = std::bitset<128>().set();
+    bool operator==(const Voice&) const = default;
 };
 
 // Keep construction sites once, including distinct uses folded by voice().
