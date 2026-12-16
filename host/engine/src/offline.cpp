@@ -8,6 +8,7 @@
 #include "plan.h"
 #include "render_watch.h"
 #include "stretch.h"
+#include "supple/engine/music.h"
 #include "supple/model/freeze.h"
 
 #include "file_platform.h"
@@ -405,6 +406,18 @@ std::vector<model::Id> InstancePool::isolationFallbacks() const {
     return out;
 }
 
+namespace {
+Status applyStoredPatch(InstancePool& pool, Id id, host::Instance& in, const model::FxInstance& fx,
+                        std::string_view state) {
+    auto applied = music_code::applyPlayerPatch(in, fx, *fx.patch, CLAP_SUPPLE_SET_REPLACE,
+                                                state.substr(6));  // skip "patch:"
+    // A failed binding leaves the previous or default patch in the player.
+    // Keep it alive for the old plan, but never offer it for capture.
+    if (!applied && isMusicInstrument(fx.plugin)) pool.restart(id);
+    return applied;
+}
+}  // namespace
+
 Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
                                           const Session& session) {
     auto& e = instances_[id];
@@ -498,12 +511,18 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
         }
         inactive_.erase(id);
     }
+    // An unchanged patch can be activated again at a new rate. The
+    // plug-in would then read the WAV again, even after a file swap.
+    if (desired == e.appliedState && fx.patch) {
+        if (auto ok = music_code::playerMaterial(fx.plugin, *fx.patch); !ok) {
+            restart(id);
+            return ok.error();
+        }
+    }
     if (desired != e.appliedState && !desired.empty() &&
         e.instance->processFault() == host::Instance::ProcessFault::None) {
         if (fx.patch) {
-            SUPPLE_TRY(music_code::applyPlayerPatch(*e.instance, fx, *fx.patch,
-                                                    CLAP_SUPPLE_SET_REPLACE,
-                                                    std::string_view(desired).substr(6)));
+            SUPPLE_TRY(applyStoredPatch(*this, id, *e.instance, fx, desired));
         } else {
             auto it = session.blobs.find(*fx.state);
             if (it == session.blobs.end())
@@ -542,9 +561,7 @@ Result<host::Instance::Notifications> InstancePool::applyPatch(Id id, const mode
         auto desired = "patch:" + json::writeCompact(*fx.patch);
         ++patchSerializations_;
         if (desired != e.appliedState) {
-            SUPPLE_TRY(music_code::applyPlayerPatch(*e.instance, fx, *fx.patch,
-                                                    CLAP_SUPPLE_SET_REPLACE,
-                                                    std::string_view(desired).substr(6)));
+            SUPPLE_TRY(applyStoredPatch(*this, id, *e.instance, fx, desired));
             e.appliedState = std::move(desired);
         }
     }

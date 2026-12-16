@@ -7,6 +7,7 @@
 #include <supple/json/json.h>
 #include <supple/model/objects.h>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -22,6 +23,9 @@ std::string materialDigest(std::string_view script, std::string_view location);
 
 // Model/worker threads only. The plug-in sees an absolute filename. The
 // project, captured presets and guarded edits keep the original reference.
+// Return an empty path when the patch has no project recording reference.
+Result<std::filesystem::path> playerMaterial(const model::PluginRef& plugin,
+                                             const json::Value& patch);
 Status applyPlayerPatch(host::Instance& in, const model::FxInstance& fx, const json::Value& patch,
                         std::uint32_t mode, std::string_view serialized = {});
 Result<json::Value> playerPatch(host::Instance& in, const model::FxInstance& fx,

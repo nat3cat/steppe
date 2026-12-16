@@ -710,6 +710,9 @@ Result<SessionRecovery> EngineApp::recoverAutosave(const std::string& name) {
         }
         autosavedThrough_ = fileThrough;
         openedFile_ = fileOpened;
+        // The recovered heads came from a different file. Even the
+        // version numbers may coincide with the last manual save.
+        fileHeads_ = {};
         recoveryKeep_ = std::move(*kept);
         for (auto& w : replaced) out.warnings.push_back({w.code, w.message, w.path, "", "", ""});
         out.autosave = file.filename().string();

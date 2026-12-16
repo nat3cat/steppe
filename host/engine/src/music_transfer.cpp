@@ -411,36 +411,30 @@ Status bring(Transfer& work, const Group& group, Row& row, const fs::path& file,
     return {};
 }
 
-Result<std::int64_t> otherFiles(const Transfer& work) {
-    std::int64_t extra = 0;
-    std::error_code ec;
-    for (fs::directory_iterator it(work.song.folder, ec), end; !ec && it != end; it.increment(ec)) {
-        const auto& f = it->path();
-        if (f.extension() != ".instrument" || !work.rows.contains(f.stem().string())) ++extra;
-    }
-    if (ec && ec != std::errc::no_such_file_or_directory)
-        return transferError("cannot inspect the project's instruments folder",
-                             "check folder permissions");
-    return extra;
-}
-
-// Other project media may include recordings no longer on the timeline.
-// Count entries without following links. An incomplete count is never shown
-// as zero, even when part of the directory is unreadable.
-Value otherMedia(const fs::path& folder, const Cancel& cancel) {
+// Both parts of the media folder can hold recordings no longer in use.
+// Count ordinary files at every depth. A link or incomplete traversal must
+// never produce a reassuring zero. Keep huge unrelated trees bounded.
+Value otherFiles(const Transfer& work, bool instruments, const Cancel& cancel = {}) {
+    const auto& folder = work.song.folder;
     std::error_code ec;
     std::int64_t count = 0;
-    fs::recursive_directory_iterator it(folder.parent_path(), ec), end;
+    std::size_t visited = 0;
+    fs::recursive_directory_iterator it(instruments ? folder : folder.parent_path(), ec), end;
     if (ec == std::errc::no_such_file_or_directory) return 0;
     for (; !ec && it != end; it.increment(ec)) {
-        if (it->path() == folder) {
+        const auto& path = it->path();
+        if (!instruments && path == folder) {
             it.disable_recursion_pending();
             continue;
         }
-        if (cancel && cancel()) return {};
-        auto status = it->symlink_status(ec);
+        if (++visited > 65536 || (cancel && cancel())) return {};
+        const auto status = it->symlink_status(ec);
         if (ec || fs::is_symlink(status)) return {};
-        if (!fs::is_directory(status)) ++count;
+        if (fs::is_directory(status)) continue;
+        if (instruments && it.depth() == 0 && path.extension() == ".instrument" &&
+            work.rows.contains(path.stem().string()))
+            continue;
+        ++count;
     }
     return ec ? Value{} : Value(count);
 }
@@ -533,15 +527,13 @@ Status inspect(Transfer& work, const Cancel& cancel = {},
     if (collecting) {
         out["new_recordings"] = static_cast<std::int64_t>(work.newRecordings);
         out["new_recording_seconds"] = work.newSeconds;
-        auto files = otherFiles(work);
-        if (!files) return files.error();
-        out["other_files"] = *files;
+        out["other_files"] = otherFiles(work, true, cancel);
     }
     guard.push_back(work.song.library.string());
     guard.push_back(work.song.project.string());
     out["plan_hash"] =
         "sha256:" + sha256Hex(json::writeCanonical(guard) + json::writeCanonical(out));
-    if (collecting) out["media_files"] = otherMedia(work.song.folder, cancel);
+    if (collecting) out["media_files"] = otherFiles(work, false, cancel);
     out["unsaved"] = work.unsaved;
     out["other_plugins"] = work.otherPlugins;
     out["catalogue_empty"] = work.catalogueEmpty;
@@ -628,8 +620,8 @@ Status install(EngineApp& host, Transfer& work) {
                          "add Script Player to the plug-in search path, rescan and try again");
         if (auto info = host.findPlugin(group.plugin); !info) return info.error();
         for (const auto& use : group.uses) {
-            // Branches can reuse IDs. A missing recording may have left a
-            // live instance whose patch failed even though its script loaded.
+            // Branches can reuse IDs. Retry a failed binding even when
+            // another window already restored the WAV and we wrote nothing.
             if (use.branch == song.branch && (row.install || !host.instanceOf(use.id)))
                 restart.push_back(use.id);
         }
@@ -659,8 +651,7 @@ Result<Value> publishTransfer(EngineApp& host, Transfer& work) {
         if (!files || *files != row.files) return stale();
     }
     if (work.direction == Direction::Collect) {
-        auto extra = otherFiles(work);
-        if (!extra || work.report["other_files"] != *extra) return stale();
+        if (work.report["other_files"] != otherFiles(work, true)) return stale();
         if (work.create) {
             std::error_code ec;
             fs::create_directories(work.song.folder, ec);

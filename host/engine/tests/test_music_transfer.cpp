@@ -1095,4 +1095,349 @@ TEST_CASE(
     CHECK(k.version() == version);
 }
 
+// One pass of a test song: settling cycles after an edit, then playback. A capture
+// has room for three passes, since it only starts again with the engine.
+constexpr std::int64_t kSettle = 100, kPlay = 420, kBlock = 128;
+constexpr std::int64_t kPasses = 3 * (kSettle + kPlay) * kBlock;
+
+Status start(Studio& k, DummyBackend& backend, double rate = 48000) {
+    // Compare repeated starts to the same offline render, without the device's
+    // fade-in after a transport stop.
+    return k.app->startEngine(backend, {.sampleRate = rate, .blockSize = kBlock},
+                              {.anticipative = false, .smoothTransport = false});
+}
+
+// The song from its beginning, as the running engine plays it now.
+Sound hear(Studio& k, DummyBackend& backend) {
+    backend.run(kSettle);
+    auto from = static_cast<std::size_t>(backend.cycles() * kBlock);
+    k.run("transport.play");
+    backend.run(kPlay);
+    from += k.app->engine()->outputLatency();
+    const auto& heard = backend.capture().channels;
+    REQUIRE(heard.size() == 2);
+    Sound out;
+    for (const auto& channel : heard) {
+        REQUIRE(channel.size() >= from + kSecond);
+        const auto first = channel.begin() + static_cast<std::ptrdiff_t>(from);
+        out.emplace_back(first, first + static_cast<std::ptrdiff_t>(kSecond));
+    }
+    k.run("transport.stop");
+    return out;
+}
+
+// The largest difference. A patch set on a running player may glide to its
+// value, so live sound is compared within a tolerance.
+double apart(const Sound& a, const Sound& b) {
+    REQUIRE(a.size() == b.size());
+    double most = 0;
+    for (std::size_t c = 0; c < a.size(); ++c) {
+        REQUIRE(a[c].size() == b[c].size());
+        for (std::size_t i = 0; i < a[c].size(); ++i)
+            most = std::max(most,
+                            std::abs(static_cast<double>(a[c][i]) - static_cast<double>(b[c][i])));
+    }
+    return most;
+}
+
+Value withRecording(const Value& selector) {
+    return Value::object({{"properties", Value::object({{"material", selector}})}});
+}
+
+// Where a Tape's library keeps the recording that `selector` names.
+fs::path recordingFile(Value tape, const Value& selector) {
+    return fs::path(tape["properties"]["material"].asString()).parent_path() /
+           ("material-" + selector.asString().substr(40) + ".wav");
+}
+
+// A player whose recording is missing holds some other sound, or none. A command that
+// reads its settings must refuse, or write the song's own reference and knobs.
+void captureMissing(Studio& k, Value player, const std::string& command) {
+    CAPTURE(command);
+    const auto before = k.effects();
+    const auto version = k.version();
+    const auto media = contents(k.app->mediaDir());
+    const auto presets = contents(k.root.path / "presets");
+    const auto id = player["fx"].asString();
+    REQUIRE(before.contains(id));
+    REQUIRE(before.at(id).patch);
+    auto stored = *before.at(id).patch;
+    REQUIRE(stored["properties"]["material"].isString());
+    REQUIRE(stored["params"]["shape"].asDouble() == doctest::Approx(.23));
+    const auto kept = [&](Value patch) {
+        INFO(json::writeCompact(patch));
+        CHECK(patch["properties"]["material"] == stored["properties"]["material"]);
+        CHECK(patch["params"]["shape"] == stored["params"]["shape"]);
+    };
+
+    auto args = Value::object();
+    if (command == "track.duplicate")
+        args["tracks"] = json::Array{player["track"]};
+    else if (command == "track.freeze")
+        args["track"] = player["track"];
+    else
+        args["fx"] = player["fx"];
+    if (command == "fx.copy") args["track"] = player["track"];
+    if (command == "fx.preset.save") args["name"] = "Kept";
+    auto done = k.call(command, args);
+
+    if (command == "track.freeze") CHECK_FALSE(done);
+    if (!done) {
+        CHECK_FALSE(done.error().hint.empty());
+        CHECK(k.version() == version);
+        CHECK(k.effects() == before);
+        CHECK(contents(k.app->mediaDir()) == media);
+        CHECK(contents(k.root.path / "presets") == presets);
+        return;
+    }
+    if (command == "fx.preset.save") {
+        CHECK(k.version() == version);
+        auto saved =
+            requireValue(json::parse(requireValue(readTextFile((*done)["path"].asString()))));
+        kept(saved["patch"]);
+        return;
+    }
+    const auto after = k.effects();
+    if (command != "track.freeze") CHECK(after.size() == before.size() + 1);
+    for (const auto& [key, fx] : after) {
+        if (before.contains(key)) {
+            CHECK(fx == before.at(key));
+            continue;
+        }
+        CHECK(fx.plugin == before.at(id).plugin);
+        REQUIRE(fx.patch);
+        kept(*fx.patch);
+    }
+    k.run("history.undo");
+    CHECK(k.effects() == before);
+}
+
+const std::vector<std::string> kCaptures{"track.freeze", "fx.copy", "track.duplicate",
+                                         "fx.preset.save"};
+
+// The sending side of the tests below: a 330 Hz Tape with its knob turned.
+Value packTurnedTape(const fs::path& song, Sound* reference = nullptr,
+                     std::vector<std::uint8_t>* recording = nullptr) {
+    Studio donor;
+    auto player = installTape(donor, "emit(sine(330),0,2,.3)", "note(0,69,1)");
+    turnKnob(donor, player["fx"], "shape", .23);
+    pack(donor, song);
+    if (reference) *reference = donor.mix("reference");
+    if (recording)
+        *recording = requireValue(readFile(recordingFile(player, player["sample_input"])));
+    return player;
+}
+
+TEST_CASE("music transfer: a live player without its recording never replaces the song's sound") {
+    if (!fs::exists(kPlayer)) return;
+    Folder handoff;
+    const auto song = handoff.path / "missing.json";
+    const auto player = packTurnedTape(song);
+    // Each command meets the player just as the engine started it.
+    for (const auto& command : kCaptures) {
+        DummyBackend backend{{.mode = DummyBackend::Mode::Manual}};
+        Studio k;
+        auto existing = installTape(k, "emit(sine(880),0,2,.3)", "note(0,69,1)");
+        REQUIRE(existing["plugin"] == *player.find("plugin"));
+        REQUIRE(existing["sample_input"] != *player.find("sample_input"));
+        k.file("project.open", song);
+        REQUIRE(start(k, backend));
+        captureMissing(k, player, command);
+        k.app->stopEngine();
+    }
+}
+
+TEST_CASE("music transfer: a branch without its recording never borrows the last branch's") {
+    if (!fs::exists(kPlayer)) return;
+    Folder handoff;
+    const auto song = handoff.path / "branches.json";
+    Sound low, high;
+    Value player, other;
+    {
+        Studio donor;
+        player = installTape(donor, "emit(sine(330),0,2,.3)", "note(0,69,1)");
+        turnKnob(donor, player["fx"], "shape", .23);
+        other = installTape(donor, "emit(sine(880),0,2,.3)", "note(0,69,1)");
+        REQUIRE(other["plugin"] == player["plugin"]);
+        REQUIRE(other["sample_input"] != player["sample_input"]);
+        donor.run("track.remove", Value::object({{"track", other["track"]}}));
+        low = donor.mix("low");
+        donor.run("branch.create", Value::object({{"name", "alt"}}));
+        donor.run(
+            "fx.patch.merge",
+            Value::object({{"fx", player["fx"]}, {"patch", withRecording(other["sample_input"])}}));
+        high = donor.mix("high");
+        REQUIRE(loudest(low, 0, 8192) > .005);
+        REQUIRE(loudest(high, 0, 8192) > .005);
+        REQUIRE(apart(low, high) > .005);
+        donor.run("branch.switch", Value::object({{"name", "main"}}));
+        donor.run("project.save", Value::object({{"path", song.string()}, {"history", true}}));
+        auto args = publication(donor.run("music.collect"));
+        args["include_recordings"] = true;
+        CHECK(donor.run("music.collect", args)["written"] == 2);
+    }
+
+    DummyBackend backend{{.mode = DummyBackend::Mode::Manual, .captureFrames = kPasses}};
+    Studio k;
+    k.file("project.open", song);
+    Value only;
+    const auto wanted = "sha256:" + player["sample_input"].asString().substr(40);
+    const auto plan = k.run("music.bring");
+    for (const auto& row : plan.find("instruments")->asArray())
+        if (*row.find("material_hash") == wanted) only = json::Array{*row.find("key")};
+    REQUIRE(only.isArray());
+    auto args = publication(k.run("music.bring", Value::object({{"only", only}})));
+    args["only"] = only;
+    REQUIRE(k.run("music.bring", args)["written"] == 1);
+    REQUIRE(fs::exists(k.app->scriptDir()));
+
+    // The player has the 330 Hz recording loaded when its patch asks for the other.
+    REQUIRE(start(k, backend));
+    k.run("branch.switch", Value::object({{"name", "alt"}}));
+    CHECK(loudest(hear(k, backend), 0, kSecond) == 0);
+    for (const auto& command : kCaptures) captureMissing(k, player, command);
+    auto stored = *k.effects().at(player["fx"].asString()).patch;
+    CHECK(stored["properties"]["material"] == other["sample_input"]);
+
+    // The first branch still has its own sound, and the other one gets its
+    // recording without stopping the engine.
+    k.run("branch.switch", Value::object({{"name", "main"}}));
+    CHECK(apart(hear(k, backend), low) < 1e-4);
+    k.run("branch.switch", Value::object({{"name", "alt"}}));
+    CHECK(k.run("music.bring", publication(k.run("music.bring")))["written"] == 1);
+    CHECK(apart(hear(k, backend), high) < 1e-4);
+    k.app->stopEngine();
+}
+
+TEST_CASE("music transfer: bringing nothing new still revives a player whose WAV was restored") {
+    if (!fs::exists(kPlayer)) return;
+    Folder handoff;
+    const auto song = handoff.path / "restored.json";
+    Sound reference;
+    std::vector<std::uint8_t> recording;
+    auto player = packTurnedTape(song, &reference, &recording);
+    REQUIRE(loudest(reference, 0, 8192) > .005);
+
+    DummyBackend backend{{.mode = DummyBackend::Mode::Manual, .captureFrames = kPasses}};
+    Studio k;
+    auto existing = installTape(k, "emit(sine(880),0,2,.3)", "note(0,69,1)");
+    REQUIRE(existing["plugin"] == player["plugin"]);
+    k.file("project.open", song);
+    REQUIRE(start(k, backend));
+    CHECK(loudest(hear(k, backend), 0, kSecond) == 0);
+
+    const auto file = recordingFile(existing, player["sample_input"]);
+    REQUIRE_FALSE(fs::exists(file));
+    REQUIRE(writeFileAtomic(file, recording));
+    const auto version = k.version();
+    const auto effects = k.effects();
+    auto plan = k.run("music.bring");
+    CHECK(plan["create"] == 0);
+    CHECK(k.run("music.bring", publication(plan))["written"] == 0);
+    CHECK(k.version() == version);
+    CHECK(k.effects() == effects);
+    CHECK(apart(hear(k, backend), reference) < 1e-4);
+    k.app->stopEngine();
+}
+
+TEST_CASE("music transfer: a recording replaced while stopped is not played at another rate") {
+    if (!fs::exists(kPlayer)) return;
+    // The untouched file shows that the second rate plays at all.
+    for (const bool replaced : {false, true}) {
+        CAPTURE(replaced);
+        DummyBackend backend{{.mode = DummyBackend::Mode::Manual, .captureFrames = kPasses}};
+        Studio k;
+        auto player = installTape(k, "emit(sine(330),0,2,.3)", "note(0,69,1)");
+        auto other = installTape(k, "emit(sine(880),0,2,.3)", "note(0,69,1)");
+        REQUIRE(other["plugin"] == player["plugin"]);
+        k.run("track.remove", Value::object({{"track", other["track"]}}));
+        const auto file = recordingFile(player, player["sample_input"]);
+        const auto foreign = recordingFile(other, other["sample_input"]);
+        REQUIRE(file != foreign);
+        REQUIRE(fs::exists(file));
+
+        REQUIRE(start(k, backend, 48000));
+        CHECK(loudest(hear(k, backend), 0, 8192) > .005);
+        k.app->stopEngine();
+        if (replaced) REQUIRE(writeFileAtomic(file, requireValue(readFile(foreign))));
+
+        const auto effects = k.effects();
+        if (auto started = start(k, backend, 44100); !started) {
+            CHECK(replaced);
+            CHECK_FALSE(started.error().hint.empty());
+        } else {
+            const auto heard = hear(k, backend);
+            k.app->stopEngine();
+            if (replaced)
+                CHECK(loudest(heard, 0, kSecond) == 0);
+            else
+                CHECK(loudest(heard, 0, 8192) > .005);
+        }
+        CHECK(k.effects() == effects);
+    }
+}
+
+TEST_CASE("music transfer: another recording can be chosen for a player that lost its own") {
+    if (!fs::exists(kPlayer)) return;
+    Folder handoff;
+    const auto song = handoff.path / "choose.json";
+    auto player = packTurnedTape(song);
+    const auto id = player["fx"].asString();
+    for (const std::string command : {"fx.patch.set", "fx.patch.merge"}) {
+        CAPTURE(command);
+        const bool merge = command == "fx.patch.merge";
+        DummyBackend backend{{.mode = DummyBackend::Mode::Manual, .captureFrames = kPasses}};
+        Studio k;
+        auto existing = installTape(k, "emit(sine(880),0,2,.3)", "note(0,69,1)");
+        REQUIRE(existing["plugin"] == player["plugin"]);
+        // A merge keeps the song's knob. A whole patch brings its own.
+        turnKnob(k, existing["fx"], "shape", merge ? .23 : .31);
+        const auto whole = k.run("fx.patch.get", Value::object({{"fx", existing["fx"]}}))["patch"];
+        const auto reference = k.mix("reference");
+        REQUIRE(loudest(reference, 0, 8192) > .005);
+
+        k.file("project.open", song);
+        REQUIRE(start(k, backend));
+        CHECK(loudest(hear(k, backend), 0, kSecond) == 0);
+        const auto before = k.effects();
+        REQUIRE(before.at(id).patch);
+        auto stored = *before.at(id).patch;
+        REQUIRE(stored["properties"]["material"] == player["sample_input"]);
+        k.run(command, Value::object({{"fx", player["fx"]},
+                                      {"patch", merge ? withRecording(existing["sample_input"])
+                                                      : Value(whole)}}));
+        auto chosen = *k.effects().at(id).patch;
+        CHECK(chosen["properties"]["material"] == existing["sample_input"]);
+        CHECK(chosen["params"]["shape"].asDouble() == doctest::Approx(merge ? .23 : .31));
+        CHECK(apart(hear(k, backend), reference) < 1e-4);
+        CHECK(k.mix("chosen") == reference);
+        // One undo step returns the song's own reference, still missing here.
+        k.run("history.undo");
+        CHECK(k.effects() == before);
+        CHECK(loudest(hear(k, backend), 0, kSecond) == 0);
+        k.app->stopEngine();
+    }
+}
+
+TEST_CASE("music transfer: a folder of unused recordings is counted file by file") {
+    Studio k(false);
+    Folder folder;
+    k.file("project.save", folder.path / "song.json");
+    const auto media = k.app->mediaDir();
+    const auto old = media / "instruments" / "old takes";
+    fs::create_directories(old);
+    for (int i = 0; i < 5; ++i)
+        REQUIRE(writeFileAtomic(old / (std::to_string(i) + ".wav"), "unused take"));
+    REQUIRE(writeFileAtomic(media / "another.wav", "unrelated"));
+    auto report = k.run("music.collect");
+    CHECK(report["other_files"] == 5);
+    CHECK(report["media_files"] == 1);
+    std::error_code ec;
+    fs::create_symlink(media / "another.wav", old / "link.wav", ec);
+    if (!ec) {
+        report = k.run("music.collect");
+        CHECK(report["other_files"].isNull());
+        CHECK(report["media_files"] == 1);
+    }
+}
 }  // namespace

@@ -91,21 +91,29 @@ std::string materialDigest(std::string_view script, std::string_view location) {
     return std::string(leaf.substr(9, 64));
 }
 
+Result<fs::path> playerMaterial(const model::PluginRef& plugin, const Value& patch) {
+    if (!isMusicInstrument(plugin)) return fs::path{};
+    const auto* recording = materialLocation(patch);
+    if (!recording || !recording->isString()) return fs::path{};
+    const auto script = scriptName(plugin);
+    const auto digest = materialDigest(script, recording->asString());
+    if (digest.empty()) {
+        if (recording->asString().starts_with("sample:")) return missing();
+        return fs::path{};
+    }
+    auto file = installedFile(script, digest);
+    SUPPLE_TRY(verify(file, digest));
+    return file;
+}
+
 Status applyPlayerPatch(host::Instance& in, const model::FxInstance& fx, const Value& patch,
                         std::uint32_t mode, std::string_view serialized) {
-    const auto* location = materialLocation(patch);
-    if (location && location->isString() && isMusicInstrument(fx.plugin)) {
-        const auto script = scriptName(fx.plugin);
-        const auto& raw = location->asString();
-        auto digest = materialDigest(script, raw);
-        if (!digest.empty()) {
-            auto file = installedFile(script, digest);
-            SUPPLE_TRY(verify(file, digest));
-            auto resolved = patch;
-            resolved["properties"]["material"] = file.string();
-            return in.setPatch(json::writeCompact(resolved), mode);
-        }
-        if (raw.starts_with("sample:")) return missing();
+    auto file = playerMaterial(fx.plugin, patch);
+    if (!file) return file.error();
+    if (!file->empty()) {
+        auto resolved = patch;
+        resolved["properties"]["material"] = file->string();
+        return in.setPatch(json::writeCompact(resolved), mode);
     }
     return serialized.empty() ? in.setPatch(json::writeCompact(patch), mode)
                               : in.setPatch(serialized, mode);
@@ -119,11 +127,18 @@ Result<Value> playerPatch(host::Instance& in, const model::FxInstance& fx, const
     const auto* actual = materialLocation(*parsed);
     const auto* requested = update ? materialLocation(*update) : nullptr;
     if (!requested && fx.patch) requested = materialLocation(*fx.patch);
-    if (actual && actual->isString() && requested && requested->isString()) {
+    if (requested && requested->isString()) {
         auto script = scriptName(fx.plugin);
         auto digest = materialDigest(script, requested->asString());
-        if (!digest.empty() && actual->asString() == installedFile(script, digest).string())
-            (*parsed)["properties"]["material"] = *requested;
+        if (!digest.empty()) {
+            if (actual && actual->isString() &&
+                actual->asString() == installedFile(script, digest).string())
+                (*parsed)["properties"]["material"] = *requested;
+            else if (!update)
+                return Error(
+                    "music.material", "the running sampler has a different recording", "/fx",
+                    "restore the selected recording and restart the player before capturing it");
+        }
     }
     return parsed;
 }

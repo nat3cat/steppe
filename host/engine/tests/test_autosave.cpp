@@ -618,8 +618,8 @@ TEST_CASE("every edit command a saved branch may replay has been audited") {
         "launch.commit", "marker.add", "marker.remove", "marker.set", "midi.edit", "midi.write",
         "modulate", "modulation.add", "modulation.remove", "modulation.set", "module.add",
         "module.duplicate", "module.learn.remove", "module.learn.set", "module.randomize",
-        "module.remove", "module.set", "music.automation.commit", "music.commit",
-        "music.instrument.commit",
+        "module.remove", "module.set", "music.automation.commit", "music.bring.commit",
+        "music.commit", "music.instrument.commit",
         "music.detach",  // attach verified audio, MIDI or points, or drop the recipe. No Lua.
         "project.set", "rack.add", "rack.arrange", "rack.capture.commit", "rack.paste",
         "rack.patch", "rack.preset.load", "rack.remove", "rack.set", "record.commit", "region.add",
@@ -1019,7 +1019,11 @@ TEST_CASE("a saved project's newer autosave is opened only when asked, keeping t
     CHECK(p.app->head().project->name == "Edited after the save");
     CHECK(p.app->projectPath() == p.root / "song.json");
     CHECK(*readTextFile(p.root / "song.json") == saved);  // untouched until saved
+    CHECK(requireValue(d.execute({"music.collect", json::Value::object(), kUnit}))["unsaved"] ==
+          true);
     REQUIRE(p.app->save("song.json"));
+    CHECK(requireValue(d.execute({"music.collect", json::Value::object(), kUnit}))["unsaved"] ==
+          false);
     CHECK(
         model::parseProjectFile(*readTextFile(p.root / "song.json"))->store.head()->project->name ==
         "Edited after the save");

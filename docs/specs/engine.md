@@ -3732,6 +3732,16 @@ live captures for a freeze, template or preset. No path change is committed
 for a studio move. A single plan refresh can restart all the newly installed
 players on the current branch. The project file and history remain unchanged.
 
+Recheck a bound recording when reusing a player in a new plan, including
+activation at another sample rate. If the binding or patch fails, retire
+that instance from the pool. An earlier plan may finish playing it, but
+a freeze, copy or preset must never capture its old or default values for
+the new patch. Refuse a live capture whose recording disagrees with the
+song. A full patch replacement or a merge that names a new recording can
+repair the player without first loading the missing file. A merge keeps
+the other stored settings. Restoring the original WAV and running
+`music.bring` also retries failed players when there are no files to write.
+
 `fx.patch.list {fx}` lists read-only factory patch documents as `patches`
 in declaration order (empty if unsupported). `fx.patch.set` takes exactly
 one of `patch` or factory `name`, using the existing validated replacement

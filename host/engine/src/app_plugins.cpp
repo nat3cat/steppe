@@ -13,6 +13,7 @@
 #include "supple/clap/semantic_params.h"
 #include "supple/dsp/oversampler.h"
 #include "supple/engine/app.h"
+#include "supple/engine/music.h"
 #include "supple/model/freeze.h"
 
 namespace supple::engine {
@@ -544,8 +545,16 @@ Result<json::Value> EngineApp::mergedPatch(const model::FxInstance& fx, const js
     if (!in.info().semantic)
         return Error("fx.not_semantic", fx.plugin.id + " has no semantic patch", {},
                      "use fx.param.set with CLAP ids or names");
-    // Start from the model's patch (or the plugin's defaults).
-    if (fx.patch) {
+    // An explicit replacement recording must work even if the original
+    // WAV has gone missing. Keep the rest of the saved values on merge.
+    const auto* sample = music_code::materialLocation(patch);
+    if (fx.patch && isMusicInstrument(fx.plugin) && (replace || sample)) {
+        if (!replace) {
+            auto base = *fx.patch;
+            base["properties"]["material"] = *sample;
+            SUPPLE_TRY(music_code::applyPlayerPatch(in, fx, base, CLAP_SUPPLE_SET_REPLACE));
+        }
+    } else if (fx.patch) {
         SUPPLE_TRY(music_code::applyPlayerPatch(in, fx, *fx.patch, CLAP_SUPPLE_SET_REPLACE));
     } else {
         auto schema = in.semanticSchema();

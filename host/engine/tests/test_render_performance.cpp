@@ -887,12 +887,17 @@ TEST_CASE("each render.* command declares every code its sources answer (round 1
                  "libs/core-json/src/parse.cpp"});
     // Answered in those files by other commands only.
     const std::set<std::string> others = {
-        "render.queue_empty",    "render.queue_unknown", "render.preset_name",
+        "render.queue_empty",
+        "render.queue_unknown",
+        "render.preset_name",
         "render.preset_unknown",  // render.preset.* (presetTarget, the default's load)
-        "freeze.tail_limit",     "freeze.tail_changed",  "freeze.tail_pending",  // track.freeze
+        "freeze.tail_limit",
+        "freeze.tail_changed",
+        "freeze.tail_pending",  // track.freeze
         "file.exists",          // files.cpp's create-exclusive, which no render.* uses
         "base64.invalid",       // files.cpp's base64 decoder, likewise
         "audio.range",          // negative firstFrame in readAudioHead, never the full-file reader
+        "fx.state",             // InstancePool::currentState, only for capturing live edits
         "engine.media_supply",  // MediaCache::supply, only the private music.preview cache
     };
     // What one render answers and another does not (engine.md §3.1).

@@ -983,7 +983,8 @@ writes when recordings or several instruments are involved.
 - `music.bring` covers the same branch heads. Opening the project,
   switching branches and undoing edits never run either action.
 - Check `unsaved`. The working song can have changes since its last
-  save. Both operations report `scope:"branch_heads"` and `operation`
+  save. An autosave recovery counts as unsaved until the next manual save.
+  Both operations report `scope:"branch_heads"` and `operation`
   (`collect` or `bring`). They report `other_plugins` across the song
   with plug-in ID (`plugin`), format, name and `disabled`. A populated
   catalogue also gives `listed` and fills `missing_plugins` with the
@@ -1016,10 +1017,12 @@ writes when recordings or several instruments are involved.
   recordings in this selection, even those already collected. For new
   files see `new_recordings` and `new_recording_seconds`. A nonzero
   new count requires `include_recordings:true` on publication.
-  `other_files` counts entries outside this selection in the instruments
-  folder. `media_files` counts other files below the project media
-  folder or is null when a link or a read failure prevents a full count.
-  These include recordings which no player uses. Nothing is removed.
+  `other_files` counts files outside this selection in the instruments
+  folder, including subfolders. `media_files` counts the files in the
+  rest of the project media tree. Each count is null if a link, read
+  failure or traversal of more than 65,536 entries prevents a full count.
+  These files may include recordings which no player uses. Leaving out
+  a recording during collection never removes it from the folder.
   A later Save As copies the whole media folder.
 - Installation validates each independent voice and recording. Regenerate
   the DSP and require the exact plug-in ID. A different local script using
@@ -1034,7 +1037,8 @@ writes when recordings or several instruments are involved.
 - Publication returns `written` and `version`. After installing the group,
   rescan once and check that Script Player offers the instruments. A
   running song picks up new players and recordings in one plan refresh.
-  A frozen track keeps its print. Its installed player will be available
+  This includes a player whose missing WAV has already been restored by
+  another application. A frozen track keeps its print. Its player is available
   on unfreeze. Neither action edits the song, changes a patch or creates
   an undo step.
 - A failed check prevents the entire selection from publishing. Check
