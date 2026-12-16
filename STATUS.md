@@ -48,7 +48,7 @@ WASAPI/ASIO/WinMM, Win32).
   per-branch undo, diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches, and crash recovery of
   unsaved projects and recordings.
-- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0141). The editor
+- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0142). The editor
   and MCP compile Lua scores to stereo audio or editable MIDI, audition a
   phrase or an isolated event, and keep the program on a take. Piano-roll
   notation becomes a list of notes that a score can reshape and play.
@@ -108,8 +108,9 @@ WASAPI/ASIO/WinMM, Win32).
   `midi.edit`. `midi.words` reads a player's vocabulary for an item or clip.
   A word edit can retain the player's extra turns. Matching layers can
   each play the same turn. `midi.preview` hears a selection on that
-  track with its current turns or a proposed word. Voice revisions
-  protect the knobs the notes use.
+  track with its current turns or a proposed word. **Try a word…** in
+  the roll compares both sounds and the knob amounts before Apply.
+  Voice revisions protect the knobs the notes use.
   A bound recording supplies samples, levels, attacks, spectral peaks and
   pitch estimates. Scores can report their measurements in the editor and MCP.
   The personal library saves a whole program or lends its functions to a new score.

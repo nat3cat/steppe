@@ -11,7 +11,9 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -20,6 +22,7 @@
 #include <iterator>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <regex>
 #include <set>
 #include <string_view>
@@ -6238,4 +6241,463 @@ TEST_CASE("MIDI turns: the point warns before a chord loses a strike at the limi
     REQUIRE(s.notes.size() == 5);
     CHECK(f.amount(0) == -2);
     CHECK(f.amount(1) == 2);
+}
+
+// The word popup (ADR-0141): offline edits only; the audio device stays stopped.
+namespace {
+using Amounts = std::map<std::string, double>;
+const std::string kWordKnobs = R"lua(
+local sing, form = knob("Sing",.5,0,1), knob("Vowel",.35,0,1)
+local seam, hand = knob("Seam",.6,0,3), knob("Hand",.3,0,1)
+local stem = sine(pitch)*sing + sine(pitch*2)*form + seam*sine(200)*decay(.03)
+local sound = (stem + hand*sine(1337))*adsr(.001,0,1,.1)
+)lua";
+// Sing, Vowel and Seam make the vocabulary; Hand is in no word.
+const std::string kWordVoice = kWordKnobs + R"lua(local v = instrument("Carriage", sound,
+ {gain=.2, words={da={Sing=-.2,Vowel=-.1,Seam=.25}, oo={Sing=.12,Vowel=-.15},
+  ah={Sing=.28,Vowel=.35}, plain={}}})
+)lua";
+const std::string kWordSong = R"lua(
+play(v,0,69,.5,{word="da",turn={Hand=.1}})
+play(v,.5,69,.5,{word="oo",turn={Hand=.1}})
+play(v,1,72,.5)
+)lua";
+const std::vector<std::string> kWordRows{"ah", "da", "oo", "plain"};  // sorted by name
+
+struct WordFixture : Fixture {
+    json::Value made;
+    explicit WordFixture(const std::string& song = kWordSong) : Fixture({kTurnPlayer}) {
+        if (!ok) return;
+        made = exec("music.instrument",
+                    json::writeCompact(json::Value::object({{"source", kWordVoice + song},
+                                                            {"copy_notes", true},
+                                                            {"target", "track"},
+                                                            {"length", 2}})));
+        item = made["item"].asString();
+        REQUIRE(editor->open(item));
+        frame();
+    }
+    Amounts offsets(std::size_t i) {
+        Amounts out;
+        const auto read = notes();
+        if (const auto* turns = read.at(i).find("turns"))
+            for (const auto& t : turns->asArray())
+                out.emplace(t.find("knob")->find("name")->asString(), t.find("amount")->asDouble());
+        return out;
+    }
+    void openWords(std::set<std::size_t> selection) {
+        editor->state().selected = std::move(selection);
+        actions->invoke("ui.midi.words");
+        frame();
+        REQUIRE(root->find("midi.words"));
+    }
+    ui::List& list() {
+        auto* l = dynamic_cast<ui::List*>(root->find("midi.words.list"));
+        REQUIRE(l);
+        return *l;
+    }
+    void choose(const std::string& word) {
+        const auto row = std::find(kWordRows.begin(), kWordRows.end(), word) - kWordRows.begin();
+        list().select(static_cast<std::size_t>(row), true);
+        frame();
+    }
+    bool press(const char* id) {
+        const bool clicked = root->click(id);
+        frame();
+        return clicked;
+    }
+    // Runs the open menu `id`'s enabled row containing `label`.
+    void runRow(const char* id, const std::string& label) {
+        ui::Node* menu = root->find(id);
+        REQUIRE(menu);
+        std::function<void()> go;
+        for (const auto& m : ui::menuItems(*menu))
+            if (m.enabled && m.label.find(label) != std::string::npos) go = m.run;
+        REQUIRE_MESSAGE(go, label);
+        root->closePopup();
+        go();
+        frame();
+    }
+    // `word` on `selection` changes nothing: no step, the same notes.
+    void refused(std::set<std::size_t> selection, const std::string& word) {
+        const auto before = steps();
+        const auto written = notes();
+        openWords(std::move(selection));
+        choose(word);
+        press("midi.words.apply");
+        CHECK(steps() == before);
+        CHECK(notes() == written);
+        if (root->find("midi.words")) press("midi.words.close");
+    }
+};
+}  // namespace
+
+TEST_CASE("word popup: from the note menu, nothing chosen, Apply is one undoable step") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    WordFixture f;
+    if (!f.ok) return;
+    auto& s = f.editor->state();
+    s.selected = {0};
+    const auto& n = s.notes.at(0);
+    ui::PointerEvent e;
+    e.pos = f.at(n.start + .1, n.pitch);
+    e.button = 3;
+    e.type = ui::PointerEvent::Type::Down;
+    f.root->pointer(e);
+    e.type = ui::PointerEvent::Type::Up;
+    f.root->pointer(e);
+    f.frame();
+    REQUIRE(s.selected == std::set<std::size_t>{0});
+    f.runRow("midi.menu", "Try a word…");
+    REQUIRE(f.root->find("midi.words"));
+    CHECK(f.list().count() == kWordRows.size());
+    CHECK_FALSE(f.list().selected());
+    const auto first = f.notes();
+    const auto before = f.steps();
+    // Nothing chosen, nothing written; with the engine stopped nothing plays.
+    f.press("midi.words.apply");
+    CHECK_FALSE(f.press("midi.words.hear"));
+    CHECK_FALSE(f.press("midi.words.current"));
+    CHECK(f.steps() == before);
+    CHECK(f.notes() == first);
+    f.choose("oo");
+    f.snapshot("midi-words-off.png");
+    CHECK(f.steps() == before);  // choosing is not applying
+    CHECK(f.press("midi.words.apply"));
+    CHECK_FALSE(f.root->find("midi.words"));
+    CHECK(f.steps() == before + 1);
+    // Seam returns to its base; Hand is outside the vocabulary and stays.
+    CHECK(f.offsets(0) == Amounts{{"Hand", .1}, {"Sing", .12}, {"Vowel", -.15}});
+    CHECK(f.offsets(2).empty());
+    const auto applied = f.notes();
+    f.exec("history.undo", "{}");
+    f.frame();
+    CHECK(f.notes() == first);
+    f.exec("history.redo", "{}");
+    f.frame();
+    CHECK(f.notes() == applied);
+}
+
+TEST_CASE("word popup: from the Lanes menu, Keep others holds the rest of the vocabulary") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    WordFixture f;
+    if (!f.ok) return;
+    f.editor->state().selected = {0};
+    f.pickLane("Try a word…");
+    REQUIRE(f.root->find("midi.words"));
+    CHECK(f.press("midi.words.close"));
+    CHECK_FALSE(f.root->find("midi.words"));
+    f.openWords({0});
+    CHECK(f.press("midi.words.keep"));
+    f.choose("oo");
+    CHECK(f.press("midi.words.apply"));
+    CHECK(f.offsets(0) == Amounts{{"Hand", .1}, {"Sing", .12}, {"Vowel", -.15}, {"Seam", .25}});
+    // Keep is off again in a new popup: plain clears the whole vocabulary,
+    // on the three notes at once, as one step.
+    const auto before = f.steps();
+    f.openWords({0, 1, 2});
+    f.choose("plain");
+    CHECK(f.press("midi.words.apply"));
+    CHECK(f.steps() == before + 1);
+    CHECK(f.offsets(0) == Amounts{{"Hand", .1}});
+    CHECK(f.offsets(1) == Amounts{{"Hand", .1}});
+    CHECK(f.offsets(2).empty());
+}
+
+TEST_CASE("word popup: a unison never merges; a chord takes the word") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    WordFixture f(R"lua(
+play(v,0,69,1,{word="oo"})
+play(v,0,69,1,{word="ah"})
+play(v,1,64,1)
+play(v,1,67,1)
+)lua");
+    if (!f.ok) return;
+    REQUIRE(f.notes().size() == 4);
+    f.refused({0, 1}, "da");  // both the same: one strike
+    f.refused({0, 1}, "plain");
+    const auto before = f.steps();
+    f.openWords({0});
+    f.choose("da");  // neither unison says da
+    CHECK(f.press("midi.words.apply"));
+    CHECK(f.steps() == before + 1);
+    CHECK(f.notes().size() == 4);
+    f.openWords({2, 3});
+    f.choose("ah");
+    CHECK(f.press("midi.words.apply"));
+    CHECK(f.notes().size() == 4);
+    CHECK(f.offsets(2) == Amounts{{"Sing", .28}, {"Vowel", .35}});
+    CHECK(f.offsets(3) == Amounts{{"Sing", .28}, {"Vowel", .35}});
+}
+
+TEST_CASE("word popup: a changed song or selection never takes the chosen word") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    WordFixture f;
+    if (!f.ok) return;
+    f.openWords({0});
+    f.choose("oo");
+    // Another client adds a note ahead of the selection: index 0 is new.
+    f.exec("midi.edit", R"({"item":")" + f.item +
+                            R"(","ops":[{"op":"add","pitch":60,"start":0,"length":0.25}]})");
+    f.frame();
+    auto before = f.steps();
+    auto written = f.notes();
+    if (f.root->find("midi.words")) f.press("midi.words.apply");
+    CHECK(f.steps() == before);
+    CHECK(f.notes() == written);
+    if (f.root->find("midi.words")) f.press("midi.words.close");
+    // The selection moves while a word is chosen.
+    f.openWords({1});
+    f.choose("ah");
+    f.editor->state().selected = {3};
+    f.frame();
+    before = f.steps();
+    if (f.root->find("midi.words")) f.press("midi.words.apply");
+    CHECK(f.steps() == before);
+    CHECK(f.notes() == written);
+}
+
+TEST_CASE("word popup: each layer's player gives the same word its own meaning") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    WordFixture f;
+    if (!f.ok) return;
+    // One player: no layer menu.
+    f.openWords({0});
+    f.press("midi.words.layer");
+    CHECK_FALSE(f.root->find("midi.words.layers"));
+    if (f.root->find("midi.words")) f.press("midi.words.close");
+    auto glass =
+        f.exec("music.instrument",
+               json::writeCompact(json::Value::object(
+                   {{"source", kWordKnobs + R"lua(local v = instrument("Glass", sound, {gain=.2,
+ words={ah={Seam=1}, da={Vowel=.4}, oo={Sing=-.3,Seam=.5}, plain={}}})
+play(v,0,60,1)
+)lua"},
+                    {"target", "track"},
+                    {"length", 2}})));
+    const auto layer =
+        f.exec("fx.add",
+               json::writeCompact(json::Value::object(
+                   {{"track", f.made["track"]}, {"index", 1}, {"plugin", glass["plugin"]}})))["fx"]
+            .asString();
+    f.frame();
+    f.openWords({0});
+    REQUIRE(f.press("midi.words.layer"));
+    ui::Node* menu = f.root->find("midi.words.layers");
+    REQUIRE(menu);
+    std::size_t rows = 0;
+    for (const auto& m : ui::menuItems(*menu)) rows += m.separator ? 0 : 1;
+    CHECK(rows == 2);
+    f.runRow("midi.words.layers", "Glass");
+    f.choose("oo");
+    CHECK(f.press("midi.words.apply"));
+    // Glass's oo, not Carriage's: Vowel is Glass's too, so it returns to base.
+    CHECK(f.offsets(0) == Amounts{{"Hand", .1}, {"Sing", -.3}, {"Seam", .5}});
+    const auto popup = f.notes();
+    f.exec("history.undo", "{}");
+    f.frame();
+    f.exec("midi.edit", R"({"item":")" + f.item +
+                            R"(","ops":[{"op":"word","notes":[0],"word":"oo","fx":")" + layer +
+                            R"("}]})");
+    CHECK(f.notes() == popup);
+}
+
+TEST_CASE("word popup: a pooled clip says it is shared and takes a word chosen by keys") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    WordFixture f;
+    if (!f.ok) return;
+    f.exec("scene.add", R"({"name":"Again"})");
+    const auto clip = f.exec("clip.add", R"({"track":")" + f.made["track"].asString() +
+                                             R"(","scene":"sc_1","item":")" + f.item +
+                                             R"(","pooled":true})")["clip"]
+                          .asString();
+    REQUIRE(f.editor->open(clip));
+    f.frame();
+    f.openWords({1});
+    if (auto* title = dynamic_cast<ui::Label*>(f.root->find("midi.words.title"))) {
+        std::string text = title->text();
+        for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        CHECK(text.find("shared") != std::string::npos);
+    }
+    f.root->focus(&f.list());
+    f.root->key(SDLK_DOWN);  // ah
+    f.root->key(SDLK_DOWN);  // da
+    f.frame();
+    REQUIRE(f.list().selected() == std::optional<std::size_t>{1});
+    const auto before = f.steps();
+    CHECK(f.press("midi.words.apply"));
+    CHECK(f.steps() == before + 1);
+    // The item the clip shares plays it too.
+    CHECK(f.offsets(1) == Amounts{{"Hand", .1}, {"Sing", -.2}, {"Vowel", -.1}, {"Seam", .25}});
+}
+
+namespace {
+struct Hearing : WordFixture {
+    explicit Hearing(const std::string& program = kWordSong) : WordFixture(program) {
+        if (!ok) return;
+        manualBackend = std::make_unique<engine::DummyBackend>(engine::DummyBackend::Options{
+            .mode = engine::DummyBackend::Mode::Manual, .captureFrames = 65536});
+        REQUIRE(app->startEngine(*manualBackend, {.sampleRate = 48000, .blockSize = 256},
+                                 {.anticipative = false}));
+        frame();
+    }
+    void settleTrial() {
+        const auto job = editor->wordJob();
+        REQUIRE_FALSE(job.empty());
+        CHECK(editor->nextDeadline().has_value());
+        auto result = exec("job.wait", json::writeCompact(json::Value::object({{"job", job}})));
+        INFO(json::writeCompact(result));
+        REQUIRE(result["status"] == "done");
+        frame();
+        CHECK_FALSE(dispatcher->jobs().status(job));
+        REQUIRE(app->auditionStatus().playing);
+        CHECK(app->auditionStatus().path.starts_with("midi:"));
+    }
+    std::vector<float> sample() {
+        settleTrial();
+        manualBackend->run(12);
+        app->tick();
+        frame();
+        const auto end = manualBackend->cycles() * 256;
+        const auto& channel = manualBackend->capture().channels.front();
+        REQUIRE(channel.size() >= end);
+        return {channel.begin() + static_cast<std::ptrdiff_t>(end) - 1024,
+                channel.begin() + static_cast<std::ptrdiff_t>(end)};
+    }
+};
+}  // namespace
+
+TEST_CASE("word popup: hear A and B, keep a hand turn, apply and hear it as the current note") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    Hearing f;
+    if (!f.ok) return;
+    // The device includes the live master's dither. Linear summing must
+    // match sample for sample as well as the preview files do.
+    bool console = true;
+    SUBCASE("the default console") {}
+    SUBCASE("linear sum") {
+        console = false;
+        f.exec("project.set", R"({"console9":false})");
+        f.frame();
+    }
+    const auto error = [](const auto& a, const auto& b) {
+        double peak = 0;
+        REQUIRE(a.size() == b.size());
+        for (std::size_t i = 0; i < a.size(); ++i)
+            peak = std::max(peak, std::abs(double(a[i]) - double(b[i])));
+        return peak;
+    };
+    const auto tolerance = console ? 1e-6 : 0.;
+    const auto version = f.app->head().version;
+    const auto notes = f.notes();
+    f.openWords({0});
+    REQUIRE(f.root->focused() == &f.list());
+    f.root->key(SDLK_A);
+    const auto asPlayed = f.sample();
+    CHECK(*std::max_element(asPlayed.begin(), asPlayed.end()) > .01f);
+    f.root->key(SDLK_DOWN);
+    const auto bright = f.sample();
+    CHECK(error(bright, asPlayed) > .01);
+    f.snapshot("midi-words.png");
+    f.root->key(SDLK_A);
+    CHECK(error(f.sample(), asPlayed) <= tolerance);
+    f.root->key(SDLK_B);
+    CHECK(error(f.sample(), bright) <= tolerance);
+    REQUIRE(f.press("midi.words.keep"));
+    const auto kept = f.sample();
+    CHECK(error(kept, bright) > .001);
+    CHECK(error(kept, asPlayed) > .01);
+    f.snapshot("midi-words-keep.png");
+    CHECK(f.app->head().version == version);
+    CHECK(f.notes() == notes);
+    CHECK(f.press("midi.words.apply"));
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK(f.editor->state().selected == std::set<std::size_t>{0});
+    f.openWords({0});
+    REQUIRE(f.press("midi.words.current"));
+    CHECK(error(f.sample(), kept) <= tolerance);
+    CHECK(f.press("midi.words.stop"));
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    f.root->key(SDLK_ESCAPE);
+    f.frame();
+    f.exec("history.undo", "{}");
+    CHECK(f.notes() == notes);
+}
+
+TEST_CASE("word popup: a word already on the note can be heard without an empty edit") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    Hearing f;
+    if (!f.ok) return;
+    const auto version = f.app->head().version;
+    f.openWords({0});
+    f.choose("da");
+    f.settleTrial();
+    CHECK(f.root->find("midi.words.message")->valueText().find("already") != std::string::npos);
+    CHECK_FALSE(f.press("midi.words.apply"));
+    CHECK(f.app->head().version == version);
+}
+
+TEST_CASE("word popup: rapid stepping, Stop, Escape and a newer audition own their sounds") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    Hearing f;
+    if (!f.ok) return;
+    const auto before = f.app->head().version;
+    f.openWords({0, 1});
+    f.list().select(0, true);
+    const auto old = f.editor->wordJob();
+    REQUIRE_FALSE(old.empty());
+    f.list().select(2, true);
+    const auto fresh = f.editor->wordJob();
+    REQUIRE_FALSE(fresh.empty());
+    CHECK_FALSE(f.dispatcher->jobs().status(old));
+    CHECK(old != fresh);
+    f.settleTrial();
+    CHECK(f.root->find("midi.words.message")->valueText().find("oo") != std::string::npos);
+    f.snapshot("midi-words-pair.png");
+    f.exec("music.preview", R"lua({"source":"emit(sine(330),0,1)","play":true})lua");
+    const auto other = f.app->auditionStatus().path;
+    REQUIRE(other.starts_with("music:"));
+    f.root->key(SDLK_ESCAPE);
+    f.frame();
+    CHECK_FALSE(f.root->find("midi.words"));
+    CHECK(f.app->auditionStatus().path == other);
+    CHECK(f.app->auditionStatus().playing);
+    f.exec("audition.stop", "{}");
+    f.openWords({0});
+    f.list().select(0, true);
+    const auto trial = f.editor->wordJob();
+    REQUIRE_FALSE(trial.empty());
+    f.root->key(SDLK_ESCAPE);
+    CHECK_FALSE(f.dispatcher->jobs().status(trial));
+    f.frame();
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    f.openWords({0});
+    f.list().select(0, true);
+    const auto posted = f.editor->wordJob();
+    REQUIRE_FALSE(posted.empty());
+    f.exec("job.wait", json::writeCompact(json::Value::object({{"job", posted}})));
+    REQUIRE(f.app->auditionStatus().playing);
+    // It finished between UI passes. The popup can still stop its own sound.
+    f.editor->close();
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.dispatcher->jobs().status(posted));
+    CHECK_FALSE(f.root->find("midi.words"));
+    CHECK(f.app->head().version == before);
+}
+
+TEST_CASE("word popup: a unison collision is explained before Apply") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    Hearing f("play(v,0,65,1,{word='da'}) play(v,0,65,1,{word='ah'})");
+    if (!f.ok) return;
+    const auto v = f.app->head().version;
+    f.openWords({0, 1});
+    f.choose("oo");
+    CHECK(f.editor->wordJob().empty());
+    CHECK_FALSE(f.root->find("midi.words.apply")->enabled);
+    CHECK(f.root->find("midi.words.message")->valueText().find("merge") != std::string::npos);
+    f.snapshot("midi-words-unison.png");
+    REQUIRE(f.press("midi.words.keep"));
+    f.settleTrial();
+    CHECK(f.root->find("midi.words.apply")->enabled);
+    CHECK(f.app->head().version == v);
 }

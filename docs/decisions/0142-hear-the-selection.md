@@ -50,3 +50,17 @@ is a record of the request at the time it was made.
   a free-running effect can all change what happens in the song.
   A short tail can end before the room dies away. The command reports
   render warnings. No project objects or undo steps record a preview.
+
+## In the piano roll, 2026-12-16
+
+The player chooses the layer whose words to use and compares the
+current selection with a proposed word. The table shows the signed
+amounts on the notes. Changing **Keep other turns** replays the
+proposal. Apply is a separate edit, so reading and hearing a word
+leave no trace in project history.
+
+On the long F in *The Kept Seat*, the player had backed Seam off by
+0.30. Choosing *ah* opens Sing and Vowel and returns Seam to its
+base. Keeping the other turns leaves the quieter wheel strike under
+the vowel. In a fresh studio both trials matched the corresponding
+previews after Apply, sample for sample. Undo restored the first F.

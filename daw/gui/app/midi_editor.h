@@ -502,6 +502,7 @@ class MidiEditor {
     // Delete, Copy, Cut, Paste (there), Duplicate.
     void openNoteMenu(ui::Point at, double itemBeat);
     void openTurnMenu(ui::Point at);
+    std::string wordJob() const;  // the pending selection audition, empty when settled
     void enterTurn(ui::Point at, double amount);
     // A clip-time lane's edits (gui.md §4.7): its points replaced
     // (env.points.set, clip beats), and an envelope on the clip's take or
@@ -567,6 +568,18 @@ class MidiEditor {
     std::string laneOwner_;
     bool pickedVelocity_ = false;
     void collectKnobs(const json::Value& result);
+    // Names only at open. Read a voice on request, on the layer chosen by
+    // the player. The popup belongs to the root for the duration of a trial.
+    struct Layer {
+        std::string fx, name;
+    };
+    std::vector<Layer> wordLayers_;
+    class WordPanel;
+    WordPanel* words_ = nullptr;
+    void openWords();
+    void closeWords();
+    void pollWords();
+    bool hearingWords() const;
     void pickLane(const midi::Knob* knob);
     ui::Node* ccLane_ = nullptr;
     ui::Button* lanesButton_ = nullptr;

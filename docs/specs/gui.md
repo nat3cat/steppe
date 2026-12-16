@@ -2482,6 +2482,35 @@ The first stored turn takes the velocity slot on a newly opened item
 if the lane is shown. An explicit velocity choice survives refreshes.
 The selection of a knob is local to the editor.
 
+**Try a word…** (ADR-0141, ADR-0142). With a music instrument on
+the note path, the note menu, **Lanes** and the turn menu offer
+`ui.midi.words` on the selection. The editor reads `turn_players`
+on reload and requests `midi.words` only when opening the popup
+(`midi.words`) or switching layers. A missing first layer shows an
+error. The user can select another explicitly. The title marks a
+shared pool and distinguishes the notes in a chord or unison.
+
+The popup starts with no word selected and **Keep other turns** off.
+The left list has the instrument's words in name order. The right
+list compares signed offsets, with **Base** for zero, **Mixed** for
+a selection with different settings and changed amounts highlighted.
+Keep preserves a vocabulary knob omitted by the word. Knobs outside
+that vocabulary always stay. Matching layers share those turns.
+
+Click a word or use Up and Down to hear the proposal. **Hear current**
+(`A`) and **Hear word** (`B`) call `midi.preview` as cancellable jobs,
+on the displayed pass when the roll has a pass selector. Changing Keep
+replays a selected word. Space stops, Tab moves between controls and
+Escape closes. Close, a new choice or a stale selection cancels the
+pending job and stops only this popup's audition. With audio off, the
+comparison and editing still work.
+
+**Apply** submits a single `midi.edit` word operation. There is no
+project edit before Apply. A word that would combine two strikes
+is refused even if the preview hasn't finished. An unchanged proposal
+needs no edit. A change of project, branch, version, item, displayed
+pass or selection invalidates the proposal.
+
 The turn lane (`midi.turn`, height 76) draws a point at each note's
 onset. Notes at one tick step up to eight units to the right per
 additional note, sharing the gap before the next onset. In a unison,

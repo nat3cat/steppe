@@ -311,11 +311,12 @@ MidiEditor::MidiEditor(ui::Root& root, AppActions& actions, cmd::Dispatcher& dis
     actions_.addUi("ui.midi.notes.duplicate", "MIDI: duplicate selected notes after themselves",
                    [this] { duplicate(); });
     actions_.addUi("ui.midi.notes.select_all", "MIDI: select all notes", [this] { selectAll(); });
+    actions_.addUi("ui.midi.words", "MIDI: try a word on selected notes", [this] { openWords(); });
     actions_.addUi("ui.midi.notes.select_none", "MIDI: clear the note selection",
                    [this] { selectNone(); });
 }
 
-MidiEditor::~MidiEditor() = default;
+MidiEditor::~MidiEditor() { closeWords(); }
 
 std::unique_ptr<ui::Node> MidiEditor::build() {
     auto panel = std::make_unique<Panel>(*this);
@@ -490,6 +491,7 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
 }
 
 Status MidiEditor::open(const std::string& item) {
+    closeWords();
     const std::string previous = state_.item;
     state_.item = item;
     state_.selected.clear();
@@ -541,6 +543,8 @@ Status MidiEditor::open(const std::string& item) {
 }
 
 void MidiEditor::close() {
+    closeWords();
+    wordLayers_.clear();
     if (eventList_) eventList_->activate(false);
     if (textDirty_) compileText(true);
     state_.item.clear();
@@ -689,6 +693,7 @@ void MidiEditor::openLanesMenu() {
                 applyLanes();
             });
     }
+    if (!state_.audio && !wordLayers_.empty()) add("Try a word…", false, [this] { openWords(); });
     // The CC lane shows one controller: picking another switches it, picking
     // the shown one hides the lane.
     for (const auto& [number, name] : kCcs) {
@@ -2543,6 +2548,7 @@ void MidiEditor::openNoteMenu(ui::Point at, double itemBeat) {
         m.run = std::move(run);
         items.push_back(std::move(m));
     };
+    if (!wordLayers_.empty()) add("Try a word…", "ui.midi.words", any, [this] { openWords(); });
     add("Delete", "ui.midi.notes.delete", any, [this] { removeSelected(); });
     add("Copy", "ui.midi.notes.copy", any, [this] { copySelected(); });
     add("Cut", "ui.midi.notes.cut", any, [this] { cutSelected(); });
@@ -2575,6 +2581,7 @@ void MidiEditor::sync(std::chrono::steady_clock::time_point now) {
         edgeClock_.reset();
     }
     follow(now);
+    pollWords();
 }
 
 // The editor follows the window, the session, the text's pending compile and
@@ -2648,7 +2655,10 @@ void MidiEditor::follow(std::optional<std::chrono::steady_clock::time_point> pas
 }
 
 std::optional<std::chrono::steady_clock::time_point> MidiEditor::nextDeadline() const {
-    if (!isOpen() || !compilePending_) return {};
+    if (!isOpen()) return {};
+    if (hearingWords() && !compilePending_)
+        return std::chrono::steady_clock::now() + std::chrono::milliseconds(25);
+    if (!compilePending_) return {};
     // Typed in since the last pass: a pass is due at once, to start the pause.
     return typedAt_ ? *typedAt_ + kCompileDelay : std::chrono::steady_clock::time_point{};
 }

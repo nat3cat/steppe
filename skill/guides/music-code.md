@@ -674,6 +674,11 @@ vocabulary are affected. On a layered track, pass the same `fx` from
 layers with matching knobs hear the same turns. A change that would
 combine two strikes is refused. Reread the notes for their new indices.
 
+To let the player decide, leave the word unapplied. In the piano roll
+they can right-click the D5, choose **Try a word… → ah**, then press
+`A` to hear the breath and `B` to hear the new vowel. **Keep other
+turns** brings the breath back. **Apply** writes the chosen amounts.
+
 ## Bend a string while it rings
 
 Pluck a D and lower it a semitone without a second attack. The second

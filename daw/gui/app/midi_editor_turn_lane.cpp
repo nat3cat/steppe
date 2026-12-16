@@ -79,6 +79,10 @@ std::string signedTurn(double value) { return (value > 0 ? "+" : "") + number(va
 }  // namespace
 
 void MidiEditor::collectKnobs(const Value& result) {
+    wordLayers_.clear();
+    if (const auto* players = result.find("turn_players"))
+        for (const auto& p : players->asArray())
+            wordLayers_.push_back({music_ui::str(p, "fx"), music_ui::str(p, "name")});
     // Keep dormant turns visible, including ranges that differ from
     // the current instrument. A matching layer supplies the saved base.
     std::map<midi::Knob, std::optional<double>> found;
@@ -145,6 +149,15 @@ void MidiEditor::openTurnMenu(ui::Point at) {
         if (current()) pickLane(nullptr);
     };
     menu.push_back(std::move(velocity));
+    if (!wordLayers_.empty()) {
+        ui::MenuItem words;
+        words.label = "Try a word…";
+        words.enabled = !state_.selected.empty();
+        words.run = [this, current] {
+            if (current()) openWords();
+        };
+        menu.push_back(std::move(words));
+    }
     for (const auto& lane : state_.knobs) {
         ui::MenuItem choice;
         const auto& knob = lane.knob;

@@ -794,6 +794,7 @@ you can open separately. Start with **Mouth** at bar 13.
   instrument track** to play it yourself. This needs Script Player. The
   shared effects stay on the original recording. To keep the players on
   their tracks, [take the whole band](#take-the-band-to-another-studio).
+- To make just the B sing, [try a word in the piano roll](#trying-a-word-on-one-note).
 
 ### Take the band to another studio
 
@@ -1169,6 +1170,35 @@ and Duplicate.
 The buttons in the panel's header choose the grid: **1/4**, **1/8**,
 **1/16**, **1/32** and **1/8T** (eighth-note triplets). **Snap** turns
 snapping to it on and off, and **Quantize** does what `Q` does.
+
+### Trying a word on one note
+
+In the Music window, open **Examples → Pane** in a four-beat bar.
+Both notes of the last chord have the word *frost*. Let the E keep
+its breath of air and make the B sing above it.
+
+1. Choose **Make playable… → New track with piano-roll notes**. Open
+   the new MIDI item in the piano roll. Right-click the high B and
+   choose **Try a word…**.
+2. Choose **ah**. Press `A` for the B as it is, `B` for the same B
+   singing *ah*. Listen to the beginning of the note. The table shows
+   how far each knob turns on that B.
+3. **Fog** returns to its base setting. Turn on **Keep other turns**
+   to keep the air from *frost*. Compare again. **Apply** changes only
+   the selected notes in one undo step. Play the whole chord to hear
+   how the two voices fit together.
+
+You can also select several notes and choose **Lanes → Try a word…**.
+Up and Down try the words in order. Space stops the sound. Escape
+closes the window without applying anything. If audio is off you can
+still read the changes and apply a word.
+
+The instrument supplies the words. The piano roll keeps the amounts,
+so changing the instrument’s definition of *ah* later leaves these
+notes alone. Knobs outside its vocabulary always keep your turns.
+If several instruments play these notes, choose whose words to use.
+The same turns reach every layer with matching knobs. **Shared**
+means other items or clips use the same notes and change too.
 
 ### Turning a knob for one note
 
