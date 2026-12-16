@@ -723,6 +723,8 @@ supplies the reed, drums, bass, bows and backwards swells.
 whole bow stroke on a single key, then edit the duet in the piano roll.
 [Glasshouse](../demos/glasshouse/) has a whole song and twelve instruments
 you can open separately. Start with **Mouth** at bar 13.
+In [A Show of Hands](../demos/show-of-hands/), switch to **Silver**
+to hear what happens to eight players when you put a coin in a clap.
 
 - The window starts with the current loop, or one bar at the playhead.
   Right-click empty space on a channel to start at that point instead. Set

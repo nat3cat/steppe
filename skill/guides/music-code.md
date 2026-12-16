@@ -973,6 +973,11 @@ on the instrument to hear how the even harmonics fill it out. Each call
 to `harmonics` keeps the weights it saw. That is why editing `h` in the
 loop leaves `full` unchanged.
 
+Try [Ovation](../../docs/demos/show-of-hands/ovation.instrument) without a
+recording. It carries three readings of one clap. On A3 (`key:57`),
+compare `word:"mark"` with `word:"away"` at the same touch. Turn **Palm**
+to move between the second and third readings.
+
 - `cycle(start, duration [, count, channel])` treats the given seconds
   as one repetition. For a steady A at 220 Hz, try `1/220` as the
   duration. For noise, tune the length by ear. Put the whole cycle

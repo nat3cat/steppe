@@ -57,6 +57,16 @@ def main():
                 assert placed["content"][1]["data"] == run(
                     "preview", **original, **strike)["content"][1]["data"]
 
+            # Three cycles of the clap from A Show of Hands travel without a sample.
+            horn = dict(voice_file=str(house.parent / "show-of-hands/ovation.instrument"))
+            ovation = mirrored(run("check", **horn))
+            assert ovation["instruments"] == ["Ovation"] and "input" not in ovation
+            listen = dict(key=57, hold=.6, velocity=.8, **horn)
+            mark = run("preview", word="mark", **listen)
+            away = run("preview", word="away", **listen)
+            assert all(.01 < mirrored(p)["peak"] < 1 for p in (mark, away))
+            assert mark["content"][1]["data"] != away["content"][1]["data"]
+
             # Start in a named project so its media can be checked independently.
             path = str(Path(folder) / "score.json")
             mcp.tool("project_save", {"path": path})

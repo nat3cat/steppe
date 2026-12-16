@@ -11,7 +11,7 @@ set(guide "${dest}/guides/music-code.md")
 file(READ "${guide}" text)
 foreach(example IN ITEMS stolen-eighth.lua glasshouse/mouth.lua
                          house-on-the-water/skater.lua house-on-the-water/water-piano.lua
-                         house-on-the-water/water-piano.instrument)
+                         house-on-the-water/water-piano.instrument show-of-hands/ovation.instrument)
   configure_file("${source}/docs/demos/${example}" "${dest}/examples/${example}" COPYONLY)
   string(REPLACE "../../docs/demos/${example}" "../examples/${example}" text "${text}")
 endforeach()
