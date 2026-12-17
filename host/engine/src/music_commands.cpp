@@ -24,235 +24,308 @@ using music_code::Request;
 using Value = json::Value;
 namespace mr = music_results;
 
-using Args = music_code::ScoreArgs;
 using music_code::musicItem;
 using music_code::Operation;
 using music_code::request;
+using music_code::ScoreSpec;
+namespace mc = music_code;
 
-schema::Schema<Args> argsSchema(Operation operation) {
-    auto builder = schema::object<Args>("music_args");
-    builder.field("source", &Args::source,
+template <class A, class G>
+constexpr bool kHas = std::is_base_of_v<G, A>;
+
+// A member of one of A's argument groups, as a member of A.
+template <class A, class M, class G>
+M A::* own(M G::* member) {
+    return member;
+}
+
+// Which members belong together, and which exclude each other. Read by
+// describe beside the argument rows.
+template <class A>
+std::string choices() {
+    std::string out;
+    if constexpr (kHas<A, mc::VoiceArgs>)
+        out +=
+            "Code comes from source or library, or the voice of fx or voice_file. Source "
+            "replaces a voice's code. A voice takes no library program";
+    else
+        out += "Code comes from source or library";
+    out += kHas<A, mc::ItemArgs> ? ", or the saved recipe of item or automation_item. "
+                                 : ", or the saved recipe of automation_item. ";
+    out += "patch revises that code. ";
+    if constexpr (std::is_same_v<A, mc::CheckArgs>)
+        out += "Choose at most one of item, env and automation_item. ";
+    if constexpr (std::is_same_v<A, mc::PreviewArgs>)
+        out +=
+            "Choose at most one of item, track, new_track, env and automation_item. track and "
+            "new_track need mix. A lane is always mixed. ";
+    if constexpr (std::is_same_v<A, mc::WriteArgs>)
+        out += "Choose one of item for another take, track for a new item, or new_track. ";
+    if constexpr (std::is_same_v<A, mc::AutomateArgs>)
+        out += "Choose env for a new drawing or automation_item to regenerate one. ";
+    if constexpr (kHas<A, mc::LaneArgs>) {
+        out += "automation_item owns its name, start and length";
+        out += kHas<A, mc::ItemArgs> ? ", as item does. " : ". ";
+    } else if constexpr (kHas<A, mc::ItemArgs>) {
+        out += "item owns its track, start and length. ";
+    }
+    out += "Give position or bar, not both. ";
+    if constexpr (kHas<A, mc::StrikeArgs>)
+        out +=
+            "Strike one event, or one key with optional instrument, velocity, pressure and hold"
+            "; word goes with either. ";
+    if constexpr (std::is_same_v<A, mc::TraceArgs>) out += "A trace needs a strike. ";
+    if constexpr (std::is_same_v<A, mc::PreviewArgs>)
+        out +=
+            "key and the listening choices tap, without and swap need a dry preview: no mix "
+            "or lane. Choose at most one of them, with event or key. loop needs play. "
+            "include_audio goes with neither play nor job. ";
+    if constexpr (kHas<A, mc::MidiArgs>) out += "code_lanes needs edits=keep. ";
+    if constexpr (std::is_same_v<A, mc::InstrumentArgs>)
+        out +=
+            "target fx needs fx and fx_hash and no item. path goes with target file, "
+            "copy_notes with target track. ";
+    out.pop_back();
+    return out;
+}
+
+// Members of other score commands. An agent that sends one is told where it belongs.
+using Owners = std::map<std::string, std::vector<std::string>>;
+
+template <class A>
+schema::Schema<A> argsSchema(const Owners* owners = nullptr) {
+    using Code = mc::CodeArgs;
+    constexpr auto operation = A::kOperation;
+    auto builder = schema::object<A>("music_args");
+    builder.doc(choices<A>());
+    builder.field("source", own<A>(&Code::source),
                   schema::string().minLength(1).maxLength(65536).doc(
                       "Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)"));
-    builder.field("patch", &Args::patch,
+    builder.field("patch", own<A>(&Code::patch),
                   schema::arrayOf(music_code::replacementSchema())
                       .minItems(1)
                       .maxItems(32)
                       .doc("Non-overlapping changes to the original program. Preserve compatible "
                            "control settings."));
-    builder.field("expect_hash", &Args::expectHash,
+    builder.field("expect_hash", own<A>(&Code::expectHash),
                   schema::string().pattern(
                       "^sha256:[a-f0-9]{64}$",
                       "The recipe_hash from music.get. Refuse if the saved recipe changed."));
-    if (operation == Operation::Check || operation == Operation::Preview ||
-        operation == Operation::Write) {
-        builder.field("edits", &Args::edits,
+    if constexpr (kHas<A, mc::MidiArgs>) {
+        builder.field("edits", own<A>(&mc::MidiArgs::edits),
                       schema::string().pattern(
                           "^(keep|leave)$",
                           "keep piano-roll changes or leave them on the previous take (default)"));
-        builder.field("code_lanes", &Args::codeLanes,
+        builder.field("code_lanes", own<A>(&mc::MidiArgs::codeLanes),
                       schema::arrayOf(schema::string().minLength(1).maxLength(32))
                           .minItems(1)
                           .maxItems(4096)
                           .doc("With edits=keep, use the program's version of these MIDI lanes. "
                                "Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal."));
         builder.field(
-            "expect_midi_hash", &Args::expectMidiHash,
+            "expect_midi_hash", own<A>(&mc::MidiArgs::expectMidiHash),
             schema::string().pattern("^sha256:[a-f0-9]{64}$",
                                      "midi_hash from music.get to guard the current performance"));
     }
-    builder.field("library", &Args::library,
+    builder.field("library", own<A>(&Code::library),
                   schema::string().minLength(1).maxLength(96).doc(
                       "A saved program name instead of source. Choose material with input."));
-    builder.field("library_hash", &Args::libraryHash,
+    builder.field("library_hash", own<A>(&Code::libraryHash),
                   schema::string().pattern("^sha256:[a-f0-9]{64}$",
                                            "the expected hash of the named program"));
-    if (operation != Operation::Automate) {
-        builder.field("fx", &Args::fx,
+    if constexpr (kHas<A, mc::VoiceArgs>) {
+        using Voice = mc::VoiceArgs;
+        builder.field("fx", own<A>(&Voice::fx),
                       idArg("fx",
                             "A music instrument on a track. Read its independent voice, current "
                             "knob values, keyboard response and recording."));
-        builder.field("fx_hash", &Args::fxHash,
+        builder.field("fx_hash", own<A>(&Voice::fxHash),
                       schema::string().pattern("^sha256:[a-f0-9]{64}$",
                                                "Guard fx with the hash returned by music.check."));
-        builder.field("voice_file", &Args::voiceFile,
+        builder.field("voice_file", own<A>(&Voice::voiceFile),
                       schema::string().minLength(1).doc(
                           "Absolute path to a portable .instrument file. Reads the independent "
                           "voice and its sample. Explicit source or input overrides either."));
-        builder.field("voice_hash", &Args::voiceHash,
+        builder.field("voice_hash", own<A>(&Voice::voiceHash),
                       schema::string().pattern("^sha256:[a-f0-9]{64}$",
                                                "Guard voice_file with the hash from music.check."));
     }
-    if (operation != Operation::Automate)
-        builder.field("item", &Args::item, idArg("it", "an item with music on its active take"));
-    if (operation == Operation::Check || operation == Operation::Automate ||
-        operation == Operation::Preview) {
-        builder.field("env", &Args::env, idArg("en", "An existing lane for a new drawing."));
-        builder.field("automation_item", &Args::automation,
+    if constexpr (kHas<A, mc::ItemArgs>)
+        builder.field("item", own<A>(&mc::ItemArgs::item),
+                      idArg("it", "an item with music on its active take"));
+    if constexpr (kHas<A, mc::LaneArgs>) {
+        builder.field("env", own<A>(&mc::LaneArgs::env),
+                      idArg("en", "An existing lane for a new drawing."));
+        builder.field("automation_item", own<A>(&mc::LaneArgs::automation),
                       idArg("ai", "Regenerate this automation item."));
         builder
             .field(
-                "cover", &Args::cover,
+                "cover", own<A>(&mc::LaneArgs::cover),
                 schema::boolean().doc(
                     "Allow an item to mask a varying envelope. Underlying points remain intact."))
             .defaultValue(false);
     }
-    if (operation == Operation::Automate) {
-        builder.field("name", &Args::name,
+    if constexpr (operation == Operation::Automate) {
+        builder.field("name", &A::name,
                       schema::string().maxLength(256).doc("Name for a new drawing."));
     }
     builder.field(
-        "part", &Args::part,
+        "part", own<A>(&Code::part),
         schema::string().minLength(1).maxLength(32).doc(
             "MIDI item to read with part() and part_controls(). A fresh item supplies "
             "the default placement for a new score. Omit to keep the saved notes, "
             "give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse."));
     builder.field(
-        "expect_part_hash", &Args::expectPartHash,
+        "expect_part_hash", own<A>(&Code::expectPartHash),
         schema::string().pattern("^sha256:[a-f0-9]{64}$",
                                  "part.hash from music.check to guard the selected performance"));
-    builder.field("expect_input_hash", &Args::expectInputHash,
+    builder.field("expect_input_hash", own<A>(&Code::expectInputHash),
                   schema::string().pattern(
                       "^sha256:[a-f0-9]{64}$",
                       "input.range_hash from music.check to guard the selected samples"));
     builder.field(
-        "input", &Args::input,
+        "input", own<A>(&Code::input),
         schema::string().minLength(1).maxLength(104).doc(
             "Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep "
             "the saved input. "
             "Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. "
             "A score or instrument can borrow an installed sample with input.selector "
             "from music.check or sample_input from music.instrument."));
-    if (operation == Operation::Instrument || operation == Operation::Preview ||
-        operation == Operation::Trace)
-        builder.field("instrument", &Args::instrument,
+    if constexpr (kHas<A, mc::StrikeArgs>)
+        builder.field("instrument", own<A>(&mc::StrikeArgs::instrument),
                       schema::string().minLength(1).maxLength(64).doc(
                           "The voice name. Omit for a single named instrument."));
-    if (operation == Operation::Instrument) {
+    if constexpr (operation == Operation::Instrument) {
+        builder.field("instrument", &A::instrument,
+                      schema::string().minLength(1).maxLength(64).doc(
+                          "The voice name. Omit for a single named instrument."));
         builder
-            .field("target", &Args::target,
+            .field("target", &A::target,
                    schema::string().pattern("^(source|library|track|file|fx)$",
                                             "source, library, track, file or fx"))
             .defaultValue("source");
         builder.field(
-            "path", &Args::path,
+            "path", &A::path,
             schema::string().minLength(1).doc(
                 "With target=file, create this new absolute .instrument path. A sampling voice "
                 "includes the complete selected recording interval."));
         builder
-            .field("copy_notes", &Args::copyNotes,
+            .field("copy_notes", &A::copyNotes,
                    schema::boolean().doc("With target track, copy the voice's notes and per-strike "
                                          "knob turns to the piano roll."))
             .defaultValue(false);
     }
-    if (operation == Operation::Write || operation == Operation::Preview) {
+    if constexpr (kHas<A, mc::TrackArgs>) {
         builder
-            .field("new_track", &Args::newTrack,
+            .field("new_track", own<A>(&mc::TrackArgs::newTrack),
                    schema::boolean().doc("Use a new channel for this performance."))
             .defaultValue(false);
-        builder.field("track", &Args::track, idArg("tr", "a channel for a new performance"));
-        if (operation == Operation::Write)
-            builder.field("name", &Args::name, schema::string().maxLength(256));
+        builder.field("track", own<A>(&mc::TrackArgs::track),
+                      idArg("tr", "a channel for a new performance"));
     }
-    builder.field("position", &Args::position,
+    if constexpr (operation == Operation::Write)
+        builder.field("name", &A::name, schema::string().maxLength(256));
+    builder.field("position", own<A>(&Code::position),
                   schema::number().min(0).doc("Start in quarter beats."));
-    builder.field("bar", &Args::bar, schema::integerOf<int>().min(1).doc("Start bar, from 1."));
-    builder.field("length", &Args::length,
+    builder.field("bar", own<A>(&Code::bar),
+                  schema::integerOf<int>().min(1).doc("Start bar, from 1."));
+    builder.field("length", own<A>(&Code::length),
                   schema::number().exclusiveMin(0).max(4096).doc(
                       "Quarter beats including tails, default 4."));
-    builder.field("seed", &Args::seed, schema::integerOf<int>().min(0).doc("Default 1."));
-    builder.field("controls", &Args::controls,
+    builder.field("seed", own<A>(&Code::seed), schema::integerOf<int>().min(0).doc("Default 1."));
+    builder.field("controls", own<A>(&Code::controls),
                   schema::mapOf<double>(schema::number()).doc("Values by control name."));
     builder
-        .field("recall", &Args::recall,
+        .field("recall", own<A>(&Code::recall),
                schema::boolean().doc(
                    "Start from declared defaults and recall only compatible supplied controls. "
                    "Useful while editing a score with renamed or conditional controls."))
         .defaultValue(false);
-    if (operation == Operation::Check) {
+    if constexpr (operation == Operation::Check) {
         builder
-            .field("include_source", &Args::includeSource,
+            .field("include_source", &A::includeSource,
                    schema::boolean().doc("Return the complete program after any patch."))
             .defaultValue(false);
         builder
-            .field("outline", &Args::outline,
+            .field("outline", &A::outline,
                    schema::boolean().doc(
                        "List the first 1024 strikes and first 1024 MIDI controls separately, "
                        "or sample the underlying automation lane at 257 beats."))
             .defaultValue(false);
-        builder.field("at", &Args::at,
+        builder.field("at", &A::at,
                       schema::number().min(0).doc(
                           "Trace notes or inspect a curve at this item-relative beat."));
     }
-    if (operation == Operation::Preview || operation == Operation::Trace) {
+    if constexpr (kHas<A, mc::StrikeArgs>) {
+        using Strike = mc::StrikeArgs;
         builder.field(
-            "event", &Args::event,
+            "event", own<A>(&Strike::event),
             schema::integerOf<int>().min(1).doc("Solo a dry event from music.check, 1-based."));
-        builder.field("key", &Args::key,
+        builder.field("key", own<A>(&Strike::key),
                       schema::integerOf<int>().min(0).max(127).doc(
                           "Try a MIDI key on one named instrument, even without a phrase."));
-        builder.field("word", &Args::word,
+        builder.field("word", own<A>(&Strike::word),
                       schema::string().maxLength(32).doc(
                           "With key or event, audition one of the instrument's words. An empty "
                           "string removes the word for this audition. Other turns stay."));
-        builder.field("velocity", &Args::velocity,
+        builder.field("velocity", own<A>(&Strike::velocity),
                       schema::number().min(0).max(1).doc("Strike velocity with key, default 1."));
         builder.field(
-            "pressure", &Args::pressure,
+            "pressure", own<A>(&Strike::pressure),
             schema::number().min(0).max(1).doc(
                 "Constant finger pressure with key, 0..1. Default 0. See instrument_keyboard."));
-        builder.field("hold", &Args::hold,
+        builder.field("hold", own<A>(&Strike::hold),
                       schema::number().min(.01).max(8).doc(
                           "Seconds to hold key before release, default 0.35."));
     }
-    if (operation == Operation::Trace) {
+    if constexpr (operation == Operation::Trace) {
         builder
-            .field("bins", &Args::bins,
+            .field("bins", &A::bins,
                    schema::integerOf<int>().min(0).max(128).doc(
                        "Waveform bins per stage. Each gives minimum, maximum and first sample."))
             .defaultValue(0);
         builder
-            .field("seconds", &Args::seconds,
+            .field("seconds", &A::seconds,
                    schema::number().min(0).doc("Read each stage this many seconds after note-on."))
             .defaultValue(0.);
         builder
-            .field("window_seconds", &Args::windowSeconds,
+            .field("window_seconds", &A::windowSeconds,
                    schema::number().min(0).doc(
                        "With bins, zoom in around seconds. Zero shows the full strike. "
                        "Levels always measure the full strike."))
             .defaultValue(0.);
         builder
             .field(
-                "detail", &Args::detail,
+                "detail", &A::detail,
                 schema::boolean().doc("Show all operations, including constants and arithmetic."))
             .defaultValue(false);
         builder
-            .field("connections", &Args::connections,
+            .field("connections", &A::connections,
                    schema::boolean().doc(
                        "Show the sources and knobs feeding each input and where the output goes. "
                        "Follow a step with detail:true and first set to that step."))
             .defaultValue(false);
         builder
-            .field("first", &Args::first,
+            .field("first", &A::first,
                    schema::integerOf<int>().min(1).max(1024).doc("First row in the path, from 1."))
             .defaultValue(1);
         builder
-            .field("limit", &Args::limit,
+            .field("limit", &A::limit,
                    schema::integerOf<int>().min(1).max(64).doc(
                        "Rows to return. Use next for another page."))
             .defaultValue(16);
     }
-    if (operation == Operation::Preview) {
+    if constexpr (operation == Operation::Preview) {
         builder
-            .field("mix", &Args::mix,
+            .field("mix", &A::mix,
                    schema::boolean().doc("Audition in the arrangement on item, track or new_track. "
                                          "Always on for a lane."))
             .defaultValue(false);
         builder.field(
-            "tap", &Args::tap,
+            "tap", &A::tap,
             schema::string().minLength(1).maxLength(48).doc(
                 "Hear a stage id with listen true from music.trace for this event or key."));
-        builder.field("without", &Args::without,
+        builder.field("without", &A::without,
                       schema::string().minLength(1).maxLength(48).doc(
                           "Omit a sum input by its mute address or skip a stage with bypass true. "
                           "From music.trace."));
@@ -266,7 +339,7 @@ schema::Schema<Args> argsSchema(Operation operation) {
                        schema::number().min(0).max(1.e6).doc(
                            "Linear amplitude. Keeps phase or starts a silent harmonic as a sine."))
                 .build();
-        builder.field("swap", &Args::swap,
+        builder.field("swap", &A::swap,
                       schema::object<Swap>("music_swap")
                           .field("stage", &Swap::stage,
                                  schema::string().minLength(1).maxLength(48).doc(
@@ -282,19 +355,30 @@ schema::Schema<Args> argsSchema(Operation operation) {
                                      "Only for harmonics. Set each chosen harmonic once in a "
                                      "literal list of weights. Omitted harmonics stay as written."))
                           .build());
-        builder.field("preview", &Args::preview).defaultValue(true);
-        builder.field("include_audio", &Args::includeAudio);
+        builder.field("preview", &A::preview).defaultValue(true);
+        builder.field("include_audio", &A::includeAudio);
         builder
-            .field("loop", &Args::loop,
+            .field("loop", &A::loop,
                    schema::boolean().doc("Repeat an in-memory audition until stopped or replaced."))
             .defaultValue(false);
         builder
-            .field("play", &Args::play,
+            .field("play", &A::play,
                    schema::boolean().doc(
                        "Audition in memory on the running device. No file or inline data."))
             .defaultValue(false);
     }
-    builder.field("job", &Args::job).defaultValue(false);
+    builder.field("job", own<A>(&Code::job)).defaultValue(false);
+    if (owners) {
+        const auto mine = argsSchema<A>().jsonSchema();
+        const auto& properties = *mine.find("properties");
+        for (const auto& [member, commands] : *owners) {
+            if (properties.find(member)) continue;
+            std::string where;
+            for (std::size_t i = 0; i < commands.size(); ++i)
+                where += (i == 0 ? "" : i + 1 == commands.size() ? " or " : ", ") + commands[i];
+            builder.elsewhere(member, member + " belongs to " + where);
+        }
+    }
     return builder.build();
 }
 
@@ -473,11 +557,19 @@ void levels(mr::Preview& report, const audio::AudioData& sound) {
     if (reference) report.referenceControllers = std::vector<std::string>{"sustain"};
 }
 
-Result<Output> evaluate(Request& work, const Args& args, Operation op,
-                        const std::function<bool()>& cancelled = {}) {
-    const auto& recipe = work.recipe;
+using Cancelled = std::function<bool()>;
+
+// A compiled program with the members every score operation reports.
+struct Compiled {
+    music::Program program;
     music::StageEdit stageEdit;
-    auto program = music_code::compileScore(work, args, op, cancelled, &stageEdit);
+    Output output;
+};
+
+Result<Compiled> compiled(Request& work, const ScoreSpec& spec, Operation op,
+                          const Cancelled& cancelled) {
+    music::StageEdit stageEdit;
+    auto program = music_code::compileScore(work, spec, op, cancelled, &stageEdit);
     if (!program) return program.error();
     const auto& score = program->score();
     Output output;
@@ -514,203 +606,243 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
                                      static_cast<std::int64_t>(score.midi->controls.size()),
                                      static_cast<std::int64_t>(score.midi->sysex.size())};
     }
-    if (args.patch) {
+    if (spec.patch) {
         auto dropped = mr::droppedSchema().decode(music_code::droppedControls(work, score));
         if (!dropped) return dropped.error();
         if (!dropped->empty()) common.controlsDropped = std::move(*dropped);
     }
-    if (op == Operation::Automate) {
-        auto drawing = music_code::drawCurve(work, score);
-        if (!drawing) return drawing.error();
-        output.curve = std::move(*drawing);
-        return output;
+    return Compiled{std::move(*program), std::move(stageEdit), std::move(output)};
+}
+
+template <class Report>
+void describeKey(Report& report, const music::Score& score, const music::KeyPress& key) {
+    report.kind = "audio";
+    report.key = key.key;
+    report.hold = key.hold;
+    report.velocity = key.velocity;
+    const auto& name = key.instrument.empty() ? score.instruments.front() : key.instrument;
+    report.instrument = name;
+    const auto& keys = score.keyboards.at(name);
+    report.keyboard = describeKeyboard(keys);
+    if (keys.pressure) report.pressure = key.pressure;
+    if (!key.word.empty()) {
+        report.word = key.word;
+        report.turn = describeTurns(score, score.instrumentWords.at(name).at(key.word));
     }
-    if (op == Operation::Instrument) {
-        auto live = music_code::prepareLive(*program, args.instrument.value_or(""), args.target,
-                                            args.copyNotes, recipe.length);
-        if (!live) return live.error();
-        if (args.target == "fx")
-            SUPPLE_TRY(music_code::prepareRevision(work, program->score(), *live));
-        if (args.target == "track" || args.target == "library" || args.target == "fx") {
-            auto code = music::voiceSource(*program, live->instrument.name);
-            auto origin = code ? music_code::prepareOrigin(work.scriptDir, live->instrument,
-                                                           std::move(*code), cancelled)
-                               : Result<std::string>(code.error());
-            if (origin)
-                live->origin = std::move(*origin);
-            else if (args.target == "fx" || origin.error().code == "job.cancelled")
-                return origin.error();
-            else
-                live->warnings.push_back("Keep the original score to edit this instrument. " +
-                                         origin.error().message);
-        }
-        if (args.target == "file") {
-            auto code = music::voiceSource(*program, live->instrument.name);
-            if (!code) return code.error();
-            auto file = music_code::encodeVoiceFile(*args.path, live->instrument, std::move(*code),
-                                                    recipe.seed, live->material, cancelled);
-            if (!file) return file.error();
-            live->file = std::move(*file);
-        }
-        output.live = std::move(*live);
-        return output;
-    }
-    if (op == Operation::Check) {
-        mr::Check report;
-        SUPPLE_TRY(describe(report, work, score, args.at, args.outline));
-        if (args.includeSource) report.source = recipe.source;
-        if (score.report.size()) {
-            report.report = score.report;
-            if (score.curve.empty() && score.events.empty() && score.instruments.empty())
-                report.kind = "analysis";
-        }
-        report.liveNodeLimit = static_cast<std::int64_t>(music::kLiveNodeLimit);
-        for (const auto& [name, count] : score.instrumentNodes)
-            report.instrumentNodes[name] = static_cast<std::int64_t>(count);
-        if (!score.keyboards.empty()) {
-            auto& keyboards = report.instrumentKeyboard.emplace();
-            for (const auto& [name, keys] : score.keyboards)
-                keyboards[name] = describeKeyboard(keys);
-        }
-        if (!score.instrumentWords.empty()) {
-            auto& vocabularies = report.instrumentWords.emplace();
-            for (const auto& [name, words] : score.instrumentWords)
-                for (const auto& [word, turns] : words)
-                    vocabularies[name][word] = describeTurns(score, turns);
-        }
-        if (!score.instrumentMaterial.empty()) report.instrumentMaterial = score.instrumentMaterial;
-        if (!score.instrumentKeys.empty()) report.instrumentKeys = score.instrumentKeys;
-        report.nodeSamples = static_cast<std::int64_t>(score.work);
-        report.renderBudget = static_cast<std::int64_t>(music::kWorkLimit);
-        report.renderable = score.work <= music::kWorkLimit && score.frames <= 12000000 &&
-                            (!score.events.empty() || score.midi);
-        for (const auto& cost : score.costs) {
-            if (report.voiceCosts.size() == 32) break;
-            report.voiceCosts.push_back({cost.instrument, cost.line, cost.events,
-                                         static_cast<std::int64_t>(cost.nodes),
-                                         static_cast<std::int64_t>(cost.samples)});
-        }
-        output.typed = std::move(report);
-        return output;
-    }
-    const auto describeKey = [&](auto& report) {
-        report.kind = "audio";
-        report.key = *args.key;
-        report.hold = args.hold.value_or(.35);
-        report.velocity = args.velocity.value_or(1);
-        const auto& name = args.instrument ? *args.instrument : score.instruments.front();
-        report.instrument = name;
-        const auto& keys = score.keyboards.at(name);
-        report.keyboard = describeKeyboard(keys);
-        if (keys.pressure) report.pressure = args.pressure.value_or(0);
-        if (args.word && !args.word->empty()) {
-            report.word = *args.word;
-            report.turn = describeTurns(score, score.instrumentWords.at(name).at(*args.word));
-        }
-    };
-    if (op == Operation::Trace) {
-        auto path = music::trace(*program, args.strike(), args.bins, args.seconds, cancelled,
-                                 args.windowSeconds);
-        if (!path) return path.error();
-        auto report = music_code::describePath(*path, args.detail, args.first, args.limit,
-                                               args.connections ? &score : nullptr, recipe.source);
-        // The shared line reader takes the lines of a page of stages.
-        auto page = Value::object({{"stages", Value::array()}});
-        for (const auto& stage : report.stages)
-            page["stages"].push_back(Value::object({{"line", stage.line}}));
-        music_code::explainLines(page, recipe.source);
-        for (const auto& line : page["lines"].asObject())
-            report.lines[line.key] = line.value.asString();
-        if (page.find("lines_omitted")) report.linesOmitted = true;
-        if (!work.recipeHash.empty()) report.recipeHash = work.recipeHash;
-        if (!work.libraryHash.empty()) report.libraryHash = work.libraryHash;
-        if (args.key)
-            describeKey(report);
-        else
-            report.solo = describeEvent(score, *args.event - 1);
-        output.typed = std::move(report);
-        return output;
-    }
-    if (op == Operation::Preview) {
-        mr::Preview report;
-        SUPPLE_TRY(describe(report, work, score, {}));
-        const auto replacement = [](const auto& edit) {
-            return std::vector<mr::Replacement>{
-                {edit.at.line, edit.at.column, edit.before, edit.after}};
-        };
-        if (args.swap)
-            report.stageEdit =
-                mr::StageEdit{replacement(stageEdit), stageEdit.events, stageEdit.instruments};
-        if (score.wordEdit) {
-            const auto& edit = *score.wordEdit;
-            auto& word = report.wordEdit.emplace();
-            if (!edit.reason.empty()) {
-                word.reason = edit.reason;
-            } else {
-                word.patch = replacement(edit);
-                auto& events = word.events.emplace();
-                for (auto i : edit.events) events.push_back(static_cast<int>(i + 1));
-            }
-        }
-        auto hear = [&]() -> Result<audio::AudioData> {
-            if (work.mix) {
-                auto mixed = Value::object();
-                auto sound = music_code::mixPreview(work, *program, mixed, cancelled);
-                if (sound) SUPPLE_TRY(mr::readMix(mixed, report));
-                return sound;
-            }
-            if (args.tap || args.without) {
-                auto heard = music::compare(*program, args.strike(),
-                                            args.tap ? music::Listen::Tap : music::Listen::Without,
-                                            args.tap ? *args.tap : *args.without, cancelled);
-                if (!heard) return heard.error();
-                if (args.tap)
-                    report.tap = *args.tap;
-                else
-                    report.without = *args.without;
-                report.listenGainDb = 20. * std::log10(heard->gain);
-                report.dcRemoved = heard->dcRemoved;
-                if (args.key) describeKey(report);
-                return std::move(heard->audio);
-            }
-            if (args.event) return music::renderEvent(*program, *args.event - 1, cancelled);
-            if (!args.key) return music::render(*program, cancelled);
-            auto sound =
-                music::renderKey(*program, std::get<music::KeyPress>(args.strike()), cancelled);
-            if (!sound) return sound.error();
-            describeKey(report);
-            return sound;
-        };
-        auto sound = hear();
-        if (!sound) return sound.error();
-        if (args.event) report.solo = describeEvent(score, *args.event - 1);
-        if (args.key || args.event) {
-            report.frames = static_cast<std::int64_t>(sound->frames());
-            report.seconds = sound->seconds();
-        }
-        levels(report, *sound);
-        if (args.play) {
-            auto ready =
-                prepareAudition(std::move(*sound), work.deviceRate, work.auditionFrames, args.loop);
-            if (!ready) return ready.error();
-            if (!args.key)
-                ready->info.scoreBeatAt = music_code::scoreClock(work, score, args.event);
-            output.audition = std::move(*ready);
-            report.loop = args.loop;
-            output.typed = std::move(report);
-            return output;
-        }
-        auto file =
-            writePreviewFile(work.previews, Value::object(), *sound, args.preview, cancelled);
-        if (!file) return file.error();
-        SUPPLE_TRY(mr::readFile(*file, report));
-        output.typed = std::move(report);
-        return output;
-    }
-    auto performance = music_code::stageTake(work, *program, cancelled);
+}
+
+Result<Output> run(Request& work, const mc::AutomateArgs&, const ScoreSpec& spec,
+                   const Cancelled& cancelled = {}) {
+    auto c = compiled(work, spec, Operation::Automate, cancelled);
+    if (!c) return c.error();
+    auto drawing = music_code::drawCurve(work, c->program.score());
+    if (!drawing) return drawing.error();
+    c->output.curve = std::move(*drawing);
+    return std::move(c->output);
+}
+
+Result<Output> run(Request& work, const mc::WriteArgs&, const ScoreSpec& spec,
+                   const Cancelled& cancelled = {}) {
+    auto c = compiled(work, spec, Operation::Write, cancelled);
+    if (!c) return c.error();
+    auto performance = music_code::stageTake(work, c->program, cancelled);
     if (!performance) return performance.error();
-    output.performance = std::move(*performance);
-    return output;
+    c->output.performance = std::move(*performance);
+    return std::move(c->output);
+}
+
+Result<Output> run(Request& work, const mc::InstrumentArgs& args, const ScoreSpec& spec,
+                   const Cancelled& cancelled = {}) {
+    auto c = compiled(work, spec, Operation::Instrument, cancelled);
+    if (!c) return c.error();
+    const auto& program = c->program;
+    const auto& recipe = work.recipe;
+    auto live = music_code::prepareLive(program, args.instrument.value_or(""), args.target,
+                                        args.copyNotes, recipe.length);
+    if (!live) return live.error();
+    if (args.target == "fx") SUPPLE_TRY(music_code::prepareRevision(work, program.score(), *live));
+    if (args.target == "track" || args.target == "library" || args.target == "fx") {
+        auto code = music::voiceSource(program, live->instrument.name);
+        auto origin = code ? music_code::prepareOrigin(work.scriptDir, live->instrument,
+                                                       std::move(*code), cancelled)
+                           : Result<std::string>(code.error());
+        if (origin)
+            live->origin = std::move(*origin);
+        else if (args.target == "fx" || origin.error().code == "job.cancelled")
+            return origin.error();
+        else
+            live->warnings.push_back("Keep the original score to edit this instrument. " +
+                                     origin.error().message);
+    }
+    if (args.target == "file") {
+        auto code = music::voiceSource(program, live->instrument.name);
+        if (!code) return code.error();
+        auto file = music_code::encodeVoiceFile(*args.path, live->instrument, std::move(*code),
+                                                recipe.seed, live->material, cancelled);
+        if (!file) return file.error();
+        live->file = std::move(*file);
+    }
+    c->output.live = std::move(*live);
+    return std::move(c->output);
+}
+
+Result<Output> run(Request& work, const mc::CheckArgs& args, const ScoreSpec& spec,
+                   const Cancelled& cancelled = {}) {
+    auto c = compiled(work, spec, Operation::Check, cancelled);
+    if (!c) return c.error();
+    const auto& score = c->program.score();
+    mr::Check report;
+    SUPPLE_TRY(describe(report, work, score, args.at, args.outline));
+    if (args.includeSource) report.source = work.recipe.source;
+    if (score.report.size()) {
+        report.report = score.report;
+        if (score.curve.empty() && score.events.empty() && score.instruments.empty())
+            report.kind = "analysis";
+    }
+    report.liveNodeLimit = static_cast<std::int64_t>(music::kLiveNodeLimit);
+    for (const auto& [name, count] : score.instrumentNodes)
+        report.instrumentNodes[name] = static_cast<std::int64_t>(count);
+    if (!score.keyboards.empty()) {
+        auto& keyboards = report.instrumentKeyboard.emplace();
+        for (const auto& [name, keys] : score.keyboards) keyboards[name] = describeKeyboard(keys);
+    }
+    if (!score.instrumentWords.empty()) {
+        auto& vocabularies = report.instrumentWords.emplace();
+        for (const auto& [name, words] : score.instrumentWords)
+            for (const auto& [word, turns] : words)
+                vocabularies[name][word] = describeTurns(score, turns);
+    }
+    if (!score.instrumentMaterial.empty()) report.instrumentMaterial = score.instrumentMaterial;
+    if (!score.instrumentKeys.empty()) report.instrumentKeys = score.instrumentKeys;
+    report.nodeSamples = static_cast<std::int64_t>(score.work);
+    report.renderBudget = static_cast<std::int64_t>(music::kWorkLimit);
+    report.renderable = score.work <= music::kWorkLimit && score.frames <= 12000000 &&
+                        (!score.events.empty() || score.midi);
+    for (const auto& cost : score.costs) {
+        if (report.voiceCosts.size() == 32) break;
+        report.voiceCosts.push_back({cost.instrument, cost.line, cost.events,
+                                     static_cast<std::int64_t>(cost.nodes),
+                                     static_cast<std::int64_t>(cost.samples)});
+    }
+    c->output.typed = std::move(report);
+    return std::move(c->output);
+}
+
+Result<Output> run(Request& work, const mc::TraceArgs& args, const ScoreSpec& spec,
+                   const Cancelled& cancelled = {}) {
+    auto c = compiled(work, spec, Operation::Trace, cancelled);
+    if (!c) return c.error();
+    const auto& score = c->program.score();
+    const auto& source = work.recipe.source;
+    auto path = music::trace(c->program, spec.traced(), args.bins, args.seconds, cancelled,
+                             args.windowSeconds);
+    if (!path) return path.error();
+    auto report = music_code::describePath(*path, args.detail, args.first, args.limit,
+                                           args.connections ? &score : nullptr, source);
+    // The shared line reader takes the lines of a page of stages.
+    auto page = Value::object({{"stages", Value::array()}});
+    for (const auto& stage : report.stages)
+        page["stages"].push_back(Value::object({{"line", stage.line}}));
+    music_code::explainLines(page, source);
+    for (const auto& line : page["lines"].asObject())
+        report.lines[line.key] = line.value.asString();
+    if (page.find("lines_omitted")) report.linesOmitted = true;
+    if (!work.recipeHash.empty()) report.recipeHash = work.recipeHash;
+    if (!work.libraryHash.empty()) report.libraryHash = work.libraryHash;
+    if (const auto* key = spec.key())
+        describeKey(report, score, *key);
+    else
+        report.solo = describeEvent(score, spec.event()->event - 1);
+    c->output.typed = std::move(report);
+    return std::move(c->output);
+}
+
+Result<Output> run(Request& work, const mc::PreviewArgs& args, const ScoreSpec& spec,
+                   const Cancelled& cancelled = {}) {
+    auto c = compiled(work, spec, Operation::Preview, cancelled);
+    if (!c) return c.error();
+    const auto& program = c->program;
+    const auto& score = program.score();
+    const auto* event = spec.event();
+    const auto* key = spec.key();
+    mr::Preview report;
+    SUPPLE_TRY(describe(report, work, score, {}));
+    const auto replacement = [](const auto& edit) {
+        return std::vector<mr::Replacement>{
+            {edit.at.line, edit.at.column, edit.before, edit.after}};
+    };
+    if (std::holds_alternative<mc::StageSwap>(spec.listen)) {
+        const auto& stageEdit = c->stageEdit;
+        report.stageEdit =
+            mr::StageEdit{replacement(stageEdit), stageEdit.events, stageEdit.instruments};
+    }
+    if (score.wordEdit) {
+        const auto& edit = *score.wordEdit;
+        auto& word = report.wordEdit.emplace();
+        if (!edit.reason.empty()) {
+            word.reason = edit.reason;
+        } else {
+            word.patch = replacement(edit);
+            auto& events = word.events.emplace();
+            for (auto i : edit.events) events.push_back(static_cast<int>(i + 1));
+        }
+    }
+    auto hear = [&]() -> Result<audio::AudioData> {
+        if (work.mix) {
+            auto mixed = Value::object();
+            auto sound = music_code::mixPreview(work, program, mixed, cancelled);
+            if (sound) SUPPLE_TRY(mr::readMix(mixed, report));
+            return sound;
+        }
+        const auto* tap = std::get_if<mc::Tap>(&spec.listen);
+        const auto* without = std::get_if<mc::Without>(&spec.listen);
+        if (tap || without) {
+            auto heard = music::compare(program, spec.traced(),
+                                        tap ? music::Listen::Tap : music::Listen::Without,
+                                        tap ? tap->stage : without->address, cancelled);
+            if (!heard) return heard.error();
+            if (tap)
+                report.tap = tap->stage;
+            else
+                report.without = without->address;
+            report.listenGainDb = 20. * std::log10(heard->gain);
+            report.dcRemoved = heard->dcRemoved;
+            if (key) describeKey(report, score, *key);
+            return std::move(heard->audio);
+        }
+        if (event) return music::renderEvent(program, event->event - 1, cancelled);
+        if (!key) return music::render(program, cancelled);
+        auto sound = music::renderKey(program, *key, cancelled);
+        if (!sound) return sound.error();
+        describeKey(report, score, *key);
+        return sound;
+    };
+    auto sound = hear();
+    if (!sound) return sound.error();
+    if (event) report.solo = describeEvent(score, event->event - 1);
+    if (spec.strike) {
+        report.frames = static_cast<std::int64_t>(sound->frames());
+        report.seconds = sound->seconds();
+    }
+    levels(report, *sound);
+    auto& output = c->output;
+    if (args.play) {
+        auto ready =
+            prepareAudition(std::move(*sound), work.deviceRate, work.auditionFrames, args.loop);
+        if (!ready) return ready.error();
+        if (!key)
+            ready->info.scoreBeatAt = music_code::scoreClock(
+                work, score, event ? std::optional<int>(event->event) : std::nullopt);
+        output.audition = std::move(*ready);
+        report.loop = args.loop;
+        output.typed = std::move(report);
+        return std::move(output);
+    }
+    auto file = writePreviewFile(work.previews, Value::object(), *sound, args.preview, cancelled);
+    if (!file) return file.error();
+    SUPPLE_TRY(mr::readFile(*file, report));
+    output.typed = std::move(report);
+    return std::move(output);
 }
 
 // Only an audition changes the result of a typed operation.
@@ -802,27 +934,26 @@ Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Or
         },
         output.typed);
 }
-Result<Value> perform(Operation op, const Args& args, Context& ctx,
+template <class A>
+Result<Value> perform(const A& args, Context& ctx,
                       const std::shared_ptr<music_code::InputCache>& inputCache,
                       const std::shared_ptr<music_code::VoiceCache>& voiceCache) {
+    constexpr auto op = A::kOperation;
     auto& host = app(ctx);
     auto& dispatcher = ctx.service<cmd::Dispatcher>();
-    if (args.codeLanes && args.edits != "keep")
-        return Error("music.edits", "choosing MIDI lanes needs edits=keep", "/code_lanes",
-                     "choose keep or omit code_lanes for a clean take");
-    if (args.job && args.includeAudio.value_or(false))
-        return Error("music.job", "inline audio is available only for a synchronous preview",
-                     "/job", "omit job or set include_audio to false");
-    auto work = request(host, args, op);
+    auto spec = music_code::validate(args);
+    if (!spec) return spec.error();
+    auto work = request(host, *spec, op);
     if (!work) return work.error();
     work->inputCache = inputCache;
     work->voiceCache = voiceCache;
     if (!args.job) {
-        auto result = evaluate(*work, args, op);
+        auto result = run(*work, args, *spec);
         if (!result) return result.error();
         std::optional<fs::path> file;
-        if (op == Operation::Preview && !args.play && args.includeAudio.value_or(true))
-            file = std::get<mr::Preview>(result->typed).path.value();
+        if constexpr (op == Operation::Preview)
+            if (!args.play && args.includeAudio.value_or(true))
+                file = std::get<mr::Preview>(result->typed).path.value();
         auto done = finish(host, dispatcher, ctx.origin(), *work, std::move(*result));
         // The shared attachment helper adds inline_audio, which the schema describes.
         if (done && file) cmd::addInlineAudio(*done, {&*file, 1}, ctx);
@@ -835,8 +966,8 @@ Result<Value> perform(Operation op, const Args& args, Context& ctx,
     const auto job = jobs.create(local ? cmd::JobManager::Retention::Transient
                                        : cmd::JobManager::Retention::Public);
     auto cancel = jobs.cancellationFlag(job);
-    host.startJob([&host, &jobs, &dispatcher, job, op, args, work = std::move(*work),
-                   origin = ctx.origin(), cancel](StopToken stop) mutable {
+    host.startJob([&host, &jobs, &dispatcher, job, args, spec = std::move(*spec),
+                   work = std::move(*work), origin = ctx.origin(), cancel](StopToken stop) mutable {
         (void)jobs.progress(job, .05,
                             op == Operation::Check   ? "Checking score"
                             : op == Operation::Trace ? "Tracing note"
@@ -846,7 +977,7 @@ Result<Value> perform(Operation op, const Args& args, Context& ctx,
             work.mix->settings.stopToken = stop;
         }
         auto result =
-            evaluate(work, args, op, [&] { return stop.stop_requested() || cancel->load(); });
+            run(work, args, spec, [&] { return stop.stop_requested() || cancel->load(); });
         if (!result) {
             if (!jobs.cancelled(job)) (void)jobs.fail(job, result.error());
             return;
@@ -866,6 +997,32 @@ Result<Value> perform(Operation op, const Args& args, Context& ctx,
     });
     return Value::object({{"job", job}});
 }
+
+const char* commandName(Operation op) {
+    switch (op) {
+        case Operation::Check:
+            return "music.check";
+        case Operation::Trace:
+            return "music.trace";
+        case Operation::Preview:
+            return "music.preview";
+        case Operation::Write:
+            return "music.write";
+        case Operation::Instrument:
+            return "music.instrument";
+        case Operation::Automate:
+            return "music.automate";
+    }
+    return "";
+}
+
+template <class A>
+void collectOwners(Owners& owners) {
+    const auto schema = argsSchema<A>().jsonSchema();
+    for (const auto& member : schema.find("properties")->asObject())
+        owners[member.key].push_back(commandName(A::kOperation));
+}
+
 }  // namespace
 
 void registerMusicCommands(cmd::Registry& registry) {
@@ -879,17 +1036,19 @@ void registerMusicCommands(cmd::Registry& registry) {
     music_code::registerRevision(registry);
     music_code::registerTransfer(registry);
     music_code::registerCurveCommit(registry);
-    for (const auto op : {Operation::Check, Operation::Trace, Operation::Preview, Operation::Write,
-                          Operation::Instrument, Operation::Automate}) {
+    Owners owners;
+    collectOwners<music_code::CheckArgs>(owners);
+    collectOwners<music_code::TraceArgs>(owners);
+    collectOwners<music_code::PreviewArgs>(owners);
+    collectOwners<music_code::WriteArgs>(owners);
+    collectOwners<music_code::InstrumentArgs>(owners);
+    collectOwners<music_code::AutomateArgs>(owners);
+    const auto add = [&](auto type) {
+        using A = typename decltype(type)::type;
+        constexpr auto op = A::kOperation;
         const bool previewing = op == Operation::Preview, writing = op == Operation::Write;
-        Command<Args, Value> command(op == Operation::Automate     ? "music.automate"
-                                     : op == Operation::Instrument ? "music.instrument"
-                                     : writing                     ? "music.write"
-                                     : op == Operation::Trace      ? "music.trace"
-                                     : previewing                  ? "music.preview"
-                                                                   : "music.check",
-                                     Kind::Action);
-        command.args = argsSchema(op);
+        Command<A, Value> command(commandName(op), Kind::Action);
+        command.args = argsSchema<A>(&owners);
         if (op == Operation::Check) command.result = mr::checkReply();
         if (op == Operation::Preview) command.result = mr::previewReply();
         if (op == Operation::Trace) command.result = mr::traceReply();
@@ -1070,11 +1229,17 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "for its recording and guard the file with voice_hash. Or give fx to read "
                 "a generated instrument on a track with its current settings. Use fx_hash "
                 "to guard a later request against changes.";
-        command.run = [op, inputCache, voiceCache](const Args& args, Context& ctx) {
-            return perform(op, args, ctx, inputCache, voiceCache);
+        command.run = [inputCache, voiceCache](const A& args, Context& ctx) {
+            return perform(args, ctx, inputCache, voiceCache);
         };
         registry.add(std::move(command));
-    }
+    };
+    add(std::type_identity<music_code::CheckArgs>{});
+    add(std::type_identity<music_code::TraceArgs>{});
+    add(std::type_identity<music_code::PreviewArgs>{});
+    add(std::type_identity<music_code::WriteArgs>{});
+    add(std::type_identity<music_code::InstrumentArgs>{});
+    add(std::type_identity<music_code::AutomateArgs>{});
     {
         Command<ItemRef, Value> get("music.get", Kind::Query);
         get.summary = "Read the source of a take or automation item without running it.";

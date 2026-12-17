@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <supple/test/result.h>
+#include <set>
 #include "music_fixture.h"
 #include "music_jobs.h"
 #include "supple/audio/audio_file.h"
@@ -1588,5 +1589,109 @@ TEST_CASE("music buffers: only the voice that plays a buffer is refused as a liv
     auto glass = requireValue(live("Glass"));
     CHECK(glass["source"].asString().find("voiceHz(") != std::string::npos);
     CHECK(r.app->head().version == before);
+}
+
+TEST_CASE("music: each score command takes its own members and names their choices") {
+    Rig r;
+    const auto members = [&](std::string_view command) {
+        std::set<std::string> out;
+        for (const auto& m : r.registry.find(command)->argsSchema.find("properties")->asObject())
+            out.insert(m.key);
+        return out;
+    };
+    const auto check = members("music.check"), trace = members("music.trace"),
+               preview = members("music.preview"), write = members("music.write"),
+               instrument = members("music.instrument"), automate = members("music.automate");
+    for (const auto* shared : {"source", "library", "patch", "input", "part", "controls", "job"})
+        for (const auto& command : {check, trace, preview, write, instrument, automate})
+            CHECK(command.contains(shared));
+    CHECK(check.contains("at"));
+    for (const auto* other : {"key", "event", "track", "mix", "tap", "name", "bins", "target"})
+        CHECK_FALSE(check.contains(other));
+    for (const auto* other : {"env", "automation_item", "mix", "track", "at", "edits", "tap"})
+        CHECK_FALSE(trace.contains(other));
+    for (const auto* other : {"item", "fx", "voice_file", "key", "track", "edits"})
+        CHECK_FALSE(automate.contains(other));
+    CHECK(write.contains("new_track"));
+    CHECK_FALSE(write.contains("env"));
+    CHECK(instrument.contains("copy_notes"));
+    CHECK_FALSE(instrument.contains("key"));
+    CHECK(preview.contains("swap"));
+    const auto description = [&](std::string_view command) {
+        return r.registry.find(command)->argsSchema.find("description")->asString();
+    };
+    CHECK(description("music.check").find("at most one of item, env and automation_item") !=
+          std::string::npos);
+    CHECK(description("music.write").find("new_track") != std::string::npos);
+    CHECK(description("music.preview").find("loop needs play") != std::string::npos);
+    CHECK(description("music.trace").find("needs a strike") != std::string::npos);
+    CHECK(description("music.automate").find("fx") == std::string::npos);
+    // A member of another score command says where it belongs.
+    const auto e =
+        requireError(r.call("music.check", R"json({"source":"note(0,'C4',1)","key":60})json"));
+    CHECK(e.code == "command.invalid_args");
+    CHECK(e.hint.find("key belongs to music.trace or music.preview") != std::string::npos);
+}
+
+TEST_CASE("music: invalid combinations keep their errors and valid ones still run") {
+    Rig r;
+    r.run("music.write", kBell);
+    const auto version = r.app->head().version;
+    constexpr auto kSource = R"json("source":"play(sine(pitch)*decay(.1),0,'C4',1)")json";
+    struct Case {
+        std::string command, args, code, path;
+    };
+    const std::vector<Case> cases{
+        {"music.check", R"("library":"x")", "music.source", "/library"},
+        {"music.check", R"("library_hash":"sha256:)" + std::string(64, 'a') + R"(")",
+         "music.library.name", "/library"},
+        {"music.check", R"("fx_hash":"sha256:)" + std::string(64, 'a') + R"(")", "music.instrument",
+         "/fx_hash"},
+        {"music.check", R"("voice_file":"/x.instrument","library":"x")", "music.voice",
+         "/voice_file"},
+        {"music.check", R"("code_lanes":["ch1:cc64"])", "music.edits", "/code_lanes"},
+        {"music.check", R"("env":"en_1","automation_item":"ai_1")", "music.destination", "/env"},
+        {"music.check", R"("cover":true)", "music.destination", "/env"},
+        {"music.check", R"("item":"it_1","position":1)", "music.destination", "/item"},
+        {"music.check", R"("expect_hash":"sha256:)" + std::string(64, 'a') + R"(")",
+         "music.destination", "/expect_hash"},
+        {"music.trace", "", "music.trace", "/event"},
+        {"music.trace", R"("event":1,"key":60)", "music.key", "/key"},
+        {"music.trace", R"("velocity":0.5,"event":1)", "music.key", "/key"},
+        {"music.preview", R"("tap":"s1")", "music.trace", "/event"},
+        {"music.preview", R"("event":1,"tap":"s1","without":"s2")", "music.trace", "/event"},
+        {"music.preview", R"("swap":{"stage":"s1","op":"saw"})", "music.trace", "/swap"},
+        {"music.preview", R"("event":1,"swap":{"stage":"s1","op":"harmonics"})", "music.harmonics",
+         "/swap/levels"},
+        {"music.preview", R"("track":"tr_1")", "music.destination", "/mix"},
+        {"music.preview", R"("mix":true)", "music.destination", "/track"},
+        {"music.preview", R"("item":"it_1","mix":true,"event":1)", "music.event", "/event"},
+        {"music.preview", R"("loop":true)", "music.preview", "/loop"},
+        {"music.preview", R"("play":true,"include_audio":true)", "music.preview", "/include_audio"},
+        {"music.preview", R"("job":true,"include_audio":true)", "music.job", "/job"},
+        {"music.write", "", "music.destination", "/track"},
+        {"music.write", R"("track":"tr_1","position":1,"bar":2)", "music.position", "/position"},
+        {"music.write", R"("new_track":true,"track":"tr_1")", "music.destination", "/new_track"},
+        {"music.instrument", R"("path":"/x.instrument")", "music.target", "/path"},
+        {"music.instrument", R"("copy_notes":true)", "music.target", "/target"},
+        {"music.instrument", R"("target":"fx")", "music.target", "/fx"},
+        {"music.automate", "", "music.destination", "/env"},
+    };
+    for (const auto& c : cases) {
+        const auto args = std::string("{") + kSource + (c.args.empty() ? "" : ",") + c.args + "}";
+        CAPTURE(c.command);
+        CAPTURE(args);
+        const auto e = requireError(r.call(c.command, args));
+        CHECK(e.code == c.code);
+        CHECK(e.path == "/args" + c.path);
+    }
+    // Without source, a score needs an item, a drawing or a voice.
+    CHECK(requireError(r.call("music.check", "{}")).path == "/args/source");
+    // Explicit source on an existing item is a revision, not two sources.
+    auto revised = r.run("music.check", std::string(R"({"item":"it_1",)") + kSource + "}");
+    CHECK(revised["events"].asInt() == 1);
+    auto heard = r.run("music.preview", R"({"item":"it_1","event":1,"preview":false})");
+    CHECK(heard["solo"]["event"].asInt() == 1);
+    CHECK(r.app->head().version == version);
 }
 }  // namespace

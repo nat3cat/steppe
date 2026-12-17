@@ -74,7 +74,7 @@ auto changeSchema() {
 
 struct Entry {
     std::size_t index;
-    ScoreArgs args;
+    ScoreSpec args;
     std::optional<Request> work;
     std::optional<Error> error;
     Value row = Value::object();
@@ -83,12 +83,13 @@ struct Entry {
     std::vector<std::size_t> answers;
 
     explicit Entry(std::size_t i) : index(i) {}
-    Operation operation() const { return args.item ? Operation::Write : Operation::Automate; }
+    Operation operation() const { return args.item() ? Operation::Write : Operation::Automate; }
     Error locate(Error issue) const {
         if (issue.path.starts_with("/args/")) issue.path.erase(0, 5);
         issue.path =
             "/scores/" + std::to_string(index) + (issue.path.starts_with('/') ? issue.path : "");
-        issue.message = (args.item ? *args.item : *args.automation) + " — " + issue.message;
+        issue.message = (args.item() ? args.item()->item : args.automation()->automation) + " — " +
+                        issue.message;
         return issue;
     }
     const model::MusicRecipe& saved() const {
@@ -109,9 +110,8 @@ struct Revision {
 Status resolve(EngineApp& host, const Change& change, const std::shared_ptr<InputCache>& inputs,
                const std::set<std::string>& targets, Entry& e) {
     const auto& ref = change.scores[e.index];
-    ScoreArgs options;
-    options.item = ref.item;
-    options.automation = ref.automation;
+    ScoreSpec options;
+    options.destination = e.args.destination;
     options.expectHash = ref.hash;
     options.patch = change.patch;
     options.controls = change.controls;
@@ -211,8 +211,10 @@ Result<Revision> plan(EngineApp& host, const Change& change,
     for (std::size_t i = 0; i < change.scores.size(); ++i) {
         const auto& ref = change.scores[i];
         auto& e = result.entries.emplace_back(i);
-        e.args.item = ref.item;
-        e.args.automation = ref.automation;
+        if (ref.item)
+            e.args.destination = ItemTarget{*ref.item};
+        else
+            e.args.destination = DrawingTarget{*ref.automation};
         if (ref.item)
             e.row["item"] = *ref.item;
         else

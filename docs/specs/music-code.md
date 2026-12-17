@@ -634,6 +634,40 @@ close. A background preview returns a file path or starts playback. Inline
 audio is for synchronous file previews. The editor owns transient jobs for
 checks and listens. Writes and installations use public jobs.
 
+### Arguments
+
+The six actions above take flat JSON members. Each action's schema lists
+only the members that apply to it, built from shared groups: code
+(`source`, `library`, `patch`, `input`, `part`, placement, `seed`,
+`controls`, `job` and their guards), voice (`fx`, `voice_file`, not for
+`music.automate`), MIDI edits (`edits`, `code_lanes`, `expect_midi_hash`
+for check, preview and write), `item`, lanes (`env`, `automation_item`,
+`cover` for check, preview and automate), tracks (`track`, `new_track`
+for preview and write) and a strike (`event`, `key`, `instrument`, `word`,
+`velocity`, `pressure`, `hold` for preview and trace). The schema's
+description states that action's choices, and `describe` prints it
+beside the argument rows. A member of another score action is refused
+with a hint naming the actions that take it.
+
+Before anything is read from the project, the arguments become one
+validated request with each choice held as one value:
+
+- code: `source` or `library` (with `library_hash`), or none to keep an
+  item's or drawing's saved program. `patch` revises whichever applies.
+- voice: `fx` (with `fx_hash`) or `voice_file` (with `voice_hash`).
+  Explicit `source` replaces the voice's code and keeps its recording. A
+  voice never combines with `library` or a lane.
+- destination: `item`, `track`, `new_track`, `env` or `automation_item`.
+  An item or drawing owns its start and length. Write needs one of the
+  first three; preview accepts `track` and `new_track` only with `mix`.
+- strike: `event` or `key` with its touch. `word` goes with either.
+- listening, preview only: at most one of `tap`, `without` and `swap`,
+  each inside one dry strike.
+
+Any other combination is refused before the project is read, with a
+`music.*` code and the path of the member at fault. Explicit code on an
+existing item, voice or drawing is a revision, not a second source.
+
 ### Finding scores in a song
 
 `music.list` reads the arrangement, including every active generated

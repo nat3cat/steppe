@@ -12,14 +12,273 @@
 
 namespace supple::engine::music_code {
 
-music::Strike ScoreArgs::strike() const {
-    if (event) return static_cast<std::size_t>(*event - 1);
-    return music::KeyPress{*key,
-                           instrument.value_or(""),
-                           velocity.value_or(1),
-                           hold.value_or(.35),
-                           word.value_or(""),
-                           pressure.value_or(0)};
+music::Strike ScoreSpec::traced() const {
+    if (const auto* e = event()) return static_cast<std::size_t>(e->event - 1);
+    return *key();
+}
+
+namespace {
+// The members every score command shares, copied as given.
+ScoreSpec common(const CodeArgs& a) {
+    ScoreSpec s;
+    s.patch = a.patch;
+    s.expectHash = a.expectHash;
+    s.part = a.part;
+    s.expectPartHash = a.expectPartHash;
+    s.input = a.input;
+    s.expectInputHash = a.expectInputHash;
+    s.position = a.position;
+    s.length = a.length;
+    s.bar = a.bar;
+    s.seed = a.seed;
+    s.controls = a.controls;
+    s.recall = a.recall;
+    return s;
+}
+
+Status midi(ScoreSpec& s, const MidiArgs& a) {
+    if (a.codeLanes && a.edits != "keep")
+        return Error("music.edits", "choosing MIDI lanes needs edits=keep", "/code_lanes",
+                     "choose keep or omit code_lanes for a clean take");
+    s.edits = a.edits;
+    s.expectMidiHash = a.expectMidiHash;
+    s.codeLanes = a.codeLanes;
+    return {};
+}
+
+// fx and voice_file each supply a voice. Explicit source then replaces
+// its code; a library program or a lane cannot.
+Status voice(ScoreSpec& s, const VoiceArgs& a, bool drawing, bool library) {
+    if (a.fxHash && !a.fx)
+        return Error("music.instrument", "fx_hash needs an instrument", "/fx_hash",
+                     "give fx or omit the hash");
+    if (a.fx && (a.voiceFile || drawing || library))
+        return Error("music.instrument", "choose one source for the voice", "/fx",
+                     "give fx without an instrument file, lane or library program");
+    if (a.voiceHash && !a.voiceFile)
+        return Error("music.voice", "voice_hash needs an instrument file", "/voice_hash",
+                     "give voice_file or omit the hash");
+    if (a.voiceFile && (drawing || library))
+        return Error("music.voice", "choose one source for the voice", "/voice_file",
+                     "give voice_file without a lane or library program");
+    if (a.fx)
+        s.voice = FxVoice{*a.fx, a.fxHash};
+    else if (a.voiceFile)
+        s.voice = FileVoice{*a.voiceFile, a.voiceHash};
+    return {};
+}
+
+// A dry strike: event, or key with its touch. word goes with either.
+Status strike(ScoreSpec& s, const StrikeArgs& a, bool mix, bool drawing) {
+    if (!a.key && (a.instrument || a.hold || a.velocity || a.pressure || (a.word && !a.event)))
+        return Error("music.key", "an instrument strike needs a key", "/key",
+                     "choose a MIDI key from 0 to 127. To try only a word, give an event instead");
+    if (a.key && (mix || drawing || a.event))
+        return Error("music.key", "key is a dry instrument preview", "/key",
+                     "give key without event, mix or a lane");
+    if (a.key)
+        s.strike = music::KeyPress{*a.key,
+                                   a.instrument.value_or(""),
+                                   a.velocity.value_or(1),
+                                   a.hold.value_or(.35),
+                                   a.word.value_or(""),
+                                   a.pressure.value_or(0)};
+    else if (a.event)
+        s.strike = EventStrike{*a.event, a.word};
+    return {};
+}
+
+Error noStrike() {
+    return Error("music.trace", "choose one dry strike and at most one comparison", "/event",
+                 "give event or key, with no mix or lane. Listen with tap or without separately");
+}
+
+// At most one of tap, without and swap, inside one dry strike.
+Status listen(ScoreSpec& s, const PreviewArgs& a, bool drawing) {
+    const bool struck = a.key || a.event;
+    if (a.swap && (a.tap || a.without || a.mix || drawing || !struck))
+        return Error("music.trace", "changing a stage needs one dry strike", "/swap",
+                     "give an event or key without tap, without, mix or a lane");
+    if (a.swap && (a.swap->op == "harmonics") != a.swap->levels.has_value())
+        return Error("music.harmonics", "levels go with the harmonics operation", "/swap/levels",
+                     "give levels for harmonics only, one entry per changed harmonic");
+    if ((a.tap || a.without) && (!struck || a.mix || drawing || (a.tap && a.without)))
+        return noStrike();
+    if (a.swap)
+        s.listen = *a.swap;
+    else if (a.tap)
+        s.listen = Tap{*a.tap};
+    else if (a.without)
+        s.listen = Without{*a.without};
+    return {};
+}
+
+// The destination members a command accepts; absent ones stay empty.
+struct Places {
+    std::optional<std::string> item, track, env, automation, name;
+    bool newTrack = false, cover = false;
+};
+
+// One of item, track, new_track, env or automation_item. An existing item
+// or drawing supplies its own track, start and length.
+Status destination(ScoreSpec& s, Operation op, const Places& p, const CodeArgs& a) {
+    const bool drawing = p.env || p.automation;
+    if (op == Operation::Preview && !s.mix && (p.track || p.newTrack))
+        return Error("music.destination", "a track is only heard in the mix", "/mix",
+                     "set mix to true or omit the track for a dry preview");
+    if ((p.env && p.automation) || (drawing && (p.track || p.newTrack || p.item)) ||
+        (!drawing && (p.cover || op == Operation::Automate)))
+        return Error("music.destination", "choose one lane or automation item", "/env",
+                     "give env for a new drawing or automation_item to revisit one");
+    if (a.expectHash && !p.automation && !p.item)
+        return Error("music.destination", "expect_hash needs an existing recipe", "/expect_hash",
+                     "give item or automation_item, or use library_hash with a library program");
+    if (p.automation && (a.length || a.position || a.bar || p.name))
+        return Error("music.destination", "the automation item owns its name, start and length",
+                     "/automation_item", "move or rename the drawing with autoitem.set");
+    if (p.newTrack && (p.track || p.item))
+        return Error("music.destination", "new_track needs no other destination", "/new_track",
+                     "choose new_track, track or item");
+    if (p.item && (p.track || a.position || a.length || a.bar))
+        return Error("music.destination", "an existing item supplies its track, start and length",
+                     "/item", "give item alone or create another item with track");
+    if (!p.item && !p.automation && a.position && a.bar)
+        return Error("music.position", "two starts supplied", "/position", "give position or bar");
+    const bool placing = op == Operation::Write || (s.mix && !drawing);
+    if (!p.item && !drawing && placing && !p.newTrack && !p.track)
+        return Error("music.destination", "a new item needs a channel", "/track",
+                     "give an existing channel id from track.list");
+    if (p.automation)
+        s.destination = DrawingTarget{*p.automation};
+    else if (p.env)
+        s.destination = LaneTarget{*p.env};
+    else if (p.item)
+        s.destination = ItemTarget{*p.item};
+    else if (p.newTrack)
+        s.destination = NewTrackTarget{};
+    else if (p.track)
+        s.destination = TrackTarget{*p.track};
+    s.cover = p.cover;
+    s.name = p.name;
+    return {};
+}
+
+// source or library. Without an existing item, a voice can stand in.
+Status code(ScoreSpec& s, const CodeArgs& a) {
+    if (a.library) {
+        if (a.source)
+            return Error("music.source", "two music sources", "/library", "give library or source");
+        s.code = LibraryCode{*a.library, a.libraryHash};
+    } else if (a.libraryHash) {
+        return Error("music.library.name", "library_hash needs a program name", "/library",
+                     "give library with its hash, or omit both");
+    } else if (a.source) {
+        s.code = InlineCode{*a.source};
+    }
+    if (!s.item() && !s.automation() && std::holds_alternative<std::monostate>(s.code) &&
+        std::holds_alternative<std::monostate>(s.voice))
+        return Error("music.source", "a score needs a source", "/source",
+                     "supply source, library, voice_file, fx or an existing music item");
+    return {};
+}
+}  // namespace
+
+Result<ScoreSpec> validate(const CheckArgs& a) {
+    auto s = common(a);
+    SUPPLE_TRY(midi(s, a));
+    SUPPLE_TRY(voice(s, a, a.env || a.automation, a.library.has_value()));
+    SUPPLE_TRY(destination(
+        s, Operation::Check,
+        {.item = a.item, .env = a.env, .automation = a.automation, .cover = a.cover}, a));
+    SUPPLE_TRY(code(s, a));
+    s.at = a.at;
+    return s;
+}
+
+Result<ScoreSpec> validate(const TraceArgs& a) {
+    auto s = common(a);
+    SUPPLE_TRY(voice(s, a, false, a.library.has_value()));
+    if (!a.event && !a.key) return noStrike();
+    SUPPLE_TRY(strike(s, a, false, false));
+    SUPPLE_TRY(destination(s, Operation::Trace, {.item = a.item}, a));
+    SUPPLE_TRY(code(s, a));
+    return s;
+}
+
+Result<ScoreSpec> validate(const PreviewArgs& a) {
+    auto s = common(a);
+    SUPPLE_TRY(midi(s, a));
+    if (a.job && a.includeAudio.value_or(false))
+        return Error("music.job", "inline audio is available only for a synchronous preview",
+                     "/job", "omit job or set include_audio to false");
+    const bool drawing = a.env || a.automation;
+    s.mix = a.mix;
+    SUPPLE_TRY(voice(s, a, drawing, a.library.has_value()));
+    SUPPLE_TRY(listen(s, a, drawing));
+    SUPPLE_TRY(strike(s, a, a.mix, drawing));
+    SUPPLE_TRY(destination(s, Operation::Preview,
+                           {.item = a.item,
+                            .track = a.track,
+                            .env = a.env,
+                            .automation = a.automation,
+                            .newTrack = a.newTrack,
+                            .cover = a.cover},
+                           a));
+    SUPPLE_TRY(code(s, a));
+    if (a.loop && !a.play)
+        return Error("music.preview", "loop requires a device audition", "/loop",
+                     "set play to true or omit loop");
+    if ((drawing || a.mix) && a.event)
+        return Error("music.event", "a solo event is only available in a dry preview", "/event",
+                     "omit event to preview the mix");
+    if (a.play && a.includeAudio.value_or(false))
+        return Error("music.preview", "a device audition has no inline audio", "/include_audio",
+                     "omit include_audio to listen on the device, or omit play for a file");
+    s.play = a.play;
+    return s;
+}
+
+Result<ScoreSpec> validate(const WriteArgs& a) {
+    auto s = common(a);
+    SUPPLE_TRY(midi(s, a));
+    SUPPLE_TRY(voice(s, a, false, a.library.has_value()));
+    SUPPLE_TRY(
+        destination(s, Operation::Write,
+                    {.item = a.item, .track = a.track, .name = a.name, .newTrack = a.newTrack}, a));
+    SUPPLE_TRY(code(s, a));
+    return s;
+}
+
+Result<ScoreSpec> validate(const InstrumentArgs& a) {
+    auto s = common(a);
+    if (a.target == "fx") {
+        if (!a.fx || !a.fxHash)
+            return Error("music.target", "revising an instrument needs fx and fx_hash",
+                         a.fx ? "/fx_hash" : "/fx",
+                         "read the voice with music.check and pass its fx_hash");
+        if (a.item)
+            return Error("music.target", "an instrument revision does not edit an item", "/item",
+                         "use the instrument's fx and its independent source or patch");
+    }
+    SUPPLE_TRY(voice(s, a, false, a.library.has_value()));
+    if ((a.target == "file") != a.path.has_value())
+        return Error("music.target", "an instrument filename and target=file go together", "/path",
+                     "give target=file and a new absolute .instrument path, or omit path");
+    SUPPLE_TRY(destination(s, Operation::Instrument, {.item = a.item}, a));
+    SUPPLE_TRY(code(s, a));
+    if (a.copyNotes && a.target != "track")
+        return Error("music.target", "copy_notes needs a new track", "/target",
+                     "set target to track");
+    return s;
+}
+
+Result<ScoreSpec> validate(const AutomateArgs& a) {
+    auto s = common(a);
+    SUPPLE_TRY(destination(
+        s, Operation::Automate,
+        {.env = a.env, .automation = a.automation, .name = a.name, .cover = a.cover}, a));
+    SUPPLE_TRY(code(s, a));
+    return s;
 }
 
 schema::Schema<Replacement> replacementSchema() {
@@ -52,100 +311,48 @@ Result<Id> musicItem(const model::Session& s, const std::string& text) {
     return *id;
 }
 
-Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
+Result<Request> request(EngineApp& host, const ScoreSpec& a, Operation op) {
     Request work;
-    const bool drawing = a.env || a.automation;
-    const bool voice = a.voiceFile || a.fx;
-    if (a.target == "fx") {
-        if (!a.fx || !a.fxHash)
-            return Error("music.target", "revising an instrument needs fx and fx_hash",
-                         a.fx ? "/fx_hash" : "/fx",
-                         "read the voice with music.check and pass its fx_hash");
-        if (a.item)
-            return Error("music.target", "an instrument revision does not edit an item", "/item",
-                         "use the instrument's fx and its independent source or patch");
-    }
-    if (a.fxHash && !a.fx)
-        return Error("music.instrument", "fx_hash needs an instrument", "/fx_hash",
-                     "give fx or omit the hash");
-    if (a.fx && (a.voiceFile || drawing || a.library))
-        return Error("music.instrument", "choose one source for the voice", "/fx",
-                     "give fx without an instrument file, lane or library program");
-    if (a.voiceHash && !a.voiceFile)
-        return Error("music.voice", "voice_hash needs an instrument file", "/voice_hash",
-                     "give voice_file or omit the hash");
-    if (a.voiceFile && (drawing || a.library))
-        return Error("music.voice", "choose one source for the voice", "/voice_file",
-                     "give voice_file without a lane or library program");
-    if ((a.target == "file") != a.path.has_value())
-        return Error("music.target", "an instrument filename and target=file go together", "/path",
-                     "give target=file and a new absolute .instrument path, or omit path");
-    bool usePartLength = !a.item && !a.automation && !a.length;
-    const bool usePartStart = !a.item && !a.automation && !a.position && !a.bar;
+    const auto* item = a.item();
+    const auto* drawn = a.automation();
+    const auto* lane = std::get_if<LaneTarget>(&a.destination);
+    const auto* track = std::get_if<TrackTarget>(&a.destination);
+    const bool newTrack = std::holds_alternative<NewTrackTarget>(a.destination);
+    const bool drawing = a.drawing();
+    const bool voice = !std::holds_alternative<std::monostate>(a.voice);
+    const auto* library = std::get_if<LibraryCode>(&a.code);
+    std::optional<std::string> source, name = a.name, input = a.input;
+    if (const auto* text = std::get_if<InlineCode>(&a.code)) source = text->text;
+    std::optional<int> seed = a.seed;
+    std::optional<double> length = a.length;
+    bool usePartLength = !item && !drawn && !length;
+    const bool usePartStart = !item && !drawn && !a.position && !a.bar;
     const bool placing = op == Operation::Write || (a.mix && !drawing);
-    if (a.swap && (a.tap || a.without || a.mix || drawing || (!a.key && !a.event)))
-        return Error("music.trace", "changing a stage needs one dry strike", "/swap",
-                     "give an event or key without tap, without, mix or a lane");
-    if (a.swap && (a.swap->op == "harmonics") != a.swap->levels.has_value())
-        return Error("music.harmonics", "levels go with the harmonics operation", "/swap/levels",
-                     "give levels for harmonics only, one entry per changed harmonic");
-    if (op == Operation::Trace || a.tap || a.without) {
-        if ((!a.event && !a.key) || a.mix || drawing || (a.tap && a.without))
-            return Error(
-                "music.trace", "choose one dry strike and at most one comparison", "/event",
-                "give event or key, with no mix or lane. Listen with tap or without separately");
-    }
-    if (op == Operation::Preview || op == Operation::Trace) {
-        if (!a.key && (a.instrument || a.hold || a.velocity || a.pressure || (a.word && !a.event)))
-            return Error(
-                "music.key", "an instrument strike needs a key", "/key",
-                "choose a MIDI key from 0 to 127. To try only a word, give an event instead");
-        if (a.key && (a.mix || drawing || a.event))
-            return Error("music.key", "key is a dry instrument preview", "/key",
-                         "give key without event, mix or a lane");
-    }
-    if (op == Operation::Preview && !a.mix && (a.track || a.newTrack))
-        return Error("music.destination", "a track is only heard in the mix", "/mix",
-                     "set mix to true or omit the track for a dry preview");
-    if ((a.env && a.automation) || (drawing && (a.track || a.newTrack || a.item)) ||
-        (!drawing && (a.cover || op == Operation::Automate)))
-        return Error("music.destination", "choose one lane or automation item", "/env",
-                     "give env for a new drawing or automation_item to revisit one");
-    if (a.expectHash && !a.automation && !a.item)
-        return Error("music.destination", "expect_hash needs an existing recipe", "/expect_hash",
-                     "give item or automation_item, or use library_hash with a library program");
-    if (a.automation && (a.length || a.position || a.bar || a.name))
-        return Error("music.destination", "the automation item owns its name, start and length",
-                     "/automation_item", "move or rename the drawing with autoitem.set");
-    if (a.library) {
-        if (a.source)
-            return Error("music.source", "two music sources", "/library", "give library or source");
-        auto entry = readLibraryScore(host, *a.library);
+    if (library) {
+        auto entry = readLibraryScore(host, library->name);
         if (!entry) return entry.error();
-        if (a.libraryHash && *a.libraryHash != entry->hash)
+        if (library->hash && *library->hash != entry->hash)
             return Error("music.library.changed", "the saved music program has changed",
                          "/library_hash", "inspect the current program with music.library.get");
         // A part-aware library score follows the selected performance.
         // Other programs keep their own example span, even with a part.
         if (!entry->usesPart) usePartLength = false;
-        a.source = std::move(entry->source);
-        if (!a.seed) a.seed = entry->seed;
-        if (!a.item && !a.automation && !a.length) a.length = entry->length;
-        if (!a.item && !a.automation && !a.name) a.name = *a.library;
+        source = std::move(entry->source);
+        if (!seed) seed = entry->seed;
+        if (!item && !drawn && !length) length = entry->length;
+        if (!item && !drawn && !name) name = library->name;
         work.defaults = std::move(entry->controls);
         work.libraryHash = std::move(entry->hash);
-    } else if (a.libraryHash)
-        return Error("music.library.name", "library_hash needs a program name", "/library",
-                     "give library with its hash, or omit both");
+    }
     work.snapshot = host.view();
     auto& s = work.snapshot;
     work.target = renderTarget(host);
-    if (a.fx) {
-        auto id = existing<model::FxInstance>(s, *a.fx, "/fx");
+    if (const auto* fx = std::get_if<FxVoice>(&a.voice)) {
+        auto id = existing<model::FxInstance>(s, fx->fx, "/fx");
         if (!id) return id.error();
         auto instrument = captureInstrument(host, *id);
         if (!instrument) return instrument.error();
-        if (a.fxHash && *a.fxHash != instrument->hash)
+        if (fx->hash && *fx->hash != instrument->hash)
             return Error("music.stale", "the instrument on the track has changed", "/fx_hash",
                          "inspect the current settings with music.check before revising it");
         work.installed = std::move(*instrument);
@@ -154,14 +361,11 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
     work.mediaDir = host.mediaDir();
     work.scriptDir = host.scriptDir();
     work.previews = host.rendersDir() / "auditions";
-    if (a.newTrack && (a.track || a.item))
-        return Error("music.destination", "new_track needs no other destination", "/new_track",
-                     "choose new_track, track or item");
-    work.newTrack = a.newTrack;
+    work.newTrack = newTrack;
     std::optional<Id> envelope, automation;
     const model::MusicRecipe* prior = nullptr;
-    if (a.automation) {
-        auto id = generatedCurve(s, *a.automation);
+    if (drawn) {
+        auto id = generatedCurve(s, drawn->automation);
         if (!id) return id.error();
         automation = *id;
         const auto& ai = *s.autoItems.find(*id);
@@ -170,12 +374,8 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
         work.name = ai.name;
         work.position = ai.position;
         work.recipe.length = prior->length;
-    } else if (a.item) {
-        if (a.track || a.position || a.length || a.bar)
-            return Error("music.destination",
-                         "an existing item supplies its track, start and length", "/item",
-                         "give item alone or create another item with track");
-        auto id = musicItem(s, *a.item);
+    } else if (item) {
+        auto id = musicItem(s, item->item);
         if (!id) return id.error();
         work.item = *id;
         const auto& it = *s.items.find(*id);
@@ -188,24 +388,15 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
         SUPPLE_TRY(mapSource(work, it, take));
         work.name = take.name;
     } else {
-        if (a.env) {
-            auto id = existing<model::Envelope>(s, *a.env, "/env");
+        if (lane) {
+            auto id = existing<model::Envelope>(s, lane->env, "/env");
             if (!id) return id.error();
             envelope = *id;
         }
-        if (!a.source && !voice)
-            return Error("music.source", "a score needs a source", "/source",
-                         "supply source, library, voice_file, fx or an existing music item");
-        if (a.position && a.bar)
-            return Error("music.position", "two starts supplied", "/position",
-                         "give position or bar");
         work.position = beatsOf(s, a.position, a.bar);
-        work.recipe.length = a.length.value_or(4);
-        if (placing && !a.newTrack) {
-            if (!a.track)
-                return Error("music.destination", "a new item needs a channel", "/track",
-                             "give an existing channel id from track.list");
-            auto id = existing<model::Track>(s, *a.track, "/track");
+        work.recipe.length = length.value_or(4);
+        if (track) {
+            auto id = existing<model::Track>(s, track->track, "/track");
             if (!id) return id.error();
             work.track = *id;
         }
@@ -217,16 +408,15 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
                          "read the current program with music.get before revising it");
         if (prior->language != music::kLanguage)
             return Error("music.language", "cannot run " + prior->language + " in this build",
-                         a.automation ? "/automation_item" : "/item",
+                         drawn ? "/automation_item" : "/item",
                          "the saved result still plays. Use music.get to inspect it");
         work.recipe.seed = prior->seed;
         // With explicit code, a voice supplies its recording only. If it
         // has no recording, keep the take's own binding.
-        if (!voice || a.source) work.recipe.input = prior->input;
+        if (!voice || source) work.recipe.input = prior->input;
         work.recipe.part = prior->part;
         work.recipe.source = prior->source;
-        if (!a.library && (!voice || a.source) && !a.recall &&
-            (!a.source || *a.source == prior->source)) {
+        if (!library && (!voice || source) && !a.recall && (!source || *source == prior->source)) {
             for (const auto& c : prior->controls) {
                 if (!a.patch) {
                     work.controls.emplace(c.name, c.value);
@@ -238,7 +428,7 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
         }
     }
     SUPPLE_TRY(bindPart(work, a.part, usePartStart, usePartLength));
-    if (placing && !a.newTrack) SUPPLE_TRY(destination(s, *work.track, work.item, work.previous));
+    if (placing && !newTrack) SUPPLE_TRY(destination(s, *work.track, work.item, work.previous));
     SUPPLE_TRY(model::checkedBeat(s, work.position, "/position"));
     SUPPLE_TRY(model::checkedBeat(s, work.position + work.recipe.length, "/length"));
     const double visibleLength = work.item    ? model::itemLengthBeats(s, *s.items.find(*work.item))
@@ -255,23 +445,23 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
         if (!work.recipe.input || !work.recipe.input->item)
             return Error("music.input", "no original audio item is known", "/expect_input_hash",
                          "choose an audio item with input before refreshing this score");
-        a.input = work.recipe.input->item->str();
+        input = work.recipe.input->item->str();
     }
-    if (a.input && a.input->starts_with("sample:")) {
+    if (input && input->starts_with("sample:")) {
         if (drawing || op == Operation::Automate)
             return Error("music.input", "a drawing needs project audio", "/input",
                          "write a take with the sample first, then choose its saved input");
-        work.sampleInput = *a.input;
-    } else if (!voice || a.input)
-        SUPPLE_TRY(bindInput(work, a.input));
-    if (a.source) work.recipe.source = *a.source;
+        work.sampleInput = *input;
+    } else if (!voice || input)
+        SUPPLE_TRY(bindInput(work, input));
+    if (source) work.recipe.source = *source;
     if (a.patch && !voice) {
         auto edited = patch(work.recipe.source, *a.patch);
         if (!edited) return edited.error();
         work.recipe.source = std::move(*edited);
     }
-    if (a.seed) work.recipe.seed = *a.seed;
-    if (a.name) work.name = *a.name;
+    if (seed) work.recipe.seed = *seed;
+    if (name) work.name = *name;
     work.adjustments.insert(work.defaults.begin(), work.defaults.end());
     if (a.controls) {
         if (a.controls->size() > 64)
@@ -287,22 +477,8 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
                 work.adjustments.erase(key);
         }
     }
-    if (a.copyNotes && a.target != "track")
-        return Error("music.target", "copy_notes needs a new track", "/target",
-                     "set target to track");
-    if (a.loop && !a.play)
-        return Error("music.preview", "loop requires a device audition", "/loop",
-                     "set play to true or omit loop");
-    if (op == Operation::Preview && (drawing || a.mix)) {
-        if (a.event)
-            return Error("music.event", "a solo event is only available in a dry preview", "/event",
-                         "omit event to preview the mix");
-        SUPPLE_TRY(prepareMix(host, work));
-    }
+    if (op == Operation::Preview && (drawing || a.mix)) SUPPLE_TRY(prepareMix(host, work));
     if (a.play) {
-        if (a.includeAudio.value_or(false))
-            return Error("music.preview", "a device audition has no inline audio", "/include_audio",
-                         "omit include_audio to listen on the device, or omit play for a file");
         if (!host.engine())
             return Error("engine.stopped", "the engine is not running", "/play",
                          "start the audio engine or omit play to render a file");
@@ -313,19 +489,21 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
     return work;
 }
 
-Result<music::Program> compileScore(Request& work, const ScoreArgs& args, Operation op,
+Result<music::Program> compileScore(Request& work, const ScoreSpec& args, Operation op,
                                     const std::function<bool()>& cancelled,
                                     music::StageEdit* stageEdit) {
     const auto& s = work.snapshot;
     const auto& recipe = work.recipe;
-    if (args.voiceFile || work.installed) {
+    const auto* voiceFile = std::get_if<FileVoice>(&args.voice);
+    const bool explicitCode = std::holds_alternative<InlineCode>(args.code);
+    if (voiceFile || work.installed) {
         auto file = work.installed ? readInstrument(*work.voiceCache, *work.installed, cancelled)
-                                   : readVoiceFile(*work.voiceCache, *args.voiceFile,
-                                                   args.voiceHash, cancelled);
+                                   : readVoiceFile(*work.voiceCache, voiceFile->path,
+                                                   voiceFile->hash, cancelled);
         if (!file) return file.error();
         work.voiceFile = *file;
-        if (!args.source) work.recipe.source = (*file)->source;
-        if (!args.seed && (!args.item || !args.source)) work.recipe.seed = (*file)->seed;
+        if (!explicitCode) work.recipe.source = (*file)->source;
+        if (!args.seed && (!args.item() || !explicitCode)) work.recipe.seed = (*file)->seed;
         if ((*file)->sound && work.installed) {
             const auto selector = sampleSelector(work.installed->script,
                                                  std::string_view((*file)->media.hash).substr(7));
@@ -393,8 +571,8 @@ Result<music::Program> compileScore(Request& work, const ScoreArgs& args, Operat
         recipe.length,
         recipe.seed,
         work.controls,
-        op == Operation::Check || op == Operation::Instrument || args.event || args.key,
-        op == Operation::Instrument || op == Operation::Check || args.key,
+        op == Operation::Check || op == Operation::Instrument || args.strike.has_value(),
+        op == Operation::Instrument || op == Operation::Check || args.key() != nullptr,
         args.recall,
         *input,
         detectTransients,
@@ -402,16 +580,15 @@ Result<music::Program> compileScore(Request& work, const ScoreArgs& args, Operat
         laneContext(work),
         edits,
         recipe.part ? &recipe.part->sequence : nullptr};
-    if (args.event && args.word)
-        c.tryWord =
-            music::WordTrial{static_cast<std::size_t>(*args.event - 1), *args.word,
-                             op == Operation::Preview && !args.tap && !args.without && !args.swap};
-    if (args.swap) {
-        auto trial = args.swap->levels
-                         ? music::tryHarmonics(recipe.source, c, args.strike(), args.swap->stage,
-                                               *args.swap->levels, cancelled)
-                         : music::tryStage(recipe.source, c, args.strike(), args.swap->stage,
-                                           args.swap->op, cancelled);
+    if (const auto* event = args.event(); event && event->word)
+        c.tryWord = music::WordTrial{
+            static_cast<std::size_t>(event->event - 1), *event->word,
+            op == Operation::Preview && std::holds_alternative<std::monostate>(args.listen)};
+    if (const auto* swap = std::get_if<StageSwap>(&args.listen)) {
+        auto trial = swap->levels ? music::tryHarmonics(recipe.source, c, args.traced(),
+                                                        swap->stage, *swap->levels, cancelled)
+                                  : music::tryStage(recipe.source, c, args.traced(), swap->stage,
+                                                    swap->op, cancelled);
         if (!trial) return trial.error();
         if (stageEdit) *stageEdit = std::move(trial->edit);
         return std::move(trial->program);
