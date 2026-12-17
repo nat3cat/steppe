@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -606,5 +607,389 @@ TEST_CASE("music component: a collected song brings its component voice to an em
     hasOnlyTheVoice(voice["source"].asString());
     k.set(made["fx"], "bright", 300);
     CHECK(furthest(k.mix("turned"), 0, reference, 48000) > .01);
+}
+
+// ---------------------------------------------------------------------------
+// Delay lines: `delay(in, seconds, maxSeconds[, feedback])` inside a component
+// and `delay(signal, seconds[, feedback[, maxSeconds]])` in the music language.
+// Both read before they push, interpolate linearly, never read less than one
+// sample back, give only the delayed (wet) signal and, with feedback, push the
+// input plus feedback times what they read.
+
+// A click: the strike's velocity on its first sample, then silence. Each strike
+// starts the component afresh, so every strike clicks once.
+const std::string kClick =
+    "local click=component [[struct Click : Processor { double f = 1; "
+    "double process(double in) { const double o = f; f = 0; return o * in; } };]]\n";
+
+// The shortest decimal that reads back as `x`, whatever the locale.
+std::string decimal(double x) {
+    char buffer[64];
+    const auto made = std::to_chars(buffer, buffer + sizeof buffer, x);
+    return std::string(buffer, made.ptr);
+}
+
+// A voice of `body` (over `c`, the click) after the definitions in `head`,
+// struck once at each of `beats`. Scheduled strikes keep their own gain, so it
+// is set to 1 to match the keys.
+std::string clicked(const std::string& head, const std::string& body,
+                    const std::vector<double>& beats = {0}, const std::vector<int>& keys = {}) {
+    std::string out = kClick + "local c=click(velocity)\n" + head +
+                      "local velvet=instrument('Velvet',(" + body + ")*oneshot(.2),{gain=1})\n";
+    for (std::size_t i = 0; i < beats.size(); ++i)
+        out += "play(velvet," + decimal(beats[i]) + "," +
+               std::to_string(i < keys.size() ? keys[i] : 69) + ",.1,{velocity=1,gain=1})\n";
+    return out;
+}
+
+// A component named `Name` whose process returns `expression` of `in`.
+std::string echoing(const std::string& name, const std::string& expression) {
+    return "local " + name + "=component [[struct " + name +
+           " : Processor { double process(double in) { return " + expression + "; } };]]\n";
+}
+
+// The documented line's response to a unit click at frame 0: reads `samples`
+// back (at least 1) before pushing, interpolates linearly between the two
+// neighbouring samples and pushes the input plus `feedback` times the read.
+std::vector<double> echoes(double samples, double feedback, std::size_t length) {
+    std::vector<double> pushed(length, 0.0), out(length, 0.0);
+    const double d = std::max(samples, 1.0);
+    const double whole = std::floor(d), part = d - whole;
+    const auto back = [&](std::size_t n, double by) {
+        const auto k = static_cast<std::size_t>(by);
+        return k <= n ? pushed[n - k] : 0.0;
+    };
+    for (std::size_t n = 0; n < length; ++n) {
+        out[n] = (1.0 - part) * back(n, whole) + part * back(n, whole + 1.0);
+        pushed[n] = (n == 0 ? 1.0 : 0.0) + feedback * out[n];
+    }
+    return out;
+}
+
+std::vector<double> convolve(const std::vector<double>& a, const std::vector<double>& b) {
+    std::vector<double> out(std::min(a.size(), b.size()), 0.0);
+    for (std::size_t n = 0; n < out.size(); ++n)
+        for (std::size_t k = 0; k <= n; ++k) out[n] += a[k] * b[n - k];
+    return out;
+}
+
+std::vector<double> plus(std::vector<double> a, const std::vector<double>& b, double scale = 1) {
+    for (std::size_t n = 0; n < a.size() && n < b.size(); ++n) a[n] += scale * b[n];
+    return a;
+}
+
+// Where and how loud a dry click lands on each channel.
+struct Hit {
+    std::size_t at = 0;
+    double scale[2] = {0, 0};
+};
+
+// Keys `source`, renders it and mutes the track again so the next voice plays alone.
+Sound alone(Studio& k, const std::string& source, const std::string& name) {
+    INFO(source);
+    auto made = k.keys(source);
+    auto sound = k.mix(name);
+    k.mute(made["track"], true);
+    return sound;
+}
+
+Hit dryHit(Studio& k, const std::string& body = "c") {
+    const auto dry = alone(k, clicked("", body), "dry");
+    REQUIRE(dry.size() == 2);
+    Hit hit;
+    while (hit.at < dry[0].size() && std::abs(dry[0][hit.at]) < 1e-6f) ++hit.at;
+    REQUIRE(hit.at < dry[0].size() / 4);
+    for (std::size_t c = 0; c < 2; ++c) hit.scale[c] = static_cast<double>(dry[c][hit.at]);
+    REQUIRE(std::abs(hit.scale[0]) > .05);
+    // A click and nothing else: the player adds no tail of its own.
+    CHECK(loudest(dry, hit.at + 1, hit.at + 400) < 1e-7);
+    return hit;
+}
+
+// The largest difference between the sound after `hit` and the click's scaled `expected`.
+double heardError(const Sound& sound, const Hit& hit, const std::vector<double>& expected) {
+    REQUIRE(sound.size() == 2);
+    double error = 0;
+    for (std::size_t c = 0; c < 2; ++c) {
+        REQUIRE(hit.at + expected.size() <= sound[c].size());
+        for (std::size_t n = 0; n < expected.size(); ++n) {
+            const auto d =
+                std::abs(static_cast<double>(sound[c][hit.at + n]) - hit.scale[c] * expected[n]);
+            if (!std::isfinite(d)) return std::numeric_limits<double>::infinity();
+            error = std::max(error, d);
+        }
+    }
+    return error;
+}
+
+TEST_CASE("music component: a Processor delay echoes a click by whole and fractional samples") {
+    if (!fs::exists(kPlayer)) return;
+    struct Case {
+        std::string call;
+        double samples;  // samples back at the test's rate (filled per rate below when < 0)
+        double feedback;
+        double seconds = -1;  // fixed seconds, in place of samples
+    };
+    for (int rate : {44100, 48000, 96000}) {
+        CAPTURE(rate);
+        Studio k(rate);
+        const auto hit = dryHit(k);
+        const std::vector<Case> cases = {
+            {"delay(in, 37 / rate, 0.01)", 37, 0},
+            {"delay(in, 37 / rate, 0.01, 0.5)", 37, .5},
+            {"delay(in, 37.25 / rate, 0.01, 0.5)", 37.25, .5},
+            {"delay(in, 2.5 / rate, 0.25, -0.75)", 2.5, -.75},
+            // Never less than one sample: zero and negative times read the last push.
+            {"delay(in, 0, 0.01)", 1, 0},
+            {"delay(in, -1, 0.01, 0.5)", 1, .5},
+            {"delay(in, 1 / rate, 0.25)", 1, 0},
+            // The literal maximum clamps a longer time.
+            {"delay(in, 1, 0.001)", 0, 0, .001},
+        };
+        for (const auto& one : cases) {
+            CAPTURE(one.call);
+            const auto samples = one.seconds > 0 ? one.seconds * rate : one.samples;
+            const auto source = clicked(echoing("Echo", one.call), "echo(c)");
+            const auto played = alone(k, source, "echo");
+            const auto expected = echoes(samples, one.feedback, 200);
+            CHECK(heardError(played, hit, expected) < 1e-6);
+            // Wet only: nothing on the click's own frame.
+            CHECK(std::abs(played[0][hit.at]) < 1e-7f);
+            // The score renders the same line.
+            const auto eighth = static_cast<std::size_t>(rate / 8);
+            CHECK(furthest(played, 0, k.score(source), eighth) < 1e-5);
+        }
+    }
+}
+
+TEST_CASE("music component: a Lua delay echoes a stereo click like the Processor delay") {
+    if (!fs::exists(kPlayer)) return;
+    const std::string stereoClick = "stereo(c, -.5 * c)";
+    for (int rate : {44100, 48000, 96000}) {
+        CAPTURE(rate);
+        Studio k(rate);
+        const auto hit = dryHit(k, stereoClick);
+        CHECK(std::abs(hit.scale[1] + .5 * hit.scale[0]) < 1e-6);
+        struct Case {
+            std::string call;
+            double seconds;
+            double feedback;
+        };
+        // .001 s is 44.1 samples at 44.1 kHz and a whole number at 48 and 96 kHz.
+        const std::vector<Case> cases = {
+            {"delay(s, .001, 0, .01)", .001, 0},
+            {"delay(s, .001, .5, .01)", .001, .5},
+            {"delay(s, .00075, -.5, .25)", .00075, -.5},
+            {"delay(s, 0, 0, .01)", 0, 0},
+            {"delay(s, .001)", .001, 0},
+            {"delay(s, .001, .5)", .001, .5},
+        };
+        for (const auto& one : cases) {
+            CAPTURE(one.call);
+            const auto source = clicked("local s=" + stereoClick + "\n", one.call);
+            const auto played = alone(k, source, "lua");
+            CHECK(heardError(played, hit, echoes(one.seconds * rate, one.feedback, 200)) < 1e-6);
+            const auto eighth = static_cast<std::size_t>(rate / 8);
+            CHECK(furthest(played, 0, k.score(source), eighth) < 1e-5);
+        }
+        // The music language's line and the Processor's line sound the same.
+        const auto lua = alone(k, clicked("", "delay(c, .001, .5, .01)"), "mono-lua");
+        const auto processor =
+            alone(k, clicked(echoing("Echo", "delay(in, 0.001, 0.01, 0.5)"), "echo(c)"), "proc");
+        CHECK(furthest(lua, 0, processor, static_cast<std::size_t>(rate / 4)) < 1e-6);
+    }
+}
+
+TEST_CASE("music component: several delay lanes and layers play on keys as in the score") {
+    if (!fs::exists(kPlayer)) return;
+    // Two lanes in one component, one Lua line after it and a second layer
+    // with its own line: four lanes in each voice.
+    const auto head =
+        echoing("Two", "delay(in, 20 / rate, 0.01) + 0.5 * delay(in, 30.5 / rate, 0.01, 0.25)");
+    const std::string body = "delay(two(c), .002, .5, .01) + delay(.25 * c, .003, 0, .05)";
+    // Four strikes, .2 s each, a quarter second apart at 120 bpm.
+    const auto source = clicked(head, body, {0, .5, 1, 1.5}, {45, 69, 57, 69});
+    for (int rate : {44100, 48000, 96000}) {
+        CAPTURE(rate);
+        const auto second = static_cast<std::size_t>(rate);
+        Studio k(rate);
+        const auto hit = dryHit(k);
+        auto made = k.keys(source);
+        const auto played = k.mix("lanes");
+        REQUIRE(played[0].size() == second);
+
+        const std::size_t length = 600;
+        const auto two = plus(echoes(20, 0, length), echoes(30.5, .25, length), .5);
+        const auto expected = plus(convolve(two, echoes(.002 * rate, .5, length)),
+                                   echoes(.003 * rate, 0, length), .25);
+        CHECK(heardError(played, hit, expected) < 1e-6);
+        // Every strike starts every lane afresh, so all four sound alike.
+        const auto quarter = second / 4;
+        for (std::size_t strike = 1; strike < 4; ++strike) {
+            CAPTURE(strike);
+            CHECK(furthest(played, strike * quarter, played, quarter) < 1e-6);
+        }
+        CHECK(furthest(played, 0, k.score(source), second) < 1e-5);
+        // Rendering again starts from the same empty lines.
+        CHECK(k.mix("again") == played);
+
+        // A real Script Player instance in the callback plays the same.
+        DummyBackend backend{{.mode = DummyBackend::Mode::Manual, .captureFrames = 3 * 96000}};
+        REQUIRE(k.app->startEngine(backend,
+                                   {.sampleRate = static_cast<double>(rate), .blockSize = 128},
+                                   {.anticipative = false}));
+        k.run("transport.play");
+        backend.run(static_cast<std::int64_t>(second / 128 + 100));
+        const auto latency = k.app->engine()->outputLatency();
+        k.app->stopEngine();
+        CHECK(furthest(backend.capture().channels, latency, played, second) == 0);
+        k.mute(made["track"], true);
+    }
+}
+
+TEST_CASE("music component: delay lines forget the last strike and keep overlapping voices apart") {
+    if (!fs::exists(kPlayer)) return;
+    // Long feedback: the lines still ring loudly when each .2 s strike ends.
+    const auto head = echoing("Ring", "delay(in, 0.009, 0.01, 0.97)");
+    const std::string body = "ring(c) + delay(c, .01, .98, .01)";
+    Studio k;
+    const auto played = alone(k, clicked(head, body, {0, .5, 1, 1.5}, {69, 60, 69, 72}), "ring");
+    const std::size_t quarter = 12000, strike = 9600;
+    REQUIRE(loudest(played, strike - 600, strike - 200) > .05);
+    // Silent between strikes: the oneshot ends the voice.
+    CHECK(loudest(played, strike + 1, quarter) < 1e-7);
+    for (std::size_t s = 1; s < 4; ++s) {
+        CAPTURE(s);
+        CHECK(furthest(played, s * quarter, played, quarter) < 1e-6);
+    }
+    CHECK(furthest(played, 0, k.score(clicked(head, body, {0, .5, 1, 1.5}, {69, 60, 69, 72})),
+                   48000) < 1e-5);
+
+    // Two voices that overlap each keep their own lines: the sum of two lone strikes.
+    const auto one = alone(k, clicked(head, body, {0}), "one");
+    const auto both = alone(k, clicked(head, body, {0, .05}, {69, 72}), "both");
+    const std::size_t lag = 1200;  // .05 beats at 120 bpm and 48 kHz
+    double error = 0;
+    for (std::size_t c = 0; c < 2; ++c)
+        for (std::size_t n = 0; n < quarter; ++n) {
+            const double sum = static_cast<double>(one[c][n]) +
+                               (n >= lag ? static_cast<double>(one[c][n - lag]) : 0.0);
+            error = std::max(error, std::abs(static_cast<double>(both[c][n]) - sum));
+        }
+    CHECK(error < 1e-5);
+}
+
+TEST_CASE("music component: delay maximums and voice layouts out of bounds are refused") {
+    if (!fs::exists(kPlayer)) return;
+    Studio k;
+    const auto refused = [&](const std::string& source) {
+        INFO(source);
+        auto keys = k.call("music.instrument", Value::object({{"source", source},
+                                                              {"target", "track"},
+                                                              {"instrument", "Velvet"},
+                                                              {"length", 2}}));
+        CHECK_FALSE(keys.ok());
+        if (!keys.ok()) CHECK_FALSE(keys.error().message.empty());
+        auto score = k.call(
+            "music.preview",
+            Value::object(
+                {{"source", source}, {"length", 2}, {"preview", false}, {"include_audio", false}}));
+        CHECK_FALSE(score.ok());
+    };
+    const auto accepted = [&](const std::string& source) {
+        INFO(source);
+        auto made = k.keys(source);
+        k.mute(made["track"], true);
+    };
+    // A literal maximum of at most a quarter second, in a component and in Lua.
+    refused(clicked(echoing("Long", "delay(in, 0.1, 0.3)"), "long(c)"));
+    refused(clicked(echoing("Long", "delay(in, 0.1, 0.2500001)"), "long(c)"));
+    refused(clicked("", "delay(c, .1, 0, .3)"));
+    CHECK(k.definitions() == 0);
+    accepted(clicked(echoing("Edge", "delay(in, 0.1, 0.25)"), "edge(c)"));
+    accepted(clicked("", "delay(c, .1, 0, .25)"));
+
+    // One voice's lines together hold at most 131072 samples at 384 kHz (64 MiB
+    // for 64 voices), about .341 s in all: any mix of maximums past .342 s is
+    // refused, whichever language declares them.
+    const auto before = k.definitions();
+    refused(clicked(echoing("Pair", "delay(in, 0.1, 0.2) + delay(in, 0.1, 0.15)"), "pair(c)"));
+    refused(clicked(echoing("Tail", "delay(in, 0.1, 0.1)"), "tail(delay(c, .1, 0, .25))"));
+    refused(clicked("", "delay(c, .1, 0, .2) + delay(c, .1, 0, .2)"));
+    refused(clicked(echoing("Pair", "delay(in, 0.1, 0.09) + delay(in, 0.1, 0.09)"),
+                    "pair(c) + delay(c, .1, 0, .09) + delay(c, .1, 0, .09)"));
+    CHECK(k.definitions() == before);
+    // .34 s in all still fits, split across both languages.
+    accepted(clicked(echoing("Fits", "delay(in, 0.1, 0.17)"), "fits(delay(c, .1, 0, .17))"));
+    accepted(clicked(echoing("Pair", "delay(in, 0.1, 0.25) + delay(in, 0.05, 0.09)"), "pair(c)"));
+    // The bound is per voice: two voices may each come close to it.
+    auto two = k.call("music.preview",
+                      Value::object({{"source", kClick + "local c=click(velocity)\n"
+                                                         "local a=instrument('A',delay(c,.1,0,.25)"
+                                                         "*oneshot(.2),{gain=1})\n"
+                                                         "local b=instrument('B',delay(c,.2,0,.25)"
+                                                         "*oneshot(.2),{gain=1})\n"
+                                                         "play(a,0,69,.1) play(b,0,69,.1)\n"},
+                                     {"length", 2},
+                                     {"preview", false},
+                                     {"include_audio", false}}));
+    CHECK(two.ok());
+}
+
+TEST_CASE("music component: a delaying instrument file plays the same in another studio") {
+    if (!fs::exists(kPlayer)) return;
+    Folder shared;
+    const auto path = shared.path / "Echoes.instrument";
+    const auto head =
+        echoing("Two", "delay(in, 20 / rate, 0.01) + 0.5 * delay(in, 30.5 / rate, 0.01, 0.25)");
+    const std::string body = "stereo(delay(two(c), .002, .5, .01), delay(c, .003, -.5, .05))";
+    Sound reference;
+    {
+        Studio donor;
+        auto made = donor.run("music.instrument", Value::object({{"source", clicked(head, body)},
+                                                                 {"target", "track"},
+                                                                 {"instrument", "Velvet"}}));
+        donor.run("music.write",
+                  Value::object({{"track", made["track"]},
+                                 {"source", "note(0,69,.1,127) note(1,60,.1,127)"}}));
+        reference = donor.mix("reference");
+        REQUIRE(loudest(reference, 0, 12000) > .05);
+        // Both strikes ring alike: each starts its lines empty.
+        CHECK(furthest(reference, 24000, reference, 12000) < 1e-6);
+        donor.run("music.instrument",
+                  Value::object({{"fx", made["fx"]}, {"target", "file"}, {"path", path.string()}}));
+    }
+    REQUIRE(fs::exists(path));
+
+    Studio clean;
+    auto check = clean.run(
+        "music.check", Value::object({{"voice_file", path.string()}, {"include_source", true}}));
+    const auto text = check["source"].asString();
+    CAPTURE(text);
+    CHECK(squeezed(text).find("delay(") != std::string::npos);
+    CHECK(text.find("play(") == std::string::npos);
+    auto arrived = clean.run("music.instrument",
+                             Value::object({{"voice_file", path.string()}, {"target", "track"}}));
+    clean.run("music.write", Value::object({{"track", arrived["track"]},
+                                            {"source", "note(0,69,.1,127) note(1,60,.1,127)"}}));
+    CHECK(clean.mix("arrived") == reference);
+
+    // The recovered program builds the same player again, at another rate too.
+    clean.mute(arrived["track"], true);
+    auto rebuilt =
+        clean.run("music.instrument", Value::object({{"source", text}, {"target", "track"}}));
+    CHECK(rebuilt["plugin"] == arrived["plugin"]);
+    clean.run("music.write", Value::object({{"track", rebuilt["track"]},
+                                            {"source", "note(0,69,.1,127) note(1,60,.1,127)"}}));
+    CHECK(clean.mix("rebuilt") == reference);
+
+    Studio faster(96000);
+    auto there = faster.run("music.instrument",
+                            Value::object({{"voice_file", path.string()}, {"target", "track"}}));
+    faster.run("music.write", Value::object({{"track", there["track"]},
+                                             {"source", "note(0,69,.1,127) note(1,60,.1,127)"}}));
+    const auto fast = faster.mix("fast");
+    REQUIRE(loudest(fast, 0, 24000) > .05);
+    CHECK(furthest(fast, 48000, fast, 24000) < 1e-6);
 }
 }  // namespace
