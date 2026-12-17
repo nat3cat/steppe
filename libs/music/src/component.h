@@ -27,7 +27,9 @@ struct Component {
     static constexpr int kMaxInstructions = 128;
     static constexpr int kMaxDepth = 32;  // nested parentheses, calls and signs
     static constexpr std::size_t kMaxName = 63;
-    static constexpr double kTiny = 1e-30;  // smaller state settles to zero
+    static constexpr double kTiny = 1e-30;            // smaller state settles to zero
+    static constexpr int kMaxDelays = 8;              // delay() calls, one lane each
+    static constexpr double kMaxDelaySeconds = 0.25;  // largest maxSeconds literal
 
     // Register file of one step. Each instruction writes its own register.
     static constexpr int kInputBase = 0;
@@ -74,12 +76,13 @@ struct Component {
         Lerp,
         Sign,
         Mtof,
-        Ftom
+        Ftom,
+        Delay  // a input, b seconds, c lane, value max seconds
     };
     struct Instruction {
         Fn fn = Fn::Const;
-        std::uint8_t a = 0, b = 0, c = 0;  // operand registers
-        double value = 0;                  // Const only
+        std::uint8_t a = 0, b = 0, c = 0;  // operand registers (Delay: c is the lane)
+        double value = 0;                  // Const value; Delay max seconds
         bool operator==(const Instruction&) const = default;
     };
 
@@ -91,6 +94,9 @@ struct Component {
     std::vector<Instruction> code;
     std::vector<std::uint8_t> next;  // register holding each field's new value
     std::uint8_t result = 0;         // register returned by process()
+    // Max seconds of each delay() call, in order of occurrence. Lane k of a
+    // use is the caller's base + k. Empty when the component has no delay.
+    std::vector<double> delays;
 
     // Same canonical text means same names, constants and instructions.
     bool operator==(const Component& other) const { return canonical == other.canonical; }
@@ -99,12 +105,27 @@ struct Component {
     // Put every field back to its initial value.
     void reset(std::span<double> state) const noexcept;
 
+    // Delay memory the caller owns, reached without allocation. At each
+    // delay() call step() calls read(context, base + k, samples) and then
+    // push(context, base + k, x), k being the call's lane. `samples` is
+    // max(min(seconds * rate, maxSeconds * rate), 0), or 0 when that is not
+    // finite; `x` is the input, or 0 when it is not finite.
+    struct DelayLanes {
+        void* context = nullptr;
+        double (*read)(void* context, std::size_t lane, double samples) noexcept = nullptr;
+        void (*push)(void* context, std::size_t lane, double value) noexcept = nullptr;
+        std::size_t base = 0;
+    };
+
     // One sample. `state` holds fields.size() values, `in` inputs.size()
     // values. Fields write together after the return value is computed. When
     // the output or a written field is not finite, the output is 0 and every
     // field returns to its initial value. Then each field smaller in
-    // magnitude than kTiny becomes 0. No allocation.
-    double step(std::span<double> state, std::span<const double> in, double rate) const noexcept;
+    // magnitude than kTiny becomes 0. No allocation. A component with
+    // delays and no `lanes` (or one without read or push) returns 0 and
+    // puts every field back to its initial value without running.
+    double step(std::span<double> state, std::span<const double> in, double rate,
+                const DelayLanes* lanes = nullptr) const noexcept;
 
     // Names the caller generates for one use of the component in a script.
     struct Names {
@@ -113,11 +134,19 @@ struct Component {
         std::string rate = "rate";        // expression for the sample rate
         std::string prefix;               // unique prefix for temporaries, e.g. `c3_`
         std::string output;               // new `const double` holding the output
+        // Only for a component with delays, which needs `delays` set:
+        std::string delays;         // object with read and push, e.g. `delays`
+        std::string voice = "v";    // first argument of read and push
+        std::size_t delayBase = 0;  // lane of this use's first delay
     };
     // Script Player statements that do exactly what step() does, one per
     // line, each starting with `indent`. Every identifier is one of `names`
     // or the prefix followed by generated digits. Rejects names that are not
-    // plain generated identifiers or simple expressions.
+    // plain generated identifiers or simple expressions. A delay call
+    // reads `<delays>.read(<voice>, <lane>, samples)` and then
+    // `<delays>.push(<voice>, <lane>, x)`, with lane delayBase + k printed
+    // as a number. A component without delays writes the same body it
+    // always did, whatever the delay names hold.
     Result<std::string> writeBody(const Names& names, std::string_view indent = "") const;
 
     // The canonical text as a double-quoted Lua string literal.

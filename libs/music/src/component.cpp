@@ -57,7 +57,7 @@ constexpr string_view kReserved[] = {
     "signed",    "sizeof",    "static",    "struct",   "switch",   "template",  "this",
     "throw",     "true",      "try",       "typedef",  "typename", "union",     "unsigned",
     "using",     "virtual",   "void",      "volatile", "while",    "rate",      "pi",
-    "twoPi",     "process",   "Processor", "isFinite"};
+    "twoPi",     "process",   "Processor", "isFinite", "delay"};
 
 bool reserved(string_view name) {
     if (builtin(name)) return true;
@@ -600,6 +600,8 @@ class Parser {
             v.reg = emit(at, {Fn::Const, 0, 0, 0, 6.28318530717958647692});
         } else if (auto r = lookup(word)) {
             v.reg = *r;
+        } else if (word == "delay") {
+            fail(at, "'delay' is a function", "call it: delay(in, seconds, 0.1)");
         } else if (builtin(word)) {
             fail(at, "'" + word + "' is a function", "call it: " + word + "(x)");
         } else {
@@ -618,6 +620,7 @@ class Parser {
         return std::nullopt;
     }
     Value call(SourceLoc at, const string& word) {
+        if (word == "delay") return delay(at);
         const auto* b = builtin(word);
         if (!b) {
             if (word == "isFinite")
@@ -625,7 +628,7 @@ class Parser {
             fail(at, "unknown function '" + word + "'",
                  "available: sin cos tan asin acos atan atan2 sinh cosh tanh exp exp2 log log2 "
                  "log10 pow sqrt cbrt floor ceil trunc round fmod hypot abs min max clamp lerp "
-                 "sign mtof ftom");
+                 "sign mtof ftom delay");
         }
         if (++depth_ > Component::kMaxDepth)
             fail(at, "expression nests too deeply", "split it with const double locals");
@@ -661,6 +664,47 @@ class Parser {
         }
         v.text += ")";
         v.reg = emit(at, in);
+        return v;
+    }
+
+    // delay(in, seconds, maxSeconds): its own lane of delay memory, read
+    // `seconds` back (at most the literal maxSeconds) before `in` is pushed.
+    Value delay(SourceLoc at) {
+        if (static_cast<int>(c_.delays.size()) == Component::kMaxDelays)
+            fail(at, "too many delays",
+                 "a component calls delay at most 8 times; each call keeps its own line");
+        if (++depth_ > Component::kMaxDepth)
+            fail(at, "expression nests too deeply", "split it with const double locals");
+        advance();  // (
+        const auto arguments = [&](std::size_t found) {
+            fail(tok_.loc, "delay takes 3 arguments, not " + std::to_string(found),
+                 "write delay(in, seconds, maxSeconds), maxSeconds a number like 0.1");
+        };
+        if (isPunct(")")) arguments(0);
+        const auto input = expr();
+        if (!isPunct(",")) arguments(1);
+        advance();
+        const auto seconds = expr();
+        if (!isPunct(",")) arguments(2);
+        advance();
+        const auto limitAt = tok_.loc;
+        if (tok_.kind != Tok::Number)
+            fail(limitAt, "delay's maxSeconds must be a number literal",
+                 "write the longest delay in seconds, like 0.1, up to 0.25");
+        const double most = tok_.value;
+        if (!(most > 0.0) || most > Component::kMaxDelaySeconds)
+            fail(limitAt, "delay's maxSeconds must be above 0 and at most 0.25",
+                 "write the longest delay in seconds, like 0.1, up to 0.25");
+        advance();
+        if (isPunct(",")) arguments(4);
+        expect(")", "close the call with )");
+        --depth_;
+        const auto lane = static_cast<std::uint8_t>(c_.delays.size());
+        Value v;
+        v.text = "delay(" + input.text + ", " + seconds.text + ", " + real(most) + ")";
+        v.need = std::max(2 + input.need, 2 + seconds.need);
+        v.reg = emit(at, {Fn::Delay, input.reg, seconds.reg, lane, most});
+        c_.delays.push_back(most);
         return v;
     }
 
@@ -768,8 +812,27 @@ double apply(const Component::Instruction& in, const double* r) noexcept {
             return scalar::mtof(a, exp2Of);
         case Fn::Ftom:
             return scalar::ftom(a, log2Of);
+        case Fn::Delay:
+            break;  // needs the caller's lanes: see runDelay
     }
     return 0.0;
+}
+
+// Delay length in samples, the same arithmetic writeBody prints: bounded to
+// [0, maxSeconds * rate], and 0 when not finite.
+double delaySamples(double seconds, double most, double rate) noexcept {
+    const double s = scalar::max(scalar::min(seconds * rate, most * rate), 0.0);
+    return scalar::isFinite(s) ? s : 0.0;
+}
+
+double runDelay(const Component::Instruction& in, const double* r,
+                const Component::DelayLanes& lanes) noexcept {
+    const std::size_t lane = lanes.base + in.c;
+    const double out =
+        lanes.read(lanes.context, lane, delaySamples(r[in.b], in.value, r[Component::kRate]));
+    const double x = r[in.a];
+    lanes.push(lanes.context, lane, scalar::isFinite(x) ? x : 0.0);
+    return out;
 }
 
 bool identifier(string_view s) {
@@ -829,15 +892,24 @@ void Component::reset(std::span<double> state) const noexcept {
     for (std::size_t i = 0; i < n; ++i) state[i] = init[i];
 }
 
-double Component::step(std::span<double> state, std::span<const double> in,
-                       double sampleRate) const noexcept {
+double Component::step(std::span<double> state, std::span<const double> in, double sampleRate,
+                       const DelayLanes* lanes) const noexcept {
+    if (!delays.empty() && (!lanes || !lanes->read || !lanes->push)) {
+        // No delay memory to use: fail closed, as a non-finite sample would.
+        const auto fieldCount = std::min(state.size(), init.size());
+        for (std::size_t i = 0; i < fieldCount; ++i)
+            state[i] = scalar::abs(init[i]) < kTiny ? 0.0 : init[i];
+        return 0.0;
+    }
     std::array<double, kRegisters> r{};
     const auto inputCount = std::min(in.size(), inputs.size());
     for (std::size_t i = 0; i < inputCount; ++i) r[kInputBase + i] = in[i];
     const auto fieldCount = std::min(state.size(), init.size());
     for (std::size_t i = 0; i < fieldCount; ++i) r[kStateBase + i] = state[i];
     r[kRate] = sampleRate;
-    for (std::size_t i = 0; i < code.size(); ++i) r[kTempBase + i] = apply(code[i], r.data());
+    for (std::size_t i = 0; i < code.size(); ++i)
+        r[kTempBase + i] = code[i].fn == Fn::Delay ? runDelay(code[i], r.data(), *lanes)
+                                                   : apply(code[i], r.data());
     double out = r[result];
     bool ok = scalar::isFinite(out);
     for (std::size_t i = 0; i < fieldCount; ++i)
@@ -871,6 +943,12 @@ Result<std::string> Component::writeBody(const Names& names, std::string_view in
         if (!lvalue(s)) return bad("a state name is not an identifier or field path");
     if (std::any_of(indent.begin(), indent.end(), [](char ch) { return ch != ' ' && ch != '\t'; }))
         return bad("indent may hold only spaces and tabs");
+    if (!delays.empty()) {
+        if (names.delays.empty()) return bad("component uses delay but no delay memory is named");
+        if (!lvalue(names.delays)) return bad("delay memory is not an identifier or field path");
+        if (!lvalue(names.voice)) return bad("delay voice is not an identifier or field path");
+        if (names.delayBase > (std::size_t{1} << 30)) return bad("delay base lane is too large");
+    }
 
     const string& p = names.prefix;
     const auto ref = [&](int reg) -> string {
@@ -895,6 +973,18 @@ Result<std::string> Component::writeBody(const Names& names, std::string_view in
     for (std::size_t i = 0; i < code.size(); ++i) {
         const auto& in = code[i];
         if (in.fn == Fn::Const) continue;
+        if (in.fn == Fn::Delay) {
+            // Same order as step(): read this lane, then push into it.
+            const string lane = std::to_string(names.delayBase + in.c);
+            const string d = p + "d" + std::to_string(in.c);
+            const string a = ref(in.a), x = names.delays, v = names.voice;
+            line("const double " + d + " = max(min(" + ref(in.b) + " * " + p + "rate, " +
+                 real(in.value) + " * " + p + "rate), 0.0);");
+            line("const double " + p + std::to_string(i) + " = " + x + ".read(" + v + ", " + lane +
+                 ", isFinite(" + d + ") ? " + d + " : 0.0);");
+            line(x + ".push(" + v + ", " + lane + ", isFinite(" + a + ") ? " + a + " : 0.0);");
+            continue;
+        }
         const auto a = ref(in.a), b = ref(in.b), c = ref(in.c);
         string e;
         switch (in.fn) {

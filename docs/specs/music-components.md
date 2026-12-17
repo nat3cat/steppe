@@ -48,6 +48,7 @@ return     := "return" expr ";"
 expr       := sum;  sum := product (("+" | "-") product)*
 product    := sign (("*" | "/") sign)*;  sign := ("-" | "+") sign | atom
 atom       := number | Name | "rate" | "pi" | "twoPi" | function "(" args ")" | "(" expr ")"
+            | "delay" "(" expr "," expr "," number ")"
 number     := decimal digits with optional "." and exponent (no suffix, no hex)
 ```
 
@@ -60,13 +61,21 @@ number     := decimal digits with optional "." and exponent (no suffix, no hex)
 - Functions, with Script Player's meaning (`plugins/suite/runtime/include/supple/script.h`):
   `sin cos tan asin acos atan atan2 sinh cosh tanh exp exp2 log log2 log10 pow
   sqrt cbrt floor ceil trunc round fmod hypot abs min max clamp lerp sign mtof
-  ftom`. `abs`, `min`, `max`, `clamp`, `lerp` and `sign` are Script Player's
+  ftom`, and `delay` (below). `abs`, `min`, `max`, `clamp`, `lerp` and `sign` are Script Player's
   definitions (for example `clamp(x, lo, hi)` is `x < lo ? lo : (hi < x ? hi : x)`),
   not `std::`'s.
+- `delay(in, seconds, maxSeconds)` is a delay line. Each call in the text
+  is its own lane, however alike its arguments, numbered 0, 1, ... in
+  order of occurrence; `Component::delays` holds each lane's `maxSeconds`
+  in that order. `maxSeconds` is a plain number literal above 0 and at
+  most 0.25 (no sign, name or expression); `seconds` is any expression,
+  read every sample. Feedback goes through a state field:
+  `y = in + 0.5 * delay(y, t, 0.1);` delays the field's value from before
+  this sample.
 - Comments (`//`, `/* */`) are allowed anywhere whitespace is and are
   dropped. Comment text may be any bytes; everything else must be ASCII.
 - Names: letters, digits and `_`, at most 63 characters, not a C++ keyword,
-  not a function or constant above, not `process`, `Processor`, `isFinite`,
+  not a function or constant above, not `delay`, `process`, `Processor`, `isFinite`,
   and not starting with `__` or `_` plus a capital. Every name is declared
   once (struct, fields, inputs and locals share one namespace).
 
@@ -75,7 +84,9 @@ Rejected, each with a hint: `if`/`else`/loops/`switch`, comparisons, `?:`,
 preprocessor lines, other types (`float`, `int`, `auto`, `bool`), other
 methods, non-const locals, writes to inputs or locals, statements after
 `return`, unknown names and functions, wrong argument counts, number
-suffixes, hex and out-of-range literals, and any text after the closing `};`.
+suffixes, hex and out-of-range literals, a `delay` whose third argument is
+not a literal in (0, 0.25], a ninth `delay` call, and any text after the
+closing `};`.
 
 ### Limits
 
@@ -87,6 +98,8 @@ suffixes, hex and out-of-range literals, and any text after the closing `};`.
 | Instructions | 128 (`kMaxInstructions`): each operator, call and distinct constant counts once |
 | Nesting | 32 levels of parentheses, calls and signs (`kMaxDepth`), in the original and the canonical text |
 | Name length | 63 bytes (`kMaxName`) |
+| Delay calls | 0–8 (`kMaxDelays`), one lane each; each is one instruction of the 128 |
+| Delay length | `maxSeconds` in (0, 0.25] (`kMaxDelaySeconds`) per lane |
 
 The parser is a single bounded recursive-descent pass; it recurses only
 through nesting, which `kMaxDepth` bounds. There is no syntax tree to walk
@@ -95,12 +108,26 @@ afterwards.
 ## Meaning of one sample
 
 1. Inputs, the current state and `rate` are read.
-2. Statements run in order. A state field read after an assignment sees the
+2. Statements run in order. A `delay` call, where it occurs, first reads
+   its lane `samples` back, where `samples` is
+   `max(min(seconds * rate, maxSeconds * rate), 0)`, or 0 when that is not
+   finite; then it pushes `in` into the lane, or 0 when `in` is not finite.
+   So the lane's memory only ever holds finite values. How a read at
+   `samples` back is interpolated, and what an unfilled lane holds, is the
+   delay memory's contract, not the component's.
+   A state field read after an assignment sees the
    new value; all fields are stored together after `return` is computed, so
    `const double t = a; a = b; b = t;` swaps.
 3. If the returned value or any written field is not finite, the output is
    `0` and *every* field returns to its initial value.
 4. Then any field with magnitude below `1e-30` (`kTiny`) becomes exactly 0.
+
+A component with any `delay` needs delay memory supplied by the caller.
+Without it (`step` given no lanes, or lanes missing `read` or `push`) it
+fails closed: the output is 0 and every field returns to its initial value
+(then settles), and nothing is read or pushed. Steps 3 and 4 do not touch
+delay memory: a non-finite sample resets fields, but lanes keep what they
+held, including this sample's finite pushes.
 
 The interpreter (`Component::step`) and the body `writeBody` prints for
 Script Player perform the same operations in the same order: one
@@ -364,7 +391,11 @@ struct Component {
     // Registers: inputs 0..3, state 4..19, rate 20, instruction i writes 21 + i.
     static constexpr int kInputBase, kStateBase, kRate, kTempBase, kRegisters;
 
-    enum class Fn : std::uint8_t { Const, Add, Sub, Mul, Div, Neg, Sin, ..., Mtof, Ftom };
+    static constexpr int kMaxDelays = 8;
+    static constexpr double kMaxDelaySeconds = 0.25;
+
+    enum class Fn : std::uint8_t { Const, Add, Sub, Mul, Div, Neg, Sin, ..., Mtof, Ftom, Delay };
+    // Delay: a = input register, b = seconds register, c = lane, value = maxSeconds.
     struct Instruction { Fn fn; std::uint8_t a, b, c; double value; };
 
     std::string name;                 // struct name
@@ -375,11 +406,19 @@ struct Component {
     std::vector<Instruction> code;    // verified, straight-line
     std::vector<std::uint8_t> next;   // register with each field's new value
     std::uint8_t result;              // register returned
+    std::vector<double> delays;       // maxSeconds per lane, in order of occurrence
 
     bool operator==(const Component&) const;  // canonical text equality
     std::size_t instructionCount() const;
     void reset(std::span<double> state) const noexcept;
-    double step(std::span<double> state, std::span<const double> in, double rate) const noexcept;
+    struct DelayLanes {
+        void* context = nullptr;
+        double (*read)(void* context, std::size_t lane, double samples) noexcept = nullptr;
+        void (*push)(void* context, std::size_t lane, double value) noexcept = nullptr;
+        std::size_t base = 0;
+    };
+    double step(std::span<double> state, std::span<const double> in, double rate,
+                const DelayLanes* lanes = nullptr) const noexcept;
 
     struct Names {
         std::vector<std::string> inputs;  // one expression per input
@@ -387,6 +426,9 @@ struct Component {
         std::string rate = "rate";        // expression
         std::string prefix;               // identifier for generated temporaries
         std::string output;               // identifier the body declares
+        std::string delays;               // delay memory: ident(.ident)*, needed with delays
+        std::string voice = "v";          // first argument of read and push: ident(.ident)*
+        std::size_t delayBase = 0;        // lane of this use's first delay
     };
     Result<std::string> writeBody(const Names&, std::string_view indent = "") const;
     std::string luaLiteral() const;
@@ -397,7 +439,13 @@ Result<Component> parseComponent(std::string_view source);
 ```
 
 - `step` allocates nothing (a fixed register array on the stack) and is
-  `noexcept`. `state` holds `fields.size()` values and `in` holds
+  `noexcept`. At each delay call it calls `lanes->read(context, base + k,
+  samples)` and then `lanes->push(context, base + k, x)`, with `k` the
+  call's lane and the bounded `samples` and finite `x` of
+  [Meaning of one sample](#meaning-of-one-sample). Both are plain function
+  pointers with a context so the caller can reach its memory without
+  allocating; they must not allocate, block or throw either. A component
+  without delays never calls them. `state` holds `fields.size()` values and `in` holds
   `inputs.size()` values; extra entries are ignored, missing ones read as 0.
 - `writeBody` returns one statement per line, each prefixed with `indent`
   (spaces and tabs only). It declares `<prefix>in<k>` for each input,
@@ -413,7 +461,33 @@ Result<Component> parseComponent(std::string_view source);
   identifiers, numbers, spaces, `. , + - * /` and matched `()` and `[]`, no
   comments, at most 512 bytes. State lvalues are dotted identifiers;
   `prefix` and `output` are identifiers. Anything else is refused.
+- For delay lane `k`, at the call's place among the instructions, the body
+  writes
+
+  ```cpp
+  const double <prefix>d<k> = max(min(<seconds> * <prefix>rate, <maxSeconds> * <prefix>rate), 0.0);
+  const double <prefix><i> = <delays>.read(<voice>, <lane>, isFinite(<prefix>d<k>) ? <prefix>d<k> : 0.0);
+  <delays>.push(<voice>, <lane>, isFinite(<in>) ? <in> : 0.0);
+  ```
+
+  where `<lane>` is `delayBase + k` printed as a decimal number, the same
+  arithmetic and order as `step`. A component with delays is refused
+  unless `delays` names the memory (a dotted identifier, as is `voice`)
+  and `delayBase` is at most 2^30. A component without delays ignores the
+  delay names and writes exactly the body it wrote before delays existed.
 
 The caller chooses a `prefix` unique per use so several components (or
 several uses of one) do not collide, and keeps each use's state in its own
-lvalues, reset with the field initial values at note start.
+lvalues, reset with the field initial values at note start. Likewise it
+gives each use its own `delayBase`, so its lanes `delayBase ..
+delayBase + delays.size() - 1` belong to no other use, and sizes each lane
+for `delays[k] * rate` samples back.
+
+### Delay integration status
+
+The component core above checks, runs and writes `delay`. Its callers do
+not yet supply delay memory: the offline renderer, components over
+buffers and the live instrument call `step` and `writeBody` without lanes
+or delay names. Until they do, a component with `delay` renders silence
+offline and over buffers, and the live instrument cannot write it. The
+plan cost (`componentWork()`) charges a delay call as one instruction.
