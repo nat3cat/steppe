@@ -115,7 +115,65 @@ void inlets(Stage& s, std::string_view op, const Value& in) {
     append(false);
     append(true);
 }
+
+// Read defensively: the component fields are newer than the rest of a row.
+std::optional<Component> readComponent(const Value& row) {
+    const auto* c = row.find("component");
+    if (!c || !c->isObject()) return std::nullopt;
+    const auto count = [&](const char* key) {
+        const auto* x = c->find(key);
+        return x && x->isNumber() ? static_cast<int>(std::max<std::int64_t>(0, x->asInt())) : 0;
+    };
+    Component result;
+    result.name = str(*c, "name");
+    if (result.name.empty()) result.name = str(row, "label");
+    result.source = str(*c, "source");
+    result.states = count("states");
+    result.instructions = count("instructions");
+    result.cost = count("cost");
+    if (const auto* names = c->find("inputs"); names && names->isArray())
+        for (const auto& n : names->asArray())
+            result.inputs.push_back(n.isString() ? n.asString() : std::string());
+    const auto* inputs = row.find("inputs");
+    const auto n = std::max(result.inputs.size(),
+                            inputs && inputs->isArray() ? inputs->size() : std::size_t{0});
+    for (std::size_t i = 0; i < n; ++i) {
+        const Value* in =
+            inputs && inputs->isArray() && i < inputs->size() ? &inputs->at(i) : nullptr;
+        std::string name = i < result.inputs.size() ? result.inputs[i] : std::string();
+        if (name.empty() && in) name = str(*in, "name");
+        if (name.empty()) name = "Input " + std::to_string(i + 1);
+        std::string text = name;
+        const auto* value = in ? in->find("value") : nullptr;
+        if (value && value->isNumber()) {
+            text += "  " + reading(value->asDouble());
+            if (const auto* right = in->find("right"); right && right->isNumber())
+                text += " / " + reading(right->asDouble());
+            if (const auto unit = str(*in, "unit"); !unit.empty()) text += " " + unit;
+        } else if (!in) {
+            text += "  unconnected";
+        }
+        if (const auto* site = in ? in->find("source") : nullptr; site && site->isObject()) {
+            auto from = operationName(str(*site, "op"));
+            if (from.empty()) from = str(*site, "label");
+            if (!from.empty()) text += "  ← " + from;
+            if (const auto* line = site->find("line"); line && line->isNumber() && line->asInt())
+                text += " L" + std::to_string(line->asInt());
+        }
+        result.connections.push_back(std::move(text));
+    }
+    return result;
+}
 }  // namespace
+
+std::string Component::summary() const { return "C++    ·    " + stats(); }
+std::string Component::stats() const {
+    std::string text = std::to_string(states) + (states == 1 ? " state" : " states");
+    text += "    ·    " + std::to_string(instructions) +
+            (instructions == 1 ? " instruction" : " instructions");
+    text += "    ·    Cost " + std::to_string(cost);
+    return text;
+}
 
 std::string Wire::description() const {
     std::string result = port;
@@ -133,6 +191,10 @@ Stage readStage(const Value& v) {
     if (op == "knob") s.controls.push_back(str(v, "label"));
     s.name = operationName(op);
     if (s.name.empty()) s.name = str(v, "label");
+    if (op == "component") {
+        s.component = readComponent(v);
+        if (s.name.empty() && s.component) s.name = s.component->name;
+    }
     if (const auto* weights = v.find("harmonics")) {
         for (const auto& pair : weights->asArray()) {
             const auto& level = *pair.find("level");
@@ -194,6 +256,7 @@ Stage readStage(const Value& v) {
             s.bins.push_back({b.at(0).asDouble(), b.at(1).asDouble(), b.at(2).asDouble()});
     if (!s.muteA.empty()) s.context = "A + B";
     if (!s.muteA.empty() && str(v, "op") == "sub") s.context = "A − B";
+    if (s.component) s.context = "C++";
     if (s.output && s.context.empty()) s.context = "Output";
     return s;
 }

@@ -6,6 +6,10 @@
 #include "supple/json/value.h"
 #include "supple/ui/widgets.h"
 
+namespace supple::ui {
+class TextArea;
+}
+
 namespace supple::gui {
 namespace music_ui {
 class HarmonicDrawing;
@@ -27,6 +31,10 @@ class MusicInside final : public ui::Node {
     bool onKey(const ui::KeyEvent& e) override;
     ui::Node* list() const;
     bool detail() const;
+    // The canonical C++ of the selected component, read-only, in place of
+    // the list. It closes, or follows the selection, rather than show
+    // another stage's text.
+    bool readingSource() const;
     int first() const;
     void reset();
     void pending(bool sameStrike = false);
@@ -53,7 +61,16 @@ class MusicInside final : public ui::Node {
     ui::Label *title_, *count_, *info_;
     ui::Button *details_, *back_, *next_, *dry_, *tap_, *without_, *second_, *line_;
     ui::Node *controls_, *choices_;
-    ui::Button *change_, *use_, *zoom_, *wires_, *previous_, *knobs_;
+    ui::Button *change_, *use_, *zoom_, *wires_, *previous_, *knobs_, *source_;
+    ui::Node* component_;
+    ui::Label *componentTitle_, *componentStats_, *componentInputs_;
+    ui::TextArea* code_;
+    std::string sourceId_, sourceText_;
+    std::size_t sourceCaret_ = 0;
+    void openSource();
+    void closeSource();
+    void syncSource();
+    bool sourceKey(const ui::KeyEvent& e);
     std::array<ui::Button*, 4> options_{};
     int selected_ = 0;
     std::string comparison_;

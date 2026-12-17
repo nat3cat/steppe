@@ -11,6 +11,7 @@
 #include "music_signals.h"
 #include "music_widgets.h"
 #include "supple/ui/root.h"
+#include "supple/ui/text_area.h"
 
 namespace supple::gui {
 namespace {
@@ -116,6 +117,7 @@ std::string MusicInside::Stages::valueText() const {
     const bool atCursor = close && cursor < 0 && (now < 0 || now > 1);
     const double t = cursor >= 0 ? cursor : std::clamp(now, 0., 1.);
     std::string info = s->name;
+    if (s->component) info += "    ·    " + s->component->summary();
     if (!s->inputs.empty()) info += "    " + s->inputs;
     if (s->uses > 1) info += "    ·    Used " + std::to_string(s->uses) + " times";
     if (!s->bins.empty()) {
@@ -299,6 +301,7 @@ bool MusicInside::Stages::onPointer(const ui::PointerEvent& e) {
 // Handle the path's shortcuts even with a footer button focused. While
 // measuring they stay here instead of reaching transport and project actions.
 bool MusicInside::onKey(const ui::KeyEvent& e) {
+    if (component_->visible) return sourceKey(e);
     if (!drawing_->visible) return stages_->key(e);
     if (e.mods) return false;
     switch (e.key) {
@@ -366,6 +369,10 @@ bool MusicInside::Stages::key(const ui::KeyEvent& e) {
     }
     if (e.key == SDLK_F) {
         if (!e.repeat) pane.choose();
+        return true;
+    }
+    if (e.key == SDLK_C) {
+        if (!e.repeat) pane.openSource();
         return true;
     }
     if (wiring) {
@@ -478,6 +485,23 @@ MusicInside::MusicInside() : Node("music.trace") {
         interrupted();
         hear(drawing_->changed() ? 1 : 0);
     };
+    component_ = &emplace<ui::Node>("music.trace.component");
+    component_->layout.dir = Dir::Column;
+    component_->layout.gap = 3;
+    component_->visible = false;
+    componentTitle_ = &label(*component_, "music.trace.component.title", "", true);
+    componentStats_ = &label(*component_, "music.trace.component.stats", "");
+    componentInputs_ = &label(*component_, "music.trace.component.inputs", "");
+    for (auto* l : {componentTitle_, componentStats_, componentInputs_})
+        l->layout.height = SizeRule::fixed(18);
+    code_ = &component_->emplace<ui::TextArea>("music.trace.component.source");
+    code_->readOnly = true;
+    code_->layout.minHeight = 40;
+    code_->hint.name = "Read only    ·    C or Escape returns to the signals";
+    code_->onCancel = [this] {
+        closeSource();
+        update();
+    };
     info_ = &label(*this, "music.trace.info", "");
     info_->layout.height = SizeRule::fixed(18);
     auto& footer = row(*this, "music.trace.controls", 28, 6);
@@ -493,6 +517,14 @@ MusicInside::MusicInside() : Node("music.trace") {
     second_->hint.name = "B    Listen to the whole note with only this use of B muted";
     change_ = &button(footer, "music.trace.change", "Try wave…", [this] { choose(); }, 112);
     change_->hint.name = "F    Compare sounds on this strike. Use one in the draft if you like it.";
+    source_ = &button(
+        footer, "music.trace.source", "C++ source",
+        [this] {
+            component_->visible ? closeSource() : openSource();
+            update();
+        },
+        104);
+    source_->hint.name = "C    Read this component's C++ source";
     controls_ = &footer;
     choices_ = &row(*this, "music.trace.choices", 28, 5);
     choices_->visible = false;
@@ -515,13 +547,16 @@ MusicInside::MusicInside() : Node("music.trace") {
 
 ui::Node* MusicInside::list() const {
     if (drawing_->visible) return drawing_;
+    if (component_->visible) return code_;
     return stages_;
 }
 bool MusicInside::detail() const { return stages_->detail; }
+bool MusicInside::readingSource() const { return component_->visible; }
 int MusicInside::first() const { return stages_->first; }
 
 void MusicInside::reset() {
     leave();
+    closeSource();
     auto& v = *stages_;
     v.selected = v.hover = -1;
     v.wiring = false;
@@ -553,6 +588,7 @@ void MusicInside::showKnobs() {
 void MusicInside::wiring() {
     auto& v = *stages_;
     if (v.pending || !v.current()) return;
+    closeSource();
     v.wiring = !v.wiring;
     v.map = {};
     v.trail.clear();
@@ -740,6 +776,7 @@ void MusicInside::move(int page) {
 void MusicInside::choose() {
     const auto* row = stages_->current();
     if (!row || stages_->pending) return;
+    closeSource();
     if (!row->levels.empty()) {
         drawing_->begin(*row);
         show(*stages_, false);
@@ -936,18 +973,25 @@ void MusicInside::jump() {
 }
 
 void MusicInside::update() {
+    syncSource();
     const auto& v = *stages_;
     const auto* s = v.current();
     const bool ready = s && !v.pending;
     const bool shaping = drawing_->visible;
-    show(*knobs_, v.wiring && !shaping);
+    const bool reading = component_->visible;
+    show(*source_, reading || (s && s->component));
+    enable(*source_, reading || ready);
+    source_->setText(reading ? "Signals" : "C++ source");
+    source_->hint.name =
+        reading ? "C    Return to the signals" : "C    Read this component's C++ source";
+    show(*knobs_, v.wiring && !shaping && !reading);
     show(*wires_, !shaping);
-    show(*zoom_, !shaping);
+    show(*zoom_, !shaping && !reading);
     enable(*knobs_, v.wiring && ready && !v.knobs().empty());
-    show(*previous_, v.wiring && !v.trail.empty() && !shaping);
+    show(*previous_, v.wiring && !v.trail.empty() && !shaping && !reading);
     enable(*previous_, ready && !v.trail.empty());
     show(*count_, !v.wiring || shaping);
-    show(*details_, !v.wiring && !shaping);
+    show(*details_, !v.wiring && !shaping && !reading);
     enable(*wires_, ready);
     wires_->setText(v.wiring ? "List" : "Wires");
     wires_->hint.name = v.wiring ? "W    Show this signal in the list"
@@ -962,8 +1006,8 @@ void MusicInside::update() {
     enable(*details_, !v.pending && s);
     details_->setText(v.detail ? "Sound path" : "All steps");
     const bool paged = v.total > kPage;
-    show(*back_, paged && !v.wiring && !shaping);
-    show(*next_, paged && !v.wiring && !shaping);
+    show(*back_, paged && !v.wiring && !shaping && !reading);
+    show(*next_, paged && !v.wiring && !shaping && !reading);
     enable(*back_, !v.pending && v.first > 1);
     enable(*next_, !v.pending && v.first + kPage <= v.total);
     std::string count;
@@ -1005,6 +1049,103 @@ void MusicInside::update() {
     }
     info_->setText(choices_->visible ? comparison_ : v.pending ? v.message : v.valueText());
     info_->hint.name = comparison_;
+}
+
+void MusicInside::openSource() {
+    const auto* s = stages_->current();
+    if (!s || !s->component || stages_->pending || drawing_->visible) return;
+    leave();
+    show(*stages_, false);
+    show(*component_, true);
+    sourceId_.clear();  // a fresh look starts at the top
+    update();
+    if (root()) root()->focus(code_);
+}
+
+void MusicInside::closeSource() {
+    if (!component_->visible) return;
+    const bool owned =
+        root() && root()->focused() && (root()->focused() == code_ || root()->focused() == source_);
+    show(*component_, false);
+    show(*stages_, true);
+    code_->setText({});
+    sourceId_.clear();
+    sourceText_.clear();
+    sourceCaret_ = 0;
+    if (owned) root()->focus(stages_);
+    stages_->invalidate();
+}
+
+// Never leave one stage's text under another's name. While measuring the text
+// is cleared; the same stage with the same source gets its caret back.
+void MusicInside::syncSource() {
+    if (!component_->visible) return;
+    const auto& v = *stages_;
+    const auto* s = v.current();
+    if (v.pending) {
+        if (!code_->text().empty()) sourceCaret_ = code_->caret();
+        code_->setText({});
+        componentTitle_->setText(v.message.empty() ? "Measuring the strike…" : v.message);
+        componentStats_->setText({});
+        componentInputs_->setText({});
+        componentInputs_->hint.name.clear();
+        return;
+    }
+    if (!s || !s->component) {
+        closeSource();
+        return;
+    }
+    const auto& c = *s->component;
+    const bool same = s->id == sourceId_ && c.source == sourceText_;
+    if (!same || code_->text() != c.source) {
+        code_->setText(c.source);
+        code_->setCaret(same ? std::min(sourceCaret_, c.source.size()) : 0);
+        sourceId_ = s->id;
+        sourceText_ = c.source;
+        sourceCaret_ = code_->caret();
+    }
+    std::string title = c.name + "    ·    C++ component";
+    if (s->line) title += "    ·    Called on line " + std::to_string(s->line);
+    componentTitle_->setText(std::move(title));
+    componentStats_->setText(c.stats());
+    std::string inputs;
+    for (const auto& connection : c.connections) {
+        if (!inputs.empty()) inputs += "    ·    ";
+        inputs += connection;
+    }
+    if (inputs.empty()) inputs = "No inputs";
+    componentInputs_->hint.name = inputs;
+    componentInputs_->setText(std::move(inputs));
+    code_->hint.name = c.name + " C++ source, read only    ·    C or Escape returns to the signals";
+}
+
+// Reading keeps the strike's listening keys. Keys that would change a hidden
+// view stay here; W shows the component's wires.
+bool MusicInside::sourceKey(const ui::KeyEvent& e) {
+    if (e.mods) return false;
+    switch (e.key) {
+        case SDLK_C:
+        case SDLK_ESCAPE:
+            if (!e.repeat) closeSource();
+            update();
+            return true;
+        case SDLK_W:
+            if (!e.repeat) {
+                closeSource();
+                if (!stages_->wiring) wiring();
+                update();
+            }
+            return true;
+        case SDLK_Z:
+        case SDLK_F:
+        case SDLK_K:
+        case SDLK_LEFTBRACKET:
+        case SDLK_RIGHTBRACKET:
+        case SDLK_BACKSPACE:
+            return true;
+        default:
+            return stages_->key(e);
+    }
 }
 
 }  // namespace supple::gui

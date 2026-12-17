@@ -4,6 +4,7 @@
 #pragma once
 #include "music_widgets.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,16 @@ struct Wire {
 struct Bin {
     double low, high, first;
 };
+// A C++ component written in the score. `source` is the canonical text the
+// trace returns, kept byte for byte. `connections` describes each named input
+// in declaration order: its reading and, when known, the stage feeding it.
+struct Component {
+    std::string name, source;
+    std::vector<std::string> inputs, connections;
+    int states = 0, instructions = 0, cost = 0;
+    std::string summary() const;  // "C++" and stats()
+    std::string stats() const;    // states, instructions and cost
+};
 struct Stage {
     std::string id, name, context, a, b, muteA, muteB, unit, inputs;
     bool sound = false, listen = false, bypass = false, output = false;
@@ -31,6 +42,7 @@ struct Stage {
     int step = 0;
     std::vector<Wire> incoming, outgoing;
     std::vector<std::string> controls;
+    std::optional<Component> component;
 };
 
 std::string db(double x);

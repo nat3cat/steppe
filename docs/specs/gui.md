@@ -3056,6 +3056,21 @@ to the stages with the current one selected. Following wires is silent.
 Viewing a comparison in **Wires** keeps it open. Following a connection
 from it ends the comparison and follows the corresponding written wire.
 
+A `component` stage is a C++ processor written in the score. Name its
+row by the stage `label` and mark it **C++**. Selecting it shows its
+state count, instruction count and cost after the name. Its source line
+is the Lua call. **C++ source** (C) replaces the list or wires with a
+read-only reader. Show the name, call line, counts and each declared
+input with its reading and upstream stage. Below, show the canonical
+`component.source` byte for byte in a scrolling monospace viewer with
+line numbers. It accepts focus, caret movement, selection and copy but
+not edits. Space, D, A, B and the **Line** button keep playing and
+locating the stage. W shows its wires and C or Escape returns to the
+previous view. Zoom, paging and changes are unavailable in the reader.
+Clear the text while measuring. Restore the caret only for the same
+stage ID and source. Moving to another component shows that source. Any
+other selection closes the reader.
+
 Right-click an input or press K with it highlighted to list the knobs
 that feed it. With no input highlighted **Knobs…** lists those behind
 the whole stage. Choosing a name scrolls its slider into view and
