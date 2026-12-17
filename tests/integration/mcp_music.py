@@ -15,8 +15,8 @@ from processes import stop
 
 # Each kind of example has its own Lua fence. The minimums are the current
 # totals across all guides, so a dropped chapter or a broken fence fails here.
-FENCES = {"score": ("```", 17), "gesture": ("~~~", 1),
-          "material": ("~~~~", 3), "part": ("~~~~~", 1)}
+FENCES = {"score": ("```", 19), "gesture": ("~~~", 1),
+          "material": ("~~~~", 4), "part": ("~~~~~", 1)}
 
 
 def guides():

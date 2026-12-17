@@ -58,11 +58,24 @@ Pass a buffer instead of a signal and the same function filters data:
 This is the way to run a recurrence (IIR filter, envelope follower,
 feedback comb) over a recording or a computed array.
 
-```lua
+Choose a recording as input. This score sweeps a filter up through it
+and uses the original loudness to shape the result.
+
+~~~~lua
+local soft = component [[
+struct OnePole : Processor {
+    double y = 0;
+    double process(double in, double hz) {
+        const double g = 1 - exp(-6.283185307179586 * clamp(hz, 1, 0.49 * rate) / rate);
+        y += g * (in - y);
+        return y;
+    }
+};]]
 local x = buffer.input(0)
 local smooth = soft(x:abs(), 20)        -- envelope follower
 local swept = soft(x, buffer.linspace(200, 4000, #x):with_rate(x:rate()))
-```
+emit((swept * smooth):normalize(.5):play(t), 0, beats, 1)
+~~~~
 
 Numbers repeat for every frame. Buffers must be real and share one
 length and rate, and signals cannot be mixed in: `soft(x, saw(220))`
