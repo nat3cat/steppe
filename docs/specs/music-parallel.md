@@ -52,9 +52,10 @@ wins even if a later note failed first in time.
 - **Scratch memory.** Notes rendered ahead of their turn (the ready queue)
   may hold at most `max(64 MiB, output bytes)`, where output bytes are
   `frames × channels × 4` and channels are 2, or 4 with a separate send.
-  At the 12,000,000-frame render limit this is 192 MiB with sends. A helper
+  At the Interactive limit this is 192 MB with sends. Background and Extended
+  cap the queue at 256 MiB. A helper
   waits for the mixdown before claiming a note that would exceed the
-  budget; a single note larger than the budget still renders, alone.
+  budget. A note larger than the budget makes the score render serially.
 - **Allocations.** One `Rendered` per note, and each channel allocated once,
   zeroed, at the note's length. No temporary channel vectors are copied.
 - **Threads.** Helpers are started per render and joined before `render()`

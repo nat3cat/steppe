@@ -142,15 +142,15 @@ created a buffer or charged buffer work, and leave it out otherwise:
 | Field | Meaning |
 | --- | --- |
 | `created` | buffers produced, including garbage |
-| `work`, `work_limit` | charged units and `kBufferWork` |
-| `memory_limit` | `kBufferBytes` of live buffer values |
+| `work`, `work_limit` | charged units and the selected profile’s work limit |
+| `memory_limit` | live buffer bytes allowed by the selected profile |
 | `play_limit` | `kBufferPlays` |
 | `played` | one `{line, frames, sample_rate, seconds, peak, rms}` per played buffer, in order of first `play` |
 | `offline_only` | `true` when anything is played: those voices render offline only |
 | `live` | present with `offline_only`: a one-line reminder that `music.instrument` refuses only the playing voices |
 
 Every number is finite (a non-finite statistic would be `null`), and the
-object repeats exactly for the same source, seed and input.
+object repeats exactly for the same profile, source, seed and input.
 `BufferStats::peakBytes` and `collections` follow Lua's collector, whose
 timing can vary with its per-state string hash seed, so commands do not
 report them.
@@ -183,6 +183,12 @@ Per compilation, checked **before** each operation allocates or computes:
 
 The Lua budgets (8 MiB heap, 2 million instructions) still apply to the
 script around the buffers.
+
+These are the Interactive figures. The Background and Extended
+[execution profiles](music-code.md#execution-profiles) raise live memory to
+512 MiB and work to 12 billion units (the messages name the profile's
+figures); the per-buffer sizes and `buffer.render`'s 12,000,000 frames stay
+the same.
 
 ## Errors
 

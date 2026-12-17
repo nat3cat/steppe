@@ -358,7 +358,7 @@ Schema<Check> buildCheck() {
           "Playable keys of sparse by_key voices.");
     add(b, "node_samples", &Check::nodeSamples, "Work of this score.");
     add(b, "render_budget", &Check::renderBudget, "Work allowed for a render.");
-    add(b, "renderable", &Check::renderable, "Preview and audio write can render it.");
+    add(b, "renderable", &Check::renderable, "Fits the interactive limits for audio rendering.");
     auto cost = schema::object<VoiceCost>("music_voice_cost");
     add(cost, "instrument", &VoiceCost::instrument, "Voice.");
     add(cost, "line", &VoiceCost::line, "Source line.");

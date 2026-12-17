@@ -81,6 +81,10 @@ std::string choices() {
             "or lane. Choose at most one of them, with event or key. loop needs play. "
             "include_audio goes with neither play nor job. ";
     if constexpr (kHas<A, mc::MidiArgs>) out += "code_lanes needs edits=keep. ";
+    if constexpr (kHas<A, mc::ProfileArgs>)
+        out += std::is_same_v<A, mc::PreviewArgs>
+                   ? "A background or extended profile needs job, and no mix or lane. "
+                   : "A background or extended profile needs job and no lane. ";
     if constexpr (std::is_same_v<A, mc::InstrumentArgs>)
         out +=
             "target fx needs fx and fx_hash and no item. path goes with target file, "
@@ -99,8 +103,10 @@ schema::Schema<A> argsSchema(const Owners* owners = nullptr) {
     auto builder = schema::object<A>("music_args");
     builder.doc(choices<A>());
     builder.field("source", own<A>(&Code::source),
-                  schema::string().minLength(1).maxLength(65536).doc(
-                      "Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)"));
+                  schema::string()
+                      .minLength(1)
+                      .maxLength(music::kSourceBytes)
+                      .doc("Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)"));
     builder.field("patch", own<A>(&Code::patch),
                   schema::arrayOf(music_code::replacementSchema())
                       .minItems(1)
@@ -367,6 +373,16 @@ schema::Schema<A> argsSchema(const Owners* owners = nullptr) {
                        "Audition in memory on the running device. No file or inline data."))
             .defaultValue(false);
     }
+    if constexpr (kHas<A, mc::ProfileArgs>)
+        builder.field(
+            "profile", own<A>(&mc::ProfileArgs::profile),
+            schema::enumeration<music::Profile>({{music::Profile::Interactive, "interactive"},
+                                                 {music::Profile::Background, "background"},
+                                                 {music::Profile::Extended, "extended"}})
+                .doc("Limits for a job (default interactive). background allows about "
+                     "100x the Lua, 20x the render work and 4x the buffer memory. "
+                     "extended also allows items up to 300 s. Writes always use "
+                     "interactive."));
     builder.field("job", own<A>(&Code::job)).defaultValue(false);
     if (owners) {
         const auto mine = argsSchema<A>().jsonSchema();
@@ -441,7 +457,7 @@ mr::Keyboard describeKeyboard(const music::Keyboard& keys) {
 // depends only on the source, seed and input: peak live bytes and forced
 // collections follow the Lua collector, whose timing can vary with the
 // per-state string hash seed, so they stay out of answers that agents diff.
-mr::Buffers describeBuffers(const music::Score& score) {
+mr::Buffers describeBuffers(const music::Score& score, const music::Budget& limits) {
     const auto& stats = score.bufferStats;
     mr::Buffers out;
     for (const auto& use : score.buffers) {
@@ -452,8 +468,8 @@ mr::Buffers describeBuffers(const music::Score& score) {
     }
     out.created = static_cast<std::int64_t>(stats.created);
     out.work = static_cast<std::int64_t>(stats.work);
-    out.workLimit = static_cast<std::int64_t>(music::kBufferWork);
-    out.memoryLimit = static_cast<std::int64_t>(music::kBufferBytes);
+    out.workLimit = static_cast<std::int64_t>(limits.bufferWork);
+    out.memoryLimit = static_cast<std::int64_t>(limits.bufferBytes);
     out.playLimit = static_cast<std::int64_t>(music::kBufferPlays);
     out.offlineOnly = !score.buffers.empty();
     if (!score.buffers.empty())
@@ -462,7 +478,7 @@ mr::Buffers describeBuffers(const music::Score& score) {
 }
 
 template <class Report>
-Status describe(Report& out, const Request& work, const music::Score& score,
+Status describe(Report& out, const Request& work, const music::Score& score, music::Profile profile,
                 std::optional<double> at, bool outline = false) {
     out.kind = score.midi ? "midi" : "audio";
     out.position = work.position;
@@ -497,7 +513,7 @@ Status describe(Report& out, const Request& work, const music::Score& score,
         out.input = std::move(*input);
     }
     if (!score.buffers.empty() || score.bufferStats.created || score.bufferStats.work)
-        out.buffers = describeBuffers(score);
+        out.buffers = describeBuffers(score, music::budgetFor(profile));
     if (work.lane) {
         auto lane = Value::object();
         music_code::describeCurve(lane, work, score, at, outline);
@@ -567,9 +583,9 @@ struct Compiled {
 };
 
 Result<Compiled> compiled(Request& work, const ScoreSpec& spec, Operation op,
-                          const Cancelled& cancelled) {
+                          const Cancelled& cancelled, bool* writable = nullptr) {
     music::StageEdit stageEdit;
-    auto program = music_code::compileScore(work, spec, op, cancelled, &stageEdit);
+    auto program = music_code::compileScore(work, spec, op, cancelled, &stageEdit, writable);
     if (!program) return program.error();
     const auto& score = program->score();
     Output output;
@@ -688,11 +704,13 @@ Result<Output> run(Request& work, const mc::InstrumentArgs& args, const ScoreSpe
 
 Result<Output> run(Request& work, const mc::CheckArgs& args, const ScoreSpec& spec,
                    const Cancelled& cancelled = {}) {
-    auto c = compiled(work, spec, Operation::Check, cancelled);
+    // Under a larger profile, whether Interactive also accepts the score.
+    bool writable = true;
+    auto c = compiled(work, spec, Operation::Check, cancelled, &writable);
     if (!c) return c.error();
     const auto& score = c->program.score();
     mr::Check report;
-    SUPPLE_TRY(describe(report, work, score, args.at, args.outline));
+    SUPPLE_TRY(describe(report, work, score, spec.profile, args.at, args.outline));
     if (args.includeSource) report.source = work.recipe.source;
     if (score.report.size()) {
         report.report = score.report;
@@ -715,9 +733,11 @@ Result<Output> run(Request& work, const mc::CheckArgs& args, const ScoreSpec& sp
     if (!score.instrumentMaterial.empty()) report.instrumentMaterial = score.instrumentMaterial;
     if (!score.instrumentKeys.empty()) report.instrumentKeys = score.instrumentKeys;
     report.nodeSamples = static_cast<std::int64_t>(score.work);
+    // Always the Interactive limits that a write uses, whatever profile this
+    // check ran under, including the Lua and buffer limits it evaluated with.
     report.renderBudget = static_cast<std::int64_t>(music::kWorkLimit);
-    report.renderable = score.work <= music::kWorkLimit && score.frames <= 12000000 &&
-                        (!score.events.empty() || score.midi);
+    report.renderable = writable && score.work <= music::kWorkLimit &&
+                        score.frames <= music::kMaxFrames && (!score.events.empty() || score.midi);
     for (const auto& cost : score.costs) {
         if (report.voiceCosts.size() == 32) break;
         report.voiceCosts.push_back({cost.instrument, cost.line, cost.events,
@@ -766,7 +786,7 @@ Result<Output> run(Request& work, const mc::PreviewArgs& args, const ScoreSpec& 
     const auto* event = spec.event();
     const auto* key = spec.key();
     mr::Preview report;
-    SUPPLE_TRY(describe(report, work, score, {}));
+    SUPPLE_TRY(describe(report, work, score, spec.profile, {}));
     const auto replacement = [](const auto& edit) {
         return std::vector<mr::Replacement>{
             {edit.at.line, edit.at.column, edit.before, edit.after}};
@@ -1155,23 +1175,17 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.summary = "Hear a Lua music score before editing, with inline audio.";
             command.errors.push_back({"audition.loop", "the audition would be truncated",
                                       "shorten the score or set loop false"});
-            command.description +=
-                "MP3 at 48 kHz by default. preview false gives project-rate float WAV. "
-                "Dry by default, with a neutral voice for MIDI. Try one instrument with key "
-                "and optional word, velocity, pressure and hold, without installing it. "
-                "With event, try a different word on that strike at its written touch and length. "
-                "Check word_edit.events before applying word_edit.patch to this score. A chord "
-                "or repeated bar can change several notes. Otherwise word_edit.reason explains. "
-                "For one event or key, use tap or without from music.trace to listen inside it. "
-                "listen_gain_db and dc_removed describe the audition treatment. "
-                "To hear the arrangement with "
-                "the proposed take, set mix true and give item, track or new_track. MIDI then "
-                "needs an instrument on the track. Give env or automation_item to hear a "
-                "drawing in the mix. No project edits. peak is linear before encoding. "
-                "include_audio "
-                "defaults to true except for jobs or play. Preview files go in renders/auditions. "
-                "With play true, audition the source on the running device instead. Stop with "
-                "audition.stop or replace with another audition.";
+            command.description =
+                "No project edits. See guides/music-code.md. Length in quarter beats (default 4). "
+                "Dry by default, with a neutral MIDI voice. For mix, MIDI needs a track "
+                "instrument. "
+                "Try a word on an event at its written touch. Check word_edit.events before "
+                "applying "
+                "the patch to chords or repeats. Use music.trace for tap and without. "
+                "Files in renders/auditions are 48 kHz MP3 or project-rate float WAV (preview "
+                "false). "
+                "Peak is linear before encoding. Inline audio defaults on except with job or play. "
+                "Follow jobs with job.get. Stop device playback with audition.stop.";
             command.examples = {
                 {"Audition a struck sine",
                  j(R"json({"source":"emit(sine(550)*decay(.16),0,1)","length":1})json"),

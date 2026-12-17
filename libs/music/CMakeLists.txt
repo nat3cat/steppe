@@ -4,6 +4,8 @@ supple_add_library(music-code
   SOURCES src/compile.cpp src/table_slots.cpp src/score.cpp src/words.cpp src/word_edit.cpp src/stage_edit.cpp src/harmonic_edit.cpp src/edits.cpp src/controllers.cpp src/midi_lanes.cpp src/phrase.cpp src/part.cpp src/input.cpp src/harmonics.cpp src/curve.cpp src/report.cpp src/render.cpp src/trace.cpp src/instrument.cpp src/voice_source.cpp src/buffer.cpp src/component.cpp src/component_lua.cpp src/lua_string.cpp src/standard.cpp
   DEPS supple::notation supple::timeline supple::audio-file supple::core-json
   PRIVATE_DEPS supple::lua supple::lua-source supple::core-analysis supple::product-info)
+# Execution profiles and the shared background memory pool.
+target_sources(music-code PRIVATE src/budget.cpp)
 # Use the same restricted C++ functions offline and inside live scripts.
 # Embed them with LF line endings so instrument IDs travel across platforms.
 function(music_oscillator_source file name)
@@ -58,6 +60,7 @@ supple_add_tests(music-code SOURCES tests/test_music.cpp tests/test_phrase.cpp t
 # so the music library does not link any plugin target.
 target_include_directories(music-code PRIVATE "${PROJECT_SOURCE_DIR}/plugins/suite/runtime/include")
 if(TARGET music-code.tests)
+  target_sources(music-code.tests PRIVATE tests/test_budget.cpp)
   target_include_directories(music-code.tests PRIVATE "${PROJECT_SOURCE_DIR}/plugins/suite/runtime/include")
 endif()
 

@@ -228,6 +228,86 @@ TEST_CASE("music: a failed check job keeps the editor's source location") {
     CHECK(status["error"]["line"].asInt() == 3);
 }
 
+TEST_CASE("music: a check or preview job can opt into a larger profile, writes cannot") {
+    Rig r;
+    // 260 s at the default 120 BPM and 48 kHz: past the 12000000-frame item.
+    constexpr auto kLong = R"json({"source":"play(sine(pitch)*decay(.2),0,'A4',1)",)json"
+                           R"json("length":520,"preview":false,"job":true)json";
+    const auto args = [&](std::string_view extra) {
+        return std::string(kLong) + std::string(extra) + "}";
+    };
+    const auto wait = [&](const Value& job) { return r.run("job.wait", json::writeCompact(job)); };
+    // The default is unchanged, and naming it needs no job.
+    auto plain = wait(r.run("music.preview", args("")));
+    CHECK(plain["status"] == "failed");
+    CHECK(plain["error"]["code"] == "music.length");
+    auto named = wait(r.run("music.preview", args(R"(,"profile":"interactive")")));
+    CHECK(named["error"]["code"] == "music.length");
+    CHECK(
+        r.call("music.check", R"json({"source":"emit(sine(220),0,1)","profile":"interactive"})json")
+            .ok());
+    auto background = wait(r.run("music.preview", args(R"(,"profile":"background")")));
+    CHECK(background["status"] == "failed");
+    CHECK(background["error"]["code"] == "music.length");
+    auto extended = wait(r.run("music.preview", args(R"(,"profile":"extended")")));
+    REQUIRE(extended["status"] == "done");
+    CHECK(extended["result"]["frames"].asInt() == 12480000);
+    CHECK(extended["result"]["seconds"].asDouble() == 260);
+    auto checked = wait(
+        r.run("music.check",
+              R"json({"source":"play(sine(pitch)*decay(.2),0,'A4',1)","length":520,"job":true,)json"
+              R"json("profile":"extended"})json"));
+    REQUIRE(checked["status"] == "done");
+    // The check still reports what a write could render.
+    CHECK(checked["result"]["renderable"] == false);
+
+    // More Lua than Interactive allows: a background check accepts the score
+    // but does not call it renderable, and a write still refuses it.
+    constexpr auto kBusy =
+        R"json("source":"local n=0 for i=1,3000000 do n=n+i end emit(sine(220),0,1)")json";
+    const auto busy = [&](std::string_view extra) {
+        return "{" + std::string(kBusy) + std::string(extra) + "}";
+    };
+    CHECK(requireError(r.call("music.check", busy(""))).code == "music.limit");
+    auto heavy = wait(r.run("music.check", busy(R"(,"job":true,"profile":"background")")));
+    REQUIRE(heavy["status"] == "done");
+    CHECK(heavy["result"]["renderable"] == false);
+    auto light = wait(r.run(
+        "music.check",
+        R"json({"source":"local x=buffer.ones(2) emit(sine(220),0,1)","job":true,"profile":"background"})json"));
+    REQUIRE(light["status"] == "done");
+    CHECK(light["result"]["renderable"] == true);
+    CHECK(light["result"]["buffers"]["work_limit"].asInt() == 12000000000LL);
+    CHECK(light["result"]["buffers"]["memory_limit"].asInt() == 512 * 1024 * 1024);
+    CHECK(requireError(r.call("music.write", busy(R"(,"track":"tr_1")"))).code == "music.limit");
+
+    // A larger profile needs a job, does not apply to a mix preview or a lane
+    // (always mixed, and written by music.automate under Interactive), and is
+    // not an argument of a write.
+    CHECK(requireError(r.call("music.preview",
+                              R"json({"source":"emit(sine(220),0,1)","profile":"extended"})json"))
+              .code == "music.profile");
+    CHECK(
+        requireError(r.call("music.preview",
+                            R"json({"track":"tr_1","source":"emit(sine(220),0,1)","mix":true,)json"
+                            R"json("profile":"background","job":true})json"))
+            .code == "music.profile");
+    for (const auto* command : {"music.preview", "music.check"})
+        CHECK(requireError(r.call(command,
+                                  R"json({"env":"en_1","source":"curve(0,0)","length":4,)json"
+                                  R"json("profile":"background","job":true})json"))
+                  .code == "music.profile");
+    CHECK_FALSE(r.call("music.write",
+                       R"json({"track":"tr_1","source":"emit(sine(220),0,1)","job":true,)json"
+                       R"json("profile":"extended"})json")
+                    .ok());
+    const auto invalid = requireError(
+        r.call("music.check", R"json({"source":"emit(sine(220),0,1)","profile":"fast"})json"));
+    CHECK(invalid.code == "command.invalid_args");
+    REQUIRE_FALSE(invalid.details.empty());
+    CHECK(invalid.details.front().code == "schema.enum");
+}
+
 TEST_CASE("music: jobs on different tracks survive a fader move and one another") {
     music_fixture::PendingJobs queued{2};
     Rig r(queued.options());

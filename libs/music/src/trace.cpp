@@ -278,7 +278,7 @@ Result<Selection> select(const Program& program, const Strike& strike) {
     return Selection{&plan, i, {}};
 }
 Status checkWork(const Path& path) {
-    if (path.frames < 1 || path.frames > 12000000 ||
+    if (path.frames < 1 || path.frames > kMaxFrames ||
         static_cast<std::uint64_t>(path.frames) * workPerFrame(path.view.nodes) > kWorkLimit)
         return Error("music.limit",
                      "strike exceeds the trace budget before repeated operations are shared",

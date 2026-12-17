@@ -19,6 +19,7 @@ inline constexpr const char* kSignal = "music.signal";
 
 struct Builder {
     const Context& context;
+    const Budget& budget;  // budgetFor(context.profile)
     std::string_view source;
     std::vector<std::size_t> lineStarts{0};
     struct Attack {
@@ -73,7 +74,7 @@ struct Builder {
     std::size_t spectrumFrames = 0, cycleWork = 0;
     int windows = 0, keyMaps = 0;
     std::size_t reportEntries = 0, reportBytes = 0;
-    int instructions = 0;
+    std::uint64_t instructions = 0;  // charged against budget.instructions
     int midiVoice = -1;
     struct Pedal {
         std::int64_t end;
@@ -111,7 +112,7 @@ struct Builder {
     } options;
     bool printReport = false;  // report "print" was created by print()
     Builder(const Context& c, std::string_view text, const std::function<bool()>& stop)
-        : context(c), source(text), random(c.seed), cancelled(stop) {
+        : context(c), budget(budgetFor(c.profile)), source(text), random(c.seed), cancelled(stop) {
         for (std::size_t i = 0; i < text.size(); ++i) {
             const auto ch = text[i];
             if (ch != '\n' && ch != '\r') continue;
@@ -123,6 +124,7 @@ struct Builder {
         phraseBudget.cancelled = stop;
         plan.seed = c.seed;
         plan.input = c.input;
+        plan.profile = c.profile;
     }
 
     double seconds(double beat) const {

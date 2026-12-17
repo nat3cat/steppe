@@ -582,7 +582,7 @@ Result<std::shared_ptr<detail::Plan>> detail::keyPlan(const Plan& plan, const Ke
     const auto gate = time::samplesAt(press.hold, rate);
     const auto frames = std::max(time::samplesAt(voice.sustainFor(press.key, plan.maps), rate),
                                  gate + time::samplesAt(std::max(.002, voice.release), rate));
-    if (frames > 12000000 || static_cast<std::uint64_t>(frames) * voice.work > kWorkLimit)
+    if (frames > kMaxFrames || static_cast<std::uint64_t>(frames) * voice.work > kWorkLimit)
         return Error("music.limit", "key plus release exceeds the preview budget", "/hold",
                      "shorten the hold or envelope, or simplify this voice");
     auto note = singleNote(plan, voice, plan.score.keyboards.at(string(name)), press.key,

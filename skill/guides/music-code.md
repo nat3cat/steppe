@@ -254,6 +254,8 @@ More in [Mixer lanes](music-code-lanes.md).
 
 A program has 64 KiB of source, 8 MiB of Lua memory (4096 bytes per string), 2,000,000 Lua instructions, 32,768 signal nodes, 1,024 nodes per voice, 32 named instruments, 64 controls, 16,384 events and 800,000,000 node-samples of rendering. An item is up to 4096 beats. A playable instrument fits in 192 nodes. The full table is in the [reference](music-code-reference.md#limits).
 
+Those are the interactive limits, which every write uses. To check or hear a bigger score first, run `music.check` or `music.preview` with `job: true` and `profile: "background"` (100x the Lua, 20x the rendering, 512 MiB of buffers) or `profile: "extended"` (also items up to 300 s at up to 192 kHz). Use these profiles for scores without lanes or mix. A check’s `renderable` still tells you whether an interactive audio write fits. `music.busy` means other large jobs hold the shared memory: retry when they finish.
+
 ## Common mistakes
 
 - **Using `knob()` where a Lua number is required.** Passing a `knob()` into `adsr()`, `echo()`, `room()`, beat positions, durations, loop bounds, or `math.*` fails. Use `control()` for score-time numbers and `knob()` inside signal expressions.

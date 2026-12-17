@@ -12,6 +12,8 @@
 // own errors, which are exceptions too.
 #include "buffer.h"
 
+#include "budget.h"
+
 #include <supple/dsp/dsp.h>
 #include <supple/dsp/kernels.h>
 #include <algorithm>
@@ -165,24 +167,27 @@ void admitBuffer(lua_State* L, double work, double bytes) {
     auto& b = builder(L);
     if (b.cancelled && b.cancelled()) bufferCancelled(L);
     work += 16;
-    if (!(work <= static_cast<double>(kBufferWork - b.bufferWork)))
-        bufferError(L, "music.limit", "buffer work limit reached (600 million units)",
+    // The profile's limits. Each buffer keeps the Interactive size (kMaxValues).
+    const auto limit = b.budget.bufferWork;
+    const auto memory = b.budget.bufferBytes;
+    if (!(work <= static_cast<double>(limit - b.bufferWork)))
+        bufferError(L, "music.limit", "buffer work limit reached (" + millions(limit) + " units)",
                     "use shorter buffers, fewer FFT frames or a smaller convolution. Place many "
                     "sounds in one long buffer with buffer.mix(length, {{b, at}, ...}), not with "
                     "pad and +");
     b.bufferWork += static_cast<std::uint64_t>(work);
-    if (!(bytes <= static_cast<double>(kBufferBytes)))
-        bufferError(L, "music.limit", "a buffer operation needs more than 128 MiB",
+    if (!(bytes <= static_cast<double>(memory)))
+        bufferError(L, "music.limit", "a buffer operation needs more than " + mebibytes(memory),
                     "slice the input or process it in shorter sections");
     const auto& ledger = *b.bufferLedger;
-    if (static_cast<double>(ledger.live) + bytes > static_cast<double>(kBufferBytes)) {
+    if (static_cast<double>(ledger.live) + bytes > static_cast<double>(memory)) {
         // Lua sees only a small handle. Collect unreachable buffers once
         // before refusing, so a loop that drops its old values keeps going.
         lua_gc(L, LUA_GCCOLLECT);
         ++b.bufferCollections;
     }
-    if (static_cast<double>(ledger.live) + bytes > static_cast<double>(kBufferBytes))
-        bufferError(L, "music.limit", "buffers alive at once would exceed 128 MiB",
+    if (static_cast<double>(ledger.live) + bytes > static_cast<double>(memory))
+        bufferError(L, "music.limit", "buffers alive at once would exceed " + mebibytes(memory),
                     "drop references to buffers you no longer need, or slice long recordings");
 }
 

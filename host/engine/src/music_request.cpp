@@ -163,6 +163,24 @@ Status destination(ScoreSpec& s, Operation op, const Places& p, const CodeArgs& 
     return {};
 }
 
+// A larger profile is for a background check or dry preview only. A mix,
+// and a lane, which is always mixed, keep the limits their write uses, so a
+// drawing's blocked report stays true of music.automate.
+Status profile(ScoreSpec& s, const ProfileArgs& a, bool job, bool mix, bool drawing) {
+    if (!a.profile || *a.profile == music::Profile::Interactive) return {};
+    if (!job)
+        return Error("music.profile", "a background or extended profile runs only as a job",
+                     "/profile", "set job true, or omit profile");
+    if (drawing)
+        return Error("music.profile", "a drawing uses the interactive profile", "/profile",
+                     "omit profile; music.automate writes under the interactive limits");
+    if (mix)
+        return Error("music.profile", "a mix preview uses the interactive profile", "/profile",
+                     "omit profile, or preview the score without mix");
+    s.profile = *a.profile;
+    return {};
+}
+
 // source or library. Without an existing item, a voice can stand in.
 Status code(ScoreSpec& s, const CodeArgs& a) {
     if (a.library) {
@@ -191,6 +209,7 @@ Result<ScoreSpec> validate(const CheckArgs& a) {
         s, Operation::Check,
         {.item = a.item, .env = a.env, .automation = a.automation, .cover = a.cover}, a));
     SUPPLE_TRY(code(s, a));
+    SUPPLE_TRY(profile(s, a, a.job, false, a.env || a.automation));
     s.at = a.at;
     return s;
 }
@@ -234,6 +253,7 @@ Result<ScoreSpec> validate(const PreviewArgs& a) {
     if (a.play && a.includeAudio.value_or(false))
         return Error("music.preview", "a device audition has no inline audio", "/include_audio",
                      "omit include_audio to listen on the device, or omit play for a file");
+    SUPPLE_TRY(profile(s, a, a.job, a.mix, drawing));
     s.play = a.play;
     return s;
 }
@@ -491,7 +511,7 @@ Result<Request> request(EngineApp& host, const ScoreSpec& a, Operation op) {
 
 Result<music::Program> compileScore(Request& work, const ScoreSpec& args, Operation op,
                                     const std::function<bool()>& cancelled,
-                                    music::StageEdit* stageEdit) {
+                                    music::StageEdit* stageEdit, bool* writable) {
     const auto& s = work.snapshot;
     const auto& recipe = work.recipe;
     const auto* voiceFile = std::get_if<FileVoice>(&args.voice);
@@ -580,6 +600,7 @@ Result<music::Program> compileScore(Request& work, const ScoreSpec& args, Operat
         laneContext(work),
         edits,
         recipe.part ? &recipe.part->sequence : nullptr};
+    c.profile = args.profile;
     if (const auto* event = args.event(); event && event->word)
         c.tryWord = music::WordTrial{
             static_cast<std::size_t>(event->event - 1), *event->word,
@@ -593,7 +614,16 @@ Result<music::Program> compileScore(Request& work, const ScoreSpec& args, Operat
         if (stageEdit) *stageEdit = std::move(trial->edit);
         return std::move(trial->program);
     }
-    return music::compile(recipe.source, c, cancelled);
+    auto program = music::compile(recipe.source, c, cancelled);
+    if (program && writable && c.profile != music::Profile::Interactive) {
+        // Within Interactive's own limits, so this costs at most one
+        // interactive evaluation; the sound would be the same.
+        c.profile = music::Profile::Interactive;
+        auto plain = music::compile(recipe.source, c, cancelled);
+        if (!plain && plain.error().code == "job.cancelled") return plain.error();
+        *writable = static_cast<bool>(plain);
+    }
+    return program;
 }
 
 json::Value droppedControls(const Request& work, const music::Score& score) {

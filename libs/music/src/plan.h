@@ -158,6 +158,9 @@ struct Plan {
     std::uint32_t seed = 0;
     double echoTime = 0, echoFeedback = 0, echoWet = 0;
     double roomTime = 0, roomWet = 0;
+    // From Context::profile. Decides the whole-score render's limits only;
+    // it never changes a rendered sample.
+    Profile profile = Profile::Interactive;
 };
 
 // The delay stages of a voice (delay_pool.h): every delay lane of every

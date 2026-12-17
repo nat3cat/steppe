@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include "budget.h"
 #include "buffer.h"
 #include "compiler.h"
 #include "observer.h"
@@ -608,7 +609,7 @@ namespace {
 constexpr const char* kRenderExample =
     "use buffer.render(signal, seconds [, {key='A4', velocity=1, pressure=0, offset=0, "
     "gate=seconds}])";
-constexpr std::int64_t kRenderFrames = 12000000;  // the longest item
+constexpr std::int64_t kRenderFrames = kMaxFrames;  // in every profile
 
 // The voice reachable from `root`, without leaving it in the plan: a
 // capture is data, and the score keeps the voices its events play.
@@ -720,7 +721,8 @@ Result<audio::AudioData> renderEvent(const Program& program, size_t index,
                      "choose an event from music.check with outline true");
     const auto& event = p.score.events[index];
     const auto frames = event.end - event.start;
-    if (frames < 1 || frames > 12000000 ||
+    // One note keeps the Interactive limits in every profile.
+    if (frames < 1 || frames > kMaxFrames ||
         static_cast<std::uint64_t>(frames) * p.voices[p.eventVoice[index]].work > kWorkLimit)
         return Error("music.limit", "event too long for a preview", "/event", "use a shorter note");
     audio::AudioData out;
@@ -739,17 +741,41 @@ constexpr std::uint64_t kParallelWork = 24000000;  // about 40 ms on one core
 constexpr std::uint64_t kWorkPerHelper = 12000000;
 constexpr unsigned kMaxHelpers = 8;
 // Rendered notes waiting for their turn may use this much memory, or as much
-// as the output itself if that is larger. A note larger than the limit still
-// renders, alone.
+// as the output itself if that is larger, up to the profile's scratchBytes
+// when it sets one. A longer note forces direct rendering into the output.
 constexpr std::size_t kScratchFloor = std::size_t{64} << 20;
 // The calling thread polls cancellation at least this often while adding a
 // long note, and every kCancelPoll while it waits for the next one.
 constexpr std::size_t kMixChunk = std::size_t{1} << 16;
 constexpr auto kCancelPoll = std::chrono::milliseconds(2);
+
+std::size_t outputBytes(const Plan& p) {
+    const bool sends = p.separateSend && (p.echoWet || p.roomWet);
+    return static_cast<std::size_t>(p.score.frames) * 2 * sizeof(float) * (sends ? 2 : 1);
+}
+std::size_t scratchBudget(const Plan& p) {
+    const auto cap = budgetFor(p.profile).scratchBytes;
+    const auto wanted = std::max(kScratchFloor, outputBytes(p));
+    return cap ? std::min(wanted, cap) : wanted;
+}
 // Helpers across every concurrent render in the process, so that several
 // background jobs never take more than the machine offers.
 std::atomic<unsigned> helpersInUse{0};
 thread_local ParallelRenderTest* parallelTest = nullptr;
+
+bool canParallelize(const Plan& p) {
+    if (p.score.events.size() < 2 ||
+        p.score.work < (parallelTest ? parallelTest->minWork : kParallelWork))
+        return false;
+    if (outputBytes(p) <= scratchBudget(p)) return true;
+    // A helper must hold a whole note. Never allocate a note that is larger
+    // than the scratch space reserved for the entire queue.
+    const auto stride = (p.separateSend && (p.echoWet || p.roomWet) ? 4 : 2) * sizeof(float);
+    const auto limit = scratchBudget(p) / stride;
+    return std::none_of(p.score.events.begin(), p.score.events.end(), [&](const auto& e) {
+        return static_cast<std::size_t>(e.end - e.start) > limit;
+    });
+}
 
 unsigned helperLimit() {
     // Leave the caller's core and one more for the engine and interface.
@@ -795,8 +821,7 @@ std::optional<Status> renderParallel(const Plan& p, unsigned helpers, audio::Aud
         return static_cast<std::size_t>(events[i].end - events[i].start);
     };
     const auto bytes = [&](std::size_t i) { return frames(i) * channels * sizeof(float); };
-    const std::size_t budget = std::max(
-        kScratchFloor, static_cast<std::size_t>(p.score.frames) * channels * sizeof(float));
+    const std::size_t budget = scratchBudget(p);
     auto* const test = parallelTest;
     const auto stopRequested = [&] { return cancelled && cancelled(); };
 
@@ -930,14 +955,44 @@ detail::ParallelRenderTest::ParallelRenderTest(unsigned count, std::uint64_t thr
 }
 detail::ParallelRenderTest::~ParallelRenderTest() { parallelTest = nullptr; }
 
+std::size_t renderMemory(const Program& program) {
+    const auto& p = *program.plan_;
+    std::size_t echo = 0;
+    if (p.echoWet)
+        echo = std::min(static_cast<std::size_t>(std::round(p.score.sampleRate * p.echoTime)),
+                        static_cast<std::size_t>(std::max<std::int64_t>(p.score.frames, 0))) *
+               sizeof(std::array<double, 2>);
+    // Assume the parallel path: whether helpers are free is not known yet.
+    return outputBytes(p) + echo + (canParallelize(p) ? scratchBudget(p) : 0);
+}
+
+Profile profileOf(const Program& program) { return program.plan_->profile; }
+
 Result<audio::AudioData> render(const Program& program, const std::function<bool()>& cancelled) {
     const auto& p = *program.plan_;
     if (!p.score.curve.empty())
         return Error("music.output", "an automation curve has no sound by itself", "/env",
                      "listen to the lane on its track");
-    if (p.score.frames < 1 || p.score.frames > 12000000 || p.score.work > kWorkLimit)
+    const auto& limits = budgetFor(p.profile);
+    if (p.score.frames < 1 || p.score.frames > limits.maxFrames(p.score.sampleRate) ||
+        p.score.work > limits.renderWork)
         return Error("music.limit", "the preview exceeds the audio render budget", "/length",
                      "audition a shorter passage or write the full MIDI take without a preview");
+    // Background and Extended bound the render's memory and hold it in the
+    // shared pool until the output is returned. Interactive is unchanged.
+    std::optional<detail::Reservation> reserved;
+    if (limits.renderBytes) {
+        const auto memory = renderMemory(program);
+        if (memory > limits.renderBytes)
+            return Error("music.limit",
+                         "the render needs " + detail::mebibytes(memory) + " (limit " +
+                             detail::mebibytes(limits.renderBytes) + " in the " +
+                             std::string(profileName(p.profile)) + " profile)",
+                         "/length", "shorten the item or lower the project sample rate");
+        auto taken = detail::Reservation::take(memory, "rendering this score");
+        if (!taken) return std::move(taken).error();
+        reserved = std::move(*taken);
+    }
     audio::AudioData result;
     result.sampleRate = p.score.sampleRate;
     result.channels.resize(2);
@@ -953,8 +1008,7 @@ Result<audio::AudioData> render(const Program& program, const std::function<bool
         std::min({std::uint64_t{kMaxHelpers}, static_cast<std::uint64_t>(events),
                   test ? std::uint64_t{test->helpers} : p.score.work / kWorkPerHelper}));
     std::optional<Helpers> helpers;
-    if (events > 1 && p.score.work >= (test ? test->minWork : kParallelWork))
-        helpers.emplace(want, test ? kMaxHelpers : helperLimit());
+    if (canParallelize(p)) helpers.emplace(want, test ? kMaxHelpers : helperLimit());
     bool parallel = false;
     if (helpers && helpers->count > 1) {
         if (auto status = renderParallel(p, helpers->count, result, bus, cancelled)) {

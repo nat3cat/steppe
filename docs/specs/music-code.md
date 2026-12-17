@@ -588,6 +588,84 @@ expressions. Count each `formant` as 16, `harmonics` with `n` entries as
 over-budget score. An isolated event must fit on its own. MIDI generation
 does not depend on the cost of rendering the reference sound.
 
+The table gives the Interactive profile. The next section lists the others.
+
+### Execution profiles
+
+`music::Context::profile` picks one row of limits (`music::budgetFor`,
+constants in `<supple/music/music.h>`). A profile decides only whether a
+score is accepted. It never changes a sample: the same source, context and
+seed render bit for bit the same audio under every profile that accepts it.
+
+| Limit | Interactive (default) | Background | Extended |
+| --- | --- | --- | --- |
+| Lua instructions | 2 million | 200 million | 200 million |
+| Lua heap | 8 MiB | 256 MiB | 256 MiB |
+| Render work (node samples) | 800 million | 16 billion | 64 billion |
+| Buffer work units | 600 million | 12 billion | 12 billion |
+| Live buffer memory | 128 MiB | 512 MiB | 512 MiB |
+| Item length | 12,000,000 frames | 12,000,000 frames | 300 s, at most 57,600,000 frames |
+| Whole-score render memory | not checked | 1280 MiB | 1280 MiB |
+| Parallel note scratch | output size, at least 64 MiB | that, at most 256 MiB | that, at most 256 MiB |
+
+Interactive is every limit as it was before profiles existed. It is the only
+profile for synchronous calls, `music.write`, `music.revise`, stage and word
+edits, `music.trace`, `music.instrument`, voice files, installed instruments
+and live voices. A written take therefore always replays and revises under the
+limits it was written with, whether or not the later call is a job, and a
+check's `renderable` and `render_budget` keep describing what a write can
+render.
+
+Background and Extended apply only to a `music.check` or `music.preview` that
+sets `job: true` and `profile`. Without `job` the call fails with
+`music.profile`, as do lane checks, lane previews and `mix` previews. A larger-profile
+check also evaluates the score within Interactive limits to report
+`renderable` accurately for an audio write. Extended gives 300 s at 48 kHz (14,400,000 frames)
+and at 192 kHz (57,600,000 frames); above 192 kHz the frame cap binds first,
+150 s at 384 kHz. Its time cap is checked against the project rate when the
+score is compiled (`music.length`, naming the 300 s cap).
+
+These stay the same in every profile: input recordings and installed or
+bundled samples (1 to 12,000,000 frames, `kMaxFrames`), a single buffer
+(16,777,216 values), `buffer.render` (12,000,000 frames), a single-event
+preview or key strike (`event`, `key`, `tap`, `without`: 12,000,000 frames and
+800 million node samples), the live voice limits, the 4096-beat length, the
+source size and the counts in the table above.
+
+Whole-score render memory is the stereo float output, a separate stereo send
+bus when echo or room reads one, the echo ring and, when the parallel renderer
+may run, its note scratch. `music::renderMemory` returns this estimate; the
+worst Extended score (57,600,000 frames with sends, an 8 s echo at 384 kHz and
+full scratch) fits the 1280 MiB cap. Played buffers kept by the program are
+counted against live buffer memory during evaluation, not again here.
+
+Background and Extended work also shares one process-wide pool of 2560 MiB
+(`kProfilePoolBytes`). Evaluation holds its Lua heap plus live buffer limit
+(768 MiB) from the pool until compilation returns; a whole-score render holds
+its estimate until the audio is returned. A request that does not fit fails at
+once with `music.busy` (path `/profile`) rather than waiting, so two large
+jobs run side by side and a third is refused until one finishes. Interactive
+work never touches the pool. The pool bounds memory that Steppe reserves for
+these profiles; it does not measure the machine's free memory.
+
+### Rendering threads
+
+A whole-score render (`music::render`) with more than one event and at least
+24 million node samples renders notes in parallel. Each helper claims the next
+note in event order and renders it alone from its onset into private scratch,
+holding exactly the floats the single-thread path would add. The calling
+thread adds each note to the output, and to the send bus when there is one, in
+event order, then applies echo, room and the end taper on one thread, so the
+result is bit for bit the single-thread render whatever the thread count. It
+also reports the first failure in event order and polls cancellation while
+waiting.
+
+Helpers are one per 12 million node samples of work, at most 8, at most the
+number of events, and limited process-wide to the available cores minus two
+across every concurrent render. With fewer than two free the render runs on one
+thread. Rendered notes waiting for their turn hold at most the scratch bound
+from the profile table. If one note exceeds it, the score renders serially.
+
 Callers may pass a cancellation predicate. The VM hook checks it every
 thousand instructions. Rendering checks it between blocks, and a long
 score's notes may render on helper threads with the predicate polled only

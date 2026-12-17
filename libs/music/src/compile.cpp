@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 #include "compiler.h"
 
+#include "budget.h"
+
 #include <supple/base/sha256.h>
 #include <supple/json/pointer.h>
 #include <supple/json/utf8.h>
@@ -22,7 +24,6 @@ int line(lua_State* L) {
         return std::max(1, info.currentline);
     return 1;
 }
-constexpr int kInstructionLimit = 2000000;
 Error compileCancelled() {
     return Error("job.cancelled", "music compilation cancelled", {}, "retry when ready");
 }
@@ -39,9 +40,10 @@ void stopScore(lua_State* L, bool cancelled, int level) {
 void chargeWork(lua_State* L, std::size_t units) {
     auto& b = builder(L);
     const bool stopped = units >= 1000 && b.cancelled && b.cancelled();
-    const auto left = static_cast<std::size_t>(std::max(0, kInstructionLimit - b.instructions));
+    const auto limit = b.budget.instructions;
+    const auto left = b.instructions < limit ? limit - b.instructions : 0;
     if (!stopped && units < left) {
-        b.instructions += static_cast<int>(units);
+        b.instructions += units;
         return;
     }
     stopScore(L, stopped, 1);
@@ -226,10 +228,10 @@ int pushOperation(lua_State* L, Node n) {
 }
 
 namespace {
-constexpr size_t kBytes = 8 * 1024 * 1024;
 constexpr int kHookStep = 1000;
 void* allocate(void* data, void* ptr, size_t old, size_t size) {
     auto& used = static_cast<Builder*>(data)->memory;
+    const auto heap = static_cast<Builder*>(data)->budget.heapBytes;
     const auto remaining = ptr ? used - old : used;
     if (!size) {
         std::free(ptr);
@@ -245,7 +247,7 @@ void* allocate(void* data, void* ptr, size_t old, size_t size) {
         static_cast<Builder*>(data)->stringLimit = true;
         return nullptr;
     }
-    if (size > kBytes - remaining) return nullptr;
+    if (size > heap - remaining) return nullptr;
     void* result = std::realloc(ptr, size);
     if (result) used = remaining + size;
     return result;
@@ -253,7 +255,7 @@ void* allocate(void* data, void* ptr, size_t old, size_t size) {
 void budget(lua_State* L, lua_Debug*) {
     auto& b = builder(L);
     const bool stopped = b.cancelled && b.cancelled();
-    if ((b.instructions += kHookStep) < kInstructionLimit && !stopped) return;
+    if ((b.instructions += kHookStep) < b.budget.instructions && !stopped) return;
     stopScore(L, stopped, 0);
 }
 
@@ -465,8 +467,10 @@ Error diagnostic(lua_State* L, const Builder& b, int status) {
         return Error("music.memory", "a Lua string would exceed 4096 bytes", "/source",
                      "split long phrases by section and keep each string at most 4096 bytes");
     if (status == LUA_ERRMEM)
-        return Error("music.memory", "music code exceeded its 8 MiB Lua memory budget", "/source",
-                     "reuse expressions and keep large buffers out of the score");
+        return Error(
+            "music.memory",
+            "music code exceeded its " + mebibytes(b.budget.heapBytes) + " Lua memory budget",
+            "/source", "reuse expressions and keep large buffers out of the score");
     std::string message = "music program raised an error";
     if (lua_type(L, -1) == LUA_TSTRING) {
         size_t size = 0;
@@ -532,6 +536,11 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
             return Error("music.context", "invalid automation lane", "/env",
                          "choose a continuous lane with a known range and a base curve");
     }
+    // Background and Extended hold their Lua heap and buffer memory from the
+    // shared pool for the whole evaluation. Interactive takes nothing.
+    const auto& limits = budgetFor(c.profile);
+    auto reserved = Reservation::take(limits.compileBytes(), "evaluating this score");
+    if (!reserved) return std::move(reserved).error();
     Builder b(c, source, cancelled);
     auto& score = b.plan.score;
     score.sampleRate = c.sampleRate;
@@ -587,9 +596,16 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
                          "use a score control and add instruments or effects on the track");
         SUPPLE_TRY(finishMidi(b));
         SUPPLE_TRY(resolveLanes(b));
-    } else if (!score.events.empty() && (score.frames < 1 || score.frames > 12000000)) {
-        return Error("music.length", "a performance needs 1..12000000 audio frames", "/length",
-                     "split long performances into shorter items");
+    } else if (const auto most = limits.maxFrames(c.sampleRate);
+               !score.events.empty() && (score.frames < 1 || score.frames > most)) {
+        auto message = "a performance needs 1.." + std::to_string(most) + " audio frames";
+        if (limits.seconds > 0)
+            message += " (" + std::to_string(static_cast<int>(limits.seconds)) +
+                       " s at most in the " + std::string(profileName(c.profile)) + " profile)";
+        return Error("music.length", std::move(message), "/length",
+                     c.profile == Profile::Background
+                         ? "split long performances into shorter items, or use profile extended"
+                         : "split long performances into shorter items");
     }
     if (c.tryWord) {
         if (c.tryWord->suggestEdit) proposeWordEdit(b, *c.tryWord);
@@ -614,13 +630,13 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
     }
     std::stable_sort(score.costs.begin(), score.costs.end(),
                      [](const auto& a, const auto& other) { return a.samples > other.samples; });
-    if (!score.midi && !c.inspectOnly && score.work > kWorkLimit) {
+    if (!score.midi && !c.inspectOnly && score.work > limits.renderWork) {
         const auto& first = score.costs.front();
         const auto who = first.instrument.empty() ? "voice at line " + std::to_string(first.line)
                                                   : first.instrument;
         return Error("music.limit",
                      "score needs " + std::to_string(score.work) + " node samples (limit " +
-                         std::to_string(kWorkLimit) + "). " + who + " uses " +
+                         std::to_string(limits.renderWork) + "). " + who + " uses " +
                          std::to_string(first.samples),
                      "/source",
                      "compare voices with music.check, then shorten notes, releases or oneshot "

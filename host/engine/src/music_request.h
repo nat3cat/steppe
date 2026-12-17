@@ -44,13 +44,18 @@ struct TrackArgs {
     std::optional<std::string> track;
     bool newTrack = false;
 };
+// music.check and music.preview only. Absent is interactive, the profile
+// every other operation always uses.
+struct ProfileArgs {
+    std::optional<music::Profile> profile;
+};
 struct StrikeArgs {
     std::optional<int> event, key;
     std::optional<std::string> instrument, word;
     std::optional<double> velocity, pressure, hold;
 };
 
-struct CheckArgs : CodeArgs, VoiceArgs, MidiArgs, ItemArgs, LaneArgs {
+struct CheckArgs : CodeArgs, VoiceArgs, MidiArgs, ItemArgs, LaneArgs, ProfileArgs {
     static constexpr auto kOperation = Operation::Check;
     bool includeSource = false, outline = false;
     std::optional<double> at;
@@ -61,7 +66,14 @@ struct TraceArgs : CodeArgs, VoiceArgs, ItemArgs, StrikeArgs {
     double seconds = 0, windowSeconds = 0;
     bool detail = false, connections = false;
 };
-struct PreviewArgs : CodeArgs, VoiceArgs, MidiArgs, ItemArgs, LaneArgs, TrackArgs, StrikeArgs {
+struct PreviewArgs : CodeArgs,
+                     VoiceArgs,
+                     MidiArgs,
+                     ItemArgs,
+                     LaneArgs,
+                     TrackArgs,
+                     StrikeArgs,
+                     ProfileArgs {
     static constexpr auto kOperation = Operation::Preview;
     bool mix = false, preview = true, loop = false, play = false;
     std::optional<std::string> tap, without;
@@ -154,6 +166,10 @@ struct ScoreSpec {
     std::optional<std::map<std::string, double>> controls;
     bool recall = false;
     bool play = false;  // music.preview on the running device
+    // Background or Extended only for a check or dry preview job. It changes
+    // which scores are accepted, never their sound. Writes, revisions and
+    // drawings keep Interactive, so a take always replays.
+    music::Profile profile = music::Profile::Interactive;
 
     bool drawing() const {
         return std::holds_alternative<LaneTarget>(destination) ||
@@ -183,9 +199,13 @@ Result<Id> musicItem(const model::Session& s, const std::string& text);
 // Resolve on the model thread. Compilation, including loading a recording
 // and reading a performance, uses only this immutable view.
 Result<Request> request(EngineApp& host, const ScoreSpec& spec, Operation op);
+// With a larger profile and `writable`, the accepted score is evaluated
+// again under Interactive, and `writable` says whether a write's limits
+// accept it too. Otherwise `writable` is left as it was.
 Result<music::Program> compileScore(Request& work, const ScoreSpec& spec, Operation op,
                                     const std::function<bool()>& cancelled,
-                                    music::StageEdit* stageEdit = nullptr);
+                                    music::StageEdit* stageEdit = nullptr,
+                                    bool* writable = nullptr);
 json::Value droppedControls(const Request& work, const music::Score& score);
 void registerRevise(cmd::Registry& registry, const std::shared_ptr<InputCache>& inputs);
 }  // namespace supple::engine::music_code
