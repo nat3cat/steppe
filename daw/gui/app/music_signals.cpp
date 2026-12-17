@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 
 #include "music_signals.h"
+#include <limits>
 #include <map>
 
 namespace supple::gui::music_ui {
@@ -131,6 +132,14 @@ Stage readStage(const Value& v) {
     if (op == "knob") s.controls.push_back(str(v, "label"));
     s.name = operationName(op);
     if (s.name.empty()) s.name = str(v, "label");
+    if (const auto* weights = v.find("harmonics")) {
+        for (const auto& pair : weights->asArray()) {
+            const auto& level = *pair.find("level");
+            s.levels.push_back(level.isNull() ? std::numeric_limits<double>::infinity()
+                                              : level.asDouble());
+        }
+        s.weightList = v.find("weight_list")->asBool();
+    }
     if (const auto* choices = v.find("alternatives")) {
         s.options.push_back(op);
         for (const auto& option : choices->asArray()) s.options.push_back(option.asString());

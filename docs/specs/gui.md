@@ -3035,6 +3035,30 @@ Back, Escape or switching rows ends the comparison. Release obsolete
 measurements and previews on leaving. If a call cannot be changed on its
 own, explain why and keep the original available.
 
+On a `harmonics` stage, **Harmonics…** or F opens a level chart in
+place of the list or wires. Keep the selected signal on return. Show
+one bar per harmonic, starting at 1. The level is the length of the
+written sine and cosine pair before high-frequency rolloff. Keep the
+scale fixed during comparison. Mark the old level on changed bars.
+
+If the trace finds no candidate weight list, or a level exceeds the
+editing range, allow inspection with the arrows, **Original** and
+**Go to code**. Otherwise drag to draw, interpolating across skipped
+bars. Release triggers one full dry audition. Escape during a stroke
+restores the previous drawing. Click the number to select without
+editing. Left, Right, Home and End move the selection. Up and Down
+change the level by 2% of the chart height, or 0.2% with Shift. 0
+silences it. Backspace or a right click restores a single level.
+
+Send all differences from the written levels together through
+`music.preview` ([ADR-0147](../decisions/0147-draw-harmonics.md)).
+The chart shows the proposal directly. D plays **Original**, Space
+repeats **Drawing** and **Reset all** returns to the written sound.
+Invalidate the offer on pointer down, an intervening audition, or any
+change of strike, score, settings or drawing. Only accept a returned
+edit for the exact current drawing. Select the whole replacement in
+the draft, including any intervening text, as one undo step.
+
 When an instrument has no written events, label the button **Inside key**
 and give the phrase strip's space to the code or signal path. Show the
 strip and **Inside note** again when the player adds a phrase.

@@ -126,6 +126,7 @@ class MusicEditor {
         std::optional<std::string> noteWord = {};  // absent means as written, empty means plain
         std::string stage = {}, operation = {};    // original stage ID and proposed operation
         bool compareWord = false;  // commit the trial to the picker only after playback starts
+        Value levels = {};         // sparse harmonic changes on the written stage
     };
     struct Change {
         Content content;

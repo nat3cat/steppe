@@ -1020,6 +1020,27 @@ Try the [bow in The Skater](../demos/house-on-the-water/skater.md#give-the-bow-a
 on B3. You can turn it into a reed with one change and hear the
 original again with Undo. Listen to the phrase before writing the take.
 
+You can also draw the sound of an oscillator. Open
+[Ovation](../demos/show-of-hands/ovation.instrument) from **File →
+Open instrument…**. Set **Palm** to 1, play A3, and choose **Inside key**.
+Pick the middle **Harmonics** row (line 43) and press F. Look for the
+tall second bar. It's an octave above the note you played.
+
+Press Right, then 0 to silence that octave. Compare D (**Original**)
+and Space (**Drawing**). Try dragging across a few bars. When you let
+go, you hear the whole note. The short lines mark the old levels.
+
+- Click a number to select a bar. Up and Down move it, with Shift for
+  fine steps. Backspace or a right click restores it.
+- **Use in draft** keeps all your changes together. Undo takes them
+  all back. The instrument file stays as you opened it. The comparison
+  repeats the same pitch drift each time. On a live track the motion
+  varies from one strike to the next.
+- The bars show the levels before high frequencies roll off. You may
+  hear a change more easily on a low key. If the score calculates the
+  levels from a recording, use **Go to code** to see how, or export
+  and open the instrument to draw on a separate copy.
+
 Try **Ctrl+drag** on a digit in the code (**Cmd+drag** on Mac). Grab the
 last digit in `2.02` to change it in hundredths. Hold **Shift** for
 thousandths. Dragging the first digit changes the whole number. Release

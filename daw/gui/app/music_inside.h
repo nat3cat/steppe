@@ -7,6 +7,9 @@
 #include "supple/ui/widgets.h"
 
 namespace supple::gui {
+namespace music_ui {
+class HarmonicDrawing;
+}
 
 // An inspector for one performance. It reads music.trace, has no graph or
 // audio engine of its own and asks the music editor for every audition.
@@ -18,7 +21,7 @@ class MusicInside final : public ui::Node {
     std::function<void(Listen how, std::string address)> onListen;
     std::function<void()> onPage, onWindow;
     std::function<void(ui::Node&, const std::vector<std::string>&)> onKnobs;
-    std::function<void(std::string stage, std::string op)> onTry;
+    std::function<void(std::string stage, std::string op, json::Value levels)> onTry;
     std::function<void()> onLeave;
     std::function<void(json::Value edit)> onUse;
     bool onKey(const ui::KeyEvent& e) override;
@@ -35,6 +38,7 @@ class MusicInside final : public ui::Node {
     void playhead(double fraction);
 
     bool comparing(std::string_view stage) const;
+    bool matches(const json::Value& levels) const;
     bool onChoice(const ui::Node* node) const;
     void leave();
     void rendering(std::string_view operation);
@@ -45,6 +49,7 @@ class MusicInside final : public ui::Node {
   private:
     struct Stages;
     Stages* stages_;
+    music_ui::HarmonicDrawing* drawing_;
     ui::Label *title_, *count_, *info_;
     ui::Button *details_, *back_, *next_, *dry_, *tap_, *without_, *second_, *line_;
     ui::Node *controls_, *choices_;

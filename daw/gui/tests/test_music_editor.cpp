@@ -6108,4 +6108,350 @@ TEST_CASE("music wiring: shortening this note beyond the cursor returns to its f
     CHECK(f.text("music.trace.title").find("50 ms") != std::string::npos);
     CHECK_FALSE(f.app->auditionStatus().playing);
 }
+
+struct DrawingStudio : InsideStudio {
+    using InsideStudio::InsideStudio;
+    static constexpr auto chart = "music.trace.harmonics";
+    void openTable(int entry = 1) {
+        r().focus(&node("music.trace.rows"));
+        r().key(SDLK_HOME, 0);
+        for (int i = 0; i < 64; ++i) {
+            if (text("music.trace.rows").starts_with("Harmonics") && --entry == 0) break;
+            r().key(SDLK_DOWN, 0);
+        }
+        frame();
+        REQUIRE(entry == 0);
+        REQUIRE(text("music.trace.change") == "Harmonics…");
+        if (text("music.trace.title").starts_with("Ovation"))
+            gui::test::snapshot(r(), "music-harmonics-path.png");
+        compare();
+        REQUIRE(node(chart).visible);
+        REQUIRE(r().focused() == &node(chart));
+    }
+    void ovation() {
+        const auto file = std::filesystem::path(SUPPLE_SKILL_DIR).parent_path() /
+                          "docs/demos/show-of-hands/ovation.instrument";
+        REQUIRE(music->dropInstrument({file}));
+        settle();
+        REQUIRE(panel->isOpen());
+        r().focus(&node("music.keys"));
+        for (int i = 0; i < 3; ++i) r().key(SDLK_LEFT, 0);
+        settle();
+        click("music.inside");
+        settle();
+        openTable(2);
+    }
+    void ready() {
+        settle();
+        INFO(diagnostic("music.status"));
+        INFO(diagnostic("music.trace.info"));
+        REQUIRE(node("music.trace.use").enabled);
+    }
+};
+
+TEST_CASE("music harmonics: draw one weight of an exported clap, compare, undo and redo") {
+    DrawingStudio f;
+    if (!f.music) return;
+    const auto version = f.app->head().version;
+    f.ovation();
+    const auto original = f.code().text();
+    const auto title = f.text("music.trace.title");
+    const auto draft = f.music->draftKey();
+    CHECK(title.find("A3") != std::string::npos);
+    CHECK(f.text("music.trace.count") == "34 harmonics    ·    Line 43");
+    f.r().key(SDLK_RIGHT, 0);
+    CHECK(f.text(f.chart).starts_with("Harmonic 2 "));
+    f.r().key(SDLK_0, 0);
+    f.ready();
+    const auto sound = [&] {
+        // Auditions have distinct tickets. Compare the samples reaching
+        // the manual device after the short switch between voices.
+        f.manualBackend->run(38);
+        f.app->tick();
+        f.frame();
+        const auto end = f.manualBackend->cycles() * 256;
+        const auto& samples = f.manualBackend->capture().channels[0];
+        REQUIRE(end <= samples.size());
+        return std::vector<float>(samples.begin() + end - 6144, samples.begin() + end);
+    };
+    const auto trial = sound();
+    auto difference = [&] {
+        const auto replay = sound();
+        float distance = 0;
+        for (std::size_t i = 0; i < trial.size(); ++i)
+            distance = std::max(distance, std::abs(trial[i] - replay[i]));
+        return distance;
+    };
+    CHECK(f.text("music.trace.info").find("Ovation") != std::string::npos);
+    CHECK(f.text(f.chart).ends_with("→ 0"));
+    CHECK(f.music->draftKey() == draft);
+    CHECK(f.code().text() == original);
+    f.r().key(SDLK_D, 0);
+    f.settle();
+    CHECK_FALSE(f.node("music.trace.use").enabled);
+    CHECK(difference() > .005f);
+    f.r().key(SDLK_SPACE, 0);
+    f.ready();
+    CHECK(difference() < 2.e-7f);
+    CHECK(f.text("music.trace.title") == title);
+    gui::test::snapshot(f.r(), "music-harmonics.png");
+    f.r().key(SDLK_RETURN, 0);
+    f.settle();
+    const auto edited = f.code().text();
+    REQUIRE(edited != original);
+    const auto at = original.find("harmonics", original.find("harmonics") + 1);
+    const auto next = original.find("harmonics", at + 1);
+    CHECK(edited.starts_with(original.substr(0, at)));
+    CHECK(edited.ends_with(original.substr(next)));
+    f.click("music.preview");
+    f.settle();
+    CHECK(difference() < 2.e-7f);
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    CHECK(f.code().text() == original);
+    f.r().key(SDLK_Z, ui::kCtrl | ui::kShift);
+    f.settle();
+    CHECK(f.code().text() == edited);
+    CHECK(f.app->head().version == version);
+}
+
+TEST_CASE("music harmonics: a calculated series can be read without replacing the calculation") {
+    DrawingStudio f(true);
+    if (!f.music) return;
+    const std::string source = R"(local h={.6,0,.12}
+h[2] = h[1]/2
+play(harmonics(pitch, h)*decay(.4),0,60,1))";
+    f.inspect(source);
+    f.openTable();
+    f.r().key(SDLK_RIGHT, 0);
+    CHECK(f.text(f.chart).ends_with("0.3"));
+    CHECK_FALSE(f.node("music.trace.use").visible);
+    CHECK(f.text("music.trace.info").find("Calculated") != std::string::npos);
+    f.r().key(SDLK_UP, 0);
+    f.r().key(SDLK_0, 0);
+    f.r().key(SDLK_RETURN, 0);
+    CHECK(f.music->jobId().empty());
+    CHECK(f.text(f.chart).ends_with("0.3"));
+    gui::test::snapshot(f.r(), "music-harmonics-calculated.png");
+    f.click("music.trace.option.2");
+    f.settle();
+    CHECK(f.code().visible);
+    CHECK(f.code().text() == source);
+}
+
+TEST_CASE(
+    "music harmonics: small window keeps every stop reachable and the old levels recoverable") {
+    DrawingStudio f(true);
+    if (!f.music) return;
+    std::string source = "local s=harmonics(pitch,{.1";
+    for (int i = 1; i < 64; ++i) source += ", .0" + std::to_string(1 + (i * 3) % 8);
+    source += "})\nplay(s*.2,0,60,1) play(s,1,71,1)";
+    f.inspect(source);
+    f.openTable();
+    f.r().key(SDLK_END, 0);
+    f.r().key(SDLK_UP, ui::kShift);
+    f.r().key(SDLK_DOWN, ui::kShift);
+    f.settle();
+    CHECK_FALSE(f.node("music.trace.use").enabled);
+    CHECK_FALSE(f.node("music.trace.option.1").enabled);
+    f.r().key(SDLK_UP, ui::kShift);
+    f.ready();
+    CHECK(f.text(f.chart).starts_with("Harmonic 64 "));
+    f.r().key(SDLK_BACKSPACE, 0);
+    f.settle();
+    CHECK_FALSE(f.node("music.trace.use").enabled);
+    auto b = f.node(f.chart).bounds();
+    using Type = ui::PointerEvent::Type;
+    const ui::Point first{b.x + 50, b.y + 40}, last{b.right() - 13, b.bottom() - 25};
+    f.r().pointer({Type::Down, first, 1});
+    f.r().pointer({Type::Move, last});
+    f.frame();
+    CHECK(f.music->jobId().empty());
+    CHECK_FALSE(f.node("music.trace.use").enabled);
+    f.r().pointer({Type::Up, last, 1});
+    f.ready();
+    CHECK(f.text("music.trace.info").find("2 notes") != std::string::npos);
+    CHECK(f.text(f.chart).ends_with("→ 0"));
+    CHECK(f.code().text() == source);
+    gui::test::snapshot(f.r(), "music-harmonics-small.png");
+    f.click("music.trace.option.2");
+    f.settle();
+    CHECK_FALSE(f.node("music.trace.use").enabled);
+    f.r().key(SDLK_ESCAPE, 0);
+    f.frame();
+    CHECK(f.r().focused() == &f.node("music.trace.rows"));
+    CHECK(f.code().text() == source);
+}
+
+TEST_CASE("music harmonics: a new stroke retires even a completed but undisplayed trial") {
+    DrawingStudio f;
+    if (!f.music) return;
+    const std::string source = "play(harmonics(pitch,{.5,.2,.1}),0,57,1)";
+    f.inspect(source);
+    f.openTable();
+    const auto b = f.node(f.chart).bounds();
+    const ui::Point point{b.x + b.w * .51f, b.y + b.h * .55f};
+    f.r().key(SDLK_0, 0);
+    auto job = f.music->jobId();
+    REQUIRE_FALSE(job.empty());
+    f.exec("job.wait", Value::object({{"job", job}}));
+    using Type = ui::PointerEvent::Type;
+    f.r().pointer({Type::Down, point, 1});
+    f.frame();
+    CHECK_FALSE(f.dispatcher->jobs().status(job));
+    CHECK(f.music->jobId().empty());
+    CHECK_FALSE(f.node("music.trace.use").enabled);
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    SUBCASE("Escape keeps only the first drawing, and it must be heard again") {
+        f.r().key(SDLK_ESCAPE, 0);
+        f.r().pointer({Type::Up, point, 1});
+        f.frame();
+        CHECK(f.node(f.chart).visible);
+        CHECK_FALSE(f.node("music.trace.use").enabled);
+        f.r().key(SDLK_SPACE, 0);
+        f.ready();
+        CHECK(f.text("music.trace.info").starts_with("1 harmonic changed"));
+        f.click("music.trace.use");
+        f.settle();
+        CHECK(f.code().text() == "play(harmonics(pitch,{0,.2,.1}),0,57,1)");
+    }
+    SUBCASE("the second trial includes the first, in one undo") {
+        f.r().pointer({Type::Up, point, 1});
+        f.ready();
+        CHECK(f.text("music.trace.info").starts_with("2 harmonics changed"));
+        f.click("music.trace.use");
+        f.settle();
+        CHECK(f.code().text().starts_with("play(harmonics(pitch,{0,0."));
+        CHECK(f.code().text().ends_with(",.1}),0,57,1)"));
+        f.r().key(SDLK_Z, ui::kCtrl);
+        f.settle();
+        CHECK(f.code().text() == source);
+    }
+    SUBCASE("a previous drawing cannot be applied after leaving the chart") {
+        f.r().pointer({Type::Up, point, 1});
+        f.ready();
+        f.click("music.trace.back");
+        f.frame();
+        CHECK_FALSE(f.node(f.chart).visible);
+        CHECK_FALSE(f.node("music.trace.use").enabled);
+        f.openTable();
+        CHECK_FALSE(f.node("music.trace.option.1").enabled);
+        f.r().key(SDLK_RETURN, 0);
+        f.settle();
+        CHECK(f.code().text() == source);
+    }
+}
+
+TEST_CASE("music harmonics: shaping a shared literal stops at the same proof as a typed edit") {
+    DrawingStudio f;
+    if (!f.music) return;
+    const std::string score = R"(for i=1,2 do
+    play(harmonics(pitch,{.55,.2}),i-1,53+i,1)
+end)";
+    f.inspect(score);
+    f.openTable();
+    f.r().key(SDLK_DOWN, 0);
+    f.settle();
+    CHECK_FALSE(f.node("music.trace.use").enabled);
+    CHECK(f.text("music.trace.info").find("also change") != std::string::npos);
+    f.r().key(SDLK_RETURN, 0);
+    f.frame();
+    CHECK(f.code().text() == score);
+    f.r().key(SDLK_ESCAPE, 0);
+    f.frame();
+    CHECK(f.node("music.trace.rows").visible);
+    CHECK(f.r().focused() == &f.node("music.trace.rows"));
+}
+
+TEST_CASE("music harmonics: the original signal is still selected on the way back to Wires") {
+    DrawingStudio f;
+    if (!f.music) return;
+    f.inspect("play(lowpass(harmonics(pitch,{.5,0,.2}),500),0,60,1)");
+    f.reach("Harmonics");
+    f.r().key(SDLK_W, 0);
+    f.settle();
+    const auto original = f.text("music.trace.rows");
+    f.r().key(SDLK_F, 0);
+    f.frame();
+    REQUIRE(f.node(f.chart).visible);
+    f.r().key(SDLK_RIGHT, 0);
+    f.r().key(SDLK_UP, 0);
+    f.ready();
+    f.r().key(SDLK_ESCAPE, 0);
+    f.settle();
+    CHECK_FALSE(f.node(f.chart).visible);
+    CHECK(f.text("music.trace.wires") == "List");
+    CHECK(f.text("music.trace.rows") == original);
+    f.r().key(SDLK_W, 0);
+    f.settle();
+    f.reach("Low-pass");
+    f.compare();
+    CHECK(f.text("music.trace.option.1") == "High-pass");
+    CHECK(f.node("music.trace.option.1").enabled);
+    CHECK(f.node("music.trace.use").visible);
+    f.click("music.trace.option.1");
+    f.ready();
+}
+
+TEST_CASE("music harmonics: changing the musical context retires the drawing") {
+    DrawingStudio f;
+    if (!f.music) return;
+    f.ovation();
+    const auto original = f.code().text();
+    f.r().key(SDLK_UP, 0);
+    f.ready();
+    SUBCASE("play the next key") {
+        f.r().focus(&f.node("music.keys"));
+        f.r().key(SDLK_RIGHT, 0);
+        f.settle();
+        CHECK(f.text("music.trace.title").find("A3") == std::string::npos);
+    }
+    SUBCASE("turn Palm") {
+        f.fill("music.ctrl.2.value", "1");
+        f.r().key(SDLK_RETURN, 0);
+        f.settle();
+        CHECK(f.text("music.ctrl.2.value") == "1");
+    }
+    SUBCASE("change the hold time") {
+        f.click("music.hold");
+        f.choose("2 s");
+        f.settle();
+        CHECK(f.text("music.hold") == "Hold 2 s");
+    }
+    CHECK_FALSE(f.node("music.trace.use").enabled);
+    CHECK_FALSE(f.node(f.chart).visible);
+    CHECK(f.code().text() == original);
+}
+
+TEST_CASE("music harmonics: a multi-line gesture preserves a nearby comment and a word") {
+    DrawingStudio f;
+    if (!f.music) return;
+    const std::string source = R"(local h=harmonics(pitch,{
+  {.3,.4}, -- the left hand
+  .012, .08
+})
+local v=instrument("Pluck",h*knob("Open",.3,0,1),{words={on={Open=.3},tap={Open=.12}}})
+play(v,phrase([[1: A4:q(on) G4:q B4:h]])))";
+    f.inspect(source);
+    f.reach("Harmonics");
+    f.r().key(SDLK_F, 0);
+    f.frame();
+    f.r().key(SDLK_0, 0);
+    f.r().key(SDLK_RIGHT, 0);
+    f.r().key(SDLK_0, 0);
+    f.ready();
+    CHECK(f.text("music.trace.info").find("2 harmonics changed") != std::string::npos);
+    CHECK(f.text("music.trace.info").find("3 notes") != std::string::npos);
+    f.r().key(SDLK_RETURN, 0);
+    f.settle();
+    const auto edited = f.code().text();
+    CHECK(edited.find("{0,0}, -- the left hand\n  0, .08") != std::string::npos);
+    CHECK(edited.ends_with("1: A4:q(on) G4:q B4:h]]))"));
+    const auto [a, b] = f.code().selection();
+    CHECK(edited.substr(a, b - a) == "0,0}, -- the left hand\n  0");
+    f.r().key(SDLK_Z, ui::kCtrl);
+    f.settle();
+    CHECK(f.code().text() == source);
+}
+
 }  // namespace

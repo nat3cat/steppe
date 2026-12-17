@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "music_harmonics.h"
 #include "music_keyboard.h"
 #include "music_signals.h"
 #include "music_widgets.h"
@@ -297,7 +298,26 @@ bool MusicInside::Stages::onPointer(const ui::PointerEvent& e) {
 
 // Handle the path's shortcuts even with a footer button focused. While
 // measuring they stay here instead of reaching transport and project actions.
-bool MusicInside::onKey(const ui::KeyEvent& e) { return stages_->key(e); }
+bool MusicInside::onKey(const ui::KeyEvent& e) {
+    if (!drawing_->visible) return stages_->key(e);
+    if (e.mods) return false;
+    switch (e.key) {
+        case SDLK_D:
+        case SDLK_SPACE:
+            if (!e.repeat) hear(e.key == SDLK_D ? 0 : 1);
+            return true;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+            if (!e.repeat) use();
+            return true;
+        case SDLK_ESCAPE:
+        case SDLK_F:
+            if (!e.repeat) leave();
+            return true;
+        default:
+            return false;
+    }
+}
 
 bool MusicInside::Stages::key(const ui::KeyEvent& e) {
     if (e.mods) return false;
@@ -447,6 +467,17 @@ MusicInside::MusicInside() : Node("music.trace") {
     next_->hint.name = "Next page of signals";
     details_->hint.name = "Include control signals and every calculation in this strike";
     stages_ = &emplace<Stages>(*this);
+    drawing_ = &emplace<HarmonicDrawing>();
+    drawing_->onStart = [this] {
+        // A finished trial may be waiting on the next tick. Retire it
+        // before the new stroke can change what the player sees.
+        if (onLeave) onLeave();
+        interrupted();
+    };
+    drawing_->onFinish = [this] {
+        interrupted();
+        hear(drawing_->changed() ? 1 : 0);
+    };
     info_ = &label(*this, "music.trace.info", "");
     info_->layout.height = SizeRule::fixed(18);
     auto& footer = row(*this, "music.trace.controls", 28, 6);
@@ -482,7 +513,10 @@ MusicInside::MusicInside() : Node("music.trace") {
     reset();
 }
 
-ui::Node* MusicInside::list() const { return stages_; }
+ui::Node* MusicInside::list() const {
+    if (drawing_->visible) return drawing_;
+    return stages_;
+}
 bool MusicInside::detail() const { return stages_->detail; }
 int MusicInside::first() const { return stages_->first; }
 
@@ -705,9 +739,28 @@ void MusicInside::move(int page) {
 
 void MusicInside::choose() {
     const auto* row = stages_->current();
-    if (!row || stages_->pending || row->options.size() < 2 ||
-        row->options.size() > options_.size())
+    if (!row || stages_->pending) return;
+    if (!row->levels.empty()) {
+        drawing_->begin(*row);
+        show(*stages_, false);
+        show(*drawing_, true);
+        show(*controls_, false);
+        show(*choices_, true);
+        for (std::size_t i = 0; i < options_.size(); ++i)
+            show(*options_[i], i == 0 || i == 2 || (i == 1 && drawing_->writable()));
+        options_[0]->setText("Original");
+        options_[0]->hint.name = "D    Hear the whole note as written";
+        options_[1]->setText("Drawing");
+        options_[1]->hint.name = "Space    Hear the whole note with the new levels";
+        options_[2]->setText(drawing_->writable() ? "Reset all" : "Go to code");
+        options_[2]->hint.name = drawing_->writable() ? "Restore all the original levels"
+                                                      : "Go to the call that builds this sound";
+        show(*use_, drawing_->writable());
+        if (root()) root()->focus(drawing_);
+        interrupted();
         return;
+    }
+    if (row->options.size() < 2 || row->options.size() > options_.size()) return;
     if (root()) root()->focus(stages_);
     show(*controls_, false);
     show(*choices_, true);
@@ -727,13 +780,24 @@ bool MusicInside::comparing(std::string_view stage) const {
     return choices_->visible && !stages_->pending && s && s->id == stage;
 }
 
+bool MusicInside::matches(const Value& levels) const {
+    return drawing_->visible && !drawing_->drawing() && levels.isArray() && levels.size() &&
+           levels == drawing_->changes();
+}
+
 bool MusicInside::onChoice(const ui::Node* node) const {
-    return choices_->visible && node == options_[selected_];
+    return choices_->visible &&
+           (node == options_[selected_] || (drawing_->visible && node == drawing_));
 }
 
 void MusicInside::leave() {
     if (!choices_->visible) return;
-    if (root() && root()->focused() && root()->focused()->parent() == choices_)
+    show(*drawing_, false);
+    show(*stages_, true);
+    show(*use_, true);
+    for (auto* option : options_) enable(*option, true);
+    if (root() && root()->focused() &&
+        (root()->focused()->parent() == choices_ || root()->focused() == drawing_))
         root()->focus(stages_);
     show(*choices_, false);
     show(*controls_, true);
@@ -749,11 +813,27 @@ void MusicInside::leave() {
 void MusicInside::hear(int index) {
     const auto* s = stages_->current();
     if (!choices_->visible || !s || stages_->pending || !onTry) return;
+    if (drawing_->visible) {
+        if (drawing_->drawing()) return;
+        if (index == 2) {
+            if (drawing_->writable())
+                drawing_->reset();
+            else
+                jump();
+            return;
+        }
+        if (root()) root()->focus(drawing_);
+        if (index && drawing_->changed())
+            onTry(s->id, "harmonics", drawing_->changes());
+        else
+            onTry(s->id, {}, {});
+        return;
+    }
     auto n = static_cast<int>(s->options.size());
     if (!n) return;
     index = (index + n) % n;
     if (root()) root()->focus(stages_);
-    onTry(s->id, index ? s->options[index] : std::string{});
+    onTry(s->id, index ? s->options[index] : std::string{}, {});
 }
 
 void MusicInside::use() {
@@ -769,6 +849,7 @@ void MusicInside::interrupted(std::string message) {
     use_->hint.name = "Choose a different sound first";
     stages_->trial.clear();
     stages_->invalidate();
+    if (message.empty() && drawing_->visible) message = drawing_->advice();
     comparison_ = message.empty() ? "As written    ·    " + options_[0]->valueText() +
                                         "    ·    Choose a sound to hear it"
                                   : std::move(message);
@@ -778,6 +859,7 @@ void MusicInside::interrupted(std::string message) {
 void MusicInside::rendering(std::string_view operation) {
     if (!choices_->visible) return;
     interrupted("Preparing the note…");
+    if (drawing_->visible && !operation.empty()) selected_ = 1;
     const auto& choices = stages_->current()->options;
     for (std::size_t i = 1; i < choices.size(); ++i)
         if (choices[i] == operation) selected_ = static_cast<int>(i);
@@ -786,6 +868,9 @@ void MusicInside::rendering(std::string_view operation) {
 
 void MusicInside::heard(const Value* edit, bool temporaryWord) {
     if (!choices_->visible) return;
+    if (!edit && drawing_->visible)
+        return interrupted(drawing_->changed() ? "As written    ·    Space to hear the drawing"
+                                               : drawing_->advice());
     if (!edit) return interrupted("As written    ·    " + options_[0]->valueText());
     edit_ = *edit;
     const auto count = edit->find("events")->asInt();
@@ -800,8 +885,14 @@ void MusicInside::heard(const Value* edit, bool temporaryWord) {
         names += name.asString();
     }
     if (!names.empty()) scope += (scope.empty() ? "" : "    ·    ") + names;
-    comparison_ = "Trial    ·    " + options_[0]->valueText() + " → " +
-                  options_[selected_]->valueText() + "    ·    " + scope;
+    if (drawing_->visible) {
+        const auto n = drawing_->changes().size();
+        comparison_ = std::to_string(n) + (n == 1 ? " harmonic changed" : " harmonics changed");
+        if (!scope.empty()) comparison_ += "    ·    " + scope;
+    } else {
+        comparison_ = "Trial    ·    " + options_[0]->valueText() + " → " +
+                      options_[selected_]->valueText() + "    ·    " + scope;
+    }
     if (temporaryWord) comparison_ = "Sound only    ·    " + comparison_;
     use_->hint.name =
         "Change the sound in the draft. " + scope +
@@ -848,12 +939,15 @@ void MusicInside::update() {
     const auto& v = *stages_;
     const auto* s = v.current();
     const bool ready = s && !v.pending;
-    show(*knobs_, v.wiring);
+    const bool shaping = drawing_->visible;
+    show(*knobs_, v.wiring && !shaping);
+    show(*wires_, !shaping);
+    show(*zoom_, !shaping);
     enable(*knobs_, v.wiring && ready && !v.knobs().empty());
-    show(*previous_, v.wiring && !v.trail.empty());
+    show(*previous_, v.wiring && !v.trail.empty() && !shaping);
     enable(*previous_, ready && !v.trail.empty());
-    show(*count_, !v.wiring);
-    show(*details_, !v.wiring);
+    show(*count_, !v.wiring || shaping);
+    show(*details_, !v.wiring && !shaping);
     enable(*wires_, ready);
     wires_->setText(v.wiring ? "List" : "Wires");
     wires_->hint.name = v.wiring ? "W    Show this signal in the list"
@@ -868,8 +962,8 @@ void MusicInside::update() {
     enable(*details_, !v.pending && s);
     details_->setText(v.detail ? "Sound path" : "All steps");
     const bool paged = v.total > kPage;
-    show(*back_, paged && !v.wiring);
-    show(*next_, paged && !v.wiring);
+    show(*back_, paged && !v.wiring && !shaping);
+    show(*next_, paged && !v.wiring && !shaping);
     enable(*back_, !v.pending && v.first > 1);
     enable(*next_, !v.pending && v.first + kPage <= v.total);
     std::string count;
@@ -878,6 +972,14 @@ void MusicInside::update() {
                 std::to_string(std::min(v.first + kPage - 1, v.total)) + " of ";
     if (v.total)
         count += std::to_string(v.total) + (paged ? "" : v.total == 1 ? " step" : " steps");
+    if (shaping && s) {
+        count =
+            std::to_string(s->levels.size()) + (s->levels.size() == 1 ? " harmonic" : " harmonics");
+        if (s->line) count += "    ·    Line " + std::to_string(s->line);
+        enable(*options_[1], drawing_->changed() && !drawing_->drawing());
+        enable(*options_[2],
+               drawing_->writable() ? drawing_->changed() && !drawing_->drawing() : s->line > 0);
+    }
     count_->setText(std::move(count));
     enable(*dry_, ready);
     enable(*tap_, ready && s->listen);
@@ -891,10 +993,12 @@ void MusicInside::update() {
     without_->setText(sum ? "Mute A" : "Bypass");
     without_->hint.name = sum ? "A    Listen to the whole note with only this use of A muted"
                               : "B    Listen to the note with this operation bypassed";
-    show(*change_, s && !s->options.empty());
+    const bool bank = s && !s->levels.empty();
+    show(*change_, bank || (s && !s->options.empty()));
     enable(*change_, ready);
-    change_->setText(s && !s->options.empty() && s->options[0].ends_with("pass") ? "Try filter…"
-                                                                                 : "Try wave…");
+    change_->setText(bank                                                          ? "Harmonics…"
+                     : s && !s->options.empty() && s->options[0].ends_with("pass") ? "Try filter…"
+                                                                                   : "Try wave…");
     if (choices_->visible) {
         for (std::size_t i = 0; i < options_.size(); ++i)
             options_[i]->setTextColor(static_cast<int>(i) == selected_ ? "accent" : "");

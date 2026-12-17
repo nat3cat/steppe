@@ -51,10 +51,11 @@ void MusicEditor::wireInspector() {
         cancelTrace();
         measurePath();
     };
-    w_.inside->onTry = [this](std::string stage, std::string operation) {
+    w_.inside->onTry = [this](std::string stage, std::string operation, Value levels) {
         auto r = strike_;
         r.stage = std::move(stage);
         r.operation = std::move(operation);
+        r.levels = std::move(levels);
         request(std::move(r));
     };
     w_.inside->onLeave = [this] {
@@ -216,15 +217,15 @@ void MusicEditor::pollTrace() {
 void MusicEditor::heardStage(const Job& job, const Value& result, std::string& info) {
     const auto& r = job.request;
     if (!inspecting() || !checked_ || conflict_ || !valid() || job.revision != revision_ ||
-        !w_.inside->comparing(r.stage) || r.event != strike_.event || r.key != strike_.key ||
-        r.noteWord != strike_.noteWord)
+        !w_.inside->comparing(r.stage) || (r.levels.isArray() && !w_.inside->matches(r.levels)) ||
+        r.event != strike_.event || r.key != strike_.key || r.noteWord != strike_.noteWord)
         return;
     auto* edit = result.find("stage_edit");
     w_.inside->heard(edit, r.noteWord.has_value());
     if (!edit) return;
     info = "Trying " + r.operation + "    ·    " + info;
     // A pending zoom will pick up the latest trial when it completes.
-    if (traceJob_.empty()) measurePath(edit->find("patch"));
+    if (!r.levels.isArray() && traceJob_.empty()) measurePath(edit->find("patch"));
 }
 
 // The inspector discards its offer on every new measurement, strike or
@@ -239,8 +240,9 @@ void MusicEditor::useStage(Value edit) {
     const auto start = sourceOffset(draft_.source, static_cast<int>(token.find("line")->asInt()),
                                     static_cast<int>(token.find("column")->asInt()));
     const auto before = str(token, "old"), after = str(token, "new");
+    const bool drawing = audition_.operation == "harmonics";
     if (start == draft_.source.npos || draft_.source.compare(start, before.size(), before) ||
-        after != audition_.operation)
+        (drawing ? !w_.inside->matches(audition_.levels) : after != audition_.operation))
         return;
     clearWordEdit();
     auto replay = strike_;
@@ -255,6 +257,9 @@ void MusicEditor::useStage(Value edit) {
     changed();
     if (due_) due_ = Clock::now();
     strike_ = replay;
-    status("In draft    " + before + " → " + after);
+    if (drawing)
+        status("In draft    New harmonic levels    ·    Undo to restore the written sound");
+    else
+        status("In draft    " + before + " → " + after);
 }
 }  // namespace supple::gui

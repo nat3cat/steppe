@@ -66,6 +66,17 @@ original sound. The other four players carry the complete recording,
 just under half a second here. Both sets are snapshots. Changing the
 song leaves them alone.
 
+## Lose the octave
+
+Open the exported Ovation, set **Palm** to 1 and play A3. In **Inside
+key**, pick **Harmonics** on line 43. Press F, Right and 0. The tallest
+bar in the middle hand goes quiet. Alternate D and Space to hear how
+much of the brass lives in that octave. **Use in draft** keeps the
+change. Make it playable on a new track to hear the whole keyboard.
+
+In the original song the same chart is read-only. The clap gives
+it the levels afresh every time you update from the recording.
+
 ## Make the session
 
 From the repository root, use a build with the stock effects Hickory

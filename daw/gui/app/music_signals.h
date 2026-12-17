@@ -25,6 +25,8 @@ struct Stage {
     int line = 0, uses = 0;
     double peak = 0, rms = 0, value = 0;
     std::vector<Bin> bins;
+    std::vector<double> levels;
+    bool weightList = false;
     std::vector<std::string> options;
     int step = 0;
     std::vector<Wire> incoming, outgoing;

@@ -79,7 +79,8 @@ WASAPI/ASIO/WinMM, Win32).
   inputs, its knobs and every place it goes. Compare taps, bypass a filter or mute
   one input to a sum. **Try wave…** and **Try filter…** play the same strike with
   a different oscillator or filter and redraw the signal path. See which
-  instruments share it before keeping the edit in the draft. A command
+  instruments share it before keeping the edit in the draft. On a
+  **Harmonics** row, draw the levels and hear the whole note. A command
   client can do this with `music.preview` and `swap`. A source patch can
   revise one or more expressions and keep tuned controls. Ctrl+drag a
   digit in the editor to tune it and hear the selected note again.

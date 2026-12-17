@@ -1702,8 +1702,10 @@ void MusicEditor::run(Request r) {
             if (!r.without.empty()) args["without"] = r.without;
             if (!r.stage.empty()) {
                 w_.inside->rendering(r.operation);
-                if (!r.operation.empty())
+                if (!r.operation.empty()) {
                     args["swap"] = Value::object({{"stage", r.stage}, {"op", r.operation}});
+                    if (r.levels.isArray()) args["swap"]["levels"] = r.levels;
+                }
             }
             if (mix) args["mix"] = true;
             status_ = mix ? "Rendering the arrangement…" : "Rendering preview…";
@@ -1744,7 +1746,8 @@ void MusicEditor::fail(const Value& error, Action action) {
         draft_.instrument->base.reset();
         follow();
     }
-    if (action == Action::Preview && inspecting() && str(error, "code") == "music.stage") {
+    if (action == Action::Preview && inspecting() &&
+        (str(error, "code") == "music.stage" || str(error, "code") == "music.harmonics")) {
         w_.inside->interrupted(str(error, "message"));
         return status(str(error, "hint"));
     }
@@ -2043,7 +2046,8 @@ void MusicEditor::sync(Clock::time_point now) {
     if (pendingControls_ && checked_ && !adjustingControls()) controls(*result_.find("controls"));
     pollTrace();
     w_.phrase->setLine(inspecting() ? 0 : w_.code->caretLineColumn().first);
-    const auto hover = panel_.root().hovered();
+    auto* hover = panel_.root().hovered();
+    if (hover && !hover->visibleInTree()) hover = nullptr;
     // Keep the just-heard sound and its level under the pointer. The
     // navigation hint is useful until the player starts comparing sounds.
     const bool comparing =
