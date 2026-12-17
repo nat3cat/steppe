@@ -43,7 +43,7 @@ A script works with two kinds of values.
 
 Each distinct root signal passed to `play()` or `emit()` is lowered once into a voice graph and executed natively in 256-sample blocks. Binding a voice to a local variable and passing that same handle to every note reuses one compiled graph. Referencing a node twice inside one expression (such as `local n = noise()` then `n - n`, or sharing one `adsr` across filter cutoff and amplitude) evaluates that node once per note.
 
-The sandbox exposes `assert`, `error`, `ipairs`, `select`, `type`, `tonumber`, and `math` (without `math.random` and `math.randomseed`). `pairs`, `print`, `tostring`, `table`, `string`, `io`, `os`, `package`, `load`, `dofile`, `debug`, `pcall`, `coroutine`, metatables, and `_G` are absent. Programs load as UTF-8 source text only.
+The sandbox has the basic Lua functions, `math`, sorted `pairs`, `print` (to a report named `print`), `tostring`, and the common `table` and `string` functions. Every one is deterministic: `pairs` visits keys in order and `math.random` shares the seeded stream of `rand()`. `io`, `os`, `load`, `require`, `pcall`, `coroutine`, metatables, the string pattern functions and `_G` are absent, and the error names what to use instead. The [reference](music-code-reference.md#lua-functions) lists each function. Programs load as UTF-8 source text only.
 
 ## Units and timing
 
@@ -264,7 +264,7 @@ A program has 64 KiB of source, 8 MiB of Lua memory (4096 bytes per string), 2,0
 - **Mixing `note()` with `play()` or `emit()`.** One program outputs either MIDI or audio. Keep them in separate scripts.
 - **Passing floats to MIDI `velocity` or `channel`.** `note()` requires integer values (`1..127` and `1..16`). Wrap computed velocities with `math.floor()`.
 - **Scheduling past `beats` or too short to quantize.** `beat + duration` must stay `<= beats`, and very short durations can round to zero frames or zero ticks at 960 PPQ.
-- **Calling unavailable Lua libraries.** `pairs()`, `print()`, `table.insert()`, `string.format()`, and `math.random()` are absent in the sandbox. Use `ipairs()`, numeric `for` loops, `t[#t + 1] = v`, and `rand()`.
+- **Mixing an options table with positional values.** `play(v, 0, "C4", 1, .5, {pan = 1})` is an error. Put every optional value in the table, `{gain = .5, pan = 1}`. A bad value names its option, as in `bad option 'pan' to 'play'`.
 - **Expecting velocity to scale audio automatically.** Use `velocity` in a voice expression to control a partial or filter. Use `gain` to change the final level.
 - **Giving `decay()` too short a duration.** `decay()` cuts off at `beat + duration` unless extended by `adsr()` or `oneshot()`. Size `duration` to cover the decay tail within `beats`, or multiply by `oneshot()`.
 - **Calling `emit()` or an unmapped key on a sparse `by_key()` voice.** Without a `fallback`, `by_key()` limits the voice to its listed keys and `emit()` carries no key. Use `play()` with a mapped key from `instrument_keys`, or supply a `fallback` number.

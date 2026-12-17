@@ -49,6 +49,7 @@ All frequency and cutoff arguments are in Hz and accept signals or finite number
 | `resonate(x, hz, ring [, strike])` | drive, Hz, seconds, starting level | One vibrating mode. A key can strike it and a recording can keep it ringing |
 | `component [[...]]` then `name(a, ...)` | 1–4 signals or numbers | Your own per-sample processor in a small C++ subset. See [Write a small processor](music-code-components.md#write-a-small-processor) |
 | `b:play(position)` | seconds | A computed [buffer](music-buffers.md), offline only |
+| `buffer.render(sig, seconds [, opts])` | signal, seconds, `{key, velocity, pressure, offset, gate}` | One note of `sig` as a buffer (two for stereo). See [Render a note into a buffer](#render-a-note-into-a-buffer) |
 
 Resonant filters accept signal-rate Q and clamp it to `0.1..80`. More Q makes a narrower peak. For a changing vowel try two bandpasses on a shared sawtooth and move their centre frequencies separately.
 
@@ -60,7 +61,7 @@ Signal operators `+`, `-`, `*`, `/`, `^`, and unary `-` work with signals and fi
 
 ## Scheduling and effects
 
-After `dur`, `play`, `emit`, and `note` accept either positional optional arguments (passing `nil` to keep a default) or one named options table. Mixing positional values and a table in one call, or misspelling an option name, raises an error. For `play` and `emit`, the table keys are `gain` (`0..4`, default `0.25`), `pan` (`-1..1`, default `0`), `velocity` (`0..1`, default `1`), `send` (`0..1`, default `1`), `offset` (`0..86400` s, default `0`), `word` (an instrument's name for a gesture) and `turn` (a table of knob amounts). `send` sets how much of that strike reaches the shared effects, from dry at 0 to full at 1. `offset` is set through the table and supplies the voice's `offset` signal, so a nonzero `offset` requires a voice that reads `offset`. For `note`, the table keys are `velocity` (`1..127`, default `96`) and `channel` (`1..16`, default `1`).
+After `dur`, `play`, `emit`, and `note` accept either positional optional arguments (passing `nil` to keep a default) or one named options table. Mixing positional values and a table in one call, in either order, is an error. A misspelt option or a bad value names the option, as in `bad option 'pan' to 'play' (pan must be -1..1)`. For `play` and `emit`, the table keys are `gain` (`0..4`, default `0.25`), `pan` (`-1..1`, default `0`), `velocity` (`0..1`, default `1`), `send` (`0..1`, default `1`), `offset` (`0..86400` s, default `0`), `word` (an instrument's name for a gesture) and `turn` (a table of knob amounts). `send` sets how much of that strike reaches the shared effects, from dry at 0 to full at 1. `offset` is set through the table and supplies the voice's `offset` signal, so a nonzero `offset` requires a voice that reads `offset`. For `note`, the table keys are `velocity` (`1..127`, default `96`) and `channel` (`1..16`, default `1`).
 
 | Function | Arguments and defaults | Notes |
 |---|---|---|
@@ -92,6 +93,53 @@ After `dur`, `play`, `emit`, and `note` accept either positional optional argume
 Accepted chord qualities are major (empty or `maj`), `m` (`min`), `dim`, `aug` (`+`), `sus2`, `sus4` (`sus`), `6`, `m6`, `7`, `maj7` (`M7`), `m7` (`min7`), `mMaj7`, `dim7`, `m7b5` (`ø`), `7sus4`, `add9`, `9`, `maj9`, `m9`, `7b9`, `7#9`, `11`, `m11`, `13`, and `5`, with optional `/Bass` such as `"C/E"`.
 
 Accepted scale names are `major`, `minor`, `harmonic_minor`, `melodic_minor`, `dorian`, `phrygian`, `lydian`, `mixolydian`, `locrian`, `major_pentatonic`, `minor_pentatonic`, `blues`, and `chromatic`.
+
+## Render a note into a buffer
+
+`buffer.render(sig, seconds [, {key, velocity, pressure, offset, gate}])`
+plays one note of `sig` while the score compiles and returns its dry output
+as a [buffer](music-buffers.md) of `seconds` at `sample_rate`. A stereo
+signal returns two buffers. `key` defaults to `A4`, `velocity` to 1 and
+`gate` (seconds to note-off, for `adsr`) to `seconds`. The note has no gain,
+pan, taper or effects, adds nothing to the score and costs buffer work.
+
+```lua
+local hit = buffer.render(sine(pitch) * decay(.08), .25, {key = "E5"})
+emit(buffer.concat(hit:reverse(), hit):play(t), 0, 2)
+```
+
+## Lua functions
+
+Beyond the music functions, a program has `assert`, `error`, `ipairs`,
+`select`, `type`, `tonumber` and `math`, plus:
+
+| Name | Notes |
+|---|---|
+| `pairs(t)` | Keys in order: numbers ascending, then strings byte by byte, then `false`, `true`. Other key types are an error |
+| `print(...)` | Adds one line to the report named `print`. Don't also call `report("print", ...)` |
+| `tostring(v)` | `5.0`, `2.5`, `1e+15`, `table`, `signal`. Never an address or a locale's digits |
+| `table.insert`, `remove`, `concat`, `unpack`, `sort` | As Lua 5.4. `sort` is stable |
+| `string.format`, `len`, `sub`, `rep`, `upper`, `lower` | Also as methods, `s:upper()`. `format` takes `%d %i %x %X %o %c %f %e %g %s %%` with flags, width and precision up to two digits. No `%q` or `%a` |
+| `math.random([m [, n]])` | As Lua 5.4, drawing from the seeded stream that `rand()` uses |
+| `math.randomseed(n [, m])` | Restarts that stream. `math.randomseed(seed)` repeats the score's own sequence |
+
+Not available: `next`, `raw*`, `pcall`, `load`, `require`, `io`, `os`,
+`debug`, `coroutine`, `utf8`, metatables, `_G`, `string.find`, `match`,
+`gmatch`, `gsub`, `byte`, `char`, `table.move` and `table.pack`. Calling one
+gives a hint, such as `use table.unpack(list)` for `unpack`. These functions
+count against the instruction budget and the 4096-byte string limit.
+
+```lua
+local levels = {kick = .5, rim = .2, hat = .12}
+local hit = noise() * decay(.03)
+local beat = 0
+for name, gain in pairs(levels) do -- hat, kick, rim
+    emit(hit, beat, .5, {gain = gain})
+    print(string.format("%s at beat %d", name, beat))
+    beat = beat + 1
+end
+emit(hit, 3 + math.random(0, 1) / 2, .25)
+```
 
 ## Limits
 

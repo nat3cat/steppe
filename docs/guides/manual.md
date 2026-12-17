@@ -1078,7 +1078,8 @@ and column inside the component. It has no `if` or loops; use `min`,
 Player keys, and its instrument file and a collected song carry it to
 another studio. The [music guide](../../skill/guides/music-code-components.md#write-a-small-processor)
 compares components with computed buffers, which play only offline, and
-with DSP scripts for spectral effects.
+with DSP scripts for spectral effects. To reverse or convolve a note, render
+it into a buffer first with `buffer.render(voice, seconds, {key = "E5"})`.
 
 ### Make room for a voice
 
@@ -1214,6 +1215,10 @@ The source belongs to its take. You can cut and loop the item, and the
 editor will still show the whole original phrase. A fresh performance uses
 the project's current tempo and chords. For code examples, controls and
 synthesis functions, see the [music code guide](../../skill/guides/music-code.md).
+Scores can use `pairs`, `print`, `string.format`, `table.sort` and
+`math.random` as in ordinary Lua. `pairs` visits keys in sorted order,
+`math.random` follows the take's seed, and **Report** shows what `print`
+wrote, so a score sounds the same every time.
 
 ## The MIDI editor
 

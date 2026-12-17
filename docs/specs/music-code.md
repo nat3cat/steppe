@@ -5,10 +5,14 @@
 complete examples, its [reference](../../skill/guides/music-code-reference.md)
 the function signatures, and its task guides the workflows. The
 [command reference](../../skill/generated/engine/music.md) is generated from
-the registry. Both the editor and MCP use that registry. Two extensions
-have their own contracts: [music buffers](music-buffers.md) (computed
-arrays, ADR-0150) and [music components](music-components.md) (small C++
-processors, ADR-0152).
+the registry. Both the editor and MCP use that registry. The Lua standard
+functions a program sees (sorted `pairs`, `print`, `tostring`, `table`,
+`string`, seeded `math.random`) and the hints for missing names and options
+tables are specified in [music Lua](music-lua.md). Three extensions have
+their own contracts: [music buffers](music-buffers.md) (computed arrays,
+ADR-0150), [music capture](music-capture.md) (`buffer.render`, one note
+rendered into buffers) and [music components](music-components.md) (small
+C++ processors, ADR-0152).
 
 ## From source to a performance
 
@@ -529,7 +533,7 @@ voice that also calls `sample` needs the separate recording.
 | Resource | Bound per program |
 | --- | --- |
 | UTF-8 source | 1 to 65,536 bytes, no NUL |
-| Lua | 8 MiB, strings of at most 4096 bytes, 2 million VM instructions |
+| Lua | 8 MiB, strings of at most 4096 bytes, 2 million VM instructions including native work in [standard functions](music-lua.md#budgets) |
 | Table scans | 4,194,304 total allocated slots visited by the bindings, including holes and deleted entries |
 | Controls and named instruments | 64 controls, 32 instruments, names of 1 to 64 UTF-8 bytes |
 | Signal graph | 32,768 constructed nodes in addition to built-in inputs, 1,024 per lowered voice, 131,072 across voices |
