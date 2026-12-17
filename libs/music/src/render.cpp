@@ -600,15 +600,13 @@ constexpr std::int64_t kRenderFrames = 12000000;  // the longest item
 
 // The voice reachable from `root`, without leaving it in the plan: a
 // capture is data, and the score keeps the voices its events play.
+// Rendering the same signal again charges no further expansion, but its
+// lowering counts as work once the lowered nodes pass the expansion limit.
 Voice captureVoice(lua_State* L, int root) {
     auto& b = builder(L);
-    const bool known = b.compiled.contains(root);
-    const int index = b.voice(L, root);
-    if (known) return b.plan.voices[static_cast<std::size_t>(index)];
-    Voice voice = std::move(b.plan.voices.back());
-    b.plan.voices.pop_back();
-    b.compiled.erase(root);
-    return voice;
+    if (const auto it = b.compiled.find(root); it != b.compiled.end())
+        return b.plan.voices[static_cast<std::size_t>(it->second)];
+    return std::move(b.lower(L, root).voice);
 }
 }  // namespace
 

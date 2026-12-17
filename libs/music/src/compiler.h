@@ -3,7 +3,11 @@
 #pragma once
 #include <supple/notation/notation.h>
 #include <array>
+#include <compare>
+#include <cstdint>
 #include <initializer_list>
+#include <map>
+#include <optional>
 #include "plan.h"
 
 #include <lauxlib.h>
@@ -31,8 +35,35 @@ struct Builder {
     std::optional<Error> sourceError;
     Plan plan;
     std::vector<Node> nodes;
+    // Graph reuse (docs/specs/music-graph-reuse.md). Every construction
+    // gets a fresh node id until kNodes; beyond that, only an exact repeat
+    // of an earlier construction at the same bytecode site can stand in.
+    struct Site {
+        std::uintptr_t code = 0;  // Lua prototype, 0 when not called from Lua
+        int pc = -1;
+        bool paired = false;  // one side of a stereo operation
+    };
+    struct NodeKey {
+        std::uintptr_t code;
+        int pc;
+        bool paired, implicitQ;
+        Op op;
+        std::array<int, Node::kInputs> inputs;  // canonical ids
+        std::array<std::uint64_t, 4> numbers;   // bit patterns, keeping signed zeros
+        int line;
+        auto operator<=>(const NodeKey&) const = default;
+    };
+    std::vector<Site> sites;     // per node
+    std::vector<int> canon;      // per node: first identical construction at its site
+    std::vector<bool> repeated;  // per node: stood in for a later construction
+    std::map<NodeKey, int> interned;
     std::map<int, int> compiled;
     std::map<int, std::string> labels;
+    // Voices by the canonical ids of their constructions, in id order.
+    // Holds only shapes charged to `expanded`, so it is bounded by it.
+    std::map<std::vector<int>, int> shapes;  // to a shareable voice index, or -1
+    std::vector<int*> voiceShapes;           // per plan voice, its entry in shapes
+    std::size_t lowered = 0, stored = 0;     // nodes lowered and kept in plan.voices
     std::uint64_t random;
     std::map<std::pair<std::int64_t, int>, std::uint32_t> unisons;
     const std::function<bool()>& cancelled;
@@ -104,7 +135,18 @@ struct Builder {
         return time::samplesAt(c.tempo.secondsAt(c.position + beat), c.sampleRate) -
                time::samplesAt(c.tempo.secondsAt(c.position), c.sampleRate);
     }
-    int voice(lua_State* L, int root);
+    // The voice index played by `root`. A voice for an instrument is never
+    // shared with another root.
+    int voice(lua_State* L, int root, bool shareable = true);
+    struct Lowered {
+        Voice voice;
+        int* shape;  // entry in shapes
+    };
+    // Lower without storing: charges distinct shapes to `expanded`, and
+    // repeated shapes beyond it to the instruction budget.
+    Lowered lower(lua_State* L, int root);
+    std::optional<NodeKey> key(const Node& n, Site at) const;
+    void forget(int id);  // a labelled root never stands in for a later construction
 };
 
 void bindControllers(lua_State* L);
@@ -133,6 +175,8 @@ double number(lua_State* L, int index);
 double range(lua_State* L, int index, double lo, double hi, const char* message);
 std::string name(lua_State* L, int index);
 int node(lua_State* L, Node n);
+Builder::Site callSite(lua_State* L, bool paired = false);
+inline constexpr std::size_t kExpanded = 131072;
 int signal(lua_State* L, int index);
 int pushSignal(lua_State* L, int id);
 int pushOperation(lua_State* L, Node n);

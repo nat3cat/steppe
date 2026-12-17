@@ -6,6 +6,7 @@
 #include <supple/json/pointer.h>
 #include <supple/json/utf8.h>
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
@@ -108,15 +109,60 @@ constexpr std::pair<Op, const char*> kInputs[] = {{Op::Time, "t"},
                                                   {Op::Offset, "offset"},
                                                   {Op::Pressure, "pressure"}};
 
-int node(lua_State* L, Node n) {
-    auto& nodes = builder(L).nodes;
-    if (nodes.size() >= 32768 + std::size(kInputs))
-        return fail(L, "music.limit",
-                    "more than 32768 signal nodes; reuse expressions between notes");
-    n.line = line(L);
-    nodes.push_back(n);
-    return static_cast<int>(nodes.size()) - 1;
+constexpr std::size_t kNodes = 32768 + std::size(kInputs);
+
+std::optional<Builder::NodeKey> Builder::key(const Node& n, Site at) const {
+    // Random sources stay independent, and so does anything built on them.
+    if (!at.code || n.op == Op::Noise || n.op == Op::Drift) return std::nullopt;
+    const auto same = [&](int id) { return id < 0 ? -1 : canon[static_cast<std::size_t>(id)]; };
+    const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+    return NodeKey{at.code,
+                   at.pc,
+                   at.paired,
+                   n.implicitQ,
+                   n.op,
+                   {same(n.a), same(n.b), same(n.c), same(n.d)},
+                   {bits(n.x), bits(n.y), bits(n.z), bits(n.w)},
+                   n.line};
 }
+void Builder::forget(int id) {
+    const auto k = key(nodes[static_cast<std::size_t>(id)], sites[static_cast<std::size_t>(id)]);
+    if (const auto it = k ? interned.find(*k) : interned.end();
+        it != interned.end() && it->second == id)
+        interned.erase(it);
+}
+
+namespace {
+int limit(lua_State* L) {
+    return fail(L, "music.limit", "more than 32768 signal nodes; reuse expressions between notes");
+}
+// An earlier node that a construction beyond kNodes may reuse.
+int repeat(const Builder& b, const std::optional<Builder::NodeKey>& k) {
+    const auto it = k ? b.interned.find(*k) : b.interned.end();
+    if (it == b.interned.end() || b.labels.contains(it->second)) return -1;
+    return it->second;
+}
+int make(lua_State* L, Node n, bool paired) {
+    auto& b = builder(L);
+    n.line = line(L);
+    const auto at = callSite(L, paired);
+    const auto k = b.key(n, at);
+    if (b.nodes.size() >= kNodes) {
+        const int same = repeat(b, k);
+        if (same < 0 || b.nodes[static_cast<std::size_t>(same)].partner >= 0) return limit(L);
+        b.repeated[static_cast<std::size_t>(same)] = true;
+        return same;
+    }
+    const int id = static_cast<int>(b.nodes.size());
+    b.nodes.push_back(n);
+    b.sites.push_back(at);
+    b.canon.push_back(k ? b.interned.emplace(*k, id).first->second : id);
+    b.repeated.push_back(false);
+    return id;
+}
+}  // namespace
+
+int node(lua_State* L, Node n) { return make(L, n, false); }
 int signal(lua_State* L, int index) {
     if (lua_type(L, index) == LUA_TNUMBER) return node(L, {Op::Number, -1, -1, number(L, index)});
     if (auto* id = static_cast<int*>(luaL_testudata(L, index, kSignal))) return *id;
@@ -157,11 +203,23 @@ int pushOperation(lua_State* L, Node n) {
         right.x = 1;
         stereo = true;
     }
-    const auto left = node(L, n);
-    if (!stereo) return pushSignal(L, left);
-    const auto other = node(L, right);
-    builder(L).nodes[left].partner = other;
-    builder(L).nodes[other].partner = left;
+    if (!stereo) return pushSignal(L, node(L, n));
+    auto& b = builder(L);
+    if (b.nodes.size() + 2 > kNodes) {
+        // Beyond the limit, reuse both sides of one earlier pair or neither.
+        n.line = right.line = line(L);
+        const auto at = callSite(L, true);
+        const int left = repeat(b, b.key(n, at)), other = repeat(b, b.key(right, at));
+        if (left < 0 || other < 0 || b.nodes[static_cast<std::size_t>(left)].partner != other)
+            return limit(L);
+        b.repeated[static_cast<std::size_t>(left)] = b.repeated[static_cast<std::size_t>(other)] =
+            true;
+        return pushSignal(L, node(L, {Op::Stereo, left, other}));
+    }
+    const auto left = make(L, n, true);
+    const auto other = make(L, right, true);
+    b.nodes[left].partner = other;
+    b.nodes[other].partner = left;
     return pushSignal(L, node(L, {Op::Stereo, left, other}));
 }
 
@@ -636,3 +694,16 @@ Result<Program> compile(std::string_view source, const Context& c,
 }
 
 }  // namespace supple::music
+
+// The bytecode position of the Lua call that is constructing a node. Lua's
+// public debug interface gives only the line, and one line can hold several
+// calls that a stage edit must keep apart. The vendored Lua is fixed.
+#include <ldebug.h>
+#include <lstate.h>
+
+supple::music::detail::Builder::Site supple::music::detail::callSite(lua_State* L, bool paired) {
+    lua_Debug info{};
+    if (!lua_getstack(L, 1, &info) || !info.i_ci || !isLua(info.i_ci)) return {0, -1, paired};
+    const Proto* p = ci_func(info.i_ci)->p;
+    return {reinterpret_cast<std::uintptr_t>(p), pcRel(info.i_ci->u.l.savedpc, p), paired};
+}

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <numbers>
 
+#include "../src/observer.h"
 #include "../src/plan.h"
 
 using namespace supple;
@@ -1145,5 +1146,123 @@ TEST_CASE("music: a long score reports the earliest failing note and honours can
     int calls = 0;
     const auto cancelled = requireError(music::render(clean, [&] { return ++calls > 3; }));
     CHECK(cancelled.code == "job.cancelled");
+}
+// docs/specs/music-graph-reuse.md
+const music::detail::Plan& planOf(const music::Program& p) {
+    return music::detail::Inspector::plan(p);
+}
+std::string loop(std::string_view body, int notes = 8000) {
+    return "for i = 0, " + std::to_string(notes - 1) + " do\n" + std::string(body) + "\nend\n";
+}
+constexpr auto kInline =
+    "  play(sine(pitch) * decay(.1) + sine(pitch * 2) * decay(.05), i * 0.0005, 60, 0.0005)";
+
+TEST_CASE("music reuse: below the node limit every construction keeps its id and voice") {
+    Rig r;
+    const auto p = r.program(loop(kInline, 100));
+    const auto& plan = planOf(p);
+    // Five inputs, then eleven nodes per note: nothing is shared or renumbered.
+    CHECK(plan.wiring->nodes.size() == 5 + 100 * 11);
+    REQUIRE(plan.voices.size() == 100);
+    for (std::size_t i = 0; i < 100; ++i) {
+        CHECK(plan.eventVoice[i] == static_cast<int>(i));
+        CHECK(plan.voices[i].original == static_cast<int>(5 + 11 * i + 10));
+    }
+    const auto first = requireValue(music::trace(p, std::size_t{0}));
+    const auto second = requireValue(music::trace(p, std::size_t{1}));
+    CHECK(first.stages.front().id != second.stages.front().id);
+}
+
+TEST_CASE("music reuse: an 8000-note voice built inside the loop plays like the hoisted one") {
+    Rig r;
+    const auto inline_ = r.program(loop(kInline));
+    const auto hoisted =
+        r.program("local v = sine(pitch) * decay(.1) + sine(pitch * 2) * decay(.05)\n" +
+                  loop("  play(v, i * 0.0005, 60, 0.0005)"));
+    const auto& plan = planOf(inline_);
+    CHECK(plan.wiring->nodes.size() <= 32768 + 5);
+    CHECK(plan.score.events.size() == 8000);
+    // Later notes reuse the first note's nodes and voice, as if hoisted.
+    CHECK(plan.voices.size() < 3000);
+    CHECK(plan.eventVoice.back() == plan.eventVoice.front());
+    CHECK(inline_.score().work == hoisted.score().work);
+    CHECK(requireValue(music::render(inline_)).channels ==
+          requireValue(music::render(hoisted)).channels);
+    // A different value at the same site is a different signal.
+    const auto alternating = r.program(loop(
+        "  play(sine(pitch) * decay(i % 2 == 0 and .1 or .2), i * 0.0005, 60 + i % 2, 0.0005)"));
+    const auto two =
+        r.program("local a, b = sine(pitch) * decay(.1), sine(pitch) * decay(.2)\n" +
+                  loop("  play(i % 2 == 0 and a or b, i * 0.0005, 60 + i % 2, 0.0005)"));
+    const auto& alt = planOf(alternating);
+    CHECK(alt.eventVoice[7998] != alt.eventVoice[7999]);
+    CHECK(alt.unison == planOf(two).unison);
+    CHECK(requireValue(music::render(alternating)).channels ==
+          requireValue(music::render(two)).channels);
+}
+
+TEST_CASE("music reuse: separate calls, noise and named instruments are never merged") {
+    Rig r;
+    // Two identical calls on one line are two sites: a stage edit can tell
+    // them apart, and an edit that would change many notes is still refused.
+    const auto twin = loop(
+        "  play(sine(pitch) * decay(.1), i * .0008, 60, .0004) play(sine(pitch) * decay(.1), i * "
+        ".0008, 62, .0004)",
+        5000);
+    const auto p = r.program(twin);
+    const auto& plan = planOf(p);
+    CHECK(plan.wiring->nodes.size() <= 32768 + 5);
+    const auto& last = plan.voices[plan.eventVoice[9999]];
+    const auto& before = plan.voices[plan.eventVoice[9998]];
+    CHECK(last.original != before.original);
+    CHECK(plan.voices[plan.eventVoice[9997]].original == last.original);
+    const auto path = requireValue(music::trace(p, std::size_t{9999}));
+    const auto stage = std::find_if(path.stages.begin(), path.stages.end(),
+                                    [](const auto& s) { return s.op == "sine"; });
+    REQUIRE(stage != path.stages.end());
+    CHECK(
+        requireError(music::tryStage(twin, r.context, std::size_t{9999}, stage->id, "saw")).code ==
+        "music.stage");
+    // Every noise() is its own source, so a noisy voice built per note
+    // still reaches the node limit.
+    CHECK(requireError(music::compile(
+                           loop("  play((noise() + noise()) * decay(.1), i * 0.0005, 60, 0.0005)"),
+                           r.context))
+              .code == "music.limit");
+    // Naming a signal that stands in for an earlier one would name both.
+    constexpr auto helper =
+        "local function v() return sine(pitch) * decay(.1) + sine(pitch * 2) * decay(.05) end\n";
+    const auto late = requireError(
+        music::compile(std::string(helper) + loop("  play(v(), i * 0.0005, 60, 0.0005)") +
+                           "local lead = instrument('Lead', v())\nplay(lead, 0, 60, 1)",
+                       r.context));
+    CHECK(late.code == "music.instrument");
+    REQUIRE(late.loc);
+    CHECK(late.loc->line == 5);
+    // A named signal is never reused for an unnamed one.
+    const auto early =
+        r.program(std::string(helper) + "local lead = instrument('Lead', v())\n" +
+                  loop("  play(v(), i * 0.0005, 60, 0.0005)") + "play(lead, 3, 60, .5)");
+    const auto& events = early.score().events;
+    CHECK(std::count_if(events.begin(), events.end(),
+                        [](const auto& e) { return e.instrument == "Lead"; }) == 1);
+    CHECK(events.back().instrument == "Lead");
+    CHECK(events[7999].instrument.empty());
+    const auto& ep = planOf(early);
+    CHECK(ep.voices[ep.eventVoice[7999]].original != ep.voices[ep.instruments.at("Lead")].original);
+}
+
+TEST_CASE("music capture: rendering one signal again charges no further expansion") {
+    Rig r;
+    r.context.inspectOnly = true;
+    constexpr auto big = "local s = 0\nfor k = 1, 250 do s = s + sine(pitch * k) end\n";
+    const auto p = r.program(std::string(big) +
+                             "for i = 1, 200 do buffer.render(s, .001) end\nreport('n', 1)");
+    CHECK(p.score().bufferStats.created == 200);
+    // Different signals still count against the limit, one by one.
+    CHECK(requireError(
+              music::compile(std::string(big) + "for i = 1, 200 do buffer.render(s * i, .001) end",
+                             r.context))
+              .code == "music.limit");
 }
 }  // namespace

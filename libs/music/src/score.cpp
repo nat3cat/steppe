@@ -16,22 +16,34 @@ namespace supple::music::detail {
 
 // Lower a signal once, even when there are thousands of notes. Iterative,
 // since a chain of expressions can be deeper than the host's C++ stack.
-int Builder::voice(lua_State* L, int root) {
-    if (auto it = compiled.find(root); it != compiled.end()) return it->second;
+Builder::Lowered Builder::lower(lua_State* L, int root) {
     std::vector<int> stack{root};
     std::map<int, int> use;
     while (!stack.empty()) {
         const int id = stack.back();
         stack.pop_back();
         if (!use.emplace(id, -1).second) continue;
-        if (use.size() > 1024 || ++expanded > 131072)
-            return fail(L, "music.limit",
-                        "use at most 1024 nodes per voice and 131072 across distinct voices");
+        if (use.size() > 1024)
+            fail(L, "music.limit",
+                 "use at most 1024 nodes per voice and 131072 across distinct voices");
         const auto& n = nodes[id];
         for (int child : n.inputs())
             if (child >= 0) stack.push_back(child);
     }
-    auto& result = plan.voices.emplace_back();
+    // The same constructions at the same sites lower to the same voice.
+    // Only a new shape counts against the expansion limit. Past that many
+    // lowered nodes, a repeat is charged as work like any other native step.
+    std::vector<int> shape;
+    shape.reserve(use.size());
+    for (const auto& [id, _] : use) shape.push_back(canon[static_cast<std::size_t>(id)]);
+    lowered += use.size();
+    const auto [found, novel] = shapes.try_emplace(std::move(shape), -1);
+    if (novel && (expanded += use.size()) > kExpanded)
+        fail(L, "music.limit",
+             "use at most 1024 nodes per voice and 131072 across distinct voices");
+    if (!novel && lowered > kExpanded) chargeWork(L, use.size());
+    Lowered out{{}, &found->second};
+    auto& result = out.voice;
     result.original = root;
     result.nodes.reserve(use.size());
     // Intern equivalent subexpressions within this voice. Two oscillators
@@ -54,8 +66,7 @@ int Builder::voice(lua_State* L, int root) {
         if (n.op == Op::Knob) result.knobs.set(static_cast<std::size_t>(n.x));
         if (n.op == Op::ByKey) {
             result.keys &= plan.maps[static_cast<std::size_t>(n.x)].keys;
-            if (result.keys.none())
-                return fail(L, "music.key", "these by_key maps have no key in common");
+            if (result.keys.none()) fail(L, "music.key", "these by_key maps have no key in common");
         }
         local = static_cast<int>(result.nodes.size());
         if (n.op != Op::Noise && n.op != Op::Drift) {
@@ -69,7 +80,30 @@ int Builder::voice(lua_State* L, int root) {
         result.nodes.push_back(n);
     }
     result.work = workPerFrame(result.nodes);
-    return compiled[root] = static_cast<int>(plan.voices.size()) - 1;
+    return out;
+}
+
+int Builder::voice(lua_State* L, int root, bool shareable) {
+    if (auto it = compiled.find(root);
+        it != compiled.end() &&
+        (shareable || plan.voices[static_cast<std::size_t>(it->second)].original == root))
+        return it->second;
+    auto [result, shape] = lower(L, root);
+    // Every root keeps a voice of its own while the kept voices fit the
+    // expansion limit, exactly as before reuse. Beyond it, a root of a
+    // repeated shape plays the voice of the first such root. Its noise is
+    // seeded by each event, so sharing changes no sample.
+    int index = -1;
+    if (shareable && *shape >= 0 && stored + result.nodes.size() > kExpanded) {
+        index = *shape;
+    } else {
+        stored += result.nodes.size();
+        plan.voices.push_back(std::move(result));
+        voiceShapes.push_back(shape);
+        index = static_cast<int>(plan.voices.size()) - 1;
+        if (shareable && *shape < 0) *shape = index;
+    }
+    return compiled[root] = index;
 }
 
 int integer(lua_State* L, int index, int lo, int hi, const char* hint) {
@@ -290,7 +324,14 @@ int instrument(lua_State* L) {
                              "use that instrument or give '" + label +
                                  "' a separate signal, e.g. sound * 1")
                            .withLoc({line(L), 1}));
-    const int id = b.voice(L, root);
+    // Beyond the node limit a construction can stand for an earlier one.
+    // Naming it would also name that earlier signal.
+    if (b.repeated[static_cast<std::size_t>(root)])
+        return fail(L, Error("music.instrument",
+                             "this signal repeats an earlier expression beyond 32768 signal nodes",
+                             "/source", "build the instrument's signal once, before the note loop")
+                           .withLoc({line(L), 1}));
+    const int id = b.voice(L, root, false);
     b.plan.instruments.emplace(label, id);
     const auto& voice = b.plan.voices[id];
     Keyboard keys;
@@ -333,6 +374,9 @@ int instrument(lua_State* L) {
             if (voice.keys.test(i)) pads.push_back(i);
     }
     b.labels.emplace(root, label);
+    // Neither its node nor its voice stands in for another signal.
+    b.forget(root);
+    if (auto* shape = b.voiceShapes[static_cast<std::size_t>(id)]; *shape == id) *shape = -1;
     b.plan.score.instruments.push_back(label);
     return pushSignal(L, root);
 }
