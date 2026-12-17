@@ -51,6 +51,29 @@ starting value: a dropout means the maths needs fixing. Errors are
 `music.component` with the line and column inside the component text and
 a hint.
 
+## Tune a string
+
+In score Lua, try a pulse of noise through a line one period long.
+Shorten the delay to raise the pitch. Increase feedback toward 1 for a
+longer ring.
+
+```lua
+local pluck = noise() * decay(.003)
+local stringTone = delay(pluck, 1 / pitch, .96, .04)
+play(.15 * (pluck + stringTone) * adsr(.001, .1, .8, .2), 0, 57, 2)
+```
+
+**The argument order changes inside a component.** In Lua the third
+argument is feedback. Inside the C++ body, write
+`delay(pluck, 1 / hz, .04, .96)`. The third argument reserves the longest
+tap as a literal number of seconds and the fourth sets feedback. Both
+forms return only the delayed sound and start fresh on each strike.
+
+A processor can use eight delay calls, each holding up to .25 s. Allow
+about .34 s total across all lines and stereo sides in one voice. The
+[Threadwood example](music-code.md#example-files) uses five short lines
+for the pluck, the string and three open strings.
+
 ## Run it over data
 
 Pass a buffer instead of a signal and the same function filters data:

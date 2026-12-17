@@ -219,8 +219,8 @@ buffer: `soft(x, 800)` or `soft(x, hz)`. It never touches a voice.
   component by hand from `reset()`, bit for bit, including the dropout
   rule. A buffer of length 0 gives an empty buffer.
 - The call is charged `(instructionCount() + fields.size() +
-  inputs.size() + 1) × frames` buffer work, plus the fixed charge of every
-  buffer operation, and 8 bytes per frame of live buffer memory, before
+  inputs.size() + 1 + 4 × delays.size()) × frames` buffer work, plus the fixed charge of every
+  buffer operation, 8 bytes per frame and the delay lane memory before
   any frame runs (`admitBuffer` in `buffer.h`). The run checks
   cancellation every 16384 frames and stops with `job.cancelled`.
 - Errors are `music.buffer`, with a hint: `<Name> needs buffers of the
