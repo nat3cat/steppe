@@ -61,6 +61,8 @@ supple_add_tests(music-code SOURCES tests/test_music.cpp tests/test_phrase.cpp t
 target_include_directories(music-code PRIVATE "${PROJECT_SOURCE_DIR}/plugins/suite/runtime/include")
 if(TARGET music-code.tests)
   target_sources(music-code.tests PRIVATE tests/test_budget.cpp)
+  # signal_delay.h uses the same Lua headers as the score compiler.
+  target_link_libraries(music-code.tests PRIVATE supple::lua)
   target_include_directories(music-code.tests PRIVATE "${PROJECT_SOURCE_DIR}/plugins/suite/runtime/include")
 endif()
 
