@@ -6870,10 +6870,7 @@ TEST_CASE("music component: the source reader stays usable in a small window") {
     CHECK_FALSE(f.inside->readingSource());
 }
 
-// Real Lua components land with the engine half of the feature. Run with
-// --no-skip once music.trace reports `component`, then drop the skip.
-TEST_CASE("music component: a Lua component inside an instrument is readable and audible" *
-          doctest::skip()) {
+TEST_CASE("music component: a Lua component inside an instrument is readable and audible") {
     InsideStudio f;
     if (!f.music) return;
     const std::string pole =

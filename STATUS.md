@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-16. Present capabilities, active limits, and open items for
+Updated 2026-12-17. Present capabilities, active limits, and open items for
 Steppe **0.7.3**. History lives in git, and contracts live in `docs/specs/`
 and `docs/decisions/`.
 
@@ -120,6 +120,14 @@ WASAPI/ASIO/WinMM, Win32).
   with `harmonics` on any key. The portable voice keeps the weights.
   Read each harmonic in `music.trace` and try new levels on the whole
   note. A checked patch can change several written weights together.
+  `component [[...]]` declares a small per-sample processor in a
+  straight-line C++ subset ([spec](docs/specs/music-components.md)) and
+  uses it like any signal in a voice, with fresh state on every strike.
+  Previews and renders run it, portable voices carry it, and
+  `music.instrument` writes it into the Script Player voice.
+  `music.trace` shows it as a `component` stage with its named inputs,
+  state, instruction count and cost. Press `C` on that stage in the
+  editor to read the checked source.
   [A Show of Hands](docs/demos/show-of-hands/) makes a band from a clap.
   Change the clap and fifteen scores can take on its sound in one edit.
   A recording or key strike can excite a resonator with moving pitch and
@@ -241,7 +249,9 @@ WASAPI/ASIO/WinMM, Win32).
   gain, articulation, pan and fine-tuning choice in an audio score.
   Per-strike sample offsets require audio or a mapping to MIDI keys.
   Use a plug-in preset to keep internal modulation routes. A portable
-  instrument includes its recording and must fit in 64 MiB.
+  instrument includes its recording and must fit in 64 MiB. A component
+  has no branches, loops or arrays, and a program may declare at most 16
+  distinct components from 256 KiB of checked text.
 
 - **Paste and merge.** Replaying a versioned paste needs the retained
   clipboard version and its recorded bindings. If the version expired or
