@@ -3,7 +3,11 @@
 A component is a small sample processor the musician writes once in a
 straight-line subset of C++ and then uses like a built-in signal in music
 code. This spec is the contract for the checked component core in
-`libs/music/src/component.{h,cpp}`. Why it looks like this:
+`libs/music/src/component.{h,cpp}` and for its use in music code: the Lua
+binding (`libs/music/src/component_lua.cpp`), the plan node and its cost
+(`plan.h`), the offline renderer (`render.cpp`), the trace (`trace.cpp`),
+the live Script Player instrument (`instrument.cpp`) and the portable voice
+(`voice_source.cpp`). Why it looks like this:
 [ADR-0152](../decisions/0152-music-components.md).
 
 ```lua
@@ -19,9 +23,16 @@ struct OnePole : Processor {
 play(soft(saw(pitch), 300 + 2000 * velocity))
 ```
 
-The Lua binding, plan node, renderer and Script Player export that use this
-core are integrated separately; this document covers the language, the
-checked form and the C++ interface they build on.
+Three texts are involved and are kept apart:
+
+- The **program** is the musician's Lua, including the component text as
+  written, with its comments and spacing. It never leaves the compiler.
+- The **canonical text** (below) is the component rewritten from what was
+  checked. Comments are gone; names, numbers and order are kept. The
+  trace, the portable voice and the instrument's identity carry it.
+- The **live script** is the Script Player source for an instrument. It
+  holds a body printed from the verified instructions with generated
+  names only, never any text of the component, canonical or not.
 
 ## Language
 
@@ -90,20 +101,24 @@ afterwards.
    `0` and *every* field returns to its initial value.
 4. Then any field with magnitude below `1e-30` (`kTiny`) becomes exactly 0.
 
-The interpreter (`Component::step`) and the generated Script Player body do
-exactly this, with the same operation order. Both call the platform's `std::`
-math (Script Player's runtime wraps the same functions), and the project
-builds with `-ffp-contract=off`, so the two agree bit for bit on one
-platform. As elsewhere in music code, results across operating systems are
-as close as their math libraries.
+The interpreter (`Component::step`) and the body `writeBody` prints for
+Script Player perform the same operations in the same order: one
+instruction at a time, constants inline, the same `isFinite` test, then
+the same settling. Both call the platform's `std::` math (Script Player's
+runtime wraps the same functions), and the project builds with
+`-ffp-contract=off`. What the tests measure is listed under
+[Offline and live agreement](#offline-and-live-agreement). As elsewhere in
+music code, results across operating systems are as close as their math
+libraries.
 
 ## Errors
 
-Every parse error has code `music.component`, a one-sentence message, a
-non-empty hint and `loc` with line and column (1-based, bytes) counted from
-the start of the component text. CRLF, LF and lone CR each end one line.
-The caller adds the offset of the text inside the Lua source. Writer
-errors (`writeBody`) use the same code with path `/names`.
+Every parse error from `parseComponent` has code `music.component`, a
+one-sentence message, a non-empty hint and `loc` with line and column
+(1-based, bytes) counted from the start of the component text. CRLF, LF
+and lone CR each end one line. Writer errors (`writeBody`) use the same
+code with path `/names`. In music code the binding moves `loc` into the
+program; see [Where errors point](#where-errors-point).
 
 ## Canonical text
 
@@ -116,7 +131,10 @@ as the same double, always with a `.` or exponent (`1` becomes `1.0`,
 `0.001` stays, `1e300` becomes `1e+300`). Parsing the canonical text gives
 an identical component: same canonical text, instructions and registers.
 Two components are equal (`operator==`) exactly when their canonical texts
-are.
+are. So two texts that differ only in comments or spacing are one
+component, and two texts that differ in any name (the struct, a field, an
+input or a local) are two components even when their instructions are
+identical.
 
 Canonical text can be longer and nest deeper than what the musician wrote
 (`y=1;` becomes an indented `y = 1.0;` line; `- - x` becomes `-(-x)`, one
@@ -127,6 +145,175 @@ statement that crossed it, or "expression nests too deeply once written
 out", at the start of the expression. `luaLiteral()` returns the canonical text as a double-quoted Lua
 string with `\\`, `\"` and `\n` escapes (any other control byte as a
 three-digit decimal escape) for writing it back into a score.
+
+## In music code
+
+`component(text)` checks `text` and returns a Lua function. Calling that
+function with one signal or number per `process()` input, in order, adds
+one component node to the voice; a number becomes a constant signal, as
+for any operation. `component` takes exactly one string, so
+`local f = component [[...]]` and `component(text)` with computed text both
+work.
+
+- A wrong number of inputs, or an input that is neither a signal nor a
+  number, fails with `music.arguments`. For a count, the message is
+  `<Name> takes <n> input(s), like its process()` and the hint lists the
+  input names (`pass one signal or number for each of in hz`).
+- A non-string argument, or no argument, fails with `music.arguments`.
+
+### Program limits
+
+| Limit | Value |
+|---|---|
+| Distinct components | 16 per program (`kMaxComponents` in `plan.h`), counted by canonical text |
+| Component text checked | 262144 bytes (64 × `kMaxSource`, 256 KiB) per program |
+
+A program keeps each component text it has checked, byte for byte. The
+same bytes declared again, for example inside a loop, return the same
+component without parsing or charging again. Each new text is charged its
+full length before it is parsed, whether or not it turns out to equal an
+earlier component: comments or spacing that differ make a new text to
+check. Past the byte budget the declaration fails with `music.limit`,
+"components ask to check more than 256 KiB of text", hint "declare each
+component once, outside loops". A seventeenth distinct component fails
+with `music.limit`, "use at most 16 distinct components". Texts with equal
+canonical text share one entry in `Plan::components`, which keeps
+components in order of first declaration.
+
+### Where errors point
+
+Every error from a declaration has path `/source`. The binding takes the
+line Lua reports for the `component` call, which is the line where the
+call's arguments end.
+
+- When the text is written in the program as a literal spanning that
+  line (or ending just before it), the parser's line is counted from the
+  literal's first line. On the literal's first line the column is counted
+  from the start of the program line; on later lines it is the parser's
+  column. In the test program `local f = component [[struct Bad :
+  Processor { int y = 0; }; ]]`, the error is at line 1, column 48.
+- When the text is computed, so it does not appear in the program, `loc`
+  is the call's line, column 1, and the message ends with `(component text
+  line L, column C)`.
+- `music.limit` errors from a declaration point at the call's line,
+  column 1.
+
+### Each note, each side
+
+Every note, scheduled or struck on a key, starts every component node
+from the declared field values, so overlapping notes keep separate state
+and a repeated strike sounds the same.
+
+A stereo operand splits the call into a left and a right node, as for
+every operation. Each side has its own state and is charged its own work;
+the trace shows the pair as one stereo stage. Within one voice, two calls
+of the same component on identical operands become one shared node with
+one state, as two oscillators with the same inputs do: they would evolve
+identically from note start.
+
+### Cost
+
+A component node is charged one node plus `componentWork()`, a quarter node
+for each instruction and state field, rounded up:
+`(instructionCount() + fields.size() + 3) / 4`. The node's `y` carries that
+extra work. The largest possible component (128 instructions, 16 fields)
+costs 37 nodes per frame per side. The charge counts toward the voice's
+work like any other node's.
+
+### Trace
+
+`music.trace` shows a component node as a stage with `op` `component` and
+the struct name as its label. Its inputs are named after the `process()`
+parameters, in order. It may carry sound, like an oscillator, so it can be
+heard with `tap`; it offers no alternatives and no bypass. Only component
+stages carry `component` (`TraceComponent` in
+`libs/music/include/supple/music/trace.h`):
+
+| Field | Value |
+|---|---|
+| `name` | struct name |
+| `inputs` | `process()` parameter names |
+| `states` | number of fields |
+| `instructions` | `instructionCount()` |
+| `cost` | the node's charge per side, `1 + componentWork()` |
+| `source` | canonical text |
+
+The JSON form is described in
+[Read a component](music-code.md#read-a-component).
+
+### Live instrument
+
+`music::instrument` writes each component node `i` of the voice into the
+Script Player script with `writeBody`, using only generated names:
+
+- inputs are the operand values `n<operand>`;
+- each field `k` is a voice state member `c<i>_<k>`, declared with its
+  initial value and set back to it in `startVoice`, so every strike starts
+  from the declared state;
+- temporaries use the prefix `u<i>_` and the output is `u<i>_out`.
+
+Since no name from the component reaches the script, components that
+differ only in names write the same script. The instrument's identity
+therefore adds a digest of the components themselves: for each component
+node in the voice's node order (reachable nodes only, after sharing, each
+operand before its users), the canonical text's byte length, `:` and the
+text are concatenated, and the script's ID input gains the line
+`// Components <sha256 of that>`. The instrument ID is the first 32 hex
+digits of the SHA-256 of the whole ID input, as for every generated
+instrument. Consequences, each covered by a test:
+
+- comments, spacing and unused components keep the same ID, CLAP plug-in
+  and installed definition;
+- a renamed struct or input, or any changed number, makes another ID and
+  installs beside the first; `music.check` with `include_source` returns
+  each player's own names;
+- a voice that runs no component keeps the ID and script it had before
+  components existed, even when the program declares components.
+
+### Portable voice
+
+`music::voiceSource` (an instrument file, `music.check` with
+`include_source`, and a collected song) declares each component the voice
+runs once, in order of first use and before any signal:
+
+```lua
+local processor = component "struct OnePole : Processor {\n..."
+```
+
+The value is `luaLiteral()` of the canonical text, and later components are
+named `processor2`, `processor3` and so on. Calls are written as
+`processor(a, b)`. Components the voice does not run, Lua comments and
+comments inside the component are not written. Compiling the portable
+voice gives the same instrument ID and script, and writing it again gives
+the same text.
+
+### Offline and live agreement
+
+Per step, the tests check:
+
+- `Component::step` equals a hand-written C++ one-pole exactly, sample for
+  sample, state included (`libs/music/tests/test_component.cpp`);
+- the one-pole component rendered offline stays within 1e-6 of the built-in
+  `lowpass` (`libs/music/tests/test_component_voice.cpp`).
+
+Over whole voices, `host/engine/tests/test_music_component.cpp` compares the
+offline score with the generated instrument played by Script Player:
+
+- the score and the keys agree within 1e-4 at 44.1, 48 and 96 kHz, with
+  velocity and a knob reaching the component;
+- Script Player run in the engine's callback equals its offline mix
+  exactly;
+- three rotated fields are heard in turn in both, so every new value is
+  read before any field is stored.
+
+These comparisons stay clear of a voice's end tapers, which belong to the
+voice, not to the component. In particular `oneshot` fades over its last
+2 ms (96 frames at 48 kHz) one frame apart: at frame `j` of a strike of
+length `L`, the keys scale by `(L - j) / 96` and the score by
+`(L - j - 1) / 96`. The score is silent on the last frame, where the keys
+still hold 1/96 of the signal; both are silent one frame later. With each
+gain undone the two agree within 1e-4 up to the last frame. The test pins this
+difference rather than hiding it.
 
 ## C++ interface
 
