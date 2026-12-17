@@ -79,7 +79,7 @@ Shape 1 of 2: **`music_check`** (object). Synchronous result. With job true the 
 | `blocked.code` | string | yes | Error code a write would return. |
 | `blocked.message` | string | yes | Why. |
 | `blocked.hint` | string | yes | What to change. |
-| `blocked.line` | integer |  | Source line of the point. |
+| `blocked.line` | integer |  | Source line, when known. |
 | `points` | array of object |  | A drawing's points. |
 | `points[].beat` | number | yes | Quarter beats. |
 | `points[].scaled` | number or null | yes | After the item's amplitude. |
@@ -216,6 +216,12 @@ Shape 1 of 2: **`music_check`** (object). Synchronous result. With job true the 
 | `node_samples` | integer | yes | Work of this score. |
 | `render_budget` | integer | yes | Work allowed for a render. |
 | `renderable` | boolean | yes | Fits the interactive limits for audio rendering. |
+| `profile` | string |  | A background or extended check's profile. |
+| `refusal` | object |  | With profile, why an interactive write refuses an unrenderable score. |
+| `refusal.code` | string | yes | Error code a write would return. |
+| `refusal.message` | string | yes | Why. |
+| `refusal.hint` | string | yes | What to change. |
+| `refusal.line` | integer |  | Source line, when known. |
 | `voice_costs` | array of object | yes | Most expensive voices first, at most 32. |
 | `voice_costs[].instrument` | string | yes | Voice. |
 | `voice_costs[].line` | integer | yes | Source line. |
@@ -307,7 +313,7 @@ Shape 1 of 2: **`music_preview`** (object). Synchronous result. With job true th
 | `blocked.code` | string | yes | Error code a write would return. |
 | `blocked.message` | string | yes | Why. |
 | `blocked.hint` | string | yes | What to change. |
-| `blocked.line` | integer |  | Source line of the point. |
+| `blocked.line` | integer |  | Source line, when known. |
 | `points` | array of object |  | A drawing's points. |
 | `points[].beat` | number | yes | Quarter beats. |
 | `points[].scaled` | number or null | yes | After the item's amplitude. |

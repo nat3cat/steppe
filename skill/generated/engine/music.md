@@ -166,7 +166,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 
 ### Result
 
-The result schema is 37 KB, so this lists each of its 2 shapes' top-level fields. Every nested field: [`music.check@1` in `music.results.md`](music.results.md#musiccheck1). The exact JSON Schema: `registry.describe {command: "music.check@1"}` or `registry --markdown`.
+The result schema is 38 KB, so this lists each of its 2 shapes' top-level fields. Every nested field: [`music.check@1` in `music.results.md`](music.results.md#musiccheck1). The exact JSON Schema: `registry.describe {command: "music.check@1"}` or `registry --markdown`.
 
 Shape 1 of 2: **`music_check`** (object). Synchronous result. With job true the reply is {job}; job.get returns this.
 
@@ -223,6 +223,8 @@ Shape 1 of 2: **`music_check`** (object). Synchronous result. With job true the 
 | `node_samples` | integer | yes | Work of this score. |
 | `render_budget` | integer | yes | Work allowed for a render. |
 | `renderable` | boolean | yes | Fits the interactive limits for audio rendering. |
+| `profile` | string |  | A background or extended check's profile. |
+| `refusal` | object |  | With profile, why an interactive write refuses an unrenderable score. |
 | `voice_costs` | array of object | yes | Most expensive voices first, at most 32. |
 
 Shape 2 of 2: **`music_job`** (object). With job true. Follow it with job.get for the result.

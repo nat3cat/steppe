@@ -648,14 +648,15 @@ worst Extended score (57,600,000 frames with sends, an 8 s echo at 384 kHz and
 full scratch) fits the 1280 MiB cap. Played buffers kept by the program are
 counted against live buffer memory during evaluation, not again here.
 
-Background and Extended work also shares one process-wide pool of 2560 MiB
-(`kProfilePoolBytes`). Evaluation holds its Lua heap plus live buffer limit
-(768 MiB) from the pool until compilation returns; a whole-score render holds
-its estimate until the audio is returned. A request that does not fit fails at
-once with `music.busy` (path `/profile`) rather than waiting, so two large
-jobs run side by side and a third is refused until one finishes. Interactive
-work never touches the pool. The pool bounds memory that Steppe reserves for
-these profiles; it does not measure the machine's free memory.
+Background and Extended work shares one process-wide pool of 2560 MiB
+(`kProfilePoolBytes`). Each evaluation reserves 768 MiB for the Lua heap and
+live buffers. When compilation finishes, the pool releases all but the bytes
+of buffers retained for playback. Each such buffer holds its share until the
+last copy drops it. A whole-score render also reserves its estimate until it
+returns the audio. A request that does not fit fails immediately with
+`music.busy` (path `/profile`). Up to three evaluations can run concurrently
+when nothing else holds a reservation. Interactive work never touches this
+pool. The pool tracks reservations, independent of free system memory.
 
 ### Rendering threads
 
