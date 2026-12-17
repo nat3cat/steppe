@@ -12,17 +12,15 @@ written in C++ inside the score, one playable instrument with three
 knobs and four words, and a duet for that one instrument.
 
 - **Tempo:** 72 BPM, 4/4, D major.
-- **Length:** 32 beats (8 bars), 26.7 s, plus about half a second of
-  release and room.
+- **Length:** 32 beats (8 bars), 26.7 s.
 - **Voices:** 12; the duet overlaps at most five notes (the last bar).
 
-> **Status.** Written against the per-call delay lanes with the optional
-> fourth `feedback` argument, which is being integrated now. The
-> component has not yet been checked or rendered by Steppe. The tuning,
-> stability and level figures below come from an offline simulation of
-> the component's arithmetic using the delay contract in
-> `libs/music/src/delay_pool.h` (read before push, linear interpolation,
-> one-sample minimum), not from `music.preview`.
+Steppe rendered the duet twice at 48 kHz with identical WAV files and
+a peak of 0.143. The score also installed as a playable instrument.
+`music.trace` shows 71 instructions, three state fields and a cost of
+25 nodes for the string processor. The tuning and resonance estimates
+below come from a separate simulation.
+
 
 ## Hear it
 
@@ -81,7 +79,7 @@ ring.
 ## How the string works
 
 The pluck is 1.5 ms of low-passed noise. Inside the component, five
-delay lanes (0.0535 s of maxima in all, well under the 0.32 s budget per
+delay lanes (0.0535 s of maxima in all, well under the roughly 0.34 s budget per
 mono voice) do the rest:
 
 | Lane | Max | Job |
@@ -117,8 +115,6 @@ peak or less. The output goes through `tanh`.
 - Halo level for a velocity-0.6 pluck: about 0.022 after D2, A2, D3, A3
   or D4; about 0.005 after C♯3 or C♯4 (12–14 dB less); 0.011 after G3,
   which shares a harmonic with D.
-- By a hand count, about 75 of the 128 instructions and 3 of the 16
-  fields are used. `music.check` gives the exact count.
 
 ## Revise it
 

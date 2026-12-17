@@ -7,12 +7,8 @@ them, freezes their spectrum and filters it, then mixes everything with
 `buffer.mix`. There is no recording, sample or external file. Every
 sound is computed in [afterimage.lua](afterimage.lua).
 
-> **Status.** Not yet rendered in Steppe. The source was checked with
-> a stand-in for the `buffer` API, which counted 336 placed strikes and
-> confirmed that every buffer's length and rate agree and that no
-> placement falls off the end of its section. Its estimates of
-> `buffers.work` and of live buffer memory are listed
-> [below](#budgets). The real figures will come from `music.preview`.
+Steppe rendered all 336 strikes in 60 seconds at both 44.1 and 48 kHz.
+At each rate, two successive previews produced byte-identical WAV files.
 
 ## Settings
 
@@ -115,20 +111,14 @@ as strikes.
 
 ## Budgets
 
-These figures come from the stand-in for the `buffer` API, which
-follows the cost formulas in [music-buffers.md](../../specs/music-buffers.md)
-and [music-capture.md](../../specs/music-capture.md). They are not
-engine measurements. Render work assumes about one unit per voice node
-per frame, so the engine may report less.
+Measured with `music.check` and `music.preview` at the settings above.
+For how work is counted, see [buffers](../../specs/music-buffers.md)
+and [signal capture](../../specs/music-capture.md).
 
-| At 48 kHz | Estimate | Limit |
-|---|---|---|
-| Buffer work | ≈ 380 M units (istft 124 M, renders ≈ 85 M, convolution 52 M, mix 40 M, `Smear` over the pad 40 M) | 600 M |
-| Live buffer memory, reachable at peak | ≈ 80 MB, including ≈ 57 MB of played section buffers | 128 MiB |
-| Played buffers | 12 | 64 |
-
-At 44.1 kHz the estimates are about 350 M units and 73 MB. Lua work is
-small: about 700 placements and two loops of roughly 420 STFT frames.
+| Sample rate | Buffer work (600 million available) | Stereo peak |
+|---|---:|---:|
+| 44.1 kHz | 458,894,137 | 0.791 |
+| 48 kHz | 498,448,172 | 0.786 |
 
 ## Change it
 
