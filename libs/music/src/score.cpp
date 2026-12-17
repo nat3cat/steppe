@@ -74,13 +74,13 @@ int Builder::voice(lua_State* L, int root) {
 
 int integer(lua_State* L, int index, int lo, int hi, const char* hint) {
     const double n = range(L, index, lo, hi, hint);
-    if (n != std::floor(n)) luaL_argerror(L, index, hint);
+    if (n != std::floor(n)) argumentError(L, index, hint);
     return static_cast<int>(n);
 }
 int pitch(lua_State* L, int index) {
     if (lua_type(L, index) == LUA_TSTRING) {
         if (auto v = notation::parsePitch(name(L, index))) return *v;
-        return luaL_argerror(L, index, "expected a pitch such as 'C4', 'Eb3' or 'F#5'");
+        return argumentError(L, index, "expected a pitch such as 'C4', 'Eb3' or 'F#5'");
     }
     return integer(L, index, 0, 127, "expected a MIDI pitch in 0..127");
 }
@@ -344,9 +344,17 @@ int instrument(lua_State* L) {
 // table traversal order. Reject misspellings instead of dropping a value.
 bool options(lua_State* L, int slot, std::initializer_list<const char*> fields,
              const char* example) {
-    if (!lua_istable(L, slot)) return false;
-    if (lua_gettop(L) != slot)
+    // A table after positional values is the same mistake as values after it.
+    const auto mixed = [&] {
+        builder(L).errorHint = example;
         fail(L, "music.arguments", "use one options table or positional values, never both");
+    };
+    if (!lua_istable(L, slot)) {
+        for (int i = slot + 1; i <= lua_gettop(L); ++i)
+            if (lua_istable(L, i)) mixed();
+        return false;
+    }
+    if (lua_gettop(L) != slot) mixed();
     chargeTable(L, slot);
     lua_pushnil(L);
     while (lua_next(L, slot)) {
@@ -365,8 +373,17 @@ bool options(lua_State* L, int slot, std::initializer_list<const char*> fields,
         }
         lua_pop(L, 1);
     }
+    luaL_checkstack(L, static_cast<int>(fields.size()) + 2, "reading options");
     for (const auto* field : fields) lua_getfield(L, slot, field);
     lua_remove(L, slot);
+    // Mark this call's stack so argument errors can name the option.
+    auto& o = builder(L).options;
+    o.fields.assign(fields.begin(), fields.end());
+    o.slot = slot;
+    o.example = example;
+    o.marker = lua_gettop(L) + 1;
+    lua_pushlightuserdata(L, &o);
+    lua_pushinteger(L, static_cast<lua_Integer>(++o.serial));
     return true;
 }
 

@@ -70,6 +70,15 @@ struct Builder {
     // parsed once. Every distinct text read is charged in componentBytes.
     std::map<std::string, int, std::less<>> componentTexts;
     std::size_t componentBytes = 0;
+    // The options table most recently unpacked by options(). Its stack
+    // marker ties argument errors to the field names of that call only.
+    struct Options {
+        std::uint64_t serial = 0;
+        int marker = 0, slot = 0;
+        std::vector<const char*> fields;
+        const char* example = nullptr;
+    } options;
+    bool printReport = false;  // report "print" was created by print()
     Builder(const Context& c, std::string_view text, const std::function<bool()>& stop)
         : context(c), source(text), random(c.seed), cancelled(stop) {
         for (std::size_t i = 0; i < text.size(); ++i) {
@@ -106,6 +115,11 @@ std::vector<std::int64_t> rings(const midi::Sequence& seq);
 
 inline Builder& builder(lua_State* L) { return **static_cast<Builder**>(lua_getextraspace(L)); }
 int line(lua_State* L);
+// Charge native work (elements moved, compared or visited, text produced)
+// against the instruction budget, raising the same limit error as Lua code.
+void chargeWork(lua_State* L, std::size_t units);
+// luaL_argerror that names an unpacked option, e.g. "bad option 'pan'".
+int argumentError(lua_State* L, int index, const char* message);
 std::size_t tableSlots(lua_State* state, int index);
 // Bytes Lua's allocator is asked for when it creates a string of `length`
 // bytes: the vendored TString header, the payload and its NUL.
@@ -154,5 +168,6 @@ void bindCurve(lua_State* L);
 void bindReport(lua_State* L);
 void bindBuffers(lua_State* L);
 void bindComponents(lua_State* L);
+void bindStandard(lua_State* L);  // pairs, print, tostring, table, string, math.random
 inline constexpr const char* kBufferType = "music.buffer";
 }  // namespace supple::music::detail

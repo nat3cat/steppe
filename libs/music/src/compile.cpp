@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <numbers>
+#include <optional>
+#include <string>
 
 namespace supple::music::detail {
 
@@ -18,6 +20,44 @@ int line(lua_State* L) {
     if (lua_getstack(L, 1, &info) && lua_getinfo(L, "l", &info))
         return std::max(1, info.currentline);
     return 1;
+}
+constexpr int kInstructionLimit = 2000000;
+void stopScore(lua_State* L, bool cancelled, int level) {
+    auto& b = builder(L);
+    b.errorCode = cancelled ? "job.cancelled" : "music.limit";
+    b.errorHint = cancelled ? "retry when ready" : "reduce the loop bounds or event count";
+    luaL_where(L, level);
+    lua_pushstring(L,
+                   cancelled ? "music compilation cancelled" : "score instruction limit reached");
+    lua_concat(L, 2);
+    lua_error(L);
+}
+void chargeWork(lua_State* L, std::size_t units) {
+    auto& b = builder(L);
+    const bool stopped = units >= 1000 && b.cancelled && b.cancelled();
+    const auto left = static_cast<std::size_t>(std::max(0, kInstructionLimit - b.instructions));
+    if (!stopped && units < left) {
+        b.instructions += static_cast<int>(units);
+        return;
+    }
+    stopScore(L, stopped, 1);
+}
+int argumentError(lua_State* L, int index, const char* message) {
+    auto& b = builder(L);
+    const auto& o = b.options;
+    // Only the call that unpacked the table has its marker at o.marker.
+    const bool unpacked = o.serial && index >= o.slot &&
+                          index < o.slot + static_cast<int>(o.fields.size()) &&
+                          o.marker <= lua_gettop(L) && lua_touserdata(L, o.marker) == &b.options &&
+                          lua_tointeger(L, o.marker + 1) == static_cast<lua_Integer>(o.serial);
+    if (!unpacked) return luaL_argerror(L, index, message);
+    lua_Debug info{};
+    const char* function = "?";
+    if (lua_getstack(L, 0, &info) && lua_getinfo(L, "n", &info) && info.name) function = info.name;
+    b.errorCode = "music.arguments";
+    if (o.example) b.errorHint = o.example;
+    return luaL_error(L, "bad option '%s' to '%s' (%s)", o.fields[index - o.slot], function,
+                      message);
 }
 int fail(lua_State* L, const char* code, const char* message) {
     builder(L).errorCode = code;
@@ -41,23 +81,23 @@ void arity(lua_State* L, int least, int most, const char* example) {
 }
 double number(lua_State* L, int index) {
     if (lua_type(L, index) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, index)))
-        luaL_argerror(
+        argumentError(
             L, index,
             "expected a finite number; a knob is a signal, use control for a score value");
     return lua_tonumber(L, index);
 }
 double range(lua_State* L, int index, double lo, double hi, const char* message) {
     const double value = number(L, index);
-    if (value < lo || value > hi) luaL_argerror(L, index, message);
+    if (value < lo || value > hi) argumentError(L, index, message);
     return value;
 }
 std::string name(lua_State* L, int index) {
-    if (lua_type(L, index) != LUA_TSTRING) luaL_argerror(L, index, "expected a name");
+    if (lua_type(L, index) != LUA_TSTRING) argumentError(L, index, "expected a name");
     size_t n = 0;
     const char* s = lua_tolstring(L, index, &n);
     std::string_view v{s, n};
     if (!n || n > 64 || v.find('\0') != v.npos || json::firstInvalidUtf8(v) != v.npos)
-        luaL_argerror(L, index, "use 1 to 64 UTF-8 bytes without NUL");
+        argumentError(L, index, "use 1 to 64 UTF-8 bytes without NUL");
     return std::string(v);
 }
 // Count constructed nodes separately from the pre-bound inputs. Adding an
@@ -84,7 +124,7 @@ int signal(lua_State* L, int index) {
         builder(L).errorHint = "play a buffer as a signal with b:play(position), e.g. b:play(t)";
         return fail(L, "music.buffer", "a buffer is data, not a signal");
     }
-    return luaL_argerror(L, index, "expected a signal or number, e.g. sine(pitch)");
+    return argumentError(L, index, "expected a signal or number, e.g. sine(pitch)");
 }
 int pushSignal(lua_State* L, int id) {
     auto* result = static_cast<int*>(lua_newuserdatauv(L, sizeof(int), 0));
@@ -153,13 +193,8 @@ void* allocate(void* data, void* ptr, size_t old, size_t size) {
 void budget(lua_State* L, lua_Debug*) {
     auto& b = builder(L);
     const bool stopped = b.cancelled && b.cancelled();
-    if ((b.instructions += kHookStep) < 2000000 && !stopped) return;
-    b.errorCode = stopped ? "job.cancelled" : "music.limit";
-    b.errorHint = stopped ? "retry when ready" : "reduce the loop bounds or event count";
-    luaL_where(L, 0);
-    lua_pushstring(L, stopped ? "music compilation cancelled" : "score instruction limit reached");
-    lua_concat(L, 2);
-    lua_error(L);
+    if ((b.instructions += kHookStep) < kInstructionLimit && !stopped) return;
+    stopScore(L, stopped, 0);
 }
 
 int control(lua_State* L) {
@@ -342,6 +377,8 @@ void bindSignals(lua_State* L) {
 
 // Private capabilities. In particular no loader, metatable/finalizer creation,
 // unordered table iteration, protected call or coroutine can bypass the hook.
+// pairs, print, tostring, table, string and math.random are the music
+// versions from bindStandard (docs/specs/music-lua.md), never Lua's own.
 int initialize(lua_State* L) {
     luaopen_base(L);
     lua_newtable(L);
@@ -357,6 +394,7 @@ int initialize(lua_State* L) {
         lua_setfield(L, -2, key);
     }
     lua_setglobal(L, "math");
+    bindStandard(L);
     bindSignals(L);
     bindScore(L);
     bindCurve(L);
@@ -366,6 +404,51 @@ int initialize(lua_State* L) {
     bindBuffers(L);
     bindComponents(L);
     return 0;
+}
+
+// Lua names the nil value a program tried to use. Say what to write instead.
+std::string missingHint(std::string_view message) {
+    const auto quoted = [&](std::string_view kind) -> std::optional<std::string_view> {
+        const auto at = message.find(kind);
+        if (at == message.npos) return std::nullopt;
+        const auto start = at + kind.size();
+        const auto end = message.find('\'', start);
+        if (end == message.npos) return std::nullopt;
+        return message.substr(start, end - start);
+    };
+    if (message.find("a nil value") == message.npos) return {};
+    if (const auto global = quoted("(global '")) {
+        const std::string key(*global);
+        if (key == "unpack") return "use table.unpack(list)";
+        if (key == "next" || key == "rawget" || key == "rawset" || key == "rawlen" ||
+            key == "rawequal")
+            return "'" + key + "' is not available; use pairs(t) (sorted keys), ipairs(t) or t[k]";
+        if (key == "pcall" || key == "xpcall")
+            return "errors stop the program; check values before use instead of catching errors";
+        if (key == "setmetatable" || key == "getmetatable")
+            return "metatables are not available; use plain tables and functions";
+        if (key == "os" || key == "io")
+            return "music code cannot read the clock, files or environment; use seed, beats and "
+                   "sample_rate";
+        if (key == "require" || key == "load" || key == "loadstring" || key == "dofile" ||
+            key == "package")
+            return "a music program is self-contained; define helpers in the same source";
+        if (key == "coroutine") return "coroutines are not available; use loops and tables";
+        if (key == "debug" || key == "collectgarbage" || key == "utf8" || key == "_G" ||
+            key == "_ENV")
+            return "'" + key + "' is not available in music code";
+        return "'" + key +
+               "' is not defined here. Check the spelling, or define it before this line";
+    }
+    if (const auto field = quoted("(field '");
+        field && message.find("attempt to call") != message.npos)
+        return "there is no function '" + std::string(*field) +
+               "' there. table has insert, remove, concat, unpack and sort; string has format, "
+               "len, sub, upper, lower and rep; math.random and math.randomseed are seeded";
+    if (const auto method = quoted("(method '"))
+        return "there is no method '" + std::string(*method) +
+               "'. Strings have format, len, sub, upper, lower and rep";
+    return {};
 }
 
 Error diagnostic(lua_State* L, const Builder& b, int status) {
@@ -385,11 +468,12 @@ Error diagnostic(lua_State* L, const Builder& b, int status) {
         v = v.substr(0, json::firstInvalidUtf8(v));
         if (!v.empty()) message = v;
     }
-    Error result(
-        b.errorCode.empty() ? (status == LUA_ERRSYNTAX ? "music.syntax" : "music.runtime")
-                            : b.errorCode,
-        message, b.errorPath,
-        b.errorHint.empty() ? "check the indicated line in the music program" : b.errorHint);
+    auto hint = b.errorHint;
+    if (hint.empty() && status == LUA_ERRRUN) hint = missingHint(message);
+    Error result(b.errorCode.empty() ? (status == LUA_ERRSYNTAX ? "music.syntax" : "music.runtime")
+                                     : b.errorCode,
+                 message, b.errorPath,
+                 hint.empty() ? "check the indicated line in the music program" : hint);
     if (message.find("bad argument #") != std::string::npos && b.errorCode.empty())
         result.code = "music.arguments";
     constexpr std::string_view prefix = "music:";

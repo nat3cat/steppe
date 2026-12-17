@@ -169,7 +169,8 @@ TEST_CASE("music: fresh capabilities, text-only loading and bounded work") {
     Rig rig;
     (void)rig.program(R"(
 assert(not q and not io and not os and not package and not load and not debug)
-assert(not math.random and not coroutine and not pcall and not getmetatable)
+assert(math.random and pairs and table.sort and string.format and not coroutine and not pcall)
+assert(not getmetatable and not next and not string.gsub and not table.move and not unpack)
 assert(not rawget and not dofile and not setmetatable and not _G)
 residue=1
 note(0,60,1)
