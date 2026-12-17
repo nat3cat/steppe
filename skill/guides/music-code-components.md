@@ -105,7 +105,7 @@ that total under about 0.34 s (64 lines at most). Each call may be up to
 ```lua
 local x = stereo(saw(220), saw(330))
 emit(delay(x, .15, .3), 0, 1)                          -- 2 sides * .15 s: fits
-emit(delay(saw(220), .2) + delay(saw(330), .2), 1, 1)  -- .4 s: music.limit
+-- emit(delay(saw(220), .2) + delay(saw(330), .2), 1, 1)  -- .4 s: music.limit
 ```
 
 The refusal is `music.limit`, path `/source`, on the line of the delay
