@@ -1243,6 +1243,28 @@ The buttons in the panel's header choose the grid: **1/4**, **1/8**,
 **1/16**, **1/32** and **1/8T** (eighth-note triplets). **Snap** turns
 snapping to it on and off, and **Quantize** does what `Q` does.
 
+### Leaning into a held note
+
+With an instrument that responds to finger pressure, play a chord
+and let one of its notes grow over the others. You can draw this on
+an ordinary computer.
+
+1. Right-click a long note and choose **Draw finger pressure**. You
+   can also open **Lanes → Finger pressure** and select one note.
+2. Drag up and back down inside the shaded span. The bottom means no
+   pressure and the top is full pressure. The line moves freely even
+   with Snap on. Release the mouse and play the chord.
+3. Retrace a part of the line to change it. Right-drag to erase
+   messages. The last value holds until the next message or the end
+   of the note. Escape cancels a stroke. Undo takes back one stroke.
+
+Check the key and channel at the left of the lane. Every sounding
+unison there gets that pressure. A shared clip changes with its pool.
+The pressure stays at that time and pitch if you later move the note.
+An item following the song's harmony uses the key you hear on the
+pass shown. A clip that follows when launched uses its written pitch,
+which may differ from what you hear.
+
 ### Trying a word on one note
 
 In the Music window, open **Examples → Pane** in a four-beat bar.

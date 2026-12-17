@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -310,6 +311,44 @@ class CcLane : public ui::Node {
     MidiEditor& editor_;
     ui::Node*& roll_;
     double pressBeat_ = 0;
+};
+
+// A note picks one key and channel. Pressure messages address all
+// sounding unisons there. A stroke lives in ticks from the chosen attack.
+class PressureLane : public ui::Node {
+  public:
+    PressureLane(RollState& s, MidiEditor& editor, ui::Node*& roll);
+    void refresh(bool reload = false);
+    void paint(ui::Canvas& c) override;
+    bool onPointer(const ui::PointerEvent& e) override;
+    ui::Hint hintAt(ui::Point p) const override;
+    ui::Cursor cursorAt(ui::Point p) const override;
+    bool onKey(const ui::KeyEvent& e) override;
+
+  private:
+    using Tick = std::int64_t;
+    using Curve = std::map<Tick, int>;
+    ui::Rect area() const;
+    double beat(Tick tick) const;
+    std::pair<Tick, int> point(ui::Point p) const;
+    bool inside(ui::Point p) const;
+    void draw(Tick tick, int value);
+    void finish();
+    void cancel();
+
+    RollState& s_;
+    MidiEditor& editor_;
+    ui::Node*& roll_;
+    std::optional<std::size_t> note_;
+    std::string key_, caption_;
+    int pitch_ = 0, channel_ = 1;
+    double attack_ = 0, ticksPerBeat_ = 960;
+    Tick length_ = 0;
+    Curve points_, draft_;
+    std::uint64_t version_ = 0;
+    bool drawing_ = false, erasing_ = false;
+    Tick first_ = 0, last_ = 0, previous_ = 0;
+    int value_ = 0;
 };
 
 // ----------------------------------------------------------------- clip-time lanes

@@ -1187,7 +1187,7 @@ TEST_CASE("MIDI editor: the CC lane draws a ramp in one step, erases, and switch
     // Another controller (7, volume), picked in the Lanes menu, has its own lane.
     CHECK(f.lanesMenu() == std::vector<std::string>{"[x] Velocity", "[x] CC 1 mod", "CC 7 volume",
                                                     "CC 10 pan", "CC 11 expression",
-                                                    "CC 64 sustain"});
+                                                    "CC 64 sustain", "Finger pressure"});
     f.pickLane("CC 7 volume");
     CHECK(s.ccNumber == 7);
     CHECK(s.cc.empty());
@@ -1217,7 +1217,7 @@ TEST_CASE("MIDI editor: the Lanes menu shows and hides the velocity and CC lanes
     CHECK(f.root->find("midi.roll")->bounds().h > rollH);  // the roll takes the room
     CHECK(f.lanesMenu() == std::vector<std::string>{"Velocity", "CC 1 mod", "CC 7 volume",
                                                     "CC 10 pan", "CC 11 expression",
-                                                    "CC 64 sustain"});
+                                                    "CC 64 sustain", "Finger pressure"});
     // The sidecar keeps the choice; a new editor reads it back.
     json::Value saved = f.editor->saveLayout();
     CHECK(saved["velocity"].asBool() == false);
@@ -3531,7 +3531,7 @@ TEST_CASE("MIDI editor: a clip's take envelopes and take FX parameters get lanes
     CHECK(f.lanesMenu() ==
           std::vector<std::string>{
               "[x] Velocity", "[x] CC 1 mod", "CC 7 volume", "CC 10 pan", "CC 11 expression",
-              "CC 64 sustain", "[x] Take volume", "Take pan", "Take mute",
+              "CC 64 sustain", "Finger pressure", "[x] Take volume", "Take pan", "Take mute",
               // The instrument (first in the chain), then the effect.
               synth + ": parameters…", "[x] " + effect + " · " + name, effect + ": parameters…"});
     // "hide" in a lane's header hides it; the envelope stays and still plays.
@@ -3551,7 +3551,7 @@ TEST_CASE("MIDI editor: a clip's take envelopes and take FX parameters get lanes
     f.frame();
     CHECK(s.envLanes.empty());
     CHECK_FALSE(f.root->find("midi.env." + env.str()));
-    CHECK(f.lanesMenu().size() == 6);
+    CHECK(f.lanesMenu().size() == 7);
 }
 
 TEST_CASE("MIDI editor: a clip's roll marks its end as an audio clip's pane does") {
@@ -6842,4 +6842,291 @@ TEST_CASE("word popup: selection is required and the frozen track keeps its expl
     f.frame();
     CHECK(f.editor->wordJob().empty());
     CHECK(f.root->find("midi.words.message")->valueText() == before);
+}
+
+namespace {
+struct FingerFixture : Fixture {
+    using Fixture::Fixture;
+    void openLane(std::size_t note = 0) {
+        REQUIRE(editor->open(item));
+        frame();
+        select(note);
+        pickLane("Finger pressure");
+        frame();
+        REQUIRE(root->find("midi.pressure")->visibleInTree());
+        CHECK_FALSE(root->find("midi.cc")->visibleInTree());
+    }
+
+    void select(std::size_t note) {
+        REQUIRE(note < editor->state().notes.size());
+        editor->state().selected = {note};
+        frame();
+    }
+
+    json::Value pressure(std::string id = {}) {
+        if (id.empty()) id = item;
+        return exec("midi.notes",
+                    R"({"item":")" + id + R"(","poly_pressure":true})")["poly_pressure"];
+    }
+
+    ui::Point touch(double beat, int value) {
+        const auto b = root->find("midi.pressure")->bounds();
+        return {at(beat, 60).x, b.bottom() - 5 - (b.h - 27) * static_cast<float>(value) / 127.f};
+    }
+};
+}  // namespace
+
+TEST_CASE("finger pressure: a sweep is one exact curve inside one note with the others intact") {
+    FingerFixture f;
+    if (!f.ok) return;
+    f.exec("midi.edit", R"({"item":")" + f.item + R"(","ops":[
+      {"op":"poly_pressure.set","pitch":60,"points":[{"beat":0,"value":43},{"beat":0.43,"value":31},{"beat":1,"value":5}]},
+      {"op":"poly_pressure.set","pitch":60,"channel":4,"points":[{"beat":0.25,"value":45}]},
+      {"op":"poly_pressure.set","pitch":64,"points":[{"beat":0.25,"value":59}]},
+      {"op":"cc.set","number":60,"points":[{"beat":0.34,"value":95}]}]})");
+    const auto before = f.pressure();
+    const auto notes = f.notes();
+    f.openLane();
+    const auto n = f.steps();
+    using T = ui::PointerEvent::Type;
+    f.pointer(T::Down, f.touch(0, 0));
+    f.pointer(T::Move, f.touch(.5, 127));
+    CHECK(f.pressure() == before);
+    f.pointer(T::Up, f.touch(1.5, 12));
+    REQUIRE(f.steps() == n + 1);
+    CHECK(f.notes() == notes);
+    CHECK(f.editor->state().selected == std::set<std::size_t>{0});
+    auto after = f.pressure();
+    auto outside = json::Value::array();
+    std::vector<std::pair<int, int>> curve;
+    for (const auto& p : after.asArray()) {
+        const auto t = static_cast<int>(std::lround(p.find("beat")->asDouble() * 960));
+        if (p.find("pitch")->asInt() == 60 && !p.find("channel") && t > 0 && t < 960)
+            curve.emplace_back(t, static_cast<int>(p.find("value")->asInt()));
+        else
+            outside.push_back(p);
+    }
+    f.snapshot("midi-finger-pressure.png");
+    REQUIRE(curve.size() >= 48);
+    CHECK(curve.front() == std::pair{1, 0});
+    CHECK(curve.back() == std::pair{959, 12});
+    for (auto [t, v] : curve) {
+        const double expected = t < 480 ? (t - 1) * 127. / 479. : 127. - (t - 480) * 115. / 479.;
+        CHECK(std::abs(v - expected) <= .501);
+    }
+    CHECK(outside.size() == 4);
+    for (const auto& p : outside.asArray())
+        CHECK(std::find(before.asArray().begin(), before.asArray().end(), p) !=
+              before.asArray().end());
+    const auto cc = f.exec("midi.notes", R"({"item":")" + f.item + R"("})")["cc"];
+    REQUIRE(cc.size() == 1);
+    CHECK(cc.asArray().front().find("value")->asInt() == 95);
+    f.exec("history.undo", "{}");
+    f.frame();
+    CHECK(f.pressure() == before);
+    CHECK(f.editor->state().selected == std::set<std::size_t>{0});
+    f.exec("history.redo", "{}");
+    f.frame();
+    CHECK(f.pressure() == after);
+    CHECK(f.editor->state().selected == std::set<std::size_t>{0});
+}
+
+TEST_CASE("finger pressure: retrace a stroke, then erase the middle only, even with Snap on") {
+    FingerFixture f;
+    if (!f.ok) return;
+    f.openLane(1);
+    f.editor->state().snap = true;
+    f.editor->state().grid = 1.;
+    const auto n = f.steps();
+    using T = ui::PointerEvent::Type;
+    f.pointer(T::Down, f.touch(1.125, 0));
+    f.pointer(T::Move, f.touch(1.875, 110));
+    f.pointer(T::Move, f.touch(1.625, 12));
+    f.pointer(T::Up, f.touch(1.625, 10));
+    REQUIRE(f.steps() == n + 1);
+    const auto before = f.pressure();
+    REQUIRE(before.size() > 18);
+    auto kept = json::Value::array();
+    bool anchor = false;
+    for (const auto& p : before.asArray()) {
+        CHECK(p.find("pitch")->asInt() == 64);
+        const double t = p.find("beat")->asDouble();
+        if (t < 1.4 || t > 1.8) kept.push_back(p);
+        if (t == 1.625) {
+            anchor = true;
+            CHECK(p.find("value")->asInt() == 10);
+        }
+    }
+    CHECK(anchor);
+    CHECK(before.asArray().back().find("value")->asInt() == 110);
+    f.drag(f.touch(1.8, 0), f.touch(1.4, 120), ui::kAlt);
+    CHECK(f.steps() == n + 2);
+    CHECK(f.pressure() == kept);
+    f.drag(f.touch(1.8, 0), f.touch(1.4, 120), ui::kAlt);
+    CHECK(f.steps() == n + 2);
+    f.root->pointer({T::Down, f.touch(1, 12), 3});
+    f.root->pointer({T::Up, f.touch(2, 20), 3});
+    f.frame();
+    CHECK(f.pressure().size() == 0);
+    f.exec("history.undo", "{}");
+    CHECK(f.pressure() == kept);
+}
+
+TEST_CASE(
+    "finger pressure: select one finger, follow the sounding key across a wrapped offset and "
+    "rate") {
+    FingerFixture f({}, 820, 480);
+    if (!f.ok) return;
+    f.exec("item.set", R"({"item":")" + f.item + R"(","length":12,"loop":true})");
+    const auto take = f.app->head().items.find(*model::Id::parse(f.item))->activeTake->str();
+    f.exec("take.set", R"({"take":")" + take + R"(","start_offset":4,"playrate":2})");
+    f.exec("key.set", R"({"at":0,"tonic":"E","scale":"minor"})");
+    followTake(f, R"([{"beat":0,"type":"key","tonic":"C","scale":"major"}])", "key");
+    f.openLane();
+    auto& s = f.editor->state();
+    REQUIRE(s.following);
+    CHECK(s.frameShift == near(2));
+    CHECK(s.notes[0].start == near(0));
+    f.click(f.touch(.125, 71));
+    auto points = f.pressure();
+    REQUIRE(points.size() == 1);
+    CHECK(points.asArray().front()["beat"].asDouble() == near(-1.875));
+    CHECK(points.asArray().front()["pitch"].asInt() == 64);
+    // The written C still sounds E. Use the same pressure lane in both views.
+    f.editor->loadLayout(json::parse(R"({"written":true})").value());
+    f.frame();
+    f.click(f.touch(.25, 118));
+    points = f.pressure();
+    REQUIRE(points.size() == 2);
+    CHECK(points.asArray().back()["beat"].asDouble() == near(-1.75));
+    CHECK(points.asArray().back()["pitch"].asInt() == 64);
+    f.select(1);
+    f.click(f.touch(.625, 18));
+    points = f.pressure();
+    REQUIRE(points.size() == 3);
+    CHECK(points.asArray().back()["pitch"].asInt() == 67);
+    CHECK(points.asArray().back()["beat"].asDouble() == near(-1.375));
+    f.snapshot("midi-finger-pressure-small.png");
+}
+
+TEST_CASE("finger pressure: clip edits follow the channel even for two unisons and a pool") {
+    FingerFixture f;
+    if (!f.ok) return;
+    f.exec("midi.edit", R"({"item":")" + f.item + R"(","ops":[
+        {"op":"add","pitch":60,"start":0,"length":2,"channel":13},
+        {"op":"add","pitch":60,"start":0.5,"length":1,"channel":13}]})");
+    f.exec("scene.add", R"({"name":"Again"})");
+    const auto item = f.item;
+    f.item = f.exec("clip.add", R"({"track":"tr_1","scene":"sc_1","item":")" + item +
+                                    R"(","pooled":true})")["clip"]
+                 .asString();
+    f.openLane();
+    auto& s = f.editor->state();
+    REQUIRE(s.notes.size() == 6);
+    f.select(s.notes[0].channel == 13 ? 0 : 1);
+    f.click(f.touch(.75, 100));
+    auto points = f.pressure();
+    REQUIRE(points.size() == 1);
+    CHECK(points.asArray().front()["channel"].asInt() == 13);
+    CHECK(points == f.pressure(item));
+    f.select(2);
+    f.click(f.touch(.75, 71));  // one address in both unisons
+    points = f.pressure();
+    REQUIRE(points.size() == 1);
+    CHECK(points.asArray().front()["value"].asInt() == 71);
+    CHECK(points == f.pressure(item));
+    f.exec("history.undo", "{}");
+    f.frame();
+    CHECK(f.pressure(item).asArray().front()["value"].asInt() == 100);
+}
+
+TEST_CASE("finger pressure: stale, cancelled, outside and ambiguous strokes make no edit") {
+    FingerFixture f;
+    if (!f.ok) return;
+    f.openLane();
+    using T = ui::PointerEvent::Type;
+    const auto before = f.steps();
+    f.drag(f.touch(2.5, 20), f.touch(.8, 40));
+    f.editor->selectNone();
+    f.frame();
+    f.drag(f.touch(.5, 20), f.touch(.6, 40));
+    f.editor->selectAll();
+    f.frame();
+    f.drag(f.touch(.5, 20), f.touch(.6, 40));
+    CHECK(f.steps() == before);
+    f.select(0);
+    auto start = [&] {
+        f.pointer(T::Down, f.touch(.1, 1));
+        f.pointer(T::Move, f.touch(.5, 99));
+    };
+    start();
+    f.root->key(SDLK_ESCAPE);
+    f.pointer(T::Up, f.touch(.9, 3));
+    CHECK(f.steps() == before);
+    start();
+    f.select(1);
+    f.pointer(T::Up, f.touch(1.25, 51));
+    CHECK(f.steps() == before);
+    f.select(0);
+    start();
+    f.exec("midi.edit",
+           R"({"item":")" + f.item + R"(","ops":[{"op":"add","pitch":52,"start":0,"length":1}]})");
+    f.root->pointer({T::Up, f.touch(.75, 13), 1});  // before sync
+    f.frame();
+    CHECK(f.steps() == before + 1);
+    CHECK(f.pressure().size() == 0);
+    f.select(0);
+    start();
+    f.exec("history.undo", "{}");
+    f.frame();
+    f.pointer(T::Up, f.touch(.75, 13));
+    CHECK(f.pressure().size() == 0);
+}
+
+TEST_CASE("finger pressure: the note menu and lane menu share the same controller space") {
+    FingerFixture f;
+    if (!f.ok) return;
+    REQUIRE(f.editor->open(f.item));
+    f.frame();
+    f.pickLane("CC 11 expression");
+    auto* cc = f.root->find("midi.cc");
+    auto* pressure = f.root->find("midi.pressure");
+    REQUIRE(cc);
+    REQUIRE(pressure);
+    CHECK_FALSE(pressure->visible);
+    const auto p = f.at(1.5, 64);
+    using T = ui::PointerEvent::Type;
+    f.root->pointer({T::Down, p, 3});
+    f.root->pointer({T::Up, p, 3});
+    f.frame();
+    auto* menu = f.root->find("midi.menu");
+    REQUIRE(menu);
+    std::function<void()> show;
+    for (const auto& row : ui::menuItems(*menu))
+        if (row.label == "Draw finger pressure" && row.enabled) show = row.run;
+    REQUIRE(show);
+    f.root->closePopup();
+    show();
+    f.frame();
+    CHECK(pressure->visible);
+    CHECK_FALSE(cc->visible);
+    CHECK(f.editor->state().selected == std::set<std::size_t>{1});
+    auto layout = f.editor->saveLayout();
+    CHECK(layout["pressure"].asBool());
+    CHECK(layout["cc"].asInt() == 11);
+    f.pickLane("Finger pressure");
+    CHECK_FALSE(pressure->visible);
+    CHECK(cc->visible);
+    CHECK(f.editor->state().ccNumber == 11);
+    f.editor->loadLayout(layout);
+    f.frame();
+    CHECK(pressure->visible);
+    CHECK_FALSE(cc->visible);
+    f.pickLane("CC 11 expression");
+    CHECK_FALSE(pressure->visible);
+    CHECK(cc->visible);
+    f.actions->invoke("ui.midi.pressure");
+    f.frame();
+    CHECK(pressure->visible);
+    CHECK_FALSE(cc->visible);
 }

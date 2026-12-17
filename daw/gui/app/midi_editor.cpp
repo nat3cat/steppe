@@ -311,6 +311,9 @@ MidiEditor::MidiEditor(ui::Root& root, AppActions& actions, cmd::Dispatcher& dis
     actions_.addUi("ui.midi.notes.duplicate", "MIDI: duplicate selected notes after themselves",
                    [this] { duplicate(); });
     actions_.addUi("ui.midi.notes.select_all", "MIDI: select all notes", [this] { selectAll(); });
+    actions_.addUi("ui.midi.pressure", "MIDI: show or hide finger pressure", [this] {
+        if (isOpen() && !state_.audio) pressureLane(!pressureShown_);
+    });
     actions_.addUi("ui.midi.words", "MIDI: try a word on selected notes", [this] { openWords(); });
     actions_.addUi("ui.midi.notes.select_none", "MIDI: clear the note selection",
                    [this] { selectNone(); });
@@ -435,6 +438,7 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     auto& turn = left.emplace<TurnLane>(state_, *this, roll_);
     turnLane_ = &turn;
     ccLane_ = &left.emplace<CcLane>(state_, *this, roll_);
+    pressureLane_ = &left.emplace<PressureLane>(state_, *this, roll_);
     // A MIDI clip's take envelopes and take FX envelopes (gui.md §4.7).
     envColumn_ = &left.emplace<ui::Node>("midi.envlanes");
     envColumn_->layout.dir = ui::Layout::Dir::Column;
@@ -445,6 +449,7 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
         if (keys_) keys_->invalidate();
         if (velocity_) velocity_->invalidate();
         if (turnLane_) turnLane_->invalidate();
+        if (pressureLane_ && pressureLane_->visible) pressureLane_->invalidate();
         if (ccLane_) ccLane_->invalidate();
         if (envColumn_)
             for (const auto& lane : envColumn_->children()) lane->invalidate();
@@ -517,7 +522,7 @@ Status MidiEditor::open(const std::string& item) {
     // bounds may be stale or, on a first open, empty.
     float rollH = (panel_ ? panel_->layout.height.value : height_) - kGripHeight - 32;
     if (bars_) rollH -= bars_->layout.height.value;
-    for (const ui::Node* lane : {velocity_, turnLane_, ccLane_})
+    for (const ui::Node* lane : {velocity_, turnLane_, ccLane_, pressureLane_})
         if (lane && lane->visible) rollH -= lane->layout.height.value;
     if (envColumn_)
         for (const auto& lane : envColumn_->children()) rollH -= lane->layout.height.value;
@@ -576,6 +581,7 @@ void MidiEditor::applyHeight() {
     if (!panel_) return;
     const float shown = std::clamp(height_, kMinHeight, maxHeight());
     if (panel_->layout.height.value == shown) return;
+    if (pressureLane_) pressureLane_->layout.height = ui::SizeRule::fixed(shown < 320 ? 52 : 68);
     panel_->layout.height = ui::SizeRule::fixed(shown);
     root_.relayout();
     root_.damageAll();
@@ -590,6 +596,7 @@ json::Value MidiEditor::saveLayout() const {
     return json::Value::object({{"height", static_cast<double>(height_)},
                                 {"velocity", state_.velocityShown},
                                 {"cc", state_.ccShown ? state_.ccNumber : 0},
+                                {"pressure", pressureShown_},
                                 {"written", state_.written}});
 }
 
@@ -604,6 +611,11 @@ void MidiEditor::loadLayout(const json::Value& v) {
     if (const json::Value* vel = v.find("velocity"); vel && vel->isBool())
         state_.velocityShown = vel->asBool();
     if (const json::Value* w = v.find("written"); w && w->isBool()) state_.written = w->asBool();
+    const auto* pressure = v.find("pressure");
+    if (pressure && pressure->isBool())
+        pressureShown_ = pressure->asBool();
+    else if (v.find("cc"))
+        pressureShown_ = false;
     // A controller the menu offers, or 0 for none; anything else is ignored.
     if (const json::Value* cc = v.find("cc"); cc && cc->isNumber()) {
         const double n = cc->asDouble();
@@ -628,7 +640,8 @@ void MidiEditor::applyLanes() {
     const auto notes = state_.velocityShown && !state_.audio;
     show(velocity_, notes && !state_.turn);
     show(turnLane_, notes && state_.turn.has_value());
-    show(ccLane_, state_.ccShown && !state_.audio);
+    show(ccLane_, state_.ccShown && !pressureShown_ && !state_.audio);
+    show(pressureLane_, pressureShown_ && !state_.audio);
     if (!changed) return;
     root_.relayout();
     root_.damageAll();
@@ -667,6 +680,12 @@ void MidiEditor::applyMode() {
     root_.damageAll();
 }
 
+void MidiEditor::pressureLane(bool show) {
+    pressureShown_ = show;
+    applyLanes();
+    if (pressureLane_) static_cast<PressureLane*>(pressureLane_)->refresh(true);
+}
+
 void MidiEditor::openLanesMenu() {
     std::vector<ui::MenuItem> items;
     auto add = [&](std::string label, bool checked, std::function<void()> run) {
@@ -703,11 +722,12 @@ void MidiEditor::openLanesMenu() {
     for (const auto& [number, name] : kCcs) {
         if (state_.audio) break;
         const int n = number;
-        add("CC " + std::to_string(n) + " " + name, state_.ccShown && state_.ccNumber == n,
-            [this, n] {
-                if (state_.ccShown && state_.ccNumber == n) {
+        add("CC " + std::to_string(n) + " " + name,
+            !pressureShown_ && state_.ccShown && state_.ccNumber == n, [this, n] {
+                if (!pressureShown_ && state_.ccShown && state_.ccNumber == n) {
                     state_.ccShown = false;
                 } else {
+                    pressureShown_ = false;
                     state_.ccShown = true;
                     state_.ccNumber = n;
                     if (isOpen()) (void)reload();
@@ -715,6 +735,8 @@ void MidiEditor::openLanesMenu() {
                 applyLanes();
             });
     }
+    if (!state_.audio)
+        add("Finger pressure", pressureShown_, [this] { pressureLane(!pressureShown_); });
     // A MIDI clip's take envelopes and its take FX's parameters, in clip time.
     const auto owner = isOpen() ? midiOwner(app_.head(), state_.item) : std::nullopt;
     const ui::Rect b = lanesButton_ ? lanesButton_->bounds() : ui::Rect{};
@@ -1410,6 +1432,7 @@ Status MidiEditor::reload() {
     }
     projectGeneration_ = app_.projectGeneration();
     version_ = app_.head().version;
+    if (pressureLane_) static_cast<PressureLane*>(pressureLane_)->refresh(true);
     refreshScores();
     if (title_) {
         // The track, then the item or clip as the arrangement names it;
@@ -1429,6 +1452,7 @@ Status MidiEditor::reload() {
             }
         titleBase_ = (source->pooled ? "MIDI · Shared · " : "MIDI · ") + name + " · " +
                      std::to_string(state_.notes.size()) + " notes";
+        if (r->find("poly_pressure_count")) titleBase_ += " · Finger pressure";
         // A following take says how: "follows D major → E minor" (its own key
         // at the item's start, the song's there), or "written in D major".
         if (state_.following) {
@@ -1473,6 +1497,7 @@ Status MidiEditor::reload() {
     if (keys_) keys_->invalidate();
     if (velocity_) velocity_->invalidate();
     if (turnLane_) turnLane_->invalidate();
+    if (pressureLane_ && pressureLane_->visible) pressureLane_->invalidate();
     if (ccLane_) ccLane_->invalidate();
     return {};
 }
@@ -2371,6 +2396,7 @@ void MidiEditor::selectAll() {
     if (roll_) roll_->invalidate();
     if (velocity_) velocity_->invalidate();
     if (turnLane_) turnLane_->invalidate();
+    if (pressureLane_ && pressureLane_->visible) pressureLane_->invalidate();
 }
 
 void MidiEditor::selectNone() {
@@ -2378,6 +2404,7 @@ void MidiEditor::selectNone() {
     if (roll_) roll_->invalidate();
     if (velocity_) velocity_->invalidate();
     if (turnLane_) turnLane_->invalidate();
+    if (pressureLane_ && pressureLane_->visible) pressureLane_->invalidate();
 }
 
 void MidiEditor::quantize() {
@@ -2559,6 +2586,8 @@ void MidiEditor::openNoteMenu(ui::Point at, double itemBeat) {
     add("Cut", "ui.midi.notes.cut", any, [this] { cutSelected(); });
     add("Paste", "ui.midi.notes.paste", canPaste(), [this, itemBeat] { paste(itemBeat); });
     add("Duplicate", "ui.midi.notes.duplicate", any, [this] { duplicate(); });
+    add(pressureShown_ ? "Hide finger pressure" : "Draw finger pressure", "ui.midi.pressure",
+        pressureShown_ || state_.selected.size() == 1, [this] { pressureLane(!pressureShown_); });
     root_.openPopup(ui::makeMenu("midi.menu", std::move(items), [this] { root_.closePopup(); }),
                     ui::Rect{at.x, at.y, 0, 0}, ui::Placement::Below);
 }
@@ -2572,6 +2601,7 @@ bool MidiEditor::autoScroll(double seconds) {
     if (keys_) keys_->invalidate();
     if (velocity_) velocity_->invalidate();
     if (turnLane_) turnLane_->invalidate();
+    if (pressureLane_ && pressureLane_->visible) pressureLane_->invalidate();
     return true;
 }
 
@@ -2586,6 +2616,8 @@ void MidiEditor::sync(std::chrono::steady_clock::time_point now) {
         edgeClock_.reset();
     }
     follow(now);
+    if (pressureLane_ && pressureLane_->visible)
+        static_cast<PressureLane*>(pressureLane_)->refresh();
     pollWords();
 }
 
@@ -2605,11 +2637,25 @@ void MidiEditor::follow(std::optional<std::chrono::steady_clock::time_point> pas
             root_.releaseWithin(panel_);
         }
         // The item went away (undo, delete): close; otherwise reload both views.
-        if (!midiOwner(app_.head(), state_.item)) {
+        const auto owner = midiOwner(app_.head(), state_.item);
+        if (!owner) {
             close();
             return;
         }
-        state_.selected.clear();
+        // Keep the curve in view through controller changes, undo and
+        // redo. Only carry a note index across the same immutable take
+        // when every note is unchanged. A reload still cancels a stroke.
+        bool sameNotes = false;
+        if (pressureShown_ && !replaced && owner->source && state_.selected.size() == 1) {
+            const auto* previous = app_.versions().version(version_);
+            if (previous && previous->session) {
+                const auto was = midiOwner(*previous->session, state_.item);
+                sameNotes = was && was->take == owner->take && was->source &&
+                            was->source != owner->source &&
+                            was->source->sequence.notes == owner->source->sequence.notes;
+            }
+        }
+        if (!sameNotes) state_.selected.clear();
         if (!reload()) {
             close();
             return;

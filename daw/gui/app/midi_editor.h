@@ -584,6 +584,9 @@ class MidiEditor {
     bool hearingWords() const;
     void pickLane(const midi::Knob* knob);
     ui::Node* ccLane_ = nullptr;
+    ui::Node* pressureLane_ = nullptr;
+    bool pressureShown_ = false;
+    void pressureLane(bool show);
     ui::Button* lanesButton_ = nullptr;
     void openLanesMenu();
     void applyLanes();       // the lanes' visibility from the state

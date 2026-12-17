@@ -2324,6 +2324,33 @@ mod, 7 volume, 10 pan, 11 expression, 64 sustain), checked when shown;
 picking another controller switches the CC lane, and picking the shown one,
 or Velocity, hides it, and the roll takes the room.
 
+**Finger pressure.** **Lanes → Finger pressure** or
+`ui.midi.pressure` temporarily replaces the CC lane with `midi.pressure`.
+Hide it to return to the previous controller, or pick a CC. The note
+menu also offers **Draw finger pressure** for one selected note. Name
+the lane in the roll title when the sequence contains polyphonic key
+pressure. Show the selected key, channel and held span. Ask for a
+single note on an empty or multiple selection. State that sounding
+unisons on that key and channel receive the same pressure. Mark a
+pooled source as shared. The address is fixed in the MIDI sequence
+even if the note moves or changes pitch (ADR-0148). Use an item's
+sounding pitch in the displayed pass even in Written view. A following
+launcher clip has no fixed place, so show and address the written key
+and say so.
+
+A left drag starting under the note draws a stepped curve (0–127,
+independent of Snap). Interpolate between pointer events, with later
+movements replacing what they retrace. Right or Alt drag erases points
+in the swept range. Clamp strokes to source ticks strictly inside the
+note. A message on the attack tick goes to earlier voices. Compare
+the candidate with the old points and commit a changed stroke in
+one `midi.edit` on release (`poly_pressure.clear`, and for a drawing,
+`poly_pressure.set`). Escape, losing capture, changing the selected
+note or replacing the sequence discards a draft. Keep the note
+selected through the stroke and its undo/redo when the same take
+still has the same notes. Tests in `test_midi_editor` under "finger
+pressure".
+
 **Clip-time lanes** (the clip-lane proposal, mock 92). A launcher clip's take
 envelopes and the envelopes on its take FX are in clip time, so they are
 edited in its roll, not on the timeline. For a MIDI clip:
@@ -2587,7 +2614,8 @@ The panel's top border is a drag handle: dragging resizes the panel (up is
 taller; up to nearly the whole window, always leaving the transport and a strip
 of arrange, and clamped again whenever the window shrinks or a neighbouring
 dock grows), double-clicking resets it to the default height. The height and the lanes
-shown (`velocity`, and `cc`: the controller, 0 for none) are UI state (the
+shown (`velocity`, `cc` for the controller or 0 for none, and `pressure`
+for the finger pressure lane) are UI state (the
 `midi` section of the sidecar, §1.2). Wheel in the roll, as over
 the arrangement: zooms time around the pointer (a sideways wheel scrolls time);
 Shift scrolls time; Ctrl scrolls pitch (three keys a notch, up for higher
