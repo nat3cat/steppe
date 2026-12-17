@@ -1,8 +1,9 @@
 # Music code
 
 [ADR-0121](../decisions/0121-music-code.md) sets the design. The
-[musician's guide](../../skill/guides/music-code.md) gives the function
-signatures, units and complete examples. The
+[musician's guide](../../skill/guides/music-code.md) gives the units and
+complete examples, its [reference](../../skill/guides/music-code-reference.md)
+the function signatures, and its task guides the workflows. The
 [command reference](../../skill/generated/engine/music.md) is generated from
 the registry. Both the editor and MCP use that registry. Two extensions
 have their own contracts: [music buffers](music-buffers.md) (computed

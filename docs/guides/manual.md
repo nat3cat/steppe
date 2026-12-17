@@ -1076,7 +1076,7 @@ preview again. If the parser refuses a line, the message gives the line
 and column inside the component. It has no `if` or loops; use `min`,
 `max` and `clamp` to choose. **Make playable…** puts the bell on Script
 Player keys, and its instrument file and a collected song carry it to
-another studio. The [music guide](../../skill/guides/music-code.md#write-a-small-processor)
+another studio. The [music guide](../../skill/guides/music-code-components.md#write-a-small-processor)
 compares components with computed buffers, which play only offline, and
 with DSP scripts for spectral effects.
 
@@ -1152,7 +1152,7 @@ line with `local at = .08 * wrap(travel(rate) / .08)`. Turn **Reverse**
 all the way down and **Ring** up. At C4 the first 80 ms of the slice
 repeat. Move **Start** between strikes to find different vowels. If
 you hear a click, the two ends have different levels. The
-[music code guide](../../skill/guides/music-code.md) shows how to
+[recordings guide](../../skill/guides/music-code-recordings.md#write-from-a-recording) shows how to
 fade one repeat into the next.
 
 For a voice with no recording, choose **Mouth**. Right-click a note

@@ -51,7 +51,18 @@ Registry commands use dotted names (`fx.patch.list`); dedicated MCP tools use un
 
 Use the relevant guide when writing code or notation in Steppe. Each covers details beyond `describe`.
 
-- **Compose and synthesize sound** with `guides/music-code.md`. Use `query` for `music.examples`, `music.list` or `music.get` and `exec` for `music.check`, `music.preview`, `music.write`, `music.automate` or `music.instrument`. Preview the score alone or in the mix. Keep the program on a take or a mixer automation item. Check and update several scores together with `music.revise`. Use `music.library` for reusable programs. Compute arrays once, offline, with `guides/music-buffers.md` (a voice that plays a buffer cannot go live). Write a small stateful processor for a playable voice with `component [[...]]` (a straight-line C++ subset, not general C++; see *Write a small processor* in the music guide).
+- **Compose and synthesize sound** with `guides/music-code.md`, a short core with units, examples and common mistakes. Use `query` for `music.examples`, `music.list` or `music.get` and `exec` for `music.check`, `music.preview`, `music.write`, `music.automate` or `music.instrument`. Load a task guide only when the work needs it:
+  - `guides/music-code-reference.md`: every built-in function, chord and scale names, all limits.
+  - `guides/music-code-songs.md`: find, revise and audition scores in a song, including several together with `music.revise`.
+  - `guides/music-code-phrases.md`: notation as Lua notes, timing and touch.
+  - `guides/music-code-voices.md`: vowels, per-note slides, named words, ringing strings, pressure, mapped kits.
+  - `guides/music-code-recordings.md`: sample, measure or imprint a recording (`input`), grain clouds.
+  - `guides/music-code-midi.md`: pedals and controllers, answering a MIDI part, keeping a player's edits.
+  - `guides/music-code-lanes.md`: drawings on mixer lanes (`music.automate`).
+  - `guides/music-code-instruments.md`: playable and portable instruments, editing a voice on a track, `music.library`.
+  - `guides/music-code-inspect.md`: listen inside one strike with `music.trace`, find expensive voices.
+  - `guides/music-code-components.md`: a small stateful processor for a playable voice with `component [[...]]` (a straight-line C++ subset, not general C++).
+  - `guides/music-buffers.md`: arrays computed once, offline (a voice that plays a buffer cannot go live).
 - **MIDI notation:** `guides/notation.md` (and `generated/notation-reference.md` for complete duration, chord, drum, and CC tables)
 - **Custom DSP plugins (`Effect` / `Instrument`):** `guides/dsp-language.md` (and `generated/dsp-examples.md` for tested example scripts). Use its prepared `Fft` for spectral effects on a live signal.
 - **Custom rack modules (`Module`):** `guides/modules.md` (plus `module.get` on any built-in module)

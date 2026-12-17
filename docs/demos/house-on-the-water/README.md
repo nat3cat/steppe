@@ -91,5 +91,6 @@ All sound and timing come from the Lua scores and Steppe. The band plays
 plays 32 at 120 BPM with seed 1. Try editing
 [Gannet](gannet.lua), [Flint](flint.lua), [Jetty](jetty.lua),
 [Undertow](undertow.lua) or [Gull](gull.lua). The
-[music code guide](../../../skill/guides/music-code.md) describes each
+[music code guide](../../../skill/guides/music-code.md) and its
+[reference](../../../skill/guides/music-code-reference.md) describe each
 function and the corresponding commands.
