@@ -92,6 +92,30 @@ input `position` in `s`). It costs one weighted node per frame.
 `music::instrument`, `matchInstrument` and `voiceSource` refuse a voice
 with a played buffer: `music.buffer`, "a voice that plays a computed buffer
 cannot become a live instrument yet". Nothing is embedded in a live script.
+Only the voices that play a buffer are refused: another instrument in the
+same score still becomes live, and buffers change no ids, recipes or take
+replay.
+
+## Command reports
+
+`music.check` and `music.preview` add a `buffers` object when the score
+created a buffer or charged buffer work, and leave it out otherwise:
+
+| Field | Meaning |
+| --- | --- |
+| `created` | buffers produced, including garbage |
+| `work`, `work_limit` | charged units and `kBufferWork` |
+| `memory_limit` | `kBufferBytes` of live buffer values |
+| `play_limit` | `kBufferPlays` |
+| `played` | one `{line, frames, sample_rate, seconds, peak, rms}` per played buffer, in order of first `play` |
+| `offline_only` | `true` when anything is played: those voices render offline only |
+| `live` | present with `offline_only`: a one-line reminder that `music.instrument` refuses only the playing voices |
+
+Every number is finite (a non-finite statistic would be `null`), and the
+object repeats exactly for the same source, seed and input.
+`BufferStats::peakBytes` and `collections` follow Lua's collector, whose
+timing can vary with its per-state string hash seed, so commands do not
+report them.
 
 ## Budgets
 
@@ -136,6 +160,9 @@ All errors stop compilation with the score's line in `loc` and a `hint`.
 - `Score::bufferStats`: `BufferStats {work, created, peakBytes,
   collections}` for the whole compilation.
 
+`host/engine/src/music_commands.cpp` (`describeBuffers`) turns both into the
+command report above.
+
 Internal (`libs/music/src`): `Op::Play` (`x` indexes `Plan::buffers`, `a` is
 the position), `BufferData` (values, rate, complex flag, ledger),
 `detail::liveBufferBytes()` (process-wide live bytes, for leak tests) and
@@ -158,4 +185,7 @@ Lua is compiled as C, so `lua_error` skips C++ destructors. A binding:
 Tests (`libs/music/tests/test_buffer.cpp`) cover NumPy agreement, FFT and
 convolution against direct sums, STFT reconstruction, sample-exact playback
 timing, both guide examples, every error class, memory and work abuse with
-garbage, cancellation and process-wide leak checks.
+garbage, cancellation and process-wide leak checks. `host/engine/tests/test_music_commands.cpp`
+(`music buffers:` cases) covers the command report for computed-only and
+played buffers, scores without buffers, repeat runs and take replay, and the
+refusal of only the playing voice in a mixed score.

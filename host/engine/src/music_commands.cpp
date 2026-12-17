@@ -343,6 +343,37 @@ Value describeEvent(const music::Score& score, size_t index) {
     return out;
 }
 
+// Computed buffers (ADR-0150), only for a score that made any. Every field
+// depends only on the source, seed and input: peak live bytes and forced
+// collections follow the Lua collector, whose timing can vary with the
+// per-state string hash seed, so they stay out of answers that agents diff.
+Value describeBuffers(const music::Score& score) {
+    const auto finite = [](double x) { return std::isfinite(x) ? Value(x) : Value(nullptr); };
+    const auto& stats = score.bufferStats;
+    auto played = Value::array();
+    for (const auto& use : score.buffers) {
+        const double seconds =
+            use.sampleRate > 0 ? static_cast<double>(use.frames) / use.sampleRate : 0.;
+        played.push_back(Value::object({{"line", use.line},
+                                        {"frames", use.frames},
+                                        {"sample_rate", finite(use.sampleRate)},
+                                        {"seconds", finite(seconds)},
+                                        {"peak", finite(use.peak)},
+                                        {"rms", finite(use.rms)}}));
+    }
+    auto out = Value::object({{"created", static_cast<std::int64_t>(stats.created)},
+                              {"work", static_cast<std::int64_t>(stats.work)},
+                              {"work_limit", static_cast<std::int64_t>(music::kBufferWork)},
+                              {"memory_limit", static_cast<std::int64_t>(music::kBufferBytes)},
+                              {"play_limit", static_cast<std::int64_t>(music::kBufferPlays)},
+                              {"played", std::move(played)},
+                              {"offline_only", !score.buffers.empty()}});
+    if (!score.buffers.empty())
+        out["live"] =
+            "music.instrument refuses a voice that plays a buffer; other voices can go live";
+    return out;
+}
+
 Value describe(const Request& work, const music::Score& score, std::optional<double> at,
                bool outline = false) {
     Value out = Value::object({{"kind", score.midi ? "midi" : "audio"},
@@ -382,6 +413,8 @@ Value describe(const Request& work, const music::Score& score, std::optional<dou
         if (range.firstFrame + range.frames > media.frames) out["input"]["wrap"] = true;
         if (score.hitCount) out["input"]["hits"] = *score.hitCount;
     }
+    if (!score.buffers.empty() || score.bufferStats.created || score.bufferStats.work)
+        out["buffers"] = describeBuffers(score);
     if (work.lane) {
         music_code::describeCurve(out, work, score, at, outline);
         return out;

@@ -9,7 +9,8 @@ The contract is [docs/specs/music-buffers.md](../../docs/specs/music-buffers.md)
 
 Buffers are computed once, offline, when the score compiles. A voice that
 plays one renders, previews, traces and auditions normally, but cannot be
-installed as a live instrument yet (`music.buffer`).
+installed as a live instrument yet (`music.buffer`). Other instruments in
+the same score are unaffected.
 
 ## From NumPy
 
@@ -74,10 +75,14 @@ local hit = (span * (2 * pi * 220)):sin() * buffer.linspace(1, 0, #span)
 emit(hit:play(t), 0, beat_at(hit:seconds()), 0.8)
 ```
 
-The compiled score records each played buffer (line, frames, rate, peak,
-RMS) and the work and memory the buffers used. Commands may not show these
-yet, so `report()` what you need with `b:info()`. A trace shows the stage
-as `buffer` with a `position` input.
+`music.check` and `music.preview` answer with a `buffers` object whenever
+the score uses buffers: `created`, `work` against `work_limit`,
+`memory_limit`, `play_limit`, and `played`, one entry per played buffer with
+its `line`, `frames`, `sample_rate`, `seconds`, `peak` and `rms`.
+`offline_only` is `true` once anything is played. Scores without buffers
+have no `buffers` field. Use `report()` with `b:info()` for buffers you
+compute but do not play. A trace shows the stage as `buffer` with a
+`position` input.
 
 ## Example: a room for a recording
 

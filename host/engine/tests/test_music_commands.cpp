@@ -1463,4 +1463,130 @@ TEST_CASE("music: locate a strike in recorded audio before remapping it to today
     REQUIRE(check["active_count"].asInt() == 1);
     CHECK(check["active"].at(0).find("pitch")->asInt() == 62);
 }
+
+// Computed buffers (ADR-0150) appear in music.check and music.preview only
+// when the score uses them, as finite JSON that repeats exactly.
+Value withSource(const std::string& source, bool preview = false) {
+    auto args = Value::object({{"source", source}, {"length", 2}, {"seed", 5}});
+    if (preview) args["preview"] = false;
+    return args;
+}
+// The limits of docs/specs/music-buffers.md.
+void checkBufferLimits(Value buffers) {
+    CHECK(buffers["work_limit"].asInt() == 600000000);
+    CHECK(buffers["memory_limit"].asInt() == 128 * 1024 * 1024);
+    CHECK(buffers["play_limit"].asInt() == 64);
+    CHECK(buffers["work"].asInt() > 0);
+    CHECK(buffers["work"].asInt() <= buffers["work_limit"].asInt());
+    CHECK(buffers["created"].asInt() > 0);
+    CHECK_FALSE(buffers.find("peak_bytes"));
+    CHECK_FALSE(buffers.find("collections"));
+    CHECK(json::write(buffers));
+}
+
+TEST_CASE("music buffers: a score that only computes reports its work but plays nothing") {
+    Rig r;
+    // Garbage from the loop exercises the collector without changing the answer.
+    const std::string source =
+        "local x = buffer.linspace(0, 1, 4096)\n"
+        "for i = 1, 40 do x = (x * 0.5 + 0.25):sqrt() end\n"
+        "report('mean', x:mean())\n"
+        "emit(sine(440) * decay(.1), 0, 1, .5)";
+    auto check = r.run("music.check", json::writeCompact(withSource(source)));
+    REQUIRE(check.find("buffers"));
+    auto buffers = check["buffers"];
+    checkBufferLimits(buffers);
+    CHECK(buffers["played"].size() == 0);
+    CHECK_FALSE(buffers["offline_only"].asBool());
+    CHECK_FALSE(buffers.find("live"));
+    for (int i = 0; i < 3; ++i)
+        CHECK(json::identical(r.run("music.check", json::writeCompact(withSource(source))), check));
+    auto preview = r.run("music.preview", json::writeCompact(withSource(source, true)));
+    CHECK(json::identical(preview["buffers"], buffers));
+}
+
+TEST_CASE("music buffers: played buffers are described, repeat exactly and replay as a take") {
+    Rig r;
+    const std::string source =
+        "local span = buffer.time(0.3)\n"
+        "local hit = (span * (2 * pi * 220)):sin() * buffer.linspace(1, 0, #span)\n"
+        "emit(hit:play(t), 0, beat_at(hit:seconds()), 0.8)";
+    auto check = r.run("music.check", json::writeCompact(withSource(source)));
+    REQUIRE(check.find("buffers"));
+    auto buffers = check["buffers"];
+    checkBufferLimits(buffers);
+    CHECK(buffers["offline_only"].asBool());
+    CHECK(buffers["live"].asString().find("music.instrument") != std::string::npos);
+    REQUIRE(buffers["played"].size() == 1);
+    auto use = buffers["played"].at(0);
+    CHECK(use["line"].asInt() == 3);
+    const double rate = check["sample_rate"].asDouble();
+    CHECK(use["sample_rate"].asDouble() == rate);
+    CHECK(use["frames"].asInt() == static_cast<std::int64_t>(std::llround(0.3 * rate)));
+    CHECK(use["seconds"].asDouble() == doctest::Approx(0.3));
+    CHECK(use["peak"].asDouble() > 0.5);
+    CHECK(use["peak"].asDouble() <= 1);
+    CHECK(use["rms"].asDouble() > 0);
+    CHECK(use["rms"].asDouble() < use["peak"].asDouble());
+    for (int i = 0; i < 3; ++i)
+        CHECK(json::identical(r.run("music.check", json::writeCompact(withSource(source))), check));
+    auto preview = r.run("music.preview", json::writeCompact(withSource(source, true)));
+    CHECK(json::identical(preview["buffers"], buffers));
+    CHECK(preview["peak"].asDouble() > 0);
+    auto again = r.run("music.preview", json::writeCompact(withSource(source, true)));
+    CHECK(json::identical(again["buffers"], buffers));
+    CHECK(json::identical(again["peak"], preview["peak"]));
+    auto args = withSource(source);
+    args["track"] = "tr_1";
+    auto made = r.run("music.write", json::writeCompact(args));
+    CHECK(made["take"] == "tk_1");
+    auto take = r.run("music.preview", R"({"item":"it_1","preview":false})");
+    CHECK(json::identical(take["buffers"], buffers));
+    CHECK(requireValue(sha256File(take["path"].asString())) ==
+          r.run("music.get", kItem)["recipe"]["output_hash"]);
+}
+
+TEST_CASE("music buffers: scores without buffers keep their answers unchanged") {
+    Rig r;
+    r.run("music.write", kBell);
+    CHECK_FALSE(r.run("music.check", kItem).find("buffers"));
+    CHECK_FALSE(r.run("music.check", R"({"item":"it_1","at":0.5})").find("buffers"));
+    CHECK_FALSE(r.run("music.preview", R"({"item":"it_1","preview":false})").find("buffers"));
+    // A table named buffer is just a variable when the namespace goes unused.
+    const std::string shadow = "local buffers = {1, 2}\nemit(sine(110 * #buffers), 0, 1, .5)";
+    CHECK_FALSE(r.run("music.check", json::writeCompact(withSource(shadow))).find("buffers"));
+}
+
+TEST_CASE("music buffers: only the voice that plays a buffer is refused as a live instrument") {
+    Rig r;
+    const std::string source =
+        "local span = buffer.time(0.25)\n"
+        "local hit = (span * (2 * pi * 330)):sin() * buffer.linspace(1, 0, #span)\n"
+        "local tape = instrument('Tape', hit:play(t))\n"
+        "local glass = instrument('Glass', sine(pitch) * decay(.2))\n"
+        "play(tape, 0, 'C4', .5)\n"
+        "play(glass, .5, 'E4', .5)";
+    auto check = r.run("music.check", json::writeCompact(withSource(source)));
+    REQUIRE(check.find("buffers"));
+    CHECK(check["buffers"]["offline_only"].asBool());
+    REQUIRE(check["buffers"]["played"].size() == 1);
+    CHECK(check["buffers"]["played"].at(0).find("line")->asInt() == 3);
+    CHECK(check["instruments"].size() == 2);
+    CHECK(check["instrument_nodes"].find("Tape"));
+    CHECK(check["instrument_nodes"].find("Glass"));
+    const auto before = r.app->head().version;
+    const auto live = [&](const char* name) {
+        auto args = withSource(source);
+        args["target"] = "source";
+        args["instrument"] = name;
+        return r.call("music.instrument", json::writeCompact(args));
+    };
+    const auto refused = requireError(live("Tape"));
+    CHECK(refused.code == "music.buffer");
+    CHECK(refused.path == "/source");
+    CHECK_FALSE(refused.hint.empty());
+    auto glass = requireValue(live("Glass"));
+    CHECK(glass["source"].asString().find("voiceHz(") != std::string::npos);
+    CHECK(r.app->head().version == before);
+}
 }  // namespace
