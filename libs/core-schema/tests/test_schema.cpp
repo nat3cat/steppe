@@ -88,6 +88,34 @@ TEST_CASE("enum, arrays, maps and variant") {
     auto mr = requireError(m.decode(input));
     CHECK(mr.code == "schema.key");
 }
+TEST_CASE("a pattern's label describes the value unless a doc line does") {
+    const auto described = [](const json::Value& exported) {
+        const auto* text = exported.find("description");
+        return text && text->isString() ? text->asString() : std::string("<none>");
+    };
+    auto hash = string().pattern("^sha256:[a-f0-9]{64}$", "the hash from music.get");
+    CHECK(described(hash.jsonSchema()) == "the hash from music.get");
+    CHECK(hash.jsonSchema().find("pattern")->asString() == "^sha256:[a-f0-9]{64}$");
+    // The label still words the error's hint.
+    CHECK(hash.decode(json::Value("nope")).error().hint == "use the hash from music.get");
+    // A later pattern replaces the label it describes by; a doc line, before or after, wins.
+    CHECK(described(hash.pattern("^x$", "an x").jsonSchema()) == "an x");
+    CHECK(described(string().doc("The recipe.").pattern("^x$", "an x").jsonSchema()) ==
+          "The recipe.");
+    CHECK(described(hash.doc("The recipe.").jsonSchema()) == "The recipe.");
+    CHECK(described(hash.doc("The recipe.").pattern("^y$", "a y").jsonSchema()) == "The recipe.");
+    // A map's key names carry their own label; the map's description is untouched.
+    auto keyed = mapOf(integer()).keyPattern("^[a-z]+$", "a lowercase name");
+    CHECK(described(*keyed.jsonSchema().find("propertyNames")) == "a lowercase name");
+    CHECK(described(keyed.jsonSchema()) == "<none>");
+    // Through an optional object member, as a command's argument is declared.
+    struct Guarded {
+        std::optional<std::string> hash;
+    };
+    auto args = object<Guarded>("guarded").field("hash", &Guarded::hash, hash).build();
+    const auto exported = args.jsonSchema();
+    CHECK(described(*exported.find("properties")->find("hash")) == "the hash from music.get");
+}
 TEST_CASE("schema constraints and warnings") {
     auto limited = number().range(20, 20000).unit(Unit::Hz);
     auto high = json::Value("21 kHz");

@@ -219,7 +219,16 @@ struct detail::SchemaInfo::Pattern {
 };
 
 void detail::SchemaInfo::setPattern(std::string pattern, std::string label, bool key) {
-    (key ? export_["propertyNames"] : export_)["pattern"] = pattern;
+    auto& exported = key ? export_["propertyNames"] : export_;
+    exported["pattern"] = pattern;
+    // The label names what matches: in error hints and, where no doc line describes the value,
+    // as its exported description (reference tables, MCP tool schemas). A map's key names carry
+    // their own. A later pattern replaces a description that was the earlier pattern's label.
+    const auto& previous = key ? keyPattern_ : pattern_;
+    const auto* described = exported.find("description");
+    if (!described ||
+        (previous && described->isString() && described->asString() == previous->label))
+        exported["description"] = label;
     (key ? keyPattern_ : pattern_) =
         std::make_shared<Pattern>(std::move(pattern), std::move(label));
 }
