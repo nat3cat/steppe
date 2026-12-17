@@ -120,6 +120,10 @@ WASAPI/ASIO/WinMM, Win32).
   with `harmonics` on any key. The portable voice keeps the weights.
   Read each harmonic in `music.trace` and try new levels on the whole
   note. A checked patch can change several written weights together.
+  [Numerical buffers](skill/guides/music-buffers.md) let scores build
+  waveforms, edit spectra, convolve and resample recordings. A voice
+  that reads a buffer with `b:play(t)` renders offline. Other voices in
+  the same score can still become playable instruments.
   `component [[...]]` declares a small per-sample processor in a
   straight-line C++ subset ([spec](docs/specs/music-components.md)) and
   uses it like any signal in a voice, with fresh state on every strike.
@@ -127,7 +131,8 @@ WASAPI/ASIO/WinMM, Win32).
   `music.instrument` writes it into the Script Player voice.
   `music.trace` shows it as a `component` stage with its named inputs,
   state, instruction count and cost. Press `C` on that stage in the
-  editor to read the checked source.
+  editor to read the checked source. [Rainbell](docs/demos/rainbell/)
+  uses the energy in a struck bell to bend its pitch.
   [A Show of Hands](docs/demos/show-of-hands/) makes a band from a clap.
   Change the clap and fifteen scores can take on its sound in one edit.
   A recording or key strike can excite a resonator with moving pitch and
@@ -229,7 +234,9 @@ WASAPI/ASIO/WinMM, Win32).
   Built-in C++20-subset DSP JIT provides crossfaded hot reload, `dsp_test`,
   `dsp_preview` (EGL/Metal/WGL), and `dsp_export` (CLAP binary or standalone
   C++ source for CLAP, VST3, and AU, reusing unchanged framework objects
-  across identity changes).
+  across identity changes). A prepared [`Fft`](skill/guides/dsp-language.md#spectral-work-fft)
+  gives scripts direct access to samples and complex bins. [Brickwall](plugins/suite/examples/brickwall.cpp)
+  uses it to isolate a band or its strongest tone.
 - **GUI & local crash diagnostics** (`docs/specs/gui.md`,
   `docs/specs/diagnostics.md`, ADR-0083, ADR-0091). Arrange, clip launcher,
   mixer, piano roll and notation, rack window, routing matrix, history and
