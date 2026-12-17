@@ -6544,7 +6544,7 @@ struct Hearing : WordFixture {
         frame();
     }
     void settleTrial() {
-        const auto job = editor->wordJob();
+        const auto job = editor->hearingJob();
         REQUIRE_FALSE(job.empty());
         CHECK(editor->nextDeadline().has_value());
         auto result = exec("job.wait", json::writeCompact(json::Value::object({{"job", job}})));
@@ -6677,10 +6677,10 @@ TEST_CASE("word popup: rapid stepping, Stop, Escape and a newer audition own the
     const auto before = f.app->head().version;
     f.openWords({0, 1});
     f.list().select(0, true);
-    const auto old = f.editor->wordJob();
+    const auto old = f.editor->hearingJob();
     REQUIRE_FALSE(old.empty());
     f.list().select(2, true);
-    const auto fresh = f.editor->wordJob();
+    const auto fresh = f.editor->hearingJob();
     REQUIRE_FALSE(fresh.empty());
     CHECK_FALSE(f.dispatcher->jobs().status(old));
     CHECK(old != fresh);
@@ -6698,7 +6698,7 @@ TEST_CASE("word popup: rapid stepping, Stop, Escape and a newer audition own the
     f.exec("audition.stop", "{}");
     f.openWords({0});
     f.list().select(0, true);
-    const auto trial = f.editor->wordJob();
+    const auto trial = f.editor->hearingJob();
     REQUIRE_FALSE(trial.empty());
     f.root->key(SDLK_ESCAPE);
     CHECK_FALSE(f.dispatcher->jobs().status(trial));
@@ -6706,7 +6706,7 @@ TEST_CASE("word popup: rapid stepping, Stop, Escape and a newer audition own the
     CHECK_FALSE(f.app->auditionStatus().playing);
     f.openWords({0});
     f.list().select(0, true);
-    const auto posted = f.editor->wordJob();
+    const auto posted = f.editor->hearingJob();
     REQUIRE_FALSE(posted.empty());
     f.exec("job.wait", json::writeCompact(json::Value::object({{"job", posted}})));
     REQUIRE(f.app->auditionStatus().playing);
@@ -6725,7 +6725,7 @@ TEST_CASE("word popup: a unison collision is explained before Apply") {
     const auto v = f.app->head().version;
     f.openWords({0, 1});
     f.choose("oo");
-    CHECK(f.editor->wordJob().empty());
+    CHECK(f.editor->hearingJob().empty());
     CHECK_FALSE(f.root->find("midi.words.apply")->enabled);
     CHECK(f.root->find("midi.words.message")->valueText().find("merge") != std::string::npos);
     f.snapshot("midi-words-unison.png");
@@ -6840,7 +6840,7 @@ TEST_CASE("word popup: selection is required and the frozen track keeps its expl
     CHECK_FALSE(f.root->find("midi.words.current")->enabled);
     f.root->key(SDLK_A);
     f.frame();
-    CHECK(f.editor->wordJob().empty());
+    CHECK(f.editor->hearingJob().empty());
     CHECK(f.root->find("midi.words.message")->valueText() == before);
 }
 
@@ -7129,4 +7129,124 @@ TEST_CASE("finger pressure: the note menu and lane menu share the same controlle
     f.frame();
     CHECK(pressure->visible);
     CHECK_FALSE(cc->visible);
+}
+
+TEST_CASE("hear selection: the roll, its key and the word popup play the same notes") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    Hearing f;
+    if (!f.ok) return;
+    f.exec("project.set", R"({"console9":false})");
+    f.frame();
+    const auto before = f.app->head().version;
+    auto& s = f.editor->state();
+    const auto p = f.at(.125, 69);
+    f.click(p);
+    REQUIRE(s.selected == std::set<std::size_t>{0});
+    f.root->key(SDLK_A);
+    const auto one = f.sample();
+    CHECK(*std::max_element(one.begin(), one.end()) > .01f);
+    f.root->key(SDLK_A);
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    using T = ui::PointerEvent::Type;
+    f.root->pointer({T::Down, p, 3});
+    f.root->pointer({T::Up, p, 3});
+    f.frame();
+    f.runRow("midi.menu", "Hear selection");
+    CHECK(f.sample() == one);
+    f.openWords({0});
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    f.root->key(SDLK_A);
+    CHECK(f.sample() == one);
+    REQUIRE(f.press("midi.words.close"));
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK(f.app->head().version == before);
+}
+
+TEST_CASE("hear selection: draw a crescendo on one of two held keys and hear it on its own") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    Hearing f;
+    if (!f.ok) return;
+    f.exec("project.set", R"({"console9":false})");
+    const std::string score = R"(
+local v = instrument("Air",sine(pitch)*(.05+pressure)*adsr(.001,0,1,.1),{gain=.4})
+play(v,0,60,1)
+play(v,0,69,1)
+)";
+    const auto voice =
+        f.exec("music.instrument",
+               json::writeCompact(json::Value::object(
+                   {{"source", score}, {"length", 2}, {"copy_notes", true}, {"target", "track"}})));
+    f.item = voice.find("item")->asString();
+    REQUIRE(f.editor->open(f.item));
+    f.frame();
+    f.pickLane("Finger pressure");
+    auto& s = f.editor->state();
+    auto* button = f.root->find("midi.pressure.hear");
+    const auto lane = f.root->find("midi.pressure")->bounds();
+    REQUIRE(button);
+    f.frame();
+    CHECK_FALSE(button->enabled);
+    const auto hear = [&](std::size_t i) {
+        s.selected = {i};
+        f.frame();
+        REQUIRE(button->enabled);
+        CHECK(button->valueText() == "Hear");
+        REQUIRE(f.press("midi.pressure.hear"));
+        const auto samples = f.sample();
+        CHECK(button->valueText() == "Stop");
+        REQUIRE(f.press("midi.pressure.hear"));
+        CHECK_FALSE(f.app->auditionStatus().playing);
+        return samples;
+    };
+    const auto before = f.steps();
+    const auto bottom = hear(0);
+    const auto top = hear(1);
+    const auto under = [&](double beat, float a) {
+        return ui::Point{f.at(beat, 69).x, lane.bottom() - 5 - (lane.h - 27) * a};
+    };
+    f.drag(under(0, 0), under(.063, 1));
+    f.snapshot("midi-hear-pressure.png");
+    const auto loud = hear(1);
+    CHECK(*std::max_element(loud.begin(), loud.end()) >
+          10 * *std::max_element(top.begin(), top.end()));
+    CHECK(hear(0) == bottom);
+    CHECK(f.steps() == before + 1);
+    f.exec("history.undo", "{}");
+    f.frame();
+    CHECK(hear(1) == top);
+    CHECK(hear(0) == bottom);
+}
+
+TEST_CASE("hear selection: stale jobs, closing the roll and a later audition") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    Hearing f;
+    if (!f.ok) return;
+    auto& s = f.editor->state();
+    s.selected = {0, 1};
+    f.actions->invoke("ui.midi.hear");
+    auto job = f.editor->hearingJob();
+    REQUIRE_FALSE(job.empty());
+    s.selected = {1};
+    f.frame();
+    CHECK_FALSE(f.dispatcher->jobs().status(job));
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    f.actions->invoke("ui.midi.hear");
+    job = f.editor->hearingJob();
+    REQUIRE_FALSE(job.empty());
+    f.exec("job.wait", json::writeCompact(json::Value::object({{"job", job}})));
+    REQUIRE(f.app->auditionStatus().playing);
+    f.editor->close();
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.dispatcher->jobs().status(job));
+    REQUIRE(f.editor->open(f.item));
+    f.frame();
+    s.selected = {2};
+    f.actions->invoke("ui.midi.hear");
+    f.settleTrial();
+    f.exec("music.preview", R"lua({"source":"emit(sine(330),0,1)","play":true})lua");
+    const auto path = f.app->auditionStatus().path;
+    REQUIRE(path.starts_with("music:"));
+    f.editor->close();
+    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->auditionStatus().path == path);
 }

@@ -2600,6 +2600,16 @@ octave), Left/Right move it a grid step, Q quantizes it (every note when
 none is selected), Escape clears it. With the event list shown, the delete
 action removes its selected rows, notes and CC events alike.
 
+**Hear selection** on the note menu, A in the roll
+(`ui.midi.hear`) and **Hear** on the finger pressure lane play the
+selected notes through their track using `midi.preview`. The same
+action stops the audition. It works without a named word or a
+generated instrument. It takes the selected pass for items whose
+pitches vary by pass. As for **Try a word…**, a new selection,
+a session or loading change, or closing the editor ends the
+trial and releases the job. A later audition from another window
+keeps playing. Tests in `test_midi_editor` under "hear selection".
+
 **Edge scroll**, as in the arrange view (§4.3, the same zone and speeds): a
 note move, a change of a note's start or end, or a marquee held within 24
 units of the roll's left or right edge, or past it, scrolls the roll in

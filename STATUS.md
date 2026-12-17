@@ -130,7 +130,8 @@ WASAPI/ASIO/WinMM, Win32).
   `midi.edit`. `midi.words` reads a player's vocabulary for an item or clip.
   A word edit can retain the player's extra turns. Matching layers can
   each play the same turn. `midi.preview` hears a selection on that
-  track with its current turns or a proposed word. **Try a word…** in
+  track with its current turns or a proposed word. In the roll, press
+  `A` to hear a selection through any instrument. **Try a word…** in
   the roll compares both sounds and the knob amounts before Apply.
   Voice revisions protect the knobs the notes use.
   A bound recording supplies samples, levels, attacks, spectral peaks and

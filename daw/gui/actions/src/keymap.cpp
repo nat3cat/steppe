@@ -164,6 +164,7 @@ Keymap Keymap::defaults() {
     add({"Shift+Down"}, "midi", "ui.midi.notes.octave_down");
     add({"Left"}, "midi", "ui.midi.notes.earlier");
     add({"Right"}, "midi", "ui.midi.notes.later");
+    add({"A"}, "midi", "ui.midi.hear");
     add({"Q"}, "midi", "ui.midi.quantize");
     // The FX window's chain.
     add({"Alt+Up"}, "fx", "ui.fx.move_up");

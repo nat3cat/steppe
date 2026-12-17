@@ -60,9 +60,9 @@ void PressureLane::refresh(bool reload) {
         caption_ = "Lengthen this note to leave a tick for pressure.";
         return;
     }
-    caption_ = "Unisons share this curve";
+    caption_ = "Shared by unisons";
     if (owner->source->pooled) caption_ += " · Shared MIDI";
-    if (s_.following) caption_ += " · Fixed to " + key_ + " on every pass";
+    if (s_.following) caption_ += " · " + key_ + " on every pass";
     if (owner->clip && owner->clip->follow != model::ClipFollow::None)
         caption_ += " · Fixed to the written key";
     // Like the note bars, read source ticks directly. The first message a
@@ -130,7 +130,7 @@ void PressureLane::paint(ui::Canvas& c) {
         drawing_ ? (erasing_ ? std::string("Erase") : std::to_string(value_) + " / 127") + "    " +
                        caption_
                  : caption_;
-    c.text({b.x + 110, b.y, std::max(0.f, b.w - 115), kHeading}, message, ui::Font::Ui, size,
+    c.text({b.x + 110, b.y, std::max(0.f, b.w - 169), kHeading}, message, ui::Font::Ui, size,
            faint);
     if (!note_) return;
     c.text({b.x + 4, a.y, kKeysWidth - 6, a.h / 2}, key_, ui::Font::UiBold, size, ink);

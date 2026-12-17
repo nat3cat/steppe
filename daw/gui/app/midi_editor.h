@@ -502,7 +502,7 @@ class MidiEditor {
     // Delete, Copy, Cut, Paste (there), Duplicate.
     void openNoteMenu(ui::Point at, double itemBeat);
     void openTurnMenu(ui::Point at);
-    std::string wordJob() const;  // the pending selection audition, empty when settled
+    std::string hearingJob() const;  // the pending selection audition, empty when settled
     void enterTurn(ui::Point at, double amount);
     // A clip-time lane's edits (gui.md §4.7): its points replaced
     // (env.points.set, clip beats), and an envelope on the clip's take or
@@ -576,6 +576,35 @@ class MidiEditor {
     std::vector<Layer> wordLayers_;
     std::string wordPathIssue_;
     std::uint64_t loadVersion_ = 0;
+    // One private performance through the selected notes' own track.
+    // The word popup can replay several readings of the same selection.
+    struct Performance {
+        Performance(MidiEditor& editor, std::uint64_t version);
+        ~Performance();
+        Performance(const Performance&) = delete;
+        Performance& operator=(const Performance&) = delete;
+        bool current() const;
+        bool busy() const { return !job.empty() || !playing.empty(); }
+        json::Value notes() const;
+        Status play(json::Value args);
+        void stop();
+        struct Report {
+            std::string code, message;
+            bool unchanged = false;
+            double seconds = 0;
+        };
+        std::optional<Report> poll();
+
+        MidiEditor& editor;
+        const std::uint64_t version, generation, loadVersion;
+        const std::string branch, item;
+        const std::set<std::size_t> selected;
+        std::optional<int> pass;
+        std::string job, playing;
+    };
+    std::optional<Performance> listening_;
+    void hearSelection();
+    void pollSelection();
     class WordPanel;
     WordPanel* words_ = nullptr;
     void openWords();
@@ -585,6 +614,7 @@ class MidiEditor {
     void pickLane(const midi::Knob* knob);
     ui::Node* ccLane_ = nullptr;
     ui::Node* pressureLane_ = nullptr;
+    ui::Button* hear_ = nullptr;
     bool pressureShown_ = false;
     void pressureLane(bool show);
     ui::Button* lanesButton_ = nullptr;

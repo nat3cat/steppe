@@ -311,6 +311,8 @@ MidiEditor::MidiEditor(ui::Root& root, AppActions& actions, cmd::Dispatcher& dis
     actions_.addUi("ui.midi.notes.duplicate", "MIDI: duplicate selected notes after themselves",
                    [this] { duplicate(); });
     actions_.addUi("ui.midi.notes.select_all", "MIDI: select all notes", [this] { selectAll(); });
+    actions_.addUi("ui.midi.hear", "MIDI: hear selected notes or stop",
+                   [this] { hearSelection(); });
     actions_.addUi("ui.midi.pressure", "MIDI: show or hide finger pressure", [this] {
         if (isOpen() && !state_.audio) pressureLane(!pressureShown_);
     });
@@ -439,6 +441,14 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     turnLane_ = &turn;
     ccLane_ = &left.emplace<CcLane>(state_, *this, roll_);
     pressureLane_ = &left.emplace<PressureLane>(state_, *this, roll_);
+    pressureLane_->layout.dir = ui::Layout::Dir::Row;
+    pressureLane_->layout.align = ui::Layout::Align::Start;
+    pressureLane_->layout.padding = {2, 4, 0, 0};
+    pressureLane_->emplace<ui::Node>("midi.pressure.space");
+    hear_ = &pressureLane_->emplace<ui::Button>("midi.pressure.hear", "Hear",
+                                                [this] { hearSelection(); });
+    hear_->layout.width = ui::SizeRule::fixed(50);
+    hear_->layout.height = ui::SizeRule::fixed(18);
     // A MIDI clip's take envelopes and take FX envelopes (gui.md §4.7).
     envColumn_ = &left.emplace<ui::Node>("midi.envlanes");
     envColumn_->layout.dir = ui::Layout::Dir::Column;
@@ -496,6 +506,7 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
 }
 
 Status MidiEditor::open(const std::string& item) {
+    listening_.reset();
     closeWords();
     const std::string previous = state_.item;
     state_.item = item;
@@ -548,6 +559,7 @@ Status MidiEditor::open(const std::string& item) {
 }
 
 void MidiEditor::close() {
+    listening_.reset();
     closeWords();
     wordLayers_.clear();
     wordPathIssue_.clear();
@@ -2586,6 +2598,8 @@ void MidiEditor::openNoteMenu(ui::Point at, double itemBeat) {
     add("Cut", "ui.midi.notes.cut", any, [this] { cutSelected(); });
     add("Paste", "ui.midi.notes.paste", canPaste(), [this, itemBeat] { paste(itemBeat); });
     add("Duplicate", "ui.midi.notes.duplicate", any, [this] { duplicate(); });
+    add(listening_ ? "Stop audition" : "Hear selection", "ui.midi.hear",
+        listening_.has_value() || (any && app_.engine()), [this] { hearSelection(); });
     add(pressureShown_ ? "Hide finger pressure" : "Draw finger pressure", "ui.midi.pressure",
         pressureShown_ || state_.selected.size() == 1, [this] { pressureLane(!pressureShown_); });
     root_.openPopup(ui::makeMenu("midi.menu", std::move(items), [this] { root_.closePopup(); }),
@@ -2618,7 +2632,21 @@ void MidiEditor::sync(std::chrono::steady_clock::time_point now) {
     follow(now);
     if (pressureLane_ && pressureLane_->visible)
         static_cast<PressureLane*>(pressureLane_)->refresh();
+    pollSelection();
     pollWords();
+    if (pressureLane_ && pressureLane_->visible) {
+        const bool active = listening_.has_value();
+        const bool enable = active || (app_.engine() && !state_.selected.empty());
+        const char* label = active ? "Stop" : "Hear";
+        if (hear_->enabled != enable || hear_->valueText() != label || hear_->hint.name.empty()) {
+            hear_->enabled = enable;
+            hear_->setText(label);
+            hear_->hint.name = !app_.engine() ? "Start audio to hear the selected notes."
+                               : active       ? "Stop the selection"
+                                              : "Hear the selected notes through their track";
+            hear_->invalidate();
+        }
+    }
 }
 
 // The editor follows the window, the session, the text's pending compile and
@@ -2718,7 +2746,7 @@ std::optional<std::chrono::steady_clock::time_point> MidiEditor::nextDeadline() 
     // Typed in since the last pass: a pass is due at once, to start the pause.
     if (compilePending_)
         next = typedAt_ ? *typedAt_ + kCompileDelay : std::chrono::steady_clock::time_point{};
-    if (hearingWords()) {
+    if (listening_ || hearingWords()) {
         const auto poll = std::chrono::steady_clock::now() + std::chrono::milliseconds(25);
         if (!next || poll < *next) next = poll;
     }

@@ -73,17 +73,10 @@ class MidiEditor::WordPanel final : public ui::Node {
           editor_(editor),
           app_(editor.app_),
           bus_(editor.dispatcher_),
-          version_(version),
-          generation_(app_.projectGeneration()),
-          loadVersion_(app_.loadOverridesVersion()),
-          branch_(app_.versions().branch()),
-          item_(editor.state_.item),
-          selected_(editor.state_.selected),
+          performance_(editor, version),
           layers_(editor.wordLayers_) {
         const auto& roll = editor_.state_;
-        if (roll.following && roll.passesDiffer && !roll.clip) pass_ = roll.pass;
-        for (const auto i : selected_) {
-            indices_.push_back(static_cast<std::int64_t>(i));
+        for (const auto i : performance_.selected) {
             if (const auto& turns = roll.notes[i].turns)
                 for (const auto& t : *turns) current_[*t.knob].include(t.amount);
         }
@@ -121,7 +114,7 @@ class MidiEditor::WordPanel final : public ui::Node {
         list_->onSelect = [this](auto index) { choose(index); };
         // Selection already starts the job on the second press of a double-click.
         list_->onActivate = [this](auto) {
-            if (job_.empty() || !trying_) listen(true);
+            if (performance_.job.empty() || !trying_) listen(true);
         };
         detail_ = &body.emplace<ui::List>("midi.words.changes");
         detail_->layout.width = SizeRule::fraction();
@@ -176,7 +169,6 @@ class MidiEditor::WordPanel final : public ui::Node {
         apply_->setTextColor("accent");
         load(0);
     }
-    ~WordPanel() override { stop(); }
     void focusList() {
         if (!choices_.empty()) editor_.root_.focus(list_);
     }
@@ -234,8 +226,8 @@ class MidiEditor::WordPanel final : public ui::Node {
         return true;
     }
 
-    std::string job() const { return job_; }
-    bool busy() const { return !job_.empty() || !playing_.empty(); }
+    std::string job() const { return performance_.job; }
+    bool busy() const { return performance_.busy(); }
     void poll() {
         if (!current()) {
             if (!stale_) {
@@ -249,40 +241,23 @@ class MidiEditor::WordPanel final : public ui::Node {
             if (!app_.engine()) stop();
             refresh();
         }
-        if (!job_.empty()) {
-            auto state = bus_.jobs().status(job_);
-            if (state && str(*state, "status") == "running") return;
-            bus_.jobs().release(job_);
-            job_.clear();
-            if (!state)
-                message_ = state.error().message;
-            else if (const auto* error = state->find("error"))
-                fail(str(*error, "code"), str(*error, "message"));
-            else if (const auto* result = state->find("result")) {
-                playing_ = str(*result, "audition");
-                if (trying_ && result->find("changed")->asInt() == 0) noChange_ = true;
-                std::string what = trying_ ? choices_[*choice_].name : "Current";
-                if (const auto* warnings = result->find("warnings"); warnings && warnings->size())
-                    message_ = warnings->at(0).asString();
-                else if (result->find("peak")->asDouble() < 1e-6)
-                    message_ = "No sound on this track. Check the instrument and fader.";
-                else if (result->find("truncated")->asBool())
-                    message_ = what + " · Only the beginning played";
+        const bool wasBusy = busy();
+        if (auto report = performance_.poll()) {
+            if (!report->code.empty())
+                fail(report->code, report->message);
+            else {
+                if (trying_ && report->unchanged) noChange_ = true;
+                const auto what = trying_ ? choices_[*choice_].name : std::string("Current");
+                if (!report->message.empty())
+                    message_ = report->message;
                 else if (trying_ && noChange_)
                     message_ = what + " · These notes already have those turns.";
                 else
-                    message_ = what + " · " + number(result->find("seconds")->asDouble(), 3) + " s";
-            } else
-                message_ = "Cancelled";
-            refresh();
-        }
-        if (!playing_.empty()) {
-            const auto heard = app_.auditionStatus();
-            if (!heard.playing || heard.path != playing_) {
-                playing_.clear();
-                refresh();
+                    message_ = what + " · " + number(report->seconds, 3) + " s";
             }
-        }
+            refresh();
+        } else if (wasBusy != busy())
+            refresh();
     }
 
   private:
@@ -290,13 +265,7 @@ class MidiEditor::WordPanel final : public ui::Node {
         std::string name;
         Turns amounts;
     };
-    bool current() const {
-        const auto& roll = editor_.state_;
-        return !stale_ && version_ == app_.head().version &&
-               generation_ == app_.projectGeneration() &&
-               loadVersion_ == app_.loadOverridesVersion() && branch_ == app_.versions().branch() &&
-               item_ == roll.item && selected_ == roll.selected && (!pass_ || *pass_ == roll.pass);
-    }
+    bool current() const { return !stale_ && performance_.current(); }
     void layerMenu() {
         if (!current()) return poll();
         std::vector<ui::MenuItem> menu;
@@ -329,7 +298,7 @@ class MidiEditor::WordPanel final : public ui::Node {
         issue_.clear();
         const auto& layer = layers_[picked_];
         if (layer_) layer_->setText(std::to_string(picked_ + 1) + " · " + layer.name + "…");
-        auto args = Value::object({{"item", item_}, {"fx", layer.fx}});
+        auto args = Value::object({{"item", performance_.item}, {"fx", layer.fx}});
         auto vocab = bus_.execute({"midi.words", std::move(args), kRoll});
         if (!vocab) {
             const auto& error = vocab.error();
@@ -378,8 +347,8 @@ class MidiEditor::WordPanel final : public ui::Node {
         std::size_t omitted = 0;
         std::string other;
         for (const auto& [knob, amounts] : knobs) {
-            const bool mixed =
-                amounts.varies || (amounts.count != selected_.size() && amounts.first != 0);
+            const bool mixed = amounts.varies || (amounts.count != performance_.selected.size() &&
+                                                  amounts.first != 0);
             const auto before = mixed ? "Mixed" : amount(amounts.first);
             std::optional<double> set;
             if (word) {
@@ -473,7 +442,7 @@ class MidiEditor::WordPanel final : public ui::Node {
         message_ = why;
     }
     Value request(bool word) const {
-        auto args = Value::object({{"notes", indices_}});
+        auto args = performance_.notes();
         if (word) {
             args["word"] = choices_[*choice_].name;
             args["fx"] = layers_[picked_].fx;
@@ -487,35 +456,15 @@ class MidiEditor::WordPanel final : public ui::Node {
         if (!app_.engine() || frozen_ || (proposed && (!choice_ || conflict_))) return;
         stop();
         trying_ = proposed;
-        auto args = request(proposed);
-        args["item"] = item_;
-        args["play"] = true;
-        args["job"] = true;
-        if (pass_) args["pass"] = *pass_;
-        auto r = bus_.execute({"midi.preview", std::move(args), kRoll});
-        if (!r)
-            fail(r.error().code, r.error().message);
-        else {
-            job_ = str(*r, "job");
+        if (auto result = performance_.play(request(proposed)); !result)
+            fail(result.error().code, result.error().message);
+        else
             message_ = "Preparing " +
                        (proposed ? choices_[*choice_].name : std::string("current notes")) + "…";
-        }
         refresh();
     }
     void stop() {
-        if (!job_.empty()) {
-            // The worker may have won the audition slot since the last
-            // frame. Never stop a newer audition from another window.
-            auto status = bus_.jobs().status(job_);
-            if (status && status->find("result"))
-                playing_ = str(*status->find("result"), "audition");
-            (void)bus_.jobs().cancel(job_);
-            bus_.jobs().release(job_);
-            job_.clear();
-        }
-        if (!playing_.empty() && app_.auditionStatus().path == playing_)
-            (void)bus_.execute({"audition.stop", Value::object(), kRoll});
-        playing_.clear();
+        performance_.stop();
         message_.clear();
     }
     void apply() {
@@ -524,7 +473,7 @@ class MidiEditor::WordPanel final : public ui::Node {
         stop();
         auto op = request(true);
         op["op"] = "word";
-        auto done = editor_.edit(json::Array{std::move(op)}, version_);
+        auto done = editor_.edit(json::Array{std::move(op)}, performance_.version);
         if (!done) {
             message_ = done.error().message;
             refused_ = true;
@@ -537,12 +486,8 @@ class MidiEditor::WordPanel final : public ui::Node {
     MidiEditor& editor_;
     engine::EngineApp& app_;
     cmd::Dispatcher& bus_;
-    const std::uint64_t version_, generation_, loadVersion_;
-    const std::string branch_, item_;
-    const std::set<std::size_t> selected_;
+    Performance performance_;
     const std::vector<Layer> layers_;
-    std::optional<int> pass_;
-    json::Array indices_;
     std::map<midi::Knob, Amounts> current_;
     std::set<midi::Knob> scope_;
     std::vector<Choice> choices_;
@@ -551,7 +496,7 @@ class MidiEditor::WordPanel final : public ui::Node {
     std::optional<std::size_t> choice_;
     bool conflict_ = false, frozen_ = false;
     bool trying_ = false, noChange_ = false, stale_ = false, refused_ = false, audio_ = false;
-    std::string job_, playing_, message_, issue_;
+    std::string message_, issue_;
     ui::List *list_ = nullptr, *detail_ = nullptr;
     ui::Label *status_ = nullptr, *single_ = nullptr, *after_ = nullptr, *explanation_ = nullptr;
     ui::Button *currentButton_ = nullptr, *hear_ = nullptr, *stop_ = nullptr, *apply_ = nullptr,
@@ -569,6 +514,7 @@ void MidiEditor::openWords() {
     if (wordLayers_.empty()) return refuse("Choose notes on a track with a music instrument.");
     const auto owner = midiOwner(app_.head(), state_.item);
     if (!owner || !owner->source) return;
+    listening_.reset();
     auto panel = std::make_unique<WordPanel>(*this, version, owner->source->pooled);
     words_ = panel.get();
     root_.openPopup(std::move(panel), {}, ui::Placement::Center, [this] { words_ = nullptr; });
@@ -580,6 +526,9 @@ void MidiEditor::closeWords() {
 void MidiEditor::pollWords() {
     if (words_) words_->poll();
 }
-std::string MidiEditor::wordJob() const { return words_ ? words_->job() : std::string{}; }
+std::string MidiEditor::hearingJob() const {
+    if (listening_) return listening_->job;
+    return words_ ? words_->job() : std::string{};
+}
 bool MidiEditor::hearingWords() const { return words_ && words_->busy(); }
 }  // namespace supple::gui

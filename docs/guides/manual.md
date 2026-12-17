@@ -1231,6 +1231,7 @@ holds where you drop it. Click the button again to move by semitones.
 | `Up`, `Down` | Moves them a semitone (with Shift, an octave); a step of the scale while the key button is lit |
 | `Left`, `Right` | Moves them a grid step earlier or later |
 | `Q` | Quantizes them to the grid (every note when none is selected) |
+| `A` | Hears the selected notes through their track, or stops the audition |
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | Copies, cuts, and pastes at the cursor |
 | `Ctrl+D` | Duplicates them |
 
@@ -1260,6 +1261,11 @@ an ordinary computer.
 
 Check the key and channel at the left of the lane. Every sounding
 unison there gets that pressure. A shared clip changes with its pool.
+Press **Hear** to check that finger on its own, then select the
+whole chord and press **Hear** again. `A` or **Hear selection** on
+the note menu also works with the lane closed. You can do this with
+any MIDI instrument. Press `A` again to stop.
+
 The pressure stays at that time and pitch if you later move the note.
 An item following the song's harmony uses the key you hear on the
 pass shown. A clip that follows when launched uses its written pitch,

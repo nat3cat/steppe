@@ -1331,7 +1331,8 @@ two steady pressures and the same strike velocity.
 `pressure` reads 0 in a scheduled audio note. To play a changing
 gesture, use `music.instrument` with `target:"track"` and then
 `music.write` the two-note [MIDI example](#write-a-pedal-and-a-swell) on that track.
-Try `midi.preview` with both notes. A keyboard with polyphonic
+Try `midi.preview` with both notes. In the piano roll, select them
+and press `A` to hear the same performance. A keyboard with polyphonic
 aftertouch can play the new sound directly. The response goes with
 the `.instrument` file. A performance recorded in the song stays
 there. On a voice with a knob, a player can also route ordinary channel
