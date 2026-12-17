@@ -281,9 +281,9 @@ midi_control({kind="poly",beat=2,number=66,value=0})
                                                      {"item", lead},
                                                      {"pooled", true}}))["clip"];
     for (auto owner : {lead, clip}) {
-        const auto d = hear(select(owner, {0}));
+        const auto lower = hear(select(owner, {0}));
         const auto upper = hear(select(owner, {1}));
-        CHECK(peakOf(d) > .02);
+        CHECK(peakOf(lower) > .02);
         CHECK(peakOf(upper) > .02);
         run("fx.patch.merge",
             Value::object(
@@ -292,7 +292,7 @@ midi_control({kind="poly",beat=2,number=66,value=0})
                   Value::object(
                       {{"routes",
                         Value::object({{"pressure>lip", Value::object({{"amount", .7}})}})}})}}));
-        CHECK(d == hear(select(owner, {0})));
+        CHECK(lower == hear(select(owner, {0})));
         const auto raised = hear(select(owner, {1}));
         REQUIRE(raised.front().size() == upper.front().size());
         REQUIRE(raised.front().size() >= 72000);
