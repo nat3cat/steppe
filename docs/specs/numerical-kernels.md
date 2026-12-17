@@ -78,10 +78,28 @@ tape reader convolves short fixed tables directly.
 | File resampling | `framework/dsp/AudioFile.cpp`, `suite/glue/src/script_files.cpp` | tabulated Kaiser at 100 dB |
 | Smoothing, ramps, delay, SVF, biquad | `framework/core/Dsp.h`, `framework/dsp/Filters.h` | |
 | Script-visible wrappers | `suite/runtime/include/supple/script.h` | `script::Oversampler`, `script::Stft`, etc., over the framework |
+| Script scalar formulas: `abs`, `min`, `max`, `clamp`, `lerp`, `sign`, `isFinite`, `mtof`, `ftom` | `suite/runtime/include/supple/script_scalar.h` (namespace `supple::scalar`) | one copy, used by `script.h`, `runtime.cpp` and the music component interpreter (section 2.3) |
 | Private Bessel/Kaiser true-peak interpolators | `plugins/lichen`, `treeline`, `withy` scripts | each script must stay self-contained |
 | Cubic and Catmull-Rom readers | `modules/stock/drift.cpp`, `vco.cpp`, `wavetable.cpp` | JIT/native parity subset |
 
 These duplicate DAW formulas by design (section 4).
+
+### 2.3 Shared with the DAW from the plug-in side
+
+The music library's component interpreter (`libs/music/src/component.cpp`,
+ADR-0152) evaluates a subset of Script Player's functions offline and must
+give the same bits as a script. It takes `abs`, `min`, `max`, `clamp`, `lerp`,
+`sign`, `isFinite`, `mtof` and `ftom` from `<supple/script_scalar.h>`, the
+header `script.h` and the runtime's `mtof`/`ftom` use, rather than a copy.
+This is the permitted direction (GPL includes MIT): `libs/music` adds the
+runtime's include directory privately and links no plug-in target. The header
+includes no standard header, keeping `script.h`'s rule, so `mtof` and `ftom`
+take `std::exp2` and `std::log2` from the caller; it ships in source exports
+with the rest of `suite/runtime`. The script compiler lowers `clamp`, `lerp`,
+`sign`, `abs`, `min`, `max` and `isFinite` to its own MIR intrinsics, which its
+JIT/C++ parity tests hold to the same formulas; `mtof` and `ftom` call the
+runtime. The component's other functions (`sin`, `exp`, `pow`, ...) are
+`std`'s, as the runtime's are.
 
 ## 3. Contracts
 
@@ -119,6 +137,14 @@ Each contract has a test in `libs/core-dsp/tests/` (`test_kernels.cpp`,
   return empty.
 - **Oversampling.** `HalfbandOversampler`'s header states latency (0/72/80/83
   base samples), >= 100 dB rejection and < 0.01 dB round-trip ripple.
+- **Script scalars.** `script_scalar.h` fixes each formula's comparisons and
+  order: `min(a, b)` is `b < a ? b : a` (so `a` on ties and NaN), `clamp` is
+  `x < lo ? lo : (hi < x ? hi : x)` (NaN passes; crossed bounds give `lo`
+  below `lo`, else `hi` above `hi`), `sign` is 0 for NaN and both zeros, `lerp` is
+  `a + (b - a) * t`, `mtof` is `440 * exp2((n - 69) / 12)` and `ftom` is
+  `69 + 12 * log2(hz / 440)`. `libs/music/tests/test_component.cpp` ("shared
+  scalar functions match Script Player's header to the bit") checks the
+  component against the header over signed zeros, infinities and NaN.
 - **Real time.** Everything marked `SUPPLE_RT` neither allocates nor locks.
   `RealFft::forward/inverse` and `resample` allocate and must stay off the
   audio thread; `prepare` methods allocate.

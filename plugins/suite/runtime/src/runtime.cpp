@@ -261,8 +261,12 @@ double hypot(double x, double y) { return std::hypot(x, y); }
 
 double dbToGain(double db) { return dsp::dbToGain(db); }
 double gainToDb(double gain) { return dsp::gainToDb(gain); }
-double mtof(double note) { return 440.0 * std::exp2((note - 69.0) / 12.0); }
-double ftom(double hz) { return 69.0 + 12.0 * std::log2(hz / 440.0); }
+double mtof(double note) {
+    return ::supple::scalar::mtof(note, [](double x) { return std::exp2(x); });
+}
+double ftom(double hz) {
+    return ::supple::scalar::ftom(hz, [](double x) { return std::log2(x); });
+}
 double compressorGainDb(double levelDb, double thresholdDb, double ratio, double kneeDb) {
     const dsp::GainComputer curve{thresholdDb, ratio, kneeDb};
     return curve.gainDb(levelDb);

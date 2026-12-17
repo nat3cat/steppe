@@ -23,3 +23,10 @@ music_oscillator_source(harmonics Harmonics)
 target_include_directories(music-code PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 supple_hot_sources(src/render.cpp src/trace.cpp)
 supple_add_tests(music-code SOURCES tests/test_music.cpp tests/test_phrase.cpp tests/test_part.cpp tests/test_edits.cpp tests/test_controllers.cpp tests/test_trace.cpp tests/test_stage_edit.cpp tests/test_harmonic_edit.cpp tests/test_voice_source.cpp tests/test_resonate.cpp tests/test_formant.cpp tests/test_harmonics.cpp tests/test_turns.cpp tests/test_words.cpp tests/test_buffer.cpp tests/test_component.cpp tests/test_component_voice.cpp tests/test_lua_standard.cpp)
+# The component interpreter shares Script Player's scalar formulas through one
+# self-contained MIT header (<supple/script_scalar.h>); an include path only,
+# so the music library does not link any plugin target.
+target_include_directories(music-code PRIVATE "${PROJECT_SOURCE_DIR}/plugins/suite/runtime/include")
+if(TARGET music-code.tests)
+  target_include_directories(music-code.tests PRIVATE "${PROJECT_SOURCE_DIR}/plugins/suite/runtime/include")
+endif()

@@ -22,6 +22,8 @@
 #include <type_traits>
 #include <utility>
 
+#include "supple/script_scalar.h"
+
 namespace supple::script {
 
 // --- numbers -------------------------------------------------------------------
@@ -59,19 +61,21 @@ double round(double x);  // half away from zero
 double fmod(double x, double y);
 double hypot(double x, double y);
 
-inline double abs(double x) { return x < 0.0 ? -x : x; }
-inline int abs(int x) { return x < 0 ? -x : x; }
-inline double min(double a, double b) { return b < a ? b : a; }
-inline int min(int a, int b) { return b < a ? b : a; }
-inline double max(double a, double b) { return a < b ? b : a; }
-inline int max(int a, int b) { return a < b ? b : a; }
-inline double clamp(double x, double lo, double hi) { return x < lo ? lo : (hi < x ? hi : x); }
-inline int clamp(int x, int lo, int hi) { return x < lo ? lo : (hi < x ? hi : x); }
-inline double lerp(double a, double b, double t) { return a + (b - a) * t; }
+// The formulas are in <supple/script_scalar.h>, shared with the music
+// library's component interpreter so the two cannot drift.
+inline double abs(double x) { return ::supple::scalar::abs(x); }
+inline int abs(int x) { return ::supple::scalar::abs(x); }
+inline double min(double a, double b) { return ::supple::scalar::min(a, b); }
+inline int min(int a, int b) { return ::supple::scalar::min(a, b); }
+inline double max(double a, double b) { return ::supple::scalar::max(a, b); }
+inline int max(int a, int b) { return ::supple::scalar::max(a, b); }
+inline double clamp(double x, double lo, double hi) { return ::supple::scalar::clamp(x, lo, hi); }
+inline int clamp(int x, int lo, int hi) { return ::supple::scalar::clamp(x, lo, hi); }
+inline double lerp(double a, double b, double t) { return ::supple::scalar::lerp(a, b, t); }
 // -1, 0 or +1.
-inline double sign(double x) { return x > 0.0 ? 1.0 : (x < 0.0 ? -1.0 : 0.0); }
+inline double sign(double x) { return ::supple::scalar::sign(x); }
 // True unless x is NaN or infinite.
-inline bool isFinite(double x) { return x - x == 0.0; }
+inline bool isFinite(double x) { return ::supple::scalar::isFinite(x); }
 
 // Decibels and gain, pitch and frequency.
 double dbToGain(double db);    // 0 dB is exactly 1

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "component.h"
 #include <supple/base/chars.h>
+#include <supple/script_scalar.h>
 #include <algorithm>
 #include <bit>
 #include <charconv>
@@ -680,13 +681,13 @@ class Parser {
     std::vector<std::uint8_t> current_;
 };
 
-// Exactly the operations of supple/script.h, including its abs, min, max
-// and clamp, which are not std's.
-inline double sAbs(double x) { return x < 0.0 ? -x : x; }
-inline double sMin(double a, double b) { return b < a ? b : a; }
-inline double sMax(double a, double b) { return a < b ? b : a; }
-inline double sClamp(double x, double lo, double hi) { return x < lo ? lo : (hi < x ? hi : x); }
-inline bool sFinite(double x) { return x - x == 0.0; }
+// Exactly the operations of supple/script.h: abs, min, max, clamp, lerp,
+// sign, isFinite, mtof and ftom come from the header it takes them from
+// (MIT, <supple/script_scalar.h>), so the two cannot drift. The rest are std's,
+// which script.h's runtime also calls.
+namespace scalar = ::supple::scalar;
+inline double exp2Of(double x) { return std::exp2(x); }
+inline double log2Of(double x) { return std::log2(x); }
 
 double apply(const Component::Instruction& in, const double* r) noexcept {
     const double a = r[in.a], b = r[in.b], c = r[in.c];
@@ -752,21 +753,21 @@ double apply(const Component::Instruction& in, const double* r) noexcept {
         case Fn::Hypot:
             return std::hypot(a, b);
         case Fn::Abs:
-            return sAbs(a);
+            return scalar::abs(a);
         case Fn::Min:
-            return sMin(a, b);
+            return scalar::min(a, b);
         case Fn::Max:
-            return sMax(a, b);
+            return scalar::max(a, b);
         case Fn::Clamp:
-            return sClamp(a, b, c);
+            return scalar::clamp(a, b, c);
         case Fn::Lerp:
-            return a + (b - a) * c;
+            return scalar::lerp(a, b, c);
         case Fn::Sign:
-            return a > 0.0 ? 1.0 : (a < 0.0 ? -1.0 : 0.0);
+            return scalar::sign(a);
         case Fn::Mtof:
-            return 440.0 * std::exp2((a - 69.0) / 12.0);
+            return scalar::mtof(a, exp2Of);
         case Fn::Ftom:
-            return 69.0 + 12.0 * std::log2(a / 440.0);
+            return scalar::ftom(a, log2Of);
     }
     return 0.0;
 }
@@ -838,13 +839,13 @@ double Component::step(std::span<double> state, std::span<const double> in,
     r[kRate] = sampleRate;
     for (std::size_t i = 0; i < code.size(); ++i) r[kTempBase + i] = apply(code[i], r.data());
     double out = r[result];
-    bool ok = sFinite(out);
+    bool ok = scalar::isFinite(out);
     for (std::size_t i = 0; i < fieldCount; ++i)
-        if (next[i] != kStateBase + i) ok = ok && sFinite(r[next[i]]);
+        if (next[i] != kStateBase + i) ok = ok && scalar::isFinite(r[next[i]]);
     if (!ok) out = 0.0;
     for (std::size_t i = 0; i < fieldCount; ++i) {
         double v = ok ? r[next[i]] : init[i];
-        if (sAbs(v) < kTiny) v = 0.0;
+        if (scalar::abs(v) < kTiny) v = 0.0;
         state[i] = v;
     }
     return out;

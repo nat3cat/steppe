@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/script_scalar.h>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -262,6 +264,59 @@ TEST_CASE("component: every function runs as Script Player defines it") {
     const auto a = parse(wrap("return abs(in);"));
     std::array<double, 0> none{};
     CHECK(std::signbit(a.step(none, std::array<double, 1>{-0.0}, 48000)));
+}
+
+// The component takes abs, min, max, clamp, lerp, sign, mtof and ftom from
+// <supple/script_scalar.h>, the header Script Player's runtime uses too.
+// Hold every edge (signed zeros, infinities, NaN, crossed bounds) to the bit,
+// after step()'s own rule that a non-finite result reads as 0.
+TEST_CASE("component: shared scalar functions match Script Player's header to the bit") {
+    namespace scalar = supple::scalar;
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    const double values[] = {-inf, -2.5, -0.0, 0.0, 0.5, 3.0, 69.0, 440.0, inf, nan};
+    const auto exp2 = [](double v) { return std::exp2(v); };
+    const auto log2 = [](double v) { return std::log2(v); };
+    const auto shown = [](double v) { return v - v == 0.0 ? v : 0.0; };
+    struct Fn {
+        const char* call;
+        std::function<double(double, double, double)> want;
+    };
+    const Fn fns[] = {
+        {"abs(a)", [](double a, double, double) { return scalar::abs(a); }},
+        {"min(a, b)", [](double a, double b, double) { return scalar::min(a, b); }},
+        {"max(a, b)", [](double a, double b, double) { return scalar::max(a, b); }},
+        {"clamp(a, b, c)", [](double a, double b, double c) { return scalar::clamp(a, b, c); }},
+        {"lerp(a, b, c)", [](double a, double b, double c) { return scalar::lerp(a, b, c); }},
+        {"sign(a)", [](double a, double, double) { return scalar::sign(a); }},
+        {"mtof(a)", [&](double a, double, double) { return scalar::mtof(a, exp2); }},
+        {"ftom(a)", [&](double a, double, double) { return scalar::ftom(a, log2); }}};
+    std::array<double, 0> none{};
+    for (const auto& f : fns) {
+        const auto comp =
+            parse(wrap(std::string("return ") + f.call + ";", "", "double a, double b, double c"));
+        for (double a : values)
+            for (double b : values)
+                for (double c : values) {
+                    INFO(f.call << " a=" << a << " b=" << b << " c=" << c);
+                    const double got = comp.step(none, std::array<double, 3>{a, b, c}, 48000);
+                    CHECK(std::bit_cast<std::uint64_t>(got) ==
+                          std::bit_cast<std::uint64_t>(shown(f.want(a, b, c))));
+                }
+    }
+    // The pinned edges themselves, so a change to the header is a choice.
+    CHECK(scalar::min(nan, 1.0) != scalar::min(nan, 1.0));  // a when either is NaN
+    CHECK(scalar::min(1.0, nan) == 1.0);
+    CHECK(std::signbit(scalar::min(-0.0, 0.0)));  // a when equal
+    CHECK(scalar::clamp(0.0, 3.0, 1.0) == 3.0);   // crossed bounds: below lo gives lo,
+    CHECK(scalar::clamp(5.0, 3.0, 1.0) == 1.0);   // above hi gives hi
+    CHECK(scalar::clamp(nan, 0.0, 1.0) != scalar::clamp(nan, 0.0, 1.0));  // NaN passes
+    CHECK(scalar::sign(nan) == 0.0);
+    CHECK(!std::signbit(scalar::sign(-0.0)));
+    CHECK(std::signbit(scalar::abs(-0.0)));
+    CHECK(scalar::lerp(1.0, 3.0, 0.5) == 2.0);
+    CHECK(scalar::mtof(69.0, exp2) == 440.0);
+    CHECK(scalar::ftom(440.0, log2) == 69.0);
 }
 
 TEST_CASE("component: limits are enforced") {
