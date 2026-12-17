@@ -28,11 +28,14 @@ one-based, like every Lua list.
 | `len(x)`, `x[0]`, `x[-1]` | `#x`, `x[1]`, `x[#x]` |
 | `x[a:b]`, `x[-100:]` | `x:sub(a + 1, b)`, `x:sub(-100)` |
 | `np.pad(x, (a, b))`, `np.tile(x, k)`, `np.concatenate([a, b])` | `x:pad(a, b)`, `x:tile(k)`, `buffer.concat(a, b)` |
+| `out = np.zeros(n); out[at:at+len(y)] += g * y` (many times) | `buffer.mix(n, {{y, at, g}, ...})` |
+| `x[idx]` | `x:take(idx)` (one-based positions in a buffer) |
+| `np.where(mask, a, b)` | `buffer.where(mask, a, b)` |
 | `x[::-1]`, `np.cumsum(x)`, `np.diff(x)` | `x:reverse()`, `x:cumsum()`, `x:diff()` |
 | `x * 2`, `1 - x`, `x ** 2`, `a / b` | the same operators |
 | `np.exp(x)`, `np.abs(x)`, `np.clip(x, lo, hi)` | `x:exp()`, `x:abs()`, `x:clip(lo, hi)` |
 | `np.minimum(a, b)`, `np.arctan2(y, x)` | `buffer.minimum(a, b)`, `buffer.atan2(y, x)` |
-| `(x > t).astype(float)` | `x:gt(t)` (also `x:lt(t)`) |
+| `(x > t).astype(float)` | `x:gt(t)` (also `lt`, `ge`, `le`, `eq`, `ne`) |
 | `x.sum()`, `x.mean()`, `x.std()`, `np.argmax(x)` | `x:sum()`, `x:mean()`, `x:std()`, `x:argmax()` (one-based) |
 | `np.max(np.abs(x))`, `np.sqrt(np.mean(x**2))` | `x:peak()`, `x:rms()` |
 | `x / np.max(np.abs(x))` | `x:normalize()` |
@@ -42,6 +45,7 @@ one-based, like every Lua list.
 | `X.real`, `X.imag`, `np.abs(X)`, `np.angle(X)`, `X.conj()` | `X:real()`, `X:imag()`, `X:abs()`, `X:angle()`, `X:conj()` |
 | `m * np.exp(1j * p)` | `buffer.polar(m, p)` |
 | `np.convolve(a, v, mode)` | `buffer.convolve(a, v, mode)` |
+| `scipy.signal.lfilter(b, a, x)` | `buffer.filter(b, a, x)` (lists or buffers) |
 | `scipy.signal.resample_poly` | `x:resample(rate)` |
 
 Every method also works as a function: `buffer.sum(x)`.
@@ -49,7 +53,10 @@ Every method also works as a function: `buffer.sum(x)`.
 Things that differ on purpose:
 
 - **No in-place edits.** `x[i] = v` is an error. Build masks and multiply,
-  or slice and join.
+  pick with `buffer.where`, or slice and join. To add many sounds into one
+  long buffer, give them all to `buffer.mix` at once. Building the same
+  thing with `pad` and `+` touches the whole buffer for every sound and
+  runs out of work budget.
 - **Rates must agree.** Adding a buffer read from a 44.1 kHz recording to
   one built at the score rate fails. Use `x:resample(sample_rate)`, or
   `x:with_rate(r)` to relabel without changing values.
@@ -145,13 +152,49 @@ tilt with `F * (1 - freqs / x:rate())`, or keep only the magnitudes with
 `buffer.complex(F:abs())`. Masks and gains built from `freqs` share the
 recording's rate, so they combine with its frames.
 
+## Example: many notes in one buffer
+
+`buffer.mix` places each buffer at a frame (0 is the start) with a gain and
+adds them in one pass, cutting whatever falls past either end. It costs the
+length plus the frames it writes. `buffer.filter` runs a recursive filter
+over data, here a feedback comb: a plucked string from a burst of noise.
+
+```lua
+-- Two hundred plucks across a minute: mix[at:at + len(y)] += gain * y
+local span = buffer.time(0.5)
+local function pluck(hz)
+    return (span * (2 * pi * hz)):sin() * (span * -8):exp()
+end
+local notes = {pluck(220), pluck(277.18), pluck(329.63)}
+local places = {}
+for i = 0, 199 do
+    places[#places + 1] = {notes[i % 3 + 1], math.floor(i * 0.29 * sample_rate), 0.2}
+end
+local mix = buffer.mix(math.floor(60 * sample_rate), places)
+-- A plucked string from a feedback comb: y[n] = x[n] + 0.995 y[n - d]
+local d = math.floor(sample_rate / 110)
+local comb = buffer.mix(d + 1, {{buffer.ones(1), 0}, {buffer.ones(1), d, -0.995}})
+local pluck110 = buffer.filter({1}, comb, buffer.noise(d, 3):pad(0, sample_rate - d))
+local piece = mix + buffer.mix(#mix, {{pluck110, 0, 0.3}, {pluck110, #mix - #pluck110, 0.3}})
+report("piece", piece:info())
+emit(piece:normalize(0.9):play(t), 0, beat_at(piece:seconds()), 1)
+```
+
+The filter's coefficients are `a = {1, 0, ..., 0, -0.995}`, built here with
+`buffer.mix` too. A filter costs `2 × #x × max(#b, #a)` work units, so this
+one-second comb with `#a = 437` uses about 42 million of the 600 million.
+Keep the feedback below 1 in magnitude: an unstable filter fails with a
+non-finite value and says so.
+
 ## Limits
 
 - Live buffers: 128 MiB, including values you no longer reference that
   have not been collected yet. A loop that replaces its buffer keeps
   working. A loop that keeps every result stops with `music.limit`.
 - Work: 600 million units per compilation, roughly one per value touched,
-  with FFTs at `6 n log2 n`.
+  with FFTs at `6 n log2 n`. `buffer.mix` pays for its length and the
+  frames it writes, so 200 half-second notes in a minute cost about 8
+  million.
 - One buffer: 16 777 216 values. FFT and convolution length: 4 194 304.
   STFT: 16 384 frames, even sizes 16 to 65 536, hop up to `size / 2`.
 - Resample by 1/8 to 8 per call. Resampling works in 32-bit floats.

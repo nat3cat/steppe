@@ -6,6 +6,17 @@
 [ADR-0121](0121-music-code.md) and uses the kernels mapped by
 [ADR-0149](0149-shared-numerical-kernels.md).
 
+**Note, 2026-12-17:** the Context and the "No skipped destructors" bullet
+below are wrong about the build. Lua has been compiled as C++ since
+2026-09-29 (`third_party/CMakeLists.txt`), so a Lua error is a C++
+exception that runs destructors. Buffer bindings now compute in ordinary
+C++ and raise through the library's normal error path. They catch only
+`std::bad_alloc`, reported as `music.memory`, and never every exception,
+because a catch-all would swallow Lua's errors. The same change adds
+`buffer.mix` (overlap-add charged by the frames it writes), `take`,
+`where`, `ge`/`le`/`eq`/`ne` and `buffer.filter` (`lfilter`). The
+[spec](../specs/music-buffers.md) is the current contract.
+
 ## Context
 
 Score code describes signals: graphs that run per note, sample by sample.

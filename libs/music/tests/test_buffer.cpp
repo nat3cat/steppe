@@ -567,6 +567,47 @@ TEST_CASE("buffer: misuse gives structured errors at the offending line") {
         {"emit(buffer.rfft(buffer.ones(8)):play(t), 0, 1)", "music.buffer", "cannot be played"},
         {"local x = buffer.ones(8):clip(1, 0)", "music.buffer", "low <= high"},
         {"local x = buffer.ones(9):table()", "", ""},
+        {"local x = buffer.ones(4):pad(2, -18000)", "music.arguments",
+         "after must be 0 or more: pad only adds zeros (got -18000)"},
+        {"local x = buffer.ones(4):pad(-1)", "music.arguments", "before must be 0 or more"},
+        {"local x = buffer.ones(4):pad(1.5)", "music.arguments", "whole count of zeros (got 1.5)"},
+        {"local x = buffer.zeros(2.5)", "music.arguments", "(got 2.5)"},
+        {"local x = buffer.mix(10, {buffer.ones(2)})", "music.buffer",
+         "buffer.mix entry 1 is not a table"},
+        {"local x = buffer.mix(10, {{1, 0}})", "music.buffer", "entry 1 needs a buffer first"},
+        {"local x = buffer.mix(10, {{buffer.ones(2), 0}, {buffer.ones(2)}})", "music.buffer",
+         "entry 2 needs a whole frame position"},
+        {"local x = buffer.mix(10, {{buffer.ones(2), 0.5}})", "music.buffer", "whole frame"},
+        {"local x = buffer.mix(10, {{buffer.ones(2), 0, 'loud'}})", "music.buffer", "finite gain"},
+        {"local x = buffer.mix(10, {{buffer.ones(2), 0}, {buffer.ones(2):with_rate(44100), 3}})",
+         "music.buffer", "entry 2 has rate 44100 Hz, not 48000 Hz"},
+        {"local x = buffer.mix(10, {{buffer.ones(2), 0}}, 44100)", "music.buffer",
+         "entry 1 has rate 48000 Hz, not 44100 Hz"},
+        {"local x = buffer.mix(10, {{buffer.rfft(buffer.ones(4)), 0}})", "music.buffer",
+         "complex bins"},
+        {"local x = buffer.mix(0, {})", "music.arguments", "length"},
+        {"local x = buffer.mix(4, {{buffer.full(2, 1e308), 0}, {buffer.full(2, 1e308), 1}})",
+         "music.buffer", "buffer.mix produced a non-finite value at index 2"},
+        {"local x = buffer.ones(3):take(buffer.array({1, 4}))", "music.buffer",
+         "b:take position 2 is 4, not a whole position in 1..3"},
+        {"local x = buffer.ones(3):take(buffer.array({0}))", "music.buffer", "position 1 is 0"},
+        {"local x = buffer.ones(3):take(buffer.array({1.5}))", "music.buffer", "1.5"},
+        {"local x = buffer.ones(3):take(buffer.rfft(buffer.ones(4)))", "music.buffer",
+         "real buffer"},
+        {"local x = buffer.where(buffer.ones(3), buffer.ones(2), 0)", "music.buffer",
+         "same length"},
+        {"local x = buffer.where(buffer.ones(2), buffer.ones(2):with_rate(8000), 0)",
+         "music.buffer", "sample rates"},
+        {"local x = buffer.ones(2):ge(sine(3))", "music.buffer", "not a signal"},
+        {"local x = buffer.rfft(buffer.ones(4)):le(1)", "music.buffer", "real buffers"},
+        {"local x = buffer.filter({1}, {0, 1}, buffer.ones(4))", "music.buffer", "a[1]"},
+        {"local x = buffer.filter({}, {1}, buffer.ones(4))", "music.limit",
+         "1 to 65536 coefficients"},
+        {"local x = buffer.filter({1, 'a'}, {1}, buffer.ones(4))", "music.buffer",
+         "finite numbers"},
+        {"local x = buffer.filter(1, {1}, buffer.ones(4))", "music.arguments", "list of numbers"},
+        {"local x = buffer.filter({1}, {1, -2}, buffer.ones(2000))", "music.buffer",
+         "buffer.filter produced a non-finite value"},
         {"local x = buffer.ones(70000):table()", "music.limit", "65536"},
     };
     for (const auto& c : cases) {
@@ -620,6 +661,7 @@ TEST_CASE("buffer: memory and work stay bounded under abuse and nothing leaks") 
     )");
     CHECK(e.code == "music.limit");
     CHECK(e.message.find("work limit") != std::string::npos);
+    CHECK(e.hint.find("buffer.mix") != std::string::npos);
     CHECK(music::detail::liveBufferBytes() == baseline);
     // Many tiny operations spend Lua instructions as well as buffer work.
     e = r.error(R"(
@@ -830,4 +872,180 @@ emit(stereo(hit:play(t * 0.5), hit:play(hit:seconds() - t)), 1, 1)
         report("tilt", #(F * (1 - freqs / x:rate())), buffer.complex(F:abs()):is_complex() and 1 or 0)
     )");
     close(field(out, "tilt"), {513, 1});
+}
+
+TEST_CASE("buffer: comparisons, take and where follow NumPy with one-based positions") {
+    Rig r;
+    const auto out = r.report(R"(
+        local x = buffer.array({3, 1, 2, 2})
+        report("ge", x:ge(2):table())
+        report("le", x:le(2):table())
+        report("eq", x:eq(2):table())
+        report("ne", x:ne(buffer.array({3, 0, 2, 1})):table())
+        report("fn", buffer.ge(2, x):table())
+        report("take", x:take(buffer.array({4, 1, -1, 2, 2})):table())
+        report("argsorted", x:take(buffer.array({x:argmin(), x:argmax()})):table())
+        report("where", buffer.where(x:gt(1.5), x, -x):table())
+        report("scalars", buffer.where(x:lt(2), 0, x * 10):table())
+        local X = buffer.complex(buffer.array({1, 2}), buffer.array({3, 4}))
+        report("ctake", X:take(buffer.array({2, 1})):imag():table())
+        report("cwhere", buffer.where(buffer.array({1, 0}), X, 5):real():table())
+        report("rate", x:with_rate(1000):take(buffer.array({1})):rate())
+    )");
+    close(field(out, "ge"), {1, 0, 1, 1});
+    close(field(out, "le"), {0, 1, 1, 1});
+    close(field(out, "eq"), {0, 0, 1, 1});
+    close(field(out, "ne"), {0, 1, 0, 1});
+    close(field(out, "fn"), {0, 1, 1, 1});
+    close(field(out, "take"), {2, 3, 2, 1, 1});
+    close(field(out, "argsorted"), {1, 3});
+    close(field(out, "where"), {3, -1, 2, 2});
+    close(field(out, "scalars"), {30, 0, 20, 20});
+    close(field(out, "ctake"), {4, 3});
+    close(field(out, "cwhere"), {1, 5});
+    CHECK(scalar(out, "rate") == 1000);
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+TEST_CASE("buffer: mix overlap-adds placed buffers in one pass and cuts at the ends") {
+    Rig r;
+    const auto out = r.report(R"(
+        local a = buffer.array({1, 2, 3})
+        report("mix", buffer.mix(6, {{a, 1}, {a, 4, -1}, {a, -2, 2}}):table())
+        report("same", (buffer.mix(8, {{a, 2}}) - a:pad(2, 3)):peak())
+        report("outside", buffer.mix(3, {{a, 3}, {a, -3}, {a, 100}}):table())
+        report("empty", buffer.mix(2, {}):table())
+        report("silence", buffer.mix(2, {}):rate())
+        report("rates", buffer.mix(2, {}, 1000):rate(), buffer.mix(2, {{a:with_rate(500), 0}}):rate())
+    )");
+    close(field(out, "mix"), {6, 1, 2, 3, -1, -2});
+    CHECK(scalar(out, "same") == 0);
+    close(field(out, "outside"), {0, 0, 0});
+    close(field(out, "empty"), {0, 0});
+    CHECK(scalar(out, "silence") == 48000);
+    close(field(out, "rates"), {1000, 500});
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+// Section 2.1 of the music-code review: 200 half-second notes in a minute
+// were refused through pad and +. Mixed, the work is the length plus the
+// frames written.
+TEST_CASE("buffer: 200 placements in a 60 second mix stay well within the work limit") {
+    Rig r;
+    const auto program = r.program(R"(
+        local n = math.floor(0.5 * sample_rate)
+        local note = (buffer.time(0.5) * (2 * pi * 220)):sin() * buffer.linspace(1, 0, n)
+        local places = {}
+        for i = 0, 199 do places[#places + 1] = {note, i * 13920, 0.1} end
+        local mix = buffer.mix(math.floor(60 * sample_rate), places)
+        report("mix", #mix, mix[1], mix[13921], mix[24001], mix[2794080], mix[2794081])
+    )");
+    const auto values = field(program.score().report, "mix");
+    REQUIRE(values.size() == 6);
+    CHECK(values[0] == 2880000);
+    const auto note = [](double j) {
+        return j < 0 || j >= 24000
+                   ? 0.
+                   : std::sin(j / 48000 * (2 * kPi * 220)) * (1 + j * (-1. / 23999));
+    };
+    // One-based Lua positions; placement i starts at frame 13920 i.
+    const auto expected = [&](double frame) {
+        double sum = 0;
+        for (int i = 0; i < 200; ++i) sum += .1 * note(frame - 13920. * i);
+        return sum;
+    };
+    for (const auto& [k, position] : {std::pair{1, 1.}, {2, 13921.}, {3, 24001.}, {4, 2794080.}})
+        CHECK(values[static_cast<std::size_t>(k)] ==
+              doctest::Approx(expected(position - 1)).epsilon(1e-12));
+    CHECK(values[5] == 0);
+    // About 2.9 M zeros, 4.8 M written frames and the note's own work.
+    const auto work = program.score().bufferStats.work;
+    CHECK(work > 7680000);
+    CHECK(work < 8000000);
+    CHECK(work < music::kBufferWork / 50);
+}
+
+TEST_CASE("buffer: pad and unstable filters explain what to do instead") {
+    Rig r;
+    auto e = r.error("local y = buffer.ones(30000)\nlocal z = y:pad(12000, -18000)");
+    CHECK(e.code == "music.arguments");
+    CHECK(e.message.find("-18000") != std::string::npos);
+    CHECK(e.hint.find("buffer.mix(length, {{b, at}})") != std::string::npos);
+    CHECK(e.hint.find("b:sub(1, n)") != std::string::npos);
+    REQUIRE(e.loc.has_value());
+    CHECK(e.loc->line == 2);
+    e = r.error("local y = buffer.filter({1}, {1, -1.5}, buffer.ones(5000))");
+    CHECK(e.code == "music.buffer");
+    CHECK(e.hint.find("unstable") != std::string::npos);
+    e = r.error("local y = buffer.mix(2, {{buffer.full(1, 1e308), 0, 10}})");
+    CHECK(e.hint.find("gains") != std::string::npos);
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+TEST_CASE("buffer: filter matches scipy.signal.lfilter") {
+    Rig r;
+    const auto out = r.report(R"(
+        local impulse = buffer.array({1, 0, 0, 0, 0})
+        report("pole", buffer.filter({1}, {1, -0.5}, impulse):table())
+        report("scaled", buffer.filter({2}, buffer.array({2, -1}), impulse):table())
+        local n = buffer.normal(64, 3)
+        local h = buffer.array({0.25, 0.5, 0.25})
+        report("fir", (buffer.filter(h, {1}, n) - buffer.convolve(n, h):sub(1, 64)):peak())
+        report("x", n:table())
+        report("biquad", buffer.filter({0.2, 0.3, 0.1}, {2, -1, 0.5}, n):table())
+        report("long", buffer.filter({0, 0, 0, 1}, {1}, impulse):table())
+        report("rate", buffer.filter({1}, {1}, n:with_rate(1000)):rate())
+    )");
+    close(field(out, "pole"), {1, .5, .25, .125, .0625});
+    close(field(out, "scaled"), {1, .5, .25, .125, .0625});
+    CHECK(scalar(out, "fir") < 1e-15);
+    close(field(out, "long"), {0, 0, 0, 1, 0});
+    CHECK(scalar(out, "rate") == 1000);
+    // Direct form I with a normalized by a[1].
+    const auto x = field(out, "x");
+    const double b[] = {.1, .15, .05}, a[] = {1, -.5, .25};
+    std::vector<double> y(x.size());
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        y[i] = b[0] * x[i];
+        for (std::size_t k = 1; k < 3 && k <= i; ++k) y[i] += b[k] * x[i - k] - a[k] * y[i - k];
+    }
+    close(field(out, "biquad"), y, 1e-12);
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+// The third example of skill/guides/music-buffers.md, verbatim.
+constexpr auto kManyNotes =
+    R"(-- Two hundred plucks across a minute: mix[at:at + len(y)] += gain * y
+local span = buffer.time(0.5)
+local function pluck(hz)
+    return (span * (2 * pi * hz)):sin() * (span * -8):exp()
+end
+local notes = {pluck(220), pluck(277.18), pluck(329.63)}
+local places = {}
+for i = 0, 199 do
+    places[#places + 1] = {notes[i % 3 + 1], math.floor(i * 0.29 * sample_rate), 0.2}
+end
+local mix = buffer.mix(math.floor(60 * sample_rate), places)
+-- A plucked string from a feedback comb: y[n] = x[n] + 0.995 y[n - d]
+local d = math.floor(sample_rate / 110)
+local comb = buffer.mix(d + 1, {{buffer.ones(1), 0}, {buffer.ones(1), d, -0.995}})
+local pluck110 = buffer.filter({1}, comb, buffer.noise(d, 3):pad(0, sample_rate - d))
+local piece = mix + buffer.mix(#mix, {{pluck110, 0, 0.3}, {pluck110, #mix - #pluck110, 0.3}})
+report("piece", piece:info())
+emit(piece:normalize(0.9):play(t), 0, beat_at(piece:seconds()), 1)
+)";
+
+TEST_CASE("buffer: the guide's mixing example builds a minute within its budgets") {
+    for (const double rate : {44100., 48000.}) {
+        Rig r;
+        r.context.sampleRate = rate;
+        r.context.length = 120;  // one minute at 120 BPM
+        const auto program = r.program(kManyNotes);
+        const auto* piece = program.score().report.find("piece");
+        REQUIRE(piece);
+        CHECK(num(*piece->find("length")) == std::floor(60 * rate));
+        CHECK(num(*piece->find("peak")) > .2);
+        CHECK(program.score().bufferStats.work < music::kBufferWork / 4);
+    }
+    CHECK(music::detail::liveBufferBytes() == 0);
 }
