@@ -167,3 +167,4 @@ current state.
 | [0146](0146-play-a-cycle.md) | Play a handful of harmonics from a recording | Accepted |
 | [0147](0147-draw-harmonics.md) | Shape a harmonic sound by ear | Accepted |
 | [0148](0148-finger-pressure.md) | Play a melody without striking another key | Accepted |
+| [0149](0149-shared-numerical-kernels.md) | Write each numerical formula once per side of the export boundary | Accepted |

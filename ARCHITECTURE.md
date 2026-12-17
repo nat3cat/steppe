@@ -55,7 +55,7 @@ such as opening dialogs are not all engine commands.
 | music | `libs/midi`, `libs/harmony`, `libs/notation` | MIDI model + SMF I/O; keys, scales, chords and pitch spelling (MIT); the text notation compiler/decompiler | `docs/specs/notation.md`, `docs/specs/harmony.md` |
 | time | `libs/timeline` | tempo and meter maps, ramps, bar/beat conversion | `docs/specs/session-model.md` |
 | sync | `libs/sync` (vendored libltc, LGPL, DAW-only) | timecode; MIDI clock/SPP and MTC generators and receivers; LTC encode/decode; the chase tracker that turns external positions into a master playrate | ADR-0070, `docs/specs/sync.md` |
-| audio | `libs/audio-file`, `libs/core-dsp` | file I/O, resampling; shared DSP blocks | — |
+| audio | `libs/audio-file`, `libs/core-dsp` | file I/O, resampling; shared DSP blocks and numerical kernels (windows, sinc design, FFT, interpolation) | ADR-0149, `docs/specs/numerical-kernels.md` |
 | audio | `libs/console9` | Console 9 encode/decode, fader/pan, deterministic dither; reference null test | ADR-0019, ADR-0115 |
 | audio | `libs/everyconsole` | Six other Airwindows console encode/decode curves (Original, Sin/Asin, Console 6/7, BShifty, Console Zero), Native and level-matched Unity staging; reference null tests | ADR-0106 |
 | perception | `libs/core-analysis` | loudness (BS.1770/R128), spectral, harmonic, envelope, stereo, comparison, masking; compact reports | `docs/specs/core-analysis.md` |

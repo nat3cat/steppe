@@ -2,10 +2,13 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/dsp/dsp.h"
 
+#include "supple/dsp/kernels.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <tuple>
 
 #if defined(__SSE2__) || defined(_M_X64)
 #include <xmmintrin.h>
@@ -25,16 +28,6 @@
 namespace supple::dsp {
 namespace {
 constexpr double pi = std::numbers::pi;
-double sinc(double x) { return std::abs(x) < 1e-12 ? 1.0 : std::sin(pi * x) / (pi * x); }
-double bessel0(double x) {
-    double sum = 1, term = 1;
-    for (int k = 1; k < 30; ++k) {
-        term *= x * x / (4.0 * k * k);
-        sum += term;
-        if (term < sum * 1e-15) break;
-    }
-    return sum;
-}
 }  // namespace
 
 Coefficients bilinear(std::array<double, 3> n, std::array<double, 3> d, double fs,
@@ -81,33 +74,21 @@ Coefficients kHighpass(double fs) {
     return {1 / d, -2 / d, 1 / d, 2 * (k * k - 1) / d, (1 - k / q + k * k) / d};
 }
 
-double hann(std::size_t i, std::size_t n) {
-    return n <= 1 ? 1 : 0.5 - 0.5 * std::cos(2 * pi * i / (n - 1));
-}
-double blackmanHarris(std::size_t i, std::size_t n) {
-    if (n <= 1) return 1;
-    const double p = 2 * pi * i / (n - 1);
-    return 0.35875 - 0.48829 * std::cos(p) + 0.14128 * std::cos(2 * p) - 0.01168 * std::cos(3 * p);
-}
-double kaiser(std::size_t i, std::size_t n, double beta) {
-    if (n <= 1) return 1;
-    const double t = 2.0 * i / (n - 1) - 1;
-    return bessel0(beta * std::sqrt(std::max(0.0, 1 - t * t))) / bessel0(beta);
-}
+double hann(std::size_t i, std::size_t n) { return kernel::hann(i, n); }
+double blackmanHarris(std::size_t i, std::size_t n) { return kernel::blackmanHarris(i, n); }
+double kaiser(std::size_t i, std::size_t n, double beta) { return kernel::kaiser(i, n, beta); }
 void PolyphaseUpsampler::prepare(int factor) {
     factor_ = std::max(1, factor);
     const auto phases = static_cast<std::size_t>(factor_);
     coefficients_.resize(phases * delay_.size());
+    std::array<double, std::tuple_size_v<decltype(delay_)>> window{}, taps{};
+    for (std::size_t tap = 0; tap < window.size(); ++tap)
+        window[tap] = kernel::kaiser(tap, window.size(), 8.6);
     for (std::size_t phase = 0; phase < phases; ++phase) {
-        double sum = 0;
-        for (std::size_t tap = 0; tap < delay_.size(); ++tap) {
-            const double x = tap - 15.5 + static_cast<double>(phase) / factor_;
-            const double h = 0.94 * sinc(0.94 * x) * kaiser(tap, delay_.size(), 8.6);
-            coefficients_[tap * phases + phase] = h;
-            sum += h;
-        }
-        for (std::size_t tap = 0; tap < delay_.size(); ++tap)
-            coefficients_[tap * phases + phase] /= sum;
+        kernel::windowedSinc(taps, window, 15.5, static_cast<double>(phase) / factor_, 0.94);
+        // Tap-major, so adjacent phases of one tap are contiguous for process().
+        for (std::size_t tap = 0; tap < taps.size(); ++tap)
+            coefficients_[tap * phases + phase] = taps[tap];
     }
     reset();
 }
@@ -154,18 +135,13 @@ std::vector<float> resample(std::span<const float> input, double sourceRate, dou
     const int center = taps / 2 - 1;
     const double cutoff = 0.90 * ratio;
     std::vector<double> window(static_cast<std::size_t>(taps));
-    for (int t = 0; t < taps; ++t) window[static_cast<std::size_t>(t)] = kaiser(t, taps, 10.5);
+    for (int t = 0; t < taps; ++t)
+        window[static_cast<std::size_t>(t)] = kernel::kaiser(t, taps, 10.5);
     std::vector<double> table(static_cast<std::size_t>(taps * phases));
-    for (int p = 0; p < phases; ++p) {
-        double sum = 0;
-        for (int t = 0; t < taps; ++t) {
-            const double x = t - center - static_cast<double>(p) / phases;
-            const double h = cutoff * sinc(cutoff * x) * window[static_cast<std::size_t>(t)];
-            table[static_cast<std::size_t>(p * taps + t)] = h;
-            sum += h;
-        }
-        for (int t = 0; t < taps; ++t) table[static_cast<std::size_t>(p * taps + t)] /= sum;
-    }
+    const auto width = static_cast<std::size_t>(taps);
+    for (int p = 0; p < phases; ++p)
+        kernel::windowedSinc(std::span(table).subspan(static_cast<std::size_t>(p) * width, width),
+                             window, center, -(static_cast<double>(p) / phases), cutoff);
     std::vector<float> output(count);
     for (std::size_t i = 0; i < count; ++i) {
         const double position = i / rateRatio;

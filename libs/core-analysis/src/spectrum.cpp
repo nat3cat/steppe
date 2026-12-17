@@ -8,7 +8,8 @@
 #include <bit>
 #include <cmath>
 #include <complex>
-#include <numbers>
+
+#include "supple/dsp/kernels.h"
 
 namespace supple::analysis {
 namespace {
@@ -143,8 +144,7 @@ Result<WindowSpectrum> windowSpectrum(const Signal& window) {
     std::vector<std::complex<double>> bins(power.size());
     double area = 0, squares = 0, energy = 0;
     for (std::size_t i = 0; i < n; ++i) {
-        const double c = std::cos(2 * std::numbers::pi * i / (n - 1));
-        const double w = .34 - .5 * c + .16 * c * c;
+        const double w = dsp::kernel::blackman(i, n);
         weight[i] = w;
         area += w;
         squares += w * w;

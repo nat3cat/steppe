@@ -8,6 +8,7 @@
 #include <numbers>
 
 #include "signalsmith-stretch/signalsmith-stretch.h"
+#include "supple/dsp/kernels.h"
 
 namespace supple::engine::detail {
 
@@ -113,8 +114,7 @@ std::vector<float> makeTapeTable() {
                 const double x = double(tap - (kTaps / 2 - 1)) - frac;
                 const double a = std::numbers::pi * x * cutoff;
                 const double sinc = std::abs(a) < 1e-12 ? 1. : std::sin(a) / a;
-                const double w = .42 + .5 * std::cos(2 * std::numbers::pi * x / kTaps) +
-                                 .08 * std::cos(4 * std::numbers::pi * x / kTaps);
+                const double w = dsp::kernel::blackmanCentred(x, kTaps);
                 coefficients[base + static_cast<std::size_t>(tap)] =
                     static_cast<float>(cutoff * sinc * w);
                 sum += cutoff * sinc * w;
