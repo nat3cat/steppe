@@ -98,12 +98,27 @@ All at the call's line, path `/source`, with a hint:
 | A buffer operand (buffers are data; delay runs in a voice) | `music.buffer` |
 | Too many distinct maxima or too much component text | `music.limit` |
 
+The `music.limit` hint for distinct maxima asks for a few shared values
+(e.g. 0.01 or 0.05) a voice can hold, not one 0.25 for all: a voice holds
+about 0.34 s of delay in all (below).
+
 ## Storage and reset
 
 Each voice may use up to 64 lanes. At 384 kHz their rings must fit
 131,072 doubles per voice, including one extra sample per lane for
-interpolation. Stereo consumes a lane per side. An oversized layout
-fails with `music.limit` during voice construction.
+interpolation: the maxima of all lanes sum to about 0.34 s. Every delay
+call, every use of a component that delays and each stereo side has
+lanes of its own, so `delay(stereo(a, b), .2)` or two `delay(x, .2)` in
+one voice are refused while `delay(stereo(a, b), .15)` fits.
+
+An oversized layout fails with `music.limit` when the voice is built
+(`Builder::voice` in `libs/music/src/score.cpp`, via `checkVoiceDelays`),
+before any delay memory exists. The error has path `/source` and the line
+of the delay that tips the layout over: walking the voice's component
+nodes in layout order, the first after which the lanes so far are
+refused (the line of the building call when that node has none). The
+message gives the lane count or the samples needed; the hint says the
+maxima add up per call, use and stereo side and how to fit them.
 
 Offline notes, captured signals and processors over buffers use the same
 tap convention as Script Player. The player allocates a pool for 64 voices

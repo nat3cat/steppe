@@ -120,7 +120,9 @@ inline Result<void> checkDelayLayout(const std::vector<double>& seconds) {
         return Error("music.limit",
                      "a voice has " + std::to_string(seconds.size()) + " delay stages; at most " +
                          std::to_string(kDelayMaxStages) + " are allowed",
-                     "", "share stages between delays, or use fewer delays");
+                     "",
+                     "every delay call, each use of a component and each stereo side takes "
+                     "stages of its own: reuse one delayed signal, or use fewer delays");
     for (std::size_t k = 0; k < seconds.size(); ++k)
         if (!std::isfinite(seconds[k]) || seconds[k] < 0.0)
             return Error("music.delay",
@@ -134,8 +136,10 @@ inline Result<void> checkDelayLayout(const std::vector<double>& seconds) {
                          " samples per voice at 384 kHz; at most " +
                          std::to_string(kDelayVoiceElements) + " fit",
                      "",
-                     "keep the voice's delay maximums under about 0.34 s in all "
-                     "(131072 samples at 384 kHz, 64 MiB for 64 voices)");
+                     "the voice's delay maximums add up, once per delay, per use and per "
+                     "stereo side: keep their sum under about 0.34 s (131072 samples at "
+                     "384 kHz), e.g. two delays of 0.15 s or a stereo pair of 0.15 s, by "
+                     "lowering maxSeconds or reusing one delayed signal");
     return {};
 }
 

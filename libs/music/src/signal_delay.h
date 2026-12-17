@@ -121,7 +121,8 @@ int signalDelay(lua_State* L) {
     if (index < 0) {
         if (b.sourceError && b.sourceError->code == "music.limit")
             b.sourceError->hint =
-                "give delays fewer distinct maxSeconds, e.g. the same 0.25 for all";
+                "give delays fewer distinct maxSeconds: round each up to one of a few shared "
+                "values, e.g. 0.01 or 0.05; one voice holds about 0.34 s of delay in all";
         lua_pushliteral(L, "music source error");
         return lua_error(L);
     }

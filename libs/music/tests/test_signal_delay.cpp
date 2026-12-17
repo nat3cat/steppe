@@ -310,8 +310,51 @@ TEST_CASE("signal delay: equal maxima share one component, distinct ones are lim
     const auto error = refused(rig, distinct + "emit(d1, 0, 1)");
     CHECK(error.code == "music.limit");
     CHECK(error.hint.find("maxSeconds") != std::string::npos);
+    // The hint offers shared values a voice can hold, never 0.25 for all.
+    CHECK(error.hint.find("0.25") == std::string::npos);
+    CHECK(error.hint.find("0.34 s") != std::string::npos);
+    CHECK(error.path == "/source");
     REQUIRE(error.loc);
     CHECK(error.loc->line == 17);
+}
+
+TEST_CASE("signal delay: a voice's delays add up, per call and per stereo side") {
+    Rig rig;
+    // Two lines of 0.15 s fit one voice (2 * 57601 samples at 384 kHz).
+    CHECK(rig.compile("emit(delay(saw(220), .15) + delay(saw(330), .15), 0, 1)").ok());
+    CHECK(rig.compile("emit(delay(stereo(saw(220), saw(330)), .15), 0, 1)").ok());
+    const auto refusedAt = [&](const std::string& source, int at) {
+        const auto error = refused(rig, source);
+        CHECK(error.code == "music.limit");
+        CHECK(error.path == "/source");
+        CHECK(error.message.find("samples per voice") != std::string::npos);
+        CHECK(error.hint.find("stereo side") != std::string::npos);
+        CHECK(error.hint.find("0.34 s") != std::string::npos);
+        REQUIRE(error.loc);
+        CHECK(error.loc->line == at);
+    };
+    // Each call is within 0.25 s; their sum is not. The refusal names the
+    // delay that tips the voice over, not the first or the emit.
+    refusedAt("local a = delay(saw(220), .2)\nlocal b = delay(saw(330), .2)\n\nemit(a + b, 0, 1)",
+              2);
+    // A stereo operand runs one line per side: two lanes of 0.2 s.
+    refusedAt("local x = stereo(saw(220), saw(330))\nemit(delay(x, .2), 0, 1)", 2);
+    // A voice built by instrument() is refused the same way.
+    refusedAt(
+        "local a = delay(saw(pitch), .25)\nlocal b = a + delay(saw(pitch), .1)\n"
+        "instrument('Too long', b, {gain = .3})",
+        2);
+    // Too many lanes: 65 calls of one shared maximum.
+    std::string many = "local x = saw(220)\nlocal s = 0\n";
+    for (int i = 0; i < 65; ++i)
+        many += "s = s + delay(x, .00001 * " + std::to_string(i + 1) + ", 0, .001)\n";
+    const auto stages = refused(rig, many + "emit(s, 0, 1)");
+    CHECK(stages.code == "music.limit");
+    CHECK(stages.path == "/source");
+    CHECK(stages.message.find("65 delay stages") != std::string::npos);
+    CHECK(stages.hint.find("stereo side") != std::string::npos);
+    REQUIRE(stages.loc);
+    CHECK(stages.loc->line == 67);
 }
 
 TEST_CASE("signal delay: a portable voice declares the component and needs no delay()") {
@@ -330,6 +373,12 @@ TEST_CASE("signal delay: a portable voice declares the component and needs no de
     const auto copy = song.program("delay = nil\n" + source);
     const auto again = requireValue(music::instrument(copy));
     CHECK(again.id == live.id);
+    // Pinned: the ID follows the generated Delay text, so a change to that
+    // text (or its number spelling) shows up here. The prefix is the
+    // product's vendor ID, never spelled out in code.
+    const std::string_view pinned = ".music.408dda3e3b40653bc4045b79982b0dd4";
+    REQUIRE(live.id.size() > pinned.size());
+    CHECK(std::string_view(live.id).substr(live.id.size() - pinned.size()) == pinned);
     CHECK(again.source == live.source);
     CHECK(requireValue(music::voiceSource(copy)) == source);
     const music::KeyPress key{57, "Echo", .8, .3};

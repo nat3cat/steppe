@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include <limits>
 #include <tuple>
+#include <vector>
 
 namespace supple::music::detail {
 
@@ -89,7 +90,25 @@ int Builder::voice(lua_State* L, int root, bool shareable) {
         (shareable || plan.voices[static_cast<std::size_t>(it->second)].original == root))
         return it->second;
     auto [result, shape] = lower(L, root);
-    if (auto ok = checkVoiceDelays(plan, result); !ok) return fail(L, ok.error());
+    if (auto ok = checkVoiceDelays(plan, result); !ok) {
+        // Refuse at the delay whose lanes tip the layout over: walking the
+        // nodes in layout order, the first component node after which the
+        // lanes so far are refused. Without a line there, the refusal is at
+        // the call that builds the voice. Path /source, like other score errors.
+        int at = 0;
+        std::vector<double> seconds;
+        for (const auto& n : result.nodes) {
+            if (n.op != Op::Component) continue;
+            const auto& delays = plan.components[static_cast<std::size_t>(n.x)].delays;
+            if (delays.empty()) continue;
+            seconds.insert(seconds.end(), delays.begin(), delays.end());
+            if (!checkDelayLayout(seconds).ok()) {
+                at = n.line;
+                break;
+            }
+        }
+        return fail(L, Error(ok.error()).at("/source").withLoc({at > 0 ? at : line(L), 1}));
+    }
     // Every root keeps a voice of its own while the kept voices fit the
     // expansion limit, exactly as before reuse. Beyond it, a root of a
     // repeated shape plays the voice of the first such root. Its noise is

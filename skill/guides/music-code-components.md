@@ -63,14 +63,58 @@ local stringTone = delay(pluck, 1 / pitch, .96, .04)
 play(.15 * (pluck + stringTone) * adsr(.001, .1, .8, .2), 0, 57, 2)
 ```
 
-**The argument order changes inside a component.** In Lua the third
-argument is feedback. Inside the C++ body, write
-`delay(pluck, 1 / hz, .04, .96)`. The third argument reserves the longest
-tap as a literal number of seconds and the fourth sets feedback. Both
-forms return only the delayed sound and start fresh on each strike.
+### Two argument orders
 
-A processor can use eight delay calls, each holding up to .25 s. Allow
-about .34 s total across all lines and stereo sides in one voice. The
+`delay` is spelled two ways, and the third argument differs:
+
+| Where | Call | Third | Fourth |
+| --- | --- | --- | --- |
+| Score Lua | `delay(signal, seconds [, feedback [, maxSeconds]])` | feedback, default 0 | longest delay, optional |
+| Inside `component [[...]]` | `delay(signal, seconds, maxSeconds, feedback)` | longest delay, a literal number, required | feedback, required |
+
+So the Lua line above is `delay(pluck, 1 / hz, .04, .96)` inside a C++
+body. Both forms return only the delayed (wet) sound, so mix the dry
+signal yourself, and both start fresh on each strike.
+
+### Dynamic lengths, clamps and the default
+
+The longest delay is fixed when the score is compiled; `seconds` can
+then move under it every sample. In Lua:
+
+- A positive number `seconds` with no `maxSeconds` is its own maximum:
+  `delay(x, .01)` holds 0.01 s.
+- A signal `seconds` (or 0, or a negative number) gets 0.05 s unless you
+  pass `maxSeconds`: `delay(x, 1 / pitch, .96)` covers pitches down to
+  20 Hz. For a lower string or a slow sweep, name it:
+  `delay(x, .01 + .005 * sine(.3), .3, .02)`.
+- `maxSeconds` is a number in (0, 0.25]. A number `seconds` above it, or
+  above 0.25 without it, is refused with `music.arguments`.
+
+While playing, a length longer than the maximum reads at the maximum,
+a length under one sample (0, negative or not finite) reads one sample
+back, and feedback is clamped to ±0.999 so every loop decays.
+
+### Stereo, and the voice's total
+
+A stereo operand runs one line per side. A voice's delay memory is
+shared by everything in it: every delay call, every use of a component
+that delays, and each stereo side add their maximum to one total. Keep
+that total under about 0.34 s (64 lines at most). Each call may be up to
+0.25 s, but two of them are too many:
+
+```lua
+local x = stereo(saw(220), saw(330))
+emit(delay(x, .15, .3), 0, 1)                          -- 2 sides * .15 s: fits
+emit(delay(saw(220), .2) + delay(saw(330), .2), 1, 1)  -- .4 s: music.limit
+```
+
+The refusal is `music.limit`, path `/source`, on the line of the delay
+that tips the voice over. Lower `maxSeconds`, or delay once and reuse the
+result. Distinct maxima are also limited: each is its own built-in
+component, so round them up to a few shared values like 0.01 or 0.05.
+
+A processor can use eight delay calls, each holding up to .25 s, under
+the same per-voice total. The
 [Threadwood example](music-code.md#example-files) uses five short lines
 for the pluck, the string and three open strings.
 
