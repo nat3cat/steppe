@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <ostream>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "../src/component.h"
 
