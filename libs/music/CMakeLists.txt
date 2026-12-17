@@ -20,9 +20,39 @@ constexpr char k@name@[] = R"dsp(    @body@
 endfunction()
 music_oscillator_source(formant Formant)
 music_oscillator_source(harmonics Harmonics)
+# The other per-sample kernels, embedded by the same rules but
+# with their historical spacing in generated scripts, which must not change
+# by a byte (ADR-0153): a FUNCTION follows a blank line, a BLOCK is followed
+# by one, and neither indents an empty line. STATEMENTS stay unindented, one
+# emitted line each; instrument.cpp renames their identifiers per node.
+function(music_kernel_source file name style)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/${file}.inc)
+  file(READ src/${file}.inc body)
+  string(REGEX REPLACE "^(//[^\n]*\n)+" "" body "${body}")
+  string(STRIP "${body}" body)
+  if(style STREQUAL "STATEMENTS")
+    set(text "${body}\n")
+  else()
+    string(REGEX REPLACE "\n([^\n])" "\n    \\1" body "${body}")
+    if(style STREQUAL "FUNCTION")
+      set(text "\n    ${body}\n")
+    else()
+      set(text "    ${body}\n\n")
+    endif()
+  endif()
+  file(CONFIGURE OUTPUT ${file}_source.h CONTENT [=[
+constexpr char k@name@[] = R"dsp(@text@)dsp";
+]=] @ONLY NEWLINE_STYLE LF)
+endfunction()
+music_kernel_source(edge Edge FUNCTION)
+music_kernel_source(envelope Envelope FUNCTION)
+music_kernel_source(resonate Mode BLOCK)
+music_kernel_source(state_variable StateVariable STATEMENTS)
+music_kernel_source(one_pole OnePole STATEMENTS)
+music_kernel_source(drift Drift STATEMENTS)
 target_include_directories(music-code PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 supple_hot_sources(src/render.cpp src/trace.cpp)
-supple_add_tests(music-code SOURCES tests/test_music.cpp tests/test_phrase.cpp tests/test_part.cpp tests/test_edits.cpp tests/test_controllers.cpp tests/test_trace.cpp tests/test_stage_edit.cpp tests/test_harmonic_edit.cpp tests/test_voice_source.cpp tests/test_resonate.cpp tests/test_formant.cpp tests/test_harmonics.cpp tests/test_turns.cpp tests/test_words.cpp tests/test_buffer.cpp tests/test_delay_pool.cpp tests/test_signal_delay.cpp tests/test_component.cpp tests/test_component_voice.cpp tests/test_lua_standard.cpp)
+supple_add_tests(music-code SOURCES tests/test_music.cpp tests/test_phrase.cpp tests/test_part.cpp tests/test_edits.cpp tests/test_controllers.cpp tests/test_trace.cpp tests/test_stage_edit.cpp tests/test_harmonic_edit.cpp tests/test_voice_source.cpp tests/test_resonate.cpp tests/test_formant.cpp tests/test_harmonics.cpp tests/test_kernels.cpp tests/test_turns.cpp tests/test_words.cpp tests/test_buffer.cpp tests/test_delay_pool.cpp tests/test_signal_delay.cpp tests/test_component.cpp tests/test_component_voice.cpp tests/test_lua_standard.cpp)
 # The component interpreter shares Script Player's scalar formulas through one
 # self-contained MIT header (<supple/script_scalar.h>); an include path only,
 # so the music library does not link any plugin target.

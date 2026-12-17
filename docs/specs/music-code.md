@@ -52,6 +52,21 @@ No score text executes on a device thread. A short note probes for invalid
 samples before export. Playing a key can change articulation, polyphony and
 the random stream relative to the original performance.
 
+The renderer and the generated script share their per-sample code. The
+band-limited edge of `saw` and `square`, the ADSR, the ringing mode of
+`resonate`, the state-variable and one-pole filters, `drift`, `formant`
+and `harmonics` are each written once, in `libs/music/src/*.inc`. The
+renderer compiles that text as C++. The generator embeds the same text,
+renaming the variables of the filter and drift statements for each node.
+Each kernel keeps the spacing that generator 1 has always written, so
+existing scripts and their IDs are unchanged, and a test pins them. Two
+differences remain by design. The renderer knows the release frame and
+ramps the ADSR release in frames; the script ramps in seconds since the
+release. They agree to within rounding, and before the release both run
+the same function. Noise and drift draw from different random generators
+in the script and on the score: a played note follows the same shapes
+with different random values.
+
 `music::voiceSource` extracts the same voice as ordinary, editable `lua/1`.
 The result declares `local voice = instrument(...)` with no scheduled notes.
 Use `allowInstrumentOnly` to compile it alone, or append a phrase that

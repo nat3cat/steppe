@@ -30,6 +30,8 @@ constexpr int kBlock = 256;
 constexpr double kTau = 2 * std::numbers::pi;
 using Block = std::array<double, kBlock>;
 
+// The per-sample code shared with the exported instrument, compiled here as
+// C++ and written there as text (CMakeLists.txt, instrument.cpp).
 namespace oscillator {
 using std::abs;
 using std::clamp;
@@ -41,33 +43,39 @@ using std::min;
 using std::sin;
 template <typename T, std::size_t N>
 using Array = std::array<T, N>;
+constexpr double twoPi = kTau;
+#include "edge.inc"
+#include "envelope.inc"
 #include "formant.inc"
 #include "harmonics.inc"
+#include "resonate.inc"
+
+// The statement kernels, which the generator writes inline for each node.
+struct Filtered {
+    double k, band, low;
+};
+Filtered stateVariable(double& m, double& s, double input, double frequency, double q,
+                       double rate) {
+    using std::tan;
+    constexpr double pi = std::numbers::pi;
+#include "state_variable.inc"
+    return {k, band, low};
+}
+double onePole(double& m, double input, double frequency, double rate) {
+#include "one_pole.inc"
+    return m;
+}
+template <typename Draw>
+double drift(double& from, double& to, double& u, double speed, double rate, Draw bipolar) {
+#include "drift.inc"
+    return value;
+}
 }  // namespace oscillator
 
 struct State {
     double memory = 0, second = 0, phase = 0;
     std::uint64_t noise = 0;
 };
-
-double envelope(const Node& n, double t) {
-    if (t < n.x) return t / n.x;
-    if (t < n.x + n.y) return 1 - (1 - n.z) * ((t - n.x) / n.y);
-    return n.z;
-}
-// Subtract the band-limiting step from a rising saw, and add it to
-// the rising edge of a pulse. A negative frequency runs backwards.
-double step(double phase, double width) {
-    if (phase < width) {
-        const double f = 1 - phase / width;
-        return -f * f;
-    }
-    if (phase > 1 - width) {
-        const double f = 1 + (phase - 1) / width;
-        return f * f;
-    }
-    return 0;
-}
 
 // Cubic interpolation at arbitrary source times, including backwards
 // playback. Check before converting to an integer, even for huge signals.
@@ -289,27 +297,22 @@ struct Player {
                     if (n.op == Op::Sine) return std::sin(p * kTau);
                     if (n.op == Op::Triangle) return 1. - 4 * std::abs(p - .5);
                     const double w = std::abs(dp);
-                    if (n.op == Op::Saw) return 2 * p - 1 - step(p, w);
-                    return (p < .5 ? 1. : -1.) + step(p, w) - step(p < .5 ? p + .5 : p - .5, w);
+                    using oscillator::edge;
+                    if (n.op == Op::Saw) return 2 * p - 1 - edge(p, w);
+                    return (p < .5 ? 1. : -1.) + edge(p, w) - edge(p < .5 ? p + .5 : p - .5, w);
                 });
                 break;
             case Op::Noise:
                 map([&](int) { return 2 * randomUnit(state.noise) - 1; });
                 break;
-            case Op::Drift:
+            case Op::Drift: {
+                const auto bipolar = [&] { return 2 * randomUnit(state.noise) - 1; };
                 map([&](int i) {
-                    const double u = state.phase;
-                    const double now =
-                        state.memory + (state.second - state.memory) * (u * u * (3 - 2 * u));
-                    state.phase += std::clamp(a[i] / rate, 0., 1.);
-                    if (state.phase >= 1) {
-                        state.phase -= 1;
-                        state.memory = state.second;
-                        state.second = 2 * randomUnit(state.noise) - 1;
-                    }
-                    return now;
+                    return oscillator::drift(state.memory, state.second, state.phase, a[i], rate,
+                                             bipolar);
                 });
                 break;
+            }
             case Op::Attack:
             case Op::Decay:
                 map([&](int i) {
@@ -318,48 +321,35 @@ struct Player {
                 });
                 break;
             case Op::Adsr: {
-                const double level = envelope(n, gate / rate);
+                // The live envelope before its release. The score knows the
+                // release frame in advance and ramps in frames: within a few
+                // units in the last place of the live ramp in seconds.
+                const auto held = [&](double t) {
+                    return oscillator::envelope(t, -1., n.x, n.y, n.z, n.w);
+                };
+                const double level = held(gate / rate);
                 map([&](int i) {
                     const auto elapsed = offset + i - gate;
-                    if (elapsed < 0) return envelope(n, seconds(i));
+                    if (elapsed < 0) return held(seconds(i));
                     return n.w == 0 ? 0. : level * std::max(0., 1 - elapsed / (rate * n.w));
                 });
                 break;
             }
             case Op::Resonate: {
-                // One damped rotating mode. Its radius is the stored level.
-                // Varying the angle retunes it without changing that level.
-                // Cache within this block so a steady pitch costs two trig
-                // calls per block, while a bend still moves every sample.
+                // The mode keeps its level in the note's state between blocks.
+                // Its cached coefficients start each block empty, so the first
+                // sample computes them (pitch and ring are clamped above zero).
                 const auto& ring = values[n.c];
-                double previousHz = -1, previousRing = -1;
-                double c = 0, s = 0, edge = 0, r = 0;
+                oscillator::Mode mode;
+                mode.re = state.memory;
+                mode.im = state.second;
                 map([&](int i) {
-                    const double hz = std::clamp(b[i], 10., .49 * rate);
-                    const double seconds60 = std::clamp(ring[i], .005, 60.);
-                    if (hz != previousHz) {
-                        const double cycles = hz / rate;
-                        c = std::cos(kTau * cycles);
-                        s = std::sin(kTau * cycles);
-                        edge = std::clamp((.49 - cycles) * 25., 0., 1.);
-                        previousHz = hz;
-                    }
-                    if (seconds60 != previousRing) {
-                        r = std::exp(-6.907755278982137 / (seconds60 * rate));
-                        previousRing = seconds60;
-                    }
-                    if (offset + i == 0) {
-                        if (n.d >= 0) state.second = -values[n.d][i] * edge;
-                    } else {
-                        const double real = state.memory;
-                        state.memory = r * (c * real - s * state.second);
-                        state.second = r * (s * real + c * state.second);
-                    }
-                    state.memory += 2. * (1. - r) * edge * a[i];
-                    if (std::abs(state.memory) < 1e-30) state.memory = 0;
-                    if (std::abs(state.second) < 1e-30) state.second = 0;
-                    return state.memory;
+                    const double strike = n.d >= 0 ? values[n.d][i] : 0.;
+                    return oscillator::resonate(mode, a[i], b[i], ring[i], strike, offset + i == 0,
+                                                rate);
                 });
+                state.memory = mode.re;
+                state.second = mode.im;
                 break;
             }
             case Op::Bandpass:
@@ -369,16 +359,8 @@ struct Player {
                 // are audio-rate signals, even under modulation.
                 const auto& q = values[n.c];
                 map([&](int i) {
-                    const double g =
-                        std::tan(std::numbers::pi * std::clamp(b[i] / rate, 1.e-6, .495));
-                    const double k = 1 / std::clamp(q[i], .1, 80.);
-                    const double band =
-                        (state.memory + g * (a[i] - state.second)) / (1 + g * (g + k));
-                    const double low = state.second + g * band;
-                    state.memory = 2 * band - state.memory;
-                    state.second = 2 * low - state.second;
-                    if (std::abs(state.memory) < 1e-30) state.memory = 0;
-                    if (std::abs(state.second) < 1e-30) state.second = 0;
+                    const auto [k, band, low] = oscillator::stateVariable(
+                        state.memory, state.second, a[i], b[i], q[i], rate);
                     if (n.op == Op::Bandpass) return k * band;
                     if (n.op == Op::ResonantLowpass) return low;
                     return a[i] - k * band - low;
@@ -388,10 +370,8 @@ struct Player {
             case Op::Lowpass:
             case Op::Highpass:
                 map([&](int i) {
-                    const double g = 1 - std::exp(-kTau * std::clamp(b[i] / rate, 0., .5));
-                    state.memory += g * (a[i] - state.memory);
-                    if (std::abs(state.memory) < 1e-30) state.memory = 0;
-                    return n.op == Op::Lowpass ? state.memory : a[i] - state.memory;
+                    const double low = oscillator::onePole(state.memory, a[i], b[i], rate);
+                    return n.op == Op::Lowpass ? low : a[i] - low;
                 });
                 break;
         }

@@ -14,6 +14,9 @@
 #include <cmath>
 #include <optional>
 #include <set>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace supple::music {
 namespace {
@@ -66,71 +69,58 @@ string patchKey(const string& name, std::set<string>& taken) {
     return key;
 }
 
+// The per-sample code shared with the score renderer (render.cpp), as
+// CMakeLists.txt embeds it from src/*.inc. Functions keep the spacing they
+// have always had in generated scripts.
+#include "drift_source.h"
+#include "edge_source.h"
+#include "envelope_source.h"
 #include "formant_source.h"
 #include "harmonics_source.h"
+#include "one_pole_source.h"
+#include "resonate_source.h"
+#include "state_variable_source.h"
 
-constexpr auto kEdge = R"dsp(
-    double edge(double p, double w) {
-        if (p < w) {
-            const double u = 1.0 - p / w;
-            return -u * u;
-        }
-        if (p > 1.0 - w) {
-            const double u = 1.0 + (p - 1.0) / w;
-            return u * u;
-        }
-        return 0.0;
-    }
-)dsp";
-constexpr auto kEnvelope = R"dsp(
-    double envelope(double t, double gate, double a, double d, double sustain, double r) {
-        const double held = gate < 0.0 ? t : gate;
-        double y = sustain;
-        if (held < a) y = held / a;
-        else if (held < a + d) y = 1.0 - (1.0 - sustain) * ((held - a) / d);
-        if (gate < 0.0) return y;
-        return r > 0.0 ? y * max(0.0, 1.0 - (t - gate) / r) : 0.0;
-    }
-)dsp";
+// The names one node gives a statement kernel's identifiers.
+using Names = std::initializer_list<std::pair<std::string_view, string>>;
 
-// Match Player::block in render.cpp. Cache the coefficients on each
-// ringing mode, including when several keys are bending independently.
-constexpr auto kMode = R"dsp(    struct Mode {
-        double re = 0.0, im = 0.0;
-        double hz = 0.0, ring = 0.0;
-        double c = 0.0, s = 0.0, edge = 0.0, r = 0.0;
+// A statement kernel's lines for one node. Every identifier in `names` is
+// renamed; numbers, operators, spacing and every other name stay as written.
+std::vector<string> rename(std::string_view text, Names names) {
+    std::vector<string> lines(1);
+    const auto word = [](char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' ||
+               (ch >= '0' && ch <= '9');
     };
-
-    double resonate(Mode& m, double input, double frequency, double seconds60,
-                    double strike, bool first, double rate) {
-        const double hz = clamp(frequency, 10.0, 0.49 * rate);
-        const double ring = clamp(seconds60, 0.005, 60.0);
-        if (first || hz != m.hz) {
-            const double cycles = hz / rate;
-            m.c = cos(twoPi * cycles);
-            m.s = sin(twoPi * cycles);
-            m.edge = clamp((0.49 - cycles) * 25.0, 0.0, 1.0);
-            m.hz = hz;
-        }
-        if (first || ring != m.ring) {
-            m.r = exp(-6.907755278982137 / (ring * rate));
-            m.ring = ring;
-        }
-        if (first) {
-            m.re = 0.0;
-            m.im = -strike * m.edge;
+    for (std::size_t i = 0; i < text.size();) {
+        const char ch = text[i];
+        if (ch == '\n') {
+            lines.emplace_back();
+            ++i;
+        } else if ((ch >= '0' && ch <= '9') ||
+                   (ch == '.' && i + 1 < text.size() && text[i + 1] >= '0' && text[i + 1] <= '9')) {
+            // A number, including an exponent such as 1e-30.
+            const auto from = i;
+            while (i < text.size() && (word(text[i]) || text[i] == '.' ||
+                                       ((text[i] == '-' || text[i] == '+') &&
+                                        (text[i - 1] == 'e' || text[i - 1] == 'E'))))
+                ++i;
+            lines.back() += text.substr(from, i - from);
+        } else if (word(ch)) {
+            const auto from = i;
+            while (i < text.size() && word(text[i])) ++i;
+            const auto id = text.substr(from, i - from);
+            const auto* to = std::find_if(names.begin(), names.end(),
+                                          [&](const auto& name) { return name.first == id; });
+            lines.back() += to == names.end() ? string(id) : to->second;
         } else {
-            const double x = m.re;
-            m.re = m.r * (m.c * x - m.s * m.im);
-            m.im = m.r * (m.s * x + m.c * m.im);
+            lines.back() += ch;
+            ++i;
         }
-        m.re += 2.0 * (1.0 - m.r) * m.edge * input;
-        if (abs(m.re) < 1e-30) m.re = 0.0;
-        if (abs(m.im) < 1e-30) m.im = 0.0;
-        return m.re;
     }
-
-)dsp";
+    if (lines.back().empty()) lines.pop_back();
+    return lines;
+}
 
 struct Writer {
     string params, state, reset, setup, body;
@@ -145,6 +135,9 @@ struct Writer {
     std::set<string> keys{"output_gain", "voice_limit", "key_dynamics", "articulation", "material"};
 
     void emit(const string& line) { body += "                " + line + "\n"; }
+    void statements(std::string_view kernel, Names names) {
+        for (const auto& line : rename(kernel, names)) emit(line);
+    }
     string memory(const string& suffix) {
         const string name = "m" + suffix;
         state += "        double " + name + " = 0.0;\n";
@@ -310,12 +303,13 @@ struct Writer {
                          "        const double last" + i + " = " + random + ";\n" + "        " +
                          from + " = first" + i + ";\n        " + to + " = last" + i + ";\n";
                 const auto value = "drift" + i;
-                emit("const double " + value + " = " + from + " + (" + to + " - " + from + ") * (" +
-                     u + " * " + u + " * (3.0 - 2.0 * " + u + "));");
-                emit(u + " += clamp(" + a + " / rate, 0.0, 1.0);");
-                emit("if (" + u + " >= 1.0) { " + u + " -= 1.0; " + from + " = " + to +
-                     "; const double next" + i + " = " + random + "; " + to + " = next" + i +
-                     "; }");
+                statements(kDrift, {{"value", value},
+                                    {"from", from},
+                                    {"to", to},
+                                    {"u", u},
+                                    {"speed", a},
+                                    {"next", "next" + i},
+                                    {"bipolar", "s." + label + ".bipolar"}});
                 return value;
             }
             case Op::Attack:
@@ -367,16 +361,16 @@ struct Writer {
             case Op::ResonantLowpass:
             case Op::ResonantHighpass: {
                 const auto m = memory(i + "a"), s = memory(i + "b");
-                const auto k = "kq" + i, g = "fg" + i, band = "band" + i, low = "lp" + i;
-                emit("const double " + g + " = tan(pi * clamp(" + b + " / rate, 1e-6, 0.495));");
-                emit("const double " + k + " = 1.0 / clamp(n" + to_string(n.c) + ", 0.1, 80.0);");
-                emit("const double " + band + " = (" + m + " + " + g + " * (" + a + " - " + s +
-                     ")) / (1.0 + " + g + " * (" + g + " + " + k + "));");
-                emit("const double " + low + " = " + s + " + " + g + " * " + band + ";");
-                emit(m + " = 2.0 * " + band + " - " + m + ";");
-                emit(s + " = 2.0 * " + low + " - " + s + ";");
-                emit("if (abs(" + m + ") < 1e-30) " + m + " = 0.0;");
-                emit("if (abs(" + s + ") < 1e-30) " + s + " = 0.0;");
+                const auto k = "kq" + i, band = "band" + i, low = "lp" + i;
+                statements(kStateVariable, {{"g", "fg" + i},
+                                            {"k", k},
+                                            {"band", band},
+                                            {"low", low},
+                                            {"m", m},
+                                            {"s", s},
+                                            {"input", a},
+                                            {"frequency", b},
+                                            {"q", "n" + to_string(n.c)}});
                 if (n.op == Op::Bandpass) return k + " * " + band;
                 if (n.op == Op::ResonantLowpass) return low;
                 return a + " - " + k + " * " + band + " - " + low;
@@ -384,9 +378,7 @@ struct Writer {
             case Op::Lowpass:
             case Op::Highpass: {
                 const auto m = memory(i);
-                emit(m + " += (1.0 - exp(-twoPi * clamp(" + b + " / rate, 0.0, 0.5))) * (" + a +
-                     " - " + m + ");");
-                emit("if (abs(" + m + ") < 1e-30) " + m + " = 0.0;");
+                statements(kOnePole, {{"m", m}, {"input", a}, {"frequency", b}});
                 return n.op == Op::Lowpass ? m : a + " - " + m;
             }
         }
