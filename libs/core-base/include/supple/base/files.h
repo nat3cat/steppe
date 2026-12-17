@@ -78,6 +78,11 @@ bool isFileBusyError(const std::filesystem::path& target, unsigned long winError
 Error fileBusyError(const std::filesystem::path& target, unsigned long winError);
 #endif
 
+// A path's UTF-8 text on every platform (path::string() is in the ANSI code
+// page on Windows), and the path a UTF-8 text names. Neither checks the text.
+std::string pathToUtf8(const std::filesystem::path& path);
+std::filesystem::path pathFromUtf8(std::string_view text);
+
 // RFC 4648 base64 (standard alphabet, padded). Decoding rejects anything else
 // (no whitespace, no URL alphabet): "base64.invalid".
 std::string base64Encode(std::span<const std::uint8_t> bytes);

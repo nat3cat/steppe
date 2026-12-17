@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include <supple/base/files.h>
 #include <supple/crash-resolver/resolve.h>
 #include <supple/json/parse.h>
 #include <algorithm>
@@ -50,10 +51,6 @@ std::string hexOffset(std::uint64_t value) {
 bool lowerHex(const std::string& text) {
     return std::all_of(text.begin(), text.end(),
                        [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
-}
-std::string utf8(const fs::path& path) {
-    const auto text = path.u8string();
-    return std::string(text.begin(), text.end());
 }
 const json::Value* member(const json::Value& object, const char* key) {
     return object.isObject() ? object.find(key) : nullptr;
@@ -184,17 +181,17 @@ Result<Report> parseReport(std::string_view text) {
 Result<Report> readReport(const fs::path& path) {
     std::error_code ec;
     if (!fs::is_regular_file(path, ec) || ec)
-        return Error("report.unreadable", "the report is not a readable file", utf8(path),
+        return Error("report.unreadable", "the report is not a readable file", pathToUtf8(path),
                      "Pass the path of a .json file from the application's crash-report folder.");
     const auto size = fs::file_size(path, ec);
     if (ec || size > kMaxReportBytes)
         return Error("report.unreadable",
-                     "the report is empty, unreadable or larger than any report", utf8(path),
+                     "the report is empty, unreadable or larger than any report", pathToUtf8(path),
                      "Pass an unmodified report written by this application.");
     std::ifstream file(path, std::ios::binary);
     std::string text(static_cast<std::size_t>(size), '\0');
     if (!file.read(text.data(), static_cast<std::streamsize>(text.size())))
-        return Error("report.unreadable", "the report could not be read", utf8(path));
+        return Error("report.unreadable", "the report could not be read", pathToUtf8(path));
     return parseReport(text);
 }
 
@@ -500,14 +497,15 @@ std::string formatText(const Report& report, const Resolution& resolution) {
         << printable(report.role) << " (" << printable(report.platform) << ")\nmodules:\n";
     const auto label = [&](std::size_t i) {
         const auto& r = resolution.modules[i];
-        return r.file.empty() ? "module " + std::to_string(i) : printable(utf8(r.file.filename()));
+        return r.file.empty() ? "module " + std::to_string(i)
+                              : printable(pathToUtf8(r.file.filename()));
     };
     for (std::size_t i = 0; i < report.modules.size(); ++i) {
         const auto& m = report.modules[i];
         const auto& r = resolution.modules[i];
         out << "  " << i << "  " << formatName(m.format) << "  "
             << (m.id.empty() ? "-" : printable(m.id)) << "  " << stateName(r.state);
-        if (!r.file.empty()) out << "  " << printable(utf8(r.file));
+        if (!r.file.empty()) out << "  " << printable(pathToUtf8(r.file));
         if (r.table)
             out << "  (" << r.table->symbols.size() << " functions"
                 << (r.table->truncated ? ", truncated" : "") << ")";
@@ -555,7 +553,7 @@ json::Value formatJson(const Report& report, const Resolution& resolution) {
             json::Value::object({{"format", formatName(m.format)},
                                  {"id", m.id.empty() ? json::Value(nullptr) : json::Value(m.id)},
                                  {"state", stateName(r.state)}});
-        if (!r.file.empty()) entry["file"] = utf8(r.file);
+        if (!r.file.empty()) entry["file"] = pathToUtf8(r.file);
         if (r.table) {
             entry["functions"] = static_cast<std::uint64_t>(r.table->symbols.size());
             entry["truncated"] = r.table->truncated;

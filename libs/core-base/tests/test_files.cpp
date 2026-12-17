@@ -254,6 +254,16 @@ TEST_CASE("files: Unicode failure paths stay structured") {
     CHECK(written.error().message.find(std::string(name.begin(), name.end())) != std::string::npos);
 }
 
+TEST_CASE("files: paths convert to and from UTF-8 text on every platform") {
+    const std::string text = "voices/\xc3\xa9t\xc3\xa9-\xe9\x9f\xb3.lua";  // "voices/été-音.lua"
+    const fs::path path = pathFromUtf8(text);
+    CHECK(path == fs::path(u8"voices") / fs::path(u8"été-音.lua"));
+    CHECK(path.filename().u8string() == u8"été-音.lua");
+    CHECK(pathToUtf8(path) == text);
+    CHECK(pathToUtf8(pathFromUtf8("")).empty());
+    CHECK(pathFromUtf8("").empty());
+}
+
 #ifdef _WIN32
 namespace {
 // A handle that denies delete sharing, as a viewer, indexer or scanner might

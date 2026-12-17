@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <thread>
+#include "supple/base/files.h"
 #include "supple/base/paths.h"
 #include "supple/host/child_process.h"
 #include "supple/json/parse.h"
@@ -27,16 +28,9 @@
 namespace supple::gui::help {
 namespace fs = std::filesystem;
 namespace {
-std::string utf8(const fs::path& p) {
-    const auto s = p.u8string();
-    return {s.begin(), s.end()};
-}
 Error failure(std::string message, const fs::path& path) {
-    return Error("help.io", std::move(message), utf8(path),
+    return Error("help.io", std::move(message), pathToUtf8(path),
                  "choose another folder or check its permissions");
-}
-fs::path fromUtf8(std::string_view text) {
-    return fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(text.data()), text.size()));
 }
 std::string env(const char* name) {
 #if defined(_WIN32)
@@ -47,7 +41,7 @@ std::string env(const char* name) {
     const DWORD length = GetEnvironmentVariableW(key.c_str(), value.data(), size);
     if (!length || length >= size) return {};
     value.resize(length);
-    return utf8(fs::path(value));
+    return pathToUtf8(fs::path(value));
 #else
     const char* value = std::getenv(name);
     return value ? value : "";
@@ -307,14 +301,14 @@ Result<ProcessResult> runCaptured(const fs::path& exe, const std::vector<std::st
     }
 #if defined(_WIN32)
     (void)searchPath;
-    auto script = windowsScript(utf8(exe), args);
+    auto script = windowsScript(pathToUtf8(exe), args);
     if (!script) return script.error();
     if (!captureStderr) script->replace(script->rfind("2>&1"), 4, "2>nul");
     // Redirect a finite input file: Hermes asks whether to enable discovered tools.
     // A single blank line accepts that default, but never its default-No overwrite.
     // The child needn't inherit a working directory; use the absolute input path.
     std::string quotedInput;
-    for (char c : utf8(inputFile)) quotedInput += c == '%' ? "%%" : std::string(1, c);
+    for (char c : pathToUtf8(inputFile)) quotedInput += c == '%' ? "%%" : std::string(1, c);
     script->insert(script->size() - 2, " <\"" + quotedInput + "\"");
     const fs::path file = cleanup.path / "connect.cmd";
     {
@@ -322,8 +316,8 @@ Result<ProcessResult> runCaptured(const fs::path& exe, const std::vector<std::st
         out << *script;
         if (!out) return failure("cannot write command", file);
     }
-    runner = fromUtf8(env("SystemRoot")) / "System32" / "cmd.exe";
-    launch = {"/d", "/v:off", "/s", "/c", utf8(file)};
+    runner = pathFromUtf8(env("SystemRoot")) / "System32" / "cmd.exe";
+    launch = {"/d", "/v:off", "/s", "/c", pathToUtf8(file)};
 #else
     // Only a fixed script enters the shell; executable and arguments are positional.
     runner = "/bin/sh";
@@ -332,9 +326,9 @@ Result<ProcessResult> runCaptured(const fs::path& exe, const std::vector<std::st
                           "export PATH; fi; exec \"$@\" < \"$input\" ") +
                   (captureStderr ? "2>&1" : "2>/dev/null"),
               "help-connect",
-              utf8(inputFile),
+              pathToUtf8(inputFile),
               searchPath,
-              utf8(exe)};
+              pathToUtf8(exe)};
     launch.insert(launch.end(), args.begin(), args.end());
 #endif
     auto child = host::ChildProcess::spawn(runner, launch);
@@ -370,15 +364,15 @@ fs::path findHarness(Harness h, const std::function<bool()>& cancelled) {
         while (begin <= path.size()) {
             const auto end = path.find(separator, begin);
             const auto part = path.substr(begin, end == std::string::npos ? end : end - begin);
-            if (!part.empty()) dirs.push_back(fromUtf8(part));
+            if (!part.empty()) dirs.push_back(pathFromUtf8(part));
             if (end == std::string::npos) break;
             begin = end + 1;
         }
     };
 #if defined(_WIN32)
     addPath(env("PATH"), ';');
-    dirs.push_back(fromUtf8(env("APPDATA")) / "npm");
-    dirs.push_back(fromUtf8(env("LOCALAPPDATA")) / "Programs" / "nodejs");
+    dirs.push_back(pathFromUtf8(env("APPDATA")) / "npm");
+    dirs.push_back(pathFromUtf8(env("LOCALAPPDATA")) / "Programs" / "nodejs");
 #else
     addPath(env("PATH"), ':');
 #endif
@@ -404,13 +398,13 @@ fs::path findHarness(Harness h, const std::function<bool()>& cancelled) {
 #endif
     }
 #if !defined(_WIN32)
-    const auto shell = fromUtf8(env("SHELL"));
+    const auto shell = pathFromUtf8(env("SHELL"));
     if (shell.is_absolute() && executableFile(shell)) {
         auto output = runCaptured(shell, {"-lc", "command -v " + name}, cancelled);
         if (output && output->exitCode == 0) {
             std::string text = output->text;
             while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
-            const fs::path candidate = fromUtf8(text.substr(text.find_last_of('\n') + 1));
+            const fs::path candidate = pathFromUtf8(text.substr(text.find_last_of('\n') + 1));
             if (candidate.is_absolute() && executableFile(candidate)) return candidate;
         }
     }
@@ -426,7 +420,7 @@ Result<ProcessResult> registerHarness(Harness harness, const fs::path& executabl
 #if defined(__APPLE__)
     // Finder's PATH omits Homebrew/nvm/etc. Preserve the login environment for
     // shebangs such as /usr/bin/env node as well as locating the CLI itself.
-    const auto shell = fromUtf8(env("SHELL"));
+    const auto shell = pathFromUtf8(env("SHELL"));
     if (shell.is_absolute() && executableFile(shell)) {
         auto path = runCaptured(shell, {"-lc", "/usr/bin/printenv PATH"}, cancelled);
         if (path && path->exitCode == 0) {
@@ -465,7 +459,7 @@ Result<ProcessResult> registerHarness(Harness harness, const fs::path& executabl
         // `pi mcp add` replaces an entry of the same name, so its file is read first.
         const auto agent = piAgentFolder(nativePlatform(), [](const char* n) { return env(n); });
         if (!agent.empty() && piConfigHasServer(agent / "mcp.json"))
-            return ProcessResult{0, "Server already exists in " + utf8(agent / "mcp.json") +
+            return ProcessResult{0, "Server already exists in " + pathToUtf8(agent / "mcp.json") +
                                         ". Review its path in Pi before replacing it."};
     }
     if (cancelled && cancelled())
@@ -570,7 +564,7 @@ bool absoluteFor(Platform platform, const std::string& text) {
 }
 fs::path homeFor(Platform platform, const std::function<std::string(const char*)>& env) {
     const auto value = env(platform == Platform::Windows ? "USERPROFILE" : "HOME");
-    return absoluteFor(platform, value) ? fromUtf8(value) : fs::path();
+    return absoluteFor(platform, value) ? pathFromUtf8(value) : fs::path();
 }
 }  // namespace
 
@@ -580,8 +574,8 @@ fs::path piAgentFolder(Platform platform, const std::function<std::string(const 
     // Pi expands "~", "~/…" and, on Windows, "~\…" against the home folder.
     if (value == "~") return home;
     if (value.starts_with("~/") || (platform == Platform::Windows && value.starts_with("~\\")))
-        return home.empty() ? home : home / fromUtf8(value.substr(2));
-    if (absoluteFor(platform, value)) return fromUtf8(value);
+        return home.empty() ? home : home / pathFromUtf8(value.substr(2));
+    if (absoluteFor(platform, value)) return pathFromUtf8(value);
     return home.empty() ? home : home / ".pi" / "agent";
 }
 
@@ -599,7 +593,7 @@ std::vector<fs::path> skillFolders(Harness harness, Platform platform,
                                    const std::function<std::string(const char*)>& env) {
     const auto variable = [&](const char* name) {
         auto value = env(name);
-        return absoluteFor(platform, value) ? fromUtf8(value) : fs::path();
+        return absoluteFor(platform, value) ? pathFromUtf8(value) : fs::path();
     };
     const auto home = homeFor(platform, env);
     const auto below = [&](const char* name, const fs::path& fallback) -> fs::path {
