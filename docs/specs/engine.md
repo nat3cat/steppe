@@ -3776,6 +3776,10 @@ shape is unchanged. Consumers read a reply with `readCheck`, `readPreview`
 or `readTrace`, which ignore members a newer engine adds and refuse a
 missing or mistyped member with its path; the GUI's music editor and
 signal view read only these structs (`host/engine/tests/test_music_results.cpp`).
+`operationName(op)` gives the name the GUI shows for a stage's or source's
+`op`, read from the music library's operation table
+(`supple::music::displayName`); it is empty for an operation without one,
+and the GUI then shows the stage label.
 
 `fx.patch.list {fx}` lists read-only factory patch documents as `patches`
 in declaration order (empty if unsupported). `fx.patch.set` takes exactly

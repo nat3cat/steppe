@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace supple::engine::music_results {
@@ -360,5 +361,9 @@ schema::Schema<json::Value> traceReply();
 Result<Check> readCheck(const json::Value& result);
 Result<Preview> readPreview(const json::Value& result);
 Result<Trace> readTrace(const json::Value& result);
+
+// The name a GUI shows for a TraceStage or TraceSite op, read from the music
+// library's operation table. Empty when the operation has none: show its label.
+std::string operationName(std::string_view op);
 
 }  // namespace supple::engine::music_results

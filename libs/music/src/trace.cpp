@@ -592,4 +592,11 @@ Result<Comparison> compare(const Program& program, const Strike& strike, Listen 
     return result;
 }
 
+std::string_view displayName(std::string_view op) {
+    // Variants share their function's trace name and its display name.
+    for (const auto& row : detail::optable::kInfo)
+        if (row.trace == op) return row.display;
+    return {};
+}
+
 }  // namespace supple::music

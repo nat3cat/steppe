@@ -258,6 +258,16 @@ TEST_CASE("music results: a reading that is not finite is null on the wire") {
     CHECK_FALSE(back.stages.at(0).harmonics->at(0).level.value);
 }
 
+TEST_CASE("music results: operation names come from the operation table") {
+    CHECK(mr::operationName("add") == "Sum");
+    CHECK(mr::operationName("lowpass") == "Low-pass");
+    CHECK(mr::operationName("by_key") == "Key map");
+    CHECK(mr::operationName("t") == "Time");
+    // No display name: the GUI falls back to the stage label.
+    for (const char* op : {"offset", "knob", "sin", "component", "buffer", "unknown", ""})
+        CHECK(mr::operationName(op).empty());
+}
+
 TEST_CASE("music results: the reference documents each result and its job form") {
     EngineRegistry registry;
     for (const char* name : {"music.check", "music.preview", "music.trace"}) {

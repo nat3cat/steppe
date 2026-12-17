@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/engine/music_results.h"
+#include <supple/music/trace.h>
 #include <cmath>
 
 namespace supple::engine::music_results {
@@ -645,5 +646,7 @@ const Schema<Common>& commonSchema() {
     static const auto s = buildCommon();
     return s;
 }
+
+std::string operationName(std::string_view op) { return std::string(music::displayName(op)); }
 
 }  // namespace supple::engine::music_results

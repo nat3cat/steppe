@@ -122,4 +122,9 @@ Result<Trace> trace(const Program&, const Strike&, int bins = 0, double seconds 
 Result<Comparison> compare(const Program&, const Strike&, Listen, std::string_view address,
                            const std::function<bool()>& cancelled = {});
 
+// The name the GUI shows for a TraceStage::op, from the operation table.
+// Empty when the operation has none (offset, knob, sin, a component, a
+// buffer and any name this library does not know): show the stage label.
+std::string_view displayName(std::string_view op);
+
 }  // namespace supple::music

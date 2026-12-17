@@ -3,7 +3,6 @@
 
 #include "music_signals.h"
 #include <limits>
-#include <map>
 
 namespace supple::gui::music_ui {
 std::string db(double x) {
@@ -18,46 +17,7 @@ std::string reading(double value) {
     // Keep a filter frequency like 13200 readable in the narrow value column.
     return number(value, std::abs(value) >= 10000 ? 6 : 4);
 }
-std::string operationName(std::string_view op) {
-    static const std::map<std::string, std::string, std::less<>> names = {
-        {"number", "Number"},
-        {"pow", "Power"},
-        {"neg", "Negate"},
-        {"abs", "Magnitude"},
-        {"mul", "Multiply"},
-        {"add", "Sum"},
-        {"sub", "Difference"},
-        {"div", "Divide"},
-        {"highpass", "High-pass"},
-        {"lowpass", "Low-pass"},
-        {"bandpass", "Band-pass"},
-        {"resonate", "Resonator"},
-        {"formant", "Formant"},
-        {"harmonics", "Harmonics"},
-        {"tanh", "Saturation"},
-        {"sample", "Recording"},
-        {"adsr", "ADSR"},
-        {"oneshot", "One-shot"},
-        {"by_key", "Key map"},
-        {"t", "Time"},
-        {"travel", "Travel"},
-        {"wrap", "Wrap"},
-        {"sine", "Sine"},
-        {"saw", "Saw"},
-        {"triangle", "Triangle"},
-        {"square", "Square"},
-        {"pan", "Pan"},
-        {"noise", "Noise"},
-        {"decay", "Decay"},
-        {"attack", "Attack"},
-        {"pitch", "Pitch"},
-        {"velocity", "Velocity"},
-        {"pressure", "Pressure"},
-        {"drift", "Drift"},
-        {"stereo", "Stereo"}};
-    if (const auto it = names.find(op); it != names.end()) return it->second;
-    return {};
-}
+std::string operationName(std::string_view op) { return music_results::operationName(op); }
 
 namespace {
 std::string port(std::string_view op, std::string text) {
