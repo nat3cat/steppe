@@ -1,0 +1,155 @@
+# Music buffers
+
+Score code can compute with arrays of numbers, the way you would with
+NumPy, and then play the result. Use buffers for things that are easier as
+data than as a per-note signal graph: an impulse response, a recording run
+through a room, a spectrum edited bin by bin, a wavetable from a formula.
+The contract is [docs/specs/music-buffers.md](../../docs/specs/music-buffers.md);
+[music-code.md](music-code.md) covers the rest of the language.
+
+Buffers are computed once, offline, when the score compiles. A voice that
+plays one renders, previews, traces and auditions normally, but cannot be
+installed as a live instrument yet (`music.buffer`).
+
+## From NumPy
+
+Buffers are one-dimensional, immutable and carry a sample rate. Indexing is
+one-based, like every Lua list.
+
+| NumPy | Score Lua |
+| --- | --- |
+| `np.zeros(n)`, `np.ones(n)`, `np.full(n, v)` | `buffer.zeros(n)`, `buffer.ones(n)`, `buffer.full(n, v)` |
+| `np.array([1, 2, 3])` | `buffer.array({1, 2, 3})` |
+| `np.arange(n) / sr` | `buffer.time(n / sample_rate)` or `buffer.arange(n) / sample_rate` |
+| `np.linspace(a, b, n)`, `np.arange(a, b, s)` | `buffer.linspace(a, b, n)`, `buffer.arange(a, b, s)` |
+| `rng.uniform(-1, 1, n)`, `rng.standard_normal(n)` | `buffer.noise(n, seed)`, `buffer.normal(n, seed)` |
+| `np.hanning(n)` | `buffer.hann(n)` |
+| `len(x)`, `x[0]`, `x[-1]` | `#x`, `x[1]`, `x[#x]` |
+| `x[a:b]`, `x[-100:]` | `x:sub(a + 1, b)`, `x:sub(-100)` |
+| `np.pad(x, (a, b))`, `np.tile(x, k)`, `np.concatenate([a, b])` | `x:pad(a, b)`, `x:tile(k)`, `buffer.concat(a, b)` |
+| `x[::-1]`, `np.cumsum(x)`, `np.diff(x)` | `x:reverse()`, `x:cumsum()`, `x:diff()` |
+| `x * 2`, `1 - x`, `x ** 2`, `a / b` | the same operators |
+| `np.exp(x)`, `np.abs(x)`, `np.clip(x, lo, hi)` | `x:exp()`, `x:abs()`, `x:clip(lo, hi)` |
+| `np.minimum(a, b)`, `np.arctan2(y, x)` | `buffer.minimum(a, b)`, `buffer.atan2(y, x)` |
+| `(x > t).astype(float)` | `x:gt(t)` (also `x:lt(t)`) |
+| `x.sum()`, `x.mean()`, `x.std()`, `np.argmax(x)` | `x:sum()`, `x:mean()`, `x:std()`, `x:argmax()` (one-based) |
+| `np.max(np.abs(x))`, `np.sqrt(np.mean(x**2))` | `x:peak()`, `x:rms()` |
+| `x / np.max(np.abs(x))` | `x:normalize()` |
+| `np.interp(x, xp, fp)` | `buffer.interp(x, xp, fp)` |
+| `np.fft.rfft(x)`, `np.fft.irfft(X, n)` | `buffer.rfft(x)`, `buffer.irfft(X, n)` |
+| `np.fft.fft`, `np.fft.ifft`, `np.fft.rfftfreq(n, 1/sr)` | `buffer.fft`, `buffer.ifft`, `buffer.rfftfreq(n, sr)` |
+| `X.real`, `X.imag`, `np.abs(X)`, `np.angle(X)`, `X.conj()` | `X:real()`, `X:imag()`, `X:abs()`, `X:angle()`, `X:conj()` |
+| `m * np.exp(1j * p)` | `buffer.polar(m, p)` |
+| `np.convolve(a, v, mode)` | `buffer.convolve(a, v, mode)` |
+| `scipy.signal.resample_poly` | `x:resample(rate)` |
+
+Every method also works as a function: `buffer.sum(x)`.
+
+Things that differ on purpose:
+
+- **No in-place edits.** `x[i] = v` is an error. Build masks and multiply,
+  or slice and join.
+- **Rates must agree.** Adding a buffer read from a 44.1 kHz recording to
+  one built at the score rate fails. Use `x:resample(sample_rate)`, or
+  `x:with_rate(r)` to relabel without changing values.
+- **Only finite numbers.** `buffer.array({1, 0}):log()` fails and names
+  index 2. Add a floor: `(x:abs() + 1e-9):db()`.
+- **Data, not signals.** `sine(440) * b` fails. Turn a buffer into a signal
+  with `b:play(position)`, then combine signals.
+- `b:table()` returns a plain Lua list of up to 65 536 values. `b:info()`
+  returns `length`, `rate`, `seconds`, `complex`, `peak` and `rms` for
+  `report()`.
+
+## Hearing a buffer
+
+`b:play(position)` is a signal that reads `b` at `position` seconds, at
+the buffer's own rate, with cubic interpolation, and is silent outside it.
+`t` starts at zero on each note, so `b:play(t)` plays it from the start.
+`b:play(t * 0.5)` plays at half speed, and `b:play(b:seconds() - t)` plays it backwards.
+Use `stereo(l:play(t), r:play(t))` for two channels.
+
+```lua
+local span = buffer.time(0.3)
+local hit = (span * (2 * pi * 220)):sin() * buffer.linspace(1, 0, #span)
+emit(hit:play(t), 0, beat_at(hit:seconds()), 0.8)
+```
+
+The compiled score records each played buffer (line, frames, rate, peak,
+RMS) and the work and memory the buffers used. Commands may not show these
+yet, so `report()` what you need with `b:info()`. A trace shows the stage
+as `buffer` with a `position` input.
+
+## Example: a room for a recording
+
+Bind an audio item as the score's input. This builds an impulse response
+from numbers and convolves the recording with it.
+
+```lua
+-- An impulse response made from numbers: the direct sound, two early
+-- reflections and a noise tail falling 60 dB over 0.8 seconds.
+local span = buffer.time(0.8)
+local function spike(seconds, gain)
+    local k = math.floor(seconds * sample_rate)
+    return buffer.full(1, gain):pad(k, #span - k - 1)
+end
+local tail = buffer.normal(#span, 7) * (span * (-6.9 / 0.8)):exp() * 0.02
+local ir = (spike(0, 1) + spike(0.013, 0.5) + spike(0.021, -0.35) + tail):normalize()
+local dry = buffer.input(0):resample(sample_rate)
+local wet = buffer.convolve(dry, ir)
+local mix = dry:pad(0, #ir - 1) * 0.6 + wet * 0.4
+report("ir", ir:info())
+report("mix", mix:info())
+emit(mix:play(t), 0, beat_at(mix:seconds()), 1)
+```
+
+Raise the `0.02` for a denser tail. Change the seed of `buffer.normal` for
+another room with the same shape.
+
+## Example: composable spectral editing
+
+`buffer.stft` returns a Lua list of complex frames. Edit them with ordinary
+functions, then `buffer.istft` puts the sound back together. Without edits
+it reconstructs the input exactly.
+
+```lua
+-- Keep the low, strong partials of a recording and let the rest go.
+local x = buffer.input(0)
+local size, hop = 2048, 512
+local freqs = buffer.rfftfreq(size, x:rate())
+local function below(hz) return function(F) return F * freqs:lt(hz) end end
+local function gate(level) return function(F) return F * F:abs():gt(level) end end
+local function chain(...)
+    local steps = {...}
+    return function(F)
+        for _, step in ipairs(steps) do F = step(F) end
+        return F
+    end
+end
+local edit = chain(below(1800), gate(0.5))
+local frames = buffer.stft(x, size, hop)
+for i, F in ipairs(frames) do frames[i] = edit(F) end
+local y = buffer.istft(frames, hop, #x):resample(sample_rate)
+report("edit", {frames = #frames, seconds = y:seconds(), peak = y:peak()})
+emit(y:play(t), 0, beat_at(y:seconds()), 1)
+```
+
+A bin's magnitude is about `amplitude × size / 4` for a steady sine under
+the Hann window, so `gate(0.5)` with `size = 2048` drops partials below
+about 0.001. More edits follow the same shape: scale with `F * gain`,
+tilt with `F * (1 - freqs / x:rate())`, or keep only the magnitudes with
+`buffer.complex(F:abs())`. Masks and gains built from `freqs` share the
+recording's rate, so they combine with its frames.
+
+## Limits
+
+- Live buffers: 128 MiB, including values you no longer reference that
+  have not been collected yet. A loop that replaces its buffer keeps
+  working. A loop that keeps every result stops with `music.limit`.
+- Work: 600 million units per compilation, roughly one per value touched,
+  with FFTs at `6 n log2 n`.
+- One buffer: 16 777 216 values. FFT and convolution length: 4 194 304.
+  STFT: 16 384 frames, even sizes 16 to 65 536, hop up to `size / 2`.
+- Resample by 1/8 to 8 per call. Resampling works in 32-bit floats.
+- Up to 64 distinct buffers played per score.
+- Played buffers stay offline. Rebuild a voice from signals and `sample()`
+  when it must become a live instrument.

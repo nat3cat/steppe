@@ -191,6 +191,8 @@ struct Writer {
             case Op::OneShot:
                 return "clamp((" + (n.a >= 0 ? a : real(n.x)) +
                        " - t) / min(remaining, 0.002), 0.0, 1.0)";
+            case Op::Play:  // liveVoice refuses computed buffers before this
+                return "0.0";
             case Op::Sample: {
                 if (!out.material) {
                     out.material = plan.input;
@@ -507,6 +509,7 @@ std::shared_ptr<Plan> singleNote(const Plan& plan, const Voice& voice, const Key
     p->input = plan.input;
     p->maps = plan.maps;
     p->spectra = plan.spectra;
+    p->buffers = plan.buffers;
     p->seed = plan.seed;
     const double gain =
         keyboard.gain * (keyboard.dynamics == Keyboard::Dynamics::Articulation ? 1. : velocity);
@@ -581,6 +584,12 @@ Result<int> detail::liveVoice(const Plan& plan, std::string_view& name) {
                      "/source",
                      "shorten the instrument and knob names and remove control characters");
     };
+    if (std::any_of(voice.nodes.begin(), voice.nodes.end(),
+                    [](const Node& n) { return n.op == Op::Play; }))
+        return Error("music.buffer",
+                     "a voice that plays a computed buffer cannot become a live instrument yet",
+                     "/source",
+                     "render the score offline, or rebuild the sound from signals and sample()");
     if (!displayable(name)) return invalid();
     for (const auto& n : voice.nodes)
         if (n.op == Op::Knob && !displayable(plan.score.controls[static_cast<int>(n.x)].name))

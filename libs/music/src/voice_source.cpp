@@ -244,6 +244,9 @@ struct Source {
             case Op::OneShot:
                 set("ring", "oneshot(" + (n.a < 0 ? number(n.x) : a) + ")");
                 break;
+            case Op::Play:  // liveVoice refuses computed buffers before this
+                set("buffer", "0");
+                break;
             case Op::Sample:
                 set("recording", "sample(" + a +
                                      (n.x == 0 && !std::signbit(n.x) ? "" : ", " + number(n.x)) +

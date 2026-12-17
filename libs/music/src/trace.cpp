@@ -100,6 +100,8 @@ std::string_view operation(Op op) {
             return "formant";
         case Op::Harmonics:
             return "harmonics";
+        case Op::Play:
+            return "buffer";
     }
     return {};
 }
@@ -117,7 +119,7 @@ int frequencyInput(const Node& node) {
 }
 bool generator(Op op) {
     return oscillator(op) || op == Op::Resonate || op == Op::Noise || op == Op::Sample ||
-           op == Op::Sin || op == Op::Cos;
+           op == Op::Play || op == Op::Sin || op == Op::Cos;
 }
 bool filter(Op op) {
     return op == Op::Lowpass || op == Op::Highpass || op == Op::Bandpass ||
@@ -137,7 +139,7 @@ Port port(Op op, int slot) {
     }
     if (oscillator(op) || op == Op::Drift) return {"frequency", "Hz", false};
     if (op == Op::Sin || op == Op::Cos) return {"phase", "rad", false};
-    if (op == Op::Sample) return {"position", "s", false};
+    if (op == Op::Sample || op == Op::Play) return {"position", "s", false};
     if (op == Op::Travel) return {"rate", "", false};
     if (op == Op::Attack || op == Op::Decay || op == Op::OneShot) return {"time", "s", false};
     if (op == Op::Resonate) {

@@ -54,7 +54,8 @@ enum class Op {
     Travel,
     Wrap,
     Harmonics,
-    Pressure
+    Pressure,
+    Play  // x indexes Plan::buffers, a is the position in seconds
 };
 struct Node {
     Op op;
@@ -91,6 +92,31 @@ struct Harmonics {
     int count = 0;
     bool operator==(const Harmonics&) const = default;
 };
+
+// Immutable numbers computed by a score (ADR-0150). Complex buffers
+// interleave real and imaginary parts. Only real buffers can be played.
+// The ledger outlives the compiler while any played buffer survives.
+struct BufferLedger {
+    std::size_t live = 0, peak = 0;
+};
+struct BufferData {
+    std::vector<double> values;
+    double rate = 0;
+    bool complex = false;
+    std::shared_ptr<BufferLedger> ledger;
+    std::size_t bytes = 0;
+    BufferData(std::size_t count, double sampleRate, bool isComplex,
+               std::shared_ptr<BufferLedger> account);
+    BufferData(const BufferData&) = delete;
+    BufferData& operator=(const BufferData&) = delete;
+    ~BufferData();
+    std::size_t size() const { return complex ? values.size() / 2 : values.size(); }
+    bool operator==(const BufferData& other) const {
+        return rate == other.rate && complex == other.complex && values == other.values;
+    }
+};
+// Every native buffer in this process, for leak checks in tests.
+std::int64_t liveBufferBytes();
 
 struct KeyMap {
     std::array<double, 128> values{};
@@ -130,6 +156,7 @@ struct Plan {
     std::vector<Voice> voices;
     std::vector<KeyMap> maps;
     std::vector<Harmonics> spectra;
+    std::vector<std::shared_ptr<const BufferData>> buffers;  // played by Op::Play
     std::map<std::string, int> instruments;
     std::vector<int> eventVoice;
     std::vector<std::uint32_t> unison;
@@ -143,11 +170,15 @@ struct Plan {
 // A proposed source edit must preserve the performance settings. Check
 // events and wiring separately for the particular edit. The source hash
 // and text a program sends to report() can legitimately change.
+inline bool sameBuffers(const Plan& a, const Plan& b) {
+    return std::equal(a.buffers.begin(), a.buffers.end(), b.buffers.begin(), b.buffers.end(),
+                      [](const auto& x, const auto& y) { return *x == *y; });
+}
 inline bool samePerformance(const Plan& a, const Plan& b) {
     const auto& x = a.score;
     const auto& y = b.score;
-    return x.frames == y.frames && !y.midi && y.curve.empty() && x.master == y.master &&
-           x.controls == y.controls && x.instruments == y.instruments &&
+    return sameBuffers(a, b) && x.frames == y.frames && !y.midi && y.curve.empty() &&
+           x.master == y.master && x.controls == y.controls && x.instruments == y.instruments &&
            x.keyboards == y.keyboards && x.instrumentMaterial == y.instrumentMaterial &&
            x.instrumentKeys == y.instrumentKeys && x.instrumentWords == y.instrumentWords &&
            a.instruments == b.instruments && a.maps == b.maps && a.eventVoice == b.eventVoice &&

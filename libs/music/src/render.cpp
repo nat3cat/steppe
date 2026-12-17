@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 #include "observer.h"
 
+#include <supple/dsp/kernels.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -55,21 +57,21 @@ double step(double phase, double width) {
 
 // Cubic interpolation at arbitrary source times, including backwards
 // playback. Check before converting to an integer, even for huge signals.
+template <typename Samples>
+double cubic(const Samples& samples, double position) {
+    if (!(position >= 0 && position < static_cast<double>(samples.size()))) return 0.;
+    const auto i = static_cast<std::size_t>(position);
+    const double t = position - static_cast<double>(i);
+    const double a = i == 0 ? 0. : static_cast<double>(samples[i - 1]);
+    const double b = static_cast<double>(samples[i]);
+    const double c = i + 1 >= samples.size() ? 0. : static_cast<double>(samples[i + 1]);
+    const double d = i + 2 >= samples.size() ? 0. : static_cast<double>(samples[i + 2]);
+    return dsp::kernel::catmullRom(a, b, c, d, t);
+}
 double readMaterial(const audio::AudioData& in, double seconds, int channel) {
     const double position = seconds * in.sampleRate;
     if (!(position >= 0 && position < static_cast<double>(in.frames()))) return 0.;
-    const auto i = static_cast<std::size_t>(position);
-    const double t = position - static_cast<double>(i);
-    const auto read = [&](std::size_t ch) {
-        const auto& samples = in.channels[ch];
-        const double a = i == 0 ? 0. : static_cast<double>(samples[i - 1]);
-        const double b = static_cast<double>(samples[i]);
-        const double c = i + 1 >= samples.size() ? 0. : static_cast<double>(samples[i + 1]);
-        const double d = i + 2 >= samples.size() ? 0. : static_cast<double>(samples[i + 2]);
-        const double start = .5 * (c - a), end = .5 * (d - b);
-        return b +
-               t * (start + t * (3 * (c - b) - 2 * start - end + t * (start + end - 2 * (c - b))));
-    };
+    const auto read = [&](std::size_t ch) { return cubic(in.channels[ch], position); };
     if (in.channelCount() == 1 || channel == 1) return read(0);
     if (channel == 2) return read(1);
     return .5 * (read(0) + read(1));
@@ -147,6 +149,11 @@ struct Player {
             case Op::Sample:
                 map([&](int i) { return readMaterial(*plan.input, a[i], static_cast<int>(n.x)); });
                 break;
+            case Op::Play: {
+                const auto& data = *plan.buffers[static_cast<std::size_t>(n.x)];
+                map([&](int i) { return cubic(data.values, a[i] * data.rate); });
+                break;
+            }
             case Op::Knob: {
                 const auto control = static_cast<std::size_t>(n.x);
                 const auto* turn = note.turn(control);

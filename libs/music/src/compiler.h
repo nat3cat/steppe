@@ -60,6 +60,12 @@ struct Builder {
     std::size_t controlCount = 0, rampSteps = 0;
     std::string errorCode, errorPath = "/source", errorHint;
     bool stringLimit = false;
+    // Native buffers (ADR-0150). The ledger counts every live buffer,
+    // including garbage that Lua has not collected yet.
+    std::shared_ptr<BufferLedger> bufferLedger = std::make_shared<BufferLedger>();
+    std::map<const BufferData*, int> playedBuffers;
+    std::uint64_t bufferWork = 0;
+    std::size_t buffersCreated = 0, bufferCollections = 0;
     Builder(const Context& c, std::string_view text, const std::function<bool()>& stop)
         : context(c), source(text), random(c.seed), cancelled(stop) {
         for (std::size_t i = 0; i < text.size(); ++i) {
@@ -138,4 +144,6 @@ void bindHarmonics(lua_State* L);
 const audio::AudioData& material(lua_State* L);
 void bindCurve(lua_State* L);
 void bindReport(lua_State* L);
+void bindBuffers(lua_State* L);
+inline constexpr const char* kBufferType = "music.buffer";
 }  // namespace supple::music::detail

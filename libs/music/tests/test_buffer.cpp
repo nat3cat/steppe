@@ -1,0 +1,750 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Numerical buffers in score code (ADR-0150).
+#include <supple/music/music.h>
+#include <supple/music/trace.h>
+
+#include <doctest/doctest.h>
+#include <supple/test/result.h>
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <numbers>
+#include <vector>
+
+#include "../src/plan.h"
+
+using namespace supple;
+
+namespace {
+constexpr double kPi = std::numbers::pi;
+
+struct Rig {
+    time::TimeMap tempo;
+    music::Context context{tempo, {}, 48000, 0, 4, 1, {}};
+    Rig() { context.inspectOnly = true; }
+    music::Program program(std::string_view source) {
+        return requireValue(music::compile(source, context));
+    }
+    json::Value report(std::string_view source) { return program(source).score().report; }
+    Error error(std::string_view source) { return requireError(music::compile(source, context)); }
+    audio::AudioData hear(std::string_view source) {
+        return requireValue(music::render(program(source)));
+    }
+};
+
+double num(const json::Value& v) { return v.isInt() ? double(v.asInt()) : v.asDouble(); }
+std::vector<double> list(const json::Value& v) {
+    std::vector<double> out;
+    for (std::size_t i = 0; i < v.size(); ++i) out.push_back(num(v.at(i)));
+    return out;
+}
+std::vector<double> field(const json::Value& report, std::string_view key) {
+    const auto* v = report.find(key);
+    REQUIRE(v);
+    return list(*v);
+}
+double scalar(const json::Value& report, std::string_view key) {
+    const auto* v = report.find(key);
+    REQUIRE(v);
+    return num(*v);
+}
+void close(const std::vector<double>& a, const std::vector<double>& b, double tolerance = 1e-12) {
+    REQUIRE(a.size() == b.size());
+    for (std::size_t i = 0; i < a.size(); ++i) CHECK(std::abs(a[i] - b[i]) <= tolerance);
+}
+// Single-bin DFT magnitude of a rendered channel, normalized by length.
+double tone(const std::vector<float>& x, std::size_t from, std::size_t to, double hz, double rate) {
+    std::complex<double> sum;
+    for (std::size_t i = from; i < to; ++i)
+        sum += static_cast<double>(x[i]) * std::polar(1.0, -2 * kPi * hz * double(i) / rate);
+    return std::abs(sum) / double(to - from);
+}
+std::shared_ptr<audio::AudioData> recording(double rate, std::vector<float> mono) {
+    auto r = std::make_shared<audio::AudioData>();
+    r->sampleRate = rate;
+    r->channels = {std::move(mono)};
+    return r;
+}
+}  // namespace
+
+TEST_CASE("buffer: constructors match their NumPy counterparts") {
+    Rig r;
+    const auto out = r.report(R"(
+        report("zeros", buffer.zeros(3):table())
+        report("full", buffer.full(2, -1.5):table())
+        report("ones", buffer.ones(2):table())
+        report("array", buffer.array({1, 2.5, -3}):table())
+        report("lin", buffer.linspace(0, 1, 5):table())
+        report("lin1", buffer.linspace(3, 9, 1):table())
+        report("ar", buffer.arange(4):table())
+        report("ar2", buffer.arange(1, 2, 0.25):table())
+        report("down", buffer.arange(3, 0, -1):table())
+        report("time", buffer.time(4/48000):table())
+        report("slow", buffer.time(1, 4):table())
+        report("hann", buffer.hann(5):table())
+        report("fq", buffer.fftfreq(5, 10):table())
+        report("rfq", buffer.rfftfreq(5, 10):table())
+        report("rates", buffer.time(1, 4):rate(), buffer.zeros(1):rate(), buffer.rfftfreq(4, 10):rate())
+        report("len", #buffer.zeros(7), buffer.zeros(7):seconds() * 48000)
+    )");
+    close(field(out, "zeros"), {0, 0, 0});
+    close(field(out, "full"), {-1.5, -1.5});
+    close(field(out, "ones"), {1, 1});
+    close(field(out, "array"), {1, 2.5, -3});
+    close(field(out, "lin"), {0, .25, .5, .75, 1});
+    close(field(out, "lin1"), {3});
+    close(field(out, "ar"), {0, 1, 2, 3});
+    close(field(out, "ar2"), {1, 1.25, 1.5, 1.75});
+    close(field(out, "down"), {3, 2, 1});
+    close(field(out, "time"), {0, 1 / 48000., 2 / 48000., 3 / 48000.});
+    close(field(out, "slow"), {0, .25, .5, .75});
+    close(field(out, "hann"), {0, .5, 1, .5, 0});
+    close(field(out, "fq"), {0, 2, 4, -4, -2});
+    close(field(out, "rfq"), {0, 2, 4});
+    close(field(out, "rates"), {4, 48000, 10});
+    close(field(out, "len"), {7, 7});
+}
+
+TEST_CASE("buffer: seeded noise is repeatable, independent of rand() and follows the score seed") {
+    Rig r;
+    const auto source = R"(
+        local before = rand()
+        local u = buffer.noise(20000, 3)
+        local again = buffer.noise(20000, 3)
+        local other = buffer.noise(20000, 4)
+        local g = buffer.normal(40000, 3)
+        report("u", u:min(), u:max(), u:mean(), (u - again):peak(), (u - other):peak())
+        report("g", g:mean(), g:std())
+        report("first", u[1], u[2], g[1])
+        report("rand", before)
+    )";
+    const auto a = r.report(source);
+    const auto u = field(a, "u");
+    CHECK(u[0] >= -1);
+    CHECK(u[1] < 1);
+    CHECK(std::abs(u[2]) < .03);
+    CHECK(u[3] == 0);
+    CHECK(u[4] > .5);
+    const auto g = field(a, "g");
+    CHECK(std::abs(g[0]) < .03);
+    CHECK(std::abs(g[1] - 1) < .03);
+    CHECK(r.report(source) == a);
+    // A score without buffers draws the same rand() value.
+    CHECK(scalar(a, "rand") == scalar(r.report("report('rand', rand())"), "rand"));
+    r.context.seed = 2;
+    CHECK(field(r.report(source), "first") != field(a, "first"));
+}
+
+TEST_CASE("buffer: indexing, slicing and shape follow Lua positions") {
+    Rig r;
+    const auto out = r.report(R"(
+        local b = buffer.arange(10)
+        local seen = 0
+        for i, v in ipairs(b) do seen = seen + v end
+        report("index", b[1], b[10], seen, #b)
+        report("nil", b[0] == nil and b[11] == nil)
+        report("sub", b:sub(3, 5):table())
+        report("tail", b:sub(-3):table())
+        report("neg", b:sub(-4, -3):table())
+        report("clamp", b:sub(-100, 2):table())
+        report("pad", buffer.array({1, 2}):pad(2, 1):table())
+        report("tile", buffer.array({1, 2}):tile(3):table())
+        report("cat", buffer.concat(buffer.ones(2), buffer.zeros(1), buffer.full(1, 5)):table())
+        report("rev", b:sub(1, 3):reverse():table())
+        report("cum", buffer.array({1, 2, 3}):cumsum():table())
+        report("diff", buffer.array({1, 4, 9}):diff():table())
+    )");
+    close(field(out, "index"), {0, 9, 45, 10});
+    CHECK(out.find("nil")->asBool());
+    close(field(out, "sub"), {2, 3, 4});
+    close(field(out, "tail"), {7, 8, 9});
+    close(field(out, "neg"), {6, 7});
+    close(field(out, "clamp"), {0, 1});
+    close(field(out, "pad"), {0, 0, 1, 2, 0});
+    close(field(out, "tile"), {1, 2, 1, 2, 1, 2});
+    close(field(out, "cat"), {1, 1, 0, 5});
+    close(field(out, "rev"), {2, 1, 0});
+    close(field(out, "cum"), {1, 3, 6});
+    close(field(out, "diff"), {3, 5});
+}
+
+TEST_CASE("buffer: statistics, normalization and elementwise math") {
+    Rig r;
+    const auto out = r.report(R"(
+        local b = buffer.array({3, -4, 1, 0})
+        report("stats", b:sum(), b:mean(), b:min(), b:max(), b:peak(), b:rms(), b:var(),
+               b:std(), b:argmin(), b:argmax(), buffer.dot(b, b))
+        report("norm", b:normalize():table())
+        report("norm2", b:normalize(0.5):peak())
+        report("arith", (b + 1):table(), (1 + b):table(), (2 * b):table(), (b - b):table(),
+               (10 - b):table(), (b / 2):table(), (12 / buffer.array({3, 4})):table(),
+               (-b):table(), (buffer.array({2, 3}) ^ 2):table(), (2 ^ buffer.array({1, 3})):table())
+        local x = buffer.array({0.25, 1, 4})
+        report("math", x:sqrt():table(), x:log2():table(), x:log10():sum(), x:exp():sum(),
+               x:log():sum(), x:sin():sum(), x:cos():sum(), x:tan():sum(), x:tanh():sum(),
+               x:atan():sum(), buffer.array({-1.5, 1.5}):floor():table(),
+               buffer.array({-1.5, 1.5}):ceil():table(), buffer.array({-2.5, 2.5}):round():table(),
+               b:sign():table(), b:abs():table(), buffer.array({0.1, 1}):db():table(),
+               buffer.array({-20, 0}):undb():table(), b:clip(-1, 2):table(),
+               b:gt(0):table(), b:lt(0):table(), buffer.minimum(b, 0):table(),
+               buffer.maximum(b, buffer.zeros(4)):table(), buffer.atan2(buffer.ones(1), 0):table())
+    )");
+    close(field(out, "stats"),
+          {0, 0, -4, 3, 4, std::sqrt(26 / 4.), 26 / 4., std::sqrt(26 / 4.), 2, 1, 26});
+    close(field(out, "norm"), {.75, -1, .25, 0});
+    CHECK(scalar(out, "norm2") == .5);
+    const auto& arith = *out.find("arith");
+    close(list(arith.at(0)), {4, -3, 2, 1});
+    close(list(arith.at(1)), {4, -3, 2, 1});
+    close(list(arith.at(2)), {6, -8, 2, 0});
+    close(list(arith.at(3)), {0, 0, 0, 0});
+    close(list(arith.at(4)), {7, 14, 9, 10});
+    close(list(arith.at(5)), {1.5, -2, .5, 0});
+    close(list(arith.at(6)), {4, 3});
+    close(list(arith.at(7)), {-3, 4, -1, -0.});
+    close(list(arith.at(8)), {4, 9});
+    close(list(arith.at(9)), {2, 8});
+    const auto& m = *out.find("math");
+    close(list(m.at(0)), {.5, 1, 2});
+    close(list(m.at(1)), {-2, 0, 2});
+    const double xs[] = {.25, 1, 4};
+    double l10 = 0, ex = 0, lg = 0, sn = 0, cs = 0, tn = 0, th = 0, at = 0;
+    for (double x : xs) {
+        l10 += std::log10(x), ex += std::exp(x), lg += std::log(x), sn += std::sin(x);
+        cs += std::cos(x), tn += std::tan(x), th += std::tanh(x), at += std::atan(x);
+    }
+    CHECK(num(m.at(2)) == doctest::Approx(l10));
+    CHECK(num(m.at(3)) == doctest::Approx(ex));
+    CHECK(num(m.at(4)) == doctest::Approx(lg));
+    CHECK(num(m.at(5)) == doctest::Approx(sn));
+    CHECK(num(m.at(6)) == doctest::Approx(cs));
+    CHECK(num(m.at(7)) == doctest::Approx(tn));
+    CHECK(num(m.at(8)) == doctest::Approx(th));
+    CHECK(num(m.at(9)) == doctest::Approx(at));
+    close(list(m.at(10)), {-2, 1});
+    close(list(m.at(11)), {-1, 2});
+    close(list(m.at(12)), {-3, 3});
+    close(list(m.at(13)), {1, -1, 1, 0});
+    close(list(m.at(14)), {3, 4, 1, 0});
+    close(list(m.at(15)), {-20, 0});
+    close(list(m.at(16)), {.1, 1});
+    close(list(m.at(17)), {2, -1, 1, 0});
+    close(list(m.at(18)), {1, 0, 1, 0});
+    close(list(m.at(19)), {0, 1, 0, 0});
+    close(list(m.at(20)), {0, -4, 0, 0});
+    close(list(m.at(21)), {3, 0, 1, 0});
+    close(list(m.at(22)), {kPi / 2});
+}
+
+TEST_CASE("buffer: interpolation matches numpy.interp") {
+    Rig r;
+    const auto out = r.report(R"(
+        local xp, fp = buffer.array({1, 2, 3}), buffer.array({3, 2, 0})
+        report("many", buffer.interp(buffer.array({0, 1.5, 2.5, 5, 2}), xp, fp):table())
+        report("one", buffer.interp(2.25, xp, fp))
+    )");
+    close(field(out, "many"), {3, 2.5, 1, 0, 2});
+    CHECK(scalar(out, "one") == 1.5);
+}
+
+TEST_CASE("buffer: FFTs agree with a direct DFT and invert exactly") {
+    Rig r;
+    const auto out = r.report(R"(
+        local x = buffer.array({1, -2, 3.5, 0, 4, -1, 2})
+        local X = buffer.fft(x)
+        local R = buffer.rfft(x)
+        report("fft", X:real():table(), X:imag():table())
+        report("rfft", R:real():table(), R:imag():table(), #R)
+        report("back", (buffer.irfft(R, #x) - x):peak(), (buffer.ifft(X):real() - x):peak(),
+               buffer.ifft(X):imag():peak())
+        local z = buffer.complex(x, x:reverse() * 0.5)
+        local back = buffer.ifft(buffer.fft(z))
+        report("complex", (back:real() - x):peak(), (back:imag() - x:reverse() * 0.5):peak())
+        local n = 1024
+        local tone = (buffer.arange(n) * (2 * pi * 37 / n)):cos()
+        local bins = buffer.rfft(tone):abs()
+        report("bin", bins:argmax() - 1, bins:max(), bins:sum() - bins:max())
+        local even = buffer.irfft(buffer.rfft(tone))
+        report("even", #even, (even - tone):peak())
+        local p = buffer.polar(buffer.array({2, 1}), buffer.array({pi / 2, pi}))
+        report("polar", p:real():table(), p:imag():table(), p:abs():table(), p:angle():table(),
+               p:conj():imag():table())
+    )");
+    const double x[] = {1, -2, 3.5, 0, 4, -1, 2};
+    std::vector<double> re, im;
+    for (int k = 0; k < 7; ++k) {
+        std::complex<double> s;
+        for (int i = 0; i < 7; ++i) s += x[i] * std::polar(1.0, -2 * kPi * k * i / 7);
+        re.push_back(s.real());
+        im.push_back(s.imag());
+    }
+    const auto& fft = *out.find("fft");
+    close(list(fft.at(0)), re, 1e-12);
+    close(list(fft.at(1)), im, 1e-12);
+    const auto& rfft = *out.find("rfft");
+    close(list(rfft.at(0)), {re.begin(), re.begin() + 4}, 1e-12);
+    close(list(rfft.at(1)), {im.begin(), im.begin() + 4}, 1e-12);
+    CHECK(num(rfft.at(2)) == 4);
+    for (double e : field(out, "back")) CHECK(e < 1e-14);
+    for (double e : field(out, "complex")) CHECK(e < 1e-14);
+    const auto bin = field(out, "bin");
+    CHECK(bin[0] == 37);
+    CHECK(bin[1] == doctest::Approx(512));
+    CHECK(bin[2] < 1e-9);
+    const auto even = field(out, "even");
+    CHECK(even[0] == 1024);
+    CHECK(even[1] < 1e-14);
+    const auto& polar = *out.find("polar");
+    close(list(polar.at(0)), {0, -1}, 1e-15);
+    close(list(polar.at(1)), {2, 0}, 1e-15);
+    close(list(polar.at(2)), {2, 1}, 1e-15);
+    close(list(polar.at(3)), {kPi / 2, kPi}, 1e-15);
+    close(list(polar.at(4)), {-2, 0}, 1e-15);
+}
+
+TEST_CASE("buffer: convolution matches numpy.convolve on both the direct and FFT paths") {
+    Rig r;
+    const auto out = r.report(R"(
+        local a, v = buffer.array({1, 2, 3, 4, 5}), buffer.array({1, 10, 100, 1000})
+        report("full", buffer.convolve(a, v):table())
+        report("same", buffer.convolve(a, v, "same"):table())
+        report("same3", buffer.convolve(a, buffer.array({1, 10, 100}), "same"):table())
+        report("valid", buffer.convolve(a, buffer.array({1, 10, 100}), "valid"):table())
+        -- Long enough for the FFT path. Compare against the direct sum.
+        local x = buffer.noise(3000, 1)
+        local h = buffer.normal(700, 2)
+        local y = buffer.convolve(x, h)
+        local k = 1234
+        local direct = 0
+        for j = 1, #h do
+            local i = k - j + 1
+            if i >= 1 and i <= #x then direct = direct + x[i] * h[j] end
+        end
+        report("long", #y, y[k] - direct, buffer.convolve(h, x):sub(k, k)[1] - direct)
+    )");
+    close(field(out, "full"), {1, 12, 123, 1234, 2345, 3450, 4500, 5000});
+    close(field(out, "same"), {12, 123, 1234, 2345, 3450});
+    close(field(out, "same3"), {12, 123, 234, 345, 450});
+    close(field(out, "valid"), {123, 234, 345});
+    const auto longer = field(out, "long");
+    CHECK(longer[0] == 3699);
+    CHECK(std::abs(longer[1]) < 1e-10);
+    CHECK(std::abs(longer[2]) < 1e-10);
+}
+
+TEST_CASE("buffer: resampling keeps a tone in place and equal rates copy exactly") {
+    Rig r;
+    const auto out = r.report(R"(
+        local x = (buffer.time(0.5) * (2 * pi * 1000)):sin()
+        local half = x:resample(24000)
+        local same = x:resample(48000)
+        local spectrum = buffer.rfft(half:sub(4001, 8800)):abs()
+        report("half", #half, half:rate(), (spectrum:argmax() - 1) * 24000 / 4800, half:sub(100, -100):peak())
+        report("same", (same - x):peak(), same:rate())
+        report("up", #buffer.ones(100):with_rate(8000):resample(16000))
+    )");
+    const auto half = field(out, "half");
+    CHECK(half[0] == 12000);
+    CHECK(half[1] == 24000);
+    CHECK(half[2] == 1000);
+    CHECK(half[3] == doctest::Approx(1).epsilon(.01));
+    close(field(out, "same"), {0, 48000});
+    CHECK(scalar(out, "up") == 200);
+}
+
+TEST_CASE("buffer: short-time spectra reconstruct the signal and compose spectral edits") {
+    Rig r;
+    const auto out = r.report(R"(
+        local x = (buffer.time(0.25) * (2 * pi * 440)):sin() * 0.5
+                + (buffer.time(0.25) * (2 * pi * 6000)):sin() * 0.25
+        local frames = buffer.stft(x, 1024, 256)
+        report("count", #frames, #frames[1])
+        report("identity", (buffer.istft(frames, 256, #x) - x):peak())
+        local freqs = buffer.rfftfreq(1024, x:rate())
+        local function below(hz) return function(F) return F * freqs:lt(hz) end end
+        local function gate(floor) return function(F) return F * F:abs():gt(floor) end end
+        local function chain(...)
+            local steps = {...}
+            return function(F) for _, f in ipairs(steps) do F = f(F) end return F end
+        end
+        local edit = chain(below(2000), gate(1))
+        local edited = {}
+        for i, F in ipairs(frames) do edited[i] = edit(F) end
+        local y = buffer.istft(edited, 256, #x)
+        local function level(b, hz)
+            local s = b:sub(1201, 10800)
+            local t = buffer.arange(#s) * (2 * pi * hz / 48000)
+            return 2 * math.sqrt(buffer.dot(s, t:cos())^2 + buffer.dot(s, t:sin())^2) / #s
+        end
+        report("levels", level(y, 440), level(y, 6000), level(x, 6000))
+    )");
+    close(field(out, "count"), {48, 513});
+    CHECK(scalar(out, "identity") < 1e-12);
+    const auto levels = field(out, "levels");
+    CHECK(levels[0] == doctest::Approx(.5).epsilon(.01));
+    CHECK(levels[1] < 1e-4);
+    CHECK(levels[2] == doctest::Approx(.25).epsilon(.01));
+}
+
+TEST_CASE("buffer: playback is sample exact at the note's onset and follows the buffer's rate") {
+    Rig r;
+    r.context.inspectOnly = false;
+    const auto program = r.program(R"(
+        local ramp = buffer.arange(4800) / 4800
+        emit(ramp:play(t), 1, 1, 1)
+        local slow = buffer.array({0, 1, 2, 3, 4, 5, 6, 7}):with_rate(24000)
+        emit(slow:play(t) * 0.01, 2, 0.5, 1)
+    )");
+    const auto& score = program.score();
+    REQUIRE(score.buffers.size() == 2);
+    CHECK(score.buffers[0].line == 3);
+    CHECK(score.buffers[0].frames == 4800);
+    CHECK(score.buffers[0].sampleRate == 48000);
+    CHECK(score.buffers[0].peak == doctest::Approx(4799 / 4800.));
+    CHECK(score.buffers[1].sampleRate == 24000);
+    CHECK(score.bufferStats.created >= 4);
+    CHECK(score.bufferStats.work > 0);
+    const auto audio = requireValue(music::render(program));
+    const auto& left = audio.channels[0];
+    const std::size_t onset = 24000;  // one beat at 120 BPM
+    CHECK(left[onset - 1] == 0);
+    for (std::size_t i : {std::size_t{0}, std::size_t{1}, std::size_t{257}, std::size_t{4000}})
+        CHECK(static_cast<double>(left[onset + i]) ==
+              doctest::Approx(double(i) / 4800).epsilon(1e-6));
+    CHECK(left[onset + 4800] == 0);  // the buffer has ended
+    // At half the rate even frames land on samples and odd ones interpolate.
+    const std::size_t second = 48000;
+    CHECK(static_cast<double>(left[second + 4]) == doctest::Approx(.02));
+    CHECK(static_cast<double>(left[second + 5]) == doctest::Approx(.025));
+    CHECK(audio.channels == requireValue(music::render(r.program(R"(
+        local ramp = buffer.arange(4800) / 4800
+        emit(ramp:play(t), 1, 1, 1)
+        local slow = buffer.array({0, 1, 2, 3, 4, 5, 6, 7}):with_rate(24000)
+        emit(slow:play(t) * 0.01, 2, 0.5, 1)
+    )")))
+                                .channels);
+    // Signal-rate position: read backwards, and as a stereo pair.
+    const auto back = r.hear(R"(
+        local ramp = buffer.arange(480) / 480
+        emit(stereo(ramp:play(0.01 - t), ramp:play(t * 0.5)), 0, 0.1, 1)
+    )");
+    CHECK(static_cast<double>(back.channels[0][1]) == doctest::Approx(479 / 480.).epsilon(1e-6));
+    CHECK(static_cast<double>(back.channels[1][2]) == doctest::Approx(1 / 480.).epsilon(1e-6));
+}
+
+TEST_CASE("buffer: a synthesized room transforms a recording") {
+    Rig r;
+    r.context.inspectOnly = false;
+    r.context.length = 6;  // three seconds at 120 BPM
+    // A click at 0.1 s, then a short tone from 0.5 s.
+    std::vector<float> dry(48000);
+    dry[4800] = 1;
+    for (std::size_t i = 24000; i < 33600; ++i)
+        dry[i] = static_cast<float>(.5 * std::sin(2 * kPi * 330 * double(i) / 48000) *
+                                    std::exp(-double(i - 24000) / 4800));
+    r.context.input = recording(48000, dry);
+    // The first example of skill/guides/music-buffers.md, verbatim.
+    const auto source = R"(
+-- An impulse response made from numbers: the direct sound, two early
+-- reflections and a noise tail falling 60 dB over 0.8 seconds.
+local span = buffer.time(0.8)
+local function spike(seconds, gain)
+    local k = math.floor(seconds * sample_rate)
+    return buffer.full(1, gain):pad(k, #span - k - 1)
+end
+local tail = buffer.normal(#span, 7) * (span * (-6.9 / 0.8)):exp() * 0.02
+local ir = (spike(0, 1) + spike(0.013, 0.5) + spike(0.021, -0.35) + tail):normalize()
+local dry = buffer.input(0):resample(sample_rate)
+local wet = buffer.convolve(dry, ir)
+local mix = dry:pad(0, #ir - 1) * 0.6 + wet * 0.4
+report("ir", ir:info())
+report("mix", mix:info())
+emit(mix:play(t), 0, beat_at(mix:seconds()), 1)
+)";
+    const auto program = r.program(source);
+    const auto& score = program.score();
+    REQUIRE(score.buffers.size() == 1);
+    CHECK(score.buffers[0].frames == 48000 + 38400 - 1);
+    CHECK(score.buffers[0].line == 16);
+    const auto audio = requireValue(music::render(program));
+    const auto& out = audio.channels[0];
+    // The click shows the room itself: the direct sound and two reflections.
+    CHECK(static_cast<double>(out[4800]) == doctest::Approx(.6 + .4).epsilon(.05));
+    const double first = static_cast<double>(out[4800 + 624]);
+    const double second = static_cast<double>(out[4800 + 1008]);
+    CHECK(first == doctest::Approx(.4 * .5).epsilon(.15));
+    CHECK(second == doctest::Approx(.4 * -.35).epsilon(.15));
+    // The tone keeps ringing after the recording ends, then decays.
+    const auto energy = [&](std::size_t from, std::size_t to) {
+        double sum = 0;
+        for (std::size_t i = from; i < to; ++i) sum += double(out[i]) * double(out[i]);
+        return sum;
+    };
+    CHECK(energy(36000, 40800) > 100 * energy(60000, 64800));
+    CHECK(energy(60000, 64800) > 0);
+    CHECK(energy(76800, 81600) < 1e-20);  // the room is 0.8 s long
+    CHECK(tone(out, 24000, 33600, 330, 48000) > tone(out, 24000, 33600, 1000, 48000) * 10);
+    // Deterministic, and the same program renders the same audio twice.
+    CHECK(requireValue(music::render(program)).channels == audio.channels);
+    CHECK(requireValue(music::render(r.program(source))).channels == audio.channels);
+    // Everything except the played buffer was released with the Lua state.
+    CHECK(score.bufferStats.peakBytes >= 3 * 86399 * 8);
+}
+
+TEST_CASE("buffer: a voice that plays a buffer stays offline and says so") {
+    Rig r;
+    r.context.inspectOnly = false;
+    const auto program = r.program(R"(
+        local hit = (buffer.time(0.05) * (2 * pi * 220)):sin() * buffer.linspace(1, 0, 2400)
+        local voice = instrument("Hit", hit:play(t))
+        play(voice, 0, 'C4', 1)
+    )");
+    const auto e = requireError(music::instrument(program, "Hit"));
+    CHECK(e.code == "music.buffer");
+    CHECK(e.message.find("live instrument") != std::string::npos);
+    CHECK(requireError(music::voiceSource(program, "Hit")).code == "music.buffer");
+    // Offline auditions still work, including a key and a single event.
+    const auto key = requireValue(music::renderKey(program, {60, "Hit"}));
+    CHECK(std::abs(key.channels[0][100]) > 0);
+    CHECK(requireValue(music::renderEvent(program, 0)).frames() > 0);
+    // The trace names the stage and its position input like sample().
+    const auto trace = requireValue(music::trace(program, std::size_t{0}, 4, .01));
+    const auto stage = std::find_if(trace.stages.begin(), trace.stages.end(),
+                                    [](const auto& s) { return s.op == "buffer"; });
+    REQUIRE(stage != trace.stages.end());
+    CHECK(stage->line == 3);
+    REQUIRE(stage->inputs.size() == 1);
+    CHECK(stage->inputs[0].name == "position");
+    CHECK(stage->inputs[0].unit == "s");
+    CHECK(stage->peak > .5);
+}
+
+TEST_CASE("buffer: misuse gives structured errors at the offending line") {
+    Rig r;
+    struct Case {
+        const char* source;
+        const char* code;
+        const char* text;
+    };
+    const Case cases[] = {
+        {"local x = buffer.zeros(3) + buffer.zeros(4)", "music.buffer", "same length"},
+        {"local x = buffer.zeros(3) + buffer.zeros(3):with_rate(44100)", "music.buffer",
+         "sample rates"},
+        {"local x = buffer.array({1, 0}):log()", "music.buffer", "non-finite value at index 2"},
+        {"local x = buffer.ones(2) / buffer.array({1, 0})", "music.buffer", "index 2"},
+        {"local x = buffer.array({1e300}) * 1e300", "music.buffer", "non-finite"},
+        {"local x = buffer.array({-1}):sqrt()", "music.buffer", "non-finite"},
+        {"local x = buffer.ones(2) + sine(440)", "music.buffer", "not a signal"},
+        {"emit(buffer.ones(2), 0, 1)", "music.buffer", "not a signal"},
+        {"emit(sine(440) * buffer.ones(2), 0, 1)", "music.buffer", "not a signal"},
+        {"local x = buffer.ones(2):nope()", "music.buffer", "no method 'nope'"},
+        {"local b = buffer.ones(2)\nb[1] = 3", "music.buffer", "in place"},
+        {"local x = buffer.ones(2)[1.5]", "music.buffer", "whole number"},
+        {"local x = buffer.ones(2):sub(3)", "music.buffer", "no values"},
+        {"local x = buffer.array({1, 0/0})", "music.buffer", "finite numbers"},
+        {"local x = buffer.array({1, 'a'})", "music.buffer", "finite numbers"},
+        {"local x = buffer.array({})", "music.buffer", "at least one"},
+        {"local x = buffer.zeros(0)", "music.arguments", "count"},
+        {"local x = buffer.zeros(1.5)", "music.arguments", "count"},
+        {"local x = buffer.zeros(1e12)", "music.limit", "too many values"},
+        {"local x = buffer.arange(1, 1)", "music.buffer", "empty"},
+        {"local x = buffer.arange(0, 1, 0)", "music.buffer", "nonzero"},
+        {"local x = buffer.rfft(buffer.zeros(5000000))", "music.limit", "4194304"},
+        {"local x = buffer.ones(10):resample(500000)", "music.buffer", "1/8 to 8"},
+        {"local x = buffer.rfft(buffer.ones(8)):sum()", "music.buffer", "real buffer"},
+        {"local x = buffer.rfft(buffer.ones(8))[1]", "music.buffer", "two parts"},
+        {"local x = buffer.ones(8):real()", "music.buffer", "complex bins"},
+        {"local x = buffer.zeros(4):normalize()", "music.buffer", "silent"},
+        {"local x = buffer.input()", "music.input", "audio input"},
+        {"local x = buffer.irfft(buffer.ones(4))", "music.buffer", "complex bins"},
+        {"local x = buffer.istft({buffer.ones(4), buffer.ones(4)}, 2)", "music.buffer",
+         "complex frames"},
+        {"local x = buffer.stft(buffer.ones(100), 15, 4)", "music.arguments", "even"},
+        {"local x = buffer.stft(buffer.ones(100), 16, 9)", "music.arguments", "hop"},
+        {"local x = buffer.interp(buffer.ones(2), buffer.array({1, 1}), buffer.ones(2))",
+         "music.buffer", "increase strictly"},
+        {"emit(buffer.rfft(buffer.ones(8)):play(t), 0, 1)", "music.buffer", "cannot be played"},
+        {"local x = buffer.ones(8):clip(1, 0)", "music.buffer", "low <= high"},
+        {"local x = buffer.ones(9):table()", "", ""},
+        {"local x = buffer.ones(70000):table()", "music.limit", "65536"},
+    };
+    for (const auto& c : cases) {
+        CAPTURE(c.source);
+        const std::string text = std::string("\n") + c.source + "\nreport('done', true)";
+        auto result = music::compile(text, r.context);
+        if (!*c.code) {
+            CHECK(static_cast<bool>(result));
+            continue;
+        }
+        REQUIRE_FALSE(static_cast<bool>(result));
+        const auto& e = result.error();
+        CHECK(e.code == c.code);
+        CHECK(e.message.find(c.text) != std::string::npos);
+        if (e.code != "music.input") {
+            REQUIRE(e.loc.has_value());
+            CHECK(e.loc->line >= 2);
+        }
+        CHECK_FALSE(e.hint.empty());
+    }
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+TEST_CASE("buffer: memory and work stay bounded under abuse and nothing leaks") {
+    Rig r;
+    const auto baseline = music::detail::liveBufferBytes();
+    {
+        // Dropped garbage is collected when the live limit is reached.
+        const auto p = r.program(R"(
+            local x
+            for i = 1, 30 do x = buffer.zeros(2000000) + i end
+            report("last", x[1])
+        )");
+        CHECK(scalar(p.score().report, "last") == 30);
+        CHECK(p.score().bufferStats.collections > 0);
+        CHECK(p.score().bufferStats.peakBytes <= music::kBufferBytes);
+        CHECK(music::detail::liveBufferBytes() == baseline);
+    }
+    // Buffers that stay reachable cannot exceed the limit.
+    auto e = r.error(R"(
+        local keep = {}
+        for i = 1, 40 do keep[i] = buffer.zeros(4000000) end
+    )");
+    CHECK(e.code == "music.limit");
+    CHECK(e.message.find("128 MiB") != std::string::npos);
+    CHECK(music::detail::liveBufferBytes() == baseline);
+    // The cumulative work limit stops repeated large operations.
+    e = r.error(R"(
+        local x = buffer.zeros(1000000)
+        for i = 1, 1000 do x = x:sub(1, -2):pad(1) end
+    )");
+    CHECK(e.code == "music.limit");
+    CHECK(e.message.find("work limit") != std::string::npos);
+    CHECK(music::detail::liveBufferBytes() == baseline);
+    // Many tiny operations spend Lua instructions as well as buffer work.
+    e = r.error(R"(
+        local x = buffer.ones(1)
+        while true do x = x + 1 end
+    )");
+    CHECK(e.code == "music.limit");
+    // Large FFT convolutions are charged before they start.
+    e = r.error(R"(
+        local x = buffer.ones(2000000)
+        for i = 1, 100 do local y = buffer.convolve(x, x:sub(1, 1000000)) end
+    )");
+    CHECK(e.code == "music.limit");
+    // A Lua error in the middle of buffer work releases everything.
+    e = r.error(R"(
+        local a = buffer.normal(100000, 1)
+        local frames = buffer.stft(a, 1024, 256)
+        error("stop here")
+    )");
+    CHECK(e.message.find("stop here") != std::string::npos);
+    CHECK(music::detail::liveBufferBytes() == baseline);
+    // Played buffers are limited and live exactly as long as the program.
+    r.context.inspectOnly = false;
+    e = r.error(R"(
+        for i = 1, 65 do emit(buffer.full(10, i):play(t), 0, 1) end
+    )");
+    CHECK(e.code == "music.limit");
+    CHECK(e.message.find("64") != std::string::npos);
+    {
+        const auto p = r.program("emit(buffer.ones(1000):play(t), 0, 1)");
+        CHECK(music::detail::liveBufferBytes() == baseline + 8000);
+    }
+    CHECK(music::detail::liveBufferBytes() == baseline);
+}
+
+TEST_CASE("buffer: cancellation stops buffer work") {
+    Rig r;
+    int calls = 0;
+    const std::function<bool()> stop = [&] { return ++calls > 3; };
+    const auto e = requireError(music::compile(R"(
+        local x = buffer.zeros(10)
+        for i = 1, 10 do x = x + 1 end
+        report("x", x[1])
+    )",
+                                               r.context, stop));
+    CHECK(e.code == "job.cancelled");
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+// The second example of skill/guides/music-buffers.md, verbatim.
+constexpr auto kSpectralEdit =
+    R"(-- Keep the low, strong partials of a recording and let the rest go.
+local x = buffer.input(0)
+local size, hop = 2048, 512
+local freqs = buffer.rfftfreq(size, x:rate())
+local function below(hz) return function(F) return F * freqs:lt(hz) end end
+local function gate(level) return function(F) return F * F:abs():gt(level) end end
+local function chain(...)
+    local steps = {...}
+    return function(F)
+        for _, step in ipairs(steps) do F = step(F) end
+        return F
+    end
+end
+local edit = chain(below(1800), gate(0.5))
+local frames = buffer.stft(x, size, hop)
+for i, F in ipairs(frames) do frames[i] = edit(F) end
+local y = buffer.istft(frames, hop, #x):resample(sample_rate)
+report("edit", {frames = #frames, seconds = y:seconds(), peak = y:peak()})
+emit(y:play(t), 0, beat_at(y:seconds()), 1)
+)";
+
+TEST_CASE("buffer: the guide's spectral edit plays a recording at another rate") {
+    Rig r;
+    r.context.inspectOnly = false;
+    std::vector<float> mono(44100);
+    for (std::size_t i = 0; i < mono.size(); ++i) {
+        const double s = double(i) / 44100;
+        mono[i] = static_cast<float>(.4 * std::sin(2 * kPi * 440 * s) +
+                                     .2 * std::sin(2 * kPi * 5000 * s) +
+                                     .0005 * std::sin(2 * kPi * 900 * s));
+    }
+    r.context.input = recording(44100, mono);
+    const auto program = r.program(kSpectralEdit);
+    const auto& edit = *program.score().report.find("edit");
+    CHECK(num(*edit.find("frames")) == 88);
+    CHECK(num(*edit.find("seconds")) == doctest::Approx(1));
+    REQUIRE(program.score().buffers.size() == 1);
+    CHECK(program.score().buffers[0].sampleRate == 48000);
+    CHECK(program.score().buffers[0].frames == 48000);
+    const auto audio = requireValue(music::render(program));
+    const auto& out = audio.channels[0];
+    // 0.1 s to 0.9 s: whole cycles of every tone at 48 kHz.
+    CHECK(tone(out, 4800, 43200, 440, 48000) == doctest::Approx(.2).epsilon(.02));
+    CHECK(tone(out, 4800, 43200, 5000, 48000) < 1e-4);  // above the cut
+    CHECK(tone(out, 4800, 43200, 900, 48000) < 1e-5);   // below the gate
+    CHECK(tone(mono, 4410, 39690, 900, 44100) > 2e-4);
+}
+
+TEST_CASE("buffer: the guide's short examples compile and sound at any score rate") {
+    for (const double rate : {44100., 48000., 96000.}) {
+        Rig r;
+        r.context.inspectOnly = false;
+        r.context.sampleRate = rate;
+        const auto audio = r.hear(R"(
+local span = buffer.time(0.3)
+local hit = (span * (2 * pi * 220)):sin() * buffer.linspace(1, 0, #span)
+emit(hit:play(t), 0, beat_at(hit:seconds()), 0.8)
+emit(stereo(hit:play(t * 0.5), hit:play(hit:seconds() - t)), 1, 1)
+)");
+        CHECK(tone(audio.channels[0], 0, std::size_t(.2 * rate), 220, rate) > .1);
+        // Backwards on the right: the loudest end of the hit comes last.
+        const auto& right = audio.channels[1];
+        const auto start = std::size_t(.5 * rate);
+        CHECK(std::abs(right[start + std::size_t(.29 * rate)]) >
+              std::abs(right[start + std::size_t(.01 * rate)]));
+    }
+    Rig r;
+    std::vector<float> mono(4800, .25f);
+    r.context.input = recording(24000, mono);
+    const auto out = r.report(R"(
+        local x = buffer.input()
+        local F = buffer.rfft(x:sub(1, 1024))
+        local freqs = buffer.rfftfreq(1024, x:rate())
+        report("tilt", #(F * (1 - freqs / x:rate())), buffer.complex(F:abs()):is_complex() and 1 or 0)
+    )");
+    close(field(out, "tilt"), {513, 1});
+}

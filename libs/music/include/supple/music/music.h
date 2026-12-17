@@ -24,6 +24,11 @@ inline constexpr std::string_view kLanguage = "lua/1";
 
 inline constexpr std::size_t kPartLimit = 4096;  // notes and controls, separately
 inline constexpr std::size_t kCurveLimit = 1024;
+// Numerical buffers in the score (ADR-0150). Live native memory, the sum of
+// charged work units and the number of distinct buffers a voice may play.
+inline constexpr std::size_t kBufferBytes = 128 * 1024 * 1024;
+inline constexpr std::uint64_t kBufferWork = 600000000;
+inline constexpr std::size_t kBufferPlays = 64;
 struct Automation {
     double minimum, maximum;
     std::string unit;                    // the lane's physical unit
@@ -143,6 +148,22 @@ struct VoiceCost {
     std::size_t nodes = 0;  // weighted work per frame, including harmonic bands
     std::uint64_t samples = 0;
 };
+// A computed buffer that at least one voice plays, in order of first use.
+// Offline only: a voice that plays one cannot become a live instrument.
+struct BufferUse {
+    int line = 0;  // the first b:play(position) of this buffer
+    std::int64_t frames = 0;
+    double sampleRate = 0;
+    double peak = 0, rms = 0;
+    bool operator==(const BufferUse&) const = default;
+};
+struct BufferStats {
+    std::uint64_t work = 0;       // charged units, at most kBufferWork
+    std::size_t created = 0;      // buffers produced, including garbage
+    std::size_t peakBytes = 0;    // most native buffer bytes alive at once
+    std::size_t collections = 0;  // full collections forced by the memory limit
+    bool operator==(const BufferStats&) const = default;
+};
 // The controller names and grouped lane ids used by part_controls() and the editor.
 const char* controlKindName(midi::ControlKind kind);
 std::string controllerLane(const midi::Control& point);
@@ -191,6 +212,8 @@ struct Score {
     std::vector<CurvePoint> curve;  // local automation points, mutually exclusive with notes
     std::uint64_t work = 0;
     std::vector<VoiceCost> costs;  // descending node samples
+    std::vector<BufferUse> buffers;
+    BufferStats bufferStats;
     double master = 1;
     std::optional<int> hitCount;
     std::optional<WordEdit> wordEdit;

@@ -80,6 +80,10 @@ int node(lua_State* L, Node n) {
 int signal(lua_State* L, int index) {
     if (lua_type(L, index) == LUA_TNUMBER) return node(L, {Op::Number, -1, -1, number(L, index)});
     if (auto* id = static_cast<int*>(luaL_testudata(L, index, kSignal))) return *id;
+    if (luaL_testudata(L, index, kBufferType)) {
+        builder(L).errorHint = "play a buffer as a signal with b:play(position), e.g. b:play(t)";
+        return fail(L, "music.buffer", "a buffer is data, not a signal");
+    }
     return luaL_argerror(L, index, "expected a signal or number, e.g. sine(pitch)");
 }
 int pushSignal(lua_State* L, int id) {
@@ -356,6 +360,7 @@ int initialize(lua_State* L) {
     bindInput(L);
     bindPart(L);
     bindReport(L);
+    bindBuffers(L);
     return 0;
 }
 
@@ -450,6 +455,7 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
         lua_sethook(L, nullptr, 0, 0);
     }
     if (status != LUA_OK) return diagnostic(L, b, status);
+    score.bufferStats = {b.bufferWork, b.buffersCreated, b.bufferLedger->peak, b.bufferCollections};
     if (!c.recall)
         for (const auto& [key, value] : c.controls) {
             if (std::none_of(score.controls.begin(), score.controls.end(),
