@@ -364,7 +364,9 @@ TEST_CASE("music component: rotated state is heard in turn on keys and in the sc
     CHECK(furthest(played, at + 1, played, span, at) > .01);
     CHECK(furthest(played, at + 2, played, span, at) > .01);
     const auto& left = played[0];
-    const double v0 = left[at], v1 = left[at + 1], v2 = left[at + 2];
+    const double v0 = static_cast<double>(left[at]);
+    const double v1 = static_cast<double>(left[at + 1]);
+    const double v2 = static_cast<double>(left[at + 2]);
     CAPTURE(v0);
     CAPTURE(v1);
     CAPTURE(v2);
