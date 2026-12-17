@@ -215,6 +215,26 @@ TEST_CASE("music: useful diagnostics, bad signals and cancellation") {
     CHECK(requireError(music::compile(glass, rig.context)).code == "music.control");
 }
 
+TEST_CASE("music: a Lua string may hold exactly 4096 bytes, never one more") {
+    Rig r;
+    // Lua's own string header is not charged against the 4096 bytes: a
+    // literal or a concatenation result may be exactly that long.
+    const std::string literal = "local s = '" + std::string(4096, 'x') + "'\n";
+    const std::string uses = "assert(#s == 4096) note(0,60,1)";
+    CHECK(r.program(literal + uses).score().events.size() == 1);
+    CHECK(r.program("local s='x' for i=1,12 do s=s..s end " + uses).score().events.size() == 1);
+    for (const std::string& code :
+         {"local s = '" + std::string(4097, 'x') + "'",
+          std::string("local s='x' for i=1,12 do s=s..s end s=s..'y'"),
+          std::string("local s='x' for i=1,12 do s=s..s end local t=s..s..s..s")}) {
+        CAPTURE(code.size());
+        const auto e = requireError(music::compile(code + " note(0,60,1)", r.context));
+        CHECK(e.code == "music.memory");
+        CHECK(e.message == "a Lua string would exceed 4096 bytes");
+        CHECK(e.hint.find("at most 4096 bytes") != std::string::npos);
+    }
+}
+
 TEST_CASE("music: source locations and explicit controls survive pathological input") {
     Rig r;
     const auto e = requireError(music::compile("\n\nwhile true do end", r.context));

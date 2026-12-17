@@ -528,7 +528,7 @@ voice that also calls `sample` needs the separate recording.
 | Resource | Bound per program |
 | --- | --- |
 | UTF-8 source | 1 to 65,536 bytes, no NUL |
-| Lua | 8 MiB, at most 4 KiB per string allocation, 2 million VM instructions |
+| Lua | 8 MiB, strings of at most 4096 bytes, 2 million VM instructions |
 | Table scans | 4,194,304 total allocated slots visited by the bindings, including holes and deleted entries |
 | Controls and named instruments | 64 controls, 32 instruments, names of 1 to 64 UTF-8 bytes |
 | Signal graph | 32,768 constructed nodes in addition to built-in inputs, 1,024 per lowered voice, 131,072 across voices |
@@ -540,6 +540,21 @@ voice that also calls `sample` needs the separate recording.
 | Audio render | 1 to 12 million frames and at most 800 million node samples |
 | Buffers | 128 MiB live (`kBufferBytes`), 600 million work units (`kBufferWork`), 64 played buffers (`kBufferPlays`); see [budgets](music-buffers.md#budgets) |
 | Components | 4096 bytes of text, 1–4 inputs, 16 fields, 128 instructions, 32 levels of nesting; see [limits](music-components.md#limits) |
+
+The string limit counts the bytes a script can see (`#s`), not Lua's own
+bookkeeping. The allocator refuses to create any string object larger than
+the vendored Lua 5.4 `sizelstring(4096)`: its `TString` header, measured
+from this build's layout in `libs/music/src/lua_string.cpp`, plus 4096
+bytes and the terminating NUL. Every string Lua creates is checked once,
+including literals in the source, each concatenation result (`a..b..c`
+builds one fresh string) and number conversions, so a 4096-byte literal,
+including the canonical text of a 4096-byte component written by
+`voiceSource`, compiles, and no string can grow past 4096 bytes one
+instruction at a time. Exceeding it fails with `music.memory`, "a Lua
+string would exceed 4096 bytes", and the hint "split long phrases by
+section and keep each string at most 4096 bytes". Every string also counts
+against the 8 MiB budget, whose exhaustion reports "music code exceeded
+its 8 MiB Lua memory budget".
 
 The cost of an event is its rendered frame count including release multiplied
 by the weighted count of nodes in its lowered graph. `instrument_nodes`

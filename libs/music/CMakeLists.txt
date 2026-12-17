@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Supple Audio
 supple_add_library(music-code
-  SOURCES src/compile.cpp src/table_slots.cpp src/score.cpp src/words.cpp src/word_edit.cpp src/stage_edit.cpp src/harmonic_edit.cpp src/edits.cpp src/controllers.cpp src/midi_lanes.cpp src/phrase.cpp src/part.cpp src/input.cpp src/harmonics.cpp src/curve.cpp src/report.cpp src/render.cpp src/trace.cpp src/instrument.cpp src/voice_source.cpp src/buffer.cpp src/component.cpp src/component_lua.cpp
+  SOURCES src/compile.cpp src/table_slots.cpp src/score.cpp src/words.cpp src/word_edit.cpp src/stage_edit.cpp src/harmonic_edit.cpp src/edits.cpp src/controllers.cpp src/midi_lanes.cpp src/phrase.cpp src/part.cpp src/input.cpp src/harmonics.cpp src/curve.cpp src/report.cpp src/render.cpp src/trace.cpp src/instrument.cpp src/voice_source.cpp src/buffer.cpp src/component.cpp src/component_lua.cpp src/lua_string.cpp
   DEPS supple::notation supple::timeline supple::audio-file supple::core-json
   PRIVATE_DEPS supple::lua supple::lua-source supple::core-analysis supple::product-info)
 # Use the same restricted C++ functions offline and inside live scripts.

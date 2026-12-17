@@ -137,8 +137,11 @@ void* allocate(void* data, void* ptr, size_t old, size_t size) {
         return nullptr;
     }
     // One concatenation, conversion or comparison is one Lua instruction.
-    // Bound its cost too. For a fresh object Lua supplies its type tag.
-    if (!ptr && old == LUA_TSTRING && size > 4096) {
+    // Bound its cost too: every new string, including each concatenation
+    // result, is created fresh, and for a fresh object Lua supplies its type
+    // tag. The cap is the payload limit plus Lua's own exact header.
+    static const std::size_t kStringBlock = luaStringAllocation(kLuaStringBytes);
+    if (!ptr && old == LUA_TSTRING && size > kStringBlock) {
         static_cast<Builder*>(data)->stringLimit = true;
         return nullptr;
     }
@@ -368,8 +371,8 @@ int initialize(lua_State* L) {
 Error diagnostic(lua_State* L, const Builder& b, int status) {
     if (b.sourceError) return *b.sourceError;
     if (status == LUA_ERRMEM && b.stringLimit)
-        return Error("music.memory", "a Lua string allocation exceeded 4 KiB", "/source",
-                     "split long phrases by section and keep strings below 4 KiB");
+        return Error("music.memory", "a Lua string would exceed 4096 bytes", "/source",
+                     "split long phrases by section and keep each string at most 4096 bytes");
     if (status == LUA_ERRMEM)
         return Error("music.memory", "music code exceeded its 8 MiB Lua memory budget", "/source",
                      "reuse expressions and keep large buffers out of the score");

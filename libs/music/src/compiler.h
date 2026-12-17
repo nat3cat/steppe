@@ -107,6 +107,10 @@ std::vector<std::int64_t> rings(const midi::Sequence& seq);
 inline Builder& builder(lua_State* L) { return **static_cast<Builder**>(lua_getextraspace(L)); }
 int line(lua_State* L);
 std::size_t tableSlots(lua_State* state, int index);
+// Bytes Lua's allocator is asked for when it creates a string of `length`
+// bytes: the vendored TString header, the payload and its NUL.
+std::size_t luaStringAllocation(std::size_t length);
+constexpr std::size_t kLuaStringBytes = 4096;  // longest Lua string a program can make
 void chargeTable(lua_State* L, int index);
 int fail(lua_State* L, const char* code, const char* message);
 int fail(lua_State* L, Error error);

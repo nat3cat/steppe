@@ -12,6 +12,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 
 using namespace supple;
 
@@ -304,6 +305,60 @@ TEST_CASE("music component: a portable voice declares only what it runs and rebu
     const auto b = requireValue(music::renderKey(copy, key));
     CHECK(peak(a) > .01);
     CHECK(a.channels == b.channels);
+}
+
+TEST_CASE("music component: 4096 bytes of canonical text survive a voice round trip") {
+    // Canonical text of exactly `size` bytes (head, locals, tail), and a
+    // compact spelling of the same component that is much shorter.
+    const auto declaration = [](std::size_t size) {
+        const std::string head = "struct Long : Processor {\n    double process(double in) {\n";
+        const std::string tail = "        return in;\n    }\n};\n";
+        const std::string open = "        const double ", close = " = in;\n";
+        std::string full = head, compact = "struct Long:Processor{double process(double in){";
+        std::size_t room = size - head.size() - tail.size();
+        const std::size_t fixed = open.size() + close.size();
+        for (int i = 0; room > 0; ++i) {
+            std::size_t len = std::min<std::size_t>(63, room - fixed);
+            if (room - (fixed + len) > 0 && room - (fixed + len) < fixed + 8)
+                len = (room - 2 * fixed) / 2;
+            std::string local = "q" + std::to_string(i);
+            local += std::string(len - local.size(), 'x');
+            full += open + local + close;
+            compact += "const double " + local + "=in;";
+            room -= fixed + len;
+        }
+        return std::pair{full + tail, compact + "return in;}};"};
+    };
+    const auto [full, compact] = declaration(4096);
+    REQUIRE(full.size() == 4096);
+    REQUIRE(compact.size() < 4096);
+    const std::string voice = "local v = instrument('Long', long(saw(pitch)) * .3)\n";
+    Rig rig;
+    // The full text read straight from the program is a 4096-byte Lua string.
+    const auto direct = rig.program("local long = component [[" + full + "]]\n" + voice);
+    const auto compactProgram = rig.program("local long = component [[" + compact + "]]\n" + voice);
+    const auto live = requireValue(music::instrument(compactProgram));
+    CHECK(requireValue(music::instrument(direct)).id == live.id);
+    // voiceSource writes the 4096-byte canonical text as one quoted literal.
+    const auto source = requireValue(music::voiceSource(compactProgram));
+    CAPTURE(source);
+    CHECK(source.find("q0") != std::string::npos);
+    Rig song;
+    const auto copy = song.program(source);
+    const auto again = requireValue(music::instrument(copy));
+    CHECK(again.id == live.id);
+    CHECK(again.source == live.source);
+    CHECK(requireValue(music::voiceSource(copy)) == source);
+    // One canonical byte more is refused by the component checker, and a
+    // 4097-byte Lua string by the compiler, whatever builds it.
+    const auto [over, overCompact] = declaration(4097);
+    REQUIRE(overCompact.size() < 4096);
+    const auto grows = refused(rig, "local long = component [[" + overCompact + "]]\n" + voice);
+    CHECK(grows.code == "music.component");
+    CHECK(grows.message.find("4096-byte limit") != std::string::npos);
+    const auto big = refused(rig, "local long = component('" + std::string(4097, ' ') + "')\n");
+    CHECK(big.code == "music.memory");
+    CHECK(big.message == "a Lua string would exceed 4096 bytes");
 }
 
 TEST_CASE("music component: the trace names the processor, its inlets and its sound") {
