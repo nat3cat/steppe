@@ -655,6 +655,89 @@ TEST_CASE("buffer: memory and work stay bounded under abuse and nothing leaks") 
     CHECK(music::detail::liveBufferBytes() == baseline);
 }
 
+TEST_CASE("buffer: statistics of huge values stay exact or are refused cleanly") {
+    Rig r;
+    const auto out = r.report(R"(
+        local big = buffer.full(4, 1e200)
+        local info = big:info()
+        report("info", info.peak, info.rms)
+        report("stats", big:rms(), big:mean(), big:std(), big:var(), big:peak())
+        local edge = buffer.full(2, 1e308)
+        report("edge", edge:mean(), edge:rms(), edge:info().rms)
+        report("spread", buffer.array({1e200, -1e200}):std(), buffer.array({3e300, 1e300}):mean())
+        local X = buffer.complex(buffer.full(3, 3e200), buffer.full(3, 4e200))
+        report("complex", X:info().peak, X:info().rms)
+        report("tiny", buffer.array({5e-324, 0, -5e-324}):normalize():table())
+    )");
+    close(field(out, "info"), {1e200, 1e200}, 1e186);
+    close(field(out, "stats"), {1e200, 1e200, 0, 0, 1e200}, 1e186);
+    close(field(out, "edge"), {1e308, 1e308, 1e308}, 1e294);
+    close(field(out, "spread"), {1e200, 2e300}, 1e287);
+    close(field(out, "complex"), {5e200, 5e200}, 1e187);
+    close(field(out, "tiny"), {1, 0, -1});
+
+    struct Case {
+        const char* source;
+        const char* code;
+        const char* text;
+    };
+    const Case cases[] = {
+        {"local x = buffer.full(2, 1e308):sum()", "music.buffer", "too large"},
+        {"local x = buffer.array({1e200, -1e200}):var()", "music.buffer", "too large"},
+        {"local x = buffer.complex(buffer.full(2, 1.7e308), buffer.full(2, 1.7e308)):info()",
+         "music.buffer", "too large"},
+        // A frame of huge samples overflows its bins, as buffer.rfft would.
+        {"local x = buffer.stft(buffer.full(64, 1e308), 16, 8)", "music.buffer",
+         "buffer.stft frame 1 produced a non-finite value"},
+        {"local x = buffer.rfft(buffer.full(16, 1e308))", "music.buffer", "non-finite"},
+        // istft keeps stft's frame size limit and the per-buffer value limit.
+        {"local F = buffer.complex(buffer.zeros(32770))\n"
+         "local x = buffer.istft({F, F}, 2)",
+         "music.limit", "65536"},
+        {"local F = buffer.complex(buffer.zeros(32769))\nlocal t = {}\n"
+         "for i = 1, 16384 do t[i] = F end\nlocal x = buffer.istft(t, 32768)",
+         "music.limit", "too many values"},
+    };
+    for (const auto& c : cases) {
+        CAPTURE(c.source);
+        const auto e = r.error(c.source);
+        CHECK(e.code == c.code);
+        CHECK(e.message.find(c.text) != std::string::npos);
+        CHECK_FALSE(e.hint.empty());
+    }
+    CHECK(music::detail::liveBufferBytes() == 0);
+
+    // Played buffers record finite statistics in the score (and its JSON).
+    r.context.inspectOnly = false;
+    const auto program = r.program(R"(
+        emit(buffer.full(100, 1e200):play(t) * 1e-200, 0, 1)
+        emit(buffer.array({3e300, -4e300, 0, 0}):play(t) * 1e-300, 1, 1)
+    )");
+    const auto& score = program.score();
+    REQUIRE(score.buffers.size() == 2);
+    CHECK(score.buffers[0].peak == doctest::Approx(1e200));
+    CHECK(score.buffers[0].rms == doctest::Approx(1e200));
+    CHECK(score.buffers[1].peak == doctest::Approx(4e300));
+    CHECK(score.buffers[1].rms == doctest::Approx(2.5e300));
+    for (const auto& b : score.buffers) CHECK((std::isfinite(b.peak) && std::isfinite(b.rms)));
+}
+
+TEST_CASE("buffer: stft and istft of every frame size class round-trip within their charges") {
+    Rig r;
+    // 1022 = 2 * 7 * 73: a size PocketFFT may run through Bluestein's path.
+    const auto out = r.report(R"(
+        local x = buffer.normal(6000, 5)
+        local result = {}
+        for _, size in ipairs({16, 1022, 1024, 4096}) do
+            local frames = buffer.stft(x, size, size // 4)
+            result[#result + 1] = (buffer.istft(frames, size // 4, #x) - x):peak()
+        end
+        report("errors", result)
+    )");
+    for (const double e : field(out, "errors")) CHECK(e < 1e-9);
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
 TEST_CASE("buffer: cancellation stops buffer work") {
     Rig r;
     int calls = 0;

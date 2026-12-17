@@ -497,22 +497,30 @@ int isComplex(lua_State* L) {
     return 1;
 }
 
-struct Summary {
-    double sum = 0, sumSquares = 0, min = 0, max = 0, peak = 0;
-    std::size_t argmin = 0, argmax = 0;
+// Peak magnitude and RMS. Each magnitude is divided by the peak before it
+// is squared, so a buffer of 1e200 has an RMS of 1e200 rather than an
+// overflowed sum, and the RMS never exceeds the peak. Real buffers are
+// finite, so only a complex magnitude (hypot of two huge parts) can fail.
+struct Level {
+    double peak = 0, rms = 0;
 };
-Summary summarize(const BufferData& d) {
-    Summary s;
-    s.min = s.max = d.values[0];
-    for (std::size_t i = 0; i < d.values.size(); ++i) {
-        const double v = d.values[i];
-        s.sum += v;
-        s.sumSquares += v * v;
-        if (v < s.min) s.min = v, s.argmin = i;
-        if (v > s.max) s.max = v, s.argmax = i;
-        s.peak = std::max(s.peak, std::abs(v));
-    }
-    return s;
+double magnitude(const BufferData& d, std::size_t i) {
+    return d.complex ? std::hypot(d.values[2 * i], d.values[2 * i + 1]) : std::abs(d.values[i]);
+}
+bool level(const BufferData& d, Level& out) {
+    const std::size_t n = d.size();
+    double peak = 0;
+    for (std::size_t i = 0; i < n; ++i) peak = std::max(peak, magnitude(d, i));
+    if (!std::isfinite(peak)) return false;
+    double squares = 0;
+    if (peak > 0)
+        for (std::size_t i = 0; i < n; ++i) {
+            const double r = magnitude(d, i) / peak;
+            squares += r * r;
+        }
+    out.peak = peak;
+    out.rms = peak > 0 ? std::min(peak, peak * std::sqrt(squares / static_cast<double>(n))) : 0;
+    return std::isfinite(out.rms);
 }
 
 int statistic(lua_State* L) {
@@ -520,50 +528,70 @@ int statistic(lua_State* L) {
     const int kind = static_cast<int>(lua_tointeger(L, lua_upvalueindex(1)));
     arity(L, 1, 1, "use b:sum(), b:mean(), b:peak() and so on");
     const auto* d = real(L, 1);
-    admit(L, static_cast<double>(d->size()), 0);
-    const auto s = summarize(*d);
-    const double n = static_cast<double>(d->size());
-    const double mean = s.sum / n;
-    double var = 0;
-    if (kind == Var || kind == Std) {
-        for (const double v : d->values) var += (v - mean) * (v - mean);
-        var /= n;
+    const auto& v = d->values;
+    const std::size_t size = v.size();
+    const double n = static_cast<double>(size);
+    admit(L, 3 * n, 0);
+    double min = v[0], max = v[0], peak = 0, sum = 0;
+    std::size_t argmin = 0, argmax = 0;
+    for (std::size_t i = 0; i < size; ++i) {
+        if (v[i] < min) min = v[i], argmin = i;
+        if (v[i] > max) max = v[i], argmax = i;
+        peak = std::max(peak, std::abs(v[i]));
+        sum += v[i];
+    }
+    // Mean, RMS and variance work in units of the peak, so they stay exact
+    // where the plain sum of values or of squares would overflow.
+    double scaledMean = 0, scaledSquares = 0, scaledVar = 0;
+    if (peak > 0) {
+        for (const double x : v) {
+            scaledMean += x / peak;
+            scaledSquares += (x / peak) * (x / peak);
+        }
+        scaledMean /= n;
+        scaledSquares /= n;
+        if (kind == Var || kind == Std) {
+            for (const double x : v) scaledVar += (x / peak - scaledMean) * (x / peak - scaledMean);
+            scaledVar /= n;
+        }
     }
     double result = 0;
     switch (kind) {
         case Sum:
-            result = s.sum;
+            result = sum;
             break;
         case Mean:
-            result = mean;
+            result = std::clamp(peak * scaledMean, min, max);
             break;
         case Min:
-            result = s.min;
+            result = min;
             break;
         case Max:
-            result = s.max;
+            result = max;
             break;
         case Peak:
-            result = s.peak;
+            result = peak;
             break;
         case Rms:
-            result = std::sqrt(s.sumSquares / n);
+            result = std::min(peak, peak * std::sqrt(scaledSquares));
             break;
         case Var:
-            result = var;
+            result = peak * std::sqrt(scaledVar);
+            result *= result;
             break;
         case Std:
-            result = std::sqrt(var);
+            result = peak * std::sqrt(scaledVar);
             break;
         case Argmin:
-            lua_pushinteger(L, static_cast<lua_Integer>(s.argmin + 1));
+            lua_pushinteger(L, static_cast<lua_Integer>(argmin + 1));
             return 1;
         default:
-            lua_pushinteger(L, static_cast<lua_Integer>(s.argmax + 1));
+            lua_pushinteger(L, static_cast<lua_Integer>(argmax + 1));
             return 1;
     }
     if (!std::isfinite(result))
-        return misuse(L, "the statistic overflowed", "scale the buffer down first");
+        return refuse(L, "music.buffer", "the statistic is too large to represent",
+                      "scale the buffer down first, e.g. b / b:peak()");
     lua_pushnumber(L, result);
     return 1;
 }
@@ -584,14 +612,11 @@ int dot(lua_State* L) {
 int info(lua_State* L) {
     arity(L, 1, 1, "use b:info()");
     const auto* d = check(L, 1);
-    admit(L, static_cast<double>(d->values.size()), 0);
-    double peak = 0, squares = 0;
-    for (std::size_t i = 0; i < d->size(); ++i) {
-        const double v =
-            d->complex ? std::hypot(d->values[2 * i], d->values[2 * i + 1]) : d->values[i];
-        peak = std::max(peak, std::abs(v));
-        squares += v * v;
-    }
+    admit(L, 2. * static_cast<double>(d->values.size()), 0);
+    Level stats;
+    if (!level(*d, stats))
+        return refuse(L, "music.buffer", "b:info() magnitudes are too large to represent",
+                      "scale the bins down first, e.g. X / X:abs():peak()");
     lua_createtable(L, 0, 6);
     lua_pushinteger(L, static_cast<lua_Integer>(d->size()));
     lua_setfield(L, -2, "length");
@@ -601,9 +626,9 @@ int info(lua_State* L) {
     lua_setfield(L, -2, "seconds");
     lua_pushboolean(L, d->complex);
     lua_setfield(L, -2, "complex");
-    lua_pushnumber(L, peak);
+    lua_pushnumber(L, stats.peak);
     lua_setfield(L, -2, "peak");
-    lua_pushnumber(L, std::isfinite(squares) ? std::sqrt(squares / double(d->size())) : 0.);
+    lua_pushnumber(L, stats.rms);
     lua_setfield(L, -2, "rms");
     return 1;
 }
@@ -941,11 +966,11 @@ int normalize(lua_State* L) {
     for (const double v : d->values) peak = std::max(peak, std::abs(v));
     if (peak == 0)
         return misuse(L, "cannot normalize a silent buffer", "check that the buffer has signal");
-    const double gain = target / peak;
+    // Divide by the peak first: a subnormal peak would overflow target / peak.
     Builder* b = &builder(L);
     return produce(L, "normalize", [=](Fault&) {
         auto out = make(*b, d->size(), d->rate, false);
-        for (std::size_t i = 0; i < d->size(); ++i) out->values[i] = d->values[i] * gain;
+        for (std::size_t i = 0; i < d->size(); ++i) out->values[i] = d->values[i] / peak * target;
         return out;
     });
 }
@@ -1063,6 +1088,26 @@ int concat(lua_State* L) {
 
 double fftWork(double n) { return 6 * n * std::max(1., std::ceil(std::log2(n))) + 4 * n; }
 constexpr double kFftMax = 1 << 22;
+constexpr std::size_t kFrameMax = 65536;
+
+// Bytes one RealFft transform of n points holds at its peak, beyond the
+// caller's own input and output. RealFft keeps 16n of scratch and, for
+// powers of two, 16n of tables. PocketFFT's real plan holds n twiddles and
+// copies the input and a work array (24n). For sizes with a large prime
+// factor it may choose Bluestein instead: a complex plan of
+// m = good_size(2n - 1) <= 2.5n points, its chirp tables and two work
+// arrays (56m + 40n), charged here whenever that choice is possible.
+double fftScratch(std::size_t n) {
+    const double s = static_cast<double>(n);
+    double bytes = 16 * s + 24 * s + ((n & (n - 1)) == 0 ? 16 * s : 0) + 4096;
+    std::size_t rest = n, largest = 1;
+    for (std::size_t p = 2; p * p <= rest; ++p)
+        while (rest % p == 0) rest /= p, largest = p;
+    largest = std::max(largest, rest);
+    if (n >= 50 && static_cast<double>(largest) * static_cast<double>(largest) > s)
+        bytes += 56 * 2.5 * s + 40 * s;
+    return bytes;
+}
 
 // Full complex DFT through the shared real FFT kernel: transform the real
 // and imaginary parts separately and combine them by symmetry.
@@ -1113,7 +1158,8 @@ int fft(lua_State* L) {
     const double outValues = kind == RealForward   ? 2 * (size / 2 + 1)
                              : kind == RealInverse ? size
                                                    : 2 * size;
-    admit(L, fftWork(size) * (kind <= Inverse ? 2 : 1), 8 * outValues + 128 * size);
+    admit(L, fftWork(size) * (kind <= Inverse ? 2 : 1),
+          8 * outValues + (kind <= Inverse ? 40 * size : 8 * size + 16) + fftScratch(n));
     Builder* b = &builder(L);
     return produce(L, names[kind], [=](Fault& fault) -> Data {
         if (kind == Forward || kind == Inverse) {
@@ -1189,7 +1235,8 @@ int convolve(lua_State* L) {
     const double spectral = 3 * fftWork(static_cast<double>(padded)) + 4. * double(padded);
     const bool viaFft = spectral < direct;
     admit(L, std::min(direct, spectral) + static_cast<double>(n),
-          8. * static_cast<double>(n) + (viaFft ? 96. * double(padded) : 8. * double(total)));
+          8. * static_cast<double>(n) +
+              (viaFft ? 32. * double(padded) + 16 + fftScratch(padded) : 8. * double(total)));
     Builder* b = &builder(L);
     return produce(L, "buffer.convolve", [=](Fault& fault) {
         std::vector<double> full(viaFft ? padded : total);
@@ -1306,7 +1353,7 @@ double window(std::size_t j, std::size_t size) { return dsp::kernel::hann(j, siz
 int stft(lua_State* L) {
     arity(L, 3, 3, "use buffer.stft(x, size, hop)");
     const auto* d = real(L, 1);
-    const auto size = count(L, 2, 16, 65536, "use an even frame size from 16 to 65536");
+    const auto size = count(L, 2, 16, double(kFrameMax), "use an even frame size from 16 to 65536");
     if (size % 2) return luaL_argerror(L, 2, "use an even frame size from 16 to 65536");
     const auto hop = count(L, 3, 1, static_cast<double>(size / 2), "use a hop of 1 to size/2");
     const auto frames = (d->size() + hop - 1) / hop + 1;
@@ -1315,7 +1362,8 @@ int stft(lua_State* L) {
                       "use a larger hop or a shorter signal");
     const double bins = static_cast<double>(size / 2 + 1);
     admit(L, static_cast<double>(frames) * (fftWork(double(size)) + 2. * double(size)),
-          static_cast<double>(frames) * 16 * bins + 64. * double(size));
+          static_cast<double>(frames) * 16 * bins + 16. * bins + 8. * double(size) +
+              fftScratch(size));
     lua_createtable(L, static_cast<int>(frames), 0);
     for (std::size_t k = 1; k <= frames; ++k) {
         fresh(L);
@@ -1339,12 +1387,20 @@ int stft(lua_State* L) {
                                    ? d->values[static_cast<std::size_t>(s)] * window(j, size)
                                    : 0.;
                 }
-                if (!fft.forward(frame, spectrum)) fault.set("music.buffer", "STFT failed", "");
+                if (!fft.forward(frame, spectrum)) {
+                    fault.set("music.buffer", "STFT failed", "check the frame size");
+                    break;
+                }
                 auto out = make(b, spectrum.size(), d->rate, true);
                 for (std::size_t i = 0; i < spectrum.size(); ++i) {
                     out->values[2 * i] = spectrum[i].real();
                     out->values[2 * i + 1] = spectrum[i].imag();
                 }
+                // Like produce: a frame of huge values can overflow its bins.
+                char what[48];
+                std::snprintf(what, sizeof what, "buffer.stft frame %zu", k + 1);
+                finite(*out, what, fault);
+                if (fault) break;
                 lua_rawgeti(L, -1, static_cast<lua_Integer>(k + 1));
                 static_cast<Handle*>(lua_touserdata(L, -1))->data = std::move(out);
                 lua_pop(L, 1);
@@ -1379,17 +1435,27 @@ int istft(lua_State* L) {
         lua_pop(L, 1);
     }
     if (bins < 9) return misuse(L, "the frames are too short", "use a frame size of at least 16");
+    if (bins > kFrameMax / 2 + 1)
+        return refuse(L, "music.limit", "buffer.istft frames are limited to size 65536",
+                      "use frames from buffer.stft, at most 32769 bins each");
     const auto size = 2 * (bins - 1);
     const auto hop = count(L, 2, 1, static_cast<double>(size / 2), "use the hop given to stft");
     const auto most = (frames - 1) * hop;
     const auto n = lua_isnoneornil(L, 3) ? most
                                          : count(L, 3, 1, static_cast<double>(most),
                                                  "use a length up to the last centre");
+    if (static_cast<double>(n) > kMaxValues)
+        return refuse(L, "music.limit", "buffer.istft would hold too many values",
+                      "pass a shorter length, or use fewer frames or a smaller hop");
+    // The result accumulates the windowed sum in place; only the weights,
+    // one frame and its spectrum are scratch.
     admit(L, static_cast<double>(frames) * (fftWork(double(size)) + 3. * double(size)) + double(n),
-          16. * static_cast<double>(n) + 64. * double(size));
+          16. * static_cast<double>(n) + 8. * double(size) + 16. * double(bins) + fftScratch(size));
     Builder* b = &builder(L);
     return produce(L, "buffer.istft", [=](Fault& fault) {
-        std::vector<double> sum(n), weight(n), frame(size);
+        auto out = make(*b, n, rate, false);
+        auto& sum = out->values;
+        std::vector<double> weight(n), frame(size);
         std::vector<Complex> spectrum(bins);
         dsp::RealFft fft;
         fft.prepare(size);
@@ -1399,7 +1465,10 @@ int istft(lua_State* L) {
             lua_pop(L, 1);
             for (std::size_t i = 0; i < bins; ++i)
                 spectrum[i] = {f->values[2 * i], f->values[2 * i + 1]};
-            if (!fft.inverse(spectrum, frame)) fault.set("music.buffer", "ISTFT failed", "");
+            if (!fft.inverse(spectrum, frame)) {
+                fault.set("music.buffer", "ISTFT failed", "check the frames");
+                break;
+            }
             const auto start =
                 static_cast<std::ptrdiff_t>(k * hop) - static_cast<std::ptrdiff_t>(size / 2);
             for (std::size_t j = 0; j < size; ++j) {
@@ -1410,8 +1479,7 @@ int istft(lua_State* L) {
                 weight[static_cast<std::size_t>(s)] += w * w;
             }
         }
-        auto out = make(*b, n, rate, false);
-        for (std::size_t i = 0; i < n; ++i) out->values[i] = sum[i] / weight[i];
+        for (std::size_t i = 0; i < n; ++i) sum[i] /= weight[i];
         return out;
     });
 }
@@ -1436,21 +1504,21 @@ int play(lua_State* L) {
             return refuse(L, "music.limit", "voices can play at most 64 distinct buffers",
                           "combine buffers with buffer.concat and play sections by position");
         admit(L, 2. * static_cast<double>(d->size()), 0);
+        // Score::buffers reaches JSON, so its statistics must stay finite.
+        Level stats;
+        if (!level(*d, stats))
+            return refuse(L, "music.buffer", "the buffer's level is too large to represent",
+                          "scale the buffer down before playing it");
         const auto* h = static_cast<Handle*>(luaL_checkudata(L, 1, kBufferType));
         const int at = line(L);
         Fault fault;
         {
             try {
-                double peak = 0, squares = 0;
-                for (const double v : d->values) {
-                    peak = std::max(peak, std::abs(v));
-                    squares += v * v;
-                }
                 b.plan.buffers.push_back(h->data);
                 slot = static_cast<int>(b.plan.buffers.size()) - 1;
                 b.playedBuffers.emplace(d, slot);
-                b.plan.score.buffers.push_back({at, static_cast<std::int64_t>(d->size()), d->rate,
-                                                peak, std::sqrt(squares / double(d->size()))});
+                b.plan.score.buffers.push_back(
+                    {at, static_cast<std::int64_t>(d->size()), d->rate, stats.peak, stats.rms});
             } catch (...) {
                 fault.set("music.memory", "out of memory while playing a buffer", "");
             }
