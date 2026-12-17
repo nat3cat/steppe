@@ -132,7 +132,7 @@ A trace offers each of these in place of the others with the same arguments.
 
 ## Limits
 
-A playable instrument may cost at most 192 nodes of work per frame after repeated expressions are shared. Each stage costs one, except a `formant` (16), `harmonics` with `n` weights (`2 + ceil(n/2)`) and a component (`1 + ceil((instructions + fields) / 4)`). A stereo stage counts both sides. `play` cannot run in a playable instrument.
+A playable instrument may cost at most 192 nodes of work per frame after repeated expressions are shared. Each stage costs one, except a `formant` (16), `harmonics` with `n` weights (`2 + ceil(n/2)`) and a component (`1 + ceil((instructions + fields) / 4) + delay lanes`). A stereo stage counts both sides. `play` cannot run in a playable instrument.
 
 | Resource | Limit |
 |---|---|

@@ -98,9 +98,15 @@ All at the call's line, path `/source`, with a hint:
 | A buffer operand (buffers are data; delay runs in a voice) | `music.buffer` |
 | Too many distinct maxima or too much component text | `music.limit` |
 
-## Status
+## Storage and reset
 
-The delay memory callers supply to components (offline notes, the live
-pool) is being integrated separately; until a caller supplies lanes, a
-component with `delay` renders silence (`music-components.md`, "Delay
-integration status").
+Each voice may use up to 64 lanes. At 384 kHz their rings must fit
+131,072 doubles per voice, including one extra sample per lane for
+interpolation. Stereo consumes a lane per side. An oversized layout
+fails with `music.limit` during voice construction.
+
+Offline notes, captured signals and processors over buffers use the same
+tap convention as Script Player. The player allocates a pool for 64 voices
+in preparation, up to 64 MiB at 384 kHz. Each strike resets the age of each
+lane. Reads older than that age return zero even when the voice slot held
+a ringing note immediately before it.

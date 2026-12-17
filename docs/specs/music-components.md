@@ -287,9 +287,9 @@ identically from note start.
 
 A component node is charged one node plus `componentWork()`, a quarter node
 for each instruction and state field, rounded up:
-`(instructionCount() + fields.size() + 3) / 4`. The node's `y` carries that
-extra work. The largest possible component (128 instructions, 16 fields)
-costs 37 nodes per frame per side. The charge counts toward the voice's
+`(instructionCount() + fields.size() + 3) / 4 + delays.size()`. The node's `y` carries that
+extra work. The largest possible component (128 instructions, 16 fields,
+eight delay lanes) costs at most 45 nodes per frame per side. The charge counts toward the voice's
 work like any other node's.
 
 ### Trace
@@ -508,11 +508,9 @@ gives each use its own `delayBase`, so its lanes `delayBase ..
 delayBase + delays.size() - 1` belong to no other use, and sizes each lane
 for `delays[k] * rate` samples back.
 
-### Delay integration status
+### Delay memory
 
-The component core above checks, runs and writes `delay`. Its callers do
-not yet supply delay memory: the offline renderer, components over
-buffers and the live instrument call `step` and `writeBody` without lanes
-or delay names. Until they do, a component with `delay` renders silence
-offline and over buffers, and the live instrument cannot write it. The
-plan cost (`componentWork()`) charges a delay call as one instruction.
+Each note and each invocation over buffers gets fresh delay lines. Script
+Player reserves its pool during preparation and resets lane ages at each
+strike, including when it steals a voice. The [signal delay](music-delay.md)
+uses the same implementation. Each lane adds one node of work per side.

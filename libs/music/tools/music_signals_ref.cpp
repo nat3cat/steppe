@@ -334,7 +334,8 @@ int main() {
                  "costs one, except a `formant` ("
               << optable::kFormantCost
               << "), `harmonics` with `n` weights (`2 + ceil(n/2)`) and a component "
-                 "(`1 + ceil((instructions + fields) / 4)`). A stereo stage counts both sides. "
+                 "(`1 + ceil((instructions + fields) / 4) + delay lanes`). A stereo stage counts "
+                 "both sides. "
               << names(offline) << " cannot run in a playable instrument.\n\n"
               << "| Resource | Limit |\n|---|---|\n"
               << "| Work per playable instrument | " << kLiveNodeLimit << " nodes per frame |\n"

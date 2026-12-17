@@ -89,6 +89,7 @@ int Builder::voice(lua_State* L, int root, bool shareable) {
         (shareable || plan.voices[static_cast<std::size_t>(it->second)].original == root))
         return it->second;
     auto [result, shape] = lower(L, root);
+    if (auto ok = checkVoiceDelays(plan, result); !ok) return fail(L, ok.error());
     // Every root keeps a voice of its own while the kept voices fit the
     // expansion limit, exactly as before reuse. Beyond it, a root of a
     // repeated shape plays the voice of the first such root. Its noise is

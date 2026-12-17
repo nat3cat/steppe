@@ -12,6 +12,7 @@
 
 #include "buffer.h"
 #include "delay_pool.h"
+#include "signal_delay.h"
 
 namespace supple::music::detail {
 namespace {
@@ -238,5 +239,8 @@ int declare(lua_State* L) {
 }
 }  // namespace
 
-void bindComponents(lua_State* L) { lua_register(L, "component", declare); }
+void bindComponents(lua_State* L) {
+    lua_register(L, "component", declare);
+    lua_register(L, "delay", signalDelay<admit>);
+}
 }  // namespace supple::music::detail

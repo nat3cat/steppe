@@ -301,7 +301,7 @@ TEST_CASE("signal delay: equal maxima share one component, distinct ones are lim
     std::string same;
     for (int i = 1; i <= 40; ++i)
         same += "local d" + std::to_string(i) + " = delay(saw(220), .001 * " +
-                std::to_string(i % 5 + 1) + ", 0, .2)\n";
+                std::to_string(i % 5 + 1) + ", 0, .1)\n";
     CHECK(rig.compile(same + "emit(d1 + d40, 0, 1)").ok());
     std::string distinct;
     for (int i = 1; i <= 17; ++i)
