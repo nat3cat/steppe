@@ -138,6 +138,9 @@ void Builder::forget(int id) {
 
 namespace {
 int limit(lua_State* L) {
+    builder(L).errorHint =
+        "build the voice once before the loop and pass it to play() or emit(); "
+        "each new noise() or drift() needs separate nodes";
     return fail(L, "music.limit", "more than 32768 signal nodes; reuse expressions between notes");
 }
 // An earlier node that a construction beyond kNodes may reuse.

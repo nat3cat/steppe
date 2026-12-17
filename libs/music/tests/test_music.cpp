@@ -1226,10 +1226,10 @@ TEST_CASE("music reuse: separate calls, noise and named instruments are never me
         "music.stage");
     // Every noise() is its own source, so a noisy voice built per note
     // still reaches the node limit.
-    CHECK(requireError(music::compile(
-                           loop("  play((noise() + noise()) * decay(.1), i * 0.0005, 60, 0.0005)"),
-                           r.context))
-              .code == "music.limit");
+    const auto noisy = requireError(music::compile(
+        loop("  play((noise() + noise()) * decay(.1), i * 0.0005, 60, 0.0005)"), r.context));
+    CHECK(noisy.code == "music.limit");
+    CHECK(noisy.hint.find("before the loop") != std::string::npos);
     // Naming a signal that stands in for an earlier one would name both.
     constexpr auto helper =
         "local function v() return sine(pitch) * decay(.1) + sine(pitch * 2) * decay(.05) end\n";
