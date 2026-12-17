@@ -69,11 +69,11 @@ suffixes, hex and out-of-range literals, and any text after the closing `};`.
 
 | Limit | Value |
 |---|---|
-| Source text | 4096 bytes (`Component::kMaxSource`) |
+| Source text | 4096 bytes (`Component::kMaxSource`), for the musician's text and its canonical text alike |
 | Inputs | 1–4 (`kMaxInputs`) |
 | State fields | 0–16 (`kMaxState`) |
 | Instructions | 128 (`kMaxInstructions`): each operator, call and distinct constant counts once |
-| Nesting | 32 levels of parentheses, calls and signs (`kMaxDepth`) |
+| Nesting | 32 levels of parentheses, calls and signs (`kMaxDepth`), in the original and the canonical text |
 | Name length | 63 bytes (`kMaxName`) |
 
 The parser is a single bounded recursive-descent pass; it recurses only
@@ -116,7 +116,15 @@ as the same double, always with a `.` or exponent (`1` becomes `1.0`,
 `0.001` stays, `1e300` becomes `1e+300`). Parsing the canonical text gives
 an identical component: same canonical text, instructions and registers.
 Two components are equal (`operator==`) exactly when their canonical texts
-are. `luaLiteral()` returns the canonical text as a double-quoted Lua
+are.
+
+Canonical text can be longer and nest deeper than what the musician wrote
+(`y=1;` becomes an indented `y = 1.0;` line; `- - x` becomes `-(-x)`, one
+level deeper per pair). So that it always parses back, a component is
+refused when its canonical text would pass either limit: "component's
+checked text grows past the 4096-byte limit here", at the declaration or
+statement that crossed it, or "expression nests too deeply once written
+out", at the start of the expression. `luaLiteral()` returns the canonical text as a double-quoted Lua
 string with `\\`, `\"` and `\n` escapes (any other control byte as a
 three-digit decimal escape) for writing it back into a score.
 
@@ -172,8 +180,11 @@ Result<Component> parseComponent(std::string_view source);
 - `writeBody` returns one statement per line, each prefixed with `indent`
   (spaces and tabs only). It declares `<prefix>in<k>` for each input,
   `<prefix>rate`, `<prefix><i>` for each non-constant instruction,
-  `const bool <prefix>ok` and `const double <output>`, then assigns and
-  settles each state lvalue. Constants appear inline as literals. No text
+  `const bool <prefix>ok`, `const double <output>` and `<prefix>s<k>` with
+  each field's new value (or its initial value when not ok), then stores
+  and settles each state lvalue. Every new value is read before any field
+  is stored, because one field's new value may be another's value from
+  before the sample (`const double t = a; a = b; b = t;`). Constants appear inline as literals. No text
   from the component appears in the body: only the caller's names, the
   generated temporaries, Script Player function names and numbers printed
   from parsed doubles. Inputs and `rate` must be generated expressions:

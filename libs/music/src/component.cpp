@@ -100,12 +100,13 @@ class Parser {
         expect(":", "write `struct " + c_.name + " : Processor {`");
         expectWord("Processor", "a component derives from Processor");
         expect("{", "open the component body with {");
-        out_ = "struct " + c_.name + " : Processor {\n";
+        grow(tok_.loc, "struct " + c_.name + " : Processor {\n");
         fields();
         method(typed_);
         expect("}", "close the component with };");
+        const auto close = tok_.loc;
         expect(";", "close the component with };");
-        out_ += "};\n";
+        grow(close, "};\n", 0);
         if (tok_.kind != Tok::End)
             fail(tok_.loc, "unexpected text after the component",
                  "a component is one struct ending in };");
@@ -120,6 +121,20 @@ class Parser {
     [[noreturn]] void fail(SourceLoc at, string message, string hint) {
         error = Error(kComponentCode, std::move(message), {}, std::move(hint)).withLoc(at);
         throw Stop{};
+    }
+    // Canonical text must itself be valid component text, so it may not
+    // outgrow kMaxSource even when the original fits (1 becomes 1.0, every
+    // statement gets its own indented line). `closing` keeps room for the
+    // text still to come ("    }\n};\n" at most) so the failure points at
+    // the declaration or statement that grew it.
+    void grow(SourceLoc at, const string& text, std::size_t closing = 9) {
+        out_ += text;
+        if (out_.size() + closing > Component::kMaxSource)
+            fail(at,
+                 "component's checked text grows past the " +
+                     std::to_string(Component::kMaxSource) + "-byte limit here",
+                 "the stored form spells numbers in full and puts each statement on its own "
+                 "indented line; shorten names or combine statements");
     }
 
     // --- lexer ---------------------------------------------------------------
@@ -333,7 +348,7 @@ class Parser {
             c_.init.push_back(value);
             current_.push_back(
                 static_cast<std::uint8_t>(Component::kStateBase + c_.fields.size() - 1));
-            out_ += "    double " + field + " = " + real(value) + ";\n";
+            grow(at, "    double " + field + " = " + real(value) + ";\n");
         }
         if (tok_.kind == Tok::Ident && (tok_.text == "float" || tok_.text == "int" ||
                                         tok_.text == "auto" || tok_.text == "bool"))
@@ -355,8 +370,9 @@ class Parser {
             fail(tok_.loc, "expected process but found " + describe(),
                  "the method is named process");
         advance();
+        const auto open = tok_.loc;
         expect("(", "write process(double in)");
-        out_ += "    double process(";
+        string header = "    double process(";
         while (true) {
             const auto at = tok_.loc;
             if (isWord("const")) advance();
@@ -367,8 +383,8 @@ class Parser {
             if (static_cast<int>(c_.inputs.size()) == Component::kMaxInputs)
                 fail(at, "too many inputs", "process takes 1 to 4 double inputs");
             const auto input = declareName("input");
-            if (!c_.inputs.empty()) out_ += ", ";
-            out_ += "double " + input;
+            if (!c_.inputs.empty()) header += ", ";
+            header += "double " + input;
             c_.inputs.push_back(input);
             if (isPunct(",")) {
                 advance();
@@ -377,17 +393,18 @@ class Parser {
             expect(")", "close the input list with )");
             break;
         }
-        out_ += ") {\n";
+        grow(open, header + ") {\n");
         expect("{", "open the process body with {");
         while (!isWord("return")) statement();
         advance();
-        const auto value = expr();
+        const auto at = tok_.loc;
+        const auto value = expression();
         expect(";", "end return with ;");
         if (!isPunct("}"))
             fail(tok_.loc, "nothing may follow return",
                  "make return the last statement of process");
         advance();
-        out_ += "        return " + value.text + ";\n    }\n";
+        grow(at, "        return " + value.text + ";\n    }\n", 3);
         c_.result = value.reg;
         c_.next = current_;
         if (!isPunct("}"))
@@ -404,10 +421,10 @@ class Parser {
             expectWord("double", "write const double name = value;");
             const auto local = declareName("local");
             expect("=", "give the local a value: const double " + local + " = ...;");
-            const auto value = expr();
+            const auto value = expression();
             expect(";", "end the statement with ;");
             locals_.push_back({local, value.reg});
-            out_ += "        const double " + local + " = " + value.text + ";\n";
+            grow(at, "        const double " + local + " = " + value.text + ";\n");
             return;
         }
         if (isWord("double"))
@@ -443,7 +460,7 @@ class Parser {
                      "write " + target + " = value; or " + target + " += value;");
             const string op(tok_.text);
             advance();
-            const auto value = expr();
+            const auto value = expression();
             expect(";", "end the statement with ;");
             auto reg = value.reg;
             if (op != "=") {
@@ -454,7 +471,7 @@ class Parser {
                 reg = emit(at, {fn, current_[index], value.reg});
             }
             current_[index] = reg;
-            out_ += "        " + target + " " + op + " " + value.text + ";\n";
+            grow(at, "        " + target + " " + op + " " + value.text + ";\n");
             return;
         }
         fail(at, "expected a statement but found " + describe(),
@@ -466,7 +483,24 @@ class Parser {
         string text;
         int prec = 4;  // 1 sum, 2 product, 3 sign, 4 atom
         std::uint8_t reg = 0;
+        // Nesting levels that reading `text` back costs, counted as depth_
+        // counts them. Canonical text can need more than the original
+        // (- -x is written -(-x)), so whole expressions are checked on it.
+        int need = 0;
     };
+    // A parenthesised operand costs one more level: "(" opens an expr.
+    static int wrapped(const Value& v, bool parens) { return v.need + (parens ? 1 : 0); }
+
+    // One full expression of a statement, checked so its canonical text
+    // reads back within kMaxDepth too.
+    Value expression() {
+        const auto at = tok_.loc;
+        auto v = expr();
+        if (1 + v.need > Component::kMaxDepth)
+            fail(at, "expression nests too deeply once written out",
+                 "each - - pair is written -(-x); split it with const double locals");
+        return v;
+    }
 
     std::uint8_t emit(SourceLoc at, Component::Instruction in) {
         if (in.fn == Fn::Const)
@@ -511,6 +545,7 @@ class Parser {
         v.prec = prec;
         v.text = (l.prec < prec ? "(" + l.text + ")" : l.text) + string(op) +
                  (r.prec <= prec ? "(" + r.text + ")" : r.text);
+        v.need = std::max(wrapped(l, l.prec < prec), wrapped(r, r.prec <= prec));
         v.reg = emit(at, {fn, l.reg, r.reg});
         return v;
     }
@@ -527,6 +562,7 @@ class Parser {
             Value v;
             v.prec = 3;
             v.text = "-" + (inner.prec < 4 ? "(" + inner.text + ")" : inner.text);
+            v.need = 1 + wrapped(inner, inner.prec < 4);
             v.reg = emit(at, {Fn::Neg, inner.reg});
             return v;
         }
@@ -619,6 +655,7 @@ class Parser {
         for (std::size_t i = 0; i < args.size(); ++i) {
             if (i) v.text += ", ";
             v.text += args[i].text;
+            v.need = std::max(v.need, 1 + 1 + args[i].need);  // the call, then each arg's expr
             *slots[i] = args[i].reg;
         }
         v.text += ")";
@@ -890,10 +927,14 @@ Result<std::string> Component::writeBody(const Names& names, std::string_view in
         if (next[i] != kStateBase + i) ok += " && isFinite(" + ref(next[i]) + ")";
     line("const bool " + p + "ok = " + ok + ";");
     line("const double " + names.output + " = " + p + "ok ? " + ref(result) + " : 0.0;");
+    // Every new value is read before any field is stored: a field's new
+    // value may be another field's value from before this sample (b = a).
+    for (std::size_t i = 0; i < fields.size(); ++i)
+        line("const double " + p + "s" + std::to_string(i) + " = " + p + "ok ? " + ref(next[i]) +
+             " : (" + real(init[i]) + ");");
     for (std::size_t i = 0; i < fields.size(); ++i) {
-        const auto& s = names.state[i];
-        line(s + " = " + p + "ok ? " + ref(next[i]) + " : (" + real(init[i]) + ");");
-        line(s + " = abs(" + s + ") < 1e-30 ? 0.0 : " + s + ";");
+        const string v = p + "s" + std::to_string(i);
+        line(names.state[i] + " = abs(" + v + ") < 1e-30 ? 0.0 : " + v + ";");
     }
     return out;
 }

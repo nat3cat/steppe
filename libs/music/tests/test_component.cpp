@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <string>
 #include <vector>
@@ -45,6 +46,35 @@ std::string wrap(std::string_view body, std::string_view fields = "",
                  std::string_view params = "double in") {
     return "struct C : Processor { " + std::string(fields) + " double process(" +
            std::string(params) + ") { " + std::string(body) + " } };";
+}
+
+// Every state lvalue is read before any is stored: once the first store
+// line appears, only stores follow and none reads a state lvalue. Names
+// must not be substrings of one another.
+void checkStoresLast(const std::string& body, const std::vector<std::string>& state) {
+    bool storing = false;
+    std::size_t stores = 0;
+    for (std::size_t at = 0; at < body.size();) {
+        const auto end = body.find('\n', at);
+        std::string line = body.substr(at, end - at);
+        at = end + 1;
+        line.erase(0, line.find_first_not_of(" \t"));
+        INFO(line);
+        bool store = false;
+        for (const auto& s : state)
+            if (line.rfind(s + " = ", 0) == 0) {
+                store = true;
+                const auto rhs = line.substr(s.size() + 3);
+                for (const auto& other : state) CHECK(rhs.find(other) == std::string::npos);
+            }
+        if (store) {
+            storing = true;
+            ++stores;
+        } else {
+            CHECK_FALSE(storing);
+        }
+    }
+    CHECK(stores == state.size());
 }
 
 // The same arithmetic, in the same order, as the musician's OnePole.
@@ -383,9 +413,9 @@ TEST_CASE("component: the Script Player body uses only generated names") {
     CHECK(text.find("const double c1_in1 = ((200.0 + 2000.0 * velocity));") != std::string::npos);
     CHECK(text.find("const double c1_rate = (rate);") != std::string::npos);
     CHECK(text.find("const double n7 = c1_ok ? ") != std::string::npos);
-    CHECK(text.find("s.c1_0 = c1_ok ? ") != std::string::npos);
+    CHECK(text.find("const double c1_s0 = c1_ok ? ") != std::string::npos);
     CHECK(text.find(" : (0.25);") != std::string::npos);
-    CHECK(text.find("s.c1_0 = abs(s.c1_0) < 1e-30 ? 0.0 : s.c1_0;") != std::string::npos);
+    CHECK(text.find("s.c1_0 = abs(c1_s0) < 1e-30 ? 0.0 : c1_s0;") != std::string::npos);
     CHECK(text.find("6.283185307179586") != std::string::npos);
     std::size_t lines = 0;
     for (std::size_t at = 0; (at = text.find('\n', at)) != std::string::npos; ++at) {
@@ -451,8 +481,9 @@ TEST_CASE("component: the written body matches the one-pole formula") {
     CHECK(negAt < expAt);
     pos("const bool k_ok = isFinite(");
     pos("const double out = k_ok ? ");
-    pos("s.y = k_ok ? k_");
+    pos("const double k_s0 = k_ok ? k_");
     pos(" : (0.0);");
+    pos("s.y = abs(k_s0) < 1e-30 ? 0.0 : k_s0;");
 }
 
 TEST_CASE("component: canonical text embeds as a quoted Lua string") {
@@ -555,10 +586,205 @@ TEST_CASE("component: randomized malformed text never escapes the parser") {
         for (std::size_t i = 0; i < c.inputs.size(); ++i)
             names.inputs.push_back("i" + std::to_string(i));
         for (std::size_t i = 0; i < c.fields.size(); ++i)
-            names.state.push_back("s.f" + std::to_string(i));
+            names.state.push_back("s.f" + std::to_string(i) + "z");
         names.prefix = "t_";
         names.output = "o";
-        CHECK(c.writeBody(names).ok());
+        const auto body = c.writeBody(names);
+        REQUIRE(body.ok());
+        checkStoresLast(body.value(), names.state);
     }
     CHECK(accepted > 0);
+}
+
+TEST_CASE("component: the written body stores state only after reading every new value") {
+    // Each field's new value may be another field's value from before the
+    // sample; a body that stored fields one by one would read the new one.
+    const auto swap = parse(wrap("const double t = a; a = b; b = t; return a * 10 + in;",
+                                 "double a = 1; double b = 2;"));
+    Component::Names names{{"x"}, {"s.a", "s.b"}, "rate", "k_", "out"};
+    auto body = swap.writeBody(names);
+    REQUIRE(body.ok());
+    const std::string& text = body.value();
+    INFO(text);
+    CHECK(text.find("const double k_s0 = k_ok ? s.b : (1.0);") != std::string::npos);
+    CHECK(text.find("const double k_s1 = k_ok ? s.a : (2.0);") != std::string::npos);
+    CHECK(text.find("const double k_s1") < text.find("s.a = abs(k_s0)"));
+    CHECK(text.find("s.a = abs(k_s0)") < text.find("s.b = abs(k_s1)"));
+    checkStoresLast(text, names.state);
+
+    // Rotations, a delay line and a biquad-style history, each checked.
+    const std::pair<const char*, const char*> cases[] = {
+        {"const double t = a; a = b; b = c; c = t; return a + in;",
+         "double a = 1; double b = 2; double c = 3;"},
+        {"const double t = c; c = b; b = a; a = t; return a + in;",
+         "double a = 1; double b = 2; double c = 3;"},
+        {"const double o = d3; d3 = d2; d2 = d1; d1 = d0; d0 = in; return o;",
+         "double d0 = 0; double d1 = 0; double d2 = 0; double d3 = 0;"},
+        {"const double o = in - 0.5 * y1 + 0.25 * y2; y2 = y1; y1 = o; return o;",
+         "double y1 = 0; double y2 = 0;"},
+    };
+    for (const auto& [code, fields] : cases) {
+        const auto c = parse(wrap(code, fields));
+        Component::Names n;
+        n.inputs = {"x"};
+        for (std::size_t i = 0; i < c.fields.size(); ++i)
+            n.state.push_back("v.q" + std::to_string(i) + "z");
+        n.prefix = "k_";
+        n.output = "out";
+        const auto b = c.writeBody(n);
+        REQUIRE(b.ok());
+        checkStoresLast(b.value(), n.state);
+    }
+}
+
+TEST_CASE("component: canonical text never outgrows the source limit") {
+    // Compact text whose canonical form is longer: a long field name
+    // assigned to itself repeatedly, and constants that gain ".0".
+    const std::string name(63, 'n');
+    const auto selfAssign = [&](int count) {
+        std::string body;
+        for (int i = 0; i < count; ++i) body += name + "=" + name + ";";
+        return "struct C:Processor{double " + name + "=0;double process(double in){" + body +
+               "return in;}};";
+    };
+    const auto addOne = [](int count) {
+        std::string body;
+        for (int i = 0; i < count; ++i) body += "y=1;";
+        return "struct C:Processor{double y=0;double process(double in){" + body + "return in;}};";
+    };
+    for (const auto& make :
+         {std::function<std::string(int)>(selfAssign), std::function<std::string(int)>(addOne)}) {
+        int accepted = 0, refused = 0;
+        for (int count = 1;; ++count) {
+            const auto text = make(count);
+            if (text.size() > Component::kMaxSource) break;
+            const auto r = parseComponent(text);
+            INFO(count);
+            if (r) {
+                CHECK(refused == 0);  // once too long, longer stays too long
+                ++accepted;
+                const auto& c = r.value();
+                REQUIRE(c.canonical.size() <= Component::kMaxSource);
+                const auto again = parse(c.canonical);
+                CHECK(again == c);
+                CHECK(again.code == c.code);
+                continue;
+            }
+            ++refused;
+            const auto& e = r.error();
+            CHECK(e.code == "music.component");
+            CHECK(e.message.find("4096-byte limit") != std::string::npos);
+            CHECK(e.message.find("checked text") != std::string::npos);
+            CHECK_FALSE(e.hint.empty());
+            REQUIRE(e.loc.has_value());
+            CHECK(e.loc->line == 1);
+            CHECK(e.loc->column > 1);
+        }
+        CHECK(accepted > 0);
+        CHECK(refused > 0);
+    }
+    // Canonical text may end exactly at the limit; one byte more is refused
+    // even when the musician's compact spelling is far shorter.
+    const auto exact = [](std::size_t extra) {
+        const std::string head = "struct C : Processor {\n    double process(double in) {\n";
+        const std::string tail = "        return in;\n    }\n};\n";
+        const std::string open = "        const double ", close = " = in;\n";
+        std::string text = head, compact = "struct C:Processor{double process(double in){";
+        std::size_t room = Component::kMaxSource + extra - head.size() - tail.size();
+        const std::size_t fixed = open.size() + close.size();
+        for (int i = 0; room > 0; ++i) {
+            std::size_t len = std::min<std::size_t>(Component::kMaxName, room - fixed);
+            if (room - (fixed + len) > 0 && room - (fixed + len) < fixed + 8)
+                len = (room - 2 * fixed) / 2;
+            std::string local = "q" + std::to_string(i);
+            local += std::string(len - local.size(), 'x');
+            text += open + local + close;
+            compact += "const double " + local + "=in;";
+            room -= fixed + len;
+        }
+        return std::pair{text + tail, compact + "return in;}};"};
+    };
+    const auto [full, compact] = exact(0);
+    REQUIRE(full.size() == Component::kMaxSource);
+    CHECK(parse(full).canonical == full);
+    CHECK(parse(compact).canonical == full);
+    const auto [over, overCompact] = exact(1);
+    REQUIRE(over.size() == Component::kMaxSource + 1);
+    REQUIRE(overCompact.size() < Component::kMaxSource);
+    CHECK(reject(overCompact).message.find("checked text grows past") != std::string::npos);
+}
+
+TEST_CASE("component: canonical text reads back within the nesting limit") {
+    // - - x is written -(-x), one level deeper per pair.
+    for (int signs = 1; signs < Component::kMaxDepth; ++signs) {
+        std::string text = "return ";
+        for (int i = 0; i < signs; ++i) text += "- ";
+        const auto r = parseComponent(wrap(text + "in;"));
+        INFO(signs);
+        if (signs <= 16) {
+            REQUIRE(r.ok());
+            const auto again = parse(r.value().canonical);
+            CHECK(again == r.value());
+            CHECK(again.code == r.value().code);
+        } else {
+            REQUIRE_FALSE(r.ok());
+            CHECK(r.error().message == "expression nests too deeply once written out");
+            CHECK(r.error().loc->column == 60);  // the start of the returned expression
+        }
+    }
+    // Random grouping near the limit: whatever is accepted reads back the same.
+    std::uint64_t seed = 0x1234deadbeefULL;
+    const auto next = [&]() {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        return seed;
+    };
+    int accepted = 0, refused = 0;
+    for (int round = 0; round < 4000; ++round) {
+        std::string e = "in";
+        const int levels = 8 + static_cast<int>(next() % 30);
+        for (int i = 0; i < levels; ++i) switch (next() % 8) {
+                case 0:
+                    e = "- " + e;
+                    break;
+                case 1:
+                    e = "-(" + e + ")";
+                    break;
+                case 2:
+                    e = "+ " + e;
+                    break;
+                case 3:
+                    e = "abs(" + e + ")";
+                    break;
+                case 4:
+                    e = "(" + e + ") * in";
+                    break;
+                case 5:
+                    e = "in - (" + e + ")";
+                    break;
+                case 6:
+                    e = "min(in, - " + e + ")";
+                    break;
+                default:
+                    e = "(" + e + ")";
+                    break;
+            }
+        const auto text = wrap("return " + e + ";");
+        INFO(text);
+        const auto r = parseComponent(text);
+        if (!r) {
+            ++refused;
+            INFO(r.error().message);
+            CHECK(r.error().message.find("nests too deeply") != std::string::npos);
+            continue;
+        }
+        ++accepted;
+        const auto again = parseComponent(r.value().canonical);
+        REQUIRE(again.ok());
+        CHECK(again.value() == r.value());
+        CHECK(again.value().code == r.value().code);
+    }
+    CHECK(accepted > 0);
+    CHECK(refused > 0);
 }
