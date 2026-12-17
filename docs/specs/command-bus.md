@@ -573,7 +573,8 @@ range-checked, which also replaces the redundant `x-unit-strings` flag, or
 `annotations` (`readOnlyHint` for Query, `destructiveHint: false` for Edit —
 undoable — and `idempotentHint` where true).
 Dedicated definitions omit `outputSchema` in both modes and deployments;
-`describe` still exposes the complete result schema, and results still carry
+`describe` still exposes the result schema (complete unless the answer would exceed its
+budget; then a compact view pointing to the complete one, below), and results still carry
 structured content. MCP 2025-06-18 Tools / Output Schema makes the schema
 optional and Structured Content permits JSON-object results independently:
 <https://modelcontextprotocol.io/specification/2025-06-18/server/tools>.
@@ -589,8 +590,24 @@ optional and Structured Content permits JSON-object results independently:
    <summary>], ...]}}`, in the registry's name order; the public commands only (not
    `internal` ones); summaries at most 80 characters. Budget: under 4,000 bytes for any group.
    An unknown group is `command.unknown_group` at `/group`, its hint listing the groups.
-3. `describe {command: <name>}` is unchanged: full args/result schemas, errors, examples and
-   command metadata. Budget: under 16,000 bytes for any command.
+3. `describe {command: <name>}` returns `registry.describe`'s answer: full args/result
+   schemas, errors, examples and command metadata. Budget: under 16,000 bytes for any command
+   (`cmd::kDescribeCommandBudget`). An answer over it keeps everything but `result` whole and
+   replaces `result` with a compact view of the result schema (`cmd::compactDescribe`), adding
+   `result_view: "compact"` and a `hint`. The view keeps each schema's `title`, `type`,
+   `description`, `enum`/`const`, enumerating patterns (`^(audio|midi)$`), `oneOf`/`anyOf`,
+   `items` and `required`, and drops strictness and long patterns. It spells out object
+   properties as deep as fits (from six levels down to the top level), each deeper object
+   listing only its field names as `fields`; if the top level alone does not fit, each object
+   of the result becomes `{title, description, columns: ["field", "type", "description"], rows,
+   required}` with a type phrase per field (`integer`, `array of object`,
+   `string (audio|midi)`). Every top-level field is always named. The hint names the step taken
+   and where the full schema is: `exec` of `registry.describe {command: <name>@<version>}`, the
+   registry export (`<slug>-engine registry`) and the generated Markdown reference
+   (`skill/generated/<host>/<group>.md`). The compact view is only what `describe` shows:
+   replies are validated against, and the registry export, `registry.describe` and the Markdown
+   reference carry, the full schema. A large result schema is therefore no reason to shorten
+   its field descriptions; large argument schemas and docs still count against the budget.
 
 `tag`, `kind` and `text` (names and summaries, ASCII letters in either case: `automate` finds
 "Automate a parameter") search across all groups, alone or with `group`,

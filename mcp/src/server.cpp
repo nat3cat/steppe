@@ -358,7 +358,9 @@ Result<json::Value> Server::callTool(std::string_view name, const json::Value& a
         auto command = stringField(args, "command");
         if (!command.empty()) {
             auto params = json::Value::object({{"command", command}});
-            return invoke_("registry.describe", params, origin_);
+            auto described = invoke_("registry.describe", params, origin_);
+            if (!described) return described.error();
+            return cmd::compactDescribe(std::move(*described));
         }
         const auto group = stringField(args, "group");
         const bool filtered = !group.empty() || !stringField(args, "tag").empty() ||

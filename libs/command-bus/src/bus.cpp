@@ -1240,6 +1240,145 @@ json::Value rowIndex(const json::Value& listResult) {
     }
     return out;
 }
+namespace {
+// A pattern worth keeping in a compact view names its choices, like ^(audio|midi)$.
+bool enumeratingPattern(const json::Value& pattern) {
+    return pattern.isString() && pattern.asString().find('|') != std::string::npos;
+}
+// One schema as the compact view shows it; `depth` is how many more levels of object
+// properties are spelled out (arrays and alternatives do not spend a level). Below that an
+// object lists its field names under `fields`, or, without `shapes`, only its type.
+json::Value compactSchema(const json::Value& schema, int depth, bool shapes) {
+    if (!schema.isObject()) return schema;
+    auto out = json::Value::object();
+    for (auto key : {"title", "type", "description", "enum", "const"})
+        if (const auto* value = schema.find(key)) out[key] = *value;
+    if (const auto* pattern = schema.find("pattern"); pattern && enumeratingPattern(*pattern))
+        out["pattern"] = *pattern;
+    for (auto key : {"oneOf", "anyOf"})
+        if (const auto* alternatives = schema.find(key); alternatives && alternatives->isArray()) {
+            auto list = json::Value::array();
+            for (const auto& variant : alternatives->asArray())
+                list.push_back(compactSchema(variant, depth, shapes));
+            out[key] = std::move(list);
+        }
+    if (const auto* items = schema.find("items"))
+        out["items"] = compactSchema(*items, depth, shapes);
+    if (const auto* properties = schema.find("properties");
+        properties && properties->isObject() && !properties->asObject().empty()) {
+        if (depth > 0) {
+            auto fields = json::Value::object();
+            for (const auto& member : properties->asObject())
+                fields[member.key] = compactSchema(member.value, depth - 1, shapes);
+            out["properties"] = std::move(fields);
+            if (const auto* required = schema.find("required");
+                required && required->isArray() && !required->asArray().empty())
+                out["required"] = *required;
+        } else if (shapes) {
+            auto names = json::Value::array();
+            for (const auto& member : properties->asObject()) names.push_back(member.key);
+            out["fields"] = std::move(names);
+        }
+    }
+    return out;
+}
+// A field's type as one word or phrase: "integer", "array of object", "string (a|b)".
+std::string typePhrase(const json::Value& schema) {
+    if (!schema.isObject()) return "any";
+    for (auto key : {"oneOf", "anyOf"})
+        if (const auto* alternatives = schema.find(key); alternatives && alternatives->isArray()) {
+            std::string out;
+            for (const auto& variant : alternatives->asArray())
+                out += (out.empty() ? "" : " or ") + typePhrase(variant);
+            return out.empty() ? "any" : out;
+        }
+    const auto* type = schema.find("type");
+    if (!type || !type->isString()) return "any";
+    std::string out = type->asString();
+    if (out == "array") {
+        if (const auto* items = schema.find("items")) out += " of " + typePhrase(*items);
+    } else if (const auto* pattern = schema.find("pattern");
+               pattern && enumeratingPattern(*pattern)) {
+        auto choices = pattern->asString();
+        if (choices.starts_with("^(") && choices.ends_with(")$"))
+            choices = choices.substr(2, choices.size() - 4);
+        out += " (" + choices + ")";
+    }
+    return out;
+}
+// The densest view: each object's top-level fields as [field, type, description] rows, the
+// columns named once as describe's other answers do.
+json::Value compactTable(const json::Value& schema) {
+    if (!schema.isObject()) return schema;
+    for (auto key : {"oneOf", "anyOf"})
+        if (const auto* alternatives = schema.find(key); alternatives && alternatives->isArray()) {
+            auto out = json::Value::object();
+            if (const auto* title = schema.find("title")) out["title"] = *title;
+            auto list = json::Value::array();
+            for (const auto& variant : alternatives->asArray())
+                list.push_back(compactTable(variant));
+            out[key] = std::move(list);
+            return out;
+        }
+    const auto* properties = schema.find("properties");
+    if (!properties || !properties->isObject() || properties->asObject().empty())
+        return compactSchema(schema, 0, false);
+    auto out = json::Value::object();
+    for (auto key : {"title", "description"})
+        if (const auto* value = schema.find(key)) out[key] = *value;
+    out["columns"] = json::Value::array();
+    for (auto column : {"field", "type", "description"}) out["columns"].push_back(column);
+    out["rows"] = json::Value::array();
+    for (const auto& member : properties->asObject()) {
+        auto row = json::Value::array();
+        row.push_back(member.key);
+        row.push_back(typePhrase(member.value));
+        row.push_back(stringField(member.value, "description"));
+        out["rows"].push_back(std::move(row));
+    }
+    if (const auto* required = schema.find("required");
+        required && required->isArray() && !required->asArray().empty())
+        out["required"] = *required;
+    return out;
+}
+}  // namespace
+json::Value compactDescribe(json::Value described, std::size_t budget) {
+    if (json::writeCompact(described).size() < budget) return described;
+    const auto* full = described.find("result");
+    if (!full || !full->isObject()) return described;
+    const auto fullSize = json::writeCompact(*full).size();
+    const auto name = stringField(described, "name");
+    const auto* version = described.find("version");
+    const auto qualified =
+        version && version->isNumber() ? name + "@" + std::to_string(version->asInt()) : name;
+    // Spell out as many levels as fit, then the top-level fields with nested objects' field
+    // names, then each object's top-level fields as rows (kept even if still over).
+    constexpr int kDeepest = 6;
+    const auto group = Registry::groupOf(name);
+    json::Value trial;
+    for (int depth = kDeepest; depth >= 0; --depth) {
+        const auto shape = depth > 1 ? "result: objects spelled out " + std::to_string(depth) +
+                                           " levels deep, then their field names under `fields`"
+                           : depth == 1
+                               ? std::string(
+                                     "result: top-level fields with types and descriptions, "
+                                     "nested objects as their field names under `fields`")
+                               : std::string(
+                                     "result: each object's top-level fields as [field, type, "
+                                     "description] rows");
+        trial = described;
+        trial["result"] = depth > 0 ? compactSchema(*full, depth, true) : compactTable(*full);
+        trial["result_view"] = "compact";
+        trial["hint"] = "Compact " + shape +
+                        ". Full schema (replies are validated against it): exec "
+                        "registry.describe {command: " +
+                        qualified + "}, the registry export or the Markdown reference for group " +
+                        group + ".";
+        if (json::writeCompact(trial).size() < budget) break;
+    }
+    if (json::writeCompact(trial["result"]).size() >= fullSize) return described;
+    return trial;
+}
 Error unknownGroup(std::string_view group, const json::Value& groupsResult) {
     // A musician can know the word (such as "send") without knowing
     // which group owns it. Suggest a group without silently redirecting.

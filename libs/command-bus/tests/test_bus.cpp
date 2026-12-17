@@ -1324,3 +1324,78 @@ TEST_CASE("a failed job reports what it did before failing, when given") {
     CHECK(events[1].first == "job.done");
     CHECK(events[1].second.find("result") != nullptr);
 }
+TEST_CASE("an oversized describe answer keeps args whole and shows a compact result") {
+    const auto leaf = [](const char* type, const std::string& description) {
+        return json::Value::object({{"type", type}, {"description", description}});
+    };
+    const auto object = [](json::Value properties) {
+        return json::Value::object({{"type", "object"},
+                                    {"properties", std::move(properties)},
+                                    {"required", json::Value::array()},
+                                    {"additionalProperties", false}});
+    };
+    auto inner = json::Value::object();
+    inner["depth"] = leaf("integer", "How deep.");
+    auto nested = json::Value::object();
+    nested["inner"] = object(inner);
+    nested["note"] = leaf("string", std::string(40, 'n'));
+    auto top = json::Value::object();
+    top["kind"] = leaf("string", "audio or midi.");
+    top["kind"]["pattern"] = "^(audio|midi)$";
+    top["hash"] = leaf("string", "Content hash.");
+    top["hash"]["pattern"] = "^sha256:[a-f0-9]{64}$" + std::string(400, '0');  // a long one
+    top["nested"] = object(nested);
+    top["list"] = json::Value::object({{"type", "array"}, {"items", object(nested)}});
+    auto result = object(top);
+    result["title"] = "toy_reply";
+    auto args = object(json::Value::object({{"value", leaf("integer", std::string(300, 'a'))}}));
+    auto described = json::Value::object({{"name", "toy.big"}, {"version", 2}});
+    described["args"] = args;
+    described["result"] = result;
+    const auto size = [](const json::Value& value) { return json::writeCompact(value).size(); };
+
+    // An answer that fits is unchanged.
+    CHECK(compactDescribe(described, size(described) + 1) == described);
+
+    // Just over: every level still spelled out, only the noise (strict flags, hash patterns) gone.
+    auto roomy = compactDescribe(described, size(described));
+    CHECK(roomy.find("result_view")->asString() == "compact");
+    CHECK(*roomy.find("args") == args);
+    const auto& roomyTop = *roomy.find("result")->find("properties");
+    CHECK(roomyTop.find("kind")->find("pattern")->asString() == "^(audio|midi)$");
+    CHECK(roomyTop.find("hash")->find("pattern") == nullptr);
+    CHECK(roomy.find("result")->find("additionalProperties") == nullptr);
+    CHECK(roomyTop.find("nested")->find("properties")->find("inner")->find("properties"));
+    const auto hint = roomy.find("hint")->asString();
+    CHECK(hint.find("registry.describe {command: toy.big@2}") != std::string::npos);
+    CHECK(hint.find("group toy") != std::string::npos);
+    CHECK(size(roomy) < size(described));
+
+    // Tighter: the top level stays, deeper objects list their field names.
+    json::Value view;
+    for (auto budget = size(described); budget > size(args); --budget) {
+        view = compactDescribe(described, budget);
+        if (view.find("hint")->asString().find("`fields`") != std::string::npos &&
+            view.find("hint")->asString().find("levels deep") == std::string::npos)
+            break;
+    }
+    CHECK(*view.find("args") == args);
+    const auto& shallow = *view.find("result")->find("properties");
+    CHECK(shallow.find("kind")->find("description")->asString() == "audio or midi.");
+    CHECK(shallow.find("nested")->find("properties") == nullptr);
+    REQUIRE(shallow.find("nested")->find("fields"));
+    CHECK(shallow.find("nested")->find("fields")->asArray().at(0).asString() == "inner");
+    CHECK(shallow.find("list")->find("items")->find("fields"));
+
+    // Tightest: each object's top-level fields as [field, type, description] rows.
+    auto rows = compactDescribe(described, size(args) + 1);
+    CHECK(*rows.find("args") == args);
+    const auto& table = *rows.find("result");
+    CHECK(table.find("title")->asString() == "toy_reply");
+    CHECK(table.find("columns")->asArray().at(1).asString() == "type");
+    const auto& first = table.find("rows")->asArray().at(0).asArray();
+    CHECK(first.at(0).asString() == "kind");
+    CHECK(first.at(1).asString() == "string (audio|midi)");
+    CHECK(table.find("rows")->asArray().at(3).asArray().at(1).asString() == "array of object");
+    CHECK(rows.find("hint")->asString().find("rows") != std::string::npos);
+}

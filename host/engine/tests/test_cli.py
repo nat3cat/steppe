@@ -113,6 +113,13 @@ class McpTools(unittest.TestCase):
         expected = {name.replace(".", "_") for name in self.CORE} | {"describe", "exec", "query"}
         extra = [("describe", {"group": g}) for g in groups]
         extra += [("describe", {"command": n}) for n in public_names]
+        latest = {}
+        for contract in registry.values():
+            if contract["name"] not in latest or contract["version"] > latest[contract["name"]]["version"]:
+                latest[contract["name"]] = contract
+        # The largest contract, whole through exec: where a compact describe answer points.
+        largest = max(public_names, key=lambda n: self.compact(latest[n]))
+        extra += [("exec", {"command": "registry.describe", "args": {"command": largest}})]
         extra += [("describe", {"group": "nonesuch"}), ("describe", {"text": "e"}),
                   ("describe", {"text": "automate"}), ("describe", {"text": "AUTOMATE"}),
                   ("describe", {"kind": "Query"}), ("describe", {"tag": "nonesuch"}),
@@ -191,7 +198,29 @@ class McpTools(unittest.TestCase):
                     self.assertEqual(answer["name"], name)
                     self.assertLess(self.compact(answer), self.COMMAND_BUDGET,
                                     f"describe {name} is over its budget: shorten its schemas or docs")
+                    full = latest[name]
+                    if "result_view" not in answer:
+                        self.assertEqual(answer, full, name)  # whole while it fits
+                        continue
+                    # Over the budget: args, errors and examples whole; the result a compact
+                    # view that says where the full schema is.
+                    self.assertEqual(answer["result_view"], "compact", name)
+                    for field in ("args", "errors", "examples", "description", "kind"):
+                        self.assertEqual(answer[field], full[field], name)
+                    self.assertLess(self.compact(answer["result"]), self.compact(full["result"]))
+                    qualified = f"{name}@{full['version']}"
+                    self.assertIn(f"registry.describe {{command: {qualified}}}", answer["hint"])
+                    self.assertIn("group " + name.split(".")[0], answer["hint"])
+                    text = json.dumps(answer["result"])
+                    variants = full["result"].get("oneOf") or full["result"].get("anyOf") or [full["result"]]
+                    for variant in variants:  # every top-level field is still named
+                        for field in variant.get("properties", {}):
+                            self.assertIn(json.dumps(field), text, f"{name}: {field}")
                 base += len(public_names)
+                whole = replies[base]["structuredContent"]
+                self.assertEqual(whole, latest[largest])
+                self.assertNotIn("result_view", whole)
+                base += 1
                 unknown = replies[base]
                 self.assertTrue(unknown["isError"])
                 self.assertEqual(unknown["structuredContent"]["code"], "command.unknown_group")
