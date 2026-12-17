@@ -502,7 +502,7 @@ Accepted scale names are `major`, `minor`, `harmonic_minor`, `melodic_minor`, `d
 | Resource | Limit |
 |---|---|
 | Source text | 1 to 65,536 UTF-8 bytes without NUL |
-| Lua memory | 8 MiB total, 4 KiB per string allocation including Lua overhead |
+| Lua memory | 8 MiB total including Lua overhead, 4096 bytes of content per string |
 | Lua VM instructions | 2,000,000 |
 | Tables read by music functions | 4,194,304 slots scanned in total. Rebuild large emptied tables before reusing them, since they keep their old storage. |
 | Signal nodes created | 32,768 |

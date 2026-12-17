@@ -286,7 +286,9 @@ named `processor2`, `processor3` and so on. Calls are written as
 `processor(a, b)`. Components the voice does not run, Lua comments and
 comments inside the component are not written. Compiling the portable
 voice gives the same instrument ID and script, and writing it again gives
-the same text.
+the same text. This includes a canonical definition of exactly 4096 bytes.
+Lua charges the string header and terminating byte against the total heap
+budget separately from the 4096-byte content limit.
 
 ### Offline and live agreement
 
