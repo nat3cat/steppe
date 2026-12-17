@@ -45,6 +45,17 @@ Value describeStage(const music::TraceStage& s) {
         }
         row["harmonics"] = std::move(series);
     }
+    if (s.component) {
+        const auto& c = *s.component;
+        auto names = Value::array();
+        for (const auto& name : c.inputs) names.push_back(name);
+        row["component"] = Value::object({{"name", c.name},
+                                          {"inputs", std::move(names)},
+                                          {"states", c.states},
+                                          {"instructions", c.instructions},
+                                          {"cost", c.cost},
+                                          {"source", c.source}});
+    }
     if (s.right) row["right"] = *s.right;
     if (s.turn) row["turn"] = describeTurn(*s.turn);
     if (!s.unit.empty()) row["unit"] = s.unit;

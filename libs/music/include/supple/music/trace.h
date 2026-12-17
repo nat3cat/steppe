@@ -36,6 +36,15 @@ struct Harmonic {
     double sine, cosine;
     bool operator==(const Harmonic&) const = default;
 };
+// A `component [[...]]` processor as the stage runs it. source is the
+// canonical text that defines the instrument: comments are removed, so it
+// never carries private notes from the program.
+struct TraceComponent {
+    std::string name;
+    std::vector<std::string> inputs;  // process() parameter names, in order
+    int states = 0, instructions = 0, cost = 0;
+    std::string source;
+};
 struct TraceStage {
     std::string id, op, label, unit;
     int line = 0, uses = 0;
@@ -57,6 +66,8 @@ struct TraceStage {
     // Does the indicated line offer a literal list of this size? Several
     // calls may share the line. A trial still has to establish the edit.
     bool hasWeightList(std::string_view source) const;
+    // Only on stages that run a component.
+    std::optional<TraceComponent> component = {};
 };
 struct TraceWindow {
     std::int64_t first, frames;  // zero-based, relative to note-on
