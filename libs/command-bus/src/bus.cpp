@@ -1291,8 +1291,13 @@ json::Value mcpToolList(const Registry& registry, bool allTools) {
                 std::string updated = description && description->isString()
                                           ? description->asString() + " "
                                           : std::string{};
-                updated += "(" + unit->asString() + "; accepts quantity strings)";
+                // core-schema's own description of a unit field already says strings are taken,
+                // which makes its x-unit-strings flag redundant here.
+                auto* strings = field.value.find("x-unit-strings");
+                const bool said = strings && strings->isBool() && strings->asBool();
+                updated += "(" + unit->asString() + (said ? ")" : "; accepts quantity strings)");
                 field.value["description"] = std::move(updated);
+                if (said) field.value.asObject().erase("x-unit-strings");
             }
         tool["inputSchema"] = std::move(input);
         tool["annotations"] = json::Value::object();
@@ -1344,6 +1349,14 @@ void argumentRow(std::string& text, const std::string& key, const json::Value& s
     if (minimum || maximum) range += "..";
     if (maximum) range += json::writeCompact(*maximum);
     std::string about = description && description->isString() ? description->asString() : "";
+    // A pattern that spells out its values exports no label (core-schema); the reader sees it here,
+    // its bars escaped for the table.
+    if (auto* pattern = schema.find("pattern"); about.empty() && pattern && pattern->isString()) {
+        about = "Matches `";
+        for (char c : pattern->asString())
+            about += c == '|' ? std::string("\\|") : std::string(1, c);
+        about += "`.";
+    }
     if (auto* choices = schema.find("enum"); choices && choices->isArray() && choices->size()) {
         std::string list;
         for (std::size_t i = 0; i < choices->size(); ++i)

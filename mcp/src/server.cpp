@@ -120,8 +120,14 @@ json::Value toolFromInfo(const json::Value& info) {
             auto* unit = field.value.find("x-unit");
             if (!unit || !unit->isString()) continue;
             auto prior = stringField(field.value, "description");
+            // core-schema's own description of a unit field already says strings are taken,
+            // which makes its x-unit-strings flag redundant here.
+            auto* strings = field.value.find("x-unit-strings");
+            const bool said = strings && strings->isBool() && strings->asBool();
             field.value["description"] = prior + (prior.empty() ? "" : " ") + "(" +
-                                         unit->asString() + "; accepts quantity strings)";
+                                         unit->asString() +
+                                         (said ? ")" : "; accepts quantity strings)");
+            if (said) field.value.asObject().erase("x-unit-strings");
         }
     auto value = tool(std::move(name), std::move(title), std::move(description), std::move(input),
                       json::Value::object());

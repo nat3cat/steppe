@@ -208,6 +208,7 @@ void detail::SchemaInfo::explainType(DecodeCtx& c, std::size_t previous,
 // then share it across copies, including concurrent users of a registry.
 struct detail::SchemaInfo::Pattern {
     std::string expression, label;
+    bool describes = false;  // the label is the exported description (no doc line, see setPattern)
     mutable std::once_flag once;
     mutable std::optional<std::regex> compiled;
 
@@ -218,19 +219,42 @@ struct detail::SchemaInfo::Pattern {
     }
 };
 
+namespace {
+// A pattern that spells out its values (literal words, or a prefix and digits: ^tr_[0-9]+$,
+// ^(main|input)$, ^project$|^rg_[0-9]+$) already says what its label would.
+bool spellsOut(const std::string& pattern) {
+    static const std::regex literal(
+        R"(\^\(?[a-z_]+(\|[a-z_]+)*\)?(_\[0-9\]\+)?\$(\|\^\(?[a-z_]+(\|[a-z_]+)*\)?(_\[0-9\]\+)?\$)*)");
+    return std::regex_match(pattern, literal);
+}
+}  // namespace
+
 void detail::SchemaInfo::setPattern(std::string pattern, std::string label, bool key) {
     auto& exported = key ? export_["propertyNames"] : export_;
     exported["pattern"] = pattern;
-    // The label names what matches: in error hints and, where no doc line describes the value,
-    // as its exported description (reference tables, MCP tool schemas). A map's key names carry
-    // their own. A later pattern replaces a description that was the earlier pattern's label.
-    const auto& previous = key ? keyPattern_ : pattern_;
+    // The label names what matches: in error hints and, where no doc line describes the value and
+    // the pattern does not spell its values out, as its exported description (reference tables,
+    // MCP tool schemas). A map's key names carry their own. A later pattern replaces a
+    // description that was the earlier pattern's label, but not a doc line that repeats it.
+    auto& previous = key ? keyPattern_ : pattern_;
     const auto* described = exported.find("description");
-    if (!described ||
-        (previous && described->isString() && described->asString() == previous->label))
-        exported["description"] = label;
-    (key ? keyPattern_ : pattern_) =
-        std::make_shared<Pattern>(std::move(pattern), std::move(label));
+    const bool relabel = !described || (previous && previous->describes && described->isString() &&
+                                        described->asString() == previous->label);
+    auto next = std::make_shared<Pattern>(std::move(pattern), label);
+    if (relabel) {
+        next->describes = !spellsOut(next->expression);
+        if (next->describes)
+            exported["description"] = std::move(label);
+        else if (described)
+            exported.asObject().erase("description");
+    }
+    previous = std::move(next);
+}
+
+void detail::SchemaInfo::setDoc(std::string text) {
+    export_["description"] = std::move(text);
+    if (pattern_ && pattern_->describes)
+        pattern_ = std::make_shared<Pattern>(pattern_->expression, pattern_->label);
 }
 
 bool detail::SchemaInfo::checkString(const std::string& out, DecodeCtx& c,
@@ -331,6 +355,8 @@ bool detail::ObjectLayout::decode(const json::Value& v, void* out, DecodeCtx& c,
                 std::string hint = "add " + f.name + " (" + b.info().title_ + ")";
                 if (description && !description->asString().empty())
                     hint += ": " + description->asString();
+                else if (b.info().pattern_)  // a pattern that spells out its values
+                    hint += ": " + b.info().pattern_->label;
                 c.error("schema.required", "missing required member \"" + f.name + "\"",
                         json::pointerJoin(p, f.name), std::move(hint));
             }

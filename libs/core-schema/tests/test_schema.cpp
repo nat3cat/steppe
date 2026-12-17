@@ -99,11 +99,38 @@ TEST_CASE("a pattern's label describes the value unless a doc line does") {
     // The label still words the error's hint.
     CHECK(hash.decode(json::Value("nope")).error().hint == "use the hash from music.get");
     // A later pattern replaces the label it describes by; a doc line, before or after, wins.
-    CHECK(described(hash.pattern("^x$", "an x").jsonSchema()) == "an x");
-    CHECK(described(string().doc("The recipe.").pattern("^x$", "an x").jsonSchema()) ==
+    CHECK(described(hash.pattern("^x+$", "an x").jsonSchema()) == "an x");
+    CHECK(described(string().doc("The recipe.").pattern("^x+$", "an x").jsonSchema()) ==
           "The recipe.");
     CHECK(described(hash.doc("The recipe.").jsonSchema()) == "The recipe.");
-    CHECK(described(hash.doc("The recipe.").pattern("^y$", "a y").jsonSchema()) == "The recipe.");
+    CHECK(described(hash.doc("The recipe.").pattern("^y+$", "a y").jsonSchema()) == "The recipe.");
+    // A doc line that repeats the label word for word is still a doc line.
+    CHECK(described(hash.doc("the hash from music.get").pattern("^y+$", "a y").jsonSchema()) ==
+          "the hash from music.get");
+    // A pattern that spells out its values (an id, a few words) needs no label to describe it;
+    // the label still words the hint, and replaces no doc line.
+    for (const char* spelled : {"^tr_[0-9]+$", "^(it|cl)_[0-9]+$", "^(main|input)$",
+                                "^project$|^rg_[0-9]+$", "^(off|on|in_place)$"}) {
+        CAPTURE(spelled);
+        auto id = string().pattern(spelled, "track id");
+        CHECK(described(id.jsonSchema()) == "<none>");
+        CHECK(id.jsonSchema().find("pattern")->asString() == spelled);
+        CHECK(described(hash.pattern(spelled, "track id").jsonSchema()) == "<none>");
+        CHECK(described(string().doc("Track id.").pattern(spelled, "track id").jsonSchema()) ==
+              "Track id.");
+        CHECK(described(id.pattern("^x+$", "some x").jsonSchema()) == "some x");
+    }
+    CHECK(string().pattern("^tr_[0-9]+$", "track id").decode(json::Value("x")).error().hint ==
+          "use track id");
+    struct Routed {
+        std::string track;
+    };
+    auto routed = object<Routed>("routed")
+                      .field("track", &Routed::track, string().pattern("^tr_[0-9]+$", "track id"))
+                      .build();
+    CHECK(requireError(routed.decode(json::Value::object())).hint ==
+          "add track (string): track id");
+    CHECK(described(string().pattern("^[0-9]{4}$", "YYYY").jsonSchema()) == "YYYY");
     // A map's key names carry their own label; the map's description is untouched.
     auto keyed = mapOf(integer()).keyPattern("^[a-z]+$", "a lowercase name");
     CHECK(described(*keyed.jsonSchema().find("propertyNames")) == "a lowercase name");

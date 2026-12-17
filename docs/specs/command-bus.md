@@ -311,7 +311,8 @@ results checked by a drift test):
   false selects McpTool, true selects every non-Internal command.
 - `markdownReference(registry)`: the whole reference as one text (`registry --markdown`): per
   public (not Internal) command, heading, summary, description, an args table (field, type,
-  unit, range, default, description: the `.doc` line, else a pattern's label), the result
+  unit, range, default, description: the `.doc` line, else a pattern's label, else
+  ``Matches `<pattern>`.``), the result
   schema as exported (a typed result lists every member, those that may be absent left out of
   `required`), errors with hints, examples as JSON.
 - `markdownIndex(registry)` and `markdownGroup(registry, group)` split it by group, and
@@ -566,8 +567,11 @@ Each dedicated definition contains `name`, `title` (summary), `description`
 (command description, falling back to summary if empty, followed by
 "See describe for errors and examples."), `inputSchema` (args JSON Schema,
 with `x-unit` hints folded into field descriptions because clients ignore
-unknown keywords), and `annotations` (`readOnlyHint` for Query,
-`destructiveHint: false` for Edit — undoable — and `idempotentHint` where true).
+unknown keywords: `(dB)` after core-schema's own note that quantity strings are
+range-checked, which also replaces the redundant `x-unit-strings` flag, or
+`(dB; accepts quantity strings)` for a schema without that flag), and
+`annotations` (`readOnlyHint` for Query, `destructiveHint: false` for Edit —
+undoable — and `idempotentHint` where true).
 Dedicated definitions omit `outputSchema` in both modes and deployments;
 `describe` still exposes the complete result schema, and results still carry
 structured content. MCP 2025-06-18 Tools / Output Schema makes the schema

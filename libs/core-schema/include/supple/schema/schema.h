@@ -78,6 +78,7 @@ struct SchemaInfo {
     std::shared_ptr<const Pattern> pattern_, keyPattern_;
 
     void setPattern(std::string pattern, std::string label, bool key);
+    void setDoc(std::string text);
 
     json::Value jsonSchema() const;
     void explainType(DecodeCtx& c, std::size_t previous, const std::string& path) const;
@@ -182,7 +183,7 @@ class Schema {
     json::Value jsonSchema() const { return data_->jsonSchema(); }
     Schema doc(std::string text) const {
         auto s = copy();
-        s->export_["description"] = std::move(text);
+        s->setDoc(std::move(text));
         return s;
     }
     Schema example(T value) const {

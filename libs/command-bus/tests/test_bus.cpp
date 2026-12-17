@@ -411,7 +411,8 @@ TEST_CASE("the reference splits by group: an index, then one file per group") {
 }
 TEST_CASE("the reference is the agent's: public commands, pattern labels and typed results") {
     struct Guard {
-        std::optional<std::string> hash;
+        std::optional<std::string> hash, side;
+        std::optional<double> gain;
     };
     struct Report {
         int peak = 0;
@@ -427,6 +428,9 @@ TEST_CASE("the reference is the agent's: public commands, pattern labels and typ
         schema::object<Guard>("guard")
             .field("hash", &Guard::hash,
                    schema::string().pattern("^sha256:[a-f0-9]{64}$", "the hash from toy.get"))
+            .field("side", &Guard::side,
+                   schema::string().pattern("^(main|input)$", "main or input"))
+            .field("gain", &Guard::gain, schema::number().unit(schema::Unit::dB))
             .build();
     peek.result = schema::object<Report>("report")
                       .field("peak", &Report::peak, schema::integerOf<int>().doc("Highest count."))
@@ -451,6 +455,13 @@ TEST_CASE("the reference is the agent's: public commands, pattern labels and typ
     }
     // A pattern's label is the argument's description.
     CHECK(toy.find("| `hash` | string |  |  |  | the hash from toy.get |") != std::string::npos);
+    // A pattern that spells out its values exports no label for machine clients; the reference
+    // shows the pattern, its bars escaped for the table.
+    const auto* side = registry.find("toy.peek")->argsSchema.find("properties")->find("side");
+    REQUIRE(side);
+    CHECK_FALSE(side->find("description"));
+    CHECK(toy.find("| `side` | string |  |  |  | Matches `^(main\\|input)$`. |") !=
+          std::string::npos);
     // The typed result is printed whole: the conditional member is listed, described and not
     // required.
     const auto* info = registry.find("toy.peek");
@@ -475,15 +486,23 @@ TEST_CASE("the reference is the agent's: public commands, pattern labels and typ
         obj(R"({"hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000"})")));
     CHECK(cut.find("truncated")->asBool());
     CHECK(info->validateResult(cut));
-    // The MCP tool's input schema carries the same description.
+    // The MCP tool's input schema carries the same description, and names a unit field's unit
+    // once: its description already says strings are taken.
     const auto tools = mcpToolList(registry);
-    for (const auto& tool : tools.asArray())
-        if (tool.find("name")->asString() == "toy_peek")
-            CHECK(tool.find("inputSchema")
-                      ->find("properties")
-                      ->find("hash")
-                      ->find("description")
-                      ->asString() == "the hash from toy.get");
+    bool listed = false;
+    for (const auto& tool : tools.asArray()) {
+        if (tool.find("name")->asString() != "toy_peek") continue;
+        listed = true;
+        const auto& input = *tool.find("inputSchema")->find("properties");
+        CHECK(input.find("hash")->find("description")->asString() == "the hash from toy.get");
+        CHECK_FALSE(input.find("side")->find("description"));
+        const auto& gain = *input.find("gain");
+        CHECK(gain.find("description")->asString() ==
+              "Quantity strings are range-checked by the server. (dB)");
+        CHECK(gain.find("x-unit")->asString() == "dB");
+        CHECK_FALSE(gain.find("x-unit-strings"));
+    }
+    CHECK(listed);
 }
 TEST_CASE("registry.list text matches names and summaries in any ASCII case") {
     auto registry = makeRegistry();

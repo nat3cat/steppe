@@ -114,15 +114,20 @@ cmd::Registry registry() {
     };
     r.add(std::move(command));
     // A result declared as any JSON value, here an array.
-    cmd::Command<Args, json::Value> history;
+    struct HistoryArgs {
+        std::optional<double> gain;
+    };
+    cmd::Command<HistoryArgs, json::Value> history;
     history.name = "counter.history";
     history.kind = cmd::Kind::Query;
     history.exposure = cmd::Exposure::McpTool;
     history.summary = "List the counter's values.";
-    history.args = schema::object<Args>("history_args").build();
+    history.args = schema::object<HistoryArgs>("history_args")
+                       .field("gain", &HistoryArgs::gain, schema::number().unit(schema::Unit::dB))
+                       .build();
     history.result = schema::any();
     history.examples = {{"Values", json::Value::object(), json::parse("[0]").value(), "empty"}};
-    history.run = [](const Args&, cmd::Context& ctx) -> Result<json::Value> {
+    history.run = [](const HistoryArgs&, cmd::Context& ctx) -> Result<json::Value> {
         json::Value values = json::Value::array();
         values.push_back(ctx.service<int>());
         return values;
@@ -280,8 +285,18 @@ TEST_CASE("in-process MCP negotiates, lists and executes with structured errors"
               .find("{code: string, message: string, path: string}") != std::string::npos);
     auto listed = request(server, R"({"jsonrpc":"2.0","id":3,"method":"tools/list"})");
     bool found = false;
-    for (const auto& tool : listed.find("result")->find("tools")->asArray())
+    for (const auto& tool : listed.find("result")->find("tools")->asArray()) {
         if (tool.find("name")->asString() == "counter_add") found = true;
+        // A unit field names its unit once; its description already says strings are taken.
+        if (tool.find("name")->asString() == "counter_history") {
+            const auto& gain = *tool.find("inputSchema")->find("properties")->find("gain");
+            CHECK(gain.find("description")->asString() ==
+                  "Quantity strings are range-checked by the server. (dB)");
+            CHECK(gain.find("x-unit")->asString() == "dB");
+            CHECK_FALSE(gain.find("x-unit-strings"));
+            CHECK(gain.find("anyOf"));
+        }
+    }
     CHECK(found);
     checkMcpShapes(server, 20);
     auto success = request(

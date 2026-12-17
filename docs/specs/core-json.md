@@ -334,6 +334,7 @@ Constraint and doc modifiers on any `Schema<T>` (each returns a modified copy):
 .minLength(n) .maxLength(n)  // characters (code points), as JSON Schema counts them
 .pattern("^[a-z][a-z0-9_]*$", "lowercase identifier")  // ECMA regex; the label words messages
                                      // and, without a .doc, is the description
+                                     // (unless the pattern spells its values out)
 .format("id:tr")                     // free-form tag exported as "format"
 // arrays / maps
 .minItems(n) .maxItems(n) .uniqueItems()
@@ -527,7 +528,11 @@ For declarations, `std::optional<Unit> unitFromName(std::string_view)` inverts
 schemas: `type`, `properties` (in field order), `required`,
 `additionalProperties: false` (for Error policy), `description` from `.doc`
 (or, for a string with no doc line, its `.pattern` label; a map's
-`propertyNames` carry its `.keyPattern` label the same way),
+`propertyNames` carry its `.keyPattern` label the same way; a pattern that
+spells its values out, literal words or a prefix and digits such as
+`^tr_[0-9]+$`, `^(main|input)$` or `^project$|^rg_[0-9]+$`, exports no label
+because the pattern says it; a later pattern replaces a label description,
+never a `.doc` line, even one with the same words),
 `default`, `minimum`/`maximum`/`exclusive*`, `minLength`/`maxLength`,
 `pattern`, `enum` for enumerations, `oneOf` + `const` discriminators for
 variants (with `"discriminator"` hint member ignored by validators),
