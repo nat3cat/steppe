@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Play every example in the music code guide through a private MCP engine."""
+"""Play every example in the music code guides through a private MCP engine."""
 import argparse
 import base64
+from contextlib import contextmanager
 import hashlib
 from pathlib import Path
 import re
@@ -12,13 +13,47 @@ from mcp_stdio import Connection, mirrored, spawn
 from processes import stop
 
 
-def examples(gestures=False, material=False, part=False):
-    guide = Path(__file__).resolve().parents[2] / "skill/guides/music-code.md"
-    fence = "~~~~~" if part else "~~~~" if material else "~~~" if gestures else "```"
-    snippets = re.findall(rf"^{fence}lua\n(.*?)^{fence}$", guide.read_text(encoding="utf-8"),
-                          flags=re.MULTILINE | re.DOTALL)
-    assert len(snippets) >= (1 if gestures or material or part else 4), "missing music code guide examples"
-    return snippets
+# Each kind of example has its own Lua fence. The minimums are the current
+# totals across all guides, so a dropped chapter or a broken fence fails here.
+FENCES = {"score": ("```", 17), "gesture": ("~~~", 1),
+          "material": ("~~~~", 3), "part": ("~~~~~", 1)}
+
+
+def guides():
+    """The core guide first, then the task guides in name order."""
+    folder = Path(__file__).resolve().parents[2] / "skill/guides"
+    core = folder / "music-code.md"
+    tasks = sorted(folder.glob("music-code-*.md"))
+    assert core.is_file() and tasks, f"music code guides missing from {folder}"
+    return [core] + tasks
+
+
+def examples(kind="score"):
+    """(where, source) for every Lua example of one kind, core guide first."""
+    fence, minimum = FENCES[kind]
+    pattern = re.compile(rf"^{re.escape(fence)}lua\n(.*?)^{re.escape(fence)}$",
+                         flags=re.MULTILINE | re.DOTALL)
+    found, counts = [], {}
+    for guide in guides():
+        text = guide.read_text(encoding="utf-8")
+        for match in pattern.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            found.append((f"skill/guides/{guide.name}:{line}", match.group(1)))
+            counts[guide.name] = counts.get(guide.name, 0) + 1
+    assert len(found) >= minimum, (
+        f"found {len(found)} {kind} examples ({fence}lua fences), expected at least "
+        f"{minimum}; per guide: {counts or 'none'}")
+    return found
+
+
+@contextmanager
+def example(where):
+    """Name the example behind any failure inside the block."""
+    try:
+        yield
+    except Exception as error:
+        error.add_note(f"while running the music code example at {where}")
+        raise
 
 
 def main():
@@ -147,28 +182,31 @@ instrument("Wind", sine(pitch)*color*adsr(.001,0,1,.2))"""
             starters = mirrored(mcp.tool("query", {"command": "music.examples",
                                                     "args": {}}))["examples"]
             assert len(starters) >= 4 and all(s["name"] and s["about"] for s in starters)
-            for index, code in enumerate(examples() + [s["source"] for s in starters]):
-                check = mirrored(run("check", source=code, at=0))
-                assert check["events"] and check["active"][0]["line"] > 0, check
-                result = run("preview", source=code, preview=False)
-                meta = mirrored(result)
-                audio = result["content"][1]
-                assert audio["type"] == "audio" and audio["mimeType"] == "audio/wav"
-                data = base64.b64decode(audio["data"], validate=True)
-                assert data == Path(meta["path"]).read_bytes()
-                assert 0 < meta["peak"] < 1, meta
-                track = mirrored(mcp.tool("track_add", {"name": f"Part {index}"}))["track"]
-                item = mirrored(run("write", source=code, track=track))["item"]
-                info = saved(item)
-                assert info["recipe"]["source"] == code
-                assert not info["modified"] and info["kind"] == check["kind"], info
-                if info["kind"] == "audio":
-                    assert info["recipe"]["output_hash"] == "sha256:" + hashlib.sha256(data).hexdigest()
-                else:
-                    assert meta["reference_voice"]
-                if not index:
-                    original = item
-                    original_track = track
+            scores = examples() + [(f"music.examples starter {s['name']!r}", s["source"])
+                                   for s in starters]
+            for index, (where, code) in enumerate(scores):
+                with example(where):
+                    check = mirrored(run("check", source=code, at=0))
+                    assert check["events"] and check["active"][0]["line"] > 0, check
+                    result = run("preview", source=code, preview=False)
+                    meta = mirrored(result)
+                    audio = result["content"][1]
+                    assert audio["type"] == "audio" and audio["mimeType"] == "audio/wav"
+                    data = base64.b64decode(audio["data"], validate=True)
+                    assert data == Path(meta["path"]).read_bytes()
+                    assert 0 < meta["peak"] < 1, meta
+                    track = mirrored(mcp.tool("track_add", {"name": f"Part {index}"}))["track"]
+                    item = mirrored(run("write", source=code, track=track))["item"]
+                    info = saved(item)
+                    assert info["recipe"]["source"] == code
+                    assert not info["modified"] and info["kind"] == check["kind"], info
+                    if info["kind"] == "audio":
+                        assert info["recipe"]["output_hash"] == "sha256:" + hashlib.sha256(data).hexdigest()
+                    else:
+                        assert meta["reference_voice"]
+                    if not index:
+                        original = item
+                        original_track = track
             # A fixed-width vowel band catches more harmonics on a low key.
             # The starter should stay playable below the written phrase.
             pane = next(s["source"] for s in starters if s["name"] == "Pane")
@@ -256,9 +294,10 @@ instrument("Wind", sine(pitch)*color*adsr(.001,0,1,.2))"""
                 "report('Notes', pitches(0)) report('Hits', hits(.5, .1))")))
             assert probe["kind"] == "analysis" and not probe["renderable"]
             assert probe["report"]["Notes"] and probe["report"]["Hits"]
-            for code in examples(material=True):
-                grain = mirrored(run("preview", source=code, input=original, preview=False))
-                assert 0 < grain["peak"] < 1, grain
+            for where, code in examples("material"):
+                with example(where):
+                    grain = mirrored(run("preview", source=code, input=original, preview=False))
+                    assert 0 < grain["peak"] < 1, grain
             for name in ("Turning tape", "Follow the hits", "Afterimage", "Pocket kit", "Pollen", "Lintel"):
                 score = next(s["source"] for s in starters if s["name"] == name)
                 params = dict(input=original, source=score)
@@ -331,14 +370,17 @@ instrument("Wind", sine(pitch)*color*adsr(.001,0,1,.2))"""
             gestures = mirrored(mcp.tool("query", {"command": "music.examples",
                                                     "args": {}}))["gestures"]
             assert len(gestures) >= 3
-            for example in [{"source": text} for text in examples(gestures=True)] + gestures:
-                draft = dict(env=target, input=original, source=example["source"])
-                curve = mirrored(run("check", at=2, outline=True, **draft))
-                assert curve["kind"] == "automation" and curve["at"]["line"] > 0
-                assert len(curve["lane"]["profile"]) == 257 and "blocked" not in curve
-                assert curve["points"][0]["beat"] == 0 and curve["points"][-1]["beat"] == 4
-                heard = run("preview", preview=False, **draft)
-                assert mirrored(heard)["mix"] and heard["content"][1]["type"] == "audio"
+            for where, code in examples("gesture") + [
+                    (f"music.examples gesture {g.get('name', i)!r}", g["source"])
+                    for i, g in enumerate(gestures)]:
+                with example(where):
+                    draft = dict(env=target, input=original, source=code)
+                    curve = mirrored(run("check", at=2, outline=True, **draft))
+                    assert curve["kind"] == "automation" and curve["at"]["line"] > 0, curve
+                    assert len(curve["lane"]["profile"]) == 257 and "blocked" not in curve, curve
+                    assert curve["points"][0]["beat"] == 0 and curve["points"][-1]["beat"] == 4, curve
+                    heard = run("preview", preview=False, **draft)
+                    assert mirrored(heard)["mix"] and heard["content"][1]["type"] == "audio"
             drawing = mirrored(run("automate", **draft))["automation_item"]
             drawn = {"automation_item": drawing}
             applied = mirrored(mcp.tool("query", {"command": "music.get", "args": drawn}))
@@ -353,7 +395,7 @@ instrument("Wind", sine(pitch)*color*adsr(.001,0,1,.2))"""
             assert len(silent["content"]) == 1
             mcp.tool("project_save", {})
             mcp.tool("project_open", {"path": path})
-            assert saved(original)["recipe"]["source"] == examples()[0]
+            assert saved(original)["recipe"]["source"] == examples()[0][1]
             reopened = mirrored(mcp.tool("query", {"command": "music.get", "args": drawn}))
             assert reopened["recipe"]["seed"] == 42
             mirrored(run("detach", **drawn))
@@ -361,7 +403,7 @@ instrument("Wind", sine(pitch)*color*adsr(.001,0,1,.2))"""
                                    "args": {"item": original, "source": "while true do end"}},
                            refused=True)
             assert bad["structuredContent"]["code"] == "music.limit"
-            assert saved(original)["recipe"]["source"] == examples()[0]
+            assert saved(original)["recipe"]["source"] == examples()[0][1]
             # Listen before the filter on the actual note. An ordinary
             # control can be read but must never start a player.
             bell = {"source": "play(lowpass(saw(pitch),500),0,69,1)", "event": 1}
@@ -471,17 +513,18 @@ instrument("Wind", sine(pitch)*color*adsr(.001,0,1,.2))"""
             performance = mirrored(run("check", part=part, source=answer, outline=True))
             assert performance["part"]["notes"] == 3 and performance["part"]["controls"] == 2
             assert performance["outline"][0]["length"] == 1.85
-            for code in examples(part=True):
-                settings = dict(part=part, input=original, source=code,
-                                expect_part_hash=performance["part"]["hash"])
-                read = mirrored(run("check", **settings))
-                assert read["report"]["First pedal or controller"]["number"] == 64
-                played = mirrored(run("preview", preview=False, **settings))
-                assert 0 < played["peak"] < 1 and played["part"] == read["part"]
-                response = mirrored(run("write", new_track=True, **settings))
-                assert saved(response["item"])["part"] == read["part"]
-                entry = mirrored(run("library.save", name="Bellows", item=response["item"]))
-                assert entry["material"] and entry["uses_part"] and "part" not in entry
+            for where, code in examples("part"):
+                with example(where):
+                    settings = dict(part=part, input=original, source=code,
+                                    expect_part_hash=performance["part"]["hash"])
+                    read = mirrored(run("check", **settings))
+                    assert read["report"]["First pedal or controller"]["number"] == 64, read
+                    played = mirrored(run("preview", preview=False, **settings))
+                    assert 0 < played["peak"] < 1 and played["part"] == read["part"], played
+                    response = mirrored(run("write", new_track=True, **settings))
+                    assert saved(response["item"])["part"] == read["part"]
+                    entry = mirrored(run("library.save", name="Bellows", item=response["item"]))
+                    assert entry["material"] and entry["uses_part"] and "part" not in entry
 
             # One column of the performance at a time. A new pedal would
             # change the reply. Give only the pedal back to the score.
