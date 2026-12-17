@@ -162,6 +162,35 @@ work.
   input names (`pass one signal or number for each of in hz`).
 - A non-string argument, or no argument, fails with `music.arguments`.
 
+### Over buffers
+
+When any operand is a [buffer](music-buffers.md), the same function runs
+the processor over data instead of adding a node, and returns a new real
+buffer: `soft(x, 800)` or `soft(x, hz)`. It never touches a voice.
+
+- Every other operand is a real buffer or a number. Numbers repeat for
+  every frame. Buffers must have equal length and equal sample rate. The
+  result has that length and rate.
+- Each call starts every field from its declared value, then calls
+  `Component::step` once per frame, in order, with `rate` set to the
+  buffers' rate (not the project's). The output equals stepping the parsed
+  component by hand from `reset()`, bit for bit, including the dropout
+  rule. A buffer of length 0 gives an empty buffer.
+- The call is charged `(instructionCount() + fields.size() +
+  inputs.size() + 1) × frames` buffer work, plus the fixed charge of every
+  buffer operation, and 8 bytes per frame of live buffer memory, before
+  any frame runs (`admitBuffer` in `buffer.h`). The run checks
+  cancellation every 16384 frames and stops with `job.cancelled`.
+- Errors are `music.buffer`, with a hint: `<Name> needs buffers of the
+  same length`, `<Name> needs buffers with the same sample rate`, `<Name>
+  over buffers takes buffers and numbers, not a signal`, or the buffer
+  module's message for complex bins. A wrong operand count is
+  `music.arguments` as above, with the hint `pass one buffer or number for
+  each of ...` when a buffer was among the operands. Running out of memory
+  is `music.memory`.
+- With no buffer operand the call builds a signal exactly as before, and
+  a buffer among signal operands is refused as data, not a signal.
+
 ### Program limits
 
 | Limit | Value |
@@ -297,7 +326,10 @@ Per step, the tests check:
 - `Component::step` equals a hand-written C++ one-pole exactly, sample for
   sample, state included (`libs/music/tests/test_component.cpp`);
 - the one-pole component rendered offline stays within 1e-6 of the built-in
-  `lowpass` (`libs/music/tests/test_component_voice.cpp`).
+  `lowpass` (`libs/music/tests/test_component_voice.cpp`);
+- a component run over buffers equals `Component::step` from `reset()` at
+  the buffers' rate exactly, and a running sum equals `cumsum`
+  (`libs/music/tests/test_component_voice.cpp`).
 
 Over whole voices, `host/engine/tests/test_music_component.cpp` compares the
 offline score with the generated instrument played by Script Player:

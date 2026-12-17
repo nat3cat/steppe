@@ -3,11 +3,14 @@
 // `component [[struct Name : Processor { ... };]]` in music code
 // (docs/specs/music-components.md). The text is checked once and the call
 // returns a function that wires the processor into a voice like any other
-// signal operation.
+// signal operation, or, given a buffer, runs it over the buffer's samples.
 #include "compiler.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
+
+#include "buffer.h"
 
 namespace supple::music::detail {
 namespace {
@@ -96,19 +99,92 @@ int admit(Builder& b, std::string_view text, int callLine) {
     return index;
 }
 
+// Frames stepped between cancellation checks over a buffer.
+constexpr std::size_t kCancelStride = 16384;
+
+// Every input of a component run over buffers: a real buffer or a number
+// repeated for every frame. All buffers share one length and rate.
+struct Operands {
+    std::array<const BufferData*, Component::kMaxInputs> data{};
+    std::array<double, Component::kMaxInputs> scalar{};
+    const BufferData* shape = nullptr;
+};
+
+// c(x, ...) with at least one buffer operand: a new buffer with one output
+// per frame. State starts from the declared values on every call and the
+// rate is the buffers' own, so the result is the same wherever it runs.
+// The caller has checked the operand count. Registered through guarded<>,
+// so running out of memory is music.memory.
+int processBuffers(lua_State* L) {
+    const auto index = static_cast<std::size_t>(lua_tointeger(L, lua_upvalueindex(1)));
+    const auto& c = builder(L).plan.components[index];
+    const int count = static_cast<int>(c.inputs.size());
+    Operands in;
+    for (int k = 0; k < count; ++k) {
+        const int arg = k + 1;
+        if (lua_type(L, arg) == LUA_TNUMBER) {
+            in.scalar[k] = number(L, arg);
+            continue;
+        }
+        if (!toBuffer(L, arg) && luaL_testudata(L, arg, kSignal))
+            return bufferError(L, "music.buffer",
+                               c.name + " over buffers takes buffers and numbers, not a signal",
+                               "render the signal into data first, or pass only signals and "
+                               "numbers to build a voice");
+        const auto* d = checkRealBuffer(L, arg);
+        if (in.shape && d->size() != in.shape->size())
+            return bufferError(L, "music.buffer", c.name + " needs buffers of the same length",
+                               "use b:sub(i, j) or b:pad(before, after) to match lengths");
+        if (in.shape && d->rate != in.shape->rate)
+            return bufferError(
+                L, "music.buffer", c.name + " needs buffers with the same sample rate",
+                "resample one with b:resample(rate) or relabel it with b:with_rate(rate)");
+        in.data[k] = d;
+        if (!in.shape) in.shape = d;
+    }
+    const std::size_t frames = in.shape->size();
+    // Per frame: every instruction, every field written back, every input
+    // gathered and the output stored.
+    const double perFrame =
+        static_cast<double>(c.instructionCount() + c.fields.size() + c.inputs.size() + 1);
+    admitBuffer(L, perFrame * static_cast<double>(frames), 8. * static_cast<double>(frames));
+    auto& b = builder(L);
+    return produceBuffer(L, c.name.c_str(), [&] {
+        auto out = newBuffer(L, frames, in.shape->rate);
+        std::array<double, Component::kMaxState> state{};
+        const std::span<double> fields(state.data(), c.fields.size());
+        c.reset(fields);
+        std::array<double, Component::kMaxInputs> now{};
+        const std::span<const double> inputs(now.data(), c.inputs.size());
+        const double rate = in.shape->rate;
+        for (std::size_t i = 0; i < frames; ++i) {
+            if (i % kCancelStride == kCancelStride - 1 && b.cancelled && b.cancelled())
+                bufferError(L, "job.cancelled", "music buffer work cancelled", "retry when ready");
+            for (int k = 0; k < count; ++k)
+                now[k] = in.data[k] ? in.data[k]->values[i] : in.scalar[k];
+            out->values[i] = c.step(fields, inputs, rate);
+        }
+        return out;
+    });
+}
+
 // The function a declaration returns: one operand per process() input.
 int process(lua_State* L) {
     const auto index = static_cast<std::size_t>(lua_tointeger(L, lua_upvalueindex(1)));
     auto& b = builder(L);
     const auto& c = b.plan.components[index];
     const int count = static_cast<int>(c.inputs.size());
+    bool buffers = false;
+    for (int k = 1; k <= std::min(lua_gettop(L), count); ++k) buffers |= toBuffer(L, k) != nullptr;
     if (lua_gettop(L) != count) {
         b.errorCode = "music.arguments";
-        b.errorHint = "pass one signal or number for each of";
+        b.errorHint = buffers ? "pass one buffer or number for each of"
+                              : "pass one signal or number for each of";
         for (const auto& input : c.inputs) b.errorHint += " " + input;
         return luaL_error(L, "%s takes %d input%s, like its process()", c.name.c_str(), count,
                           count == 1 ? "" : "s");
     }
+    if (buffers) return guarded<processBuffers>(L);
     Node n{Op::Component};
     for (int k = 0; k < count; ++k) {
         const int id = signal(L, k + 1);

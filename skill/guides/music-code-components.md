@@ -51,6 +51,26 @@ starting value: a dropout means the maths needs fixing. Errors are
 `music.component` with the line and column inside the component text and
 a hint.
 
+## Run it over data
+
+Pass a buffer instead of a signal and the same function filters data:
+`soft(x, 800)` returns a new buffer the length of `x`, at `x`'s rate.
+This is the way to run a recurrence (IIR filter, envelope follower,
+feedback comb) over a recording or a computed array.
+
+```lua
+local x = buffer.input(0)
+local smooth = soft(x:abs(), 20)        -- envelope follower
+local swept = soft(x, buffer.linspace(200, 4000, #x):with_rate(x:rate()))
+```
+
+Numbers repeat for every frame. Buffers must be real and share one
+length and rate, and signals cannot be mixed in: `soft(x, saw(220))`
+fails with `music.buffer`. Each call starts from the field values you
+wrote, and `rate` is the buffer's rate. It costs the component's
+instructions plus fields, inputs and one, per frame, from the buffer
+work budget.
+
 ## Walk through Rainbell
 
 Rainbell is a bell whose pitch settles with its own stored energy,

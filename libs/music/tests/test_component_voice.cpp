@@ -13,6 +13,10 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
+
+#include "../src/component.h"
+#include "../src/plan.h"
 
 using namespace supple;
 
@@ -61,6 +65,31 @@ double peak(const audio::AudioData& a) {
     for (const auto& channel : a.channels)
         for (float x : channel) p = std::max(p, std::abs(double(x)));
     return p;
+}
+
+// Programs that only compute and report data.
+struct DataRig {
+    time::TimeMap tempo;
+    music::Context context{tempo, {}, 48000, 0, 4, 1, {}};
+    DataRig() { context.inspectOnly = true; }
+    music::Program program(std::string_view source, const std::function<bool()>& stop = {}) const {
+        return requireValue(music::compile(source, context, stop));
+    }
+    Error error(std::string_view source, const std::function<bool()>& stop = {}) const {
+        return requireError(music::compile(source, context, stop));
+    }
+};
+double number(const json::Value& v) { return v.isInt() ? double(v.asInt()) : v.asDouble(); }
+std::vector<double> reported(const music::Program& program, std::string_view key) {
+    const auto* v = program.score().report.find(key);
+    REQUIRE(v);
+    std::vector<double> out;
+    for (std::size_t i = 0; i < v->size(); ++i) out.push_back(number(v->at(i)));
+    return out;
+}
+std::string componentText(const std::string& declaration) {
+    const auto from = declaration.find("[[") + 2;
+    return declaration.substr(from, declaration.find("]]") - from);
 }
 
 Error refused(const Rig& rig, const std::string& source) {
@@ -391,4 +420,117 @@ TEST_CASE("music component: the trace names the processor, its inlets and its so
     const auto heard =
         requireValue(music::compare(program, std::size_t{0}, music::Listen::Tap, stage->id));
     CHECK(peak(heard.audio) > .01);
+}
+
+TEST_CASE("music component: over buffers it steps the processor exactly, once per frame") {
+    DataRig rig;
+    const auto program = rig.program(kOnePole + R"(
+        local x = buffer.array({1, -0.5, 0.25, 0, 0.75, -1, 0.5}):with_rate(8000)
+        local hz = buffer.array({100, 400, 1600, 3000, 3900, 50, 0.5}):with_rate(8000)
+        report("both", soft(x, hz):table())
+        report("scalar", soft(x, 700):table())
+        report("again", soft(x, 700):table())
+        report("first", soft(300, hz):table())
+        local y = soft(x, 700)
+        report("shape", #y, y:rate())
+    )");
+    const auto c = requireValue(music::detail::parseComponent(componentText(kOnePole)));
+    const std::vector<double> x{1, -.5, .25, 0, .75, -1, .5};
+    const std::vector<double> hz{100, 400, 1600, 3000, 3900, 50, .5};
+    // The same Component::step a voice runs, from the declared state, at the
+    // buffers' rate rather than the project's.
+    auto expect = [&](auto in, auto cutoff) {
+        std::vector<double> state(c.fields.size());
+        c.reset(state);
+        std::vector<double> out;
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            const double operands[] = {in(i), cutoff(i)};
+            out.push_back(c.step(state, operands, 8000));
+        }
+        return out;
+    };
+    CHECK(reported(program, "both") ==
+          expect([&](std::size_t i) { return x[i]; }, [&](std::size_t i) { return hz[i]; }));
+    const auto scalar =
+        expect([&](std::size_t i) { return x[i]; }, [](std::size_t) { return 700.; });
+    CHECK(reported(program, "scalar") == scalar);
+    // Every call starts from the declared field values.
+    CHECK(reported(program, "again") == scalar);
+    CHECK(reported(program, "first") ==
+          expect([](std::size_t) { return 300.; }, [&](std::size_t i) { return hz[i]; }));
+    CHECK(reported(program, "shape") == std::vector<double>{7, 8000});
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+TEST_CASE("music component: a recurrence over a buffer matches cumsum and costs its steps") {
+    DataRig rig;
+    const std::string sum =
+        "local sum = component [[struct Sum : Processor { double s = 0; double process(double "
+        "x, double k) { s += x * k; return s; } };]]\n"
+        "local x = buffer.linspace(-1, 1, 4097)\n";
+    const auto program = rig.program(sum + R"(
+        local y = sum(x, 2)
+        local d = y - (x * 2):cumsum()
+        report("error", d:abs():max(), #y)
+    )");
+    const auto error = reported(program, "error");
+    CHECK(error[0] < 1e-12);
+    CHECK(error[1] == 4097);
+    // Work per frame counts every instruction, every field, every input
+    // and the output, charged once before the run.
+    const auto before = rig.program(sum + "report('n', #x)").score().bufferStats.work;
+    const auto after =
+        rig.program(sum + "local y = sum(x, 2) report('n', #y)").score().bufferStats.work;
+    const auto c = requireValue(music::detail::parseComponent(componentText(sum)));
+    const auto perFrame = c.instructionCount() + c.fields.size() + c.inputs.size() + 1;
+    CHECK(after - before == perFrame * 4097 + 16);
+    // A component over a buffer adds no node to any voice.
+    CHECK(program.score().events.empty());
+}
+
+TEST_CASE("music component: buffer operands must match and be real data") {
+    DataRig rig;
+    auto refusedWith = [&](const std::string& body, std::string_view code,
+                           std::string_view message) {
+        const auto e = rig.error(kOnePole + body);
+        CAPTURE(body);
+        CHECK(e.code == code);
+        CHECK(e.message.find(message) != std::string::npos);
+        CHECK_FALSE(e.hint.empty());
+        CHECK(music::detail::liveBufferBytes() == 0);
+        return e;
+    };
+    refusedWith("soft(buffer.zeros(4), buffer.zeros(5))", "music.buffer",
+                "OnePole needs buffers of the same length");
+    refusedWith("soft(buffer.zeros(4), buffer.zeros(4):with_rate(44100))", "music.buffer",
+                "OnePole needs buffers with the same sample rate");
+    refusedWith("soft(buffer.zeros(4), saw(220))", "music.buffer",
+                "OnePole over buffers takes buffers and numbers, not a signal");
+    refusedWith("soft(saw(220), buffer.zeros(4))", "music.buffer",
+                "OnePole over buffers takes buffers and numbers, not a signal");
+    refusedWith("soft(buffer.fft(buffer.zeros(4)), 100)", "music.buffer", "real buffer");
+    const auto count =
+        refusedWith("soft(buffer.zeros(4))", "music.arguments", "OnePole takes 2 inputs");
+    CHECK(count.hint == "pass one buffer or number for each of in hz");
+    // Without a buffer the call still builds a signal, with its own hint.
+    CHECK(refused(Rig{}, kOnePole + "soft(saw(220))").hint ==
+          "pass one signal or number for each of in hz");
+}
+
+TEST_CASE("music component: a long run over a buffer can be cancelled") {
+    DataRig rig;
+    constexpr std::int64_t kFrames = 200000;
+    // Cancel only while the input and the result are both alive: admission
+    // passes with just the input, so the stop must come from inside the run.
+    const std::function<bool()> stop = [] {
+        return music::detail::liveBufferBytes() >= 2 * 8 * kFrames;
+    };
+    const auto e = rig.error(kOnePole +
+                                 "local x = buffer.ones(200000)\n"
+                                 "report('n', #soft(x, 500))",
+                             stop);
+    CHECK(e.code == "job.cancelled");
+    // The run's own check, not the interpreter's after the call returns.
+    CHECK(e.message.find("music buffer work cancelled") != std::string::npos);
+    CHECK(music::detail::liveBufferBytes() == 0);
 }
