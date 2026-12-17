@@ -1,17 +1,124 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 
-#include "music_editor.h"
+#include "music_words.h"
 
 #include <supple/ui/popup.h>
 #include <supple/ui/text_area.h>
 #include <algorithm>
+#include "music_editor.h"
 #include "music_keyboard.h"
+#include "music_list_widgets.h"
 #include "music_phrase.h"
 #include "music_widgets.h"
 
 namespace supple::gui {
 using namespace music_ui;
+
+void MusicWords::buildKey(ui::Node& right) {
+    auto& strip = row(right, "music.words", 24, 4);
+    keyStrip_ = &strip;
+    previousKey_ =
+        &button(strip, "music.word.previous", "←", [this] { onStep(-1, Target::Key); }, 28);
+    previousKey_->hint.name = "Try the previous word on the selected key";
+    key_ = &button(strip, "music.word", "", [this] { onMenu(Target::Key); });
+    key_->layout.width = SizeRule::fraction();
+    nextKey_ = &button(strip, "music.word.next", "→", [this] { onStep(1, Target::Key); }, 28);
+    nextKey_->hint.name = "Try the next word on the selected key";
+}
+
+void MusicWords::buildNote(ui::Node& bar) {
+    auto& strip = row(bar, "music.note.words", 21, 4);
+    strip.layout.width = SizeRule::fraction();
+    noteStrip_ = &strip;
+    previousNote_ =
+        &button(strip, "music.note.previous", "←", [this] { onStep(-1, Target::Note); }, 26);
+    previousNote_->hint.name = "Try the previous word on this note";
+    note_ = &button(strip, "music.note.word", "", [this] { onMenu(Target::Note); });
+    note_->layout.width = SizeRule::fraction();
+    nextNote_ = &button(strip, "music.note.next", "→", [this] { onStep(1, Target::Note); }, 26);
+    nextNote_->hint.name = "Try the next word on this note";
+    use_ = &button(strip, "music.note.use", "Use here", [this] { onUse(); }, 129);
+    use_->setTextColor("accent");
+    done_ = &button(strip, "music.note.done", "Done", [this] { onDone(); }, 49);
+    done_->quiet = true;
+    done_->hint.name = "Leave the written note and return to the score";
+}
+
+void MusicWords::clear() {
+    keyStrip_ = noteStrip_ = nullptr;
+    previousKey_ = key_ = nextKey_ = nullptr;
+    previousNote_ = note_ = nextNote_ = use_ = done_ = nullptr;
+}
+
+void MusicWords::showKey(const std::string& word, const Value* turns, bool enabled) {
+    key_->setText(turns ? "Key   ·   " + word : "Word   ·   Plain key");
+    key_->hint.name = turns ? word + (turns->size() ? turnText(*turns) : "    Plain key")
+                            : "Choose a word for the keyboard";
+    key_->hint.action = "Hear the selected key. The written phrase stays as it is.";
+    for (auto* b : {previousKey_, key_, nextKey_}) enable(*b, enabled);
+}
+
+void MusicWords::showNote(const Note& n) {
+    note_->setText(n.pitch + "    ·    " + (n.word.empty() ? "Plain" : n.word));
+    note_->hint.name = n.instrument + "    " + n.pitch + "    " +
+                       (n.turns ? n.word + turnText(*n.turns) : "Without a word");
+    note_->hint.action =
+        "Try a word at the same length and touch. Click the note to hear it as written.";
+    for (auto* b : {previousNote_, note_, nextNote_}) enable(*b, n.enabled);
+    use_->setText(n.trying            ? "Trying…"
+                  : n.count > 1       ? "Use on " + std::to_string(n.count) + " notes"
+                  : !n.reason.empty() ? "Audition only"
+                                      : "Use here");
+    use_->hint.name =
+        n.trying  ? "Checking the word on this note."
+        : n.count ? "Change the ringed notes in the draft. Undo restores the original spelling."
+        : !n.reason.empty() ? n.reason
+                            : "Try a different word first.";
+    enable(*use_, n.use);
+    enable(*done_, n.done);
+}
+
+void MusicWords::setKeyVisible(bool visible) { show(*keyStrip_, visible); }
+void MusicWords::setNoteVisible(bool visible) { show(*noteStrip_, visible); }
+bool MusicWords::keyReady() const { return key_->enabled && keyStrip_->visible; }
+bool MusicWords::noteReady() const { return noteStrip_->visible && note_->enabled; }
+ui::Node& MusicWords::anchor(Target target) const {
+    return target == Target::Note ? *note_ : *key_;
+}
+bool MusicWords::steppingKey(const ui::Node* hover) const {
+    return hover && (hover == previousKey_ || hover == nextKey_);
+}
+bool MusicWords::steppingNote(const ui::Node* hover, bool trial) const {
+    return hover && (hover == previousNote_ || hover == nextNote_ || (hover == note_ && trial));
+}
+
+std::string MusicWords::step(const Value& list, const std::string& current, int amount) {
+    std::vector<std::string> choices{""};
+    for (const auto& [name, turns] : list.asObject()) choices.push_back(name);
+    const auto here = std::find(choices.begin(), choices.end(), current);
+    const auto pos = static_cast<int>(here - choices.begin());
+    const auto count = static_cast<int>(choices.size());
+    return choices[static_cast<std::size_t>((pos + amount + count) % count)];
+}
+
+std::vector<ui::MenuItem> MusicWords::menu(const Value& list, Target target,
+                                           const std::string& written, const std::string& current,
+                                           const std::function<void(std::string)>& choose) {
+    const bool note = target == Target::Note;
+    std::vector<ui::MenuItem> items;
+    const auto option = [&](std::string name, const Value* turns) {
+        auto& item = items.emplace_back();
+        item.label = name.empty() ? (note ? "Without a word" : "Plain key") : name;
+        if (turns) item.shortcut = turns->size() ? turnText(*turns, 50) : "Plain key";
+        if (note && name == written) item.shortcut = "As written    " + item.shortcut;
+        item.checked = current == name;
+        item.run = [choose, name] { choose(name); };
+    };
+    option("", nullptr);
+    for (const auto& [name, turns] : list.asObject()) option(name, &turns);
+    return items;
+}
 
 const Value* MusicEditor::words() const {
     const auto* definitions = result_.find("instrument_words");
@@ -32,90 +139,54 @@ const Value* MusicEditor::noteWords() const {
 }
 
 void MusicEditor::wordWidgets(ui::Node& right) {
-    auto& strip = row(right, "music.words", 24, 4);
-    w_.words = &strip;
-    w_.previousWord =
-        &button(strip, "music.word.previous", "←", [this] { stepWord(-1, WordTarget::Key); }, 28);
-    w_.previousWord->hint.name = "Try the previous word on the selected key";
-    w_.word = &button(strip, "music.word", "", [this] { wordMenu(WordTarget::Key); });
-    w_.word->layout.width = SizeRule::fraction();
-    w_.nextWord =
-        &button(strip, "music.word.next", "→", [this] { stepWord(1, WordTarget::Key); }, 28);
-    w_.nextWord->hint.name = "Try the next word on the selected key";
+    words_.onStep = [this](int amount, WordTarget target) { stepWord(amount, target); };
+    words_.onMenu = [this](WordTarget target) { wordMenu(target); };
+    words_.buildKey(right);
 }
 
 void MusicEditor::wordDisplay(bool enabled) {
-    const auto* turns = words()->find(word_);
-    w_.word->setText(turns ? "Key   ·   " + word_ : "Word   ·   Plain key");
-    w_.word->hint.name = turns ? word_ + (turns->size() ? turnText(*turns) : "    Plain key")
-                               : "Choose a word for the keyboard";
-    w_.word->hint.action = "Hear the selected key. The written phrase stays as it is.";
-    for (auto* button : {w_.previousWord, w_.word, w_.nextWord}) enable(*button, enabled);
+    words_.showKey(word_, words()->find(word_), enabled);
 }
 
 void MusicEditor::noteWordWidgets(ui::Node& bar) {
-    auto& strip = row(bar, "music.note.words", 21, 4);
-    strip.layout.width = SizeRule::fraction();
-    w_.noteWords = &strip;
-    w_.previousNoteWord =
-        &button(strip, "music.note.previous", "←", [this] { stepWord(-1, WordTarget::Note); }, 26);
-    w_.previousNoteWord->hint.name = "Try the previous word on this note";
-    w_.noteWord = &button(strip, "music.note.word", "", [this] { wordMenu(WordTarget::Note); });
-    w_.noteWord->layout.width = SizeRule::fraction();
-    w_.nextNoteWord =
-        &button(strip, "music.note.next", "→", [this] { stepWord(1, WordTarget::Note); }, 26);
-    w_.nextNoteWord->hint.name = "Try the next word on this note";
-    w_.useWord = &button(strip, "music.note.use", "Use here", [this] { useWord(); }, 129);
-    w_.useWord->setTextColor("accent");
-    w_.doneWord = &button(
-        strip, "music.note.done", "Done",
-        [this] {
-            stop();
-            clearWordEdit();
-            strike_ = {Action::Preview};
-            showCode();
-            w_.phrase->setSelectedEvent(0);
-            panel_.root().focus(w_.code);
-            status({});
-        },
-        49);
-    w_.doneWord->quiet = true;
-    w_.doneWord->hint.name = "Leave the written note and return to the score";
+    words_.onUse = [this] { useWord(); };
+    words_.onDone = [this] {
+        stop();
+        clearWordEdit();
+        strike_ = {Action::Preview};
+        showCode();
+        w_.phrase->setSelectedEvent(0);
+        panel_.root().focus(w_.code);
+        status({});
+    };
+    words_.buildNote(bar);
 }
 
 std::string MusicEditor::selectedWord() const {
     // Rapid arrow presses walk from the pending choice. The comparison,
     // inspector and spelling stay on the last successfully heard word.
-    const auto& trial = job_ && job_->request.compareWord && job_->request.event == strike_.event
-                            ? job_->request
+    const auto* job = jobs_.active();
+    const auto& trial = job && job->request.compareWord && job->request.event == strike_.event
+                            ? job->request
                             : strike_;
     return trial.noteWord.value_or(str(*writtenNote(strike_.event), "word"));
 }
 
 void MusicEditor::noteWordDisplay(bool enabled) {
     const auto& note = *writtenNote(strike_.event);
-    const auto name = selectedWord();
-    const auto* turns = noteWords()->find(name);
-    auto pitch = MusicKeyboard::pitchName(static_cast<int>(note.find("pitch")->asInt()));
-    w_.noteWord->setText(pitch + "    ·    " + (name.empty() ? "Plain" : name));
-    w_.noteWord->hint.name = str(note, "instrument") + "    " + pitch + "    " +
-                             (turns ? name + turnText(*turns) : "Without a word");
-    w_.noteWord->hint.action =
-        "Try a word at the same length and touch. Click the note to hear it as written.";
-    for (auto* btn : {w_.previousNoteWord, w_.noteWord, w_.nextNoteWord}) enable(*btn, enabled);
-    const auto count = wordEdit_ ? wordEdit_->count : 0;
-    const bool trying = job_ && job_->request.compareWord;
-    w_.useWord->setText(trying                     ? "Trying…"
-                        : count > 1                ? "Use on " + std::to_string(count) + " notes"
-                        : !wordEditReason_.empty() ? "Audition only"
-                                                   : "Use here");
-    w_.useWord->hint.name =
-        trying  ? "Checking the word on this note."
-        : count ? "Change the ringed notes in the draft. Undo restores the original spelling."
-        : !wordEditReason_.empty() ? wordEditReason_
-                                   : "Try a different word first.";
-    enable(*w_.useWord, enabled && wordEdit_ && !job_);
-    enable(*w_.doneWord, !publishing());
+    MusicWords::Note view;
+    view.word = selectedWord();
+    view.turns = noteWords()->find(view.word);
+    view.pitch = MusicKeyboard::pitchName(static_cast<int>(note.find("pitch")->asInt()));
+    view.instrument = str(note, "instrument");
+    view.enabled = enabled;
+    view.count = wordEdit_ ? wordEdit_->count : 0;
+    const auto* job = jobs_.active();
+    view.trying = job && job->request.compareWord;
+    view.reason = wordEditReason_;
+    view.use = enabled && wordEdit_ && !jobs_.running();
+    view.done = !publishing();
+    words_.showNote(view);
     w_.phrase->setSelectedEvent(strike_.event);
 }
 
@@ -125,14 +196,14 @@ void MusicEditor::chooseWord(std::string name, WordTarget target) {
     const auto* list = note ? noteWords() : words();
     if (!list || conflict_ || publishing() || (!name.empty() && !list->find(name))) return;
     if (note) {
-        if (!checked_ || !w_.noteWords->visible || !w_.noteWord->enabled) return;
+        if (!checked_ || !words_.noteReady()) return;
         Request trial{Action::Preview, strike_.event};
         trial.compareWord = true;
         if (name != str(*writtenNote(strike_.event), "word")) trial.noteWord = std::move(name);
         request(std::move(trial));
         return;
     }
-    if (!w_.word->enabled || !w_.words->visible) return;
+    if (!words_.keyReady()) return;
     word_ = std::move(name);
     wordDisplay(true);
     w_.keys->onPlay(w_.keys->selected(), w_.keys->touch());
@@ -142,13 +213,7 @@ void MusicEditor::stepWord(int amount, WordTarget target) {
     const bool note = target == WordTarget::Note;
     const auto* list = note ? noteWords() : words();
     if (!list) return;
-    const auto current = note ? selectedWord() : word_;
-    std::vector<std::string> choices{""};
-    for (const auto& [name, turns] : list->asObject()) choices.push_back(name);
-    const auto here = std::find(choices.begin(), choices.end(), current);
-    const auto pos = static_cast<int>(here - choices.begin());
-    const auto count = static_cast<int>(choices.size());
-    chooseWord(choices[(pos + amount + count) % count], target);
+    chooseWord(MusicWords::step(*list, note ? selectedWord() : word_, amount), target);
 }
 
 void MusicEditor::wordMenu(WordTarget target) {
@@ -157,23 +222,14 @@ void MusicEditor::wordMenu(WordTarget target) {
     if (!list) return;
     const auto written = note ? str(*writtenNote(strike_.event), "word") : std::string{};
     const auto current = note ? selectedWord() : word_;
-    std::vector<ui::MenuItem> items;
-    const auto option = [&](std::string name, const Value* turns) {
-        auto& item = items.emplace_back();
-        item.label = name.empty() ? (note ? "Without a word" : "Plain key") : name;
-        if (turns) item.shortcut = turns->size() ? turnText(*turns, 50) : "Plain key";
-        if (note && name == written) item.shortcut = "As written    " + item.shortcut;
-        item.checked = current == name;
-        item.run = [this, name, target, event = strike_.event, voice = voice_, revision = revision_,
-                    check = checkRevision_] {
-            if (voice == voice_ && event == strike_.event && revision == revision_ &&
-                check == checkRevision_)
-                chooseWord(name, target);
-        };
-    };
-    option("", nullptr);
-    for (const auto& [name, turns] : list->asObject()) option(name, &turns);
-    popup(note ? *w_.noteWord : *w_.word, std::move(items));
+    popup(words_.anchor(target),
+          MusicWords::menu(*list, target, written, current,
+                           [this, target, event = strike_.event, voice = voice_,
+                            revision = revision_, check = checkRevision_](std::string name) {
+                               if (voice == voice_ && event == strike_.event &&
+                                   revision == revision_ && check == checkRevision_)
+                                   chooseWord(std::move(name), target);
+                           }));
 }
 
 void MusicEditor::clearWordEdit() {
@@ -185,7 +241,7 @@ void MusicEditor::clearWordEdit() {
 
 void MusicEditor::heardWord(const Job& job, const music_results::WordEdit& edit,
                             std::string& info) {
-    if (!checked_ || job.revision != revision_ || job.request.event != strike_.event ||
+    if (!checked_ || !jobs_.current(job) || job.request.event != strike_.event ||
         !strike_.noteWord || job.request.noteWord != strike_.noteWord || !noteWords())
         return;
     if (edit.reason) {
@@ -212,7 +268,7 @@ void MusicEditor::heardWord(const Job& job, const music_results::WordEdit& edit,
 
 void MusicEditor::useWord() {
     follow();
-    if (!wordEdit_ || !checked_ || publishing() || job_ || conflict_ ||
+    if (!wordEdit_ || !checked_ || publishing() || jobs_.running() || conflict_ ||
         wordEdit_->check != checkRevision_ || wordEdit_->event != strike_.event ||
         strike_.noteWord != wordEdit_->word || w_.code->adjusting() ||
         checkedSource_ != draft_.source || w_.code->text() != draft_.source ||
@@ -224,7 +280,7 @@ void MusicEditor::useWord() {
     remember();
     Request replay{Action::Preview, edit.event};
     replay.eventLine = eventLine(edit.event);
-    undo_.back().tune = replay;
+    history_.tune(replay);
     draft_.source.replace(edit.start, edit.before.size(), edit.after);
     panel_.root().focus(w_.code);
     w_.code->setText(draft_.source);

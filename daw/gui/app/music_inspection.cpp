@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-#include "music_editor.h"
+#include "music_inspector.h"
 
+#include "music_editor.h"
 #include "music_inside.h"
 #include "music_keyboard.h"
+#include "music_list_widgets.h"
 #include "music_phrase.h"
 #include "music_widgets.h"
 #include "supple/ui/popup.h"
@@ -13,11 +15,56 @@
 namespace supple::gui {
 using namespace music_ui;
 
-bool MusicEditor::inspecting() const { return w_.inside && w_.inside->visible; }
+void MusicInspector::build(ui::Node& left) { inside_ = &left.emplace<MusicInside>(); }
+
+void MusicInspector::buildButton(ui::Node& stats) {
+    button_ = &button(stats, "music.inside", "Inside note", [this] { onToggle(); }, 100);
+    button_->quiet = true;
+    button_->setTextColor("accent");
+}
+
+void MusicInspector::clear() {
+    inside_ = nullptr;
+    button_ = nullptr;
+}
+
+bool MusicInspector::open() const { return inside_ && inside_->visible; }
+
+void MusicInspector::enter(ui::Node& code) {
+    if (!open()) inside_->reset();
+    code.visible = false;
+    inside_->visible = true;
+    inside_->relayout();
+}
+
+void MusicInspector::leave(ui::Node& code) {
+    inside_->reset();
+    inside_->visible = false;
+    code.visible = true;
+    code.relayout();
+}
+
+void MusicInspector::showButton(bool visible, bool enabled, bool keyOnly) {
+    const bool inside = open();
+    show(*button_, visible);
+    enable(*button_, enabled);
+    button_->setText(inside ? "Back to code" : keyOnly ? "Inside key" : "Inside note");
+    button_->hint.name =
+        inside ? "Return to the source. Escape steps back through the signal path."
+               : "Measure one strike and listen at any stage. Right-click a note to choose it.";
+}
+
+bool MusicEditor::inspecting() const { return inspector_.open(); }
 
 void MusicEditor::wireInspector() {
-    w_.inside->onPage = [this] { trace(true); };
-    w_.inside->onKnobs = [this](ui::Node& button, const std::vector<std::string>& names) {
+    inspector_.onToggle = [this] {
+        if (inspecting())
+            showCode();
+        else
+            inspect(strike_);
+    };
+    inspector_.inside().onPage = [this] { trace(true); };
+    inspector_.inside().onKnobs = [this](ui::Node& button, const std::vector<std::string>& names) {
         std::vector<ui::MenuItem> menu;
         for (const auto& name : names) {
             ui::MenuItem entry;
@@ -46,31 +93,32 @@ void MusicEditor::wireInspector() {
     };
     // A closer view should never interrupt a playing note or withdraw the
     // trial edit. Refresh the written path first for the next comparison.
-    w_.inside->onWindow = [this] {
+    inspector_.inside().onWindow = [this] {
         if (!inspecting() || !checked_ || conflict_ || !valid()) return;
         cancelTrace();
         measurePath();
     };
-    w_.inside->onTry = [this](std::string stage, std::string operation, Value levels) {
+    inspector_.inside().onTry = [this](std::string stage, std::string operation, Value levels) {
         auto r = strike_;
         r.stage = std::move(stage);
         r.operation = std::move(operation);
         r.levels = std::move(levels);
         request(std::move(r));
     };
-    w_.inside->onLeave = [this] {
-        if (measuringTrial_) cancelTrace();
-        if (job_ ? !job_->request.stage.empty() : !audition_.stage.empty() && !playing_.empty())
+    inspector_.inside().onLeave = [this] {
+        if (measuringTrial()) cancelTrace();
+        const auto* job = jobs_.active();
+        if (job ? !job->request.stage.empty() : !audition_.stage.empty() && !playing_.empty())
             stop();
     };
-    w_.inside->onUse = [this](Value edit) { useStage(std::move(edit)); };
-    w_.inside->onSource = [this](int line) {
+    inspector_.inside().onUse = [this](Value edit) { useStage(std::move(edit)); };
+    inspector_.inside().onSource = [this](int line) {
         if (line)
             jump(line);
         else
             showCode();
     };
-    w_.inside->onListen = [this](MusicInside::Listen how, std::string address) {
+    inspector_.inside().onListen = [this](MusicInside::Listen how, std::string address) {
         auto r = strike_;
         if (how == MusicInside::Listen::Tap) r.tap = std::move(address);
         if (how == MusicInside::Listen::Without) r.without = std::move(address);
@@ -119,10 +167,7 @@ void MusicEditor::hearChange() {
 void MusicEditor::showCode() {
     if (!inspecting()) return;
     cancelTrace();
-    w_.inside->reset();
-    w_.inside->visible = false;
-    w_.code->visible = true;
-    w_.code->relayout();
+    inspector_.leave(*w_.code);
     // Returning from the signal path keeps the current word comparison.
     if (!noteWords()) w_.phrase->setSelectedEvent(0);
     panel_.root().focus(w_.code);
@@ -130,28 +175,20 @@ void MusicEditor::showCode() {
 }
 
 void MusicEditor::inspect(Request strike) {
-    if (!w_.inside || !checked_ || publishing() || conflict_ || draft_.env ||
+    if (!inspector_.built() || !checked_ || publishing() || conflict_ || draft_.env ||
         check_.kind != "audio")
         return;
     if (strike_.event != strike.event || strike_.noteWord != strike.noteWord) clearWordEdit();
     strike_ = std::move(strike);
-    if (!inspecting()) w_.inside->reset();
-    w_.code->visible = false;
-    w_.inside->visible = true;
-    w_.inside->relayout();
-    panel_.root().focus(w_.inside->list());
+    inspector_.enter(*w_.code);
+    panel_.root().focus(inspector_.inside().list());
     refresh();
     trace();
 }
 
 // Measuring a note does not replace or reserve an audition. A preview may
 // finish before the waveforms, and a trace must not take the device from it.
-void MusicEditor::cancelTrace() {
-    measuringTrial_ = false;
-    if (traceJob_.empty()) return;
-    bus_.jobs().release(traceJob_);
-    traceJob_.clear();
-}
+void MusicEditor::cancelTrace() { trace_.release(); }
 
 void MusicEditor::trace(bool sameStrike) {
     cancelTrace();
@@ -165,7 +202,7 @@ void MusicEditor::trace(bool sameStrike) {
         strike_ = {Action::Preview, 1};
     w_.phrase->setSelectedEvent(strike_.event);
     refresh();
-    w_.inside->pending(sameStrike);
+    inspector_.inside().pending(sameStrike);
     measurePath();
 }
 
@@ -176,74 +213,72 @@ void MusicEditor::measurePath(const Value* patch) {
     if (patch) (*args)["patch"] = *patch;
     (*args)["bins"] = 128;
     (*args)["connections"] = true;
-    w_.inside->setWindow(*args);
-    (*args)["detail"] = w_.inside->detail();
-    (*args)["first"] = w_.inside->first();
+    inspector_.inside().setWindow(*args);
+    (*args)["detail"] = inspector_.inside().detail();
+    (*args)["first"] = inspector_.inside().first();
     (*args)["limit"] = 64;
-    auto result = bus_.execute({"music.trace", std::move(*args), kOrigin});
-    if (!result) {
-        if (patch) return w_.inside->measured(nullptr);
-        return w_.inside->failed(result.error().message);
+    if (auto started = trace_.start("music.trace", std::move(*args), {patch != nullptr});
+        !started) {
+        if (patch) return inspector_.inside().measured(nullptr);
+        return inspector_.inside().failed(started.error().message);
     }
-    measuringTrial_ = patch != nullptr;
-    traceJob_ = str(*result, "job");
 }
 
 void MusicEditor::pollTrace() {
-    if (traceJob_.empty()) return;
-    auto work = bus_.jobs().status(traceJob_);
-    if (work && str(*work, "status") == "running") return;
-    const bool trial = measuringTrial_;
-    cancelTrace();
+    auto finished = trace_.poll();
+    if (!finished) return;
     if (!inspecting()) return;
-    if (trial) {
+    const auto& work = finished->snapshot;
+    if (finished->job.trial) {
         // A trial that cannot be read shows the original waveforms.
-        const auto* result = work ? work->find("result") : nullptr;
+        const auto* result = finished->result();
         auto read = result ? music_results::readTrace(*result)
                            : Result<music_results::Trace>(Error("gui.music", "no result"));
-        return w_.inside->measured(read ? &*read : nullptr);
+        return inspector_.inside().measured(read ? &*read : nullptr);
     }
-    if (!work) return w_.inside->failed(work.error().message);
+    if (!work) return inspector_.inside().failed(work.error().message);
     if (const auto* error = work->find("error")) {
         // A control can shorten a note past the point under inspection.
         // Fall back to the whole note, without requesting an audition.
         if (str(*error, "code") == "music.trace" && str(*error, "path").ends_with("/seconds") &&
-            w_.inside->resetWindow())
+            inspector_.inside().resetWindow())
             return measurePath();
-        w_.inside->failed(str(*error, "message") + "    " + str(*error, "hint"));
+        inspector_.inside().failed(str(*error, "message") + "    " + str(*error, "hint"));
         return;
     }
     if (str(*work, "status") == "done") {
         const auto* result = work->find("result");
-        if (!result) return w_.inside->failed("The measurement returned no result");
-        w_.inside->display(*result);
-        if (const auto* patch = w_.inside->trialPatch()) measurePath(patch);
+        if (!result) return inspector_.inside().failed("The measurement returned no result");
+        inspector_.inside().display(*result);
+        if (const auto* patch = inspector_.inside().trialPatch()) measurePath(patch);
     } else
-        w_.inside->failed("Measurement cancelled");
+        inspector_.inside().failed("Measurement cancelled");
 }
 
 void MusicEditor::heardStage(const Job& job, const music_results::Preview& heard,
                              const Value& result, std::string& info) {
     const auto& r = job.request;
-    if (!inspecting() || !checked_ || conflict_ || !valid() || job.revision != revision_ ||
-        !w_.inside->comparing(r.stage) || (r.levels.isArray() && !w_.inside->matches(r.levels)) ||
+    if (!inspecting() || !checked_ || conflict_ || !valid() || !jobs_.current(job) ||
+        !inspector_.inside().comparing(r.stage) ||
+        (r.levels.isArray() && !inspector_.inside().matches(r.levels)) ||
         r.event != strike_.event || r.key != strike_.key || r.noteWord != strike_.noteWord)
         return;
     // The reply was decoded through its schema, so a stage_edit has a patch.
     const auto* edit = heard.stageEdit ? result.find("stage_edit") : nullptr;
-    w_.inside->heard(heard.stageEdit ? &*heard.stageEdit : nullptr, edit, r.noteWord.has_value());
+    inspector_.inside().heard(heard.stageEdit ? &*heard.stageEdit : nullptr, edit,
+                              r.noteWord.has_value());
     if (!edit) return;
     info = "Trying " + r.operation + "    ·    " + info;
     // A pending zoom will pick up the latest trial when it completes.
-    if (!r.levels.isArray() && traceJob_.empty()) measurePath(edit->find("patch"));
+    if (!r.levels.isArray() && !trace_.running()) measurePath(edit->find("patch"));
 }
 
 // The inspector discards its offer on every new measurement, strike or
 // choice. Check the exact draft bytes again after following project edits.
 void MusicEditor::useStage(Value edit) {
     follow();
-    if (!inspecting() || !checked_ || job_ || conflict_ || !valid() ||
-        !w_.inside->comparing(audition_.stage) || w_.code->adjusting() ||
+    if (!inspecting() || !checked_ || jobs_.running() || conflict_ || !valid() ||
+        !inspector_.inside().comparing(audition_.stage) || w_.code->adjusting() ||
         draft_.source != checkedSource_ || w_.code->text() != draft_.source)
         return;
     const auto* patch = edit.find("patch");
@@ -257,14 +292,14 @@ void MusicEditor::useStage(Value edit) {
     const auto before = str(token, "old"), after = str(token, "new");
     const bool drawing = audition_.operation == "harmonics";
     if (start == draft_.source.npos || draft_.source.compare(start, before.size(), before) ||
-        (drawing ? !w_.inside->matches(audition_.levels) : after != audition_.operation))
+        (drawing ? !inspector_.inside().matches(audition_.levels) : after != audition_.operation))
         return;
     clearWordEdit();
     auto replay = strike_;
     if (replay.event) replay.eventLine = eventLine(replay.event);
     showCode();
     remember();
-    undo_.back().tune = replay;
+    history_.tune(replay);
     draft_.source.replace(start, before.size(), after);
     w_.code->setText(draft_.source);
     w_.code->setCaret(start);

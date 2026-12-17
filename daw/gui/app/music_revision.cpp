@@ -76,12 +76,12 @@ Status MusicEditor::readInstrument(model::Id fx) {
     request.opening = Opening{Instrument{fx, entry->value, {}}, app_.projectGeneration(),
                               app_.versions().branch()};
     auto args = Value::object({{"fx", fx.str()}, {"include_source", true}, {"job", true}});
-    auto ticket = bus_.execute({"music.check", std::move(args), kOrigin});
-    if (!ticket) {
-        fail(cmd::encodeError(ticket.error(), cmd::ErrorFormat::Rpc), Action::OpenFx);
+    if (auto started =
+            jobs_.start("music.check", std::move(args), {std::move(request), {}, draft_});
+        !started) {
+        fail(cmd::encodeError(started.error(), cmd::ErrorFormat::Rpc), Action::OpenFx);
         return {};
     }
-    job_ = Job{str(*ticket, "job"), std::move(request), revision_, {}, draft_};
     status("Opening the voice on the track…");
     return {};
 }
@@ -89,7 +89,7 @@ Status MusicEditor::readInstrument(model::Id fx) {
 void MusicEditor::openedInstrument(const Job& job, const music_results::Check& result) {
     if (!w_.code || w_.code->adjusting()) return;
     panel_.root().focus(w_.code);
-    if (job.revision != revision_) return status("The draft changed. Open the instrument again.");
+    if (!jobs_.current(job)) return status("The draft changed. Open the instrument again.");
     auto opening = *job.request.opening;
     opening.target->hash = result.fxHash.value_or("");
     const auto& names = result.instruments;
@@ -140,7 +140,7 @@ void MusicEditor::revised(const Job& job, const Value& result) {
         target.preferred = str(result, "instrument");
     }
     if (!matches(target)) {
-        clean_.reset();
+        history_.forgetClean();
         draft_.dirty = true;
         ++revision_;
         return follow();
@@ -148,26 +148,19 @@ void MusicEditor::revised(const Job& job, const Value& result) {
     draft_.track = model::trackOfFx(app_.head(), target.fx);
     // Pin only uses of the recording we actually installed. Other
     // voices and local undo entries keep their own independent sample.
-    if (const auto* sample = result.find("sample_input")) {
-        const auto pin = [&](Sources& s) {
-            if (!s.sameInput(job.sources)) return;
-            s.input = "installed";
-            s.sampleInput = sample->asString();
-        };
-        pin(draft_);
-        for (auto& e : undo_) pin(e.content);
-        for (auto& e : redo_) pin(e.content);
-    }
-    const bool newer = revision_ != job.revision;
+    if (const auto* sample = result.find("sample_input"))
+        history_.apply(draft_, [&](Sources& x) {
+            music_draft::installSample(x, job.sources, sample->asString());
+        });
+    const bool newer = !jobs_.current(job);
     const bool whole = result.find("standalone")->asBool();
     if (!newer && whole) {
-        clean_ = draft_;
         draft_.dirty = false;
         draft_.name = str(result, "instrument");
-        clean_->name = draft_.name;
+        history_.setClean(draft_);
         file_->voiceProgram = draft_.source;
     } else {
-        clean_.reset();
+        history_.forgetClean();
         draft_.dirty = true;
     }
     ++revision_;

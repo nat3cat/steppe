@@ -3184,6 +3184,26 @@ window closes. Adopt the new item and take even if typing continued. Keep
 newer edits dirty. Surface closed-window publication failures through the
 application's error handler.
 
+`music_draft.h` holds that draft without widgets or the engine: its
+content and sources, local undo and redo with the strike each entry
+replays, the saved content that decides dirtiness, and the rules for
+validity, moving, following the item and its sources, and pinning
+sources after a write. `gui-music-draft.tests` checks them headlessly.
+
+The editor's engine work and its widgets are kept apart. `MusicJobs`
+(`music_jobs.h`) holds one job slot: it dispatches a job-mode command,
+stamps the draft revision and audition ticket on the request, polls,
+cancels and releases it, and knows nothing about the music it carries;
+a completion applies only to the revision it was asked for. The editor
+keeps one slot for checks, previews, writes and opens, and a second for
+inspector measurements, so a trace never takes the device from a
+preview. The views (`MusicWords`, `MusicLanes`, `MusicVoiceFiles`,
+`MusicInspector`) each own their widget pointers, clear them when the
+panel closes and report choices through callbacks; the editor decides
+whether a choice is still current. Neither side reads the other's
+state. `test_music_jobs.cpp` checks the runner without a window or
+engine.
+
 ### 4.8 Render dialog
 
 A front end to `render.*` (`engine.md` §3, ADR-0055). Every control maps to a

@@ -78,6 +78,10 @@ supple_add_library(gui-persistence SOURCES app/ui_persistence.cpp
   DEPS supple::core-base supple::core-json)
 target_include_directories(gui-persistence PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 
+# The music editor's draft and its rules, without widgets (gui.md §4.7a).
+supple_add_library(gui-music-draft SOURCES app/music_draft.cpp DEPS supple::model)
+target_include_directories(gui-music-draft PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
+
 # The app's pieces (shell, generator, actions UI, chrome), shared with tests.
 add_library(gui-app STATIC app/shell.cpp app/clip_context_edit.cpp app/take_follow.cpp app/crash_banner.cpp app/crash_report_text.cpp app/crash_viewer.cpp app/safe_load.cpp app/generate.cpp app/app_actions.cpp app/actions_list.cpp app/chrome.cpp
   app/plugin_windows.cpp app/floating_panel.cpp app/screensets.cpp app/file_actions.cpp app/midi_editor.cpp app/midi_editor_roll.cpp app/midi_editor_keys.cpp app/midi_editor_bar_strip.cpp app/midi_editor_velocity_lane.cpp app/midi_editor_turn_lane.cpp app/midi_editor_words.cpp app/midi_editor_cc_lane.cpp app/midi_editor_pressure.cpp app/midi_editor_hear.cpp app/midi_editor_env_lane.cpp app/midi_editor_playhead.cpp app/midi_editor_panel.cpp app/routing_matrix.cpp app/hardware_audio_matrix.cpp app/strip_learn.cpp app/pan_menu.cpp app/param_menu.cpp app/mod_source.cpp app/modulation_status.cpp app/launch_capture.cpp app/mixer.cpp
@@ -87,7 +91,7 @@ add_library(gui-app STATIC app/shell.cpp app/clip_context_edit.cpp app/take_foll
   app/rack_controls.cpp app/rack_device.cpp app/rack_engine.cpp app/rack_face.cpp app/rack_labels.cpp app/rack_plugin_params.cpp app/rack_scene.cpp app/rack_space.cpp
   app/music_editor.cpp app/music_scores.cpp app/music_transfer.cpp app/music_controllers.cpp app/music_inside.cpp app/music_harmonics.cpp app/music_signals.cpp app/music_wires.cpp app/music_inspection.cpp app/music_keyboard.cpp app/music_words.cpp app/music_gesture.cpp app/music_library_window.cpp app/music_phrase.cpp app/music_report.cpp app/music_sources.cpp app/music_voice_file.cpp app/music_revision.cpp app/rack_window.cpp)
 target_include_directories(gui-app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
-target_link_libraries(gui-app PUBLIC supple::gui-persistence supple::gui-service-watcher supple::gui-actions supple::gui-views supple::gui-ui supple::gui-platform
+target_link_libraries(gui-app PUBLIC supple::gui-music-draft supple::gui-persistence supple::gui-service-watcher supple::gui-actions supple::gui-views supple::gui-ui supple::gui-platform
                       supple::engine supple::diagnostics supple::control-protocol supple::core-params supple::product-info SDL3::SDL3 PRIVATE supple::lua-source)
 supple_target_defaults(gui-app)
 supple_precompile(gui-app supple/engine/app.h supple/ui/root.h)
@@ -146,12 +150,14 @@ if(SUPPLE_BUILD_TESTS)
   endif()
   supple_add_tests(gui-service-watcher SOURCES tests/test_service_watcher.cpp LABELS gui)
   supple_add_tests(gui-peaks SOURCES tests/test_peaks.cpp LABELS gui)
+  supple_add_tests(gui-music-draft SOURCES tests/test_music_draft.cpp LABELS gui)
   supple_add_tests(gui-views SOURCES tests/test_views.cpp DEPS gui-app LABELS gui)
   target_compile_definitions(gui-views.tests PRIVATE
     SUPPLE_GUI_FONTS_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
     SUPPLE_GUI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/golden")
   set_tests_properties(gui-views.tests PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
-  supple_add_tests(gui-actions SOURCES tests/test_actions.cpp tests/test_tap_tempo.cpp DEPS supple::engine SDL3::SDL3 LABELS gui)
+  # test_music_jobs: the music editor's job runner, without a window or engine.
+  supple_add_tests(gui-actions SOURCES tests/test_actions.cpp tests/test_tap_tempo.cpp tests/test_music_jobs.cpp DEPS supple::engine SDL3::SDL3 LABELS gui)
   # The app driven by keys and clicks, asserting on the session (gui.md §10).
   # One CTest entry per file: the whole suite takes most of the timeout on
   # the slower CI runners.

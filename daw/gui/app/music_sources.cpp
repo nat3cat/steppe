@@ -26,15 +26,6 @@ const model::Item* sourceItem(const model::Session& s, Id id, bool midi) {
     return item;
 }
 
-const model::MusicRecipe* recipe(const model::Session& s, Id id) {
-    if (id.kind == Kind::Take) {
-        const auto* take = s.takes.find(id);
-        return take && take->music ? &*take->music : nullptr;
-    }
-    const auto* drawing = id.kind == Kind::AutoItem ? s.autoItems.find(id) : nullptr;
-    return drawing && drawing->music ? &*drawing->music : nullptr;
-}
-
 std::string caption(const model::Session& s, Id id, bool midi) {
     const auto* item = sourceItem(s, id, midi);
     if (!item) return midi ? "Missing part" : "Missing recording";
@@ -42,7 +33,8 @@ std::string caption(const model::Session& s, Id id, bool midi) {
     return name.empty() ? id.str() : name;
 }
 
-constexpr std::string_view kSaved = "saved:";
+using music_draft::kSaved;
+using music_draft::recipe;
 }  // namespace
 
 void MusicEditor::sourceActions() {
@@ -106,40 +98,7 @@ Status MusicEditor::fromItem(Id id, Material kind) {
     return {};
 }
 
-// A fader move is no reason to read an entire MIDI sequence. Watch just the
-// saved recipe, its original item and the active source, including pool edits.
-bool MusicEditor::followSources() {
-    const auto& s = app_.head();
-    auto watch = [&](const std::string& selector, bool midi, SourceVersion& last) {
-        SourceVersion v;
-        const bool saved = selector.starts_with(kSaved);
-        auto id = Id::parse(std::string_view(selector).substr(saved ? kSaved.size() : 0));
-        if (saved && id) {
-            if (id->kind == Kind::Take) {
-                if (const auto* t = s.takes.entry(*id)) v.binding = t->rev;
-            } else if (const auto* a = s.autoItems.entry(*id))
-                v.binding = a->rev;
-            const auto* r = recipe(s, *id);
-            id = midi && r && r->part ? r->part->item : std::nullopt;
-        }
-        const auto* item = id ? s.items.entry(*id) : nullptr;
-        if (item) {
-            v.item = item->rev;
-            const auto* take =
-                item->value->activeTake ? s.takes.entry(*item->value->activeTake) : nullptr;
-            if (take) {
-                v.take = take->rev;
-                if (midi && take->value->source)
-                    if (const auto* source = s.midi.entry(*take->value->source))
-                        v.midi = source->rev;
-            }
-        }
-        return std::exchange(last, v) != v;
-    };
-    bool recheck = watch(draft_.input, false, recordingRev_);
-    recheck |= watch(draft_.part, true, partRev_);
-    return recheck;
-}
+bool MusicEditor::followSources() { return sources_.follow(draft_, app_.head()); }
 
 void MusicEditor::sourceLabels(bool ready) {
     auto name = [&](const std::string& selector, bool midi) -> std::string {
@@ -240,37 +199,5 @@ void MusicEditor::material(Material kind) {
         empty.enabled = false;
     }
     popup(midi ? *w_.part : *w_.material, std::move(items));
-}
-
-void MusicEditor::keepSources(Draft& next) const {
-    auto keep = [&](const std::string& source, std::string& dest) {
-        if (source.starts_with(kSaved)) {
-            auto id = Id::parse(std::string_view(source).substr(kSaved.size()));
-            if (!id || !recipe(app_.head(), *id)) return;
-        }
-        dest = source;
-    };
-    next.sampleInput = draft_.sampleInput;
-    next.voicePath = draft_.voicePath;
-    next.voiceHash = draft_.voiceHash;
-    keep(draft_.input, next.input);
-    keep(draft_.part, next.part);
-}
-
-// Writing pins the current choices. Undoing a later code edit must not
-// reconnect that draft to a piano roll that may have changed since the write.
-void MusicEditor::pinSources(const Sources& written, const Sources& saved) {
-    auto pin = [&](Sources& x) {
-        if (x.sameInput(written)) {
-            x.input = saved.input;
-            x.voicePath.clear();
-            x.voiceHash.clear();
-            x.sampleInput.clear();
-        }
-        if (x.part == written.part) x.part = saved.part;
-    };
-    pin(draft_);
-    for (auto& change : undo_) pin(change.content);
-    for (auto& change : redo_) pin(change.content);
 }
 }  // namespace supple::gui

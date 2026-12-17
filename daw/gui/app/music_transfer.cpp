@@ -158,7 +158,7 @@ void MusicTransfer::showEditor() {
 }
 void MusicTransfer::back() {
     if (!visible() || writing_) return;
-    if (!editor_.clean_ && !editor_.draft_.dirty) return editor_.panel_.close();
+    if (!editor_.history_.clean() && !editor_.draft_.dirty) return editor_.panel_.close();
     showEditor();
 }
 bool MusicTransfer::key(const ui::KeyEvent& e) {
@@ -529,7 +529,7 @@ void MusicTransfer::display() {
             included += entry.seconds;
         }
     }
-    w_.back->setText(editor_.clean_ || editor_.draft_.dirty ? "Back to draft" : "Close");
+    w_.back->setText(editor_.history_.clean() || editor_.draft_.dirty ? "Back to draft" : "Close");
     for (auto* control : {w_.back, w_.refresh, w_.collect, w_.bring}) enable(*control, !writing_);
     w_.collect->setTextColor(collect ? "accent" : "");
     w_.bring->setTextColor(mode_ == Mode::Bring ? "accent" : "");

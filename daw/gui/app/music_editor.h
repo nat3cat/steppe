@@ -14,6 +14,12 @@
 #include <vector>
 #include "app_actions.h"
 #include "floating_panel.h"
+#include "music_draft.h"
+#include "music_inspector.h"
+#include "music_jobs.h"
+#include "music_lanes.h"
+#include "music_voice_files.h"
+#include "music_words.h"
 
 namespace supple::ui {
 class TextArea;
@@ -65,38 +71,11 @@ class MusicEditor {
     friend class MusicTransfer;
     using Clock = std::chrono::steady_clock;
     using Value = json::Value;
-    struct Sources {
-        std::string input = "none", part = "none";
-        // The "file" selector is draft-local. The take gets a project recording.
-        std::string voicePath = {}, voiceHash = {};
-        // An installed recording can also be borrowed by a new score.
-        std::string sampleInput = {};
-        bool sameInput(const Sources& other) const {
-            return input == other.input &&
-                   (input != "installed" || sampleInput == other.sampleInput) &&
-                   (input != "file" ||
-                    (voicePath == other.voicePath && voiceHash == other.voiceHash));
-        }
-        bool operator==(const Sources&) const = default;
-    };
-    struct Content : Sources {
-        std::string source, length = "4", seed = "1", name;
-        std::map<std::string, double> values;
-        bool operator==(const Content&) const = default;
-    };
-    // Editing a program and undoing a keystroke keep its last saved revision.
-    // Opening another program starts a new association. No take depends on it.
-    struct LibraryFile {
-        std::string name, hash, about, length;
-        bool material = false, usesPart = false;
-        std::string voiceProgram = {};
-    };
-    struct Instrument {
-        model::Id fx;
-        // Cache the model representation last verified against hash.
-        mutable std::shared_ptr<const model::FxInstance> base;
-        std::string hash, preferred = {};
-    };
+    using Sources = music_draft::Sources;
+    using Content = music_draft::Content;
+    using LibraryFile = music_draft::LibraryFile;
+    using Instrument = music_draft::Instrument;
+    using Draft = music_draft::Draft;
     struct Opening {
         std::optional<Instrument> target;  // absent for a file opened in its own draft
         std::uint64_t project;
@@ -130,56 +109,33 @@ class MusicEditor {
         bool compareWord = false;  // commit the trial to the picker only after playback starts
         Value levels = {};         // sparse harmonic changes on the written stage
     };
-    struct Change {
-        Content content;
-        std::shared_ptr<LibraryFile> file;
-        std::size_t caret = 0;
-        std::optional<Request> tune = {};
-    };
-    struct Draft : Content {
-        std::uint64_t project = 0;
-        std::string branch;
-        std::optional<model::Id> track, item, take;
-        std::optional<model::Id> env, drawing;
-        std::optional<Instrument> instrument;
-        std::shared_ptr<const model::AutomationItem> base;
-        std::string recipeHash, midiHash;
-        std::set<std::string> codeLanes;
-        bool canKeep = false, keepEdits = false;
-        bool pinned() const { return item || drawing || instrument; }
-        double position = 0;
-        bool dirty = false, modified = false;
-    };
     struct Widgets {
         ui::Label *title = nullptr, *info = nullptr, *status = nullptr, *summary = nullptr;
         ui::Button *target = nullptr, *preview = nullptr, *write = nullptr, *voice = nullptr,
                    *live = nullptr, *hold = nullptr, *pressure = nullptr, *examples = nullptr,
                    *library = nullptr, *menu = nullptr, *cost = nullptr, *material = nullptr,
-                   *part = nullptr, *report = nullptr, *inspect = nullptr, *midiLane = nullptr,
-                   *addPhrase = nullptr;
+                   *part = nullptr, *report = nullptr, *addPhrase = nullptr;
         ui::TextArea *code = nullptr, *readings = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
-        ui::Node *voiceRow = nullptr, *words = nullptr, *noteWords = nullptr, *liveRow = nullptr;
-        ui::Button *noteWord = nullptr, *previousNoteWord = nullptr, *nextNoteWord = nullptr,
-                   *useWord = nullptr, *doneWord = nullptr;
-        ui::Button *word = nullptr, *previousWord = nullptr, *nextWord = nullptr;
+        ui::Node *voiceRow = nullptr, *liveRow = nullptr;
         ui::ScrollView* controls = nullptr;
-        ui::Toggle *loop = nullptr, *mix = nullptr, *cover = nullptr, *keep = nullptr;
-        ui::Label *liveLabel = nullptr, *laneInfo = nullptr, *editInfo = nullptr;
-        ui::Button* copy = nullptr;
-        ui::Toggle* codeLane = nullptr;
-        ui::Label* midiInfo = nullptr;
+        ui::Toggle *loop = nullptr, *mix = nullptr, *keep = nullptr;
+        ui::Label *liveLabel = nullptr, *editInfo = nullptr;
         MusicPhrase* phrase = nullptr;
         MusicKeyboard* keys = nullptr;
-        MusicInside* inside = nullptr;
     } w_;
-    struct Job {
-        std::string id;
+    // What the editor asked for. The runner stamps the job ID, draft
+    // revision and audition ticket on it.
+    struct Work {
         Request request;
-        std::uint64_t revision;
-        std::optional<Request> preview;
-        Sources sources;
-        std::uint64_t ticket = 0;
+        std::optional<Request> preview = {};  // an audition waiting on this check
+        Sources sources = {};
+    };
+    using Jobs = MusicJobs<Work>;
+    using Job = Jobs::Job;
+    // A measurement for the inspector. A trial measures a proposed stage.
+    struct Measurement {
+        bool trial = false;
     };
 
     Status show();
@@ -191,6 +147,7 @@ class MusicEditor {
     void replace(std::function<void()> change);
     void fresh();
     std::optional<model::Id> selectedTrack() const;
+    music_draft::Song song() const;
     Result<Draft> read(const std::string& item);
     bool followLane();
     void moveDrawing(model::Id env, double position);
@@ -218,9 +175,6 @@ class MusicEditor {
     void material(Material kind);
     bool followSources();
     void sourceLabels(bool ready);
-    void keepSources(Draft& next) const;
-    void pinSources(const Sources& written, const Sources& saved);
-    void moveToProject(Draft& draft) const;
     Status readExamples();
     void examples();
     void library();
@@ -236,7 +190,7 @@ class MusicEditor {
     const Value* words() const;
     void wordWidgets(ui::Node& right);
     void wordDisplay(bool enabled);
-    enum class WordTarget { Key, Note };
+    using WordTarget = MusicWords::Target;
     const Value* writtenNote(int event) const;
     const Value* noteWords() const;
     void noteWordWidgets(ui::Node& bar);
@@ -282,6 +236,10 @@ class MusicEditor {
     void addStrike(Value& args, const Request& request) const;
     void wireInspector();
     bool inspecting() const;
+    bool measuringTrial() const {
+        const auto* measurement = trace_.active();
+        return measurement && measurement->trial;
+    }
     void showCode();
     void inspect(Request strike);
     void cancelTrace();
@@ -311,10 +269,14 @@ class MusicEditor {
     UiState& state_;
     std::unique_ptr<MusicScores> scores_;
     std::unique_ptr<MusicTransfer> transfer_;
+    // Each view owns its widget pointers and clears them when the panel closes.
+    MusicWords words_;
+    MusicLanes lanes_;
+    MusicVoiceFiles voiceFiles_{panel_};
+    MusicInspector inspector_;
     Draft draft_;
     std::shared_ptr<LibraryFile> file_ = std::make_shared<LibraryFile>();
-    std::optional<Content> clean_;
-    std::vector<Change> undo_, redo_;
+    music_draft::History<Request> history_;
     std::string alert_;
     bool checkAlert_ = false, pendingControls_ = false;
     bool emptyWrite_ = false;
@@ -327,20 +289,16 @@ class MusicEditor {
     };
     std::optional<WordEdit> wordEdit_;
     std::string wordEditReason_;
-    std::string traceJob_;
-    bool measuringTrial_ = false;
     std::string checkedSource_;
     std::uint64_t takeRev_ = 0, itemRev_ = 0, sourceRev_ = 0;
-    struct SourceVersion {
-        std::uint64_t binding = 0, item = 0, take = 0, midi = 0;
-        bool operator==(const SourceVersion&) const = default;
-    } recordingRev_, partRev_;
-    std::uint64_t revision_ = 0, instrumentDialog_ = 0, checkRevision_ = 0;
+    music_draft::SourceWatch sources_;
+    std::uint64_t revision_ = 0, checkRevision_ = 0;
     bool conflict_ = false, checked_ = false, dragging_ = false, loop_ = false;
     bool mix_ = false, cover_ = false, laneLocked_ = false;
     model::IdMap<model::AutomationItem> drawings_;
     std::shared_ptr<const model::Envelope> lane_;
-    std::optional<Job> job_;
+    Jobs jobs_;
+    MusicJobs<Measurement> trace_;
     std::optional<Clock::time_point> due_, animation_;
     std::shared_ptr<const model::SessionTimeMap> tempo_;
     std::shared_ptr<const model::ContextView> harmony_;
@@ -350,7 +308,6 @@ class MusicEditor {
     int pressure_ = 0;
     Value examples_, gestures_, result_, knobs_;
     music_results::Check check_;
-    std::string status_, voice_, word_, playing_, midiLane_;
-    bool canResetLane_ = false;
+    std::string status_, voice_, word_, playing_;
 };
 }  // namespace supple::gui

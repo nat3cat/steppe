@@ -250,7 +250,7 @@ void MusicScores::showEditor() {
 
 void MusicScores::back() {
     if (writing_ || !visible()) return;
-    if (!editor_.clean_ && !editor_.draft_.dirty) return editor_.panel_.close();
+    if (!editor_.history_.clean() && !editor_.draft_.dirty) return editor_.panel_.close();
     showEditor();
 }
 
@@ -565,7 +565,7 @@ void MusicScores::display() {
     w_.title->layout.width = mode_ == Mode::Control ? SizeRule::content() : SizeRule::fraction();
     w_.title->layout.maxWidth = mode_ == Mode::Control ? 280 : 1e9f;
     show(*w_.space, mode_ == Mode::Control);
-    w_.back->setText(editor_.clean_ || editor_.draft_.dirty ? "Back to draft" : "Close");
+    w_.back->setText(editor_.history_.clean() || editor_.draft_.dirty ? "Back to draft" : "Close");
     enable(*w_.back, !writing_);
     w_.location->setText(mode_ == Mode::Song ? "At playhead" : "All scores");
     w_.refresh->setText(done || !sameSong() ? "All scores" : "Refresh");

@@ -90,9 +90,7 @@ bool MusicEditor::followLane() {
     drawings_ = s.autoItems;
     if (draft_.drawing && draft_.base.get() != s.autoItems.find(*draft_.drawing)) {
         if (auto d = read(draft_.drawing->str())) {
-            draft_.modified = d->modified;
-            draft_.position = d->position;
-            draft_.base = d->base;
+            music_draft::followDrawing(draft_, *d);
             updated = true;
         }
     }
@@ -104,7 +102,7 @@ void MusicEditor::moveDrawing(model::Id env, double position) {
     const auto* e = app_.head().envelopes.find(env);
     if (!e || !supported(*e)) return status("Choose an available mixer lane.");
     auto d = draft_;
-    moveToProject(d);
+    music_draft::moveToProject(d, app_.projectGeneration(), app_.versions().branch());
     d.env = env;
     d.position = std::max(0., position);
     d.dirty = true;

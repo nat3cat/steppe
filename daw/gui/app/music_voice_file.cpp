@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 // Exchange a single keyboard voice. Opening changes only a draft. Exporting
 // takes a revision of the checked voice, separate from saving a whole program.
+#include "music_voice_files.h"
+
+#include "floating_panel.h"
 #include "music_editor.h"
 #include "music_keyboard.h"
 #include "music_widgets.h"
@@ -14,6 +17,42 @@
 
 namespace supple::gui {
 using namespace music_ui;
+
+void MusicVoiceFiles::choose(const Chooser& chooser, std::string name, Chosen chosen) {
+    chooser(std::move(name),
+            [this, chosen = std::move(chosen), dialog = ++dialog_](std::string path) {
+                if (path.empty() || dialog != dialog_) return;
+                ++dialog_;
+                chosen(std::move(path));
+            });
+}
+
+void MusicVoiceFiles::askShare(double seconds, std::function<void()> agreed) {
+    auto prompt = std::make_unique<ui::Node>("music.share");
+    prompt->layout.dir = Dir::Column;
+    prompt->layout.width = SizeRule::fixed(466);
+    prompt->layout.height = SizeRule::fixed(152);
+    prompt->layout.padding = ui::Insets::all(16);
+    prompt->layout.gap = 8;
+    label(*prompt, "music.share.title",
+          "Include " + number(seconds, 5) +
+              (seconds == 1. ? " second of audio?" : " seconds of audio?"),
+          true);
+    label(*prompt, "music.share.interval",
+          "This instrument shares the whole recording selected as Material.");
+    label(*prompt, "music.share.help",
+          "The file also keeps this voice and its current knob settings.");
+    auto& buttons = row(*prompt, "music.share.buttons", 28);
+    button(buttons, "music.share.cancel", "Cancel", [this] { panel_.root().closePopup(); }, 94);
+    button(
+        buttons, "music.share.choose", "Choose filename…",
+        [this, agreed = std::move(agreed)] {
+            panel_.root().closePopup();
+            agreed();
+        },
+        160);
+    panel_.root().openPopup(std::move(prompt), {}, ui::Placement::Center);
+}
 
 // While a standalone file or a live instrument is checked, keep the
 // musician's current draft and undo history available, even on a bad read.
@@ -34,10 +73,10 @@ void MusicEditor::chooseNewInstrument() {
                                           : "There is no file chooser available.");
         return;
     }
-    chooseInstrument(
-        {}, [this, revision = revision_, project = app_.projectGeneration(),
-             branch = app_.versions().branch(), dialog = ++instrumentDialog_](std::string path) {
-            if (path.empty() || dialog != instrumentDialog_) return;
+    voiceFiles_.choose(
+        chooseInstrument, {},
+        [this, revision = revision_, project = app_.projectGeneration(),
+         branch = app_.versions().branch()](std::string path) {
             if (revision_ != revision || project != app_.projectGeneration() ||
                 branch != app_.versions().branch()) {
                 if (actions_.onError)
@@ -61,7 +100,7 @@ bool MusicEditor::dropInstrument(const std::vector<std::filesystem::path>& files
 }
 
 void MusicEditor::openInstrumentFile(std::string path) {
-    ++instrumentDialog_;
+    voiceFiles_.invalidate();
     if (publishing() || (w_.code && w_.code->adjusting())) {
         if (actions_.onError)
             actions_.onError("Finish the current edit before opening an instrument.");
@@ -83,34 +122,13 @@ void MusicEditor::saveVoiceFile() {
     if (!samples || !check_.input || !check_.input->seconds)
         return chooseVoiceFile(VoiceDialog::Save);
 
-    const auto seconds = *check_.input->seconds;
-    auto prompt = std::make_unique<ui::Node>("music.share");
-    prompt->layout.dir = Dir::Column;
-    prompt->layout.width = SizeRule::fixed(466);
-    prompt->layout.height = SizeRule::fixed(152);
-    prompt->layout.padding = ui::Insets::all(16);
-    prompt->layout.gap = 8;
-    label(*prompt, "music.share.title",
-          "Include " + number(seconds, 5) +
-              (seconds == 1. ? " second of audio?" : " seconds of audio?"),
-          true);
-    label(*prompt, "music.share.interval",
-          "This instrument shares the whole recording selected as Material.");
-    label(*prompt, "music.share.help",
-          "The file also keeps this voice and its current knob settings.");
-    auto& buttons = row(*prompt, "music.share.buttons", 28);
-    button(buttons, "music.share.cancel", "Cancel", [this] { panel_.root().closePopup(); }, 94);
-    button(
-        buttons, "music.share.choose", "Choose filename…",
-        [this, checked = checkRevision_, revision = revision_, name = voice_] {
-            panel_.root().closePopup();
-            follow();
-            if (!checked_ || revision != revision_ || checked != checkRevision_ || voice_ != name)
-                return status("The instrument changed. Check it before saving again.");
-            chooseVoiceFile(VoiceDialog::Save);
-        },
-        160);
-    panel_.root().openPopup(std::move(prompt), {}, ui::Placement::Center);
+    voiceFiles_.askShare(*check_.input->seconds, [this, checked = checkRevision_,
+                                                  revision = revision_, name = voice_] {
+        follow();
+        if (!checked_ || revision != revision_ || checked != checkRevision_ || voice_ != name)
+            return status("The instrument changed. Check it before saving again.");
+        chooseVoiceFile(VoiceDialog::Save);
+    });
 }
 
 void MusicEditor::chooseVoiceFile(VoiceDialog mode) {
@@ -118,24 +136,25 @@ void MusicEditor::chooseVoiceFile(VoiceDialog mode) {
     if (!chooseInstrument || !w_.code || !valid() || draft_.env || publishing()) return;
     if (save && (!checked_ || voice_.empty())) return;
     const auto name = save ? voice_ : std::string();
-    chooseInstrument(name, [this, name, mode, revision = revision_, checked = checkRevision_,
-                            dialog = ++instrumentDialog_](std::string path) {
-        if (path.empty() || !w_.code || instrumentDialog_ != dialog) return;
-        ++instrumentDialog_;
-        if (w_.code->adjusting()) return status("Finish adjusting the code, then choose the file.");
-        panel_.root().focus(w_.code);
-        follow();
-        if (revision != revision_ || !valid() || publishing())
-            return status("The draft changed. Choose the file again.");
-        if (name.empty()) return readVoiceFile(std::move(path), mode);
-        // The native dialog may outlive a change to the voice or its input.
-        // Don't export a recording the musician did not agree to share.
-        if (!checked_ || name != voice_ || checked != checkRevision_)
-            return status("The instrument changed. Check it before saving again.");
-        Request r{Action::SaveFile};
-        r.path = std::move(path);
-        request(std::move(r));
-    });
+    voiceFiles_.choose(
+        chooseInstrument, name,
+        [this, name, mode, revision = revision_, checked = checkRevision_](std::string path) {
+            if (!w_.code) return;
+            if (w_.code->adjusting())
+                return status("Finish adjusting the code, then choose the file.");
+            panel_.root().focus(w_.code);
+            follow();
+            if (revision != revision_ || !valid() || publishing())
+                return status("The draft changed. Choose the file again.");
+            if (name.empty()) return readVoiceFile(std::move(path), mode);
+            // The native dialog may outlive a change to the voice or its input.
+            // Don't export a recording the musician did not agree to share.
+            if (!checked_ || name != voice_ || checked != checkRevision_)
+                return status("The instrument changed. Check it before saving again.");
+            Request r{Action::SaveFile};
+            r.path = std::move(path);
+            request(std::move(r));
+        });
 }
 
 void MusicEditor::readVoiceFile(std::string path, VoiceDialog mode) {
@@ -145,15 +164,14 @@ void MusicEditor::readVoiceFile(std::string path, VoiceDialog mode) {
     const bool locate = mode == VoiceDialog::Locate;
     auto args = Value::object({{"voice_file", path}, {"include_source", true}, {"job", true}});
     if (locate) args["voice_hash"] = draft_.voiceHash;
-    auto ticket = bus_.execute({"music.check", std::move(args), kOrigin});
-    if (!ticket)
-        return fail(cmd::encodeError(ticket.error(), cmd::ErrorFormat::Rpc), Action::OpenFile);
     Request r{Action::OpenFile};
     r.locate = locate;
     if (mode == VoiceDialog::NewDraft)
         r.opening = Opening{std::nullopt, app_.projectGeneration(), app_.versions().branch()};
     r.path = std::move(path);
-    job_ = Job{str(*ticket, "job"), std::move(r), revision_, {}, draft_};
+    if (auto started = jobs_.start("music.check", std::move(args), {std::move(r), {}, draft_});
+        !started)
+        return fail(cmd::encodeError(started.error(), cmd::ErrorFormat::Rpc), Action::OpenFile);
     status("Opening instrument…");
 }
 
@@ -164,18 +182,13 @@ void MusicEditor::importVoice(const Job& job, const music_results::Check& result
                     opening->branch != app_.versions().branch()))
         return status("The song changed. Open the instrument again.");
     panel_.root().focus(w_.code);
-    if (job.revision != revision_) return status("The draft changed. Open the file again.");
+    if (!jobs_.current(job)) return status("The draft changed. Open the file again.");
     if (job.request.locate) {
         // This is the same recording in a new folder. Update its location
         // wherever undo could bring the old filename back into the draft.
-        auto move = [&](Sources& x) {
-            if (x.voiceHash == job.sources.voiceHash && x.voicePath == job.sources.voicePath)
-                x.voicePath = job.request.path;
-        };
-        move(draft_);
-        for (auto& entry : undo_) move(entry.content);
-        for (auto& entry : redo_) move(entry.content);
-        if (clean_) move(*clean_);
+        history_.apply(
+            draft_, [&](Sources& x) { music_draft::relocate(x, job.sources, job.request.path); },
+            true);
         schedule(Clock::now());
         return status("Found the instrument. Your code and settings are unchanged.");
     }

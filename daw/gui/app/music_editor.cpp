@@ -99,6 +99,15 @@ ui::MenuItem entry(std::string text, std::function<void()> callback, bool enable
 }
 }  // namespace
 
+namespace {
+// Every music job is a UI-origin command run in job mode.
+auto execute(cmd::Dispatcher& bus) {
+    return [&bus](std::string command, json::Value args) {
+        return bus.execute({std::move(command), std::move(args), kOrigin});
+    };
+}
+}  // namespace
+
 MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& bus,
                          engine::EngineApp& app, UiState& state)
     : panel_(panel),
@@ -107,7 +116,11 @@ MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatc
       app_(app),
       state_(state),
       scores_(std::make_unique<MusicScores>(*this)),
-      transfer_(std::make_unique<MusicTransfer>(*this)) {
+      transfer_(std::make_unique<MusicTransfer>(*this)),
+      jobs_(bus.jobs(), execute(bus), [this] { return revision_; },
+            {[&app] { return app.reserveAudition(); },
+             [&app](std::uint64_t ticket) { return app.auditionCurrent(ticket); }}),
+      trace_(bus.jobs(), execute(bus)) {
     actions.addUi("ui.music.new", "Item: new music code", [this, &actions] {
         const auto [position, length] = range ? range() : std::pair{0., 4.};
         if (auto done = create(selectedTrack(), position, length); !done && actions.onError)
@@ -170,6 +183,10 @@ std::optional<model::Id> MusicEditor::selectedTrack() const {
     return {};
 }
 
+music_draft::Song MusicEditor::song() const {
+    return {app_.head(), app_.projectGeneration(), app_.versions().branch()};
+}
+
 Result<MusicEditor::Draft> MusicEditor::read(const std::string& item) {
     const auto id = model::Id::parse(item);
     const bool gesture = id && id->kind == model::Kind::AutoItem;
@@ -220,29 +237,6 @@ Status MusicEditor::readExamples() {
     return {};
 }
 
-void MusicEditor::moveToProject(Draft& draft) const {
-    const auto generation = app_.projectGeneration();
-    const auto& branch = app_.versions().branch();
-    // A reused it_1 or tk_1 may refer to entirely different sound here.
-    if (draft.project != generation || draft.branch != branch) {
-        draft.part = "none";
-        if (draft.input != "file" && draft.input != "installed") draft.input = "none";
-    }
-    draft.project = generation;
-    draft.branch = branch;
-    draft.item.reset();
-    draft.take.reset();
-    draft.instrument.reset();
-    draft.drawing.reset();
-    draft.env.reset();
-    draft.base.reset();
-    draft.recipeHash.clear();
-    draft.midiHash.clear();
-    draft.codeLanes.clear();
-    draft.canKeep = draft.keepEdits = false;
-    draft.modified = false;
-}
-
 Status MusicEditor::create(std::optional<model::Id> track, double position, double length) {
     if (publishing()) return show();
     if (draft_.dirty) {
@@ -252,7 +246,7 @@ Status MusicEditor::create(std::optional<model::Id> track, double position, doub
             return {};
         auto move = [this, track, position] {
             auto copy = draft_;
-            moveToProject(copy);
+            music_draft::moveToProject(copy, app_.projectGeneration(), app_.versions().branch());
             copy.track = track;
             copy.position = position;
             copy.modified = false;
@@ -315,7 +309,7 @@ void MusicEditor::load(Draft draft, bool keepFile) {
     ++revision_;
     draft_ = std::move(draft);
     locate_.reset();
-    midiLane_.clear();
+    lanes_.forget();
     cover_ = false;
     lane_.reset();
     drawings_ = {};
@@ -324,11 +318,8 @@ void MusicEditor::load(Draft draft, bool keepFile) {
         drawings_ = app_.head().autoItems;
     }
     if (!keepFile) file_ = std::make_shared<LibraryFile>();
-    clean_.reset();
     checkedSource_.clear();
-    if (!draft_.dirty) clean_ = draft_;
-    undo_.clear();
-    redo_.clear();
+    history_.reset(draft_);
     alert_.clear();
     takeRev_ = itemRev_ = sourceRev_ = 0;
     voice_.clear();
@@ -351,21 +342,8 @@ void MusicEditor::load(Draft draft, bool keepFile) {
 }
 
 bool MusicEditor::valid() const {
-    if (app_.projectGeneration() != draft_.project || app_.versions().branch() != draft_.branch)
-        return false;
-    const auto& s = app_.head();
-    if (draft_.env) {
-        if (!s.envelopes.contains(*draft_.env)) return false;
-        if (!draft_.drawing) return true;
-        const auto* ai = s.autoItems.find(*draft_.drawing);
-        return ai && ai->envelope == draft_.env && ai->music && draft_.base &&
-               (ai == draft_.base.get() || ai->music == draft_.base->music);
-    }
-    if (draft_.instrument) return matches(*draft_.instrument);
-    if (!draft_.item) return !draft_.track || s.tracks.contains(*draft_.track);
-    const auto* item = s.items.find(*draft_.item);
-    const auto* take = draft_.take ? s.takes.find(*draft_.take) : nullptr;
-    return item && item->activeTake == draft_.take && take && take->music;
+    return music_draft::valid(draft_, song(),
+                              [this](const Instrument& target) { return matches(target); });
 }
 
 void MusicEditor::follow() {
@@ -396,21 +374,9 @@ void MusicEditor::follow() {
         if (item.rev != itemRev_ || take.rev != takeRev_ || sourceRev != sourceRev_) {
             auto info = read(draft_.item->str());
             if (info) {
-                recheck |= draft_.position != info->position || (takeRev_ && takeRev_ != take.rev);
-                draft_.position = info->position;
-                draft_.track = info->track;
-                if (draft_.midiHash != info->midiHash) {
-                    recheck = true;
-                    if (!draft_.modified || !info->modified || !info->canKeep)
-                        draft_.keepEdits = info->keepEdits;
-                    draft_.canKeep = info->canKeep;
-                    draft_.midiHash = info->midiHash;
-                    // A new edit in the piano roll gets heard before we ever
-                    // offer to replace it with this program's controller lane.
-                    draft_.codeLanes.clear();
-                    canResetLane_ = false;
-                }
-                draft_.modified = info->modified;
+                const auto followed = music_draft::followItem(draft_, *info);
+                recheck |= followed.recheck || (takeRev_ && takeRev_ != take.rev);
+                if (followed.midi) lanes_.withdrawReset();
             }
             itemRev_ = item.rev;
             takeRev_ = take.rev;
@@ -425,20 +391,20 @@ void MusicEditor::follow() {
 std::string MusicEditor::draftKey() const {
     if (scores_->writing() || transfer_->writing())
         return "writing:" + jobId() + ":" + std::to_string(revision_);
-    if (publishing()) return "writing:" + job_->id + ":" + std::to_string(revision_);
+    if (publishing()) return "writing:" + jobs_.id() + ":" + std::to_string(revision_);
     return draft_.dirty ? (draft_.env ? "drawing-" : "music-") + std::to_string(revision_)
                         : std::string();
 }
 std::string MusicEditor::jobId() const {
     if (!scores_->jobId().empty()) return scores_->jobId();
     if (!transfer_->jobId().empty()) return transfer_->jobId();
-    return job_ ? job_->id : traceJob_;
+    return jobs_.running() ? jobs_.id() : trace_.id();
 }
 bool MusicEditor::publishing() const {
     if (scores_->writing() || transfer_->writing()) return true;
-    return job_ && job_->request.action != Action::Check &&
-           job_->request.action != Action::Preview && job_->request.action != Action::OpenFile &&
-           job_->request.action != Action::OpenFx;
+    const auto* job = jobs_.active();
+    return job && job->request.action != Action::Check && job->request.action != Action::Preview &&
+           job->request.action != Action::OpenFile && job->request.action != Action::OpenFx;
 }
 
 void MusicEditor::status(std::string message) {
@@ -549,7 +515,7 @@ Status MusicEditor::show() {
     w_.code->onAdjusted = [this] {
         // The undo point is recorded with the original spelling before
         // onChange. Retain this target even through an invalid intermediate value.
-        if (!undo_.empty()) undo_.back().tune = tuning_;
+        history_.tune(tuning_);
         replayTune(tuning_);
     };
     w_.code->onUndoPoint = [this] { remember(); };
@@ -565,22 +531,12 @@ Status MusicEditor::show() {
             panel_.close();
     };
 
-    w_.inside = &left.emplace<MusicInside>();
+    inspector_.build(left);
     auto& stats = row(left, "music.stats", 21);
     w_.summary = &label(stats, "music.summary", "", true);
     w_.summary->layout.width = SizeRule::fraction();
     noteWordWidgets(stats);
-    w_.inspect = &button(
-        stats, "music.inside", "Inside note",
-        [this] {
-            if (inspecting())
-                showCode();
-            else
-                inspect(strike_);
-        },
-        100);
-    w_.inspect->quiet = true;
-    w_.inspect->setTextColor("accent");
+    inspector_.buildButton(stats);
     w_.report = &button(stats, "music.report", "Report…", [this] { showReport(); }, 82);
     w_.report->quiet = true;
     w_.report->hint.name = "Inspect the values the score sent to report().";
@@ -686,22 +642,12 @@ Status MusicEditor::show() {
         "How long to hold a test key before release. Written notes keep their length.";
     w_.live = &button(*w_.liveRow, "music.live", "Make playable…", [this] { live(); });
     w_.live->layout.width = SizeRule::fraction();
-    w_.laneInfo = &label(right, "music.lane.info", "");
-    w_.laneInfo->layout.height = SizeRule::fixed(22);
-    w_.cover = &right.emplace<ui::Toggle>("music.cover", "Cover original curve", "track-orange",
-                                          [this](bool on) {
-                                              cover_ = on;
-                                              status({});
-                                          });
-    w_.cover->layout.height = SizeRule::fixed(28);
-    w_.cover->layout.width = SizeRule::fraction();
-    w_.cover->offInk = "ink";
-    w_.cover->textSize = "small";
-    w_.cover->hint.name =
-        "Allow the drawing to mask this curve. Removing it brings back the original points.";
-    w_.copy = &button(right, "music.copy", "Copy to free span", [this] { copyDrawing(); });
-    w_.copy->layout.height = SizeRule::fixed(30);
-    w_.copy->hint.name = "Keep the original points and prepare a new drawing on the same lane";
+    lanes_.onCover = [this](bool on) {
+        cover_ = on;
+        status({});
+    };
+    lanes_.onCopy = [this] { copyDrawing(); };
+    lanes_.buildDrawing(right);
     w_.status = &label(*page, "music.status", "");
     w_.status->layout.height = SizeRule::fixed(20);
     panel_.root().onShortcut = [this](const ui::KeyEvent& e) { return shortcut(e); };
@@ -723,8 +669,8 @@ void MusicEditor::enterSheet(ui::Node& sheet, ui::Node& draft, ui::Node& focus) 
     root.closePopup();
     root.releaseWithin(&draft);
     root.focus(nullptr);
-    ++instrumentDialog_;
-    if (inspecting()) w_.inside->leave();
+    voiceFiles_.invalidate();
+    if (inspecting()) inspector_.inside().leave();
     stop();
     cancelTrace();
     due_.reset();
@@ -747,10 +693,13 @@ void MusicEditor::leaveSheet(ui::Node& sheet, ui::Node& draft) {
 void MusicEditor::closed() {
     transfer_->closed();
     scores_->closed();
-    ++instrumentDialog_;
+    voiceFiles_.invalidate();
     cancelTrace();
     panel_.root().onShortcut = {};
     w_ = {};
+    words_.clear();
+    lanes_.clear();
+    inspector_.clear();
     clearWordEdit();
     knobs_ = {};
     checkedSource_.clear();
@@ -761,10 +710,11 @@ void MusicEditor::closed() {
 
 bool MusicEditor::auditioning(bool phraseOnly) const {
     const Request* pending = nullptr;
-    if (job_ && job_->preview)
-        pending = &*job_->preview;
-    else if (job_ && job_->request.action == Action::Preview)
-        pending = &job_->request;
+    const auto* job = jobs_.active();
+    if (job && job->preview)
+        pending = &*job->preview;
+    else if (job && job->request.action == Action::Preview)
+        pending = &job->request;
     else if (!playing_.empty())
         pending = &audition_;
     return pending && (!phraseOnly || (pending->key < 0 && !pending->event));
@@ -822,16 +772,12 @@ void MusicEditor::refresh() {
     show(*w_.readings, analysis);
     const bool inside = inspecting();
     const bool audio = !gesture && !analysis && check_.kind == "audio";
-    show(*w_.inspect, inside || (audio && (checked_ || draft_.source == checkedSource_)));
-    enable(*w_.inspect, inside || (ready && checked_));
-    w_.inspect->setText(inside ? "Back to code" : instrumentOnly() ? "Inside key" : "Inside note");
-    w_.inspect->hint.name =
-        inside ? "Return to the source. Escape steps back through the signal path."
-               : "Measure one strike and listen at any stage. Right-click a note to choose it.";
+    inspector_.showButton(inside || (audio && (checked_ || draft_.source == checkedSource_)),
+                          inside || (ready && checked_), instrumentOnly());
     show(*w_.report, checked_ && check_.report && !analysis);
     const bool comparingNote = audio && noteWords() && draft_.source == checkedSource_;
     show(*w_.summary, !comparingNote);
-    show(*w_.noteWords, comparingNote);
+    words_.setNoteVisible(comparingNote);
     if (comparingNote) noteWordDisplay(ready && checked_);
     show(*w_.cost, !comparingNote && !analysis && !gesture && !instrumentOnly());
     show(*w_.mix, !gesture && !analysis && !revising);
@@ -859,7 +805,7 @@ void MusicEditor::refresh() {
     show(*w_.live, showInstrument);
     show(*w_.hold, showInstrument && w_.keys->visible);
     const bool hasWords = showInstrument && words();
-    show(*w_.words, hasWords);
+    words_.setKeyVisible(hasWords);
     show(*w_.liveLabel, gesture || (showInstrument && !hasWords));
     show(*w_.keep, edited);
     enable(*w_.keep, ready && draft_.canKeep);
@@ -879,19 +825,20 @@ void MusicEditor::refresh() {
         }
         w_.editInfo->setText(info);
     }
-    show(*w_.laneInfo, gesture);
-    show(*w_.cover, gesture && varying);
-    show(*w_.copy, gesture && (draft_.drawing || (blocked && blocked->code == "music.overlap")));
+    MusicLanes::Drawing drawing;
+    drawing.visible = gesture;
+    drawing.varying = varying;
+    drawing.copy = draft_.drawing || (blocked && blocked->code == "music.overlap");
+    drawing.info = gesture && draft_.modified  ? "Points edited by hand"
+                   : gesture && draft_.drawing ? "Update replaces these points"
+                   : varying                   ? "The original curve will be masked"
+                                               : "Original points stay underneath";
+    drawing.cover = cover_;
+    drawing.ready = ready;
+    lanes_.showDrawing(drawing);
     w_.liveLabel->setText(gesture ? "Automation" : "Playable instrument");
-    w_.laneInfo->setText(gesture && draft_.modified  ? "Points edited by hand"
-                         : gesture && draft_.drawing ? "Update replaces these points"
-                         : varying                   ? "The original curve will be masked"
-                                                     : "Original points stay underneath");
     w_.mix->setOn(mix);
     enable(*w_.mix, ready && !analysis && !gesture && !onlyKeys);
-    w_.cover->setOn(cover_);
-    enable(*w_.cover, ready);
-    enable(*w_.copy, ready);
     if (checked_ && !voice_.empty()) {
         std::bitset<128> keys;
         const auto& maps = check_.instrumentKeys;
@@ -1251,7 +1198,7 @@ void MusicEditor::menu() {
     }
     items.push_back(entry("Keep code on a new track", [this] {
         Draft copy = draft_;
-        moveToProject(copy);
+        music_draft::moveToProject(copy, app_.projectGeneration(), app_.versions().branch());
         copy.track.reset();
         if (conflict_ && range) copy.position = std::max(0., range().first);
         copy.dirty = true;
@@ -1289,20 +1236,8 @@ void MusicEditor::menu() {
             if (!draft_.item || draft_.project != app_.projectGeneration()) return;
             auto next = read(draft_.item->str());
             if (!next) return status(next.error().message);
-            next->values = draft_.values;
-            if (draft_.branch == app_.versions().branch())
-                keepSources(*next);
-            else if (draft_.input == "installed") {
-                next->input = "installed";
-                next->sampleInput = draft_.sampleInput;
-            } else if (draft_.input == "file") {
-                next->input = "file";
-                next->voicePath = draft_.voicePath;
-                next->voiceHash = draft_.voiceHash;
-            }
-            next->source = draft_.source;
-            next->seed = draft_.seed;
-            next->dirty = true;
+            music_draft::adoptCode(draft_, *next, draft_.branch == app_.versions().branch(),
+                                   app_.head());
             load(std::move(*next), true);
         }));
     }
@@ -1431,18 +1366,16 @@ void MusicEditor::showReport() {
 }
 
 void MusicEditor::cancel() {
-    if (!job_) return;
+    auto cancelled = jobs_.cancel();
+    if (!cancelled) return;
     // A completion can already be queued for this frame, including a preview
     // which won the device slot. Pick up its label so Stop still owns it.
-    if (job_->request.action == Action::Preview) {
-        if (inspecting() && !job_->request.stage.empty()) w_.inside->interrupted();
+    const auto& r = cancelled->job.request;
+    if (r.action == Action::Preview) {
+        if (inspecting() && !r.stage.empty()) inspector_.inside().interrupted();
         status_.clear();
-        auto job = bus_.jobs().status(job_->id);
-        if (job && job->find("result")) playing_ = str(*job->find("result"), "audition");
+        if (cancelled->result) playing_ = str(*cancelled->result, "audition");
     }
-    (void)bus_.jobs().cancel(job_->id);
-    bus_.jobs().release(job_->id);
-    job_.reset();
 }
 
 void MusicEditor::stop() {
@@ -1452,7 +1385,7 @@ void MusicEditor::stop() {
     playing_.clear();
     animation_.reset();
     if (w_.phrase) w_.phrase->setPlayhead(-1);
-    if (inspecting()) w_.inside->playhead(-1);
+    if (inspecting()) inspector_.inside().playhead(-1);
     resumeCheck();
     refresh();
 }
@@ -1470,7 +1403,7 @@ bool MusicEditor::shortcut(const ui::KeyEvent& e) {
     }
     if (e.key == SDLK_RETURN || e.key == SDLK_KP_ENTER) {
         if (!e.repeat) {
-            panel_.root().focus(inspecting() ? w_.inside->list()
+            panel_.root().focus(inspecting() ? inspector_.inside().list()
                                              : w_.code);  // commit any active numeric field
             request({Action::Preview});
         }
@@ -1494,27 +1427,16 @@ void MusicEditor::replayTune(Request r) {
 }
 
 void MusicEditor::remember() {
-    if (!w_.code) return;
-    undo_.push_back({draft_, file_, w_.code->caret()});
-    if (undo_.size() > 100) undo_.erase(undo_.begin());
-    redo_.clear();
+    if (w_.code) history_.remember(draft_, file_, w_.code->caret());
 }
 void MusicEditor::restore(bool redo) {
     if (!w_.code) return;
-    panel_.root().focus(inspecting() ? w_.inside->list() : w_.code);
-    auto& from = redo ? redo_ : undo_;
-    auto& to = redo ? undo_ : redo_;
-    if (from.empty()) return;
-    if (from.back().content.source != draft_.source) showCode();
-    to.push_back({draft_, file_, w_.code->caret(), from.back().tune});
-    auto edit = std::move(from.back());
-    from.pop_back();
-    if (draft_.pinned() && !draft_.instrument)
-        edit.content.length = draft_.length;
-    else if (draft_.length != edit.content.length)
-        cover_ = false;
-    static_cast<Content&>(draft_) = std::move(edit.content);
-    file_ = std::move(edit.file);
+    panel_.root().focus(inspecting() ? inspector_.inside().list() : w_.code);
+    const auto* next = history_.next(redo);
+    if (!next) return;
+    if (next->content.source != draft_.source) showCode();
+    const auto edit = *history_.restore(redo, draft_, file_, w_.code->caret());
+    if (edit.lengthChanged) cover_ = false;
     w_.code->setText(draft_.source);
     w_.code->setCaret(edit.caret);
     w_.length->setText(draft_.length);
@@ -1529,7 +1451,7 @@ void MusicEditor::changed() {
     ++revision_;
     emptyWrite_ = false;
     alert_.clear();
-    draft_.dirty = !clean_ || *clean_ != static_cast<const Content&>(draft_);
+    draft_.dirty = history_.dirty(draft_);
     schedule(Clock::now() + std::chrono::milliseconds(180));
 }
 void MusicEditor::schedule(Clock::time_point when) {
@@ -1540,13 +1462,13 @@ void MusicEditor::schedule(Clock::time_point when) {
         strike_ = {Action::Preview};
         showCode();
     }
-    if (inspecting()) w_.inside->pending(true);
+    if (inspecting()) inspector_.inside().pending(true);
     // A tempo change needs another check of the score. It cannot
     // invalidate an independent instrument currently being opened.
+    const auto* job = jobs_.active();
     const bool opening =
-        job_ &&
-        (job_->request.action == Action::OpenFile || job_->request.action == Action::OpenFx) &&
-        job_->revision == revision_;
+        job && (job->request.action == Action::OpenFile || job->request.action == Action::OpenFx) &&
+        jobs_.current(*job);
     if (!publishing() && !opening) cancel();
     checked_ = false;
     status_.clear();
@@ -1569,7 +1491,7 @@ void MusicEditor::schedule(Clock::time_point when) {
 }
 
 void MusicEditor::resumeCheck() {
-    if (w_.code && !checked_ && !conflict_ && !job_ && !draft_.source.empty() && !due_)
+    if (w_.code && !checked_ && !conflict_ && !jobs_.running() && !draft_.source.empty() && !due_)
         due_ = Clock::now();
 }
 
@@ -1578,10 +1500,10 @@ void MusicEditor::request(Request r) {
     follow();
     if (conflict_ || draft_.source.empty()) return;
     if (!r.stage.empty()) {
-        if (!checked_ || !inspecting() || !w_.inside->comparing(r.stage)) return;
-        if (measuringTrial_) cancelTrace();
+        if (!checked_ || !inspecting() || !inspector_.inside().comparing(r.stage)) return;
+        if (measuringTrial()) cancelTrace();
     } else if (inspecting()) {
-        w_.inside->leave();
+        inspector_.inside().leave();
     }
     if (draft_.instrument && r.action == Action::Write) r.action = Action::Revise;
     // Controls, seed and song context can all switch between a report, a
@@ -1590,13 +1512,13 @@ void MusicEditor::request(Request r) {
     if (!checked_ && r.action == Action::Preview) {
         alert_.clear();
         due_.reset();
-        if (!job_ || job_->request.action != Action::Check) {
+        if (!jobs_.running() || jobs_.active()->request.action != Action::Check) {
             cancel();
             run({Action::Check});
         }
-        if (job_) {
-            job_->preview = r;
-            job_->ticket = app_.reserveAudition();
+        if (auto* check = jobs_.active()) {
+            check->preview = r;
+            jobs_.reserve();
             refresh();
         }
         return;
@@ -1650,14 +1572,14 @@ std::optional<MusicEditor::Value> MusicEditor::arguments() {
     if (!parse(draft_.seed, seed) || seed < 0) {
         w_.phrase->setScore({});
         w_.summary->setText("Invalid seed");
-        if (inspecting()) w_.inside->failed("Enter a valid seed");
+        if (inspecting()) inspector_.inside().failed("Enter a valid seed");
         status("Enter a whole seed between 0 and 2147483647.");
         return {};
     }
     if (!parse(draft_.length, length) || length <= 0 || length > 4096) {
         w_.phrase->setScore({});
         w_.summary->setText("Invalid length");
-        if (inspecting()) w_.inside->failed("Enter a valid length");
+        if (inspecting()) inspector_.inside().failed("Enter a valid length");
         status("Choose a length above zero, up to 4096 quarter beats.");
         return {};
     }
@@ -1756,7 +1678,7 @@ void MusicEditor::run(Request r) {
             if (!r.tap.empty()) args["tap"] = r.tap;
             if (!r.without.empty()) args["without"] = r.without;
             if (!r.stage.empty()) {
-                w_.inside->rendering(r.operation);
+                inspector_.inside().rendering(r.operation);
                 if (!r.operation.empty()) {
                     args["swap"] = Value::object({{"stage", r.stage}, {"op", r.operation}});
                     if (r.levels.isArray()) args["swap"]["levels"] = r.levels;
@@ -1786,12 +1708,10 @@ void MusicEditor::run(Request r) {
             status_ = (r.action == Action::SaveFile ? "Saving " : "Building ") + voice_ + "…";
             break;
     }
-    auto result = bus_.execute({command, std::move(args), kOrigin});
-    if (!result) {
-        if (!r.stage.empty()) w_.inside->interrupted(result.error().message);
-        return fail(cmd::encodeError(result.error(), cmd::ErrorFormat::Rpc), r.action);
+    if (auto started = jobs_.start(command, std::move(args), {r, {}, draft_}); !started) {
+        if (!r.stage.empty()) inspector_.inside().interrupted(started.error().message);
+        return fail(cmd::encodeError(started.error(), cmd::ErrorFormat::Rpc), r.action);
     }
-    job_ = Job{str(*result, "job"), r, revision_, {}, draft_};
     refresh();
 }
 
@@ -1803,7 +1723,7 @@ void MusicEditor::fail(const Value& error, Action action) {
     }
     if (action == Action::Preview && inspecting() &&
         (str(error, "code") == "music.stage" || str(error, "code") == "music.harmonics")) {
-        w_.inside->interrupted(str(error, "message"));
+        inspector_.inside().interrupted(str(error, "message"));
         return status(str(error, "hint"));
     }
     checkAlert_ = action == Action::Check;
@@ -1916,7 +1836,7 @@ void MusicEditor::checked(const music_results::Check& report, const Value& raw) 
 // A result the engine did not encode through its schema is a fault, never
 // a crash: report it like any failed request.
 void MusicEditor::unreadable(const Job& job, const Error& error) {
-    if (!job.request.stage.empty() && inspecting()) w_.inside->interrupted(error.message);
+    if (!job.request.stage.empty() && inspecting()) inspector_.inside().interrupted(error.message);
     Error shown("gui.music", "unexpected music result: " + error.message, error.path,
                 "check the engine and the editor are the same version");
     fail(cmd::encodeError(shown, cmd::ErrorFormat::Rpc), job.request.action);
@@ -1954,7 +1874,7 @@ void MusicEditor::completed(const Job& job, const Value& result) {
             checked(*check, result);
             if (!job.preview && !inspecting() && !draft_.dirty && !w_.code->adjusting())
                 markPlayhead(*check);
-            if (job.preview && job.revision == revision_ && app_.auditionCurrent(job.ticket))
+            if (job.preview && jobs_.current(job) && jobs_.auditionCurrent(job))
                 request(*job.preview);
             break;
         case Action::Preview: {
@@ -1995,7 +1915,7 @@ void MusicEditor::completed(const Job& job, const Value& result) {
             if (p.warnings && !p.warnings->empty()) info += "    " + p.warnings->front();
             // A pending choice belongs to its job. Stop, a failed render
             // or a new request must leave the previous comparison intact.
-            if (job.request.compareWord && checked_ && job.revision == revision_ &&
+            if (job.request.compareWord && checked_ && jobs_.current(job) &&
                 job.request.event == strike_.event && noteWords()) {
                 clearWordEdit();
                 strike_.noteWord = job.request.noteWord;
@@ -2017,7 +1937,7 @@ void MusicEditor::completed(const Job& job, const Value& result) {
             if (gesture && (!next || next->recipeHash != str(result, "recipe_hash"))) {
                 draft_.drawing = model::Id::parse(str(result, "automation_item"));
                 draft_.base.reset();
-                clean_.reset();
+                history_.forgetClean();
                 draft_.dirty = true;
                 ++revision_;
                 follow();
@@ -2027,16 +1947,11 @@ void MusicEditor::completed(const Job& job, const Value& result) {
                 return status(gesture ? "Written. The drawing has since changed."
                                       : "Written. The active take has since changed.");
             const bool item = draft_.item.has_value();
-            pinSources(job.sources, *next);
-            clean_ = *next;
-            const bool revised = job.revision != revision_;
-            if (revised) {
-                next->source = draft_.source;
-                static_cast<Sources&>(*next) = draft_;
-                next->values = draft_.values;
-                next->seed = draft_.seed;
-                next->dirty = true;
-            }
+            history_.apply(draft_,
+                           [&](Sources& x) { music_draft::pinSources(x, job.sources, *next); });
+            history_.setClean(*next);
+            const bool revised = !jobs_.current(job);
+            if (revised) music_draft::keepNewer(draft_, *next);
             draft_ = std::move(*next);
             cover_ = false;
             if (gesture) drawings_ = app_.head().autoItems;
@@ -2088,21 +2003,17 @@ void MusicEditor::completed(const Job& job, const Value& result) {
 }
 
 void MusicEditor::poll() {
-    if (!job_) return;
-    auto work = bus_.jobs().status(job_->id);
-    if (work && str(*work, "status") == "running") return;
-    auto finished = std::move(*job_);
-    bus_.jobs().release(finished.id);
-    job_.reset();
-    const auto action = finished.request.action;
-    if (!finished.request.stage.empty() && inspecting() &&
-        (!work || str(*work, "status") != "done"))
-        w_.inside->interrupted();
-    if (!work) return fail(cmd::encodeError(work.error(), cmd::ErrorFormat::Rpc), action);
-    if (const auto* error = work->find("error")) return fail(*error, action);
-    if (str(*work, "status") == "done")
-        completed(finished, *work->find("result"));
-    else
+    auto finished = jobs_.poll();
+    if (!finished) return;
+    const auto& job = finished->job;
+    const auto action = job.request.action;
+    if (!job.request.stage.empty() && inspecting() && !finished->done())
+        inspector_.inside().interrupted();
+    if (auto error = finished->error()) return fail(*error, action);
+    if (finished->done()) {
+        const auto* result = finished->result();
+        completed(job, result ? *result : Value());
+    } else
         status("Cancelled");
     if (action != Action::Check) resumeCheck();
 }
@@ -2114,7 +2025,7 @@ void MusicEditor::sync(Clock::time_point now) {
     poll();
     if (!w_.code) return;
     follow();
-    if (due_ && now >= *due_ && !job_) {
+    if (due_ && now >= *due_ && !jobs_.running()) {
         due_.reset();
         if (!conflict_) run({Action::Check});
     }
@@ -2126,11 +2037,10 @@ void MusicEditor::sync(Clock::time_point now) {
     // Keep the just-heard sound and its level under the pointer. The
     // navigation hint is useful until the player starts comparing sounds.
     const bool comparing =
-        (inspecting() && w_.inside->onChoice(hover) && !audition_.stage.empty()) ||
-        (audition_.key >= 0 && (hover == w_.previousWord || hover == w_.nextWord ||
-                                hover == w_.hold || hover == w_.pressure)) ||
-        (audition_.event && (hover == w_.previousNoteWord || hover == w_.nextNoteWord ||
-                             (hover == w_.noteWord && strike_.noteWord)));
+        (inspecting() && inspector_.inside().onChoice(hover) && !audition_.stage.empty()) ||
+        (audition_.key >= 0 &&
+         (words_.steppingKey(hover) || hover == w_.hold || hover == w_.pressure)) ||
+        (audition_.event && words_.steppingNote(hover, strike_.noteWord.has_value()));
     const auto hint = comparing                                  ? std::string()
                       : (hover == w_.keys || hover == w_.phrase) ? panel_.root().hint().name
                       : hover                                    ? hover->hint.name
@@ -2148,15 +2058,15 @@ void MusicEditor::sync(Clock::time_point now) {
         playing_.clear();
         animation_.reset();
         w_.phrase->setPlayhead(-1);
-        if (inspecting()) w_.inside->playhead(-1);
+        if (inspecting()) inspector_.inside().playhead(-1);
         return refresh();
     }
     w_.phrase->setPlayhead(audition.scoreBeat.value_or(-1.));
     if (inspecting()) {
         const bool same = audition_.event == strike_.event && audition_.key == strike_.key &&
                           audition_.noteWord == strike_.noteWord;
-        w_.inside->playhead(same && audition.seconds > 0 ? audition.position / audition.seconds
-                                                         : -1.);
+        inspector_.inside().playhead(
+            same && audition.seconds > 0 ? audition.position / audition.seconds : -1.);
     }
     animation_ = now + std::chrono::milliseconds(25);
 }
@@ -2164,6 +2074,6 @@ std::optional<MusicEditor::Clock::time_point> MusicEditor::nextDeadline() const 
     if (!scores_->jobId().empty() || !transfer_->jobId().empty())
         return Clock::now() + std::chrono::milliseconds(30);
     if (!w_.code || scores_->visible() || transfer_->visible()) return {};
-    return job_ ? animation_ : due_ ? due_ : animation_;
+    return jobs_.running() ? animation_ : due_ ? due_ : animation_;
 }
 }  // namespace supple::gui
