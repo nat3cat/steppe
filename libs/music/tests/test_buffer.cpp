@@ -45,7 +45,7 @@ std::vector<double> field(const json::Value& report, std::string_view key) {
     REQUIRE(v);
     return list(*v);
 }
-double scalar(const json::Value& report, std::string_view key) {
+double reportScalar(const json::Value& report, std::string_view key) {
     const auto* v = report.find(key);
     REQUIRE(v);
     return num(*v);
@@ -132,7 +132,7 @@ TEST_CASE("buffer: seeded noise is repeatable, independent of rand() and follows
     CHECK(std::abs(g[1] - 1) < .03);
     CHECK(r.report(source) == a);
     // A score without buffers draws the same rand() value.
-    CHECK(scalar(a, "rand") == scalar(r.report("report('rand', rand())"), "rand"));
+    CHECK(reportScalar(a, "rand") == reportScalar(r.report("report('rand', rand())"), "rand"));
     r.context.seed = 2;
     CHECK(field(r.report(source), "first") != field(a, "first"));
 }
@@ -194,7 +194,7 @@ TEST_CASE("buffer: statistics, normalization and elementwise math") {
     close(field(out, "stats"),
           {0, 0, -4, 3, 4, std::sqrt(26 / 4.), 26 / 4., std::sqrt(26 / 4.), 2, 1, 26});
     close(field(out, "norm"), {.75, -1, .25, 0});
-    CHECK(scalar(out, "norm2") == .5);
+    CHECK(reportScalar(out, "norm2") == .5);
     const auto& arith = *out.find("arith");
     close(list(arith.at(0)), {4, -3, 2, 1});
     close(list(arith.at(1)), {4, -3, 2, 1});
@@ -246,7 +246,7 @@ TEST_CASE("buffer: interpolation matches numpy.interp") {
         report("one", buffer.interp(2.25, xp, fp))
     )");
     close(field(out, "many"), {3, 2.5, 1, 0, 2});
-    CHECK(scalar(out, "one") == 1.5);
+    CHECK(reportScalar(out, "one") == 1.5);
 }
 
 TEST_CASE("buffer: FFTs agree with a direct DFT and invert exactly") {
@@ -351,7 +351,7 @@ TEST_CASE("buffer: resampling keeps a tone in place and equal rates copy exactly
     CHECK(half[2] == 1000);
     CHECK(half[3] == doctest::Approx(1).epsilon(.01));
     close(field(out, "same"), {0, 48000});
-    CHECK(scalar(out, "up") == 200);
+    CHECK(reportScalar(out, "up") == 200);
 }
 
 TEST_CASE("buffer: short-time spectra reconstruct the signal and compose spectral edits") {
@@ -381,7 +381,7 @@ TEST_CASE("buffer: short-time spectra reconstruct the signal and compose spectra
         report("levels", level(y, 440), level(y, 6000), level(x, 6000))
     )");
     close(field(out, "count"), {48, 513});
-    CHECK(scalar(out, "identity") < 1e-12);
+    CHECK(reportScalar(out, "identity") < 1e-12);
     const auto levels = field(out, "levels");
     CHECK(levels[0] == doctest::Approx(.5).epsilon(.01));
     CHECK(levels[1] < 1e-4);
@@ -642,7 +642,7 @@ TEST_CASE("buffer: memory and work stay bounded under abuse and nothing leaks") 
             for i = 1, 30 do x = buffer.zeros(2000000) + i end
             report("last", x[1])
         )");
-        CHECK(scalar(p.score().report, "last") == 30);
+        CHECK(reportScalar(p.score().report, "last") == 30);
         CHECK(p.score().bufferStats.collections > 0);
         CHECK(p.score().bufferStats.peakBytes <= music::kBufferBytes);
         CHECK(music::detail::liveBufferBytes() == baseline);
@@ -821,8 +821,8 @@ TEST_CASE("buffer: cancellation stops inside one long mix or filter") {
         report("mix", buffer.mix(4000000, {{buffer.ones(4000000), 0}})[4000000])
         report("filter", buffer.filter({1}, {1}, buffer.ones(2000000))[2000000])
     )");
-    CHECK(scalar(out, "mix") == 1);
-    CHECK(scalar(out, "filter") == 1);
+    CHECK(reportScalar(out, "mix") == 1);
+    CHECK(reportScalar(out, "filter") == 1);
 }
 
 TEST_CASE("buffer: a mix list is charged before it is read or copied") {
@@ -846,7 +846,7 @@ TEST_CASE("buffer: a mix list is charged before it is read or copied") {
         for i = 1, 1000 do places[i] = {b, i - 1} end
         report("n", #buffer.mix(1000, places))
     )");
-    CHECK(scalar(p.score().report, "n") == 1000);
+    CHECK(reportScalar(p.score().report, "n") == 1000);
     CHECK(p.score().bufferStats.work >= 16 * 1000 + 2000);
     CHECK(music::detail::liveBufferBytes() == 0);
 }
@@ -960,7 +960,7 @@ TEST_CASE("buffer: comparisons, take and where follow NumPy with one-based posit
     close(field(out, "scalars"), {30, 0, 20, 20});
     close(field(out, "ctake"), {4, 3});
     close(field(out, "cwhere"), {1, 5});
-    CHECK(scalar(out, "rate") == 1000);
+    CHECK(reportScalar(out, "rate") == 1000);
     CHECK(music::detail::liveBufferBytes() == 0);
 }
 
@@ -976,10 +976,10 @@ TEST_CASE("buffer: mix overlap-adds placed buffers in one pass and cuts at the e
         report("rates", buffer.mix(2, {}, 1000):rate(), buffer.mix(2, {{a:with_rate(500), 0}}):rate())
     )");
     close(field(out, "mix"), {6, 1, 2, 3, -1, -2});
-    CHECK(scalar(out, "same") == 0);
+    CHECK(reportScalar(out, "same") == 0);
     close(field(out, "outside"), {0, 0, 0});
     close(field(out, "empty"), {0, 0});
-    CHECK(scalar(out, "silence") == 48000);
+    CHECK(reportScalar(out, "silence") == 48000);
     close(field(out, "rates"), {1000, 500});
     CHECK(music::detail::liveBufferBytes() == 0);
 }
@@ -1055,9 +1055,9 @@ TEST_CASE("buffer: filter matches scipy.signal.lfilter") {
     )");
     close(field(out, "pole"), {1, .5, .25, .125, .0625});
     close(field(out, "scaled"), {1, .5, .25, .125, .0625});
-    CHECK(scalar(out, "fir") < 1e-15);
+    CHECK(reportScalar(out, "fir") < 1e-15);
     close(field(out, "long"), {0, 0, 0, 1, 0});
-    CHECK(scalar(out, "rate") == 1000);
+    CHECK(reportScalar(out, "rate") == 1000);
     // Direct form I with a normalized by a[1].
     const auto x = field(out, "x");
     const double b[] = {.1, .15, .05}, a[] = {1, -.5, .25};
