@@ -2,13 +2,14 @@
 // Copyright (c) 2026 Supple Audio
 #include "music_patch.h"
 
+#include <supple/music/music.h>
+
 #include <algorithm>
 #include <vector>
 
 namespace supple::engine::music_code {
 namespace {
 using Text = std::string_view;
-constexpr std::size_t kMaxSource = 65536;
 
 struct Lines {
     std::vector<std::size_t> offsets{0};
@@ -96,7 +97,7 @@ Result<std::string> patch(Text source, std::span<const Replacement> edits) {
         end = m.end;
     }
     const auto size = source.size() - removed + inserted;
-    if (!size || size > kMaxSource)
+    if (!size || size > music::kSourceBytes)
         return Error("music.patch", "invalid program length after editing", "/patch",
                      "leave between 1 and 65536 bytes of source");
     std::string result;

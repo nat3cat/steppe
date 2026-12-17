@@ -52,7 +52,7 @@ Result<model::MusicInput> rangeOf(const model::Session& s, Id id, const model::I
     if (count <= 0)
         return inputError("the item lies outside its recording",
                           "choose a nonempty range of audio");
-    if (first > 9007199254740991. || count > 12000000)
+    if (first > 9007199254740991. || count > static_cast<double>(music::kMaterialFrames))
         return inputError("the input range is too long",
                           "trim or split the input to at most 12000000 frames");
     if (media.channels < 1 || media.channels > 2)

@@ -22,7 +22,7 @@ using json::Value;
 using Controls = std::map<std::string, double>;
 constexpr std::string_view kPrefix = "-- @music ";
 constexpr std::size_t kHeaderBytes = 32768;
-constexpr std::size_t kSourceBytes = 65536;
+using music::kSourceBytes;
 constexpr std::size_t kNameBytes = 96;
 constexpr std::size_t kAboutBytes = 256;
 
@@ -531,7 +531,8 @@ void registerLibrary(cmd::Registry& registry) {
         cmd.args =
             schema::object<Save>("music_library_save")
                 .field("name", &Save::name, title)
-                .field("source", &Save::source, schema::string().minLength(1).maxLength(65536))
+                .field("source", &Save::source,
+                       schema::string().minLength(1).maxLength(kSourceBytes))
                 .field(
                     "item", &Save::item,
                     idArg("it",

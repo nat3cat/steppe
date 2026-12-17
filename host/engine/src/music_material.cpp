@@ -6,6 +6,7 @@
 #include <supple/commands/script_library.h>
 #include <supple/engine/music.h>
 #include <supple/host/clap_host.h>
+#include <supple/music/music.h>
 #include <map>
 #include <mutex>
 #include "file_platform.h"
@@ -36,7 +37,7 @@ Status verify(const fs::path& file, const std::string& digest) {
     std::error_code ec;
     if (!file.is_absolute() || !fs::is_directory(fs::symlink_status(file.parent_path(), ec)) ||
         !fs::is_regular_file(fs::symlink_status(file, ec)) ||
-        fs::file_size(file, ec) > 12000000u * 8 + 4096 || ec)
+        fs::file_size(file, ec) > music::kMaterialFrames * 8 + 4096 || ec)
         return missing();
 
     // A knob drag can set the same patch hundreds of times. Cache only a

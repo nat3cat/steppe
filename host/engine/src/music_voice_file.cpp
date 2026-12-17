@@ -35,7 +35,8 @@ const schema::Schema<Document>& fileSchema() {
         schema::object<Material>("instrument_material")
             .field("hash", &Material::hash,
                    schema::string().pattern("^sha256:[a-f0-9]{64}$", "WAV SHA-256"))
-            .field("frames", &Material::frames, schema::integerOf<int>().min(1).max(12000000))
+            .field("frames", &Material::frames,
+                   schema::integerOf<int>().min(1).max(music::kMaterialFrames))
             .field("channels", &Material::channels, schema::integerOf<int>().min(1).max(2))
             .field("sample_rate", &Material::rate, schema::integerOf<int>().min(8000).max(384000))
             .field("wav_base64", &Material::wav,
@@ -46,7 +47,8 @@ const schema::Schema<Document>& fileSchema() {
             .field("schema", &Document::schema)
             .field("language", &Document::language)
             .field("instrument", &Document::instrument, schema::string().minLength(1).maxLength(63))
-            .field("source", &Document::source, schema::string().minLength(1).maxLength(65536))
+            .field("source", &Document::source,
+                   schema::string().minLength(1).maxLength(music::kSourceBytes))
             .field("seed", &Document::seed, schema::integerOf<int>().min(0))
             .field("material", &Document::material, material)
             .build();
@@ -153,8 +155,8 @@ Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<boo
 Status loadVoiceAudio(VoiceFile& file, std::vector<std::uint8_t> wav,
                       const model::MediaSource& media, const std::function<bool()>& cancelled) {
     auto bad = [] { return damaged("the embedded recording is damaged or incomplete"); };
-    if (media.frames < 1 || media.frames > 12000000 || media.channels < 1 || media.channels > 2 ||
-        !(media.sampleRate >= 8000 && media.sampleRate <= 384000) ||
+    if (media.frames < 1 || media.frames > music::kMaterialFrames || media.channels < 1 ||
+        media.channels > 2 || !(media.sampleRate >= 8000 && media.sampleRate <= 384000) ||
         static_cast<double>(media.frames) > 600 * media.sampleRate)
         return bad();
     auto header =
@@ -207,7 +209,7 @@ Result<Document> decode(std::string_view bytes) {
     if (!doc) return damaged("invalid instrument settings: " + doc.error().message);
     if (doc->schema != kSchema || doc->language != music::kLanguage)
         return damaged("unsupported instrument file or music language");
-    if (doc->instrument.size() > 63 || doc->source.size() > 65536)
+    if (doc->instrument.size() > 63 || doc->source.size() > music::kSourceBytes)
         return damaged("the instrument name or voice is too long");
     return doc;
 }

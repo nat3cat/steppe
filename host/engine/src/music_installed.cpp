@@ -48,7 +48,7 @@ Result<VoiceFile> parseOrigin(std::string_view text) {
         return unavailable("this instrument needs a different version of the music generator");
     text.remove_prefix(kOrigin.size());
     const auto end = text.find('\n');
-    if (end == text.npos || end > 10 || text.size() - end - 1 > 65536)
+    if (end == text.npos || end > 10 || text.size() - end - 1 > music::kSourceBytes)
         return unavailable("invalid instrument source header");
     VoiceFile file;
     auto read = std::from_chars(text.data(), text.data() + end, file.seed);
@@ -60,7 +60,7 @@ Result<VoiceFile> parseOrigin(std::string_view text) {
 Result<std::string> originText(const fs::path& folder) {
     const auto path = folder / "voice.lua";
     if (ordinary(path)) {
-        auto code = readTextFile(path, 65536 + 128);
+        auto code = readTextFile(path, music::kSourceBytes + 128);
         if (code) return code;
     }
     return unavailable("no independent source was saved with this instrument");
@@ -85,7 +85,7 @@ Result<Recording> recordingAt(const fs::path& folder, const std::string& digest)
     if (!ordinary(audioFile)) return moved();
     std::error_code ec;
     const auto size = fs::file_size(audioFile, ec);
-    if (ec || size > 12000000u * 8 + 4096) return moved();
+    if (ec || size > music::kMaterialFrames * 8 + 4096) return moved();
     const auto time = fs::last_write_time(audioFile, ec);
     if (ec) return moved();
     return Recording{audioFile, digest, size, time};
@@ -117,10 +117,10 @@ Status readRecording(VoiceFile& file, const Recording& sample,
     const auto& digest = sample.digest;
     auto info = audio::inspect(audioFile);
     if (!info || info->container != audio::Container::Wav || !info->floatSamples ||
-        info->bitsPerSample != 32 || info->frames < 1 || info->frames > 12000000 ||
+        info->bitsPerSample != 32 || info->frames < 1 || info->frames > music::kMaterialFrames ||
         info->channels < 1 || info->channels > 2 || info->truncated)
         return moved();
-    auto data = readFile(audioFile, 12000000u * 8 + 4096);
+    auto data = readFile(audioFile, music::kMaterialFrames * 8 + 4096);
     std::error_code ec;
     if (!data || data->size() != sample.size || fs::last_write_time(audioFile, ec) != sample.time ||
         ec)

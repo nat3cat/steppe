@@ -25,10 +25,14 @@ music::Strike ScoreArgs::strike() const {
 schema::Schema<Replacement> replacementSchema() {
     return schema::object<Replacement>("music_replacement")
         .field("old", &Replacement::before,
-               schema::string().minLength(1).maxLength(65536).doc(
-                   "Exact text to find once in the original source."))
+               schema::string()
+                   .minLength(1)
+                   .maxLength(music::kSourceBytes)
+                   .doc("Exact text to find once in the original source."))
         .field("new", &Replacement::after,
-               schema::string().maxLength(65536).doc("Text to put in its place, empty to delete."))
+               schema::string()
+                   .maxLength(music::kSourceBytes)
+                   .doc("Text to put in its place, empty to delete."))
         .field("line", &Replacement::line,
                schema::integerOf<int>().min(1).doc("Limit the start to this line, from 1."))
         .field("column", &Replacement::column,
