@@ -169,13 +169,17 @@ Per compilation, checked **before** each operation allocates or computes:
   `n` for a copy or elementwise operation, `6 n ⌈log2 n⌉ + 4 n` per FFT,
   `min(direct, FFT)` for a convolution, the full table and taps for a
   resample, `length` plus the frames written plus 16 per placement for
-  `mix`, `2 · #x · max(#b, #a)` for `filter`, plus 16 per call. Two
+  `mix` (the placements and their scratch list are charged before the
+  list is read, and the result is checked again with that list still
+  live, so `mix` pays 16 per call twice), `2 · #x · max(#b, #a)` for
+  `filter`, plus 16 per call. Two
   hundred half-second placements in a minute at 48 kHz cost about 7.7
   million units.
 - **Sizes.** At most 16 777 216 values per buffer (a complex bin is two),
   FFT and convolution length 4 194 304, 16 384 STFT frames, `b:table()`
   65 536 values.
-- Cancellation is checked before every operation.
+- Cancellation is checked before every operation, and every 65 536 work
+  units inside the long loops of `mix` and `filter`.
 
 The Lua budgets (8 MiB heap, 2 million instructions) still apply to the
 script around the buffers.

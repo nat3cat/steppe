@@ -95,6 +95,25 @@ Data make(lua_State* L, std::size_t n, double rate, bool complex = false) {
 }
 double sampleRate(lua_State* L) { return builder(L).context.sampleRate; }
 
+// Checks for cancellation every kCancelWork units of a long native loop,
+// so a cancelled job stops promptly inside one large operation too.
+constexpr std::size_t kCancelWork = std::size_t{1} << 16;
+class Pacer {
+  public:
+    explicit Pacer(lua_State* L) : L_(L), b_(builder(L)) {}
+    void step(std::size_t units) {
+        if ((done_ += units) < kCancelWork) return;
+        done_ = 0;
+        if (b_.cancelled && b_.cancelled())
+            bufferError(L_, "job.cancelled", "music buffer work cancelled", "retry when ready");
+    }
+
+  private:
+    lua_State* L_;
+    Builder& b_;
+    std::size_t done_ = 0;
+};
+
 // The first non-finite value, as a one-based position, or 0.
 std::size_t firstNonFinite(const BufferData& d) {
     for (std::size_t i = 0; i < d.values.size(); ++i)
@@ -1022,11 +1041,17 @@ int mix(lua_State* L) {
         std::size_t from, to;  // the frames of the result it writes
     };
     const auto entries = static_cast<std::size_t>(lua_rawlen(L, 2));
+    // Reading the entries and their scratch list are charged before the
+    // list is allocated, so a huge table is refused rather than copied.
+    const double scratch = static_cast<double>(sizeof(Place)) * static_cast<double>(entries);
+    admitBuffer(L, 16 * static_cast<double>(entries), scratch);
     std::vector<Place> places;
     places.reserve(entries);
+    Pacer pace(L);
     double written = 0;
     const double total = static_cast<double>(length);
     for (std::size_t i = 1; i <= entries; ++i) {
+        pace.step(16);
         const auto label = "buffer.mix entry " + std::to_string(i);
         constexpr const char* kShape =
             "write each entry as {b, at} or {b, at, gain}, with at in "
@@ -1061,16 +1086,23 @@ int mix(lua_State* L) {
             {d, at, gain, static_cast<std::size_t>(from), static_cast<std::size_t>(to)});
     }
     if (rate == 0) rate = sampleRate(L);
-    admitBuffer(L, total + written + 16 * static_cast<double>(entries), 8 * total);
+    // The entries were charged above; the scratch list is still alive.
+    admitBuffer(L, total + written, 8 * total + scratch);
     return produceBuffer(
         L, "buffer.mix",
         [&] {
             auto out = make(L, length, rate);
             for (const auto& p : places) {
                 const auto offset = static_cast<std::ptrdiff_t>(p.at);
-                for (std::size_t i = p.from; i < p.to; ++i)
-                    out->values[i] += p.gain * p.data->values[static_cast<std::size_t>(
-                                                   static_cast<std::ptrdiff_t>(i) - offset)];
+                pace.step(1);
+                for (std::size_t from = p.from; from < p.to;) {
+                    const auto to = std::min(p.to, from + kCancelWork);
+                    for (std::size_t i = from; i < to; ++i)
+                        out->values[i] += p.gain * p.data->values[static_cast<std::size_t>(
+                                                       static_cast<std::ptrdiff_t>(i) - offset)];
+                    pace.step(to - from);
+                    from = to;
+                }
             }
             return out;
         },
@@ -1129,11 +1161,13 @@ int filter(lua_State* L) {
             for (auto& c : den) c /= a0;
             std::vector<double> z(m);  // z[m - 1] stays 0
             auto out = make(L, x->size(), x->rate);
+            Pacer pace(L);
             for (std::size_t i = 0; i < x->size(); ++i) {
                 const double in = x->values[i];
                 const double y = num[0] * in + z[0];
                 for (std::size_t k = 1; k < m; ++k) z[k - 1] = num[k] * in - den[k] * y + z[k];
                 out->values[i] = y;
+                pace.step(m);
             }
             return out;
         },

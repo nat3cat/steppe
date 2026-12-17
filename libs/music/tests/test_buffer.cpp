@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <functional>
 #include <numbers>
 #include <vector>
 
@@ -791,6 +792,62 @@ TEST_CASE("buffer: cancellation stops buffer work") {
     )",
                                                r.context, stop));
     CHECK(e.code == "job.cancelled");
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+TEST_CASE("buffer: cancellation stops inside one long mix or filter") {
+    Rig r;
+    // Cancel once the result is allocated: only the periodic checks inside
+    // the loop can see it, since the check before the operation passed.
+    const auto inside = [](std::int64_t bytes) {
+        return std::function<bool()>([bytes] { return music::detail::liveBufferBytes() >= bytes; });
+    };
+    auto e = requireError(music::compile(R"(
+        local x = buffer.mix(4000000, {{buffer.ones(4000000), 0}})
+        report("x", x[1])
+    )",
+                                         r.context, inside(8 * 4000000 + 8 * 4000000)));
+    CHECK(e.code == "job.cancelled");
+    CHECK(music::detail::liveBufferBytes() == 0);
+    e = requireError(music::compile(R"(
+        local x = buffer.filter({1, 0.5}, {1, -0.5}, buffer.ones(2000000))
+        report("x", x[1])
+    )",
+                                    r.context, inside(8 * 2000000 + 8 * 2000000)));
+    CHECK(e.code == "job.cancelled");
+    CHECK(music::detail::liveBufferBytes() == 0);
+    // The same calls finish when nothing cancels.
+    const auto out = r.report(R"(
+        report("mix", buffer.mix(4000000, {{buffer.ones(4000000), 0}})[4000000])
+        report("filter", buffer.filter({1}, {1}, buffer.ones(2000000))[2000000])
+    )");
+    CHECK(scalar(out, "mix") == 1);
+    CHECK(scalar(out, "filter") == 1);
+}
+
+TEST_CASE("buffer: a mix list is charged before it is read or copied") {
+    Rig r;
+    // 128 MB stay live; the 200000-entry scratch list (8 MB) would pass the
+    // 128 MiB limit, so the call is refused before any entry is read (each
+    // entry here would be "not a table").
+    auto e = r.error(R"(
+        local keep = buffer.zeros(16000000)
+        local places = {}
+        for i = 1, 200000 do places[i] = true end
+        local x = buffer.mix(1, places)
+    )");
+    CHECK(e.code == "music.limit");
+    CHECK(e.message.find("128 MiB") != std::string::npos);
+    CHECK(music::detail::liveBufferBytes() == 0);
+    // Every entry is charged.
+    const auto p = r.program(R"(
+        local places = {}
+        local b = buffer.ones(1)
+        for i = 1, 1000 do places[i] = {b, i - 1} end
+        report("n", #buffer.mix(1000, places))
+    )");
+    CHECK(scalar(p.score().report, "n") == 1000);
+    CHECK(p.score().bufferStats.work >= 16 * 1000 + 2000);
     CHECK(music::detail::liveBufferBytes() == 0);
 }
 
