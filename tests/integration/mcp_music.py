@@ -52,7 +52,10 @@ def example(where):
     try:
         yield
     except Exception as error:
-        error.add_note(f"while running the music code example at {where}")
+        context = f"while running the music code example at {where}"
+        if not hasattr(error, "add_note"):  # Python before 3.11
+            raise AssertionError(context) from error
+        error.add_note(context)
         raise
 
 
