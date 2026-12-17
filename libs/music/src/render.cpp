@@ -18,6 +18,7 @@
 #include <mutex>
 #include <numbers>
 #include <thread>
+#include <utility>
 
 namespace supple::music {
 namespace {
@@ -750,6 +751,7 @@ Result<audio::AudioData> renderEvent(const Program& program, size_t index,
 }
 
 namespace {
+// Thresholds and bounds: docs/specs/music-parallel.md.
 // Rendering notes in parallel pays off only when there is enough work to
 // hide thread start-up. Below this a render keeps the single-thread path.
 constexpr std::uint64_t kParallelWork = 24000000;  // about 40 ms on one core
@@ -759,9 +761,14 @@ constexpr unsigned kMaxHelpers = 8;
 // as the output itself if that is larger. A note larger than the limit still
 // renders, alone.
 constexpr std::size_t kScratchFloor = std::size_t{64} << 20;
+// The calling thread polls cancellation at least this often while adding a
+// long note, and every kCancelPoll while it waits for the next one.
+constexpr std::size_t kMixChunk = std::size_t{1} << 16;
+constexpr auto kCancelPoll = std::chrono::milliseconds(2);
 // Helpers across every concurrent render in the process, so that several
 // background jobs never take more than the machine offers.
 std::atomic<unsigned> helpersInUse{0};
+thread_local ParallelRenderTest* parallelTest = nullptr;
 
 unsigned helperLimit() {
     // Leave the caller's core and one more for the engine and interface.
@@ -769,11 +776,10 @@ unsigned helperLimit() {
     return std::min(kMaxHelpers, cpus > 2 ? cpus - 2 : 0);
 }
 
-// Reserve up to `want` helpers from the process-wide limit.
+// Reserve up to `want` helpers from the process-wide `limit`.
 struct Helpers {
     unsigned count = 0;
-    explicit Helpers(unsigned want) {
-        const unsigned limit = helperLimit();
+    Helpers(unsigned want, unsigned limit) {
         auto used = helpersInUse.load(std::memory_order_relaxed);
         do {
             count = used >= limit ? 0 : std::min(want, limit - used);
@@ -784,6 +790,10 @@ struct Helpers {
     Helpers(const Helpers&) = delete;
     Helpers& operator=(const Helpers&) = delete;
 };
+
+Error cancelledError() {
+    return Error("job.cancelled", "music render cancelled", {}, "retry when ready");
+}
 
 // One note rendered on its own from frame zero. Each sample holds exactly the
 // float the single-thread path adds to the output, so adding the notes in
@@ -796,25 +806,30 @@ struct Rendered {
 // Helpers claim notes in event order and render them into private scratch.
 // The calling thread adds each one to the output in event order, polls the
 // caller's cancellation and reports the first failure in event order, as the
-// single-thread path does.
+// single-thread path does. The caller's callback runs only on the calling
+// thread and never while the queue's mutex is held.
 // Returns nothing if no helper thread could start, before touching the output.
 std::optional<Status> renderParallel(const Plan& p, unsigned helpers, audio::AudioData& result,
                                      audio::AudioData* bus,
                                      const std::function<bool()>& cancelled) {
     const auto& events = p.score.events;
     const std::size_t channels = bus ? 4 : 2;
-    const auto bytes = [&](std::size_t i) {
-        return static_cast<std::size_t>(events[i].end - events[i].start) * channels * sizeof(float);
+    const auto frames = [&](std::size_t i) {
+        return static_cast<std::size_t>(events[i].end - events[i].start);
     };
+    const auto bytes = [&](std::size_t i) { return frames(i) * channels * sizeof(float); };
     const std::size_t budget = std::max(
         kScratchFloor, static_cast<std::size_t>(p.score.frames) * channels * sizeof(float));
+    auto* const test = parallelTest;
+    const auto stopRequested = [&] { return cancelled && cancelled(); };
 
     std::mutex mutex;
     std::condition_variable claimable, finished;
+    // The ready queue: notes rendered ahead of their turn, by event index.
     std::vector<std::unique_ptr<Rendered>> slots(events.size());
     std::vector<std::exception_ptr> failures(events.size());
     std::vector<char> ready(events.size());
-    std::size_t next = 0, committed = 0, pending = 0, pendingBytes = 0;
+    std::size_t next = 0, pending = 0, pendingBytes = 0;
     std::atomic<bool> stop{false};
     const std::function<bool()> stopped = [&] { return stop.load(std::memory_order_relaxed); };
 
@@ -837,11 +852,12 @@ std::optional<Status> renderParallel(const Plan& p, unsigned helpers, audio::Aud
             std::exception_ptr failure;
             try {
                 slot = std::make_unique<Rendered>();
-                const auto frames = static_cast<std::size_t>(events[i].end - events[i].start);
                 for (auto* out : {&slot->dry, &slot->send}) {
                     if (out == &slot->send && !bus) continue;
                     out->sampleRate = p.score.sampleRate;
-                    out->channels.assign(2, std::vector<float>(frames));
+                    // Each channel is allocated once, zeroed, in place.
+                    out->channels.resize(2);
+                    for (auto& channel : out->channels) channel.resize(frames(i));
                 }
                 slot->status =
                     player.play(i, slot->dry, stopped, true, bus ? &slot->send : nullptr);
@@ -856,11 +872,14 @@ std::optional<Status> renderParallel(const Plan& p, unsigned helpers, audio::Aud
                 failures[i] = failure;
                 ready[i] = 1;
             }
+            if (test) test->rendered.fetch_add(1, std::memory_order_release);
             finished.notify_one();
         }
     };
 
     std::vector<std::thread> threads;
+    // Stops and joins the helpers. A helper mid-note sees `stop` within one
+    // block; the queue's notes are freed with `slots` when this returns.
     const auto halt = [&] {
         {
             std::lock_guard lock(mutex);
@@ -879,31 +898,43 @@ std::optional<Status> renderParallel(const Plan& p, unsigned helpers, audio::Aud
     } catch (const std::system_error&) {
         if (threads.empty()) return std::nullopt;
     }
+    if (test) test->renders.fetch_add(1, std::memory_order_relaxed);
 
-    for (; committed < events.size(); ++committed) {
+    const auto add = [&](const audio::AudioData& from, audio::AudioData& to, std::size_t start,
+                         std::size_t at, std::size_t count) {
+        for (std::size_t c = 0; c < 2; ++c) {
+            const auto* in = from.channels[c].data() + at;
+            auto* out = to.channels[c].data() + start + at;
+            for (std::size_t f = 0; f < count; ++f) out[f] += in[f];
+        }
+    };
+    for (std::size_t committed = 0; committed < events.size(); ++committed) {
+        // Polled before every note, even one already in the queue, so that a
+        // fast helper pool cannot carry the mixdown past a cancellation.
+        if (stopRequested()) return cancelledError();
         std::unique_ptr<Rendered> slot;
+        std::exception_ptr failure;
         {
             std::unique_lock lock(mutex);
-            for (;;) {
-                if (ready[committed]) break;
-                if (cancelled && cancelled())
-                    return Error("job.cancelled", "music render cancelled", {}, "retry when ready");
-                finished.wait_for(lock, std::chrono::milliseconds(2));
+            while (!finished.wait_for(lock, kCancelPoll, [&] { return ready[committed] != 0; })) {
+                lock.unlock();
+                const bool cancel = stopRequested();
+                lock.lock();
+                if (cancel) return cancelledError();
             }
             slot = std::move(slots[committed]);
-            if (failures[committed]) std::rethrow_exception(failures[committed]);
+            failure = std::exchange(failures[committed], nullptr);
         }
+        if (failure) std::rethrow_exception(failure);
         SUPPLE_TRY(slot->status);
         const auto start = static_cast<std::size_t>(events[committed].start);
-        const auto add = [&](const audio::AudioData& from, audio::AudioData& to) {
-            for (std::size_t c = 0; c < 2; ++c) {
-                const auto& in = from.channels[c];
-                auto* out = to.channels[c].data() + start;
-                for (std::size_t f = 0; f < in.size(); ++f) out[f] += in[f];
-            }
-        };
-        add(slot->dry, result);
-        if (bus) add(slot->send, *bus);
+        const auto length = frames(committed);
+        for (std::size_t at = 0; at < length; at += kMixChunk) {
+            if (at && stopRequested()) return cancelledError();
+            const auto count = std::min(kMixChunk, length - at);
+            add(slot->dry, result, start, at, count);
+            if (bus) add(slot->send, *bus, start, at, count);
+        }
         slot.reset();
         {
             std::lock_guard lock(mutex);
@@ -915,6 +946,12 @@ std::optional<Status> renderParallel(const Plan& p, unsigned helpers, audio::Aud
     return okStatus();
 }
 }  // namespace
+
+detail::ParallelRenderTest::ParallelRenderTest(unsigned count, std::uint64_t threshold)
+    : helpers(count), minWork(threshold) {
+    parallelTest = this;
+}
+detail::ParallelRenderTest::~ParallelRenderTest() { parallelTest = nullptr; }
 
 Result<audio::AudioData> render(const Program& program, const std::function<bool()>& cancelled) {
     const auto& p = *program.plan_;
@@ -932,11 +969,15 @@ Result<audio::AudioData> render(const Program& program, const std::function<bool
     if (p.separateSend && (p.echoWet || p.roomWet)) sends = result;
     auto* bus = sends ? &*sends : nullptr;
     const auto events = p.score.events.size();
+    // In production the work decides how many helpers to ask for and the
+    // machine how many it gets; a test hook may decide both.
+    const auto* test = parallelTest;
     const auto want = static_cast<unsigned>(
         std::min({std::uint64_t{kMaxHelpers}, static_cast<std::uint64_t>(events),
-                  p.score.work / kWorkPerHelper}));
+                  test ? std::uint64_t{test->helpers} : p.score.work / kWorkPerHelper}));
     std::optional<Helpers> helpers;
-    if (events > 1 && p.score.work >= kParallelWork) helpers.emplace(want);
+    if (events > 1 && p.score.work >= (test ? test->minWork : kParallelWork))
+        helpers.emplace(want, test ? kMaxHelpers : helperLimit());
     bool parallel = false;
     if (helpers && helpers->count > 1) {
         if (auto status = renderParallel(p, helpers->count, result, bus, cancelled)) {

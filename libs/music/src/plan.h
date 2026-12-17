@@ -4,6 +4,7 @@
 #include <supple/music/music.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bitset>
 #include "component.h"
 #include "delay_pool.h"
@@ -90,6 +91,24 @@ struct BufferData {
 };
 // Every native buffer in this process, for leak checks in tests.
 std::int64_t liveBufferBytes();
+
+// Test hook for the parallel offline render (docs/specs/music-parallel.md).
+// While one is alive, render() asks for `helpers` helper threads (0 keeps
+// one thread; at most 8) for any score of more than one note whose work is
+// at least `minWork`, in place of the machine's CPU limit and the work
+// thresholds, so the worker path runs even on a 2-core machine. The
+// process-wide reservation still counts these helpers. Tests only, one at a
+// time, created and destroyed outside any render.
+struct ParallelRenderTest {
+    unsigned helpers = 0;
+    std::uint64_t minWork = 0;
+    // Notes finished by helper threads, and renders that took the helper path.
+    std::atomic<std::size_t> rendered{0}, renders{0};
+    explicit ParallelRenderTest(unsigned count, std::uint64_t threshold = 0);
+    ~ParallelRenderTest();
+    ParallelRenderTest(const ParallelRenderTest&) = delete;
+    ParallelRenderTest& operator=(const ParallelRenderTest&) = delete;
+};
 
 struct KeyMap {
     std::array<double, 128> values{};

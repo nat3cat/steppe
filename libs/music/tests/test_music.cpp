@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <thread>
 
 #include "../src/observer.h"
 #include "../src/plan.h"
@@ -1316,5 +1317,115 @@ TEST_CASE("music capture: rendering one signal again charges no further expansio
               music::compile(std::string(big) + "for i = 1, 200 do buffer.render(s * i, .001) end",
                              r.context))
               .code == "music.limit");
+}
+
+// Overlapping notes, some with their own send level, light enough for a
+// Debug build. The test hook forces the helper path whatever the machine.
+constexpr auto lightScore = R"(
+local f = pitch * (1 + .004*drift(.5))
+local v = instrument("Light", lowpass(saw(f) + .2*noise(), 900 + 1800*velocity)
+    * adsr(.02,.2,.6,.2) * .1)
+for i = 0, 11 do
+    play(v, i*.25, 40 + (i*5)%24, 1, {velocity=rand(.4,1), pan=rand(-.8,.8), send=i%3 == 0 and .3 or 1})
+end
+)";
+
+TEST_CASE("music: forced helper threads reproduce the one-thread render bit for bit") {
+    Rig rig;
+    rig.context.length = 8;
+    for (const auto* tail : {"", "echo(seconds(.3),.4,.3) room(1.5,.25)"}) {
+        CAPTURE(tail);
+        const auto program = rig.program(std::string(lightScore) + tail);
+        REQUIRE(program.score().events.size() == 12);
+        audio::AudioData reference;
+        {
+            music::detail::ParallelRenderTest serial(0);
+            reference = requireValue(music::render(program));
+            CHECK(serial.renders == 0);
+        }
+        for (unsigned helpers : {2u, 3u, 8u}) {
+            CAPTURE(helpers);
+            music::detail::ParallelRenderTest forced(helpers);
+            for (int repeat = 0; repeat < 3; ++repeat)
+                CHECK(requireValue(music::render(program)).channels == reference.channels);
+            CHECK(forced.renders == 3);
+            CHECK(forced.rendered > 0);
+        }
+    }
+}
+
+TEST_CASE("music: forced helper threads report the earliest failing note") {
+    Rig rig;
+    rig.context.length = 8;
+    const auto program = rig.program(std::string(lightScore) +
+                                     "local first = instrument('First', sine(pitch)/(t-.25))\n"
+                                     "local second = instrument('Second', sine(pitch)/(t-.01))\n"
+                                     "play(first, .5, 60, 1)\n"
+                                     "play(second, 6, 60, 1)\n");
+    // The second note fails sooner after its onset, but the first note
+    // precedes it in event order, as on one thread.
+    for (unsigned helpers : {0u, 2u, 3u}) {
+        CAPTURE(helpers);
+        music::detail::ParallelRenderTest forced(helpers);
+        for (int repeat = 0; repeat < 3; ++repeat) {
+            const auto error = requireError(music::render(program));
+            CHECK(error.code == "music.signal");
+            REQUIRE(error.loc);
+            CHECK(error.loc->line == 8);
+        }
+    }
+}
+
+TEST_CASE("music: forced helper threads honour cancellation, even with every note ready") {
+    Rig rig;
+    rig.context.length = 8;
+    const auto program = rig.program(lightScore);
+    const auto events = program.score().events.size();
+    const auto caller = std::this_thread::get_id();
+
+    // Cancelled before the first note: no note is added.
+    {
+        music::detail::ParallelRenderTest forced(2);
+        int calls = 0;
+        bool elsewhere = false;
+        const auto error = requireError(music::render(program, [&] {
+            elsewhere |= std::this_thread::get_id() != caller;
+            return ++calls > 0;
+        }));
+        CHECK(error.code == "job.cancelled");
+        CHECK(forced.renders == 1);
+        CHECK_FALSE(elsewhere);
+    }
+    // Cancelled once every note waits in the ready queue: the mixdown still
+    // stops at its next note. The first poll waits for the helpers, so the
+    // queue is full whatever the timing.
+    {
+        music::detail::ParallelRenderTest forced(2);
+        int calls = 0;
+        bool elsewhere = false;
+        const auto error = requireError(music::render(program, [&] {
+            elsewhere |= std::this_thread::get_id() != caller;
+            if (++calls == 1) {
+                while (forced.rendered.load(std::memory_order_acquire) < events)
+                    std::this_thread::yield();
+                return false;
+            }
+            return true;
+        }));
+        CHECK(error.code == "job.cancelled");
+        CHECK(forced.renders == 1);
+        CHECK(forced.rendered == events);
+        // One poll per note at most: the first note, then the second note's.
+        CHECK(calls == 2);
+        CHECK_FALSE(elsewhere);
+    }
+    // A cancellation that never comes leaves the render whole.
+    {
+        music::detail::ParallelRenderTest forced(3);
+        int calls = 0;
+        const auto audio = requireValue(music::render(program, [&] { return ++calls < 0; }));
+        CHECK(audio.frames() > 0);
+        CHECK(calls >= static_cast<int>(events));
+    }
 }
 }  // namespace
