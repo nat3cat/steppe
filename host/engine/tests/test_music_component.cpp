@@ -10,12 +10,15 @@
 #include <supple/test/result.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <source_location>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -161,18 +164,30 @@ double furthest(const Sound& a, std::size_t at, const Sound& b, std::size_t fram
     for (std::size_t c = 0; c < 2; ++c) {
         REQUIRE(at + frames <= a[c].size());
         REQUIRE(from + frames <= b[c].size());
-        for (std::size_t i = 0; i < frames; ++i)
-            error = std::max(error, std::abs(static_cast<double>(a[c][at + i]) -
-                                             static_cast<double>(b[c][from + i])));
+        for (std::size_t i = 0; i < frames; ++i) {
+            const auto d =
+                std::abs(static_cast<double>(a[c][at + i]) - static_cast<double>(b[c][from + i]));
+            // std::max would keep the old error over a NaN and hide a broken sample.
+            if (!std::isfinite(d)) return std::numeric_limits<double>::infinity();
+            if (d > error) error = d;
+        }
     }
     return error;
+}
+
+// Text with all whitespace removed, so checks don't depend on layout.
+std::string squeezed(std::string_view text) {
+    std::string out;
+    for (char ch : text)
+        if (!std::isspace(static_cast<unsigned char>(ch))) out += ch;
+    return out;
 }
 
 void hasOnlyTheVoice(const std::string& text) {
     CAPTURE(text);
     CHECK(text.find("component") != text.npos);
     CHECK(text.find("OnePole") != text.npos);
-    CHECK(text.find("process(") != text.npos);
+    CHECK(squeezed(text).find("process(") != std::string::npos);
     CHECK(text.find("studio notes") == text.npos);
     CHECK(text.find("Spare") == text.npos);
     CHECK(text.find("private sketch") == text.npos);
@@ -183,6 +198,75 @@ Value publication(Value plan) {
     INFO(json::writeCompact(plan));
     REQUIRE(plan["ready"] == true);
     return Value::object({{"dry_run", false}, {"expect_hash", plan["plan_hash"]}});
+}
+
+TEST_CASE("music component: the trace names the processor and shows only its canonical source") {
+    // Private notes inside the used component must not survive either.
+    auto noted = kOnePole;
+    const auto body = noted.find("double process");
+    REQUIRE(body != std::string::npos);
+    noted.insert(body, "// mix note: secret curve\n/* hidden tweak */ ");
+    Studio k;
+    auto path = k.run("music.trace", Value::object({{"source", velvet(noted) + kPhrase},
+                                                    {"instrument", "Velvet"},
+                                                    {"key", 57},
+                                                    {"velocity", 1},
+                                                    {"hold", .1},
+                                                    {"detail", true},
+                                                    {"limit", 64}}));
+    CHECK_FALSE(path.find("next"));
+    auto& rows = path["stages"].asArray();
+    std::size_t found = rows.size();
+    for (std::size_t i = 0; i < rows.size(); ++i)
+        if (rows[i]["op"] == "component") {
+            REQUIRE(found == rows.size());  // the unused component never runs
+            found = i;
+        }
+    REQUIRE(found < rows.size());
+    auto& stage = rows[found];
+    INFO(json::writeCompact(stage));
+    REQUIRE(stage.find("component"));
+    auto& c = stage["component"];
+    CHECK(c["name"] == "OnePole");
+    REQUIRE(c["inputs"].size() == 2);
+    CHECK(c["inputs"].at(0) == "in");
+    CHECK(c["inputs"].at(1) == "hz");
+    CHECK(c["states"].asInt() >= 1);
+    CHECK(c["instructions"].asInt() > 0);
+    CHECK(c["cost"].asInt() > 0);
+    const auto text = c["source"].asString();
+    CAPTURE(text);
+    CHECK(squeezed(text).find("y+=g*(in-y)") != std::string::npos);
+    for (const char* hidden : {"mix note", "secret", "hidden tweak", "//", "/*", "Spare",
+                               "private sketch", "studio notes", "play("})
+        CHECK(text.find(hidden) == std::string::npos);
+    // The named inputs are the stage's inputs.
+    REQUIRE(stage.find("inputs"));
+    auto& inputs = stage["inputs"];
+    REQUIRE(inputs.size() == 2);
+    CHECK(inputs.at(0).find("name")->asString() == "in");
+    CHECK(inputs.at(1).find("name")->asString() == "hz");
+    // Other stages carry no component.
+    for (std::size_t i = 0; i < rows.size(); ++i)
+        if (i != found) CHECK_FALSE(rows[i].find("component"));
+
+    // A sounding component stage can be heard on its own.
+    if (stage["sound"] == true) {
+        REQUIRE(stage["listen"] == true);
+        auto tap = Value::object({{"source", velvet(noted) + kPhrase},
+                                  {"instrument", "Velvet"},
+                                  {"key", 57},
+                                  {"velocity", 1},
+                                  {"hold", .1},
+                                  {"tap", stage["id"]},
+                                  {"preview", false},
+                                  {"include_audio", false}});
+        auto heard = k.run("music.preview", tap);
+        CHECK(heard["frames"].asInt() == path["frames"].asInt());
+        const auto peak = heard["peak"].asDouble();
+        CHECK(std::isfinite(peak));
+        CHECK(peak > .01);
+    }
 }
 
 TEST_CASE("music component: Script Player keys match the score at three rates") {
