@@ -717,6 +717,23 @@ TEST_CASE("the first scripts' mistakes are refused with a hint") {
     CHECK(firstError(plugin("DelayLine d; void process(Block& io) { d.prepare(100); }")) ==
           "script.rt.allocation");
     CHECK(firstError(plugin("void process(Block& io) { double y = sin(1); }")) == "");
+    // An Fft is prepared once, at a size it can be, and lives as a member.
+    CHECK(firstError(plugin("Fft f; void prepare() { f.prepare(1024); }\n"
+                            "void process(Block& io) { f.forward(); "
+                            "f.applyWindow(Fft::Window::Blackman); }")) == "");
+    for (const char* size : {"1000", "8", "131072", "0", "-16", "3 * 512"}) {
+        CAPTURE(size);
+        CHECK(firstError(plugin(std::string("Fft f; void prepare() { f.prepare(") + size +
+                                "); }\nvoid process(Block& io) {}")) == "script.call.fft_size");
+    }
+    CHECK(firstError(plugin("Fft f; static constexpr int kSize = 2 * 1024;\n"
+                            "void prepare() { f.prepare(kSize); }\n"
+                            "void process(Block& io) {}")) == "");
+    CHECK(firstError(plugin("Fft f; void process(Block& io) { f.prepare(64); }")) ==
+          "script.rt.allocation");
+    CHECK(firstError(plugin("void process(Block& io) { Fft f; }")) == "script.local.resource");
+    CHECK(firstError(plugin("Fft f; Fft g; void process(Block& io) { g = f; }")) != "");
+    CHECK(firstError(plugin("Fft f; void process(Block& io) { f.applyWindow(1); }")) != "");
     CHECK(firstError(plugin("Array<Oversampler, 2> o;\n"
                             "void prepare() { o[0].prepare(1); o[1].prepare(4, "
                             "Oversampler::Phase::Linear); }\n"

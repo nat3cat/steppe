@@ -666,6 +666,56 @@ void Builtins::addClasses() {
     r.method<&S::Stft::scale>(stft, "void scale(int k, double gain)");
     r.method<&S::Stft::clear>(stft, "void clear()");
 
+    // Fft::Window.
+    auto window = std::make_unique<BuiltinEnum>();
+    {
+        auto t = std::make_unique<Type>();
+        t->kind = TypeKind::Enum;
+        t->name = "Fft::Window";
+        t->size = 4;
+        t->align = 4;
+        window->type = t.get();
+        types_.push_back(std::move(t));
+        window->values = {{"Hann", 0}, {"Hamming", 1}, {"Blackman", 2}};
+        static_assert(static_cast<int>(S::Fft::Window::Blackman) == 2);
+    }
+    auto* fft = addClass("Fft", sizeof(S::Fft), alignof(S::Fft));
+    fft->resource = true;
+    fft->nestedTypes["Window"] = window->type;
+    r.lifetime<S::Fft>(fft);
+    r.method<&S::Fft::prepare>(fft, "void prepare(int size)", kInit);
+    r.method<&S::Fft::size>(fft, "int size() const");
+    r.method<&S::Fft::bins>(fft, "int bins() const");
+    r.method<&S::Fft::binHz>(fft, "double binHz(int k) const");
+    r.method<&S::Fft::sample>(fft, "double sample(int n) const");
+    r.method<&S::Fft::setSample>(fft, "void setSample(int n, double x)");
+    r.method<&S::Fft::real>(fft, "double real(int k) const");
+    r.method<&S::Fft::imag>(fft, "double imag(int k) const");
+    r.method<&S::Fft::magnitude>(fft, "double magnitude(int k) const");
+    r.method<&S::Fft::phase>(fft, "double phase(int k) const");
+    r.method<&S::Fft::set>(fft, "void set(int k, double real, double imag)");
+    r.method<&S::Fft::setPolar>(fft, "void setPolar(int k, double magnitude, double phase)");
+    r.method<&S::Fft::scale>(fft, "void scale(int k, double gain)");
+    r.method<&S::Fft::forward>(fft, "void forward()");
+    r.method<&S::Fft::inverse>(fft, "void inverse()");
+    r.method(
+        fft, "void applyWindow(Window window)",
+        +[](S::Fft* f, int w) { f->applyWindow(static_cast<S::Fft::Window>(w)); }, Writes::Self);
+    enums_.push_back(std::move(window));
+    r.method<&S::Fft::scaleAll>(fft, "void scaleAll(double gain)");
+    r.method(
+        fft, "void multiply(const Fft& other)",
+        +[](S::Fft* f, const S::Fft* o) { f->multiply(*o); }, Writes::Self);
+    r.method(
+        fft, "void multiplyConjugate(const Fft& other)",
+        +[](S::Fft* f, const S::Fft* o) { f->multiplyConjugate(*o); }, Writes::Self);
+    r.method(
+        fft, "void copyFrom(const Fft& other)",
+        +[](S::Fft* f, const S::Fft* o) { f->copyFrom(*o); }, Writes::Self);
+    r.method<&S::Fft::peakBin>(fft, "int peakBin() const");
+    r.method<&S::Fft::energy>(fft, "double energy() const");
+    r.method<&S::Fft::clear>(fft, "void clear()");
+
     auto* trigger = addClass("Trigger", sizeof(S::Trigger), alignof(S::Trigger));
     r.lifetime<S::Trigger>(trigger);
     r.method<&S::Trigger::rose>(trigger, "bool rose(double x)");

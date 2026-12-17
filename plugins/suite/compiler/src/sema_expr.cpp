@@ -1157,6 +1157,18 @@ Expr* Sema::checkCall(CallExpr* c) {
                           "store it in a variable first, then call " + chosen->name + "()");
                 c->args =
                     callArguments(c, chosen->params, {}, ot->name + "::" + chosen->name + "()");
+                // A transform's size is checked again at run time; a constant
+                // one is checked here, where the script can still be fixed.
+                if (chosen->owner == b_.cls("Fft") && chosen->name == "prepare" &&
+                    c->args.size() == 1) {
+                    std::int64_t size = 0;
+                    if (constantInt(c->args[0], size) &&
+                        (size < 16 || size > 65536 || (size & (size - 1)) != 0))
+                        error(c->args[0]->loc, "script.call.fft_size",
+                              "an Fft's size is a power of two from 16 to 65536, not " +
+                                  std::to_string(size),
+                              "prepare(1024), or another power of two such as 512 or 2048");
+                }
                 c->qt = chosen->result;
                 c->qt.isRef = false;
                 return c;

@@ -8,6 +8,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -61,6 +62,12 @@ namespace ex_bell {
 }
 namespace ex_meter {
 #include "meter.cpp"
+}
+namespace ex_brickwall {
+#include "brickwall.cpp"
+}
+namespace ex_fft_surface {
+#include "fft_surface.h"
 }
 }  // namespace supple::script
 
@@ -576,6 +583,251 @@ TEST_CASE("Stft: one prepared for analysis reads the same bins with push() alone
     CHECK(same);
 }
 
+TEST_CASE("brickwall: JIT, interpreter and C++ agree") {
+    for (double keep : {0.0, 1.0}) {
+        CAPTURE(keep);
+        differential<script::ex_brickwall::Brickwall>(
+            "brickwall.cpp", {keep, 150.0, 3000.0, 0.0, 1.0},
+            {{30, 1, 400.0}, {40, 3, -6.0}, {50, 4, 0.6}}, 9600, 128);
+    }
+}
+
+TEST_CASE("brickwall: a tone outside the band goes, one inside stays, latency() late") {
+    using T = script::ex_brickwall::Brickwall;
+    // 750 Hz and 9000 Hz, each exactly on a bin of 1024 at 48 kHz (16 and 192).
+    const auto run = [](double keep, double low, double high) {
+        NativeRunner<T> r;
+        r.set(0, keep);
+        r.set(1, low);
+        r.set(2, high);
+        r.set(3, 0.0);
+        r.set(4, 1.0);
+        r.prepare();
+        r.update();
+        Audio audio(2, 16384);
+        for (int i = 0; i < audio.frames(); ++i) {
+            const double t = i / 48000.0;
+            const double x = 0.5 * std::sin(6.283185307179586 * 750.0 * t) +
+                             0.25 * std::sin(6.283185307179586 * 9000.0 * t);
+            audio.data[0][static_cast<size_t>(i)] = x;
+            audio.data[1][static_cast<size_t>(i)] = x;
+        }
+        r.process(audio, 256);
+        return audio;
+    };
+    const auto error = [](const Audio& out, double low, double high) {
+        double worst = 0.0;
+        for (int i = 4096; i < out.frames(); ++i) {
+            const double t = (i - 1024) / 48000.0;
+            const double want = low * std::sin(6.283185307179586 * 750.0 * t) +
+                                high * std::sin(6.283185307179586 * 9000.0 * t);
+            worst = std::max(worst, std::abs(out.data[0][static_cast<size_t>(i)] - want));
+        }
+        return worst;
+    };
+    CHECK(error(run(0.0, 100.0, 2000.0), 0.5, 0.0) < 1e-9);     // the low tone alone
+    CHECK(error(run(0.0, 5000.0, 12000.0), 0.0, 0.25) < 1e-9);  // the high tone alone
+    CHECK(error(run(0.0, 20.0, 20000.0), 0.5, 0.25) < 1e-9);    // both: a pure delay
+    CHECK(error(run(1.0, 20.0, 20000.0), 0.5, 0.0) < 1e-9);     // Peak: the louder one
+}
+
+TEST_CASE("Fft: forward, inverse, products and windows give the transform's own numbers") {
+    script::detail::Instance instance;
+    script::detail::CurrentScope scope(&instance);
+    script::Fft f, g;
+    f.prepare(256);
+    g.prepare(256);
+    REQUIRE(f.size() == 256);
+    CHECK(f.bins() == 129);
+    CHECK(f.binHz(16) == 3000.0);
+    // A constant reads size() at bin 0, a unit sine size() / 2 on its bin.
+    std::vector<double> x(256);
+    for (int n = 0; n < 256; ++n) {
+        x[static_cast<size_t>(n)] =
+            0.5 + std::cos(6.283185307179586 * 16 * n / 256.0) + 0.01 * std::sin(0.3 * n * n);
+        f.setSample(n, x[static_cast<size_t>(n)]);
+    }
+    const double energy = f.energy();
+    f.forward();
+    CHECK(f.real(0) == doctest::Approx(128.0 + 0.01 * 0.0).epsilon(0.05));
+    CHECK(f.magnitude(16) == doctest::Approx(128.0).epsilon(0.02));
+    CHECK(f.peakBin() == 0);
+    // Parseval: the frame's energy is the spectrum's, the halves counted twice.
+    double spectral = std::norm(std::complex<double>(f.real(0), f.imag(0))) +
+                      std::norm(std::complex<double>(f.real(128), f.imag(128)));
+    for (int k = 1; k < 128; ++k) spectral += 2.0 * f.magnitude(k) * f.magnitude(k);
+    CHECK(spectral / 256.0 == doctest::Approx(energy).epsilon(1e-12));
+    // And back.
+    f.inverse();
+    double worst = 0.0;
+    for (int n = 0; n < 256; ++n)
+        worst = std::max(worst, std::abs(f.sample(n) - x[static_cast<size_t>(n)]));
+    CHECK(worst < 1e-12);
+    // multiply() is circular convolution: with a delta at 5, a delay of 5.
+    f.forward();
+    g.setSample(5, 1.0);
+    g.forward();
+    f.multiply(g);
+    f.inverse();
+    worst = 0.0;
+    for (int n = 0; n < 256; ++n)
+        worst = std::max(worst, std::abs(f.sample((n + 5) & 255) - x[static_cast<size_t>(n)]));
+    CHECK(worst < 1e-12);
+    // multiplyConjugate() is correlation: x against itself delayed by 5
+    // peaks at lag -5, sample 251.
+    f.forward();
+    g.copyFrom(f);
+    for (int n = 0; n < 256; ++n) f.setSample(n, x[static_cast<size_t>(n)]);
+    f.forward();
+    f.multiplyConjugate(g);
+    f.inverse();
+    int best = 0;
+    for (int n = 1; n < 256; ++n)
+        if (f.sample(n) > f.sample(best)) best = n;
+    CHECK(best == 251);
+    // Periodic windows.
+    for (int n = 0; n < 256; ++n) f.setSample(n, 1.0);
+    f.applyWindow(script::Fft::Window::Hann);
+    CHECK(f.sample(0) == 0.0);
+    CHECK(f.sample(128) == 1.0);
+    CHECK(f.sample(64) == doctest::Approx(0.5).epsilon(1e-15));
+    for (int n = 0; n < 256; ++n) f.setSample(n, 1.0);
+    f.applyWindow(script::Fft::Window::Blackman);
+    CHECK(std::abs(f.sample(0)) < 1e-15);
+    CHECK(f.sample(128) == doctest::Approx(1.0).epsilon(1e-15));
+    f.clear();
+    CHECK(f.energy() == 0.0);
+    CHECK(instance.status.outOfRange.load() == 0);
+}
+
+TEST_CASE("Fft: wrong sizes, unprepared use and mismatched operands are refused") {
+    script::detail::Instance instance;
+    script::detail::CurrentScope scope(&instance);
+    script::Fft f, g;
+    for (int size : {0, -64, 8, 1000, 1 << 17}) {
+        CAPTURE(size);
+        const auto before = instance.status.outOfRange.load();
+        f.prepare(size);
+        CHECK(f.size() == 0);
+        CHECK(f.bins() == 0);
+        CHECK(instance.status.outOfRange.load() == before + 1);
+    }
+    // A refused size leaves an earlier preparation unprepared, not stale.
+    f.prepare(64);
+    CHECK(f.size() == 64);
+    f.prepare(100);
+    CHECK(f.size() == 0);
+    // Unprepared: nothing to read, nothing to transform.
+    instance.status.outOfRange.store(0);
+    f.forward();
+    f.inverse();
+    f.applyWindow(script::Fft::Window::Hann);
+    f.scaleAll(2.0);
+    CHECK(f.peakBin() == -1);
+    CHECK(f.energy() == 0.0);
+    CHECK(f.sample(0) == 0.0);
+    CHECK(f.real(0) == 0.0);
+    f.setSample(0, 1.0);
+    f.set(0, 1.0, 1.0);
+    CHECK(instance.status.outOfRange.load() == 10);
+    // Out of range in a prepared one, and operands of another size.
+    f.prepare(64);
+    g.prepare(32);
+    instance.status.outOfRange.store(0);
+    f.setSample(64, 1.0);
+    f.setSample(-1, 1.0);
+    f.set(33, 1.0, 0.0);
+    CHECK(f.magnitude(33) == 0.0);
+    f.set(1, 2.0, 0.0);
+    f.multiply(g);
+    f.multiplyConjugate(g);
+    f.copyFrom(g);
+    CHECK(f.real(1) == 2.0);
+    CHECK(instance.status.outOfRange.load() == 7);
+    CHECK_FALSE(instance.status.memoryRefused.load());
+}
+
+TEST_CASE("Fft: prepare() counts against the instance's memory, and work spends the budget") {
+    script::detail::Instance instance;
+    script::detail::CurrentScope scope(&instance);
+    script::Fft f;
+    // While prepare() runs the glue counts memory from 0.
+    instance.memory = script::detail::Instance::kMemoryLimit - 64 * 1024;
+    f.prepare(65536);
+    CHECK(f.size() == 0);
+    CHECK(instance.status.memoryRefused.load());
+    instance.status.memoryRefused.store(false);
+    instance.memory = 0;
+    f.prepare(65536);
+    CHECK(f.size() == 65536);
+    CHECK(instance.memory == 64 * 65536 + 1024);
+    instance.memory = -1;
+    // Each whole-frame operation spends size() / 16 turns of the hook's budget.
+    instance.budget = 10000;
+    f.forward();
+    CHECK(instance.budget == 10000 - 4096);
+    f.inverse();
+    f.energy();
+    CHECK(instance.budget == 10000 - 3 * 4096);
+    // Per-bin work is a call like any other: free here.
+    f.scale(3, 0.5);
+    CHECK(instance.budget == 10000 - 3 * 4096);
+}
+
+TEST_CASE("Fft: every method, valid and refused, is the same in every backend") {
+    using T = script::ex_fft_surface::FftSurface;
+    std::ifstream in(std::filesystem::path(__FILE__).parent_path() / "fft_surface.h");
+    REQUIRE(in.good());
+    std::stringstream source;
+    source << in.rdbuf();
+    constexpr int kValues = 29;
+    NativeRunner<T> native;
+    native.prepare();
+    CHECK(native.instance.status.outOfRange.load() == 1);  // the size refused
+    Audio expected(1, kValues);
+    native.process(expected);
+    CHECK(native.instance.status.outOfRange.load() == 12);
+    const auto& v = expected.data[0];
+    CHECK(v[0] == 64.0);
+    CHECK(v[1] == 33.0);
+    CHECK(v[2] == 2250.0);
+    CHECK(v[3] == 0.0);
+    CHECK(v[4] == 0.0);
+    CHECK(v[5] == doctest::Approx(36.0));   // 64 * (0.25^2 + 1/2)
+    CHECK(v[6] == doctest::Approx(16.0));   // 0.25 * 64
+    CHECK(v[7] == doctest::Approx(32.0));   // the sine: 64 / 2
+    CHECK(v[9] == doctest::Approx(-32.0));  // a sine is -i on its bin
+    CHECK(v[10] == 5.0);                    // the loudest bin
+    CHECK(v[11] == doctest::Approx(0.25));  // delayed by 3: sample 0's value
+    CHECK(v[12] == doctest::Approx(0.25 + std::sin(6.283185307179586 * 5.0 * 10 / 64)));
+    CHECK(v[13] == doctest::Approx(1.0));  // a delta correlated with itself, lag 0
+    CHECK(std::abs(v[14]) < 1e-12);
+    CHECK(v[15] == doctest::Approx(0.34));  // Blackman a quarter in
+    CHECK(v[16] == doctest::Approx(1.0));   // Blackman then Hamming, at the middle
+    CHECK(v[20] == v[19]);                  // copied
+    CHECK(v[21] == 17.0);                   // held[0].bins()
+    CHECK(v[22] == 0.0);
+    CHECK(v[23] == 0.0);
+    CHECK(v[24] == 0.0);
+    CHECK(v[25] == v[20]);  // refused operands left a alone
+    CHECK(v[26] == -1.0);
+    CHECK(v[27] == 0.0);
+    CHECK(v[28] == 0.0);
+    for (bool interpret : {false, true}) {
+        INFO(interpret);
+        scriptc::Options options;
+        options.interpret = interpret;
+        auto result = scriptc::compile(source.str(), options);
+        REQUIRE_MESSAGE(result.program, scriptc::toText(result.diagnostics));
+        JitRunner run(result.program);
+        run.prepare();
+        Audio actual(1, kValues);
+        run.process(actual);
+        CHECK(actual == expected);
+        CHECK(run.instance.status.outOfRange.load() == 12);
+    }
+}
+
 TEST_CASE("whole-number conversions match the saturating libm results at boundaries") {
     const auto saturate = [](double x) {
         if (!(x == x)) return 0;
@@ -668,6 +920,7 @@ TEST_CASE("a script compiled as C++ describes the plugin the compiler describes"
     sameDescription<script::ex_spectral::Spectral>("spectral.cpp");
     sameDescription<script::ex_bell::Bell>("bell.cpp");
     sameDescription<script::ex_meter::Meter>("meter.cpp");
+    sameDescription<script::ex_brickwall::Brickwall>("brickwall.cpp");
     // Without its keys, a Param's key is its name's: "Pivot" -> pivot.
     const script::detail::NativeCode<Tilt> keyless;
     CHECK(keyless.params()[1].key == "pivot");

@@ -19,8 +19,8 @@
 //     compiled counts them; C++ does not). A script that spends it is
 //     stopped where it was, and stays silent until its next prepare or
 //     replacement; its status says where (Instance::status).
-//   - What prepare() sizes (Buffers, DelayLines, Oversamplers, Stfts) may
-//     hold Instance::kMemoryLimit together. Past it a resource is left as
+//   - What prepare() sizes (Buffers, DelayLines, Oversamplers, Stfts,
+//     Ffts) may hold Instance::kMemoryLimit together. Past it a resource is left as
 //     it was and the script is stopped, silent through resets until it is
 //     prepared again (Status::memoryRefused).
 //   - A new compile of the same script, with the same parameters, replaces

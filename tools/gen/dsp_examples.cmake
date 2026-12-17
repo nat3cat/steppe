@@ -11,7 +11,7 @@ cmake_minimum_required(VERSION 3.25)
 
 # In the order an agent should meet them; the tour of the language is a test,
 # not an example.
-set(order gain tilt compressor echo drive spectral reverb synth sampler meter bell)
+set(order gain tilt compressor echo drive spectral brickwall reverb synth sampler meter bell)
 set(skip language)
 
 file(GLOB found RELATIVE "${EXAMPLES}" "${EXAMPLES}/*.cpp")

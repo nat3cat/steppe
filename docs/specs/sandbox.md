@@ -1090,6 +1090,22 @@ through thunks marshaling enums and booleans as `int`
 (`plugins/suite/compiler/src/builtins.cpp`), keeping `Script Player` and native
 exports on identical implementations.
 
+`Fft` (`plugins/suite/runtime/include/supple/script.h`,
+`plugins/suite/runtime/src/runtime.cpp`, ADR-0151) is a resource member over
+the framework's `dsp::Fft` with a frame, a spectrum and a work array sized
+only by `prepare(size)` (`kInit`; 64 bytes a sample plus 1 KiB against
+`Instance::kMemoryLimit`). Sizes other than a power of two from 16 to 65536
+leave it unprepared and count in `Status::outOfRange`; a constant one fails
+compilation with `script.call.fft_size` (`sema_expr.cpp`). Indices outside the
+frame or bins, use before preparation and `multiply`/`multiplyConjugate`/
+`copyFrom` with an operand of another size change nothing, read 0 (or -1
+from `peakBin()`) and count the same way. Whole-frame operations charge
+`size() / 16` to `Instance::budget`, which the player's compiled hooks check;
+source exports have no budget. `Fft::Window` is a nested runtime enum bound
+like `Oversampler::Phase`. `script-examples.tests` compares
+`compiler/tests/fft_surface.h` (every method, valid and refused) and
+`examples/brickwall.cpp` across native C++, the JIT and the interpreter.
+
 `ScriptProcessor`
 (`plugins/suite/glue/include/supple/suite/script_processor.h`) reads parameter
 values directly in table order via `ParamValues::atIndex(i)` (`load()`,

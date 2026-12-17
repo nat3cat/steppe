@@ -1089,6 +1089,224 @@ void Stft::clear() {
     s.one = 0.0;
 }
 
+// A resource, like Stft: the framework's FFT kernel with a frame, its
+// spectrum and a work array, all sized in prepare(). Nothing after prepare()
+// allocates; same-sized copies (a reset image restored) copy in place.
+namespace {
+struct FftState {
+    dsp::Fft fft{16};
+    int size = 0;                                // 0: unprepared
+    std::vector<double> frame;                   // size
+    std::vector<std::complex<double>> spectrum;  // size / 2 + 1
+    std::vector<std::complex<double>> work;      // size, the kernel's in-place array
+};
+FftState& fftOf(void* p) { return *static_cast<FftState*>(p); }
+constexpr int kFftMin = 16, kFftMax = 65536;
+// A whole-frame operation spends size() / 16 of the hook's budget, as that
+// many loop turns would: a hook cannot hide unbounded work in calls.
+bool wholeFrame(const FftState& s) {
+    if (s.size == 0) {
+        detail::outOfRange(0);
+        return false;
+    }
+    if (detail::Instance* in = detail::current()) in->budget -= s.size / 16;
+    return true;
+}
+std::complex<double>* binAt(void* p, int k) {
+    FftState& s = fftOf(p);
+    if (s.size == 0 || k < 0 || k > s.size / 2) {
+        detail::outOfRange(0);
+        return nullptr;
+    }
+    return &s.spectrum[static_cast<size_t>(k)];
+}
+// Two transforms a binary operation may combine: both prepared, one size.
+bool matched(const FftState& a, const FftState& b) {
+    if (a.size == 0 || a.size != b.size) {
+        detail::outOfRange(0);
+        return false;
+    }
+    return wholeFrame(a);
+}
+}  // namespace
+Fft::Fft() : state_(new FftState()) {}
+Fft::Fft(const Fft& other) : state_(new FftState(fftOf(other.state_))) {}
+Fft& Fft::operator=(const Fft& other) {
+    // Transforms of one size copy in place, as std::vector does.
+    if (this != &other) fftOf(state_) = fftOf(other.state_);
+    return *this;
+}
+Fft::~Fft() { delete &fftOf(state_); }
+void Fft::prepare(int size) {
+    FftState& s = fftOf(state_);
+    const bool power = size > 0 && (size & (size - 1)) == 0;
+    if (!power || size < kFftMin || size > kFftMax) {
+        // Refused, not rounded: a script that asks for a size gets it or
+        // hears nothing from this transform, and the problem says so.
+        s.size = 0;
+        detail::outOfRange(0);
+        return;
+    }
+    // Frame, spectrum, work array and the kernel's tables: under 64 bytes a
+    // sample and a kilobyte.
+    if (!detail::reserve(std::int64_t{64} * size + 1024)) {
+        s.size = 0;
+        return;
+    }
+    const auto n = static_cast<size_t>(size);
+    if (s.fft.size() != n) s.fft.resize(n);
+    s.frame.assign(n, 0.0);
+    s.spectrum.assign(n / 2 + 1, {});
+    s.work.assign(n, {});
+    s.size = size;
+}
+int Fft::size() const { return fftOf(state_).size; }
+int Fft::bins() const {
+    const int n = fftOf(state_).size;
+    return n > 0 ? n / 2 + 1 : 0;
+}
+double Fft::binHz(int k) const {
+    const FftState& s = fftOf(state_);
+    return s.size > 0 ? k * detail::rate() / s.size : 0.0;
+}
+double Fft::sample(int n) const {
+    const FftState& s = fftOf(state_);
+    if (static_cast<unsigned>(n) >= static_cast<unsigned>(s.size)) {
+        detail::outOfRange(0);
+        return 0.0;
+    }
+    return s.frame[static_cast<size_t>(n)];
+}
+void Fft::setSample(int n, double x) {
+    FftState& s = fftOf(state_);
+    if (static_cast<unsigned>(n) >= static_cast<unsigned>(s.size)) {
+        detail::outOfRange(0);
+        return;
+    }
+    s.frame[static_cast<size_t>(n)] = x;
+}
+double Fft::real(int k) const {
+    const auto* b = binAt(state_, k);
+    return b ? b->real() : 0.0;
+}
+double Fft::imag(int k) const {
+    const auto* b = binAt(state_, k);
+    return b ? b->imag() : 0.0;
+}
+double Fft::magnitude(int k) const {
+    const auto* b = binAt(state_, k);
+    return b ? std::abs(*b) : 0.0;
+}
+double Fft::phase(int k) const {
+    const auto* b = binAt(state_, k);
+    return b ? std::arg(*b) : 0.0;
+}
+void Fft::set(int k, double real, double imag) {
+    if (auto* b = binAt(state_, k)) *b = {real, imag};
+}
+void Fft::setPolar(int k, double magnitude, double phase) {
+    if (auto* b = binAt(state_, k)) *b = {magnitude * std::cos(phase), magnitude * std::sin(phase)};
+}
+void Fft::scale(int k, double gain) {
+    if (auto* b = binAt(state_, k)) *b *= gain;
+}
+void Fft::forward() {
+    FftState& s = fftOf(state_);
+    if (!wholeFrame(s)) return;
+    const auto n = static_cast<size_t>(s.size);
+    for (size_t i = 0; i < n; ++i) s.work[i] = s.frame[i];
+    s.fft.forward(s.work.data());
+    for (size_t k = 0; k <= n / 2; ++k) s.spectrum[k] = s.work[k];
+}
+void Fft::inverse() {
+    FftState& s = fftOf(state_);
+    if (!wholeFrame(s)) return;
+    const auto n = static_cast<size_t>(s.size);
+    // A real signal's spectrum: the upper half mirrors the lower, and the
+    // two bins with no partner are real.
+    s.work[0] = s.spectrum[0].real();
+    s.work[n / 2] = s.spectrum[n / 2].real();
+    for (size_t k = 1; k < n / 2; ++k) {
+        s.work[k] = s.spectrum[k];
+        s.work[n - k] = std::conj(s.spectrum[k]);
+    }
+    s.fft.inverse(s.work.data());
+    for (size_t i = 0; i < n; ++i) s.frame[i] = s.work[i].real();
+}
+void Fft::applyWindow(Window window) {
+    FftState& s = fftOf(state_);
+    if (!wholeFrame(s)) return;
+    const double step = twoPi / s.size;
+    for (int i = 0; i < s.size; ++i) {
+        const double t = step * i;
+        double w = 1.0;
+        switch (window) {
+            case Window::Hann:
+                w = 0.5 - 0.5 * std::cos(t);
+                break;
+            case Window::Hamming:
+                w = 0.54 - 0.46 * std::cos(t);
+                break;
+            case Window::Blackman:
+                w = 0.42 - 0.5 * std::cos(t) + 0.08 * std::cos(2.0 * t);
+                break;
+        }
+        s.frame[static_cast<size_t>(i)] *= w;
+    }
+}
+void Fft::scaleAll(double gain) {
+    FftState& s = fftOf(state_);
+    if (!wholeFrame(s)) return;
+    for (auto& b : s.spectrum) b *= gain;
+}
+void Fft::multiply(const Fft& other) {
+    FftState& s = fftOf(state_);
+    const FftState& o = fftOf(other.state_);
+    if (!matched(s, o)) return;
+    for (size_t k = 0; k < s.spectrum.size(); ++k) s.spectrum[k] *= o.spectrum[k];
+}
+void Fft::multiplyConjugate(const Fft& other) {
+    FftState& s = fftOf(state_);
+    const FftState& o = fftOf(other.state_);
+    if (!matched(s, o)) return;
+    for (size_t k = 0; k < s.spectrum.size(); ++k) s.spectrum[k] *= std::conj(o.spectrum[k]);
+}
+void Fft::copyFrom(const Fft& other) {
+    FftState& s = fftOf(state_);
+    const FftState& o = fftOf(other.state_);
+    if (!matched(s, o) || &s == &o) return;
+    // Same sizes: element copies, never a reallocation.
+    std::copy(o.frame.begin(), o.frame.end(), s.frame.begin());
+    std::copy(o.spectrum.begin(), o.spectrum.end(), s.spectrum.begin());
+}
+int Fft::peakBin() const {
+    const FftState& s = fftOf(state_);
+    if (!wholeFrame(s)) return -1;
+    int best = 0;
+    double most = std::norm(s.spectrum[0]);
+    for (size_t k = 1; k < s.spectrum.size(); ++k) {
+        const double m = std::norm(s.spectrum[k]);
+        if (m > most) {
+            most = m;
+            best = static_cast<int>(k);
+        }
+    }
+    return best;
+}
+double Fft::energy() const {
+    const FftState& s = fftOf(state_);
+    if (!wholeFrame(s)) return 0.0;
+    double sum = 0.0;
+    for (double x : s.frame) sum += x * x;
+    return sum;
+}
+void Fft::clear() {
+    FftState& s = fftOf(state_);
+    std::fill(s.frame.begin(), s.frame.end(), 0.0);
+    std::fill(s.spectrum.begin(), s.spectrum.end(), std::complex<double>{});
+    std::fill(s.work.begin(), s.work.end(), std::complex<double>{});
+}
+
 // --- files ----------------------------------------------------------------------
 
 bool AudioFile::loaded() const { return contents_ && contents_->audio.frames() > 0; }

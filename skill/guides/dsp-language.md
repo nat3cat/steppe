@@ -739,7 +739,7 @@ and are discarded by the next invalid access. A reference to the spare
 aliases it and observes the next reset too.
 
 An `Array` whose elements hold resources (`Buffer`, `DelayLine`,
-`Oversampler`, `Stft`, or structs containing them) instead keeps a persistent
+`Oversampler`, `Stft`, `Fft`, or structs containing them) instead keeps a persistent
 spare: invalid accesses share its state, including earlier writes. Resetting
 such an element could allocate or free on the audio thread. Valid elements
 are never touched by invalid accesses. These rules are identical in native,
@@ -748,12 +748,13 @@ JIT and interpreter execution.
 Each hook has a
 budget of loop iterations and calls (65,536 per frame in `process`); a
 script that spends it is stopped and silent until it is reset or reloaded,
-and the log names the line.
+and the log names the line. An `Fft`'s whole-frame operations spend
+`size() / 16` of it each, as that many loop turns would.
 
 What `prepare()` sizes may hold 1 GiB per instance, all resources together:
 a `Buffer` its elements, a `DelayLine` its ring (the delay rounded up to a
-power of two, in doubles), an `Stft` 64 bytes per sample of its size, an
-`Oversampler` 16 KiB. That is far beyond any delay, table or transform a
+power of two, in doubles), an `Stft` or an `Fft` 64 bytes per sample of its
+size, an `Oversampler` 16 KiB. That is far beyond any delay, table or transform a
 plugin needs (a 10-second stereo delay at 192 kHz is about 34 MB). A
 request past it is refused before anything is allocated, and the script is
 stopped and silent (`script.runtime.memory`) until it is prepared again; a
@@ -775,9 +776,9 @@ them.
 
 ## Real time
 
-`process()`, and everything it calls, never allocates: `DelayLine::prepare`
-and `Buffer::resize` belong in `prepare()`, and the compiler says so
-anywhere else. There is no network or clock access, and files come only
+`process()`, and everything it calls, never allocates: `DelayLine::prepare`,
+`Fft::prepare` and `Buffer::resize` belong in `prepare()`, and the compiler
+says so anywhere else. There is no network or clock access, and files come only
 through `AudioFile` and `Convolver` members.
 
 ## The runtime library
@@ -811,11 +812,76 @@ DSP objects (each starts silent; `clear()` returns it there):
 | `Adsr` | `set(attackMs, decayMs, sustain, releaseMs)`, `gate(on)`, `next()`, `active()` |
 | `Oversampler` | For anything nonlinear, one per channel: `prepare(factor)` (1, 2, 4, 8, 16; 1 passes samples through) in `prepare()`; per sample `up(x)`, then `set(k, f(sample(k)))` for `k < factor()`, then `down()`; `latency()` (report it with `setLatency`). Minimum-phase filters, 3 to 5 samples of latency; `prepare(factor, Oversampler::Phase::Linear)` for linear phase (no phase change, so a dry signal delayed by `latency()` mixes exactly; 65 to 75 samples) |
 | `Stft` | Spectral effects, one per channel: `prepare(size, overlap)` in `prepare()` (`1024, 4`); per sample `if (s.push(x))` change bins `0 .. bins()-1`, then `y = s.pull()`, `latency()` samples late (report it). Bins: `magnitude(k)` (a sine of amplitude 1 reads 1), `phase(k)`, `real(k)`, `imag(k)`, `set(k, re, im)`, `setPolar(k, mag, phase)`, `scale(k, gain)`, `binHz(k)`. An analyser that only reads bins calls `prepareAnalysis(size, overlap)` instead, at about half the cost: `push(x)` alone each sample, bins readable until the next `push()`, no output |
+| `Fft` | A prepared transform you frame yourself: `prepare(size)` in `prepare()` (a power of two, 16 to 65536; anything else is refused, `script.call.fft_size` when constant). A frame of `size()` samples, `sample(n)` / `setSample(n, x)`, and `bins()` bins (`real`, `imag`, `magnitude`, `phase`, `set`, `setPolar`, `scale`, `binHz` as on `Stft`). `forward()` frame to bins, `inverse()` bins to frame. Whole-frame operations: `applyWindow(Fft::Window::Hann)` (`Hamming`, `Blackman`; periodic), `scaleAll(g)`, `multiply(other)` (circular convolution), `multiplyConjugate(other)` (correlation), `copyFrom(other)`, `peakBin()`, `energy()`, `clear()`. See [Spectral work](#spectral-work-fft) |
 | `Random` | `seed(n)`, `next()` (0..1), `bipolar()`, `gaussian()`, `below(n)`; the same sequence everywhere for a seed |
 | `Noise` | `seed(n)`; `white()`, `pink()`, `brown()` |
 
 Coefficients are cheap to set in `update()`; setting them per sample (for a
 smoothed cutoff, say) works too.
+
+### Spectral work: `Fft`
+
+`Stft` frames, windows and overlaps for you. When a script needs its own
+framing (a hop of its choice, zero padding, two signals in one spectrum,
+convolution or correlation), an `Fft` is the transform alone, with its own
+work storage sized once in `prepare()`:
+
+- Its bins are the plain transform: bin `k` is the sum of `sample(n)` times
+  e^(-2πikn/size). A constant 1 reads `size()` at bin 0; a sine of amplitude
+  1 on bin `k` reads `size() / 2` there (`Stft` scales its bins to read 1).
+- `inverse()` treats the bins as a real signal's (the imaginary parts of bin
+  0 and the last bin are ignored) and divides by `size()`, so `forward()`
+  then `inverse()` gives the frame back.
+- `multiply(other)` and `copyFrom(other)` need `other` prepared at the same
+  size. A refused call, an index outside the frame or bins, or use before
+  `prepare()` changes nothing, reads 0 (`peakBin()` reads -1) and is
+  reported in the instance's `problems` like an invalid index.
+- No call allocates after `prepare()`, and each touches at most `size()`
+  samples and bins.
+
+A pitch follower: every 512 samples, the loudest frequency of the last
+2048, which a sine then plays.
+
+```cpp
+#include <supple/script.h>
+
+struct Follow : Effect {
+    static constexpr Info info = {.name = "Follow", .id = "com.example.follow"};
+    Param mix = percent("Mix", 50);
+
+    static constexpr int kSize = 2048;
+    Fft fft;
+    Buffer<double> recent;  // the last kSize samples, a ring
+    Oscillator tone;
+    int position = 0;
+    int untilFrame = 512;
+
+    void prepare() {
+        fft.prepare(kSize);
+        recent.resize(kSize);
+    }
+
+    void process(Block& io) {
+        for (int i = 0; i < io.frames; ++i) {
+            recent[position] = io[0][i];
+            position = (position + 1) & (kSize - 1);
+            if (--untilFrame == 0) {
+                untilFrame = 512;
+                for (int n = 0; n < kSize; ++n)
+                    fft.setSample(n, recent[(position + n) & (kSize - 1)]);
+                fft.applyWindow(Fft::Window::Hann);
+                fft.forward();
+                tone.setFrequency(fft.binHz(fft.peakBin()));
+            }
+            const double y = 0.25 * tone.next();
+            for (int c = 0; c < io.channels; ++c) io[c][i] = lerp(io[c][i], y, mix);
+        }
+    }
+};
+```
+
+`plugins/suite/examples/brickwall.cpp` frames, filters and overlap-adds
+with an `Fft` for a brick-wall band-pass.
 
 ## Compiler messages
 

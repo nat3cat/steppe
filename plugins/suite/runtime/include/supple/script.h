@@ -1425,6 +1425,72 @@ class Stft {
     void* state_ = nullptr;
 };
 
+// A prepared Fourier transform with its own work storage, for spectral work
+// the Stft does not frame for you: a frame of size() real samples and its
+// spectrum of bins() complex values, both fixed by prepare(). Fill the frame,
+// transform it forward, read and change the bins, transform them back:
+//
+//   for (int n = 0; n < f.size(); ++n) f.setSample(n, ring[...]);
+//   f.applyWindow(Fft::Window::Hann);
+//   f.forward();
+//   for (int k = 0; k < f.bins(); ++k) if (f.binHz(k) > cutoff) f.set(k, 0.0, 0.0);
+//   f.inverse();
+//   ... f.sample(n) ...
+//
+// prepare(size) in prepare(): size a power of two from 16 to 65536. Any other
+// size is refused (the compiler says so when it is a constant): the Fft is
+// left unprepared and the refusal is reported with the invalid indices. Until
+// prepared, size() and bins() are 0, the frame and the bins hold nothing,
+// and every transform or vector operation is refused the same way.
+//
+// The bins are the plain transform: bin k of the forward transform is the sum
+// over n of sample(n) e^(-2 pi i k n / size()); a constant 1 reads size() at
+// bin 0, and a full-scale sine at a bin's centre size() / 2 there. inverse()
+// treats the bins as a real signal's (bin 0's and the last bin's imaginary
+// parts are ignored) and scales by 1 / size(), so inverse() after forward()
+// gives the frame back. Each call touches at most size() samples and bins, and
+// whole-frame operations (forward, inverse, applyWindow, multiply,
+// multiplyConjugate, copyFrom, scaleAll, peakBin, energy) each spend size() /
+// 16 of the hook's loop budget in the player.
+class Fft {
+  public:
+    enum class Window { Hann, Hamming, Blackman };
+
+    Fft();
+    Fft(const Fft& other);
+    Fft& operator=(const Fft& other);
+    ~Fft();
+    void prepare(int size);  // prepare() only: it allocates
+    int size() const;        // 0 until prepared
+    int bins() const;        // size() / 2 + 1, 0 until prepared
+    double binHz(int k) const;
+    // The frame: samples 0 .. size() - 1.
+    double sample(int n) const;
+    void setSample(int n, double x);
+    // The spectrum: bins 0 .. bins() - 1.
+    double real(int k) const;
+    double imag(int k) const;
+    double magnitude(int k) const;
+    double phase(int k) const;  // radians
+    void set(int k, double real, double imag);
+    void setPolar(int k, double magnitude, double phase);
+    void scale(int k, double gain);
+    // Whole-frame operations.
+    void forward();                            // the frame's spectrum into the bins
+    void inverse();                            // the bins back into the frame
+    void applyWindow(Window window);           // the frame times a periodic window
+    void scaleAll(double gain);                // every bin times gain
+    void multiply(const Fft& other);           // each bin times other's (a filter, a convolution)
+    void multiplyConjugate(const Fft& other);  // times other's conjugate (a correlation)
+    void copyFrom(const Fft& other);           // other's frame and bins, the same size()
+    int peakBin() const;    // the loudest bin (the lowest of equals), -1 unprepared
+    double energy() const;  // the sum of the frame's squared samples
+    void clear();           // frame and bins to zero
+
+  private:
+    void* state_ = nullptr;
+};
+
 // Pseudo-random numbers (PCG32), the same sequence everywhere for a seed.
 class Random {
   public:

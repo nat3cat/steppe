@@ -135,7 +135,7 @@ std::string ScriptLayer::memoryLimitMessage() {
 }
 
 std::string ScriptLayer::memoryLimitHint() {
-    return "Size its Buffers, DelayLines and Stfts for what the plugin needs (they count "
+    return "Size its Buffers, DelayLines, Stfts and Ffts for what the plugin needs (they count "
            "together, up to " +
            std::to_string(script::detail::Instance::kMemoryLimit >> 30) +
            " GiB), then save the script again.";
