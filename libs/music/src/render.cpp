@@ -260,11 +260,11 @@ struct Player {
                 std::array<double, Node::kInputs> in{};
                 Component::DelayLanes lanes;
                 lanes.context = &delays;
-                lanes.read = [](void* note, std::size_t lane, double samples) noexcept {
-                    return static_cast<DelayNote*>(note)->read(static_cast<int>(lane), samples);
+                lanes.read = [](void* storage, std::size_t lane, double samples) noexcept {
+                    return static_cast<DelayNote*>(storage)->read(static_cast<int>(lane), samples);
                 };
-                lanes.push = [](void* note, std::size_t lane, double x) noexcept {
-                    static_cast<DelayNote*>(note)->push(static_cast<int>(lane), x);
+                lanes.push = [](void* storage, std::size_t lane, double x) noexcept {
+                    static_cast<DelayNote*>(storage)->push(static_cast<int>(lane), x);
                 };
                 lanes.base = static_cast<std::size_t>(state.second);
                 const auto* use = c.delays.empty() ? nullptr : &lanes;
