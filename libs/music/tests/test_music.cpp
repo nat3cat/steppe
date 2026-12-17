@@ -1087,4 +1087,63 @@ TEST_CASE("music capture: cancellation stops a long render and frees its buffers
     CHECK(calls > 40);
     CHECK(music::detail::liveBufferBytes() == 0);
 }
+
+// Large enough to render notes on several threads where the machine allows.
+constexpr auto heavyScore = R"(
+local f = pitch * (1 + .004*drift(.5))
+local v = instrument("Heavy", lowpass(saw(f) + saw(f*1.004) + .2*noise(), 900 + 1800*velocity)
+    * adsr(.05,.3,.6,.4) * .08)
+for i = 0, 47 do
+    play(v, i*.6, 40 + (i*7)%30, 3, rand(.4,1), rand(-.8,.8))
+end
+)";
+
+TEST_CASE("music: a long score adds its notes in event order, whatever the thread count") {
+    Rig rig;
+    rig.context.length = 36;
+    const auto program = rig.program(heavyScore);
+    const auto& score = program.score();
+    REQUIRE(score.work > 100000000);
+    const auto audio = requireValue(music::render(program));
+    // Each event alone, added in event order, is exactly the full render.
+    audio::AudioData sum = audio;
+    for (auto& channel : sum.channels) std::fill(channel.begin(), channel.end(), 0.f);
+    for (std::size_t i = 0; i < score.events.size(); ++i) {
+        const auto one = requireValue(music::renderEvent(program, i));
+        const auto start = static_cast<std::size_t>(score.events[i].start);
+        for (std::size_t c = 0; c < 2; ++c)
+            for (std::size_t f = 0; f < one.frames(); ++f)
+                sum.channels[c][start + f] += one.channels[c][f];
+    }
+    CHECK(audio.channels == sum.channels);
+    for (int repeat = 0; repeat < 3; ++repeat)
+        CHECK(requireValue(music::render(program)).channels == audio.channels);
+    // Effects and a separate send bus stay deterministic too.
+    const auto wet = rig.program(std::string(heavyScore) + "echo(seconds(.3),.4,.3) room(1.5,.25)");
+    const auto first = requireValue(music::render(wet));
+    CHECK(requireValue(music::render(wet)).channels == first.channels);
+}
+
+TEST_CASE("music: a long score reports the earliest failing note and honours cancellation") {
+    Rig rig;
+    rig.context.length = 36;
+    const auto program = rig.program(std::string(heavyScore) +
+                                     "local first = instrument('First', sine(pitch)/(t-1.25))\n"
+                                     "local second = instrument('Second', sine(pitch)/(t-.01))\n"
+                                     "play(first, 1, 60, 3)\n"
+                                     "play(second, 20, 60, 3)\n");
+    // The second note fails sooner after its onset, but the first note
+    // precedes it in event order, as on one thread.
+    for (int repeat = 0; repeat < 5; ++repeat) {
+        const auto error = requireError(music::render(program));
+        CHECK(error.code == "music.signal");
+        REQUIRE(error.loc);
+        CHECK(error.loc->line == 8);
+    }
+
+    const auto clean = rig.program(heavyScore);
+    int calls = 0;
+    const auto cancelled = requireError(music::render(clean, [&] { return ++calls > 3; }));
+    CHECK(cancelled.code == "job.cancelled");
+}
 }  // namespace

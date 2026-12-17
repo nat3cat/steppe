@@ -4,12 +4,20 @@
 #include "compiler.h"
 #include "observer.h"
 
+#include <supple/base/thread.h>
 #include <supple/dsp/kernels.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <exception>
+#include <memory>
+#include <mutex>
 #include <numbers>
+#include <thread>
 
 namespace supple::music {
 namespace {
@@ -705,6 +713,173 @@ Result<audio::AudioData> renderEvent(const Program& program, size_t index,
     return out;
 }
 
+namespace {
+// Rendering notes in parallel pays off only when there is enough work to
+// hide thread start-up. Below this a render keeps the single-thread path.
+constexpr std::uint64_t kParallelWork = 24000000;  // about 40 ms on one core
+constexpr std::uint64_t kWorkPerHelper = 12000000;
+constexpr unsigned kMaxHelpers = 8;
+// Rendered notes waiting for their turn may use this much memory, or as much
+// as the output itself if that is larger. A note larger than the limit still
+// renders, alone.
+constexpr std::size_t kScratchFloor = std::size_t{64} << 20;
+// Helpers across every concurrent render in the process, so that several
+// background jobs never take more than the machine offers.
+std::atomic<unsigned> helpersInUse{0};
+
+unsigned helperLimit() {
+    // Leave the caller's core and one more for the engine and interface.
+    const unsigned cpus = availableCpus();
+    return std::min(kMaxHelpers, cpus > 2 ? cpus - 2 : 0);
+}
+
+// Reserve up to `want` helpers from the process-wide limit.
+struct Helpers {
+    unsigned count = 0;
+    explicit Helpers(unsigned want) {
+        const unsigned limit = helperLimit();
+        auto used = helpersInUse.load(std::memory_order_relaxed);
+        do {
+            count = used >= limit ? 0 : std::min(want, limit - used);
+        } while (count && !helpersInUse.compare_exchange_weak(used, used + count,
+                                                              std::memory_order_relaxed));
+    }
+    ~Helpers() { helpersInUse.fetch_sub(count, std::memory_order_relaxed); }
+    Helpers(const Helpers&) = delete;
+    Helpers& operator=(const Helpers&) = delete;
+};
+
+// One note rendered on its own from frame zero. Each sample holds exactly the
+// float the single-thread path adds to the output, so adding the notes in
+// event order reproduces that output bit for bit.
+struct Rendered {
+    audio::AudioData dry, send;
+    Status status;
+};
+
+// Helpers claim notes in event order and render them into private scratch.
+// The calling thread adds each one to the output in event order, polls the
+// caller's cancellation and reports the first failure in event order, as the
+// single-thread path does.
+// Returns nothing if no helper thread could start, before touching the output.
+std::optional<Status> renderParallel(const Plan& p, unsigned helpers, audio::AudioData& result,
+                                     audio::AudioData* bus,
+                                     const std::function<bool()>& cancelled) {
+    const auto& events = p.score.events;
+    const std::size_t channels = bus ? 4 : 2;
+    const auto bytes = [&](std::size_t i) {
+        return static_cast<std::size_t>(events[i].end - events[i].start) * channels * sizeof(float);
+    };
+    const std::size_t budget = std::max(
+        kScratchFloor, static_cast<std::size_t>(p.score.frames) * channels * sizeof(float));
+
+    std::mutex mutex;
+    std::condition_variable claimable, finished;
+    std::vector<std::unique_ptr<Rendered>> slots(events.size());
+    std::vector<std::exception_ptr> failures(events.size());
+    std::vector<char> ready(events.size());
+    std::size_t next = 0, committed = 0, pending = 0, pendingBytes = 0;
+    std::atomic<bool> stop{false};
+    const std::function<bool()> stopped = [&] { return stop.load(std::memory_order_relaxed); };
+
+    const auto work = [&] {
+        Player player(p);
+        for (;;) {
+            std::size_t i = 0;
+            {
+                std::unique_lock lock(mutex);
+                claimable.wait(lock, [&] {
+                    return stop || next == events.size() || pending == 0 ||
+                           pendingBytes + bytes(next) <= budget;
+                });
+                if (stop || next == events.size()) return;
+                i = next++;
+                ++pending;
+                pendingBytes += bytes(i);
+            }
+            std::unique_ptr<Rendered> slot;
+            std::exception_ptr failure;
+            try {
+                slot = std::make_unique<Rendered>();
+                const auto frames = static_cast<std::size_t>(events[i].end - events[i].start);
+                for (auto* out : {&slot->dry, &slot->send}) {
+                    if (out == &slot->send && !bus) continue;
+                    out->sampleRate = p.score.sampleRate;
+                    out->channels.assign(2, std::vector<float>(frames));
+                }
+                slot->status =
+                    player.play(i, slot->dry, stopped, true, bus ? &slot->send : nullptr);
+            } catch (...) {
+                // Keep it for its turn, so that an earlier note's error or
+                // cancellation still wins, as on one thread.
+                failure = std::current_exception();
+            }
+            {
+                std::lock_guard lock(mutex);
+                slots[i] = std::move(slot);
+                failures[i] = failure;
+                ready[i] = 1;
+            }
+            finished.notify_one();
+        }
+    };
+
+    std::vector<std::thread> threads;
+    const auto halt = [&] {
+        {
+            std::lock_guard lock(mutex);
+            stop = true;
+        }
+        claimable.notify_all();
+        for (auto& t : threads) t.join();
+        threads.clear();
+    };
+    struct Join {
+        const decltype(halt)& stopAll;
+        ~Join() { stopAll(); }
+    } join{halt};
+    try {
+        for (unsigned t = 0; t < helpers; ++t) threads.emplace_back(work);
+    } catch (const std::system_error&) {
+        if (threads.empty()) return std::nullopt;
+    }
+
+    for (; committed < events.size(); ++committed) {
+        std::unique_ptr<Rendered> slot;
+        {
+            std::unique_lock lock(mutex);
+            for (;;) {
+                if (ready[committed]) break;
+                if (cancelled && cancelled())
+                    return Error("job.cancelled", "music render cancelled", {}, "retry when ready");
+                finished.wait_for(lock, std::chrono::milliseconds(2));
+            }
+            slot = std::move(slots[committed]);
+            if (failures[committed]) std::rethrow_exception(failures[committed]);
+        }
+        SUPPLE_TRY(slot->status);
+        const auto start = static_cast<std::size_t>(events[committed].start);
+        const auto add = [&](const audio::AudioData& from, audio::AudioData& to) {
+            for (std::size_t c = 0; c < 2; ++c) {
+                const auto& in = from.channels[c];
+                auto* out = to.channels[c].data() + start;
+                for (std::size_t f = 0; f < in.size(); ++f) out[f] += in[f];
+            }
+        };
+        add(slot->dry, result);
+        if (bus) add(slot->send, *bus);
+        slot.reset();
+        {
+            std::lock_guard lock(mutex);
+            --pending;
+            pendingBytes -= bytes(committed);
+        }
+        claimable.notify_all();
+    }
+    return okStatus();
+}
+}  // namespace
+
 Result<audio::AudioData> render(const Program& program, const std::function<bool()>& cancelled) {
     const auto& p = *program.plan_;
     if (!p.score.curve.empty())
@@ -713,7 +888,6 @@ Result<audio::AudioData> render(const Program& program, const std::function<bool
     if (p.score.frames < 1 || p.score.frames > 12000000 || p.score.work > kWorkLimit)
         return Error("music.limit", "the preview exceeds the audio render budget", "/length",
                      "audition a shorter passage or write the full MIDI take without a preview");
-    Player player(p);
     audio::AudioData result;
     result.sampleRate = p.score.sampleRate;
     result.channels.resize(2);
@@ -721,8 +895,25 @@ Result<audio::AudioData> render(const Program& program, const std::function<bool
     std::optional<audio::AudioData> sends;
     if (p.separateSend && (p.echoWet || p.roomWet)) sends = result;
     auto* bus = sends ? &*sends : nullptr;
-    for (size_t i = 0; i < p.score.events.size(); ++i)
-        SUPPLE_TRY(player.play(i, result, cancelled, false, bus));
+    const auto events = p.score.events.size();
+    const auto want = static_cast<unsigned>(
+        std::min({std::uint64_t{kMaxHelpers}, static_cast<std::uint64_t>(events),
+                  p.score.work / kWorkPerHelper}));
+    std::optional<Helpers> helpers;
+    if (events > 1 && p.score.work >= kParallelWork) helpers.emplace(want);
+    bool parallel = false;
+    if (helpers && helpers->count > 1) {
+        if (auto status = renderParallel(p, helpers->count, result, bus, cancelled)) {
+            SUPPLE_TRY(*status);
+            parallel = true;
+        }
+    }
+    helpers.reset();
+    if (!parallel) {
+        Player player(p);
+        for (size_t i = 0; i < events; ++i)
+            SUPPLE_TRY(player.play(i, result, cancelled, false, bus));
+    }
     SUPPLE_TRY(effects(p, result, cancelled, bus));
     return result;
 }
