@@ -146,6 +146,10 @@ int body(int argc, char** argv) {
             if (info.id == id) return info;
         return supple::host::PluginInfo{};
     };
+    // Like the host tests, give a scheduled-out bridge time to run. The
+    // inventory needs the actual fault, even when it takes longer than the
+    // normal process deadline. Only the deliberate hang gets a short one.
+    supple::host::setBridgeDeadlineMs(60'000);
     const std::string mode = argc >= 3 ? argv[2] : "loaded";
     if (mode == "bridged-slow-writer") {
         supple::host::setBridgeExecutable(BRIDGE_PATH);
@@ -188,7 +192,6 @@ int body(int argc, char** argv) {
         supple::host::setBridgeExecutable(BRIDGE_PATH);
         const auto crash = find("com.suppleaudio.test.crash");
         if (mode == "bridged-hang") {
-            supple::host::setBridgeDeadlineMs(60'000);
             if (!misbehave(crash, 2.0, nullptr, 200)) return 6;
         } else {
             // Mode 4 is a real crash on every platform (a signal, an access violation); mode 1
