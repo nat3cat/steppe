@@ -152,8 +152,10 @@ for the wrong group is what the pointer is for. `Registry::groupInfos()` and `Re
 say which prefix has no line and which line has no commands (each binary's tests fail on both).
 `exportJson` carries the lines as `groups: {prefix: summary}`. The Markdown reference for the
 skill is split by group: `registry --markdown-dir DIR` writes `index.md` (the groups, one line
-each, linked) and `<group>.md` (every command of the group, internal ones included, with its
-arguments, result, errors and examples) for each group with a public command;
+each, linked) and `<group>.md` (every public command of the group with its arguments, result,
+errors and examples) for each group with a public command. Internal commands are left out of
+the reference, as of the index and the MCP tools: they stay registered and callable, and
+`registry.list`, `registry.describe` and the registry export still show them;
 `skill/generated/{engine,sandbox}/` holds them and the drift tests compare the whole tree, its
 file list included. (`registry --markdown` still prints the one long reference.)
 
@@ -308,8 +310,10 @@ results checked by a drift test):
 - `mcpToolList(registry, bool allTools = false)` — dedicated MCP definitions (§4.2);
   false selects McpTool, true selects every non-Internal command.
 - `markdownReference(registry)`: the whole reference as one text (`registry --markdown`): per
-  command, heading, summary, description, an args table (field, type, unit, range, default,
-  description), result shape, errors with hints, examples as JSON.
+  public (not Internal) command, heading, summary, description, an args table (field, type,
+  unit, range, default, description: the `.doc` line, else a pattern's label), the result
+  schema as exported (a typed result lists every member, those that may be absent left out of
+  `required`), errors with hints, examples as JSON.
 - `markdownIndex(registry)` and `markdownGroup(registry, group)` split it by group, and
   `writeMarkdownDirectory(registry, dir)` writes `index.md` and `<group>.md` for each group
   with a public command → `skill/generated/{engine,sandbox}/` (`registry --markdown-dir`); the

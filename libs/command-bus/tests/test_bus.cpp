@@ -409,6 +409,82 @@ TEST_CASE("the reference splits by group: an index, then one file per group") {
         CHECK(std::filesystem::exists(directory / (group.name + ".md")));
     std::filesystem::remove_all(directory);
 }
+TEST_CASE("the reference is the agent's: public commands, pattern labels and typed results") {
+    struct Guard {
+        std::optional<std::string> hash;
+    };
+    struct Report {
+        int peak = 0;
+        std::optional<bool> truncated;  // present only when the reply was cut
+    };
+    auto registry = makeRegistry();
+    registry.describeGroup("toy", "A counter that tests add to and read.");
+    Command<Guard, Report> peek;
+    peek.name = "toy.peek";
+    peek.exposure = Exposure::McpTool;
+    peek.summary = "Read the toy's peak.";
+    peek.args =
+        schema::object<Guard>("guard")
+            .field("hash", &Guard::hash,
+                   schema::string().pattern("^sha256:[a-f0-9]{64}$", "the hash from toy.get"))
+            .build();
+    peek.result = schema::object<Report>("report")
+                      .field("peak", &Report::peak, schema::integerOf<int>().doc("Highest count."))
+                      .field("truncated", &Report::truncated,
+                             schema::boolean().doc("Present when the reply was cut."))
+                      .build();
+    peek.examples = {{"Peek", obj("{}"), obj("{\"peak\":0}"), "empty"}};
+    peek.run = [](const Guard& args, Context& ctx) -> Result<Report> {
+        Report report{ctx.service<Toy>().count, std::nullopt};
+        if (args.hash) report.truncated = true;
+        return report;
+    };
+    registry.add(std::move(peek));
+    const auto toy = markdownGroup(registry, "toy");
+    // Internal commands stay registered but are not in the reference, whole or by group.
+    REQUIRE(registry.find("toy.safe"));
+    CHECK(registry.find("toy.safe")->exposure == Exposure::Internal);
+    for (const auto& text : {toy, markdownReference(registry)}) {
+        CHECK(text.find("toy.safe") == std::string::npos);
+        CHECK(text.find("Exposure: `internal`") == std::string::npos);
+        CHECK(text.find("## `toy.peek@1`") != std::string::npos);
+    }
+    // A pattern's label is the argument's description.
+    CHECK(toy.find("| `hash` | string |  |  |  | the hash from toy.get |") != std::string::npos);
+    // The typed result is printed whole: the conditional member is listed, described and not
+    // required.
+    const auto* info = registry.find("toy.peek");
+    REQUIRE(info);
+    const auto& properties = *info->resultSchema.find("properties");
+    REQUIRE(properties.find("truncated"));
+    CHECK(properties.find("truncated")->find("description")->asString() ==
+          "Present when the reply was cut.");
+    const auto& required = info->resultSchema.find("required")->asArray();
+    CHECK(std::find(required.begin(), required.end(), json::Value("peak")) != required.end());
+    CHECK(std::find(required.begin(), required.end(), json::Value("truncated")) == required.end());
+    CHECK(toy.find("\"truncated\": {") != std::string::npos);
+    CHECK(toy.find("Present when the reply was cut.") != std::string::npos);
+    // The reply leaves an absent member out and validates either way.
+    FakeHost host;
+    Dispatcher dispatcher(registry, host);
+    const auto plain = requireValue(call(dispatcher, "toy.peek"));
+    CHECK(plain.find("truncated") == nullptr);
+    CHECK(info->validateResult(plain));
+    const auto cut = requireValue(call(
+        dispatcher, "toy.peek",
+        obj(R"({"hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000"})")));
+    CHECK(cut.find("truncated")->asBool());
+    CHECK(info->validateResult(cut));
+    // The MCP tool's input schema carries the same description.
+    const auto tools = mcpToolList(registry);
+    for (const auto& tool : tools.asArray())
+        if (tool.find("name")->asString() == "toy_peek")
+            CHECK(tool.find("inputSchema")
+                      ->find("properties")
+                      ->find("hash")
+                      ->find("description")
+                      ->asString() == "the hash from toy.get");
+}
 TEST_CASE("registry.list text matches names and summaries in any ASCII case") {
     auto registry = makeRegistry();
     FakeHost host;

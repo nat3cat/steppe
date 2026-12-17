@@ -1395,7 +1395,11 @@ constexpr const char* kReferenceNotes =
     "Replies without bus warnings keep their original shape.\n"
     "\nIn an argument table, a member of an object argument is listed under it as "
     "`argument.member` (`argument[].member` for a list of objects).\n";
+// The reference is the agent's: internal commands (the GUI's own plumbing) are left out, as from
+// the group index, `describe` and the MCP tools. They stay registered and callable, and
+// `registry.list`, `registry.describe` and the registry export still show them.
 void appendCommandMarkdown(std::string& text, const CommandInfo* info) {
+    if (info->exposure == Exposure::Internal) return;
     text += "\n## `" + info->name + "@" + std::to_string(info->version) + "`\n\n";
     text += info->summary + "\n\n" + info->description + "\n\n";
     text += "Kind: `" + kindName(info->kind) + "`. Exposure: `" + exposureName(info->exposure) +
