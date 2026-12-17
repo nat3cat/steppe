@@ -592,10 +592,14 @@ Result<Trace> trace(const Program& program, const Strike& strike, int bins, doub
                     path.plan.score.events[path.index].turn(static_cast<std::size_t>(n.x)))
                 stage.turn = *turn;
         }
-        std::size_t slot = 0;
-        for (int child : n.inputs()) {
+        // Path::inputs adds one row per wired operand, in slot order. Index
+        // the rows and the operands separately: an operand can be unwired.
+        const auto operands = n.inputs();
+        std::size_t row = 0;
+        for (std::size_t slot = 0; slot < operands.size(); ++slot) {
+            const int child = operands[slot];
             if (child < 0) continue;
-            auto& input = stage.inputs[slot];
+            auto& input = stage.inputs[row++];
             input.atStart = n.op == Op::Resonate && slot == 3;
             input.value = input.atStart ? readings[child].onset : readings[child].value;
             input.source.knobs = knobs[child];
@@ -605,7 +609,6 @@ Result<Trace> trace(const Program& program, const Strike& strike, int bins, doub
                 input.right = input.atStart ? readings[other].onset : readings[other].value;
                 input.rightSource.knobs = knobs[other];
             }
-            ++slot;
         }
     }
     return Trace{event,
