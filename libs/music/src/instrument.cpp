@@ -167,6 +167,9 @@ struct Writer {
             case Op::Velocity:
                 velocity = true;
                 return "articulationValue";
+            case Op::Pressure:
+                setup += "            const double pressure = clamp(voicePressure(v), 0.0, 1.0);\n";
+                return "pressure";
             case Op::Offset:
                 // A played key has no independent per-strike time offset.
                 // Keep a named knob or a by_key lookup in the expression
@@ -530,6 +533,12 @@ Result<std::shared_ptr<detail::Plan>> detail::keyPlan(const Plan& plan, const Ke
     if (!(press.velocity >= 0 && press.velocity <= 1))
         return Error("music.key", "strike velocity is outside 0..1", "/velocity",
                      "use 1 for a full strike");
+    if (!(press.pressure >= 0 && press.pressure <= 1))
+        return Error("music.key", "key pressure is outside 0..1", "/pressure",
+                     "use 0 for no pressure or 1 for a firm press");
+    if (press.pressure > 0 && !plan.score.keyboards.at(string(name)).pressure)
+        return Error("music.key", "this instrument does not read finger pressure", "/pressure",
+                     "omit pressure, or use the pressure signal in the voice");
     if (!(press.hold >= .01 && press.hold <= 8))
         return Error("music.key", "key hold is outside .01..8 seconds", "/hold",
                      "give the time before release, in seconds");
@@ -544,6 +553,7 @@ Result<std::shared_ptr<detail::Plan>> detail::keyPlan(const Plan& plan, const Ke
                            press.velocity, gate, frames);
     auto& event = note->score.events.front();
     event.instrument = name;
+    event.pressure = press.pressure;
     if (!press.word.empty()) {
         event.word = press.word;
         if (auto ok = detail::applyWord(plan.score, event, "/word"); !ok) return ok.error();

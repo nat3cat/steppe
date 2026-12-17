@@ -27,10 +27,12 @@ midi::Turn NoteKnobs::copy(const music::Turn& turn) {
 }
 
 Value keyboardInfo(const music::Keyboard& keyboard) {
-    return Value::object({{"gain", keyboard.gain},
-                          {"voices", keyboard.voices},
-                          {"dynamics", std::string(keyboard.response())},
-                          {"articulation", keyboard.articulation}});
+    auto out = Value::object({{"gain", keyboard.gain},
+                              {"voices", keyboard.voices},
+                              {"dynamics", std::string(keyboard.response())},
+                              {"articulation", keyboard.articulation}});
+    if (keyboard.pressure) out["pressure"] = true;
+    return out;
 }
 
 Result<Live> prepareLive(const music::Program& program, const std::string& name,

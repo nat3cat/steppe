@@ -158,7 +158,7 @@ The project stays as it was.
 A script works with two kinds of values.
 
 - **Score values** are ordinary Lua numbers, strings, and tables. Loops, conditionals, `control()`, and helper calls run once at compile time to decide timings, pitches, and counts.
-- **Signals** are opaque graph nodes returned by oscillators, filters, envelopes, `knob()`, `by_key()`, stereo helpers, and built-in voice inputs (`t`, `pitch`, `velocity`, `offset`). Arithmetic operators (`+`, `-`, `*`, `/`, `^`, unary `-`) combine signals with signals or finite Lua numbers.
+- **Signals** are opaque graph nodes returned by oscillators, filters, envelopes, `knob()`, `by_key()`, stereo helpers, and built-in voice inputs (`t`, `pitch`, `velocity`, `offset`, `pressure`). Arithmetic operators (`+`, `-`, `*`, `/`, `^`, unary `-`) combine signals with signals or finite Lua numbers.
 
 Each distinct root signal passed to `play()` or `emit()` is lowered once into a voice graph and executed natively in 256-sample blocks. Binding a voice to a local variable and passing that same handle to every note reuses one compiled graph. Referencing a node twice inside one expression (such as `local n = noise()` then `n - n`, or sharing one `adsr` across filter cutoff and amplitude) evaluates that node once per note.
 
@@ -786,8 +786,9 @@ controller changes. Compare its size with `midi_controls`.
   controller changes fit, counting both ends of each pedal and the
   steps in every swell. For a dense passage split the performance.
 
-Try two held notes on a Script Player with a `pressure` route to a
-knob. Press just the upper one for a beat.
+Try two held notes with [Wind](#bring-one-note-forward-in-a-chord)
+or a Script Player with a `pressure` route to a knob. Press just the
+upper one for a beat.
 
 ```lua
 note(0, 62, 3, 90)
@@ -1287,6 +1288,37 @@ A key preview plays dry using the initial live patch (centered event pan,
 `room()`. It cannot be combined with `mix`, `event`, or a lane, and `play:true`
 auditions the strike on the audio device. Run `music.check` first to read
 `instrument_keys` for any sparse voice and pick a mapped MIDI key.
+
+### Bring one note forward in a chord
+
+Give a player a sound at rest as well as one that answers a press.
+Here the key starts out as a soft pipe. Put more weight on that finger
+and a brighter note opens above it. The lowpass rounds off the changes
+between incoming messages.
+
+```lua
+local air = lowpass(pressure, 9)
+local pipe = instrument("Wind",
+    (.28*sine(pitch) + air*.53*sine(pitch*2))*adsr(.01,.08,.8,.2))
+play(pipe, 0, "D4", 2)
+```
+
+Check `instrument_keyboard.Wind.pressure`. Compare the same key with
+two steady pressures and the same strike velocity.
+
+```jsonl
+{"command":"music.preview","args":{"item":"it_1","key":62,"velocity":0.7,"hold":1,"pressure":0}}
+{"command":"music.preview","args":{"item":"it_1","key":62,"velocity":0.7,"hold":1,"pressure":0.8}}
+```
+
+`pressure` reads 0 in a scheduled audio note. To play a changing
+gesture, use `music.instrument` with `target:"track"` and then
+`music.write` the two-note [MIDI example](#write-a-pedal-and-a-swell) on that track.
+Try `midi.preview` with both notes. A keyboard with polyphonic
+aftertouch can play the new sound directly. The response goes with
+the `.instrument` file. A performance recorded in the song stays
+there. On a voice with a knob, a player can also route ordinary channel
+pressure to the knob in the plug-in. Its source is `aftertouch`.
 
 ### Mapped kits, per-key tails, and stereo voices
 

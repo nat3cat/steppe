@@ -223,6 +223,9 @@ struct Source {
             case Op::Velocity:
                 refs[i] = "velocity";
                 break;
+            case Op::Pressure:
+                refs[i] = "pressure";
+                break;
             case Op::Offset:
                 refs[i] = "offset";
                 break;

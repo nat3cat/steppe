@@ -126,7 +126,8 @@ struct Event {
     std::vector<Turn> turns = {};  // up to eight, in control declaration order
     std::string word = {};         // written name, if any. Playback reads the resolved turns.
 
-    int column = 0;  // first byte of a known phrase token, from 1
+    int column = 0;       // first byte of a known phrase token, from 1
+    double pressure = 0;  // a test key held at a given pressure
     bool operator==(const Event&) const = default;
 
     const Turn* turn(std::size_t index) const {
@@ -164,6 +165,7 @@ struct Keyboard {
     double gain = .25, articulation = 1.;
     int voices = 8;
     Dynamics dynamics = Dynamics::Both;
+    bool pressure = false;  // the instrument reads pressure on each playing key
     bool operator==(const Keyboard&) const = default;
     std::string_view response() const {
         return dynamics == Dynamics::Level          ? "level"
@@ -223,6 +225,7 @@ struct KeyPress {
     double velocity = 1;
     double hold = .35;  // seconds
     std::string word = {};
+    double pressure = 0;
 };
 
 class Program {

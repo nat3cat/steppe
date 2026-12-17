@@ -23,7 +23,7 @@ struct ScoreArgs {
     bool cover = false, mix = false, includeSource = false;
     std::optional<double> position, length, at;
     std::optional<int> bar, seed, event, key;
-    std::optional<double> hold, velocity;
+    std::optional<double> hold, velocity, pressure;
     std::optional<std::string> tap, without;
     std::optional<StageSwap> swap;
     music::Strike strike() const;  // after validating event or key

@@ -57,6 +57,26 @@ def main():
                 assert placed["content"][1]["data"] == run(
                     "preview", **original, **strike)["content"][1]["data"]
 
+            # A hand can lean on an already struck key. Probe the voice and
+            # the control under a consistent pressure before installing it.
+            wind = """local color = .24 + lowpass(pressure, 9) * .63
+instrument("Wind", sine(pitch)*color*adsr(.001,0,1,.2))"""
+            light = dict(source=wind, key=67, velocity=.6, hold=.75)
+            quiet = mirrored(run("preview", preview=False, **light))
+            loud = mirrored(run("preview", preview=False, pressure=.8, **light))
+            assert quiet["pressure"] == 0 and loud["pressure"] == .8
+            assert loud["peak"] > 2 * quiet["peak"] > 0
+            path = mirrored(run("trace", detail=True, connections=True, seconds=.4,
+                                pressure=.8, **light))
+            assert path["keyboard"]["pressure"] and path["pressure"] == .8
+            force = next(row for row in path["stages"] if row["op"] == "pressure")
+            assert force["value"] == .8 and not force["listen"]
+            assert abs(path["peak"] - loud["peak"]) < 1e-8  # preview is float32
+            for bad_key in (dict(source=wind), dict(water, key=50)):
+                bad = mcp.tool("exec", {"command": "music.preview",
+                                        "args": dict(bad_key, pressure=.2)}, refused=True)
+                assert bad["structuredContent"]["code"] == "music.key"
+
             # Three cycles of the clap from A Show of Hands travel without a sample.
             horn = dict(voice_file=str(house.parent / "show-of-hands/ovation.instrument"))
             ovation = mirrored(run("check", **horn))

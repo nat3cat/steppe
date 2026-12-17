@@ -60,9 +60,17 @@ std::string name(lua_State* L, int index) {
         luaL_argerror(L, index, "use 1 to 64 UTF-8 bytes without NUL");
     return std::string(v);
 }
+// Count constructed nodes separately from the pre-bound inputs. Adding an
+// input must not put a working program over budget.
+constexpr std::pair<Op, const char*> kInputs[] = {{Op::Time, "t"},
+                                                  {Op::Pitch, "pitch"},
+                                                  {Op::Velocity, "velocity"},
+                                                  {Op::Offset, "offset"},
+                                                  {Op::Pressure, "pressure"}};
+
 int node(lua_State* L, Node n) {
     auto& nodes = builder(L).nodes;
-    if (nodes.size() >= 32768)
+    if (nodes.size() >= 32768 + std::size(kInputs))
         return fail(L, "music.limit",
                     "more than 32768 signal nodes; reuse expressions between notes");
     n.line = line(L);
@@ -310,14 +318,10 @@ void bindSignals(lua_State* L) {
     bindOp(L, "bandpass", Op::Bandpass);
     bindOp(L, "lowpass", Op::Lowpass);
     bindOp(L, "highpass", Op::Highpass);
-    pushSignal(L, node(L, {Op::Time}));
-    lua_setglobal(L, "t");
-    pushSignal(L, node(L, {Op::Pitch}));
-    lua_setglobal(L, "pitch");
-    pushSignal(L, node(L, {Op::Velocity}));
-    lua_setglobal(L, "velocity");
-    pushSignal(L, node(L, {Op::Offset}));
-    lua_setglobal(L, "offset");
+    for (const auto& [op, label] : kInputs) {
+        pushSignal(L, node(L, {op}));
+        lua_setglobal(L, label);
+    }
     lua_pushnumber(L, std::numbers::pi);
     lua_setglobal(L, "pi");
     lua_pushnumber(L, 2 * std::numbers::pi);

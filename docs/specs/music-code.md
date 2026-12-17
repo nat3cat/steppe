@@ -327,6 +327,20 @@ These values travel with the extracted voice. Scheduled notes retain
 their own gain and velocity. `music.check` returns `instrument_keyboard`
 by name. Key previews, key traces and `music.instrument` return `keyboard`.
 
+A voice reading the `pressure` signal sets `pressure:true` in its
+keyboard description ([ADR-0148](../decisions/0148-finger-pressure.md)).
+Scheduled audio strikes read zero. A dry test key can set a constant
+`pressure` from 0 to 1, default 0, including the release. For these
+voices the key result includes the number at top level. Refuse a
+positive pressure for an instrument without the input. It is independent
+of velocity, dynamics, turns and words. The generated instrument reads
+`voicePressure(v)` at the start of each processing slice, including on
+expression changes. The pressure follows the voice through export and
+editing. MIDI polyphonic key pressure (`kind="poly"`) reaches all voices
+already sounding on that port, channel and key. Controllers precede
+note-ons at the same time. Channel pressure (`kind="pressure"`) remains
+the separate `aftertouch` modulation source.
+
 `renderKey` sounds a named voice in isolation. `music.preview` accepts
 `key` (0 to 127) and optional `instrument`, `word`, `velocity` (0 to 1, default
 1) and `hold` (0.01 to 8 seconds, default 0.35). The name is optional
@@ -490,7 +504,7 @@ voice that also calls `sample` needs the separate recording.
 | Lua | 8 MiB, at most 4 KiB per string allocation, 2 million VM instructions |
 | Table scans | 4,194,304 total allocated slots visited by the bindings, including holes and deleted entries |
 | Controls and named instruments | 64 controls, 32 instruments, names of 1 to 64 UTF-8 bytes |
-| Signal graph | 32,768 constructed nodes, 1,024 per lowered voice, 131,072 across voices |
+| Signal graph | 32,768 constructed nodes in addition to built-in inputs, 1,024 per lowered voice, 131,072 across voices |
 | Playable voice | 192 weighted nodes and up to 64 simultaneous voices |
 | Key maps | 32 calls, each covering at most 128 keys |
 | Notation | 256 phrase calls sharing one [phrase budget](notation.md#part-c--compile-and-decompile) |
@@ -782,7 +796,7 @@ the stored result and never evaluates the score or merges notes again.
 
 `music.trace` takes the same program, material and score context as a dry
 preview. Supply exactly one one-based `event` or a test `key` with optional
-`instrument`, `hold` and `velocity`. A MIDI event would trace the reference
+`instrument`, `word`, `hold`, `pressure` and `velocity`. A MIDI event would trace the reference
 voice, so it is refused. The event keeps its original phase, random
 streams, unison index, offset, duration and release. A test key starts at
 zero with live patch defaults. Both omit room and echo. No project change,

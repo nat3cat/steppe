@@ -194,6 +194,10 @@ schema::Schema<Args> argsSchema(Operation operation) {
                           "string removes the word for this audition. Other turns stay."));
         builder.field("velocity", &Args::velocity,
                       schema::number().min(0).max(1).doc("Strike velocity with key, default 1."));
+        builder.field(
+            "pressure", &Args::pressure,
+            schema::number().min(0).max(1).doc(
+                "Constant finger pressure with key, 0..1. Default 0. See instrument_keyboard."));
         builder.field("hold", &Args::hold,
                       schema::number().min(.01).max(8).doc(
                           "Seconds to hold key before release, default 0.35."));
@@ -592,7 +596,9 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         report["velocity"] = args.velocity.value_or(1);
         const auto& name = args.instrument ? *args.instrument : score.instruments.front();
         report["instrument"] = name;
-        report["keyboard"] = music_code::keyboardInfo(score.keyboards.at(name));
+        const auto& keys = score.keyboards.at(name);
+        report["keyboard"] = music_code::keyboardInfo(keys);
+        if (keys.pressure) report["pressure"] = args.pressure.value_or(0);
         if (args.word && !args.word->empty()) {
             report["word"] = *args.word;
             report["turn"] = describeTurns(score, score.instrumentWords.at(name).at(*args.word));
@@ -941,7 +947,7 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.description +=
                 "MP3 at 48 kHz by default. preview false gives project-rate float WAV. "
                 "Dry by default, with a neutral voice for MIDI. Try one instrument with key "
-                "and optional word, velocity and hold, without installing or scheduling it. "
+                "and optional word, velocity, pressure and hold, without installing it. "
                 "With event, try a different word on that strike at its written touch and length. "
                 "Check word_edit.events before applying word_edit.patch to this score. A chord "
                 "or repeated bar can change several notes. Otherwise word_edit.reason explains. "
@@ -972,7 +978,8 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "to read a bar of piano-roll notation. instrument_material lists voices that read "
                 "the recording. instrument_keys lists playable MIDI keys for sparse by_key maps. "
                 "instrument_keyboard gives each voice's starting gain, touch response and "
-                "polyphony. instrument_words lists named turns per voice. Play C4:q(oh) in "
+                "polyphony. pressure:true means it reads per-key pressure. "
+                "instrument_words lists named turns per voice. Play C4:q(oh) in "
                 "a phrase, or audition a key with word 'oh'. "
                 "Use play(v,0,60,1,{turn={Ring=.1}}) to add .1 to a voice knob "
                 "for one strike. turns counts affected events and events clamped at a knob limit. "

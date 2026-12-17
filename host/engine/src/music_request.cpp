@@ -14,8 +14,12 @@ namespace supple::engine::music_code {
 
 music::Strike ScoreArgs::strike() const {
     if (event) return static_cast<std::size_t>(*event - 1);
-    return music::KeyPress{*key, instrument.value_or(""), velocity.value_or(1), hold.value_or(.35),
-                           word.value_or("")};
+    return music::KeyPress{*key,
+                           instrument.value_or(""),
+                           velocity.value_or(1),
+                           hold.value_or(.35),
+                           word.value_or(""),
+                           pressure.value_or(0)};
 }
 
 schema::Schema<Replacement> replacementSchema() {
@@ -88,7 +92,7 @@ Result<Request> request(EngineApp& host, ScoreArgs a, Operation op) {
                 "give event or key, with no mix or lane. Listen with tap or without separately");
     }
     if (op == Operation::Preview || op == Operation::Trace) {
-        if (!a.key && (a.instrument || a.hold || a.velocity || (a.word && !a.event)))
+        if (!a.key && (a.instrument || a.hold || a.velocity || a.pressure || (a.word && !a.event)))
             return Error(
                 "music.key", "an instrument strike needs a key", "/key",
                 "choose a MIDI key from 0 to 127. To try only a word, give an event instead");

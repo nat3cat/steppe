@@ -368,6 +368,60 @@ TEST_CASE("music transfer: a song's voices and recordings play the same in an em
     CHECK(k.installed() == library);
 }
 
+TEST_CASE(
+    "music transfer: one instrument file takes its response to finger pressure to a fresh studio") {
+    if (!fs::exists(kPlayer)) return;
+    Folder shared;
+    const auto a = shared.path / "Wind.instrument", b = shared.path / "Again.instrument";
+    const auto play = [&](Studio& k, const Value& args, const fs::path& out) {
+        auto made = k.run("music.instrument", args);
+        REQUIRE(made["keyboard"]["pressure"] == true);
+        k.run("music.write", Value::object({{"track", made["track"]}, {"length", 2}, {"source", R"(
+note(0,64,1.9,100)
+note(0,69,1.9,100)
+midi_control({kind="poly",beat=.25,number=69,value=65})
+midi_control({kind="poly",beat=.75,number=69,value=0})
+midi_control({kind="poly",beat=1,number=64,value=127})
+midi_control({kind="pressure",beat=1.25,value=0})
+midi_control({kind="poly",beat=1.5,number=64,value=0})
+)"}}));
+        k.run("music.instrument",
+              Value::object({{"fx", made["fx"]}, {"target", "file"}, {"path", out.string()}}));
+        return k.mix("air");
+    };
+    Sound recorded;
+    {
+        Studio k;
+        recorded = play(k, Value::object({{"target", "track"}, {"source", R"(
+local x=pressure*sine(pitch)
+instrument("Wind",stereo(x*by_key({E4=1},0),x*by_key({A4=1},0)),{gain=.25})
+)"}}),
+                        a);
+        // E is only on the left. A is only on the right.
+        auto at = [&](int side, double beat) {
+            auto frame = static_cast<std::size_t>(beat * kSecond / 2);
+            double peak = 0;
+            for (std::size_t i = frame; i < frame + 1800; ++i)
+                peak = std::max(peak, std::abs(double(recorded[side][i])));
+            return peak;
+        };
+        REQUIRE(recorded.size() == 2);
+        REQUIRE(recorded[0].size() == kSecond);
+        REQUIRE(recorded[1].size() == kSecond);
+        CHECK(loudest(recorded, 0, 5900) < 1e-6);
+        CHECK(at(0, .4) < 1e-6);
+        CHECK(at(1, .4) == doctest::Approx(.25 * 100. / 127. * 65. / 127.).epsilon(.001));
+        CHECK(loudest(recorded, 18500, 23500) < 1e-6);
+        CHECK(at(0, 1.3) == doctest::Approx(.25 * 100. / 127.).epsilon(.001));
+        CHECK(at(1, 1.3) < 1e-6);
+        CHECK(loudest(recorded, 36500, 45000) < 1e-6);
+    }
+    Studio fresh;
+    CHECK(play(fresh, Value::object({{"target", "track"}, {"voice_file", a.string()}}), b) ==
+          recorded);
+    CHECK(requireValue(sha256File(a)) == requireValue(sha256File(b)));
+}
+
 TEST_CASE("music transfer: synth voices arrive by job without an edit") {
     if (!fs::exists(kPlayer)) {
         MESSAGE("no Script Player in this configuration");

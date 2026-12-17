@@ -1675,6 +1675,7 @@ q = nil
 ---@field key? integer Try a MIDI key on one named instrument, even without a phrase.
 ---@field word? string With key or event, audition one of the instrument's words. An empty string removes the word for this audition. Other turns stay.
 ---@field velocity? number Strike velocity with key, default 1.
+---@field pressure? number Constant finger pressure with key, 0..1. Default 0. See instrument_keyboard.
 ---@field hold? number Seconds to hold key before release, default 0.35.
 ---@field mix? boolean Audition in the arrangement on item, track or new_track. Always on for a lane. (default: false)
 ---@field tap? string Hear a stage id with listen true from music.trace for this event or key.
@@ -1721,6 +1722,7 @@ q = nil
 ---@field key? integer Try a MIDI key on one named instrument, even without a phrase.
 ---@field word? string With key or event, audition one of the instrument's words. An empty string removes the word for this audition. Other turns stay.
 ---@field velocity? number Strike velocity with key, default 1.
+---@field pressure? number Constant finger pressure with key, 0..1. Default 0. See instrument_keyboard.
 ---@field hold? number Seconds to hold key before release, default 0.35.
 ---@field bins? integer Waveform bins per stage. Each gives minimum, maximum and first sample. (default: 0)
 ---@field seconds? number Read each stage this many seconds after note-on. (default: 0.0)

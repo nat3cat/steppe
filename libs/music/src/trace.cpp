@@ -28,6 +28,8 @@ std::string_view operation(Op op) {
             return "pitch";
         case Op::Velocity:
             return "velocity";
+        case Op::Pressure:
+            return "pressure";
         case Op::Offset:
             return "offset";
         case Op::ByKey:
@@ -329,7 +331,7 @@ struct Path {
                         (stage.sound && (generator(n.op) || sum(n.op) || n.op == Op::Balance)) ||
                         n.op == Op::Adsr || n.op == Op::Decay || n.op == Op::Attack ||
                         n.op == Op::OneShot || n.op == Op::Knob || n.op == Op::Pitch ||
-                        n.op == Op::Velocity || n.op == Op::Offset;
+                        n.op == Op::Velocity || n.op == Op::Pressure || n.op == Op::Offset;
         int slot = 0;
         for (int child : n.inputs()) {
             if (child < 0) {

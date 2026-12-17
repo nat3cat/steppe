@@ -123,6 +123,9 @@ struct Player {
             case Op::Velocity:
                 fill(note.velocity);
                 break;
+            case Op::Pressure:
+                fill(note.pressure);
+                break;
             case Op::Offset:
                 fill(note.offset);
                 break;

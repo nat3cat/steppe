@@ -53,7 +53,8 @@ enum class Op {
     Formant,
     Travel,
     Wrap,
-    Harmonics
+    Harmonics,
+    Pressure
 };
 struct Node {
     Op op;

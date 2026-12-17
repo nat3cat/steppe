@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -408,6 +409,47 @@ TEST_CASE("music voice source: the key can set level, touch, or both") {
         }
     }
     CHECK(std::abs(full.channels[1][48]) == doctest::Approx(.5));
+}
+
+TEST_CASE("music voice source: finger pressure belongs to a held key, separate from the strike") {
+    Rig r;
+    const auto p = r.program(R"(
+        local base=knob("Pressure",.1,0,1)
+        local voice=instrument("Wind",stereo(velocity*.1,base+pressure*.4)*adsr(0,0,1,.05),
+          {gain=.5,dynamics="articulation",words={mute={Pressure=-.1}}})
+        instrument("Bell",sine(pitch))
+        play(voice,0,62,.5,{gain=.5,velocity=.75})
+    )");
+    const auto& keys = p.score().keyboards;
+    CHECK(keys.at("Wind").pressure);
+    CHECK_FALSE(keys.at("Bell").pressure);
+    auto portable = r.program(roundTrip(p, "Wind"));
+    CHECK(portable.score().keyboards.at("Wind").pressure);
+    const auto scheduled = requireValue(music::renderEvent(p, 0));
+    const music::KeyPress touch{62, "Wind", .75, .25};
+    CHECK(requireValue(music::renderKey(p, touch)).channels == scheduled.channels);
+    for (double pressure : {0., .25, 1.}) {
+        CAPTURE(pressure);
+        auto key = touch;
+        key.pressure = pressure;
+        const auto take = requireValue(music::renderKey(p, key));
+        CHECK(take.channels == requireValue(music::renderKey(portable, key)).channels);
+        CHECK(take.channels[0][240] == doctest::Approx(.0375));
+        CHECK(take.channels[1][240] == doctest::Approx(.05 + .2 * pressure));
+        key.word = "mute";
+        const auto word = requireValue(music::renderKey(portable, key));
+        CHECK(word.channels[0] == take.channels[0]);
+        CHECK(word.channels[1][240] == doctest::Approx(.2 * pressure));
+    }
+    for (double bad : {-.1, 1.1, std::numeric_limits<double>::quiet_NaN()}) {
+        auto key = touch;
+        key.pressure = bad;
+        auto e = requireError(music::renderKey(p, key));
+        CHECK(e.path == "/pressure");
+        CHECK_FALSE(e.hint.empty());
+    }
+    CHECK(requireError(music::renderKey(p, {62, "Bell", .6, .3, "", .1})).path == "/pressure");
+    CHECK(requireValue(music::renderKey(p, touch)).channels == scheduled.channels);
 }
 
 TEST_CASE("music voice source: selection must identify a named voice") {

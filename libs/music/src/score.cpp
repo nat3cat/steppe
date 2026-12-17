@@ -320,6 +320,8 @@ int instrument(lua_State* L) {
         if (!lua_isnil(L, 6)) keys.articulation = range(L, 6, 0, 1, "articulation must be 0..1");
         if (!lua_isnil(L, 7)) readWords(L, 7, root, label);
     }
+    keys.pressure = std::any_of(voice.nodes.begin(), voice.nodes.end(),
+                                [](const Node& n) { return n.op == Op::Pressure; });
     b.plan.score.keyboards.emplace(label, keys);
     b.plan.score.instrumentNodes.emplace(label, voice.work);
     if (std::any_of(voice.nodes.begin(), voice.nodes.end(),
