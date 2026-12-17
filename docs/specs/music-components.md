@@ -20,16 +20,17 @@ struct OnePole : Processor {
         return y;
     }
 };]]
-play(soft(saw(pitch), 300 + 2000 * velocity))
+play(soft(saw(pitch), 300 + 2000 * velocity), 0, 60, 1)
 ```
 
 Three texts are involved and are kept apart:
 
 - The **program** is the musician's Lua, including the component text as
-  written, with its comments and spacing. It never leaves the compiler.
+  written, with its comments and spacing. A project can retain the full
+  program in its saved score. Sharing the project can share those comments.
 - The **canonical text** (below) is the component rewritten from what was
   checked. Comments are gone; names, numbers and order are kept. The
-  trace, the portable voice and the instrument's identity carry it.
+  trace and portable voice carry it. Its digest contributes to the instrument ID.
 - The **live script** is the Script Player source for an instrument. It
   holds a body printed from the verified instructions with generated
   names only, never any text of the component, canonical or not.
