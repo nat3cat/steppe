@@ -205,7 +205,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `item` | string |  |  |  | Item id, e.g. "it_1" (a clip's id is refused with item.kind). |
-| `mode` | string |  |  | "take" |  |
+| `mode` | string |  |  | "take" | Matches `^(take\|replace)$`. |
 
 ### Result
 
@@ -308,38 +308,6 @@ Result:
 
 ```
 
-## `item.consolidate.commit@1`
-
-Attach consolidated audio and merge MIDI as one replayable edit.
-
-
-
-Kind: `edit`. Exposure: `internal`.
-
-### Arguments
-
-| Field | Type | Unit | Range | Default | Description |
-| --- | --- | --- | --- | --- | --- |
-| `items` | array |  |  |  |  |
-| `expected` | string |  |  |  |  |
-| `media` | array |  |  |  |  |
-| `media[].item` | string |  |  |  |  |
-| `media[].source` | object |  |  |  |  |
-
-### Result
-
-```json
-{}
-
-```
-
-### Errors
-
-- `item.consolidate_stale`: the selection, or what its render read, changed since the job began Hint: consolidate again once the edits are done
-- `modulation.limit`: the copy's routes would pass the project's route limit Hint: remove routes first (modulation.list), for instance the copied chain's
-
-### Examples
-
 ## `item.duplicate@1`
 
 Copy an item and its takes to a new position (default: right after).
@@ -423,7 +391,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `item` | string |  |  |  | Item id, e.g. "it_1" (a clip's id is refused with item.kind). |
-| `mode` | string |  |  | "tracks" |  |
+| `mode` | string |  |  | "tracks" | Matches `^(tracks\|serial)$`. |
 
 ### Result
 
@@ -714,43 +682,6 @@ Result:
 
 ```
 
-## `item.mix-to-track.commit@1`
-
-Put a finished item mix on a new muted channel as one replayable edit.
-
-
-
-Kind: `edit`. Exposure: `internal`.
-
-### Arguments
-
-| Field | Type | Unit | Range | Default | Description |
-| --- | --- | --- | --- | --- | --- |
-| `items` | array |  |  |  |  |
-| `expected` | string |  |  |  |  |
-| `start` | number |  |  |  |  |
-| `end` | number |  |  |  |  |
-| `media` | object |  |  |  |  |
-| `media.path` | string |  |  |  |  |
-| `media.hash` | string |  |  |  |  |
-| `media.format` | string |  |  |  |  |
-| `media.sample_rate` | number |  | 0.0.. |  |  |
-| `media.channels` | integer |  | 0.0.. |  |  |
-| `media.frames` | integer |  | 0.0.. |  |  |
-
-### Result
-
-```json
-{}
-
-```
-
-### Errors
-
-- `item.mix_stale`: the selection, or what its mix read, changed since the job began Hint: mix again once the edits are done
-
-### Examples
-
 ## `item.move@1`
 
 Move an item in time (position in beats or bar) and/or to another track.
@@ -884,55 +815,6 @@ Result:
 }
 
 ```
-
-## `item.paste.commit@1`
-
-Replay a paste from the original clipboard version.
-
-
-
-Kind: `edit`. Exposure: `internal`.
-
-### Arguments
-
-| Field | Type | Unit | Range | Default | Description |
-| --- | --- | --- | --- | --- | --- |
-| `version` | integer |  | 1.0.. |  |  |
-| `items` | array |  |  |  |  |
-| `items[].item` | string |  |  |  |  |
-| `items[].track` | string |  |  |  | Track id, e.g. "tr_1". |
-| `items[].position` | number |  | 0.0.. |  |  |
-| `bindings` | array |  |  |  |  |
-| `bindings[].source` | string |  |  |  |  |
-| `bindings[].use` | string |  |  |  |  |
-
-### Result
-
-```json
-{
-  "type": "object",
-  "title": "item_paste_result",
-  "properties": {
-    "items": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "warnings": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    }
-  },
-  "required": ["items"],
-  "additionalProperties": false
-}
-
-```
-
-### Examples
 
 ## `item.remove@1`
 

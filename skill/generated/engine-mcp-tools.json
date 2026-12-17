@@ -144,11 +144,13 @@
       "properties": {
         "name": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$"
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
         },
         "from": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$"
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
         },
         "version": {
           "type": "integer",
@@ -179,11 +181,13 @@
       "properties": {
         "a": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$"
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
         },
         "b": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$"
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
         }
       },
       "required": ["a", "b"],
@@ -205,11 +209,13 @@
       "properties": {
         "from": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$"
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
         },
         "into": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$"
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
         }
       },
       "required": ["from"],
@@ -231,7 +237,8 @@
       "properties": {
         "name": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$"
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
         }
       },
       "required": ["name"],
@@ -757,8 +764,7 @@
             }
           ],
           "x-unit": "dB",
-          "x-unit-strings": true,
-          "description": "Quantity strings are range-checked by the server. (dB; accepts quantity strings)"
+          "description": "Quantity strings are range-checked by the server. (dB)"
         },
         "fade_in": {
           "type": "number",
@@ -1422,7 +1428,8 @@
             },
             "date": {
               "type": "string",
-              "pattern": "^[0-9]{4}(-[0-9]{2}-[0-9]{2})?$"
+              "pattern": "^[0-9]{4}(-[0-9]{2}-[0-9]{2})?$",
+              "description": "YYYY or YYYY-MM-DD"
             },
             "genre": {
               "type": "string",
@@ -1434,7 +1441,8 @@
             },
             "isrc": {
               "type": "string",
-              "pattern": "^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$"
+              "pattern": "^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$",
+              "description": "a 12-character ISRC like USRC17607839"
             },
             "cover": {
               "type": "string",
@@ -1675,8 +1683,7 @@
             }
           ],
           "x-unit": "dB",
-          "x-unit-strings": true,
-          "description": "Quantity strings are range-checked by the server. (dB; accepts quantity strings)"
+          "description": "Quantity strings are range-checked by the server. (dB)"
         },
         "pan": {
           "oneOf": [
@@ -1944,8 +1951,7 @@
             }
           ],
           "x-unit": "dB",
-          "x-unit-strings": true,
-          "description": "Quantity strings are range-checked by the server. (dB; accepts quantity strings)"
+          "description": "Quantity strings are range-checked by the server. (dB)"
         },
         "pan": {
           "anyOf": [
@@ -1960,8 +1966,7 @@
             }
           ],
           "x-unit": "%",
-          "x-unit-strings": true,
-          "description": "Quantity strings are range-checked by the server. (%; accepts quantity strings)"
+          "description": "Quantity strings are range-checked by the server. (%)"
         },
         "pan_mode": {
           "type": "string",
@@ -1981,8 +1986,7 @@
             }
           ],
           "x-unit": "%",
-          "x-unit-strings": true,
-          "description": "Width mode: 100 as recorded, 0 mono, -100 sides swapped Quantity strings are range-checked by the server. (%; accepts quantity strings)"
+          "description": "Width mode: 100 as recorded, 0 mono, -100 sides swapped Quantity strings are range-checked by the server. (%)"
         },
         "pan_left": {
           "anyOf": [
@@ -1997,8 +2001,7 @@
             }
           ],
           "x-unit": "%",
-          "x-unit-strings": true,
-          "description": "Dual mode: where the left input goes (default -100) Quantity strings are range-checked by the server. (%; accepts quantity strings)"
+          "description": "Dual mode: where the left input goes (default -100) Quantity strings are range-checked by the server. (%)"
         },
         "pan_right": {
           "anyOf": [
@@ -2013,8 +2016,7 @@
             }
           ],
           "x-unit": "%",
-          "x-unit-strings": true,
-          "description": "Dual mode: where the right input goes (default 100) Quantity strings are range-checked by the server. (%; accepts quantity strings)"
+          "description": "Dual mode: where the right input goes (default 100) Quantity strings are range-checked by the server. (%)"
         },
         "pan_law": {
           "anyOf": [

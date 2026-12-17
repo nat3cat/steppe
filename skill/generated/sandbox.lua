@@ -377,7 +377,7 @@ q = nil
 ---@field sample_rate? number|string Quantity strings are range-checked by the server.
 ---@field block_size? integer
 ---@field tempo? number|string Quantity strings are range-checked by the server.
----@field meter? string
+---@field meter? string meter like 3/4
 ---@field tail_limit_s? number
 
 ---@class Steppe.session_set_result

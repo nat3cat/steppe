@@ -30,7 +30,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `before` | object |  |  |  | A/B: one of version, branch, render |
 | `before.version` | integer |  | 0.0.. |  |  |
 | `before.branch` | string |  |  |  |  |
-| `before.render` | string |  |  |  |  |
+| `before.render` | string |  |  |  | Matches `^rd_[0-9]+$`. |
 | `gap_s` | number |  | 0.0..5.0 | 0.5 |  |
 | `tail_s` | number |  | 0.0..10.0 | 0.0 |  |
 | `preview` | boolean |  |  | true | false: float WAV |
@@ -146,10 +146,10 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `metadata.artist` | string |  |  |  |  |
 | `metadata.album` | string |  |  |  |  |
 | `metadata.track_number` | integer |  | 1.0..9999.0 |  |  |
-| `metadata.date` | string |  |  |  |  |
+| `metadata.date` | string |  |  |  | YYYY or YYYY-MM-DD |
 | `metadata.genre` | string |  |  |  |  |
 | `metadata.comment` | string |  |  |  |  |
-| `metadata.isrc` | string |  |  |  |  |
+| `metadata.isrc` | string |  |  |  | a 12-character ISRC like USRC17607839 |
 | `metadata.cover` | string |  |  |  | A PNG or JPEG of at most 10 MiB, relative to the project folder |
 | `metadata.bwf` | boolean |  |  |  | WAV: a BWF bext chunk (v2) with time reference and loudness |
 | `metadata.markers` | boolean |  |  |  | WAV cue points / AIFF markers for the markers and regions in the file's range |
@@ -321,10 +321,10 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `metadata.artist` | string |  |  |  |  |
 | `metadata.album` | string |  |  |  |  |
 | `metadata.track_number` | integer |  | 1.0..9999.0 |  |  |
-| `metadata.date` | string |  |  |  |  |
+| `metadata.date` | string |  |  |  | YYYY or YYYY-MM-DD |
 | `metadata.genre` | string |  |  |  |  |
 | `metadata.comment` | string |  |  |  |  |
-| `metadata.isrc` | string |  |  |  |  |
+| `metadata.isrc` | string |  |  |  | a 12-character ISRC like USRC17607839 |
 | `metadata.cover` | string |  |  |  | A PNG or JPEG of at most 10 MiB, relative to the project folder |
 | `metadata.bwf` | boolean |  |  |  | WAV: a BWF bext chunk (v2) with time reference and loudness |
 | `metadata.markers` | boolean |  |  |  | WAV cue points / AIFF markers for the markers and regions in the file's range |
@@ -695,7 +695,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `command` | string |  |  |  |  |
+| `command` | string |  |  |  | render.mix, render.stems or render.regions |
 | `args` | value |  |  |  |  |
 | `label` | string |  |  |  |  |
 
@@ -1042,10 +1042,10 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `metadata.artist` | string |  |  |  |  |
 | `metadata.album` | string |  |  |  |  |
 | `metadata.track_number` | integer |  | 1.0..9999.0 |  |  |
-| `metadata.date` | string |  |  |  |  |
+| `metadata.date` | string |  |  |  | YYYY or YYYY-MM-DD |
 | `metadata.genre` | string |  |  |  |  |
 | `metadata.comment` | string |  |  |  |  |
-| `metadata.isrc` | string |  |  |  |  |
+| `metadata.isrc` | string |  |  |  | a 12-character ISRC like USRC17607839 |
 | `metadata.cover` | string |  |  |  | A PNG or JPEG of at most 10 MiB, relative to the project folder |
 | `metadata.bwf` | boolean |  |  |  | WAV: a BWF bext chunk (v2) with time reference and loudness |
 | `metadata.markers` | boolean |  |  |  | WAV cue points / AIFF markers for the markers and regions in the file's range |
@@ -1211,10 +1211,10 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `metadata.artist` | string |  |  |  |  |
 | `metadata.album` | string |  |  |  |  |
 | `metadata.track_number` | integer |  | 1.0..9999.0 |  |  |
-| `metadata.date` | string |  |  |  |  |
+| `metadata.date` | string |  |  |  | YYYY or YYYY-MM-DD |
 | `metadata.genre` | string |  |  |  |  |
 | `metadata.comment` | string |  |  |  |  |
-| `metadata.isrc` | string |  |  |  |  |
+| `metadata.isrc` | string |  |  |  | a 12-character ISRC like USRC17607839 |
 | `metadata.cover` | string |  |  |  | A PNG or JPEG of at most 10 MiB, relative to the project folder |
 | `metadata.bwf` | boolean |  |  |  | WAV: a BWF bext chunk (v2) with time reference and loudness |
 | `metadata.markers` | boolean |  |  |  | WAV cue points / AIFF markers for the markers and regions in the file's range |
@@ -1337,10 +1337,10 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `metadata.artist` | string |  |  |  |  |
 | `metadata.album` | string |  |  |  |  |
 | `metadata.track_number` | integer |  | 1.0..9999.0 |  |  |
-| `metadata.date` | string |  |  |  |  |
+| `metadata.date` | string |  |  |  | YYYY or YYYY-MM-DD |
 | `metadata.genre` | string |  |  |  |  |
 | `metadata.comment` | string |  |  |  |  |
-| `metadata.isrc` | string |  |  |  |  |
+| `metadata.isrc` | string |  |  |  | a 12-character ISRC like USRC17607839 |
 | `metadata.cover` | string |  |  |  | A PNG or JPEG of at most 10 MiB, relative to the project folder |
 | `metadata.bwf` | boolean |  |  |  | WAV: a BWF bext chunk (v2) with time reference and loudness |
 | `metadata.markers` | boolean |  |  |  | WAV cue points / AIFF markers for the markers and regions in the file's range |

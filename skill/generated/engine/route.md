@@ -21,11 +21,11 @@ Kind: `edit`. Exposure: `mcp-tool`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `from` | string or object |  |  |  |  |
-| `from.module` | string |  |  |  |  |
-| `from.track` | string |  |  |  |  |
+| `from.module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
+| `from.track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `to` | string or object |  |  |  |  |
-| `to.module` | string |  |  |  |  |
-| `to.track` | string |  |  |  |  |
+| `to.module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
+| `to.track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `to_midi` | string |  |  |  | Exact hardware MIDI output name; requires midi: {} and replaces to/fx. |
 | `midi` | object |  |  |  | MIDI send routing; {} means every channel unchanged. Channel values 0..16: from 0 = all, to 0 = original. |
 | `midi.from_channel` | integer |  | 0.0..16.0 | 0 |  |
@@ -173,7 +173,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `route` | string |  |  |  |  |
+| `route` | string |  |  |  | Matches `^sd_[0-9]+$`. |
 
 ### Result
 
@@ -237,7 +237,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `route` | string |  |  |  |  |
+| `route` | string |  |  |  | Matches `^sd_[0-9]+$`. |
 | `param` | string |  |  |  |  |
 
 ### Result
@@ -290,7 +290,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `route` | string |  |  |  |  |
+| `route` | string |  |  |  | Matches `^sd_[0-9]+$`. |
 | `param` | string |  |  |  | The control: volume, pan, mute, phase_invert, mono, tap:post_fader, tap:pre_fader, tap:pre_fx |
 | `midi` | object |  |  |  |  |
 | `midi.kind` | string |  |  |  | One of: cc, note, pitch_bend, program. |
@@ -543,7 +543,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `mode` | string |  |  | "audio" |  |
+| `mode` | string |  |  | "audio" | Matches `^(audio\|midi\|hardware_midi)$`. |
 
 ### Result
 
@@ -638,11 +638,11 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `route` | string |  |  |  | Route id, e.g. "sd_1". |
 | `from` | string or object |  |  |  |  |
-| `from.module` | string |  |  |  |  |
-| `from.track` | string |  |  |  |  |
+| `from.module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
+| `from.track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `to` | string or object |  |  |  |  |
-| `to.module` | string |  |  |  |  |
-| `to.track` | string |  |  |  |  |
+| `to.module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
+| `to.track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `to_midi` | string |  |  |  | Exact hardware MIDI output name; requires midi: {} and replaces to/fx. |
 | `midi` | object |  |  |  | MIDI send routing; {} means every channel unchanged. Channel values 0..16: from 0 = all, to 0 = original. |
 | `midi.from_channel` | integer |  | 0.0..16.0 | 0 |  |

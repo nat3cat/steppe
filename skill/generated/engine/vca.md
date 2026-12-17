@@ -20,7 +20,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `group` | string |  |  |  |  |
+| `group` | string |  |  |  | Matches `^gr_[0-9]+$`. |
 | `volume_db` | number or string | dB | -150.0..12.0 |  | Quantity strings are range-checked by the server. |
 | `mute` | boolean |  |  |  |  |
 | `solo` | boolean |  |  |  |  |
@@ -83,7 +83,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `group` | string |  |  |  |  |
+| `group` | string |  |  |  | Matches `^gr_[0-9]+$`. |
 
 ### Result
 
@@ -147,7 +147,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `group` | string |  |  |  |  |
+| `group` | string |  |  |  | Matches `^gr_[0-9]+$`. |
 | `param` | string |  |  |  |  |
 
 ### Result
@@ -200,7 +200,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `group` | string |  |  |  |  |
+| `group` | string |  |  |  | Matches `^gr_[0-9]+$`. |
 | `param` | string |  |  |  | The control: volume, mute, solo |
 | `midi` | object |  |  |  |  |
 | `midi.kind` | string |  |  |  | One of: cc, note, pitch_bend, program. |
@@ -280,7 +280,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `group` | string |  |  |  |  |
+| `group` | string |  |  |  | Matches `^gr_[0-9]+$`. |
 | `tracks` | array |  |  |  |  |
 | `vcas` | array |  |  |  |  |
 
@@ -342,7 +342,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `group` | string |  |  |  |  |
+| `group` | string |  |  |  | Matches `^gr_[0-9]+$`. |
 
 ### Result
 
@@ -400,7 +400,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `group` | string |  |  |  |  |
+| `group` | string |  |  |  | Matches `^gr_[0-9]+$`. |
 | `volume_db` | number or string | dB | -150.0..12.0 |  | Quantity strings are range-checked by the server. |
 | `mute` | boolean |  |  |  |  |
 | `solo` | boolean |  |  |  |  |

@@ -305,342 +305,21 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 ### Result
 
-```json
-{
-  "type": "object",
-  "title": "comp_result",
-  "properties": {
-    "pieces": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "title": "comp_piece",
-        "properties": {
-          "item": {
-            "type": "string"
-          },
-          "from": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:beats|qn))?\\s*$"
-              }
-            ],
-            "x-unit": "beats",
-            "x-unit-strings": true,
-            "description": "Quantity strings are range-checked by the server."
-          },
-          "to": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:beats|qn))?\\s*$"
-              }
-            ],
-            "x-unit": "beats",
-            "x-unit-strings": true,
-            "description": "Quantity strings are range-checked by the server."
-          },
-          "take": {
-            "type": "string"
-          },
-          "index": {
-            "type": "integer"
-          },
-          "name": {
-            "type": "string"
-          },
-          "fade_in": {
-            "type": "number",
-            "description": "Seconds."
-          },
-          "fade_out": {
-            "type": "number",
-            "description": "Seconds."
-          },
-          "fade_in_shape": {
-            "type": "string",
-            "enum": ["cos", "linear"]
-          },
-          "fade_out_shape": {
-            "type": "string",
-            "enum": ["cos", "linear"]
-          }
-        },
-        "required": [
-          "item",
-          "from",
-          "to",
-          "take",
-          "index",
-          "name",
-          "fade_in",
-          "fade_out",
-          "fade_in_shape",
-          "fade_out_shape"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "crossfade": {
-      "type": "number",
-      "description": "Seconds."
-    },
-    "crossfade_shape": {
-      "type": "string",
-      "enum": ["cos", "linear"]
-    },
-    "uniform": {
-      "type": "boolean"
-    },
-    "differing_seams": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "title": "comp_seam",
-        "properties": {
-          "seam": {
-            "type": "integer",
-            "description": "0: between the first two pieces."
-          },
-          "at": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:beats|qn))?\\s*$"
-              }
-            ],
-            "x-unit": "beats",
-            "x-unit-strings": true,
-            "description": "Quantity strings are range-checked by the server."
-          },
-          "left": {
-            "type": "string"
-          },
-          "right": {
-            "type": "string"
-          },
-          "crossfade": {
-            "type": "number",
-            "description": "This seam's own crossfade, seconds."
-          },
-          "crossfade_shape": {
-            "type": "string",
-            "enum": ["cos", "linear"]
-          }
-        },
-        "required": ["seam", "at", "left", "right", "crossfade", "crossfade_shape"],
-        "additionalProperties": false
-      }
-    },
-    "members": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "title": "comp_member",
-        "properties": {
-          "track": {
-            "type": "string"
-          },
-          "pieces": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "title": "comp_piece",
-              "properties": {
-                "item": {
-                  "type": "string"
-                },
-                "from": {
-                  "anyOf": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "string",
-                      "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:beats|qn))?\\s*$"
-                    }
-                  ],
-                  "x-unit": "beats",
-                  "x-unit-strings": true,
-                  "description": "Quantity strings are range-checked by the server."
-                },
-                "to": {
-                  "anyOf": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "string",
-                      "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:beats|qn))?\\s*$"
-                    }
-                  ],
-                  "x-unit": "beats",
-                  "x-unit-strings": true,
-                  "description": "Quantity strings are range-checked by the server."
-                },
-                "take": {
-                  "type": "string"
-                },
-                "index": {
-                  "type": "integer"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "fade_in": {
-                  "type": "number",
-                  "description": "Seconds."
-                },
-                "fade_out": {
-                  "type": "number",
-                  "description": "Seconds."
-                },
-                "fade_in_shape": {
-                  "type": "string",
-                  "enum": ["cos", "linear"]
-                },
-                "fade_out_shape": {
-                  "type": "string",
-                  "enum": ["cos", "linear"]
-                }
-              },
-              "required": [
-                "item",
-                "from",
-                "to",
-                "take",
-                "index",
-                "name",
-                "fade_in",
-                "fade_out",
-                "fade_in_shape",
-                "fade_out_shape"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "crossfade": {
-            "type": "number",
-            "description": "Seconds."
-          },
-          "crossfade_shape": {
-            "type": "string",
-            "enum": ["cos", "linear"]
-          },
-          "uniform": {
-            "type": "boolean"
-          },
-          "differing_seams": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "title": "comp_seam",
-              "properties": {
-                "seam": {
-                  "type": "integer",
-                  "description": "0: between the first two pieces."
-                },
-                "at": {
-                  "anyOf": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "string",
-                      "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:beats|qn))?\\s*$"
-                    }
-                  ],
-                  "x-unit": "beats",
-                  "x-unit-strings": true,
-                  "description": "Quantity strings are range-checked by the server."
-                },
-                "left": {
-                  "type": "string"
-                },
-                "right": {
-                  "type": "string"
-                },
-                "crossfade": {
-                  "type": "number",
-                  "description": "This seam's own crossfade, seconds."
-                },
-                "crossfade_shape": {
-                  "type": "string",
-                  "enum": ["cos", "linear"]
-                }
-              },
-              "required": ["seam", "at", "left", "right", "crossfade", "crossfade_shape"],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "track",
-          "pieces",
-          "crossfade",
-          "crossfade_shape",
-          "uniform",
-          "differing_seams"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "differing_members": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "skipped_tracks": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "title": "comp_skipped",
-        "properties": {
-          "track": {
-            "type": "string"
-          },
-          "reason": {
-            "type": "string",
-            "enum": ["no_item", "one_take"],
-            "description": "no_item: the track has no item over the comp. one_take: its items over the comp have one take each, so there is nothing to comp; they are left as they are."
-          }
-        },
-        "required": ["track", "reason"],
-        "additionalProperties": false
-      }
-    },
-    "warnings": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    }
-  },
-  "required": [
-    "pieces",
-    "crossfade",
-    "crossfade_shape",
-    "uniform",
-    "differing_seams",
-    "members",
-    "differing_members",
-    "skipped_tracks"
-  ],
-  "additionalProperties": false
-}
+The result schema is 9 KB, so this lists its top-level fields. Every nested field: [`take.comp@1` in `take.results.md`](take.results.md#takecomp1). The exact JSON Schema: `registry.describe {command: "take.comp@1"}` or `registry --markdown`.
 
-```
+**`comp_result`** (object)
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `pieces` | array of object | yes |  |
+| `crossfade` | number | yes | Seconds. |
+| `crossfade_shape` | string | yes | One of: cos, linear. |
+| `uniform` | boolean | yes |  |
+| `differing_seams` | array of object | yes |  |
+| `members` | array of object | yes |  |
+| `differing_members` | array of string | yes |  |
+| `skipped_tracks` | array of object | yes |  |
+| `warnings` | array of object |  |  |
 
 ### Errors
 
@@ -707,342 +386,21 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 ### Result
 
-```json
-{
-  "type": "object",
-  "title": "comp_result",
-  "properties": {
-    "pieces": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "title": "comp_piece",
-        "properties": {
-          "item": {
-            "type": "string"
-          },
-          "from": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:beats|qn))?\\s*$"
-              }
-            ],
-            "x-unit": "beats",
-            "x-unit-strings": true,
-            "description": "Quantity strings are range-checked by the server."
-          },
-          "to": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:beats|qn))?\\s*$"
-              }
-            ],
-            "x-unit": "beats",
-            "x-unit-strings": true,
-            "description": "Quantity strings are range-checked by the server."
-          },
-          "take": {
-            "type": "string"
-          },
-          "index": {
-            "type": "integer"
-          },
-          "name": {
-            "type": "string"
-          },
-          "fade_in": {
-            "type": "number",
-            "description": "Seconds."
-          },
-          "fade_out": {
-            "type": "number",
-            "description": "Seconds."
-          },
-          "fade_in_shape": {
-            "type": "string",
-            "enum": ["cos", "linear"]
-          },
-          "fade_out_shape": {
-            "type": "string",
-            "enum": ["cos", "linear"]
-          }
-        },
-        "required": [
-          "item",
-          "from",
-          "to",
-          "take",
-          "index",
-          "name",
-          "fade_in",
-          "fade_out",
-          "fade_in_shape",
-          "fade_out_shape"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "crossfade": {
-      "type": "number",
-      "description": "Seconds."
-    },
-    "crossfade_shape": {
-      "type": "string",
-      "enum": ["cos", "linear"]
-    },
-    "uniform": {
-      "type": "boolean"
-    },
-    "differing_seams": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "title": "comp_seam",
-        "properties": {
-          "seam": {
-            "type": "integer",
-            "description": "0: between the first two pieces."
-          },
-          "at": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:beats|qn))?\\s*$"
-              }
-            ],
-            "x-unit": "beats",
-            "x-unit-strings": true,
-            "description": "Quantity strings are range-checked by the server."
-          },
-          "left": {
-            "type": "string"
-          },
-          "right": {
-            "type": "string"
-          },
-          "crossfade": {
-            "type": "number",
-            "description": "This seam's own crossfade, seconds."
-          },
-          "crossfade_shape": {
-            "type": "string",
-            "enum": ["cos", "linear"]
-          }
-        },
-        "required": ["seam", "at", "left", "right", "crossfade", "crossfade_shape"],
-        "additionalProperties": false
-      }
-    },
-    "members": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "title": "comp_member",
-        "properties": {
-          "track": {
-            "type": "string"
-          },
-          "pieces": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "title": "comp_piece",
-              "properties": {
-                "item": {
-                  "type": "string"
-                },
-                "from": {
-                  "anyOf": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "string",
-                      "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:beats|qn))?\\s*$"
-                    }
-                  ],
-                  "x-unit": "beats",
-                  "x-unit-strings": true,
-                  "description": "Quantity strings are range-checked by the server."
-                },
-                "to": {
-                  "anyOf": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "string",
-                      "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:beats|qn))?\\s*$"
-                    }
-                  ],
-                  "x-unit": "beats",
-                  "x-unit-strings": true,
-                  "description": "Quantity strings are range-checked by the server."
-                },
-                "take": {
-                  "type": "string"
-                },
-                "index": {
-                  "type": "integer"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "fade_in": {
-                  "type": "number",
-                  "description": "Seconds."
-                },
-                "fade_out": {
-                  "type": "number",
-                  "description": "Seconds."
-                },
-                "fade_in_shape": {
-                  "type": "string",
-                  "enum": ["cos", "linear"]
-                },
-                "fade_out_shape": {
-                  "type": "string",
-                  "enum": ["cos", "linear"]
-                }
-              },
-              "required": [
-                "item",
-                "from",
-                "to",
-                "take",
-                "index",
-                "name",
-                "fade_in",
-                "fade_out",
-                "fade_in_shape",
-                "fade_out_shape"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "crossfade": {
-            "type": "number",
-            "description": "Seconds."
-          },
-          "crossfade_shape": {
-            "type": "string",
-            "enum": ["cos", "linear"]
-          },
-          "uniform": {
-            "type": "boolean"
-          },
-          "differing_seams": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "title": "comp_seam",
-              "properties": {
-                "seam": {
-                  "type": "integer",
-                  "description": "0: between the first two pieces."
-                },
-                "at": {
-                  "anyOf": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "string",
-                      "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:beats|qn))?\\s*$"
-                    }
-                  ],
-                  "x-unit": "beats",
-                  "x-unit-strings": true,
-                  "description": "Quantity strings are range-checked by the server."
-                },
-                "left": {
-                  "type": "string"
-                },
-                "right": {
-                  "type": "string"
-                },
-                "crossfade": {
-                  "type": "number",
-                  "description": "This seam's own crossfade, seconds."
-                },
-                "crossfade_shape": {
-                  "type": "string",
-                  "enum": ["cos", "linear"]
-                }
-              },
-              "required": ["seam", "at", "left", "right", "crossfade", "crossfade_shape"],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "track",
-          "pieces",
-          "crossfade",
-          "crossfade_shape",
-          "uniform",
-          "differing_seams"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "differing_members": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "skipped_tracks": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "title": "comp_skipped",
-        "properties": {
-          "track": {
-            "type": "string"
-          },
-          "reason": {
-            "type": "string",
-            "enum": ["no_item", "one_take"],
-            "description": "no_item: the track has no item over the comp. one_take: its items over the comp have one take each, so there is nothing to comp; they are left as they are."
-          }
-        },
-        "required": ["track", "reason"],
-        "additionalProperties": false
-      }
-    },
-    "warnings": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    }
-  },
-  "required": [
-    "pieces",
-    "crossfade",
-    "crossfade_shape",
-    "uniform",
-    "differing_seams",
-    "members",
-    "differing_members",
-    "skipped_tracks"
-  ],
-  "additionalProperties": false
-}
+The result schema is 9 KB, so this lists its top-level fields. Every nested field: [`take.comp.get@1` in `take.results.md`](take.results.md#takecompget1). The exact JSON Schema: `registry.describe {command: "take.comp.get@1"}` or `registry --markdown`.
 
-```
+**`comp_result`** (object)
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `pieces` | array of object | yes |  |
+| `crossfade` | number | yes | Seconds. |
+| `crossfade_shape` | string | yes | One of: cos, linear. |
+| `uniform` | boolean | yes |  |
+| `differing_seams` | array of object | yes |  |
+| `members` | array of object | yes |  |
+| `differing_members` | array of string | yes |  |
+| `skipped_tracks` | array of object | yes |  |
+| `warnings` | array of object |  |  |
 
 ### Examples
 
@@ -1213,7 +571,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `take` | string |  |  |  |  |
+| `take` | string |  |  |  | Matches `^tk_[0-9]+$`. |
 | `positions` | array |  |  |  |  |
 | `source_hash` | string |  |  | "" |  |
 | `algorithm` | string |  |  | "manual" |  |
@@ -1609,7 +967,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `take` | string |  |  |  |  |
+| `take` | string |  |  |  | Matches `^tk_[0-9]+$`. |
 | `source_pos` | number |  |  |  |  |
 | `item_pos` | number |  | 0.0.. |  |  |
 
@@ -1676,7 +1034,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `take` | string |  |  |  |  |
+| `take` | string |  |  |  | Matches `^tk_[0-9]+$`. |
 | `index` | integer |  |  |  |  |
 | `item_pos` | number |  | 0.0.. |  |  |
 
@@ -1726,7 +1084,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `take` | string |  |  |  |  |
+| `take` | string |  |  |  | Matches `^tk_[0-9]+$`. |
 | `index` | integer |  |  |  |  |
 
 ### Result

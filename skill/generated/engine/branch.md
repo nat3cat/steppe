@@ -20,8 +20,8 @@ Kind: `action`. Exposure: `mcp-tool`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `name` | string |  |  |  |  |
-| `from` | string |  |  |  |  |
+| `name` | string |  |  |  | a branch name like agent/claude/darker |
+| `from` | string |  |  |  | a branch name like agent/claude/darker |
 | `version` | integer |  | 1.0.. |  | Start at this version of the current branch's history (history.list; a render result's version) instead of a head |
 | `switch` | boolean |  |  | true |  |
 
@@ -84,7 +84,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `name` | string |  |  |  |  |
+| `name` | string |  |  |  | a branch name like agent/claude/darker |
 
 ### Result
 
@@ -135,8 +135,8 @@ Kind: `query`. Exposure: `mcp-tool`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `a` | string |  |  |  |  |
-| `b` | string |  |  |  |  |
+| `a` | string |  |  |  | a branch name like agent/claude/darker |
+| `b` | string |  |  |  | a branch name like agent/claude/darker |
 
 ### Result
 
@@ -275,8 +275,8 @@ Kind: `action`. Exposure: `mcp-tool`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `from` | string |  |  |  |  |
-| `into` | string |  |  |  |  |
+| `from` | string |  |  |  | a branch name like agent/claude/darker |
+| `into` | string |  |  |  | a branch name like agent/claude/darker |
 
 ### Result
 
@@ -396,7 +396,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `name` | string |  |  |  |  |
+| `name` | string |  |  |  | a branch name like agent/claude/darker |
 
 ### Result
 

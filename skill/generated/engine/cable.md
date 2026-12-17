@@ -20,8 +20,8 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `from` | string |  |  |  |  |
-| `to` | string |  |  |  |  |
+| `from` | string |  |  |  | a module's port or knob: "mo_3.out" |
+| `to` | string |  |  |  | a module's port or knob: "mo_3.out" |
 | `amount` | number |  |  |  |  |
 | `color` | string |  |  |  |  |
 
@@ -93,9 +93,9 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `cable` | string |  |  |  |  |
-| `from` | string |  |  |  |  |
-| `to` | string |  |  |  |  |
+| `cable` | string |  |  |  | Matches `^cb_[0-9]+$`. |
+| `from` | string |  |  |  | a module's port or knob: "mo_3.out" |
+| `to` | string |  |  |  | a module's port or knob: "mo_3.out" |
 
 ### Result
 
@@ -151,7 +151,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `cable` | string |  |  |  |  |
+| `cable` | string |  |  |  | Matches `^cb_[0-9]+$`. |
 | `amount` | number |  |  |  |  |
 | `color` | string |  |  |  |  |
 

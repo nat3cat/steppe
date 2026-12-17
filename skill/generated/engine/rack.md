@@ -20,7 +20,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
+| `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `name` | string |  |  |  |  |
 
 ### Result
@@ -89,7 +89,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `rack` | string |  |  |  |  |
+| `rack` | string |  |  |  | Matches `^rk_[0-9]+$`. |
 | `modules` | array |  |  |  |  |
 | `x` | number |  | -1e+06..1e+06 |  |  |
 | `y` | number |  | -1e+06..1e+06 |  |  |
@@ -152,9 +152,9 @@ Kind: `action`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `async` | boolean |  |  | false |  |
 | `rack` | string |  |  |  | Rack id |
-| `pitch` | string |  |  |  |  |
-| `gate` | string |  |  |  |  |
-| `velocity` | string |  |  |  |  |
+| `pitch` | string |  |  |  | an output port |
+| `gate` | string |  |  |  | an output port |
+| `velocity` | string |  |  |  | an output port |
 | `track` | string |  |  |  | Track id |
 | `beats` | number |  | 0.25..1024.0 |  |  |
 | `from_beat` | number |  | 0.0.. |  |  |
@@ -208,38 +208,6 @@ Result:
 
 ```
 
-## `rack.capture.commit@1`
-
-Attach a rack capture's rendered MIDI notes.
-
-
-
-Kind: `edit`. Exposure: `internal`.
-
-### Arguments
-
-| Field | Type | Unit | Range | Default | Description |
-| --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
-| `source` | object |  |  |  |  |
-| `source.sequence` | object |  |  |  | MIDI item: ppq, length (ticks), notes [[start, length, channel, pitch, velocity, off_velocity, turns?]], optional turns [[knob index, amount]] referring to knobs [{key, name, min, max}], controls [[tick, kind, channel, number, value]], sysex [[tick, "F0 .. F7"]] |
-| `source.pooled` | boolean |  |  | false |  |
-| `source.music_base` | object |  |  |  | MIDI item: ppq, length (ticks), notes [[start, length, channel, pitch, velocity, off_velocity, turns?]], optional turns [[knob index, amount]] referring to knobs [{key, name, min, max}], controls [[tick, kind, channel, number, value]], sysex [[tick, "F0 .. F7"]] |
-| `name` | string |  |  |  |  |
-| `at` | number |  | 0.0.. |  |  |
-| `beats` | number |  | 0.25..1024.0 |  |  |
-| `voices` | integer |  | 0.0..16.0 |  |  |
-| `warnings` | array |  |  |  |  |
-
-### Result
-
-```json
-{}
-
-```
-
-### Examples
-
 ## `rack.get@1`
 
 A rack's modules with their changed knobs, cables, Outs and problems.
@@ -252,8 +220,8 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `rack` | string |  |  |  |  |
-| `detail` | string |  |  |  |  |
+| `rack` | string |  |  |  | Matches `^rk_[0-9]+$`. |
+| `detail` | string |  |  |  | Matches `^(brief\|full)$`. |
 
 ### Result
 
@@ -309,7 +277,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `rack` | string |  |  |  |  |
+| `rack` | string |  |  |  | Matches `^rk_[0-9]+$`. |
 
 ### Result
 
@@ -421,7 +389,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `rack` | string |  |  |  |  |
+| `rack` | string |  |  |  | Matches `^rk_[0-9]+$`. |
 | `x` | number |  | -1e+06..1e+06 |  |  |
 | `y` | number |  | -1e+06..1e+06 |  |  |
 
@@ -478,7 +446,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `rack` | string |  |  |  |  |
+| `rack` | string |  |  |  | Matches `^rk_[0-9]+$`. |
 | `modules` | value |  |  |  |  |
 | `cables` | array |  |  |  |  |
 | `x` | number |  | -1e+06..1e+06 |  |  |
@@ -690,12 +658,12 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `rack` | string |  |  |  |  |
+| `rack` | string |  |  |  | Matches `^rk_[0-9]+$`. |
 | `name` | string |  |  |  |  |
 | `path` | string |  |  |  |  |
 | `x` | number |  | -1e+06..1e+06 |  |  |
 | `y` | number |  | -1e+06..1e+06 |  |  |
-| `io` | string |  |  |  |  |
+| `io` | string |  |  |  | Matches `^(join\|add)$`. |
 
 ### Result
 
@@ -747,7 +715,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `rack` | string |  |  |  |  |
+| `rack` | string |  |  |  | Matches `^rk_[0-9]+$`. |
 | `name` | string |  |  |  |  |
 | `modules` | array |  |  |  |  |
 | `description` | string |  |  |  |  |
@@ -856,7 +824,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `rack` | string |  |  |  |  |
+| `rack` | string |  |  |  | Matches `^rk_[0-9]+$`. |
 
 ### Result
 
@@ -895,9 +863,9 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `rack` | string |  |  |  |  |
+| `rack` | string |  |  |  | Matches `^rk_[0-9]+$`. |
 | `name` | string |  |  |  |  |
-| `track` | string |  |  |  |  |
+| `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 
 ### Result
 

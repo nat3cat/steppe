@@ -72,7 +72,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `bar` | integer |  | 1.0.. |  |  |
-| `meter` | string |  |  |  |  |
+| `meter` | string |  |  |  | N/D |
 
 ### Result
 

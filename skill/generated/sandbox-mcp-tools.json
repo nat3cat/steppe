@@ -297,8 +297,7 @@
             }
           ],
           "x-unit": "dB",
-          "x-unit-strings": true,
-          "description": "Quantity strings are range-checked by the server. (dB; accepts quantity strings)",
+          "description": "Quantity strings are range-checked by the server. (dB)",
           "default": -12.0
         },
         "frequency_hz": {
@@ -314,8 +313,7 @@
             }
           ],
           "x-unit": "Hz",
-          "x-unit-strings": true,
-          "description": "Quantity strings are range-checked by the server. (Hz; accepts quantity strings)",
+          "description": "Quantity strings are range-checked by the server. (Hz)",
           "default": 1000.0
         },
         "seconds": {
@@ -556,8 +554,7 @@
             }
           ],
           "x-unit": "dB",
-          "x-unit-strings": true,
-          "description": "Quantity strings are range-checked by the server. (dB; accepts quantity strings)",
+          "description": "Quantity strings are range-checked by the server. (dB)",
           "default": -12.0
         },
         "frequency_hz": {
@@ -573,8 +570,7 @@
             }
           ],
           "x-unit": "Hz",
-          "x-unit-strings": true,
-          "description": "Quantity strings are range-checked by the server. (Hz; accepts quantity strings)",
+          "description": "Quantity strings are range-checked by the server. (Hz)",
           "default": 1000.0
         },
         "seconds": {
@@ -596,8 +592,7 @@
             }
           ],
           "x-unit": "Hz",
-          "x-unit-strings": true,
-          "description": "default: the session's or project's rate Quantity strings are range-checked by the server. (Hz; accepts quantity strings)"
+          "description": "default: the session's or project's rate Quantity strings are range-checked by the server. (Hz)"
         },
         "save": {
           "type": "boolean",
@@ -1126,8 +1121,7 @@
             }
           ],
           "x-unit": "bpm",
-          "x-unit-strings": true,
-          "description": "Quantity strings are range-checked by the server. (bpm; accepts quantity strings)"
+          "description": "Quantity strings are range-checked by the server. (bpm)"
         },
         "tail_s": {
           "type": "number",
@@ -1216,8 +1210,7 @@
             }
           ],
           "x-unit": "Hz",
-          "x-unit-strings": true,
-          "description": "Quantity strings are range-checked by the server. (Hz; accepts quantity strings)"
+          "description": "Quantity strings are range-checked by the server. (Hz)"
         },
         "block_size": {
           "type": "integer",
@@ -1237,12 +1230,12 @@
             }
           ],
           "x-unit": "bpm",
-          "x-unit-strings": true,
-          "description": "Quantity strings are range-checked by the server. (bpm; accepts quantity strings)"
+          "description": "Quantity strings are range-checked by the server. (bpm)"
         },
         "meter": {
           "type": "string",
-          "pattern": "^[0-9]+/[0-9]+$"
+          "pattern": "^[0-9]+/[0-9]+$",
+          "description": "meter like 3/4"
         },
         "tail_limit_s": {
           "type": "number",

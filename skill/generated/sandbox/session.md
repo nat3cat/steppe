@@ -135,7 +135,7 @@ Kind: `edit`. Exposure: `mcp-tool`.
 | `sample_rate` | number or string | Hz | 8000.0..384000.0 |  | Quantity strings are range-checked by the server. |
 | `block_size` | integer |  | 1.0..8192.0 |  |  |
 | `tempo` | number or string | bpm | 1.0..999.0 |  | Quantity strings are range-checked by the server. |
-| `meter` | string |  |  |  |  |
+| `meter` | string |  |  |  | meter like 3/4 |
 | `tail_limit_s` | number |  | 0.0..60.0 |  |  |
 
 ### Result

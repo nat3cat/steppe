@@ -102,7 +102,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
+| `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `at` | number |  | 0.0.. |  |  |
 
 ### Result
@@ -295,7 +295,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
+| `track` | string |  |  |  | Matches `^[a-z]{2}_[0-9]+$`. |
 | `job` | boolean |  |  | false |  |
 
 ### Result
@@ -336,47 +336,6 @@ Result:
 
 ```
 
-## `track.freeze.commit@1`
-
-Attach a verified freeze artifact as one replayable edit.
-
-
-
-Kind: `edit`. Exposure: `internal`.
-
-### Arguments
-
-| Field | Type | Unit | Range | Default | Description |
-| --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
-| `expected` | string |  |  |  |  |
-| `media` | object |  |  |  |  |
-| `media.path` | string |  |  |  |  |
-| `media.hash` | string |  |  |  |  |
-| `media.format` | string |  |  |  |  |
-| `media.sample_rate` | number |  | 0.0.. |  |  |
-| `media.channels` | integer |  | 0.0.. |  |  |
-| `media.frames` | integer |  | 0.0.. |  |  |
-| `freeze` | object |  |  |  |  |
-| `freeze.source` | string |  |  |  |  |
-| `freeze.content_frames` | integer |  | 1.0..268435456.0 |  |  |
-| `freeze.tail_frames` | integer |  | 0.0..268435456.0 |  |  |
-| `freeze.latency_frames` | integer |  | 0.0..268435456.0 |  |  |
-| `freeze.dependency_hash` | string |  |  |  |  |
-| `states` | array |  |  |  |  |
-| `states[].fx` | string |  |  |  |  |
-| `states[].value` | object |  |  |  |  |
-| `states[].blob` | string |  |  |  |  |
-
-### Result
-
-```json
-{}
-
-```
-
-### Examples
-
 ## `track.learn.list@1`
 
 List the MIDI controller bindings of track controls.
@@ -389,7 +348,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
+| `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 
 ### Result
 
@@ -453,7 +412,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
+| `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `param` | string |  |  |  |  |
 
 ### Result
@@ -506,7 +465,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
+| `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `param` | string |  |  |  | The control: volume, pan, width, pan_left, pan_right, pan_boost, mute, solo, phase_invert, mono, armed, monitor, lane_mute |
 | `midi` | object |  |  |  |  |
 | `midi.kind` | string |  |  |  | One of: cc, note, pitch_bend, program. |
@@ -629,7 +588,8 @@ Kind: `query`. Exposure: `mcp-tool`.
               },
               "dependency_hash": {
                 "type": "string",
-                "pattern": "^sha256:[0-9a-f]{64}$"
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "description": "a SHA-256 dependency hash"
               }
             },
             "required": [
@@ -921,7 +881,7 @@ Kind: `edit`. Exposure: `mcp-tool`.
 | `mute` | boolean |  |  |  |  |
 | `phase_invert` | boolean |  |  |  | Flip the polarity of the main pair (after the FX chain, before the fader) |
 | `mono` | boolean |  |  |  | Sum the main pair to mono (after the FX chain, before the fader and pan): a mono check on the master |
-| `solo` | string |  |  |  |  |
+| `solo` | string |  |  |  | Matches `^(off\|on\|in_place\|defeat)$`. |
 | `armed` | boolean |  |  |  |  |
 | `record_input` | array or null |  |  |  | Hardware audio input; replaces MIDI or rack input. null clears hardware audio only |
 | `record_midi` | string or null |  |  |  | MIDI device; replaces hardware audio or rack input. null clears MIDI only |
@@ -1322,7 +1282,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `name` | string |  |  |  |  |
 | `path` | string |  |  |  |  |
-| `parent` | string |  |  |  |  |
+| `parent` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 
 ### Result
 
@@ -1386,7 +1346,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
+| `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `name` | string |  |  |  |  |
 | `replace` | boolean |  |  | false |  |
 
@@ -1451,7 +1411,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
+| `track` | string |  |  |  | Matches `^[a-z]{2}_[0-9]+$`. |
 
 ### Result
 

@@ -137,8 +137,8 @@ q = nil
 ---@field warnings? table[]
 
 ---@class Steppe.branch_create_args
----@field name string
----@field from? string
+---@field name string a branch name like agent/claude/darker
+---@field from? string a branch name like agent/claude/darker
 ---@field version? integer Start at this version of the current branch's history (history.list; a render result's version) instead of a head
 ---@field switch? boolean (default: true)
 
@@ -147,14 +147,14 @@ q = nil
 ---@field warnings? table[]
 
 ---@class Steppe.branch_delete_args
----@field name string
+---@field name string a branch name like agent/claude/darker
 
 ---@class Steppe.branch_delete_result
 ---@field warnings? table[]
 
 ---@class Steppe.branch_diff_args
----@field a string
----@field b string
+---@field a string a branch name like agent/claude/darker
+---@field b string a branch name like agent/claude/darker
 
 ---@class Steppe.branch_diff_result
 ---@field changes table[]
@@ -166,8 +166,8 @@ q = nil
 ---@field warnings? table[]
 
 ---@class Steppe.branch_merge_args
----@field from string
----@field into? string
+---@field from string a branch name like agent/claude/darker
+---@field into? string a branch name like agent/claude/darker
 
 ---@class Steppe.branch_merge_result
 ---@field fast_forward boolean
@@ -184,22 +184,22 @@ q = nil
 ---@field tail_s? number
 
 ---@class Steppe.branch_switch_args
----@field name string
+---@field name string a branch name like agent/claude/darker
 
 ---@class Steppe.branch_switch_result
 ---@field name string
 ---@field warnings? table[]
 
 ---@class Steppe.cable_add_args
----@field from string
----@field to string
+---@field from string a module's port or knob: "mo_3.out"
+---@field to string a module's port or knob: "mo_3.out"
 ---@field amount? number
 ---@field color? string
 
 ---@class Steppe.cable_remove_args
 ---@field cable? string
----@field from? string
----@field to? string
+---@field from? string a module's port or knob: "mo_3.out"
+---@field to? string a module's port or knob: "mo_3.out"
 
 ---@class Steppe.cable_set_args
 ---@field cable string
@@ -1476,16 +1476,16 @@ q = nil
 ---@class Steppe.music_automate_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
----@field expect_hash? string
+---@field expect_hash? string The recipe_hash from music.get. Refuse if the saved recipe changed.
 ---@field library? string A saved program name instead of source. Choose material with input.
----@field library_hash? string
+---@field library_hash? string the expected hash of the named program
 ---@field env? string An existing lane for a new drawing. id, e.g. "en_1".
 ---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
 ---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
 ---@field name? string Name for a new drawing.
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
----@field expect_part_hash? string
----@field expect_input_hash? string
+---@field expect_part_hash? string part.hash from music.check to guard the selected performance
+---@field expect_input_hash? string input.range_hash from music.check to guard the selected samples
 ---@field input? string Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument.
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
@@ -1503,7 +1503,7 @@ q = nil
 
 ---@class Steppe.music_bring_args
 ---@field dry_run? boolean Check without writing. Set false with expect_hash to carry out the approved plan. (default: true)
----@field expect_hash? string
+---@field expect_hash? string The plan_hash from a successful check of this selection.
 ---@field only? string[] Limit to these instrument keys from a check. Check again with this list before writing.
 ---@field job? boolean Run file and voice checks in a cancellable job. (default: false)
 
@@ -1516,23 +1516,23 @@ q = nil
 ---@class Steppe.music_check_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
----@field expect_hash? string
+---@field expect_hash? string The recipe_hash from music.get. Refuse if the saved recipe changed.
 ---@field edits? string
 ---@field code_lanes? string[] With edits=keep, use the program's version of these MIDI lanes. Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal.
----@field expect_midi_hash? string
+---@field expect_midi_hash? string midi_hash from music.get to guard the current performance
 ---@field library? string A saved program name instead of source. Choose material with input.
----@field library_hash? string
+---@field library_hash? string the expected hash of the named program
 ---@field fx? string A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1".
----@field fx_hash? string
+---@field fx_hash? string Guard fx with the hash returned by music.check.
 ---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
----@field voice_hash? string
+---@field voice_hash? string Guard voice_file with the hash from music.check.
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field env? string An existing lane for a new drawing. id, e.g. "en_1".
 ---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
 ---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
----@field expect_part_hash? string
----@field expect_input_hash? string
+---@field expect_part_hash? string part.hash from music.check to guard the selected performance
+---@field expect_input_hash? string input.range_hash from music.check to guard the selected samples
 ---@field input? string Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument.
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
@@ -1543,11 +1543,12 @@ q = nil
 ---@field include_source? boolean Return the complete program after any patch. (default: false)
 ---@field outline? boolean List the first 1024 strikes and first 1024 MIDI controls separately, or sample the underlying automation lane at 257 beats. (default: false)
 ---@field at? number Trace notes or inspect a curve at this item-relative beat.
+---@field profile? "interactive"|"background"|"extended" Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. Writes always use interactive.
 ---@field job? boolean (default: false)
 
 ---@class Steppe.music_collect_args
 ---@field dry_run? boolean Check without writing. Set false with expect_hash to carry out the approved plan. (default: true)
----@field expect_hash? string
+---@field expect_hash? string The plan_hash from a successful check of this selection.
 ---@field only? string[] Limit to these instrument keys from a check. Check again with this list before writing.
 ---@field include_recordings? boolean Permit copying the complete bound recordings into new instrument files. (default: false)
 ---@field job? boolean Run file and voice checks in a cancellable job. (default: false)
@@ -1562,8 +1563,8 @@ q = nil
 ---@field audio? table
 ---@field material? table
 ---@field midi? table
----@field basis_hash? string
----@field played_hash? string
+---@field basis_hash? string hash of the previous MIDI
+---@field played_hash? string hash of the combined MIDI
 ---@field offset? number
 ---@field anchors? number[]
 ---@field processing? table
@@ -1583,17 +1584,17 @@ q = nil
 ---@class Steppe.music_instrument_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
----@field expect_hash? string
+---@field expect_hash? string The recipe_hash from music.get. Refuse if the saved recipe changed.
 ---@field library? string A saved program name instead of source. Choose material with input.
----@field library_hash? string
+---@field library_hash? string the expected hash of the named program
 ---@field fx? string A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1".
----@field fx_hash? string
+---@field fx_hash? string Guard fx with the hash returned by music.check.
 ---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
----@field voice_hash? string
+---@field voice_hash? string Guard voice_file with the hash from music.check.
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
----@field expect_part_hash? string
----@field expect_input_hash? string
+---@field expect_part_hash? string part.hash from music.check to guard the selected performance
+---@field expect_input_hash? string input.range_hash from music.check to guard the selected samples
 ---@field input? string Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument.
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field target? string (default: "source")
@@ -1609,7 +1610,7 @@ q = nil
 
 ---@class Steppe.music_instrument_commit_args
 ---@field fx string
----@field basis_hash string
+---@field basis_hash string hash of the old sound
 ---@field sound table
 ---@field compatible string[]
 ---@field displaced? table[] (default: [])
@@ -1634,7 +1635,7 @@ q = nil
 ---@field controls? table<string, number>
 ---@field material? boolean Suggest choosing a recording. No binding is saved.
 ---@field uses_part? boolean Default to the selected MIDI part’s length. No notes are saved.
----@field expect_hash? string
+---@field expect_hash? string a program hash from music.library.get
 
 ---@class Steppe.music_list_args
 ---@field track? string Take scores and automation directly on this track. id, e.g. "tr_1".
@@ -1647,23 +1648,23 @@ q = nil
 ---@class Steppe.music_preview_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
----@field expect_hash? string
+---@field expect_hash? string The recipe_hash from music.get. Refuse if the saved recipe changed.
 ---@field edits? string
 ---@field code_lanes? string[] With edits=keep, use the program's version of these MIDI lanes. Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal.
----@field expect_midi_hash? string
+---@field expect_midi_hash? string midi_hash from music.get to guard the current performance
 ---@field library? string A saved program name instead of source. Choose material with input.
----@field library_hash? string
+---@field library_hash? string the expected hash of the named program
 ---@field fx? string A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1".
----@field fx_hash? string
+---@field fx_hash? string Guard fx with the hash returned by music.check.
 ---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
----@field voice_hash? string
+---@field voice_hash? string Guard voice_file with the hash from music.check.
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field env? string An existing lane for a new drawing. id, e.g. "en_1".
 ---@field automation_item? string Regenerate this automation item. id, e.g. "ai_1".
 ---@field cover? boolean Allow an item to mask a varying envelope. Underlying points remain intact. (default: false)
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
----@field expect_part_hash? string
----@field expect_input_hash? string
+---@field expect_part_hash? string part.hash from music.check to guard the selected performance
+---@field expect_input_hash? string input.range_hash from music.check to guard the selected samples
 ---@field input? string Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument.
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field new_track? boolean Use a new channel for this performance. (default: false)
@@ -1688,6 +1689,7 @@ q = nil
 ---@field include_audio? boolean
 ---@field loop? boolean Repeat an in-memory audition until stopped or replaced. (default: false)
 ---@field play? boolean Audition in memory on the running device. No file or inline data. (default: false)
+---@field profile? "interactive"|"background"|"extended" Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. Writes always use interactive.
 ---@field job? boolean (default: false)
 
 ---@class Steppe.music_revise_args
@@ -1702,17 +1704,17 @@ q = nil
 ---@class Steppe.music_trace_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
----@field expect_hash? string
+---@field expect_hash? string The recipe_hash from music.get. Refuse if the saved recipe changed.
 ---@field library? string A saved program name instead of source. Choose material with input.
----@field library_hash? string
+---@field library_hash? string the expected hash of the named program
 ---@field fx? string A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1".
----@field fx_hash? string
+---@field fx_hash? string Guard fx with the hash returned by music.check.
 ---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
----@field voice_hash? string
+---@field voice_hash? string Guard voice_file with the hash from music.check.
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
----@field expect_part_hash? string
----@field expect_input_hash? string
+---@field expect_part_hash? string part.hash from music.check to guard the selected performance
+---@field expect_input_hash? string input.range_hash from music.check to guard the selected samples
 ---@field input? string Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument.
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field position? number Start in quarter beats.
@@ -1739,20 +1741,20 @@ q = nil
 ---@class Steppe.music_write_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
----@field expect_hash? string
+---@field expect_hash? string The recipe_hash from music.get. Refuse if the saved recipe changed.
 ---@field edits? string
 ---@field code_lanes? string[] With edits=keep, use the program's version of these MIDI lanes. Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal.
----@field expect_midi_hash? string
+---@field expect_midi_hash? string midi_hash from music.get to guard the current performance
 ---@field library? string A saved program name instead of source. Choose material with input.
----@field library_hash? string
+---@field library_hash? string the expected hash of the named program
 ---@field fx? string A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1".
----@field fx_hash? string
+---@field fx_hash? string Guard fx with the hash returned by music.check.
 ---@field voice_file? string Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either.
----@field voice_hash? string
+---@field voice_hash? string Guard voice_file with the hash from music.check.
 ---@field item? string an item with music on its active take id, e.g. "it_1".
 ---@field part? string MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse.
----@field expect_part_hash? string
----@field expect_input_hash? string
+---@field expect_part_hash? string part.hash from music.check to guard the selected performance
+---@field expect_input_hash? string input.range_hash from music.check to guard the selected samples
 ---@field input? string Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument.
 ---@field new_track? boolean Use a new channel for this performance. (default: false)
 ---@field track? string a channel for a new performance id, e.g. "tr_1".
@@ -1973,9 +1975,9 @@ q = nil
 ---@class Steppe.rack_capture_args
 ---@field async? boolean (default: false)
 ---@field rack string Rack id
----@field pitch string
----@field gate string
----@field velocity? string
+---@field pitch string an output port
+---@field gate string an output port
+---@field velocity? string an output port
 ---@field track string Track id
 ---@field beats? number
 ---@field from_beat? number
@@ -2222,7 +2224,7 @@ q = nil
 ---@field settings? table Render settings (session-model §1.10); every member optional
 
 ---@class Steppe.render_queue_add_args
----@field command string
+---@field command string render.mix, render.stems or render.regions
 ---@field args any
 ---@field label? string
 
@@ -2694,7 +2696,7 @@ q = nil
 
 ---@class Steppe.timesig_set_args
 ---@field bar integer
----@field meter string
+---@field meter string N/D
 
 ---@class Steppe.timesig_set_result
 ---@field warnings? table[]

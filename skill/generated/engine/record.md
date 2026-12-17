@@ -8,46 +8,6 @@ Successful replies may include `warnings`: command warnings followed by bus diag
 
 In an argument table, a member of an object argument is listed under it as `argument.member` (`argument[].member` for a list of objects).
 
-## `record.commit@1`
-
-Record a recording's commit (or a recovery's) as a replayable edit.
-
-The takes as the device delivered them and the punch range then; placing them again builds the same items, takes and sources. Audio files must still be there.
-
-Kind: `edit`. Exposure: `internal`.
-
-### Arguments
-
-| Field | Type | Unit | Range | Default | Description |
-| --- | --- | --- | --- | --- | --- |
-| `takes` | array |  |  |  |  |
-| `takes[].track` | string |  |  |  | Track id, e.g. "tr_1". |
-| `takes[].file` | string |  |  |  | Relative to the media folder when inside it |
-| `takes[].hash` | string |  |  |  |  |
-| `takes[].start_sample` | integer |  | -281474976710656.0..281474976710656.0 |  |  |
-| `takes[].frames` | integer |  | 0.0..281474976710656.0 |  |  |
-| `takes[].segments` | array |  |  |  |  |
-| `takes[].loop_start` | integer |  | 0.0..281474976710656.0 |  |  |
-| `takes[].loop_end` | integer |  | 0.0..281474976710656.0 |  |  |
-| `takes[].overflow_frames` | integer |  | 0.0..281474976710656.0 |  |  |
-| `takes[].sample_rate` | number |  |  |  |  |
-| `takes[].midi` | boolean |  |  |  |  |
-| `takes[].events` | array |  |  |  |  |
-| `punch` | object |  |  |  |  |
-| `punch.enabled` | boolean |  |  |  |  |
-| `punch.start` | number |  |  |  |  |
-| `punch.end` | number |  |  |  |  |
-| `stack` | boolean |  |  | false | A pass over an item becomes a take of it (ADR-0103) |
-
-### Result
-
-```json
-{}
-
-```
-
-### Examples
-
 ## `record.get@1`
 
 How a recording pass over an item is kept (stack_takes).

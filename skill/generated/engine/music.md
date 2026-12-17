@@ -26,16 +26,16 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
 | `patch[].line` | integer |  | 1.0.. |  | Limit the start to this line, from 1. |
 | `patch[].column` | integer |  | 1.0.. |  | With line, pin the start to this byte column, from 1. |
-| `expect_hash` | string |  |  |  |  |
+| `expect_hash` | string |  |  |  | The recipe_hash from music.get. Refuse if the saved recipe changed. |
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
-| `library_hash` | string |  |  |  |  |
+| `library_hash` | string |  |  |  | the expected hash of the named program |
 | `env` | string |  |  |  | An existing lane for a new drawing. id, e.g. "en_1". |
 | `automation_item` | string |  |  |  | Regenerate this automation item. id, e.g. "ai_1". |
 | `cover` | boolean |  |  | false | Allow an item to mask a varying envelope. Underlying points remain intact. |
 | `name` | string |  |  |  | Name for a new drawing. |
 | `part` | string |  |  |  | MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse. |
-| `expect_part_hash` | string |  |  |  |  |
-| `expect_input_hash` | string |  |  |  |  |
+| `expect_part_hash` | string |  |  |  | part.hash from music.check to guard the selected performance |
+| `expect_input_hash` | string |  |  |  | input.range_hash from music.check to guard the selected samples |
 | `input` | string |  |  |  | Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
 | `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
@@ -76,43 +76,6 @@ Result:
 
 ```
 
-## `music.automation.commit@1`
-
-Attach verified automation points and their source without running it.
-
-
-
-Kind: `edit`. Exposure: `internal`.
-
-### Arguments
-
-| Field | Type | Unit | Range | Default | Description |
-| --- | --- | --- | --- | --- | --- |
-| `drawing` | object |  |  |  |  |
-| `drawing.envelope` | string |  |  |  |  |
-| `drawing.position` | number |  | 0.0.. |  |  |
-| `drawing.length` | number |  |  |  |  |
-| `drawing.source_length` | number |  |  |  |  |
-| `drawing.loop` | boolean |  |  | true |  |
-| `drawing.pool` | integer |  | 0.0.. | 0 |  |
-| `drawing.points` | array |  |  | [] |  |
-| `drawing.baseline` | number |  |  | 0.0 |  |
-| `drawing.amplitude` | number |  |  | 1.0 |  |
-| `drawing.name` | string |  |  | "" |  |
-| `drawing.music` | object |  |  |  |  |
-| `automation_item` | string |  |  |  |  |
-| `base_hash` | string |  |  |  |  |
-| `cover` | boolean |  |  | false |  |
-
-### Result
-
-```json
-{}
-
-```
-
-### Examples
-
 ## `music.bring@1`
 
 Install the project's collected instruments in this studio.
@@ -126,7 +89,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `dry_run` | boolean |  |  | true | Check without writing. Set false with expect_hash to carry out the approved plan. |
-| `expect_hash` | string |  |  |  |  |
+| `expect_hash` | string |  |  |  | The plan_hash from a successful check of this selection. |
 | `only` | array |  |  |  | Limit to these instrument keys from a check. Check again with this list before writing. |
 | `job` | boolean |  |  | false | Run file and voice checks in a cancellable job. |
 
@@ -153,32 +116,6 @@ Result:
 
 ```
 
-## `music.bring.commit@1`
-
-Relink one installed instrument recording on an existing player.
-
-
-
-Kind: `edit`. Exposure: `internal`.
-
-### Arguments
-
-| Field | Type | Unit | Range | Default | Description |
-| --- | --- | --- | --- | --- | --- |
-| `fx` | string |  |  |  |  |
-| `plugin` | string |  |  |  |  |
-| `from` | string |  |  |  |  |
-| `to` | string |  |  |  |  |
-
-### Result
-
-```json
-{}
-
-```
-
-### Examples
-
 ## `music.check@1`
 
 Compile a music score, list controls and trace notes at a beat.
@@ -197,23 +134,23 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
 | `patch[].line` | integer |  | 1.0.. |  | Limit the start to this line, from 1. |
 | `patch[].column` | integer |  | 1.0.. |  | With line, pin the start to this byte column, from 1. |
-| `expect_hash` | string |  |  |  |  |
-| `edits` | string |  |  |  |  |
+| `expect_hash` | string |  |  |  | The recipe_hash from music.get. Refuse if the saved recipe changed. |
+| `edits` | string |  |  |  | Matches `^(keep\|leave)$`. |
 | `code_lanes` | array |  |  |  | With edits=keep, use the program's version of these MIDI lanes. Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal. |
-| `expect_midi_hash` | string |  |  |  |  |
+| `expect_midi_hash` | string |  |  |  | midi_hash from music.get to guard the current performance |
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
-| `library_hash` | string |  |  |  |  |
+| `library_hash` | string |  |  |  | the expected hash of the named program |
 | `fx` | string |  |  |  | A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1". |
-| `fx_hash` | string |  |  |  |  |
+| `fx_hash` | string |  |  |  | Guard fx with the hash returned by music.check. |
 | `voice_file` | string |  |  |  | Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either. |
-| `voice_hash` | string |  |  |  |  |
+| `voice_hash` | string |  |  |  | Guard voice_file with the hash from music.check. |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
 | `env` | string |  |  |  | An existing lane for a new drawing. id, e.g. "en_1". |
 | `automation_item` | string |  |  |  | Regenerate this automation item. id, e.g. "ai_1". |
 | `cover` | boolean |  |  | false | Allow an item to mask a varying envelope. Underlying points remain intact. |
 | `part` | string |  |  |  | MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse. |
-| `expect_part_hash` | string |  |  |  |  |
-| `expect_input_hash` | string |  |  |  |  |
+| `expect_part_hash` | string |  |  |  | part.hash from music.check to guard the selected performance |
+| `expect_input_hash` | string |  |  |  | input.range_hash from music.check to guard the selected samples |
 | `input` | string |  |  |  | Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
 | `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
@@ -224,14 +161,76 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `include_source` | boolean |  |  | false | Return the complete program after any patch. |
 | `outline` | boolean |  |  | false | List the first 1024 strikes and first 1024 MIDI controls separately, or sample the underlying automation lane at 257 beats. |
 | `at` | number |  | 0.0.. |  | Trace notes or inspect a curve at this item-relative beat. |
+| `profile` | string |  |  |  | Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. Writes always use interactive. One of: interactive, background, extended. |
 | `job` | boolean |  |  | false |  |
 
 ### Result
 
-```json
-{}
+The result schema is 37 KB, so this lists each of its 2 shapes' top-level fields. Every nested field: [`music.check@1` in `music.results.md`](music.results.md#musiccheck1). The exact JSON Schema: `registry.describe {command: "music.check@1"}` or `registry --markdown`.
 
-```
+Shape 1 of 2: **`music_check`** (object). Synchronous result. With job true the reply is {job}; job.get returns this.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | string | yes | audio or midi, analysis for a report with no notes, or automation. |
+| `position` | number | yes | Start in quarter beats. With mix, the mixed span. |
+| `length` | number | yes | Quarter beats including tails. |
+| `seed` | integer | yes | Random seed. |
+| `sample_rate` | number | yes | Project rate of the render. |
+| `frames` | integer | yes | Frames rendered. |
+| `seconds` | number | yes | Length in seconds. |
+| `events` | integer | yes | Strikes scheduled. |
+| `controls` | array of object | yes | Declared controls. |
+| `instruments` | array of string | yes | Named voices. |
+| `library_hash` | string |  | With library. Pass as library_hash. |
+| `recipe_hash` | string |  | With item. Pass as expect_hash. |
+| `item_position` | number |  | With item, its start in quarter beats. |
+| `item_length` | number |  | With item, its length in quarter beats. |
+| `input` | object |  | With input, the selected recording interval. |
+| `buffers` | object |  | Only for a score that made buffers. |
+| `env` | string |  | A drawing's lane. |
+| `automation_item` | string |  | The drawing being regenerated. |
+| `lane` | object |  | A drawing's lane. |
+| `loop` | boolean |  | A drawing's item loops. |
+| `baseline` | number |  | A drawing item's baseline. |
+| `amplitude` | number |  | A drawing item's amplitude. |
+| `blocked` | object |  | Why a drawing cannot be written. |
+| `points` | array of object |  | A drawing's points. |
+| `controls_dropped` | array of object |  | After a patch, saved settings the new score cannot use. |
+| `midi_lanes` | array of object |  | MIDI only. The owner of each controller lane. |
+| `midi_controls` | integer |  | MIDI only. Controller events. |
+| `turns` | object |  | Only when a strike turns a knob. |
+| `edits` | object |  | With edits=keep, how the player's edits carried. |
+| `part` | object |  | With part, the performance read. |
+| `fx_hash` | string |  | With fx. Pass as fx_hash. |
+| `voice_hash` | string |  | With voice_file. Pass as voice_hash. |
+| `warnings` | array of string or object |  | Mix and installed-instrument notices. |
+| `at` | object |  | A drawing's value at the requested beat. |
+| `outline` | array of object |  | With outline, the first 1024 strikes. |
+| `midi_outline` | array of object |  | With outline on MIDI, the first 1024 controller events. |
+| `source_beat` | number |  | With at, the beat in the source. |
+| `source_frame` | integer |  | With at, the frame in the source. |
+| `active` | array of object |  | With at, up to 64 sounding strikes. |
+| `active_count` | integer |  | With at, all sounding strikes. |
+| `source` | string |  | With include_source, the program after any patch. |
+| `report` | value |  | Values given to report(name, value). |
+| `live_node_limit` | integer | yes | Nodes a live instrument may use. |
+| `instrument_nodes` | object | yes | Nodes per named voice. |
+| `instrument_keyboard` | object |  | Keyboard response per voice. |
+| `instrument_words` | object |  | Named turns per voice and word. |
+| `instrument_material` | array of string |  | Voices that read the recording. |
+| `instrument_keys` | object |  | Playable keys of sparse by_key voices. |
+| `node_samples` | integer | yes | Work of this score. |
+| `render_budget` | integer | yes | Work allowed for a render. |
+| `renderable` | boolean | yes | Fits the interactive limits for audio rendering. |
+| `voice_costs` | array of object | yes | Most expensive voices first, at most 32. |
+
+Shape 2 of 2: **`music_job`** (object). With job true. Follow it with job.get for the result.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `job` | string | yes | Job ID. |
+| `warnings` | array of object |  |  |
 
 ### Errors
 
@@ -287,7 +286,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `dry_run` | boolean |  |  | true | Check without writing. Set false with expect_hash to carry out the approved plan. |
-| `expect_hash` | string |  |  |  |  |
+| `expect_hash` | string |  |  |  | The plan_hash from a successful check of this selection. |
 | `only` | array |  |  |  | Limit to these instrument keys from a check. Check again with this list before writing. |
 | `include_recordings` | boolean |  |  | false | Permit copying the complete bound recordings into new instrument files. |
 | `job` | boolean |  |  | false | Run file and voice checks in a cancellable job. |
@@ -314,70 +313,6 @@ Result:
 "<any>"
 
 ```
-
-## `music.commit@1`
-
-Attach a rendered music take without evaluating its source.
-
-
-
-Kind: `edit`. Exposure: `internal`.
-
-### Arguments
-
-| Field | Type | Unit | Range | Default | Description |
-| --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
-| `item` | string |  |  |  |  |
-| `previous` | string |  |  |  |  |
-| `name` | string |  |  |  |  |
-| `position` | number |  | 0.0.. |  |  |
-| `recipe` | object |  |  |  |  |
-| `recipe.language` | string |  |  | "lua/1" |  |
-| `recipe.source` | string |  |  |  |  |
-| `recipe.seed` | integer |  | 0.0..2147483647.0 | 1 |  |
-| `recipe.length` | number |  | ..4096.0 | 4.0 |  |
-| `recipe.controls` | array |  |  | [] |  |
-| `recipe.origin` | number |  | 0.0..1e+09 | 0.0 |  |
-| `recipe.tempo` | array |  |  | [] |  |
-| `recipe.input` | object |  |  |  |  |
-| `recipe.part` | object |  |  |  |  |
-| `recipe.output_hash` | string |  |  |  |  |
-| `audio` | object |  |  |  |  |
-| `audio.path` | string |  |  |  |  |
-| `audio.hash` | string |  |  |  |  |
-| `audio.format` | string |  |  |  |  |
-| `audio.sample_rate` | number |  | 0.0.. |  |  |
-| `audio.channels` | integer |  | 0.0.. |  |  |
-| `audio.frames` | integer |  | 0.0.. |  |  |
-| `material` | object |  |  |  |  |
-| `material.path` | string |  |  |  |  |
-| `material.hash` | string |  |  |  |  |
-| `material.format` | string |  |  |  |  |
-| `material.sample_rate` | number |  | 0.0.. |  |  |
-| `material.channels` | integer |  | 0.0.. |  |  |
-| `material.frames` | integer |  | 0.0.. |  |  |
-| `midi` | object |  |  |  |  |
-| `midi.sequence` | object |  |  |  | MIDI item: ppq, length (ticks), notes [[start, length, channel, pitch, velocity, off_velocity, turns?]], optional turns [[knob index, amount]] referring to knobs [{key, name, min, max}], controls [[tick, kind, channel, number, value]], sysex [[tick, "F0 .. F7"]] |
-| `midi.pooled` | boolean |  |  | false |  |
-| `midi.music_base` | object |  |  |  | MIDI item: ppq, length (ticks), notes [[start, length, channel, pitch, velocity, off_velocity, turns?]], optional turns [[knob index, amount]] referring to knobs [{key, name, min, max}], controls [[tick, kind, channel, number, value]], sysex [[tick, "F0 .. F7"]] |
-| `basis_hash` | string |  |  |  |  |
-| `played_hash` | string |  |  |  |  |
-| `offset` | number |  |  |  |  |
-| `anchors` | array |  |  |  |  |
-| `processing` | object |  |  |  |  |
-| `processing.objects` | array |  |  |  |  |
-| `processing.plugins` | array |  |  |  |  |
-| `notes_only` | boolean |  |  | false |  |
-
-### Result
-
-```json
-{}
-
-```
-
-### Examples
 
 ## `music.detach@1`
 
@@ -533,20 +468,20 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
 | `patch[].line` | integer |  | 1.0.. |  | Limit the start to this line, from 1. |
 | `patch[].column` | integer |  | 1.0.. |  | With line, pin the start to this byte column, from 1. |
-| `expect_hash` | string |  |  |  |  |
+| `expect_hash` | string |  |  |  | The recipe_hash from music.get. Refuse if the saved recipe changed. |
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
-| `library_hash` | string |  |  |  |  |
+| `library_hash` | string |  |  |  | the expected hash of the named program |
 | `fx` | string |  |  |  | A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1". |
-| `fx_hash` | string |  |  |  |  |
+| `fx_hash` | string |  |  |  | Guard fx with the hash returned by music.check. |
 | `voice_file` | string |  |  |  | Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either. |
-| `voice_hash` | string |  |  |  |  |
+| `voice_hash` | string |  |  |  | Guard voice_file with the hash from music.check. |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
 | `part` | string |  |  |  | MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse. |
-| `expect_part_hash` | string |  |  |  |  |
-| `expect_input_hash` | string |  |  |  |  |
+| `expect_part_hash` | string |  |  |  | part.hash from music.check to guard the selected performance |
+| `expect_input_hash` | string |  |  |  | input.range_hash from music.check to guard the selected samples |
 | `input` | string |  |  |  | Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument. |
 | `instrument` | string |  |  |  | The voice name. Omit for a single named instrument. |
-| `target` | string |  |  | "source" |  |
+| `target` | string |  |  | "source" | Matches `^(source\|library\|track\|file\|fx)$`. |
 | `path` | string |  |  |  | With target=file, create this new absolute .instrument path. A sampling voice includes the complete selected recording interval. |
 | `copy_notes` | boolean |  |  | false | With target track, copy the voice's notes and per-strike knob turns to the piano roll. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
@@ -588,53 +523,6 @@ Result:
 
 ```
 
-## `music.instrument.commit@1`
-
-Install one recorded instrument revision on its existing FX.
-
-
-
-Kind: `edit`. Exposure: `internal`.
-
-### Arguments
-
-| Field | Type | Unit | Range | Default | Description |
-| --- | --- | --- | --- | --- | --- |
-| `fx` | string |  |  |  |  |
-| `basis_hash` | string |  |  |  |  |
-| `sound` | object |  |  |  |  |
-| `sound.plugin` | object |  |  |  |  |
-| `sound.pins` | object |  |  | {} |  |
-| `sound.label` | string |  |  | "" |  |
-| `sound.bypass` | boolean |  |  | false |  |
-| `sound.offline` | boolean |  |  | false |  |
-| `sound.wet` | number |  | 0.0..100.0 | 100.0 |  |
-| `sound.isolation` | string |  |  | "inherit" | One of: inherit, in_process, shared_bridge, dedicated. |
-| `sound.oversampling` | integer |  |  | 1 | One of: 1, 2, 4, 8. |
-| `sound.parallel` | boolean |  |  | false |  |
-| `sound.pdc` | string |  |  | "compensate" | One of: compensate, ignore. |
-| `sound.auto_bypass_on_silence` | boolean |  |  | false |  |
-| `sound.midi_output` | string |  |  | "replace" | One of: replace, merge. |
-| `sound.patch` | object |  |  |  |  |
-| `sound.state` | string |  |  |  |  |
-| `sound.params` | object |  |  | {} |  |
-| `sound.learn` | array |  |  | [] |  |
-| `compatible` | array |  |  |  |  |
-| `displaced` | array |  |  | [] |  |
-| `displaced[].key` | string |  |  |  |  |
-| `displaced[].name` | string |  |  |  |  |
-| `displaced[].min` | number |  |  |  |  |
-| `displaced[].max` | number |  |  |  |  |
-
-### Result
-
-```json
-{}
-
-```
-
-### Examples
-
 ## `music.library.get@1`
 
 Read editable music source and settings, or just its functions.
@@ -648,7 +536,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `name` | string |  |  |  | Program name without .lua. |
-| `part` | string |  |  | "all" |  |
+| `part` | string |  |  | "all" | Matches `^(all\|functions)$`. |
 
 ### Result
 
@@ -742,7 +630,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `controls` | object |  |  |  |  |
 | `material` | boolean |  |  |  | Suggest choosing a recording. No binding is saved. |
 | `uses_part` | boolean |  |  |  | Default to the selected MIDI part’s length. No notes are saved. |
-| `expect_hash` | string |  |  |  |  |
+| `expect_hash` | string |  |  |  | a program hash from music.library.get |
 
 ### Result
 
@@ -790,7 +678,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `track` | string |  |  |  | Take scores and automation directly on this track. id, e.g. "tr_1". |
 | `input` | string |  |  |  | Scores that sampled this audio item, even if it is gone. id, e.g. "it_1". |
 | `part` | string |  |  |  | Scores holding a copy of this MIDI item, even if it is gone. id, e.g. "it_1". |
-| `kind` | string |  |  |  |  |
+| `kind` | string |  |  |  | Matches `^(audio\|midi\|automation)$`. |
 | `first` | integer |  | 1.0.. | 1 | Row to start at, counting from 1. Pass next to continue. |
 | `limit` | integer |  | 1.0..128.0 | 32 |  |
 
@@ -821,7 +709,7 @@ Result:
 
 Hear a Lua music score before editing, with inline audio.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. MP3 at 48 kHz by default. preview false gives project-rate float WAV. Dry by default, with a neutral voice for MIDI. Try one instrument with key and optional word, velocity, pressure and hold, without installing it. With event, try a different word on that strike at its written touch and length. Check word_edit.events before applying word_edit.patch to this score. A chord or repeated bar can change several notes. Otherwise word_edit.reason explains. For one event or key, use tap or without from music.trace to listen inside it. listen_gain_db and dc_removed describe the audition treatment. To hear the arrangement with the proposed take, set mix true and give item, track or new_track. MIDI then needs an instrument on the track. Give env or automation_item to hear a drawing in the mix. No project edits. peak is linear before encoding. include_audio defaults to true except for jobs or play. Preview files go in renders/auditions. With play true, audition the source on the running device instead. Stop with audition.stop or replace with another audition. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. For a generated MIDI item, edits=keep carries the player's notes and entire changed controller lanes. midi_lanes shows the owner of each lane. Return individual lanes to the program with code_lanes. A conflict stops the operation. The default, leave, keeps edits on the earlier take. Pass its midi_hash as expect_midi_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
+No project edits. See guides/music-code.md. Length in quarter beats (default 4). Dry by default, with a neutral MIDI voice. For mix, MIDI needs a track instrument. Try a word on an event at its written touch. Check word_edit.events before applying the patch to chords or repeats. Use music.trace for tap and without. Files in renders/auditions are 48 kHz MP3 or project-rate float WAV (preview false). Peak is linear before encoding. Inline audio defaults on except with job or play. Follow jobs with job.get. Stop device playback with audition.stop. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. For a generated MIDI item, edits=keep carries the player's notes and entire changed controller lanes. midi_lanes shows the owner of each lane. Return individual lanes to the program with code_lanes. A conflict stops the operation. The default, leave, keeps edits on the earlier take. Pass its midi_hash as expect_midi_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -835,23 +723,23 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
 | `patch[].line` | integer |  | 1.0.. |  | Limit the start to this line, from 1. |
 | `patch[].column` | integer |  | 1.0.. |  | With line, pin the start to this byte column, from 1. |
-| `expect_hash` | string |  |  |  |  |
-| `edits` | string |  |  |  |  |
+| `expect_hash` | string |  |  |  | The recipe_hash from music.get. Refuse if the saved recipe changed. |
+| `edits` | string |  |  |  | Matches `^(keep\|leave)$`. |
 | `code_lanes` | array |  |  |  | With edits=keep, use the program's version of these MIDI lanes. Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal. |
-| `expect_midi_hash` | string |  |  |  |  |
+| `expect_midi_hash` | string |  |  |  | midi_hash from music.get to guard the current performance |
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
-| `library_hash` | string |  |  |  |  |
+| `library_hash` | string |  |  |  | the expected hash of the named program |
 | `fx` | string |  |  |  | A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1". |
-| `fx_hash` | string |  |  |  |  |
+| `fx_hash` | string |  |  |  | Guard fx with the hash returned by music.check. |
 | `voice_file` | string |  |  |  | Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either. |
-| `voice_hash` | string |  |  |  |  |
+| `voice_hash` | string |  |  |  | Guard voice_file with the hash from music.check. |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
 | `env` | string |  |  |  | An existing lane for a new drawing. id, e.g. "en_1". |
 | `automation_item` | string |  |  |  | Regenerate this automation item. id, e.g. "ai_1". |
 | `cover` | boolean |  |  | false | Allow an item to mask a varying envelope. Underlying points remain intact. |
 | `part` | string |  |  |  | MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse. |
-| `expect_part_hash` | string |  |  |  |  |
-| `expect_input_hash` | string |  |  |  |  |
+| `expect_part_hash` | string |  |  |  | part.hash from music.check to guard the selected performance |
+| `expect_input_hash` | string |  |  |  | input.range_hash from music.check to guard the selected samples |
 | `input` | string |  |  |  | Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument. |
 | `instrument` | string |  |  |  | The voice name. Omit for a single named instrument. |
 | `new_track` | boolean |  |  | false | Use a new channel for this performance. |
@@ -879,14 +767,83 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `include_audio` | boolean |  |  |  |  |
 | `loop` | boolean |  |  | false | Repeat an in-memory audition until stopped or replaced. |
 | `play` | boolean |  |  | false | Audition in memory on the running device. No file or inline data. |
+| `profile` | string |  |  |  | Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. Writes always use interactive. One of: interactive, background, extended. |
 | `job` | boolean |  |  | false |  |
 
 ### Result
 
-```json
-{}
+The result schema is 32 KB, so this lists each of its 2 shapes' top-level fields. Every nested field: [`music.preview@1` in `music.results.md`](music.results.md#musicpreview1). The exact JSON Schema: `registry.describe {command: "music.preview@1"}` or `registry --markdown`.
 
-```
+Shape 1 of 2: **`music_preview`** (object). Synchronous result. With job true the reply is {job}; job.get returns this.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | string | yes | audio or midi, or automation for a drawing. audio for a key. |
+| `position` | number | yes | Start in quarter beats. With mix, the mixed span. |
+| `length` | number | yes | Quarter beats including tails. |
+| `seed` | integer | yes | Random seed. |
+| `sample_rate` | number | yes | Project rate of the render. |
+| `frames` | integer | yes | Frames rendered. |
+| `seconds` | number | yes | Length in seconds. |
+| `events` | integer | yes | Strikes scheduled. |
+| `controls` | array of object | yes | Declared controls. |
+| `instruments` | array of string | yes | Named voices. |
+| `library_hash` | string |  | With library. Pass as library_hash. |
+| `recipe_hash` | string |  | With item. Pass as expect_hash. |
+| `item_position` | number |  | With item, its start in quarter beats. |
+| `item_length` | number |  | With item, its length in quarter beats. |
+| `input` | object |  | With input, the selected recording interval. |
+| `buffers` | object |  | Only for a score that made buffers. |
+| `env` | string |  | A drawing's lane. |
+| `automation_item` | string |  | The drawing being regenerated. |
+| `lane` | object |  | A drawing's lane. |
+| `loop` | boolean |  | A drawing's item loops. With play, whether the audition repeats. |
+| `baseline` | number |  | A drawing item's baseline. |
+| `amplitude` | number |  | A drawing item's amplitude. |
+| `blocked` | object |  | Why a drawing cannot be written. |
+| `points` | array of object |  | A drawing's points. |
+| `controls_dropped` | array of object |  | After a patch, saved settings the new score cannot use. |
+| `midi_lanes` | array of object |  | MIDI only. The owner of each controller lane. |
+| `midi_controls` | integer |  | MIDI only. Controller events. |
+| `turns` | object |  | Only when a strike turns a knob. |
+| `edits` | object |  | With edits=keep, how the player's edits carried. |
+| `part` | object |  | With part, the performance read. |
+| `fx_hash` | string |  | With fx. Pass as fx_hash. |
+| `voice_hash` | string |  | With voice_file. Pass as voice_hash. |
+| `warnings` | array of string or object |  | Mix and installed-instrument notices. |
+| `key` | integer |  | With key, the MIDI key. |
+| `hold` | number |  | With key, seconds held. |
+| `velocity` | number |  | With key, 0..1. |
+| `keyboard` | object |  | With key, the voice's response. |
+| `pressure` | number |  | With key on a pressure voice, 0..1. |
+| `word` | string |  | With key, the word auditioned. |
+| `turn` | object |  | With key and word, its turns by control name. |
+| `instrument` | string |  | With key, the voice. |
+| `stage_edit` | object |  | With swap, the checked edit. |
+| `word_edit` | object |  | With event and word, a source edit or the reason there is none. |
+| `mix` | boolean |  | Heard in the arrangement. |
+| `tap` | string |  | Stage heard. |
+| `without` | string |  | Stage or input left out. |
+| `listen_gain_db` | number |  | Trim applied to tap or without. |
+| `dc_removed` | boolean |  | Offset removed for tap or without. |
+| `solo` | object |  | With event, the strike heard. |
+| `peak` | number | yes | Linear peak before encoding. |
+| `reference_voice` | boolean | yes | MIDI heard through a neutral voice. |
+| `reference_controllers` | array of string |  | Controllers the reference voice follows. |
+| `audition` | string |  | With play, the audition ID. |
+| `audition_seconds` | number |  | With play, seconds queued. |
+| `truncated` | boolean |  | With play, the audition was shortened. |
+| `path` | string |  | Without play, the preview file. |
+| `format` | string |  | File format. |
+| `file_sample_rate` | number |  | File rate. |
+| `inline_audio` | array of object |  | Synchronous with include_audio, the attached file. |
+
+Shape 2 of 2: **`music_job`** (object). With job true. Follow it with job.get for the result.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `job` | string | yes | Job ID. |
+| `warnings` | array of object |  |  |
 
 ### Errors
 
@@ -946,10 +903,10 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `scores` | array |  |  |  | Explicit destinations in reply order. Each must occur once. |
 | `scores[].item` | string |  |  |  | The generated active take of this item. id, e.g. "it_1". |
 | `scores[].automation_item` | string |  |  |  | A generated automation drawing. id, e.g. "ai_1". |
-| `scores[].expect_hash` | string |  |  |  |  |
-| `scores[].expect_midi_hash` | string |  |  |  |  |
-| `scores[].expect_input_hash` | string |  |  |  |  |
-| `scores[].expect_part_hash` | string |  |  |  |  |
+| `scores[].expect_hash` | string |  |  |  | The recipe_hash returned by music.list. |
+| `scores[].expect_midi_hash` | string |  |  |  | Required on MIDI. Give midi_hash to keep the current piano-roll edits. |
+| `scores[].expect_input_hash` | string |  |  |  | Required with refresh_input. Give input.current_hash from music.list. |
+| `scores[].expect_part_hash` | string |  |  |  | Required with refresh_part. Give part.current_hash from music.list. |
 | `patch` | array |  |  |  | Apply these replacements to each source. Preserve player-adjusted controls. |
 | `patch[].old` | string |  |  |  | Exact text to find once in the original source. |
 | `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
@@ -1016,17 +973,17 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
 | `patch[].line` | integer |  | 1.0.. |  | Limit the start to this line, from 1. |
 | `patch[].column` | integer |  | 1.0.. |  | With line, pin the start to this byte column, from 1. |
-| `expect_hash` | string |  |  |  |  |
+| `expect_hash` | string |  |  |  | The recipe_hash from music.get. Refuse if the saved recipe changed. |
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
-| `library_hash` | string |  |  |  |  |
+| `library_hash` | string |  |  |  | the expected hash of the named program |
 | `fx` | string |  |  |  | A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1". |
-| `fx_hash` | string |  |  |  |  |
+| `fx_hash` | string |  |  |  | Guard fx with the hash returned by music.check. |
 | `voice_file` | string |  |  |  | Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either. |
-| `voice_hash` | string |  |  |  |  |
+| `voice_hash` | string |  |  |  | Guard voice_file with the hash from music.check. |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
 | `part` | string |  |  |  | MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse. |
-| `expect_part_hash` | string |  |  |  |  |
-| `expect_input_hash` | string |  |  |  |  |
+| `expect_part_hash` | string |  |  |  | part.hash from music.check to guard the selected performance |
+| `expect_input_hash` | string |  |  |  | input.range_hash from music.check to guard the selected samples |
 | `input` | string |  |  |  | Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument. |
 | `instrument` | string |  |  |  | The voice name. Omit for a single named instrument. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
@@ -1052,10 +1009,52 @@ Kind: `action`. Exposure: `mcp-exec`.
 
 ### Result
 
-```json
-{}
+The result schema is 30 KB, so this lists each of its 2 shapes' top-level fields. Every nested field: [`music.trace@1` in `music.results.md`](music.results.md#musictrace1). The exact JSON Schema: `registry.describe {command: "music.trace@1"}` or `registry --markdown`.
 
-```
+Shape 1 of 2: **`music_trace`** (object). Synchronous result. With job true the reply is {job}; job.get returns this.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `instrument` | string | yes | Voice of the strike. |
+| `kind` | string |  | audio for a test key. |
+| `seconds` | number | yes | Cursor from note-on. |
+| `sample_rate` | number | yes | Render rate. |
+| `peak` | number | yes | Output peak. |
+| `frames` | integer | yes | Strike length. |
+| `cursor` | number | yes | Seconds read. |
+| `first` | integer | yes | First row, from 1. |
+| `total` | integer | yes | Rows in the path. |
+| `stages` | array of object | yes | Inputs to output. Set detail for every operation. |
+| `window` | object |  | With window_seconds. |
+| `next` | integer |  | Pass as first for the next page. |
+| `lines` | object | yes | Source text of the stages, by line number. |
+| `lines_omitted` | boolean |  | Some lines exceeded 8192 bytes. |
+| `recipe_hash` | string |  | With item. |
+| `library_hash` | string |  | With library. |
+| `key` | integer |  | With key, the MIDI key. |
+| `hold` | number |  | With key, seconds held. |
+| `velocity` | number |  | With key, 0..1. |
+| `keyboard` | object |  | With key, the voice's response. |
+| `pressure` | number |  | With key on a pressure voice, 0..1. |
+| `word` | string |  | With key, the word auditioned. |
+| `turn` | object |  | With key and word, its turns by control name. |
+| `solo` | object |  | With event, the strike traced. |
+| `controls_dropped` | array of object |  | After a patch, saved settings the new score cannot use. |
+| `midi_lanes` | array of object |  | MIDI only. The owner of each controller lane. |
+| `midi_controls` | integer |  | MIDI only. Controller events. |
+| `turns` | object |  | Only when a strike turns a knob. |
+| `edits` | object |  | With edits=keep, how the player's edits carried. |
+| `part` | object |  | With part, the performance read. |
+| `fx_hash` | string |  | With fx. Pass as fx_hash. |
+| `voice_hash` | string |  | With voice_file. Pass as voice_hash. |
+| `warnings` | array of string or object |  | Mix and installed-instrument notices. |
+
+Shape 2 of 2: **`music_job`** (object). With job true. Follow it with job.get for the result.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `job` | string | yes | Job ID. |
+| `warnings` | array of object |  |  |
 
 ### Errors
 
@@ -1118,20 +1117,20 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `patch[].new` | string |  |  |  | Text to put in its place, empty to delete. |
 | `patch[].line` | integer |  | 1.0.. |  | Limit the start to this line, from 1. |
 | `patch[].column` | integer |  | 1.0.. |  | With line, pin the start to this byte column, from 1. |
-| `expect_hash` | string |  |  |  |  |
-| `edits` | string |  |  |  |  |
+| `expect_hash` | string |  |  |  | The recipe_hash from music.get. Refuse if the saved recipe changed. |
+| `edits` | string |  |  |  | Matches `^(keep\|leave)$`. |
 | `code_lanes` | array |  |  |  | With edits=keep, use the program's version of these MIDI lanes. Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal. |
-| `expect_midi_hash` | string |  |  |  |  |
+| `expect_midi_hash` | string |  |  |  | midi_hash from music.get to guard the current performance |
 | `library` | string |  |  |  | A saved program name instead of source. Choose material with input. |
-| `library_hash` | string |  |  |  |  |
+| `library_hash` | string |  |  |  | the expected hash of the named program |
 | `fx` | string |  |  |  | A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. "fx_1". |
-| `fx_hash` | string |  |  |  |  |
+| `fx_hash` | string |  |  |  | Guard fx with the hash returned by music.check. |
 | `voice_file` | string |  |  |  | Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either. |
-| `voice_hash` | string |  |  |  |  |
+| `voice_hash` | string |  |  |  | Guard voice_file with the hash from music.check. |
 | `item` | string |  |  |  | an item with music on its active take id, e.g. "it_1". |
 | `part` | string |  |  |  | MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse. |
-| `expect_part_hash` | string |  |  |  |  |
-| `expect_input_hash` | string |  |  |  |  |
+| `expect_part_hash` | string |  |  |  | part.hash from music.check to guard the selected performance |
+| `expect_input_hash` | string |  |  |  | input.range_hash from music.check to guard the selected samples |
 | `input` | string |  |  |  | Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument. |
 | `new_track` | boolean |  |  | false | Use a new channel for this performance. |
 | `track` | string |  |  |  | a channel for a new performance id, e.g. "tr_1". |

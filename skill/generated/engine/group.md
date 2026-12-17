@@ -90,7 +90,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `group` | string |  |  |  |  |
+| `group` | string |  |  |  | Matches `^gr_[0-9]+$`. |
 
 ### Result
 
@@ -474,7 +474,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `group` | string |  |  |  |  |
+| `group` | string |  |  |  | Matches `^gr_[0-9]+$`. |
 | `members` | array |  |  |  |  |
 
 ### Result
@@ -534,7 +534,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `group` | string |  |  |  |  |
+| `group` | string |  |  |  | Matches `^gr_[0-9]+$`. |
 
 ### Result
 
@@ -592,7 +592,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `group` | string |  |  |  |  |
+| `group` | string |  |  |  | Matches `^gr_[0-9]+$`. |
 | `name` | string |  |  |  |  |
 | `color` | string |  |  |  |  |
 | `active` | boolean |  |  |  |  |
@@ -655,9 +655,9 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
+| `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `item` | string |  |  |  | Item id, e.g. "it_1" (a clip's id is refused with item.kind). |
-| `attribute` | string |  |  |  |  |
+| `attribute` | string |  |  |  | Matches `^(volume\|pan\|mute\|solo\|armed\|monitor\|selection\|edit)$`. |
 
 ### Result
 

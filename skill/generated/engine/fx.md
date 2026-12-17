@@ -25,7 +25,7 @@ Kind: `edit`. Exposure: `mcp-tool`.
 | `plugin` | string |  |  |  |  |
 | `index` | integer |  | 0.0.. |  |  |
 | `patch` | value |  |  |  | Try plugin.describe first. Put knob values under params. |
-| `chain` | string |  |  |  |  |
+| `chain` | string |  |  |  | Matches `^(main\|input)$`. |
 
 ### Result
 
@@ -280,11 +280,11 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
+| `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `name` | string |  |  |  |  |
 | `path` | string |  |  |  |  |
-| `chain` | string |  |  | "main" |  |
-| `mode` | string |  |  | "append" |  |
+| `chain` | string |  |  | "main" | Matches `^(main\|input)$`. |
+| `mode` | string |  |  | "append" | Matches `^(append\|replace)$`. |
 
 ### Result
 
@@ -351,9 +351,9 @@ Kind: `action`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `track` | string |  |  |  |  |
+| `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `name` | string |  |  |  |  |
-| `chain` | string |  |  | "main" |  |
+| `chain` | string |  |  | "main" | Matches `^(main\|input)$`. |
 | `replace` | boolean |  |  | false |  |
 
 ### Result
@@ -423,10 +423,10 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `fx` | string |  |  |  |  |
-| `track` | string |  |  |  |  |
+| `fx` | string |  |  |  | Matches `^fx_[0-9]+$`. |
+| `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `index` | integer |  | 0.0.. |  |  |
-| `chain` | string |  |  | "main" |  |
+| `chain` | string |  |  | "main" | Matches `^(main\|input)$`. |
 
 ### Result
 
@@ -604,7 +604,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `fx` | string |  |  |  |  |
+| `fx` | string |  |  |  | Matches `^fx_[0-9]+$`. |
 
 ### Result
 
@@ -668,7 +668,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `fx` | string |  |  |  |  |
+| `fx` | string |  |  |  | Matches `^fx_[0-9]+$`. |
 | `param` | string |  |  |  |  |
 
 ### Result
@@ -721,7 +721,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `fx` | string |  |  |  |  |
+| `fx` | string |  |  |  | Matches `^fx_[0-9]+$`. |
 | `param` | string |  |  |  | A parameter's semantic key, id or name (fx.describe); a semantic plugin's is stored as its key |
 | `midi` | object |  |  |  |  |
 | `midi.kind` | string |  |  |  | One of: cc, note, pitch_bend, program. |
@@ -1293,7 +1293,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `fx` | string |  |  |  |  |
+| `fx` | string |  |  |  | Matches `^fx_[0-9]+$`. |
 | `name` | string |  |  |  |  |
 
 ### Result
@@ -1357,7 +1357,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `fx` | string |  |  |  |  |
+| `fx` | string |  |  |  | Matches `^fx_[0-9]+$`. |
 
 ### Result
 
@@ -1435,9 +1435,9 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `fx` | string |  |  |  |  |
+| `fx` | string |  |  |  | Matches `^fx_[0-9]+$`. |
 | `name` | string |  |  |  |  |
-| `source` | string |  |  |  |  |
+| `source` | string |  |  |  | Matches `^(factory\|user)$`. |
 
 ### Result
 
@@ -1505,7 +1505,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `fx` | string |  |  |  |  |
+| `fx` | string |  |  |  | Matches `^fx_[0-9]+$`. |
 | `name` | string |  |  |  |  |
 | `replace` | boolean |  |  | false |  |
 
@@ -1741,39 +1741,3 @@ Result:
 {}
 
 ```
-
-## `fx.state.capture@1`
-
-Record a plug-in's own state change as a replayable edit.
-
-
-
-Kind: `edit`. Exposure: `internal`.
-
-### Arguments
-
-| Field | Type | Unit | Range | Default | Description |
-| --- | --- | --- | --- | --- | --- |
-| `fx` | string |  |  |  | Plug-in id, e.g. "fx_1". |
-| `state` | string |  |  |  | The state's blob hash, as the plug-in's state field holds it |
-
-### Result
-
-```json
-{
-  "type": "object",
-  "title": "empty",
-  "properties": {
-    "warnings": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    }
-  },
-  "additionalProperties": false
-}
-
-```
-
-### Examples

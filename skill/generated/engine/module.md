@@ -20,7 +20,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `rack` | string |  |  |  |  |
+| `rack` | string |  |  |  | Matches `^rk_[0-9]+$`. |
 | `type` | string |  |  |  |  |
 | `label` | string |  |  |  |  |
 | `preset` | string |  |  |  |  |
@@ -233,7 +233,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `type` | string |  |  |  |  |
-| `module` | string |  |  |  |  |
+| `module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
 
 ### Result
 
@@ -497,7 +497,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `module` | string |  |  |  |  |
+| `module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
 
 ### Result
 
@@ -547,7 +547,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `module` | string |  |  |  |  |
+| `module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
 | `param` | string |  |  |  |  |
 
 ### Result
@@ -588,7 +588,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `module` | string |  |  |  |  |
+| `module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
 | `param` | string |  |  |  |  |
 | `midi` | object |  |  |  |  |
 | `midi.kind` | string |  |  |  | One of: cc, note, pitch_bend, program. |
@@ -694,7 +694,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `module` | string |  |  |  |  |
+| `module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
 | `amount` | number |  | 0.0..1.0 |  |  |
 | `seed` | integer |  |  |  |  |
 
@@ -738,7 +738,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `module` | string |  |  |  |  |
+| `module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
 
 ### Result
 
@@ -777,7 +777,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `module` | string |  |  |  |  |
+| `module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
 | `params` | value |  |  |  |  |
 | `label` | string |  |  |  |  |
 | `preset` | string |  |  |  |  |

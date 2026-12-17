@@ -17,7 +17,7 @@ Generated from the command registry. Read this index, then the file of the group
 | [`context`](context.md) | 3 | The song context (key, chord, section) at a beat: read and write. |
 | [`crash`](crash.md) | 6 | Crash reports and runs that ended unseen: list, read, clear. |
 | [`dsp`](dsp.md) | 8 | DSP scripts: write, check, test, preview and export as plug-ins. |
-| [`engine`](engine.md) | 5 | The audio engine: devices, inputs, start, stop and status. |
+| [`engine`](engine.md) ([result fields](engine.results.md)) | 5 | The audio engine: devices, inputs, start, stop and status. |
 | [`env`](env.md) | 5 | Envelopes: automate a mixer or plug-in parameter with points. |
 | [`fx`](fx.md) | 25 | Plug-ins on tracks and takes: add, set, parameters, patches, presets. |
 | [`group`](group.md) | 7 | Track groups: members, links and targets. |
@@ -32,7 +32,7 @@ Generated from the command registry. Read this index, then the file of the group
 | [`modulate`](modulate.md) | 1 | Modulate one parameter or mixer level with an LFO or follower. |
 | [`modulation`](modulation.md) | 5 | Rack modulation routes: Mod Out to plug-in parameters. |
 | [`module`](module.md) | 16 | Rack modules: add, edit, copy, fork, and their knobs. |
-| [`music`](music.md) | 16 | Lua scores, playable instruments, MIDI, audio and automation. |
+| [`music`](music.md) ([result fields](music.results.md)) | 16 | Lua scores, playable instruments, MIDI, audio and automation. |
 | [`plugin`](plugin.md) | 5 | Find plug-ins by feature and inspect controls before adding one. |
 | [`project`](project.md) | 13 | The project: new, open, save, recover, templates and its settings. |
 | [`rack`](rack.md) | 15 | Modular racks on channels: add, arrange, patch, levels, presets. |
@@ -45,7 +45,7 @@ Generated from the command registry. Read this index, then the file of the group
 | [`script`](script.md) | 1 | Run a Lua script that calls the same commands you can call here. |
 | [`session`](session.md) | 1 | Describe the whole session as compact text. |
 | [`sync`](sync.md) | 2 | External sync settings (clock, MTC, LTC) and their status. |
-| [`take`](take.md) | 14 | Takes of an item: add, activate, bake, extract, hits, stretch. |
+| [`take`](take.md) ([result fields](take.results.md)) | 14 | Takes of an item: add, activate, bake, extract, hits, stretch. |
 | [`tempo`](tempo.md) | 1 | The tempo map: replace its points. |
 | [`time`](time.md) | 1 | Convert seconds, beats and bars to one another. |
 | [`timesig`](timesig.md) | 2 | Meter changes by bar: set or remove. |
