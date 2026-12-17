@@ -50,12 +50,12 @@ To strike a single key on the instrument before installing it, give
 `music.preview` a `key`, a `velocity` and optionally a `word`.
 
 ```jsonl
-{"command":"music.preview","args":{"source":"<rainbell.lua>","key":43,"velocity":1,"hold":1.5}}
-{"command":"music.preview","args":{"source":"<rainbell.lua>","key":43,"velocity":0.3,"hold":1.5}}
-{"command":"music.preview","args":{"source":"<rainbell.lua>","key":81,"velocity":0.6,"hold":1.5,"word":"drizzle"}}
+{"command":"music.preview","args":{"source":"<rainbell.lua>","length":18,"key":43,"velocity":1,"hold":1.5}}
+{"command":"music.preview","args":{"source":"<rainbell.lua>","length":18,"key":43,"velocity":0.3,"hold":1.5}}
+{"command":"music.preview","args":{"source":"<rainbell.lua>","length":18,"key":81,"velocity":0.6,"hold":1.5,"word":"drizzle"}}
 ```
 
-Replace `<rainbell.lua>` with the file's text and add `"length":18`,
+Replace `<rainbell.lua>` with the file's text. Keep `"length":18`
 since the phrase is longer than the default 4-beat item. Compare the
 first two. The loud G sinks, the quiet one doesn't.
 

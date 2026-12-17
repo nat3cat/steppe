@@ -14,7 +14,7 @@
 -- Two coupled pairs of state rotate like a pendulum. Each step turns the
 -- pair by the pitch's angle and shrinks it by the ring time, so the
 -- resonator cannot grow on its own whatever the pitch does. The upper
--- mode sits a little above a tenth (2.76x), dies three times faster and
+-- mode sits just above a perfect eleventh (2.76x), decays faster and
 -- fades away before it would reach Nyquist on the top keys.
 local plate = component [[
 struct Rainbell : Processor {
@@ -83,7 +83,7 @@ local bell = instrument("Rainbell",
      }})
 
 -- @example
--- D lydian. Drops at the window, a tune, a low toll, and the rain again.
+-- D Lydian, with a low G natural ringing under the G# in bar 3.
 local function drop_at(at, key, dur, touch, word, pan)
     play(bell, at, key, dur, {gain = 0.26, velocity = touch, word = word, pan = pan})
 end

@@ -1685,8 +1685,9 @@ notes beside it are `docs/demos/rainbell/README.md` in the Steppe source
 tree.
 
 1. **Hear it.** `music.check`, then `music.preview` with the text of
-   `rainbell.lua`. Strike one key loud and soft to compare the glide:
-   `{"source":"<rainbell.lua>","key":43,"velocity":1,"hold":1.5}`, then
+   `rainbell.lua` at 92 BPM. Use `"length":18` throughout this walkthrough.
+   Strike one key loud and soft to compare the glide.
+   `{"source":"<rainbell.lua>","length":18,"key":43,"velocity":1,"hold":1.5}`, then
    `velocity:0.3`.
 2. **Look inside the note.** Run `music.trace` with the same key and
    `"instrument":"Rainbell"`. The stage with `op:"component"` has
