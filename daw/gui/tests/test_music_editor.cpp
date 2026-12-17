@@ -7,6 +7,7 @@
 #include <supple/base/files.h>
 #include <supple/base/sha256.h>
 #include <supple/test/result.h>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -41,10 +42,18 @@ struct Studio : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::unique_ptr<gui::AppActions> actions;
     std::unique_ptr<gui::FloatingPanel> panel;
     std::unique_ptr<gui::MusicEditor> music;
+    // The dispatcher can drain a fast worker's publication before the click
+    // returns. Hold jobs until settle() to exercise edits or cancellation first.
+    std::atomic<bool> holdJobs{false};
+    void releaseJobs() {
+        holdJobs.store(false);
+        holdJobs.notify_all();
+    }
     explicit Studio(bool device = false, bool small = false, bool player = false) {
         if (!openWindow("score", 1280, 860)) return;
         engine::AppOptions options;
         options.workdir = dir;
+        options.jobStartedHook = [this] { holdJobs.wait(true); };
         options.pluginPath = {FIXTURE_CLAP_PATH};
         if (player)
             options.pluginPath.push_back(std::filesystem::path(SUPPLE_CLAP_DIR) /
@@ -68,6 +77,7 @@ struct Studio : gui::test::OffscreenWindow, gui::test::TestEngine {
         music->range = [] { return std::pair{8., 4.}; };
     }
     ~Studio() {
+        releaseJobs();  // A failed assertion may have skipped settle().
         music.reset();
         panel.reset();
         actions.reset();
@@ -103,6 +113,7 @@ struct Studio : gui::test::OffscreenWindow, gui::test::TestEngine {
         if (panel->isOpen()) r().frame(false);
     }
     void settle() {
+        releaseJobs();
         frame();
         for (int i = 0; i < 6 && !music->jobId().empty(); ++i) {
             exec("job.wait", Value::object({{"job", music->jobId()}}));
@@ -413,10 +424,14 @@ TEST_CASE("music editor: a closed window completes a write and reports a stale o
     f.actions->onError = [&](const std::string& e) { error = e; };
     f.create();
     f.type("note(0,62,1)");
+    f.holdJobs = true;
     f.click("music.write");
+    REQUIRE_FALSE(f.music->jobId().empty());
     f.panel->close();
-    SUBCASE("tempo changes after the click") {
-        f.exec("tempo.set", json::parse(R"({"points":[{"beat":0,"bpm":95}]})").value());
+    REQUIRE(f.app->head().items.empty());
+    const auto tempo = requireValue(json::parse(R"({"points":[{"beat":0,"bpm":95}]})"));
+    SUBCASE("tempo changes before publication") {
+        f.exec("tempo.set", tempo);
         f.settle();
         CHECK_FALSE(error.empty());
         CHECK(f.app->head().items.empty());
@@ -425,7 +440,14 @@ TEST_CASE("music editor: a closed window completes a write and reports a stale o
         CHECK(f.text("music.status").find("changed") != std::string::npos);
         CHECK(f.code().text() == "note(0,62,1)");
     }
-    SUBCASE("unchanged destination") {
+    SUBCASE("write completes") {
+        SUBCASE("unchanged destination") {}
+        SUBCASE("tempo changes after publication but before the editor polls") {
+            f.releaseJobs();
+            f.exec("job.wait", Value::object({{"job", f.music->jobId()}}));
+            REQUIRE(f.app->head().items.size() == 1);
+            f.exec("tempo.set", tempo);
+        }
         f.settle();
         CHECK(error.empty());
         CHECK(f.app->head().items.size() == 1);
@@ -3631,6 +3653,7 @@ TEST_CASE(
         CHECK(f.tone(1) == .4);
     }
     SUBCASE("cancel before publication") {
+        f.holdJobs = true;
         f.click("music.scores.write");
         f.r().frame(false);
         f.click("music.scores.cancel");
@@ -3690,6 +3713,7 @@ TEST_CASE("music scores: a background update follows its closed panel, a check d
     }
     if (write) {
         f.settle();
+        f.holdJobs = true;
         f.click("music.scores.write");
         REQUIRE_FALSE(f.music->draftKey().empty());
     }
@@ -4188,10 +4212,10 @@ TEST_CASE("music transfer: closing stops a check, and only Cancel stops a write"
     SUBCASE("cancel the write") {
         f.show();
         REQUIRE(f.ready());
+        f.holdJobs = true;
         f.click("music.transfer.write");
         REQUIRE_FALSE(f.music->jobId().empty());
-        // Lay out the Cancel button without polling the job. Nothing is
-        // published until the dispatcher runs again.
+        // Lay out the Cancel button without polling the job.
         f.r().frame(false);
         f.click("music.transfer.cancel");
         f.settle();
@@ -4199,6 +4223,7 @@ TEST_CASE("music transfer: closing stops a check, and only Cancel stops a write"
     }
     SUBCASE("finish the write hidden") {
         f.show();
+        f.holdJobs = true;
         f.click("music.transfer.write");
         REQUIRE_FALSE(f.music->jobId().empty());
         f.panel->close();
@@ -4208,6 +4233,7 @@ TEST_CASE("music transfer: closing stops a check, and only Cancel stops a write"
     }
     SUBCASE("reopen during the write and try to start something else") {
         f.show();
+        f.holdJobs = true;
         f.click("music.transfer.write");
         const auto job = f.music->jobId();
         REQUIRE_FALSE(job.empty());
