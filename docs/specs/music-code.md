@@ -74,8 +74,12 @@ with literal starting values, one `double process(...)` of 1 to 4 inputs,
 `const double` locals, field assignments and one `return`. It has no
 conditions, loops, arrays or other methods. The text is parsed and
 checked without a C++ compiler and is never pasted into a generated
-script. Arbitrary C++ belongs in a DSP script (`dsp.write`), not in a
-score. The component's canonical text, with comments removed and
+script. A processor that needs conditions, loops, arrays or more methods
+belongs in a DSP script (`dsp.write`), not in a score. A DSP script is
+itself a checked C++ subset, wider than a component but without pointers,
+`new`, `std::`, templates or recursion
+([types and statements](../../skill/guides/dsp-language.md#types-and-statements)).
+The component's canonical text, with comments removed and
 spacing normalised, is what an instrument file, a trace and the
 instrument's identity carry. Two scores whose used components have equal
 canonical text and otherwise equal voices make the same instrument.

@@ -1643,7 +1643,11 @@ one `return` at the end. There is no `if`, loop, comparison, array or
 second method: choose with `min`, `max`, `clamp` and `sign`. Available
 functions are Script Player's double math (`sin`, `exp`, `tanh`, `abs`,
 `clamp`, `lerp`, `mtof` and the rest), plus `rate`, `pi` and `twoPi`. It
-is not general C++: anything larger is a [DSP script](dsp-language.md).
+is not general C++. A processor that needs branches, loops, arrays or
+several methods belongs in a [DSP script](dsp-language.md), which is a
+wider but still restricted C++ subset: no pointers, `new`, `std::`,
+templates or recursion (see
+[Types and statements](dsp-language.md#types-and-statements)).
 
 ```lua
 local soft = component [[
@@ -1676,7 +1680,9 @@ a hint.
 
 Rainbell is a bell whose pitch settles with its own stored energy,
 written as one component with four inputs (`drop`, `hz`, `ring`, `bend`).
-Its score and notes are `docs/demos/rainbell/` in the Steppe source tree.
+Its score is [rainbell.lua](../../docs/demos/rainbell/rainbell.lua). The
+notes beside it are `docs/demos/rainbell/README.md` in the Steppe source
+tree.
 
 1. **Hear it.** `music.check`, then `music.preview` with the text of
    `rainbell.lua`. Strike one key loud and soft to compare the glide:
