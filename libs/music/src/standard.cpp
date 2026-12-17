@@ -455,10 +455,14 @@ int stringRepeat(lua_State* L) {
     const auto count = whole(L, 2);
     const auto separator = lua_isnoneornil(L, 3) ? std::string_view{} : text(L, 3);
     std::string out;
-    for (lua_Integer i = 0; i < count && out.size() <= kLuaStringBytes; ++i) {
-        if (i) out += separator;
-        out += s;
-    }
+    // Each repetition after the first adds at least one byte unless both
+    // strings are empty, so the loop stops within the cap; an empty result
+    // is known at once, however large the count.
+    if (count > 0 && !(s.empty() && separator.empty()))
+        for (lua_Integer i = 0; i < count && out.size() <= kLuaStringBytes; ++i) {
+            if (i) out += separator;
+            out += s;
+        }
     chargeWork(L, 1 + out.size() / kTextUnit);
     pushText(L, out);
     return 1;

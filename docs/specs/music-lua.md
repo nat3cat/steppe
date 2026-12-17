@@ -105,6 +105,7 @@ raw access; they follow Lua 5.4's argument rules.
 - `string.upper(s)`, `string.lower(s)`: ASCII letters only; other bytes are
   unchanged.
 - `string.rep(s, n [, sep])`: as Lua; the result is capped at 4096 bytes.
+  An empty `s` and `sep`, or `n ≤ 0`, give `""` at once, whatever `n` is.
 - `string.format(fmt, ...)`: the conversions with one exact, locale-free
   meaning:
 

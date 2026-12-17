@@ -134,6 +134,19 @@ print(('%d-%s'):format(3, 'x'), ('abc'):upper(), ('ABC'):lower(), ('abc'):sub(-2
     CHECK(r.error("report('print', 1) print('x')").code == "music.report");
 }
 
+TEST_CASE("music lua: string.rep of empty text with a huge count returns at once") {
+    Rig r;
+    // Nothing to repeat: the result is known without looping count times.
+    CHECK(r.reports(R"(
+report('a', #string.rep('', math.maxinteger), #string.rep('', math.maxinteger, ''))
+report('b', #string.rep('x', 0), #string.rep('x', math.mininteger, ','))
+report('c', #string.rep('', 5, ','), #string.rep('ab', 3, ''))
+)") == R"({"a":[0,0],"b":[0,0],"c":[4,6]})");
+    // A non-empty separator still stops at the 4096-byte cap.
+    CHECK(r.error("local s = string.rep('', math.maxinteger, ',')").code == "music.memory");
+    CHECK(r.error("local s = ('x'):rep(math.maxinteger)").code == "music.memory");
+}
+
 TEST_CASE("music lua: math.random is seeded, shared with rand and Lua-compatible") {
     Rig r;
     const std::string source = R"(
