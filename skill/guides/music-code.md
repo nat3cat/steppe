@@ -62,7 +62,7 @@ Signatures, defaults and ranges are in the [reference](music-code-reference.md).
 - **Voice inputs (signals):** `t`, `pitch`, `velocity`, `offset`, `pressure`. **Score numbers:** `beats`, `sample_rate`, `seed`, `pi`, `tau`.
 - **Controls:** `control(name, init, min, max)` returns a score number; `knob(name, init, min, max)` returns a signal.
 - **Sources:** `sine`, `saw`, `triangle`, `square`, `noise`, `drift`, `harmonics`, `formant`, `resonate`, `sample` (with `input`).
-- **Short echoes and tuned strings.** `delay(x, seconds [, feedback [, maxSeconds]])` returns the echo alone. Try `x + .4 * delay(x, .12, .5)`. For a moving tap, reserve up to .25 seconds with the last argument (default .05).
+- **Short echoes and tuned strings.** `delay(x, seconds [, feedback [, maxSeconds]])` returns the echo alone. Try `x + .4 * delay(x, .12, .5)`. A moving tap stops at .05 seconds unless you set the last argument. Allow at most .25 seconds per line and about .34 seconds total per voice, counting both stereo sides. Feedback stops at ±.999. See [delay examples](music-code-components.md).
 - **Envelopes and motion:** `attack`, `decay`, `adsr`, `oneshot`, `travel`, `wrap`, `by_key`.
 - **Filters and stereo:** `lowpass`, `highpass`, `bandpass`, `stereo`, `channels`, `pan`.
 - **Signal math:** `+ - * / ^`, unary `-`, `sin`, `cos`, `tanh`, `exp`, `abs`, `min`, `max`.
@@ -255,6 +255,8 @@ More in [Mixer lanes](music-code-lanes.md).
 A program has 64 KiB of source, 8 MiB of Lua memory (4096 bytes per string), 2,000,000 Lua instructions, 32,768 signal nodes, 1,024 nodes per voice, 32 named instruments, 64 controls, 16,384 events and 800,000,000 node-samples of rendering. An item is up to 4096 beats. A playable instrument fits in 192 nodes. The full table is in the [reference](music-code-reference.md#limits).
 
 Those are the interactive limits, which every write uses. To check or hear a bigger score first, run `music.check` or `music.preview` with `job: true` and `profile: "background"` (100x the Lua, 20x the rendering, 512 MiB of buffers) or `profile: "extended"` (also items up to 300 s at up to 192 kHz). Use these profiles for scores without lanes or mix. A check’s `renderable` still tells you whether an interactive audio write fits. `music.busy` means other large jobs hold the shared memory: retry when they finish.
+
+To keep a longer piece as audio, use `music.preview` with `job: true`, `profile: "extended"` and `preview: false`. Follow the job with `job.wait`. Copy the project-rate WAV at the result’s `path` out of the auditions folder to a permanent location. Pass that copy’s path as `audio_file` to `item.add` with a track and position. Save the Lua separately. The imported item contains audio only, so edit and render the source again to change the score.
 
 ## Common mistakes
 
