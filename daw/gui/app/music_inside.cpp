@@ -690,43 +690,49 @@ void MusicInside::failed(std::string message) {
 }
 
 void MusicInside::display(const Value& path) {
+    auto trace = music_results::readTrace(path);
+    if (!trace) return failed("Unexpected measurement: " + trace.error().message);
+    display(*trace);
+}
+
+void MusicInside::display(const music_results::Trace& path) {
     auto& v = *stages_;
+    // A trace measures a written strike or a test key. Without either there
+    // is no pitch to draw against.
+    if (!path.solo && !path.key) return failed("The measurement names no strike");
     const auto old = !v.destination.empty() ? std::exchange(v.destination, {})
                      : v.current()          ? v.current()->id
                                             : std::string();
-    v.seconds = path.find("seconds")->asDouble();
-    v.rate = path.find("sample_rate")->asDouble();
-    v.centre = path.find("cursor")->asDouble();
-    const auto* window = path.find("window");
-    v.close = window != nullptr;
-    v.firstFrame = window ? window->find("first_frame")->asInt() : 0;
-    v.frames = (window ? *window : path).find("frames")->asInt();
+    v.seconds = path.seconds;
+    v.rate = path.sampleRate;
+    v.centre = path.cursor;
+    v.close = path.window.has_value();
+    v.firstFrame = path.window ? path.window->firstFrame : 0;
+    v.frames = path.window ? path.window->frames : path.frames;
     v.trial.clear();
-    v.total = static_cast<int>(path.find("total")->asInt());
-    v.first = static_cast<int>(path.find("first")->asInt());
+    v.total = path.total;
+    v.first = path.first;
     v.pending = false;
     v.message.clear();
-    std::string title = str(path, "instrument");
+    std::string title = path.instrument;
     if (title.empty()) title = "Voice";
-    if (const auto* hit = path.find("solo")) {
-        const auto key = static_cast<int>(hit->find("pitch")->asInt());
-        title += "    " + MusicKeyboard::pitchName(key) + "    ·    Beat " +
-                 number(hit->find("beat")->asDouble(), 5);
+    if (path.solo) {
+        title += "    " + MusicKeyboard::pitchName(path.solo->pitch) + "    ·    Beat " +
+                 number(path.solo->beat, 5);
         title_->setMark({});
     } else {
-        title += "    " + MusicKeyboard::pitchName(static_cast<int>(path.find("key")->asInt()));
+        title += "    " + MusicKeyboard::pitchName(*path.key);
         title_->setMark("Test key", "accent");
     }
-    const auto* event = path.find("solo");
-    const auto pitch = (event ? event->find("pitch") : path.find("key"))->asInt();
+    const auto pitch = path.solo ? path.solo->pitch : *path.key;
     v.cycle = std::exp2((69. - pitch) / 12.) / 440.;
-    const auto word = str(event ? *event : path, "word");
+    const auto word = (path.solo ? path.solo->word : path.word).value_or("");
     if (!word.empty()) title += "    (" + word + ")";
     title_->setText(title + "    ·    " + timeLabel(v.seconds));
     v.rows.clear();
     v.selected = -1;
     int preferred = -1;
-    for (const auto& row : path.find("stages")->asArray()) {
+    for (const auto& row : path.stages) {
         const auto i = static_cast<int>(v.rows.size());
         const auto& s = v.rows.emplace_back(readStage(row));
         if (s.id == old) v.selected = i;
@@ -903,15 +909,16 @@ void MusicInside::rendering(std::string_view operation) {
     update();
 }
 
-void MusicInside::heard(const Value* edit, bool temporaryWord) {
+void MusicInside::heard(const music_results::StageEdit* edit, const Value* raw,
+                        bool temporaryWord) {
     if (!choices_->visible) return;
-    if (!edit && drawing_->visible)
+    if ((!edit || !raw) && drawing_->visible)
         return interrupted(drawing_->changed() ? "As written    ·    Space to hear the drawing"
                                                : drawing_->advice());
-    if (!edit) return interrupted("As written    ·    " + options_[0]->valueText());
-    edit_ = *edit;
-    const auto count = edit->find("events")->asInt();
-    const auto& voices = edit->find("instruments")->asArray();
+    if (!edit || !raw) return interrupted("As written    ·    " + options_[0]->valueText());
+    edit_ = *raw;
+    const auto count = edit->events;
+    const auto& voices = edit->instruments;
     std::string scope;
     if (count) scope = std::to_string(count) + (count == 1 ? " note" : " notes");
     if (voices.size() > 1)
@@ -919,7 +926,7 @@ void MusicInside::heard(const Value* edit, bool temporaryWord) {
     std::string names;
     for (const auto& name : voices) {
         if (!names.empty()) names += ", ";
-        names += name.asString();
+        names += name;
     }
     if (!names.empty()) scope += (scope.empty() ? "" : "    ·    ") + names;
     if (drawing_->visible) {
@@ -940,14 +947,12 @@ void MusicInside::heard(const Value* edit, bool temporaryWord) {
 
 // Keep the written rows and their addresses. A trial's paths belong to
 // different source text. Use them for display alone, never for a request.
-void MusicInside::measured(const Value* path) {
+void MusicInside::measured(const music_results::Trace* path) {
     if (!choices_->visible || !edit_.isObject()) return;
-    if (!path || path->find("first")->asInt() != stages_->first ||
-        path->find("stages")->size() != stages_->rows.size()) {
+    if (!path || path->first != stages_->first || path->stages.size() != stages_->rows.size()) {
         comparison_ = "Original waveforms    ·    " + comparison_;
     } else {
-        for (const auto& s : path->find("stages")->asArray())
-            stages_->trial.push_back(readStage(s));
+        for (const auto& s : path->stages) stages_->trial.push_back(readStage(s));
         stages_->invalidate();
     }
     update();

@@ -25,7 +25,7 @@ MusicPhrase::MusicPhrase() : Node("music.phrase", ui::Role::Custom) {
     layout.height = ui::SizeRule::fixed(122);
 }
 
-void MusicPhrase::setScore(const json::Value& check,
+void MusicPhrase::setScore(const music_results::Check& check,
                            std::shared_ptr<const model::SessionTimeMap> tempo) {
     notes_.clear();
     focusable = false;
@@ -35,38 +35,35 @@ void MusicPhrase::setScore(const json::Value& check,
     profile_.clear();
     tempo_ = std::move(tempo);
     more_ = waiting_ = false;
-    instrument_ = check.find("instruments") && check.find("instruments")->size() > 0;
-    audio_ = music_ui::str(check, "kind") == "audio";
+    instrument_ = !check.instruments.empty();
+    audio_ = check.kind == "audio";
     hover_ = -1;
     selected_ = 0;
     wordEvents_.clear();
     wordCaption_.clear();
     head_ = -1;
     invalidate();
-    if (const auto* lane = check.find("lane"); lane && check.find("points")) {
-        beats_ = check.find("length")->asDouble();
-        origin_ = check.find("position")->asDouble();
-        unit_ = music_ui::str(*lane, "unit");
-        floor_ = ceiling_ = lane->find("start")->asDouble();
+    if (check.lane && check.points) {
+        const auto& lane = *check.lane;
+        beats_ = check.length;
+        origin_ = check.position;
+        unit_ = lane.unit;
+        floor_ = ceiling_ = lane.start;
         auto include = [this](double v) {
             floor_ = std::min(floor_, v);
             ceiling_ = std::max(ceiling_, v);
         };
-        if (const auto* profile = lane->find("profile"))
-            for (const auto& p : profile->asArray()) {
-                profile_.push_back(p.asDouble());
-                include(p.asDouble());
+        if (lane.profile)
+            for (const double p : *lane.profile) {
+                profile_.push_back(p);
+                include(p);
             }
-        for (const auto& p : check.find("points")->asArray()) {
-            const auto shape = model::schemaOf<model::PointShape>().decode(*p.find("shape"));
-            const auto* scaled = p.find("scaled");
-            const double v =
-                (scaled && scaled->isNumber()) ? scaled->asDouble() : p.find("value")->asDouble();
-            points_.push_back(
-                {{p.find("beat")->asDouble(), v, shape ? *shape : model::PointShape::Linear,
-                  p.find("tension")->asDouble()},
-                 p.find("base")->asDouble(),
-                 static_cast<int>(p.find("line")->asInt())});
+        for (const auto& p : *check.points) {
+            const auto shape = model::schemaOf<model::PointShape>().decode(json::Value(p.shape));
+            const double v = p.scaled.value.value_or(p.value);
+            points_.push_back({{p.beat, v, shape ? *shape : model::PointShape::Linear, p.tension},
+                               p.base,
+                               p.line});
             include(v);
         }
         const double margin = std::max(unit_ == "dB" ? .5 : 2., (ceiling_ - floor_) * .12);
@@ -74,30 +71,25 @@ void MusicPhrase::setScore(const json::Value& check,
         ceiling_ += margin;
         return;
     }
-    if (!check.find("outline")) return;
-    beats_ = check.find("length")->asDouble();
-    if (const auto* edits = check.find("edits"); edits && edits->find("period"))
-        beats_ = std::max(1. / 960, edits->find("period")->asDouble());
+    if (!check.outline) return;
+    beats_ = check.length;
+    if (check.edits) beats_ = std::max(1. / 960, check.edits->period);
     std::map<std::string, int> voices;
     low_ = 127;
     high_ = 0;
-    for (const auto& e : check.find("outline")->asArray()) {
-        const auto& name = e.find("instrument")->asString();
+    for (const auto& e : *check.outline) {
+        const auto& name = e.instrument;
         auto& voice = voices.try_emplace(name, static_cast<int>(voices.size())).first->second;
-        const int pitch = static_cast<int>(e.find("pitch")->asInt());
-        const double at = e.find("beat")->asDouble();
-        const float gain = static_cast<float>(e.find("gain")->asDouble());
+        const int pitch = e.pitch;
+        const double at = e.beat;
+        const float gain = static_cast<float>(e.gain);
         low_ = std::min(low_, pitch);
         high_ = std::max(high_, pitch);
-        if (e.find("by_hand")) beats_ = std::max(beats_, at + e.find("length")->asDouble());
-        notes_.push_back(
-            {static_cast<int>(e.find("event")->asInt()), static_cast<int>(e.find("line")->asInt()),
-             pitch, voice, at, at + e.find("length")->asDouble(),
-             at + (e.find("ring") ? e.find("ring")->asDouble() : e.find("length")->asDouble()),
-             name, std::min(1.f, gain * 3)});
-        if (const auto* word = e.find("word"))
-            notes_.back().turns = "    (" + word->asString() + ")";
-        if (const auto* turns = e.find("turn")) notes_.back().turns += music_ui::turnText(*turns);
+        if (e.byHand) beats_ = std::max(beats_, at + e.length);
+        notes_.push_back({static_cast<int>(e.event), e.line, pitch, voice, at, at + e.length,
+                          at + e.ring.value_or(e.length), name, std::min(1.f, gain * 3)});
+        if (e.word) notes_.back().turns = "    (" + *e.word + ")";
+        if (e.turn) notes_.back().turns += music_ui::turnText(*e.turn);
     }
     focusable = audio_ && !notes_.empty();
     if (focusable) {
@@ -110,25 +102,25 @@ void MusicPhrase::setScore(const json::Value& check,
         });
     }
     voices_ = static_cast<int>(voices.size());
-    more_ = check.find("events")->asInt() > static_cast<std::int64_t>(notes_.size());
+    more_ = check.events > static_cast<std::int64_t>(notes_.size());
 }
 
-void MusicPhrase::setMidiLane(const json::Value& report, const json::Value* lane) {
+void MusicPhrase::setMidiLane(const music_results::Check& report,
+                              const music_results::MidiLane* lane) {
     controller_.clear();
     hover_ = -1;
     invalidate();
-    const auto* points = report.find("midi_outline");
-    if (!lane || !points) return;
-    const auto id = music_ui::str(*lane, "id");
-    byHand_ = music_ui::str(*lane, "owner") == "played";
+    if (!lane || !report.midiOutline) return;
+    const auto& id = lane->id;
+    byHand_ = lane->owner == "played";
     bend_ = id.ends_with(":bend");
     std::size_t count = 0;
     std::string kind;
     std::int64_t number = -1;
-    for (const auto& c : points->asArray()) {
-        if (music_ui::str(c, "lane") != id) continue;
-        const auto tag = music_ui::str(c, "kind");
-        const auto n = c.find("number")->asInt();
+    for (const auto& c : *report.midiOutline) {
+        if (c.lane != id) continue;
+        const auto& tag = c.kind;
+        const std::int64_t n = c.number;
         if (kind.empty()) {
             kind = tag;
             number = n;
@@ -140,11 +132,9 @@ void MusicPhrase::setMidiLane(const json::Value& report, const json::Value* lane
             return;
         }
         ++count;
-        const auto beat = c.find("beat")->asDouble();
-        if (beat >= 0 && beat < beats_)
-            controller_.push_back({beat, static_cast<int>(c.find("value")->asInt())});
+        if (c.beat >= 0 && c.beat < beats_) controller_.push_back({c.beat, c.value});
     }
-    cropped_ = count < static_cast<std::size_t>(lane->find("events")->asInt());
+    cropped_ = count < static_cast<std::size_t>(lane->events);
 }
 
 void MusicPhrase::drawController(ui::Canvas& c) const {

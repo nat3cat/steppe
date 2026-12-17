@@ -269,39 +269,35 @@ bool MusicScores::key(const ui::KeyEvent& e) {
 // Navigation is silent. Pick the latest attack sounding now, or the
 // nearest attack in a rest. The engine has already mapped the item through
 // trims, loops, time stretches, audio warps and the played MIDI period.
-void MusicEditor::markPlayhead(const Value& report) {
-    if (const auto* point = report.find("at")) {
-        w_.phrase->setPlayhead(point->find("source_beat")->asDouble());
-        jump(static_cast<int>(point->find("line")->asInt()));
+void MusicEditor::markPlayhead(const music_results::Check& report) {
+    if (report.at) {
+        w_.phrase->setPlayhead(report.at->sourceBeat);
+        jump(report.at->line);
         return;
     }
-    const auto* beat = report.find("source_beat");
-    if (!beat) return;
-    const auto at = beat->asDouble();
+    if (!report.sourceBeat) return;
+    const auto at = *report.sourceBeat;
     if (at < 0) return status("The playhead is outside the score's recorded span.");
     w_.phrase->setPlayhead(at);
-    const auto& notes = *report.find("outline");
-    const auto& active = *report.find("active");
+    static const std::vector<music_results::Event> none;
+    const auto& notes = report.outline ? *report.outline : none;
+    const auto& active = report.active ? *report.active : none;
     const auto& choices = active.size() ? active : notes;
-    if (!choices.size()) return;
-    auto distance = [at](const Value& note) {
-        return std::abs(note.find("beat")->asDouble() - at);
-    };
-    const auto& nearest = *std::min_element(
-        choices.asArray().begin(), choices.asArray().end(),
-        [&](const Value& a, const Value& b) { return distance(a) < distance(b); });
-    const auto event = static_cast<int>(nearest.find("event")->asInt());
-    const auto line = static_cast<int>(nearest.find("line")->asInt());
-    const bool limited =
-        event > static_cast<int>(notes.size()) ||
-        (!active.size() && static_cast<std::size_t>(report.find("events")->asInt()) > notes.size());
-    if (limited && !active.size())
+    if (choices.empty()) return;
+    auto distance = [at](const music_results::Event& note) { return std::abs(note.beat - at); };
+    const auto& nearest =
+        *std::min_element(choices.begin(), choices.end(),
+                          [&](const auto& a, const auto& b) { return distance(a) < distance(b); });
+    const auto event = static_cast<int>(nearest.event);
+    const auto line = nearest.line;
+    const bool limited = event > static_cast<int>(notes.size()) ||
+                         (active.empty() && static_cast<std::size_t>(report.events) > notes.size());
+    if (limited && active.empty())
         return status("The playhead is in a rest. Only the first 1,024 notes are visible.");
-    if (line > 0)
-        jump(line, nearest.find("column") ? static_cast<int>(nearest.find("column")->asInt()) : 1);
+    if (line > 0) jump(line, nearest.column.value_or(1));
     if (limited) return status("This note falls outside the first 1,024 shown below the code.");
     w_.phrase->setSelectedEvent(event);
-    if (str(report, "kind") == "audio") {
+    if (report.kind == "audio") {
         strike_ = {Action::Preview, event};
         refresh();
     }

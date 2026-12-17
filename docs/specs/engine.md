@@ -3755,6 +3755,28 @@ a component stage with a `component` object (`name`, `inputs`, `states`,
 `instructions`, `cost` and canonical `source`); see
 [Read a component](music-code.md#read-a-component).
 
+*(2026-12-17.)* The replies of `music.check`, `music.preview` and
+`music.trace` are typed: `supple/engine/music_results.h` defines one struct
+and one schema per reply (`Check`, `Preview`, `Trace`, sharing `Summary`,
+`Key` and the `Common` members every score operation can add: `part`,
+`edits`, `turns`, `midi_lanes`, `controls_dropped`, `fx_hash`, `voice_hash`,
+`warnings`). The engine builds the struct and encodes it through the schema,
+for a synchronous reply and for the result a job hands to `job.get`. Members
+added by shared helpers are read into the struct through the same schema
+(the drawing from `describeCurve`, the mix and preview file, the input and
+part descriptions), except `inline_audio`, which the bus helper adds after
+encoding and the schema still describes. The registered result is
+`oneOf` the typed reply or `{job}` with `job:true`, so the command reference
+prints every member with its description, and the dispatcher's result check
+refuses a member the schema does not describe. A member that applies only
+to some requests is optional and absent otherwise, never null or empty; the
+exceptions are readings that are null when not finite (a buffer's rate and
+levels, a harmonic's level, a drawing point's `scaled`), as before. The wire
+shape is unchanged. Consumers read a reply with `readCheck`, `readPreview`
+or `readTrace`, which ignore members a newer engine adds and refuse a
+missing or mistyped member with its path; the GUI's music editor and
+signal view read only these structs (`host/engine/tests/test_music_results.cpp`).
+
 `fx.patch.list {fx}` lists read-only factory patch documents as `patches`
 in declaration order (empty if unsupported). `fx.patch.set` takes exactly
 one of `patch` or factory `name`, using the existing validated replacement

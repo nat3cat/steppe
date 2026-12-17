@@ -32,10 +32,10 @@ std::string caption(const std::string& id) {
                                                 : key;
     return name + "   ·   Ch " + id.substr(2, colon - 2);
 }
-std::string description(const Value& lane) {
-    const auto owner = str(lane, "owner");
+std::string description(const music_results::MidiLane& lane) {
+    const auto& owner = lane.owner;
     if (owner == "cleared") return "Cleared by hand";
-    const auto count = lane.find("events")->asInt();
+    const auto count = lane.events;
     if (!count) return "Removed by code";
     return (owner == "played" ? "Played" : "Code") + std::string("   ·   ") +
            std::to_string(count) + (count == 1 ? " change" : " changes");
@@ -64,19 +64,19 @@ void MusicEditor::midiWidgets(ui::Node& right) {
 }
 void MusicEditor::midiSelect() {
     canResetLane_ = false;
-    const auto* lanes = result_.find("midi_lanes");
-    if (!lanes || !lanes->size()) {
+    const auto& lanes = check_.midiLanes;
+    if (!lanes || lanes->empty()) {
         midiLane_.clear();
         return;
     }
     // Prefer a player's lane, then the damper (heard by the reference
     // voice). Keep the choice through a new check if it is still there.
-    const Value* selection = nullptr;
+    const music_results::MidiLane* selection = nullptr;
     int best = -1;
-    for (const auto& lane : lanes->asArray()) {
-        const auto id = str(lane, "id");
+    for (const auto& lane : *lanes) {
+        const auto& id = lane.id;
         const auto rank = id == midiLane_ ? 4
-                                          : (lane.find("player_changed")->asBool() ? 2 : 0) +
+                                          : (lane.playerChanged ? 2 : 0) +
                                                 static_cast<int>(id.ends_with(":cc64"));
         if (rank > best) {
             best = rank;
@@ -84,16 +84,16 @@ void MusicEditor::midiSelect() {
         }
     }
     const auto& lane = *selection;
-    midiLane_ = str(lane, "id");
-    w_.phrase->setMidiLane(result_, selection);
+    midiLane_ = lane.id;
+    w_.phrase->setMidiLane(check_, selection);
     w_.midiLane->setText(caption(midiLane_) + (lanes->size() > 1 ? "…" : ""));
     w_.midiLane->hint.name =
         caption(midiLane_) + "    " + midiLane_ +
         (lanes->size() > 1 ? "    Choose which MIDI lane to see under the notes." : "");
-    canResetLane_ = lane.find("player_changed")->asBool();
+    canResetLane_ = lane.playerChanged;
     const bool reset = draft_.codeLanes.contains(midiLane_);
     w_.codeLane->setOn(reset);
-    const auto alternative = lane.find(reset ? "played_events" : "code_events")->asInt();
+    const auto alternative = reset ? lane.playedEvents : lane.codeEvents;
     w_.codeLane->hint.name =
         std::string(reset ? "Bring back your lane" : "Use the program's lane") +
         (alternative
@@ -101,9 +101,8 @@ void MusicEditor::midiSelect() {
              : " (empty)") +
         ". Other edits stay in place.";
     const auto info = description(lane);
-    w_.midiInfo->setText(info + (canResetLane_ && !reset && lane.find("code_changed")->asBool()
-                                     ? "   ·   Code changed"
-                                     : ""));
+    w_.midiInfo->setText(
+        info + (canResetLane_ && !reset && lane.codeChanged ? "   ·   Code changed" : ""));
     w_.midiInfo->hint.name =
         info +
         ". The reference voice follows the damper pedal. Use In mix to hear the track instrument.";
@@ -122,15 +121,15 @@ void MusicEditor::midiDisplay(bool ready) {
     // A press can first commit a number field and schedule a check. The
     // edited lane still belongs to the same guarded MIDI performance.
     enable(*w_.codeLane, ready);
-    const auto* lanes = result_.find("midi_lanes");
+    const auto& lanes = check_.midiLanes;
     enable(*w_.midiLane, visible && ready && lanes && lanes->size() > 1);
 }
 void MusicEditor::midiMenu() {
-    const auto* lanes = result_.find("midi_lanes");
+    const auto& lanes = check_.midiLanes;
     if (!lanes) return;
     std::vector<ui::MenuItem> items;
-    for (const auto& lane : lanes->asArray()) {
-        const auto id = str(lane, "id");
+    for (const auto& lane : *lanes) {
+        const auto id = lane.id;
         items.push_back({caption(id), description(lane),
                          [this, id] {
                              if (publishing() || conflict_) return;

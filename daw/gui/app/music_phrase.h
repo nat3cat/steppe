@@ -5,11 +5,13 @@
 #include <functional>
 #include <memory>
 #include <vector>
+#include "supple/engine/music_results.h"
 #include "supple/json/value.h"
 #include "supple/model/session.h"
 #include "supple/ui/node.h"
 
 namespace supple::gui {
+namespace music_results = engine::music_results;
 
 // A miniature of the checked score, not of the item after trims, looping or FX.
 // Its note numbers are the indices accepted by music.preview.
@@ -20,9 +22,9 @@ class MusicPhrase final : public ui::Node {
     std::function<void(int event, int line)> onListen;
     // A right-click on an audio note. MIDI and automation have no inside to show.
     std::function<void(int event, int line)> onInspect;
-    void setScore(const json::Value& check,
+    void setScore(const music_results::Check& check,
                   std::shared_ptr<const model::SessionTimeMap> tempo = {});
-    void setMidiLane(const json::Value& report, const json::Value* lane);
+    void setMidiLane(const music_results::Check& report, const music_results::MidiLane* lane);
     void setPending(bool waiting);
     void setPlayhead(double beat);
     void setLine(int line);

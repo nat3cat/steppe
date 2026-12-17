@@ -49,7 +49,7 @@ std::string db(double x);
 std::string timeLabel(double t);
 std::string reading(double value);
 std::string operationName(std::string_view op);
-Stage readStage(const Value& row);
+Stage readStage(const music_results::TraceStage& row);
 void drawWave(ui::Canvas&, const Stage&, ui::Rect, ui::Color, bool close, bool chosen = true,
               float opacity = 1);
 

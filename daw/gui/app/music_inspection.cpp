@@ -131,7 +131,7 @@ void MusicEditor::showCode() {
 
 void MusicEditor::inspect(Request strike) {
     if (!w_.inside || !checked_ || publishing() || conflict_ || draft_.env ||
-        str(result_, "kind") != "audio")
+        check_.kind != "audio")
         return;
     if (strike_.event != strike.event || strike_.noteWord != strike.noteWord) clearWordEdit();
     strike_ = std::move(strike);
@@ -156,7 +156,7 @@ void MusicEditor::cancelTrace() {
 void MusicEditor::trace(bool sameStrike) {
     cancelTrace();
     if (!inspecting() || !checked_ || conflict_ || !valid()) return;
-    const auto events = result_.find("events")->asInt();
+    const auto events = check_.events;
     if (!events || (strike_.key >= 0 && !voice_.empty())) {
         int key = strike_.key;
         if (key < 0 || !w_.keys->mapped(key)) key = w_.keys->selected();
@@ -196,7 +196,13 @@ void MusicEditor::pollTrace() {
     const bool trial = measuringTrial_;
     cancelTrace();
     if (!inspecting()) return;
-    if (trial) return w_.inside->measured(work ? work->find("result") : nullptr);
+    if (trial) {
+        // A trial that cannot be read shows the original waveforms.
+        const auto* result = work ? work->find("result") : nullptr;
+        auto read = result ? music_results::readTrace(*result)
+                           : Result<music_results::Trace>(Error("gui.music", "no result"));
+        return w_.inside->measured(read ? &*read : nullptr);
+    }
     if (!work) return w_.inside->failed(work.error().message);
     if (const auto* error = work->find("error")) {
         // A control can shorten a note past the point under inspection.
@@ -208,20 +214,24 @@ void MusicEditor::pollTrace() {
         return;
     }
     if (str(*work, "status") == "done") {
-        w_.inside->display(*work->find("result"));
+        const auto* result = work->find("result");
+        if (!result) return w_.inside->failed("The measurement returned no result");
+        w_.inside->display(*result);
         if (const auto* patch = w_.inside->trialPatch()) measurePath(patch);
     } else
         w_.inside->failed("Measurement cancelled");
 }
 
-void MusicEditor::heardStage(const Job& job, const Value& result, std::string& info) {
+void MusicEditor::heardStage(const Job& job, const music_results::Preview& heard,
+                             const Value& result, std::string& info) {
     const auto& r = job.request;
     if (!inspecting() || !checked_ || conflict_ || !valid() || job.revision != revision_ ||
         !w_.inside->comparing(r.stage) || (r.levels.isArray() && !w_.inside->matches(r.levels)) ||
         r.event != strike_.event || r.key != strike_.key || r.noteWord != strike_.noteWord)
         return;
-    auto* edit = result.find("stage_edit");
-    w_.inside->heard(edit, r.noteWord.has_value());
+    // The reply was decoded through its schema, so a stage_edit has a patch.
+    const auto* edit = heard.stageEdit ? result.find("stage_edit") : nullptr;
+    w_.inside->heard(heard.stageEdit ? &*heard.stageEdit : nullptr, edit, r.noteWord.has_value());
     if (!edit) return;
     info = "Trying " + r.operation + "    ·    " + info;
     // A pending zoom will pick up the latest trial when it completes.
@@ -236,9 +246,14 @@ void MusicEditor::useStage(Value edit) {
         !w_.inside->comparing(audition_.stage) || w_.code->adjusting() ||
         draft_.source != checkedSource_ || w_.code->text() != draft_.source)
         return;
-    const auto& token = edit.find("patch")->at(0);
-    const auto start = sourceOffset(draft_.source, static_cast<int>(token.find("line")->asInt()),
-                                    static_cast<int>(token.find("column")->asInt()));
+    const auto* patch = edit.find("patch");
+    if (!patch || !patch->isArray() || patch->size() != 1) return;
+    const auto& token = patch->at(0);
+    const auto* line = token.find("line");
+    const auto* column = token.find("column");
+    if (!line || !column || !line->isInt() || !column->isInt()) return;
+    const auto start = sourceOffset(draft_.source, static_cast<int>(line->asInt()),
+                                    static_cast<int>(column->asInt()));
     const auto before = str(token, "old"), after = str(token, "new");
     const bool drawing = audition_.operation == "harmonics";
     if (start == draft_.source.npos || draft_.source.compare(start, before.size(), before) ||

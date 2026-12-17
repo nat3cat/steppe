@@ -86,21 +86,20 @@ Status MusicEditor::readInstrument(model::Id fx) {
     return {};
 }
 
-void MusicEditor::openedInstrument(const Job& job, const Value& result) {
+void MusicEditor::openedInstrument(const Job& job, const music_results::Check& result) {
     if (!w_.code || w_.code->adjusting()) return;
     panel_.root().focus(w_.code);
     if (job.revision != revision_) return status("The draft changed. Open the instrument again.");
     auto opening = *job.request.opening;
-    opening.target->hash = str(result, "fx_hash");
-    const auto& names = result.find("instruments")->asArray();
+    opening.target->hash = result.fxHash.value_or("");
+    const auto& names = result.instruments;
     if (names.size() != 1 || opening.target->hash.empty())
         return status("Choose an instrument with its own editable voice.");
-    opening.target->preferred = names.front().asString();
-    const auto* input = result.find("input");
+    opening.target->preferred = names.front();
     status({});
-    replace([this, opening = std::move(opening), source = str(result, "source"),
-             name = names.front().asString(), seed = result.find("seed")->asInt(),
-             sample = input ? str(*input, "selector") : std::string()] {
+    replace([this, opening = std::move(opening), source = result.source.value_or(""),
+             name = names.front(), seed = result.seed,
+             sample = result.input ? result.input->selector.value_or("") : std::string()] {
         if (!w_.code || publishing()) return;
         if (opening.project != app_.projectGeneration() ||
             opening.branch != app_.versions().branch() || !matches(*opening.target))

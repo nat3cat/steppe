@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 
+#include <supple/engine/music_results.h>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -25,6 +26,7 @@ struct MenuItem;
 }  // namespace supple::ui
 
 namespace supple::gui {
+namespace music_results = engine::music_results;
 class MusicPhrase;
 class MusicKeyboard;
 class MusicInside;
@@ -201,9 +203,9 @@ class MusicEditor {
     void refresh();
     bool instrumentOnly() const;
     bool auditioning(bool phraseOnly = false) const;
-    void controls(const Value& list);
+    void controls(const std::vector<music_results::Control>& list);
     void jump(int line, int column = 1);
-    void markPlayhead(const Value& report);
+    void markPlayhead(const music_results::Check& report);
     void popup(ui::Node& anchor, std::vector<ui::MenuItem> items);
     void destination();
     enum class Material { Recording, Part };
@@ -244,7 +246,7 @@ class MusicEditor {
     void stepWord(int amount, WordTarget target);
     void wordMenu(WordTarget target);
     void clearWordEdit();
-    void heardWord(const Job& job, const Value& edit, std::string& info);
+    void heardWord(const Job& job, const music_results::WordEdit& edit, std::string& info);
     void useWord();
     void live();
     void showProgram();
@@ -256,12 +258,12 @@ class MusicEditor {
     void instrumentAction();
     bool matches(const Instrument& target) const;
     Status readInstrument(model::Id fx);
-    void openedInstrument(const Job& job, const Value& result);
+    void openedInstrument(const Job& job, const music_results::Check& result);
     void revised(const Job& job, const Value& result);
     void addTestPhrase();
     void saveVoiceFile();
     void readVoiceFile(std::string path, VoiceDialog mode);
-    void importVoice(const Job& job, const Value& result);
+    void importVoice(const Job& job, const music_results::Check& result);
     void costs();
     void showReport();
 
@@ -287,13 +289,17 @@ class MusicEditor {
     void pollTrace();
     void measurePath(const Value* patch = nullptr);
     void useStage(Value edit);
-    void heardStage(const Job& job, const Value& result, std::string& info);
+    void heardStage(const Job& job, const music_results::Preview& heard, const Value& result,
+                    std::string& info);
     void hearChange();
     void run(Request request);
     void stop();
     void cancel();
     void poll();
-    void checked(const Value& report);
+    // The latest check, decoded through its schema. result_ keeps the same
+    // reply for the views that draw it.
+    void checked(const music_results::Check& report, const Value& raw);
+    void unreadable(const Job& job, const Error& error);
     void completed(const Job& job, const Value& result);
     void fail(const Value& error, Action action);
     void status(std::string message);
@@ -343,6 +349,7 @@ class MusicEditor {
     double sampleRate_ = 0, holdSeconds_ = .35;
     int pressure_ = 0;
     Value examples_, gestures_, result_, knobs_;
+    music_results::Check check_;
     std::string status_, voice_, word_, playing_, midiLane_;
     bool canResetLane_ = false;
 };

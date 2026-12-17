@@ -3,6 +3,7 @@
 #pragma once
 #include <array>
 #include <functional>
+#include "supple/engine/music_results.h"
 #include "supple/json/value.h"
 #include "supple/ui/widgets.h"
 
@@ -11,6 +12,7 @@ class TextArea;
 }
 
 namespace supple::gui {
+namespace music_results = engine::music_results;
 namespace music_ui {
 class HarmonicDrawing;
 }
@@ -42,6 +44,9 @@ class MusicInside final : public ui::Node {
     void setWindow(json::Value& args) const;
     const json::Value* trialPatch() const;
     void failed(std::string message);
+    void display(const music_results::Trace& path);
+    // A trace reply. One that does not match the music.trace schema shows
+    // as a failed measurement.
     void display(const json::Value& path);
     void playhead(double fraction);
 
@@ -50,8 +55,9 @@ class MusicInside final : public ui::Node {
     bool onChoice(const ui::Node* node) const;
     void leave();
     void rendering(std::string_view operation);
-    void heard(const json::Value* edit, bool temporaryWord);
-    void measured(const json::Value* path);
+    // stage_edit from a decoded music.preview reply and the same member as sent.
+    void heard(const music_results::StageEdit* edit, const json::Value* raw, bool temporaryWord);
+    void measured(const music_results::Trace* path);
     void interrupted(std::string message = {});
 
   private:

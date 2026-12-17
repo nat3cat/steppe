@@ -77,13 +77,13 @@ void MusicEditor::openInstrumentFile(std::string path) {
 
 void MusicEditor::saveVoiceFile() {
     if (!w_.code || !checked_ || voice_.empty() || !valid() || publishing()) return;
-    const auto* names = result_.find("instrument_material");
-    const bool samples =
-        names && std::any_of(names->asArray().begin(), names->asArray().end(),
-                             [this](const auto& n) { return n.asString() == voice_; });
-    if (!samples) return chooseVoiceFile(VoiceDialog::Save);
+    const auto& names = check_.instrumentMaterial;
+    const bool samples = names && std::find(names->begin(), names->end(), voice_) != names->end();
+    // A sampling voice reads the selected input, whose length the check gives.
+    if (!samples || !check_.input || !check_.input->seconds)
+        return chooseVoiceFile(VoiceDialog::Save);
 
-    const auto seconds = result_.find("input")->find("seconds")->asDouble();
+    const auto seconds = *check_.input->seconds;
     auto prompt = std::make_unique<ui::Node>("music.share");
     prompt->layout.dir = Dir::Column;
     prompt->layout.width = SizeRule::fixed(466);
@@ -157,7 +157,7 @@ void MusicEditor::readVoiceFile(std::string path, VoiceDialog mode) {
     status("Opening instrument…");
 }
 
-void MusicEditor::importVoice(const Job& job, const Value& result) {
+void MusicEditor::importVoice(const Job& job, const music_results::Check& result) {
     const auto& opening = job.request.opening;
     if (!w_.code || (!opening && !valid()) || w_.code->adjusting()) return;
     if (opening && (opening->project != app_.projectGeneration() ||
@@ -179,12 +179,12 @@ void MusicEditor::importVoice(const Job& job, const Value& result) {
         schedule(Clock::now());
         return status("Found the instrument. Your code and settings are unchanged.");
     }
-    const auto& names = result.find("instruments")->asArray();
+    const auto& names = result.instruments;
     if (names.size() != 1) return status("Choose a file holding one instrument.");
     status({});
-    replace([this, opening, name = names.front().asString(), source = str(result, "source"),
-             seed = std::to_string(result.find("seed")->asInt()), path = job.request.path,
-             hash = str(result, "voice_hash"), samples = result.find("input") != nullptr] {
+    replace([this, opening, name = names.front(), source = result.source.value_or(""),
+             seed = std::to_string(result.seed), path = job.request.path,
+             hash = result.voiceHash.value_or(""), samples = result.input.has_value()] {
         if (!w_.code || (!opening && !valid()) || publishing()) return;
         if (opening || draft_.instrument) {
             // A standalone file has no target in the song. Likewise, opening a

@@ -6643,7 +6643,8 @@ std::string row(const std::string& id, const char* op, const char* label, int li
     return R"({"id":")" + id + R"(","op":")" + op + R"(","label":")" + label + R"(","line":)" +
            std::to_string(line) + R"(,"uses":1,"sound":)" + (sound ? "true" : "false") +
            R"(,"listen":)" + (sound ? "true" : "false") + R"(,"bypass":false,"output":)" +
-           (output ? "true" : "false") + R"(,"peak":0.5,"rms":0.25,"value":0.1,"step":)" +
+           (output ? "true" : "false") +
+           R"(,"stereo":false,"peak":0.5,"rms":0.25,"mean":0,"value":0.1,"step":)" +
            std::to_string(step) + R"(,"bins":[[-0.5,0.5,0],[-0.4,0.4,0.2]])" + extra + "}";
 }
 std::string source(int step, const char* op, const char* label, int line) {
@@ -6686,9 +6687,9 @@ Value trace(const std::string& poleSource = kPole, const std::string& pole = "s2
     };
     std::string text =
         R"({"instrument":"Lead","key":60,"seconds":0.5,"sample_rate":48000,"cursor":0,)"
-        R"("frames":24000,"total":5,"first":1,"stages":[)";
+        R"("frames":24000,"peak":0.5,"total":5,"first":1,"stages":[)";
     for (std::size_t i = 0; i < rows.size(); ++i) text += (i ? "," : "") + rows[i];
-    text += "]}";
+    text += R"json(],"lines":{"2":"local s = saw(pitch)"}})json";
     auto v = json::parse(text);
     INFO(text);
     REQUIRE(v);
@@ -6747,6 +6748,25 @@ struct Pane : gui::test::OffscreenWindow {
     }
 };
 }  // namespace component_trace
+
+TEST_CASE("music inside: a measurement missing a member fails instead of drawing") {
+    component_trace::Pane f(1100, 620);
+    if (!f.inside) return;
+    auto broken = component_trace::trace();
+    broken.asObject().erase("stages");
+    f.inside->display(broken);
+    f.root->frame(false);
+    CHECK(f.text("music.trace.rows").starts_with("Unexpected measurement"));
+    // A strike with neither an event nor a key has no pitch to draw against.
+    auto unnamed = component_trace::trace();
+    unnamed.asObject().erase("key");
+    f.inside->display(unnamed);
+    f.root->frame(false);
+    CHECK(f.text("music.trace.rows") == "The measurement names no strike");
+    f.inside->display(component_trace::trace());
+    f.root->frame(false);
+    CHECK(f.text("music.trace.rows").starts_with("Saw"));
+}
 
 TEST_CASE("music component: picking a C++ stage shows its contract and exact source") {
     component_trace::Pane f(1100, 620);

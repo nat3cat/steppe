@@ -72,41 +72,42 @@ std::string port(std::string_view op, std::string text) {
         text[0] = static_cast<char>(text[0] - 'a' + 'A');
     return text;
 }
-std::string side(const Value& row, const char* key) {
-    if (const auto* member = row.find(key)) return member->asString() == "left" ? " L" : " R";
+namespace mr = music_results;
+std::string side(const std::optional<std::string>& which) {
+    if (which) return *which == "left" ? " L" : " R";
     return {};
 }
-Wire wire(const Value& site) {
+Wire wire(const mr::TraceSite& site) {
     Wire w;
-    w.step = static_cast<int>(site.find("step")->asInt());
-    w.line = static_cast<int>(site.find("line")->asInt());
-    w.name = operationName(str(site, "op"));
-    if (w.name.empty()) w.name = str(site, "label");
-    w.name += side(site, "channel");
-    if (const auto* names = site.find("knobs")) {
-        for (const auto& n : names->asArray()) {
+    w.step = site.step;
+    w.line = site.line;
+    w.name = operationName(site.op);
+    if (w.name.empty()) w.name = site.label;
+    w.name += side(site.channel);
+    if (site.knobs) {
+        for (const auto& n : *site.knobs) {
             if (!w.knobs.empty()) w.knobs += " · ";
-            w.knobs += n.asString();
-            w.controls.push_back(n.asString());
+            w.knobs += n;
+            w.controls.push_back(n);
         }
     }
     return w;
 }
-void inlets(Stage& s, std::string_view op, const Value& in) {
-    const auto role = port(op, str(in, "name"));
-    const auto unit = str(in, "unit");
+void inlets(Stage& s, std::string_view op, const mr::TraceInput& in) {
+    const auto role = port(op, in.name);
+    const auto unit = in.unit.value_or("");
     const auto append = [&](bool right) {
-        const auto* site = in.find(right ? "right_source" : "source");
+        const auto& site = right ? in.rightSource : in.source;
         if (!site) return;
         auto w = wire(*site);
-        w.id = str(in, right ? "right_id" : "id");
+        w.id = right ? in.rightId.value_or("") : in.id;
         w.port = role;
-        if (in.find("right")) w.port += right ? " R" : " L";
+        if (in.right) w.port += right ? " R" : " L";
         w.control = !unit.empty() || role == "Q" || role == "Pan" || role == "Rate" ||
                     role == "Strike" || role == "Exponent" || role == "Divisor";
-        w.reading = reading(in.find(right ? "right" : "value")->asDouble());
+        w.reading = reading(right ? in.right.value_or(0.) : in.value);
         if (!unit.empty()) w.reading += " " + unit;
-        if (in.find("at_start")) w.reading += " at start";
+        if (in.atStart) w.reading += " at start";
         for (const auto& knob : w.controls)
             if (std::find(s.controls.begin(), s.controls.end(), knob) == s.controls.end())
                 s.controls.push_back(knob);
@@ -116,49 +117,39 @@ void inlets(Stage& s, std::string_view op, const Value& in) {
     append(true);
 }
 
-// Read defensively: the component fields are newer than the rest of a row.
-std::optional<Component> readComponent(const Value& row) {
-    const auto* c = row.find("component");
-    if (!c || !c->isObject()) return std::nullopt;
-    const auto count = [&](const char* key) {
-        const auto* x = c->find(key);
-        return x && x->isNumber() ? static_cast<int>(std::max<std::int64_t>(0, x->asInt())) : 0;
-    };
+std::optional<Component> readComponent(const mr::TraceStage& row) {
+    if (!row.component) return std::nullopt;
+    const auto& c = *row.component;
     Component result;
-    result.name = str(*c, "name");
-    if (result.name.empty()) result.name = str(row, "label");
-    result.source = str(*c, "source");
-    result.states = count("states");
-    result.instructions = count("instructions");
-    result.cost = count("cost");
-    if (const auto* names = c->find("inputs"); names && names->isArray())
-        for (const auto& n : names->asArray())
-            result.inputs.push_back(n.isString() ? n.asString() : std::string());
-    const auto* inputs = row.find("inputs");
-    const auto n = std::max(result.inputs.size(),
-                            inputs && inputs->isArray() ? inputs->size() : std::size_t{0});
+    result.name = c.name;
+    if (result.name.empty()) result.name = row.label;
+    result.source = c.source;
+    result.states = std::max(0, c.states);
+    result.instructions = std::max(0, c.instructions);
+    result.cost = std::max(0, c.cost);
+    result.inputs = c.inputs;
+    static const std::vector<mr::TraceInput> none;
+    const auto& inputs = row.inputs ? *row.inputs : none;
+    const auto n = std::max(result.inputs.size(), inputs.size());
     for (std::size_t i = 0; i < n; ++i) {
-        const Value* in =
-            inputs && inputs->isArray() && i < inputs->size() ? &inputs->at(i) : nullptr;
+        const mr::TraceInput* in = i < inputs.size() ? &inputs[i] : nullptr;
         std::string name = i < result.inputs.size() ? result.inputs[i] : std::string();
-        if (name.empty() && in) name = str(*in, "name");
+        if (name.empty() && in) name = in->name;
         if (name.empty()) name = "Input " + std::to_string(i + 1);
         std::string text = name;
-        const auto* value = in ? in->find("value") : nullptr;
-        if (value && value->isNumber()) {
-            text += "  " + reading(value->asDouble());
-            if (const auto* right = in->find("right"); right && right->isNumber())
-                text += " / " + reading(right->asDouble());
-            if (const auto unit = str(*in, "unit"); !unit.empty()) text += " " + unit;
-        } else if (!in) {
+        if (in) {
+            text += "  " + reading(in->value);
+            if (in->right) text += " / " + reading(*in->right);
+            if (in->unit && !in->unit->empty()) text += " " + *in->unit;
+        } else {
             text += "  unconnected";
         }
-        if (const auto* site = in ? in->find("source") : nullptr; site && site->isObject()) {
-            auto from = operationName(str(*site, "op"));
-            if (from.empty()) from = str(*site, "label");
+        if (in && in->source) {
+            const auto& site = *in->source;
+            auto from = operationName(site.op);
+            if (from.empty()) from = site.label;
             if (!from.empty()) text += "  ← " + from;
-            if (const auto* line = site->find("line"); line && line->isNumber() && line->asInt())
-                text += " L" + std::to_string(line->asInt());
+            if (site.line) text += " L" + std::to_string(site.line);
         }
         result.connections.push_back(std::move(text));
     }
@@ -184,65 +175,65 @@ std::string Wire::description() const {
     return result;
 }
 
-Stage readStage(const Value& v) {
+Stage readStage(const music_results::TraceStage& v) {
     Stage s;
-    s.id = str(v, "id");
-    auto op = str(v, "op");
-    if (op == "knob") s.controls.push_back(str(v, "label"));
+    s.id = v.id;
+    const auto& op = v.op;
+    if (op == "knob") s.controls.push_back(v.label);
     s.name = operationName(op);
-    if (s.name.empty()) s.name = str(v, "label");
+    if (s.name.empty()) s.name = v.label;
     if (op == "component") {
         s.component = readComponent(v);
         if (s.name.empty() && s.component) s.name = s.component->name;
     }
-    if (const auto* weights = v.find("harmonics")) {
-        for (const auto& pair : weights->asArray()) {
-            const auto& level = *pair.find("level");
-            s.levels.push_back(level.isNull() ? std::numeric_limits<double>::infinity()
-                                              : level.asDouble());
-        }
-        s.weightList = v.find("weight_list")->asBool();
+    if (v.harmonics) {
+        for (const auto& pair : *v.harmonics)
+            s.levels.push_back(pair.level.value.value_or(std::numeric_limits<double>::infinity()));
+        s.weightList = v.weightList.value_or(false);
     }
-    if (const auto* choices = v.find("alternatives")) {
+    if (v.alternatives) {
         s.options.push_back(op);
-        for (const auto& option : choices->asArray()) s.options.push_back(option.asString());
+        for (const auto& option : *v.alternatives) s.options.push_back(option);
     }
-    s.unit = str(v, "unit");
-    if (const auto* turn = v.find("turn")) {
-        const auto delta = turn->find("amount")->asDouble();
-        s.inputs = number(turn->find("base")->asDouble(), 6) + (delta < 0 ? " − " : " + ") +
-                   number(std::abs(delta), 6) + " → " + number(turn->find("value")->asDouble(), 6);
-        if (turn->find("clamped")->asBool()) s.inputs += "    At limit";
+    s.unit = v.unit.value_or("");
+    if (v.turn) {
+        const auto& turn = *v.turn;
+        const auto delta = turn.amount;
+        s.inputs = number(turn.base, 6) + (delta < 0 ? " − " : " + ") + number(std::abs(delta), 6) +
+                   " → " + number(turn.value, 6);
+        if (turn.clamped) s.inputs += "    At limit";
     }
-    s.sound = v.find("sound")->asBool();
-    s.listen = v.find("listen")->asBool();
-    s.bypass = v.find("bypass")->asBool();
-    s.output = v.find("output")->asBool();
-    s.peak = v.find("peak")->asDouble();
-    s.rms = v.find("rms")->asDouble();
-    s.value = v.find("value")->asDouble();
-    s.line = static_cast<int>(v.find("line")->asInt());
-    s.uses = static_cast<int>(v.find("uses")->asInt());
-    if (const auto* step = v.find("step")) {
-        s.step = static_cast<int>(step->asInt());
-        for (const auto& feed : v.find("feeds")->asArray()) {
-            auto w = wire(feed);
-            w.id = str(feed, "id");
-            w.port = port(str(feed, "op"), str(feed, "input")) + side(feed, "side");
-            if (w.port == "A" || w.port == "B") w.port = "Input " + w.port;
-            s.outgoing.push_back(std::move(w));
-        }
-    }
-    if (const auto* inputs = v.find("inputs")) {
-        for (std::size_t i = 0; i < inputs->size(); ++i) {
-            const auto& in = inputs->at(i);
-            inlets(s, op, in);
-            const auto name = str(in, "name"), unit = str(in, "unit");
-            if (in.find("mute")) {
-                (i == 0 ? s.muteA : s.muteB) = str(in, "mute");
-                (i == 0 ? s.a : s.b) = str(in, "id");
+    s.sound = v.sound;
+    s.listen = v.listen;
+    s.bypass = v.bypass;
+    s.output = v.output;
+    s.peak = v.peak;
+    s.rms = v.rms;
+    s.value = v.value;
+    s.line = v.line;
+    s.uses = v.uses;
+    if (v.step) {
+        s.step = *v.step;
+        if (v.feeds)
+            for (const auto& feed : *v.feeds) {
+                auto w = wire(feed);
+                w.id = feed.id;
+                w.port = port(feed.op, feed.input) + side(feed.side);
+                if (w.port == "A" || w.port == "B") w.port = "Input " + w.port;
+                s.outgoing.push_back(std::move(w));
             }
-            const auto value = in.find("value")->asDouble();
+    }
+    if (v.inputs) {
+        for (std::size_t i = 0; i < v.inputs->size(); ++i) {
+            const auto& in = (*v.inputs)[i];
+            inlets(s, op, in);
+            const auto& name = in.name;
+            const auto unit = in.unit.value_or("");
+            if (in.mute) {
+                (i == 0 ? s.muteA : s.muteB) = *in.mute;
+                (i == 0 ? s.a : s.b) = in.id;
+            }
+            const auto value = in.value;
             if (name == "ring") s.inputs = "Ring " + timeLabel(value);
             if (name == "strike") s.inputs += "    Strike " + number(value, 3);
             if (!s.context.empty()) continue;
@@ -251,11 +242,11 @@ Stage readStage(const Value& v) {
             if (name == "pan") s.context = number(value, 3);
         }
     }
-    if (const auto* bins = v.find("bins"))
-        for (const auto& b : bins->asArray())
-            s.bins.push_back({b.at(0).asDouble(), b.at(1).asDouble(), b.at(2).asDouble()});
+    if (v.bins)
+        for (const auto& b : *v.bins)
+            if (b.size() >= 3) s.bins.push_back({b[0], b[1], b[2]});
     if (!s.muteA.empty()) s.context = "A + B";
-    if (!s.muteA.empty() && str(v, "op") == "sub") s.context = "A − B";
+    if (!s.muteA.empty() && op == "sub") s.context = "A − B";
     if (s.component) s.context = "C++";
     if (s.output && s.context.empty()) s.context = "Output";
     return s;

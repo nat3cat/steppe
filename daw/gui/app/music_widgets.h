@@ -3,6 +3,7 @@
 #pragma once
 #include <supple/base/chars.h>
 #include <supple/cmd/bus.h>
+#include <supple/engine/music_results.h>
 #include <supple/json/utf8.h>
 #include <supple/ui/widgets.h>
 #include <algorithm>
@@ -11,8 +12,13 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
+#include <vector>
 
+namespace supple::gui {
+namespace music_results = engine::music_results;
+}
 namespace supple::gui::music_ui {
 using Value = json::Value;
 using ui::SizeRule;
@@ -46,12 +52,13 @@ inline std::size_t sourceOffset(std::string_view source, int line, int column) {
     return byte <= end ? byte : source.npos;
 }
 
-inline std::string turnText(const Value& turns, std::size_t maxBytes = std::string::npos) {
+// Knob turns by control name: the requested amount and whether a limit held it.
+inline std::string turnText(const std::vector<std::tuple<std::string, double, bool>>& turns,
+                            std::size_t maxBytes = std::string::npos) {
     std::string text;
-    for (const auto& [name, turn] : turns.asObject()) {
-        const auto delta = turn.find("amount")->asDouble();
+    for (const auto& [name, delta, clamped] : turns) {
         auto piece = "    " + name + (delta < 0 ? " −" : " +") + number(std::abs(delta), 6);
-        if (turn.find("clamped")->asBool()) piece += " (at limit)";
+        if (clamped) piece += " (at limit)";
         if (text.size() + piece.size() > maxBytes) {
             if (!text.empty()) return text + "    …";
             // Show at least the start of a long first name and the amount.
@@ -64,6 +71,25 @@ inline std::string turnText(const Value& turns, std::size_t maxBytes = std::stri
         text += piece;
     }
     return text;
+}
+inline std::string turnText(const music_results::Turns& turns,
+                            std::size_t maxBytes = std::string::npos) {
+    std::vector<std::tuple<std::string, double, bool>> list;
+    for (const auto& [name, turn] : turns) list.emplace_back(name, turn.amount, turn.clamped);
+    return turnText(list, maxBytes);
+}
+// A turn table from a validated music result. A member that is missing or
+// of another type reads as no change rather than failing.
+inline std::string turnText(const Value& turns, std::size_t maxBytes = std::string::npos) {
+    std::vector<std::tuple<std::string, double, bool>> list;
+    if (!turns.isObject()) return {};
+    for (const auto& [name, turn] : turns.asObject()) {
+        const auto* amount = turn.find("amount");
+        const auto* clamped = turn.find("clamped");
+        list.emplace_back(name, amount && amount->isNumber() ? amount->asDouble() : 0.,
+                          clamped && clamped->isBool() && clamped->asBool());
+    }
+    return turnText(list, maxBytes);
 }
 inline bool parse(const std::string& text, double& n) {
     const auto* end = text.data() + text.size();

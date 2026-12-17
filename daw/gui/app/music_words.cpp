@@ -183,26 +183,26 @@ void MusicEditor::clearWordEdit() {
     if (w_.phrase) w_.phrase->setWordEvents({});
 }
 
-void MusicEditor::heardWord(const Job& job, const Value& edit, std::string& info) {
+void MusicEditor::heardWord(const Job& job, const music_results::WordEdit& edit,
+                            std::string& info) {
     if (!checked_ || job.revision != revision_ || job.request.event != strike_.event ||
         !strike_.noteWord || job.request.noteWord != strike_.noteWord || !noteWords())
         return;
-    if (const auto* reason = edit.find("reason")) {
-        info = "Audition only    " + reason->asString() + "    " + info;
-        wordEditReason_ = "Audition only    ·    " + reason->asString();
+    if (edit.reason) {
+        info = "Audition only    " + *edit.reason + "    " + info;
+        wordEditReason_ = "Audition only    ·    " + *edit.reason;
         w_.phrase->setWordEvents({}, wordEditReason_);
         return;
     }
-    const auto& token = edit.find("patch")->at(0);
-    const auto start = sourceOffset(draft_.source, static_cast<int>(token.find("line")->asInt()),
-                                    static_cast<int>(token.find("column")->asInt()));
-    const auto before = str(token, "old");
+    // One replacement with the strikes it changes, or nothing to offer.
+    if (!edit.patch || edit.patch->size() != 1 || !edit.events) return;
+    const auto& token = edit.patch->front();
+    const auto start = sourceOffset(draft_.source, token.line, token.column);
+    const auto& before = token.before;
     if (start == draft_.source.npos || draft_.source.compare(start, before.size(), before)) return;
-    std::vector<int> events;
-    for (const auto& number : edit.find("events")->asArray())
-        events.push_back(static_cast<int>(number.asInt()));
-    wordEdit_ = WordEdit{checkRevision_,    strike_.event, *strike_.noteWord, before,
-                         str(token, "new"), start,         events.size()};
+    std::vector<int> events = *edit.events;
+    wordEdit_ = WordEdit{checkRevision_, strike_.event, *strike_.noteWord, before,
+                         token.after,    start,         events.size()};
     const auto original = str(*writtenNote(strike_.event), "word");
     const auto beforeName = original.empty() ? "plain" : "(" + original + ")";
     const auto afterName = strike_.noteWord->empty() ? "plain" : "(" + *strike_.noteWord + ")";

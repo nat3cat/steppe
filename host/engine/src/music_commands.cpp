@@ -4,6 +4,7 @@
 // changes the project. The GUI uses the background form of these actions.
 #include <algorithm>
 #include <cmath>
+#include <variant>
 #include "music_automation.h"
 #include "music_library.h"
 #include "music_list.h"
@@ -13,6 +14,7 @@
 #include "music_trace.h"
 #include "preview_file.h"
 #include "supple/cmd/inline_audio.h"
+#include "supple/engine/music_results.h"
 #include "supple/model/follow.h"
 #include "supple/model/schemas.h"
 
@@ -20,6 +22,7 @@ namespace supple::engine {
 namespace {
 using music_code::Request;
 using Value = json::Value;
+namespace mr = music_results;
 
 using Args = music_code::ScoreArgs;
 using music_code::musicItem;
@@ -310,36 +313,43 @@ auto refSchema() {
         .field("automation_item", &ItemRef::automation, idArg("ai", "a generated automation item"))
         .build();
 }
-Value describeTurns(const music::Score& score, const std::vector<music::Turn>& turns) {
-    auto out = Value::object();
+mr::Turns describeTurns(const music::Score& score, const std::vector<music::Turn>& turns) {
+    mr::Turns out;
     for (const auto& t : turns) out[score.controls[t.control].name] = music_code::describeTurn(t);
     return out;
 }
 
-Value describeEvent(const music::Score& score, size_t index) {
+mr::Event describeEvent(const music::Score& score, size_t index) {
     const auto& e = score.events[index];
-    auto out = Value::object({{"event", static_cast<std::int64_t>(index + 1)},
-                              {"line", e.line},
-                              {"beat", e.beat},
-                              {"length", e.duration},
-                              {"pitch", e.pitch},
-                              {"cents", e.cents},
-                              {"offset", e.offset},
-                              {"send", e.send},
-                              {"gain", e.gain},
-                              {"pan", e.pan},
-                              {"velocity", e.velocity},
-                              {"instrument", e.instrument},
-                              {"start_frame", e.start},
-                              {"end_frame", e.end}});
-    if (e.column) out["column"] = e.column;
-    if (!e.word.empty()) out["word"] = e.word;
-    if (!e.turns.empty()) out["turn"] = describeTurns(score, e.turns);
-    if (e.ring > 0) out["ring"] = e.ring;
-    if (e.channel) out["channel"] = e.channel;
-    if (e.noteIndex >= 0) out["note_index"] = e.noteIndex;
-    if (e.releaseVelocity) out["release_velocity"] = e.releaseVelocity;
-    if (e.byHand) out["by_hand"] = true;
+    mr::Event out;
+    out.event = static_cast<std::int64_t>(index + 1);
+    out.line = e.line;
+    out.beat = e.beat;
+    out.length = e.duration;
+    out.pitch = e.pitch;
+    out.cents = e.cents;
+    out.offset = e.offset;
+    out.send = e.send;
+    out.gain = e.gain;
+    out.pan = e.pan;
+    out.velocity = e.velocity;
+    out.instrument = e.instrument;
+    out.startFrame = e.start;
+    out.endFrame = e.end;
+    if (e.column) out.column = e.column;
+    if (!e.word.empty()) out.word = e.word;
+    if (!e.turns.empty()) out.turn = describeTurns(score, e.turns);
+    if (e.ring > 0) out.ring = e.ring;
+    if (e.channel) out.channel = e.channel;
+    if (e.noteIndex >= 0) out.noteIndex = e.noteIndex;
+    if (e.releaseVelocity) out.releaseVelocity = e.releaseVelocity;
+    if (e.byHand) out.byHand = true;
+    return out;
+}
+
+mr::Keyboard describeKeyboard(const music::Keyboard& keys) {
+    mr::Keyboard out{keys.gain, keys.voices, std::string(keys.response()), keys.articulation, {}};
+    if (keys.pressure) out.pressure = true;
     return out;
 }
 
@@ -347,140 +357,120 @@ Value describeEvent(const music::Score& score, size_t index) {
 // depends only on the source, seed and input: peak live bytes and forced
 // collections follow the Lua collector, whose timing can vary with the
 // per-state string hash seed, so they stay out of answers that agents diff.
-Value describeBuffers(const music::Score& score) {
-    const auto finite = [](double x) { return std::isfinite(x) ? Value(x) : Value(nullptr); };
+mr::Buffers describeBuffers(const music::Score& score) {
     const auto& stats = score.bufferStats;
-    auto played = Value::array();
+    mr::Buffers out;
     for (const auto& use : score.buffers) {
         const double seconds =
             use.sampleRate > 0 ? static_cast<double>(use.frames) / use.sampleRate : 0.;
-        played.push_back(Value::object({{"line", use.line},
-                                        {"frames", use.frames},
-                                        {"sample_rate", finite(use.sampleRate)},
-                                        {"seconds", finite(seconds)},
-                                        {"peak", finite(use.peak)},
-                                        {"rms", finite(use.rms)}}));
+        out.played.push_back({use.line, use.frames, mr::reading(use.sampleRate),
+                              mr::reading(seconds), mr::reading(use.peak), mr::reading(use.rms)});
     }
-    auto out = Value::object({{"created", static_cast<std::int64_t>(stats.created)},
-                              {"work", static_cast<std::int64_t>(stats.work)},
-                              {"work_limit", static_cast<std::int64_t>(music::kBufferWork)},
-                              {"memory_limit", static_cast<std::int64_t>(music::kBufferBytes)},
-                              {"play_limit", static_cast<std::int64_t>(music::kBufferPlays)},
-                              {"played", std::move(played)},
-                              {"offline_only", !score.buffers.empty()}});
+    out.created = static_cast<std::int64_t>(stats.created);
+    out.work = static_cast<std::int64_t>(stats.work);
+    out.workLimit = static_cast<std::int64_t>(music::kBufferWork);
+    out.memoryLimit = static_cast<std::int64_t>(music::kBufferBytes);
+    out.playLimit = static_cast<std::int64_t>(music::kBufferPlays);
+    out.offlineOnly = !score.buffers.empty();
     if (!score.buffers.empty())
-        out["live"] =
-            "music.instrument refuses a voice that plays a buffer; other voices can go live";
+        out.live = "music.instrument refuses a voice that plays a buffer; other voices can go live";
     return out;
 }
 
-Value describe(const Request& work, const music::Score& score, std::optional<double> at,
-               bool outline = false) {
-    Value out = Value::object({{"kind", score.midi ? "midi" : "audio"},
-                               {"position", work.position},
-                               {"length", work.recipe.length},
-                               {"seed", work.recipe.seed},
-                               {"sample_rate", score.sampleRate},
-                               {"frames", score.frames},
-                               {"seconds", static_cast<double>(score.frames) / score.sampleRate},
-                               {"events", static_cast<std::int64_t>(score.events.size())},
-                               {"controls", Value::array()},
-                               {"instruments", Value::array()}});
+template <class Report>
+Status describe(Report& out, const Request& work, const music::Score& score,
+                std::optional<double> at, bool outline = false) {
+    out.kind = score.midi ? "midi" : "audio";
+    out.position = work.position;
+    out.length = work.recipe.length;
+    out.seed = work.recipe.seed;
+    out.sampleRate = score.sampleRate;
+    out.frames = score.frames;
+    out.seconds = static_cast<double>(score.frames) / score.sampleRate;
+    out.events = static_cast<std::int64_t>(score.events.size());
     for (const auto& c : score.controls)
-        out["controls"].push_back(Value::object({{"name", c.name},
-                                                 {"minimum", c.minimum},
-                                                 {"maximum", c.maximum},
-                                                 {"initial", c.initial},
-                                                 {"value", c.value},
-                                                 {"signal", c.signal}}));
-    for (const auto& label : score.instruments) out["instruments"].push_back(label);
-    if (!work.libraryHash.empty()) out["library_hash"] = work.libraryHash;
-    if (!work.recipeHash.empty()) out["recipe_hash"] = work.recipeHash;
+        out.controls.push_back({c.name, c.minimum, c.maximum, c.initial, c.value, c.signal});
+    out.instruments = score.instruments;
+    if (!work.libraryHash.empty()) out.libraryHash = work.libraryHash;
+    if (!work.recipeHash.empty()) out.recipeHash = work.recipeHash;
     if (work.item) {
         const auto& it = *work.snapshot.items.find(*work.item);
-        out["item_position"] = model::itemSpan(work.snapshot, it).startBeat;
-        out["item_length"] = model::itemLengthBeats(work.snapshot, it);
+        out.itemPosition = model::itemSpan(work.snapshot, it).startBeat;
+        out.itemLength = model::itemLengthBeats(work.snapshot, it);
     }
     if (work.recipe.input) {
         const auto& range = *work.recipe.input;
         const auto& media =
             work.inputMedia ? *work.snapshot.media.find(*work.inputMedia) : work.recording->media;
-        out["input"] = music_code::describeInput(work.snapshot, range);
-        out["input"]["sample_rate"] = media.sampleRate;
-        out["input"]["channels"] = media.channels;
-        out["input"]["seconds"] = range.frames / media.sampleRate;
-        if (!work.sampleInput.empty()) out["input"]["selector"] = work.sampleInput;
-        if (range.firstFrame + range.frames > media.frames) out["input"]["wrap"] = true;
-        if (score.hitCount) out["input"]["hits"] = *score.hitCount;
+        auto input = mr::inputSchema().decode(music_code::describeInput(work.snapshot, range));
+        if (!input) return input.error();
+        input->sampleRate = media.sampleRate;
+        input->channels = media.channels;
+        input->seconds = range.frames / media.sampleRate;
+        if (!work.sampleInput.empty()) input->selector = work.sampleInput;
+        if (range.firstFrame + range.frames > media.frames) input->wrap = true;
+        if (score.hitCount) input->hits = *score.hitCount;
+        out.input = std::move(*input);
     }
     if (!score.buffers.empty() || score.bufferStats.created || score.bufferStats.work)
-        out["buffers"] = describeBuffers(score);
+        out.buffers = describeBuffers(score);
     if (work.lane) {
-        music_code::describeCurve(out, work, score, at, outline);
-        return out;
+        auto lane = Value::object();
+        music_code::describeCurve(lane, work, score, at, outline);
+        return mr::readDrawing(lane, out);
     }
-    if (outline) {
-        auto list = Value::array();
-        for (size_t i = 0; i < score.events.size() && i < 1024; ++i)
-            list.push_back(describeEvent(score, i));
-        out["outline"] = std::move(list);
-        if (score.midi) {
-            auto points = Value::array();
-            for (const auto& c : score.midi->controls) {
-                if (points.size() >= 1024) break;
-                points.push_back(
-                    Value::object({{"lane", music::controllerLane(c)},
-                                   {"beat", static_cast<double>(c.tick) / score.midi->ppq},
-                                   {"channel", c.channel + 1},
-                                   {"kind", music::controlKindName(c.kind)},
-                                   {"number", static_cast<int>(c.number)},
-                                   {"value", c.value}}));
+    if constexpr (std::is_same_v<Report, mr::Check>) {
+        if (outline) {
+            auto& list = out.outline.emplace();
+            for (size_t i = 0; i < score.events.size() && i < 1024; ++i)
+                list.push_back(describeEvent(score, i));
+            if (score.midi) {
+                auto& points = out.midiOutline.emplace();
+                for (const auto& c : score.midi->controls) {
+                    if (points.size() >= 1024) break;
+                    points.push_back({music::controllerLane(c),
+                                      static_cast<double>(c.tick) / score.midi->ppq, c.channel + 1,
+                                      music::controlKindName(c.kind), static_cast<int>(c.number),
+                                      c.value});
+                }
             }
-            out["midi_outline"] = std::move(points);
+        }
+        if (at) {
+            const auto [frame, beat] = music_code::sourceLocation(work, score, *at);
+            out.sourceBeat = beat;
+            out.sourceFrame = frame;
+            auto& active = out.active.emplace();
+            int count = 0;
+            for (size_t i = 0; i < score.events.size(); ++i) {
+                const auto& e = score.events[i];
+                if (frame < e.start || frame >= e.end) continue;
+                if (++count > 64) continue;
+                active.push_back(describeEvent(score, i));
+            }
+            out.activeCount = count;
         }
     }
-    if (at) {
-        const auto [frame, beat] = music_code::sourceLocation(work, score, *at);
-        out["source_beat"] = beat;
-        out["source_frame"] = frame;
-        Value active = Value::array();
-        int count = 0;
-        for (size_t i = 0; i < score.events.size(); ++i) {
-            const auto& e = score.events[i];
-            if (frame < e.start || frame >= e.end) continue;
-            if (++count > 64) continue;
-            active.push_back(describeEvent(score, i));
-        }
-        out["active"] = std::move(active);
-        out["active_count"] = count;
-    }
-    return out;
+    return {};
 }
 
 struct Output {
-    Value result;
-    Value dropped = Value::array();
-    std::optional<Value> edits, turns;
-    Value midiLanes = Value::array();
-    std::optional<std::int64_t> midiControls;
+    // music.check, music.preview and music.trace encode through their schema.
+    std::variant<std::monostate, mr::Check, mr::Preview, mr::Trace> typed;
+    mr::Common common;
     std::optional<music_code::Performance> performance;
     std::optional<music_code::CurveCommit> curve;
     std::optional<PreparedAudition> audition;
     std::optional<music_code::Live> live;
 };
 
-void levels(Value& report, const audio::AudioData& sound) {
+void levels(mr::Preview& report, const audio::AudioData& sound) {
     double peak = 0;
     for (const auto& channel : sound.channels)
         for (float x : channel) peak = std::max(peak, std::abs(static_cast<double>(x)));
-    report["peak"] = peak;
-    const bool reference = !report.find("mix") && report.find("kind")->asString() == "midi";
-    report["reference_voice"] = reference;
-    if (reference) {
-        auto heard = Value::array();
-        heard.push_back("sustain");
-        report["reference_controllers"] = std::move(heard);
-    }
+    report.peak = peak;
+    const bool reference = !report.mix && report.kind == "midi";
+    report.referenceVoice = reference;
+    if (reference) report.referenceControllers = std::vector<std::string>{"sustain"};
 }
 
 Result<Output> evaluate(Request& work, const Args& args, Operation op,
@@ -491,6 +481,7 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
     if (!program) return program.error();
     const auto& score = program->score();
     Output output;
+    auto& common = output.common;
     int turned = 0, clamped = 0;
     for (const auto& event : score.events) {
         if (event.turns.empty()) continue;
@@ -499,34 +490,35 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
                         [](const music::Turn& t) { return t.clamped; }))
             ++clamped;
     }
-    if (turned) output.turns = Value::object({{"events", turned}, {"clamped", clamped}});
+    if (turned) common.turns = mr::TurnCount{turned, clamped};
     if (score.midi) {
-        output.midiControls = static_cast<std::int64_t>(score.midi->controls.size());
+        common.midiControls = static_cast<std::int64_t>(score.midi->controls.size());
+        auto& lanes = common.midiLanes.emplace();
         for (const auto& lane : score.midiLanes)
-            output.midiLanes.push_back(
-                Value::object({{"id", lane.id},
-                               {"owner", !lane.byHand  ? "code"
-                                         : lane.events ? "played"
-                                                       : "cleared"},
-                               {"events", static_cast<std::int64_t>(lane.events)},
-                               {"code_changed", lane.codeChanged},
-                               {"player_changed", lane.playerChanged},
-                               {"played_events", static_cast<std::int64_t>(lane.playedEvents)},
-                               {"code_events", static_cast<std::int64_t>(lane.codeEvents)}}));
+            lanes.push_back({lane.id,
+                             !lane.byHand  ? "code"
+                             : lane.events ? "played"
+                                           : "cleared",
+                             static_cast<std::int64_t>(lane.events), lane.codeChanged,
+                             lane.playerChanged, static_cast<std::int64_t>(lane.playedEvents),
+                             static_cast<std::int64_t>(lane.codeEvents)});
     }
     if (score.edits) {
         const auto& kept = *score.edits;
-        output.edits =
-            Value::object({{"removed", kept.removed},
-                           {"added", kept.added},
-                           {"absorbed", kept.absorbed},
-                           {"code_notes", kept.codeNotes},
-                           {"unchanged", kept.unchanged},
-                           {"period", static_cast<double>(score.midi->length) / score.midi->ppq},
-                           {"controls", static_cast<std::int64_t>(score.midi->controls.size())},
-                           {"sysex", static_cast<std::int64_t>(score.midi->sysex.size())}});
+        common.edits = mr::KeptEdits{kept.removed,
+                                     kept.added,
+                                     kept.absorbed,
+                                     kept.codeNotes,
+                                     kept.unchanged,
+                                     static_cast<double>(score.midi->length) / score.midi->ppq,
+                                     static_cast<std::int64_t>(score.midi->controls.size()),
+                                     static_cast<std::int64_t>(score.midi->sysex.size())};
     }
-    if (args.patch) output.dropped = music_code::droppedControls(work, score);
+    if (args.patch) {
+        auto dropped = mr::droppedSchema().decode(music_code::droppedControls(work, score));
+        if (!dropped) return dropped.error();
+        if (!dropped->empty()) common.controlsDropped = std::move(*dropped);
+    }
     if (op == Operation::Automate) {
         auto drawing = music_code::drawCurve(work, score);
         if (!drawing) return drawing.error();
@@ -564,133 +556,120 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         return output;
     }
     if (op == Operation::Check) {
-        output.result = describe(work, score, args.at, args.outline);
-        auto& report = output.result;
-        if (args.includeSource) report["source"] = recipe.source;
+        mr::Check report;
+        SUPPLE_TRY(describe(report, work, score, args.at, args.outline));
+        if (args.includeSource) report.source = recipe.source;
         if (score.report.size()) {
-            report["report"] = score.report;
+            report.report = score.report;
             if (score.curve.empty() && score.events.empty() && score.instruments.empty())
-                report["kind"] = "analysis";
+                report.kind = "analysis";
         }
-        report["live_node_limit"] = static_cast<std::int64_t>(music::kLiveNodeLimit);
-        report["instrument_nodes"] = Value::object();
+        report.liveNodeLimit = static_cast<std::int64_t>(music::kLiveNodeLimit);
         for (const auto& [name, count] : score.instrumentNodes)
-            report["instrument_nodes"][name] = static_cast<std::int64_t>(count);
+            report.instrumentNodes[name] = static_cast<std::int64_t>(count);
         if (!score.keyboards.empty()) {
-            auto keyboards = Value::object();
+            auto& keyboards = report.instrumentKeyboard.emplace();
             for (const auto& [name, keys] : score.keyboards)
-                keyboards[name] = music_code::keyboardInfo(keys);
-            report["instrument_keyboard"] = std::move(keyboards);
+                keyboards[name] = describeKeyboard(keys);
         }
         if (!score.instrumentWords.empty()) {
-            auto vocabularies = Value::object();
-            for (const auto& [name, words] : score.instrumentWords) {
-                auto meanings = Value::object();
+            auto& vocabularies = report.instrumentWords.emplace();
+            for (const auto& [name, words] : score.instrumentWords)
                 for (const auto& [word, turns] : words)
-                    meanings[word] = describeTurns(score, turns);
-                vocabularies[name] = std::move(meanings);
-            }
-            report["instrument_words"] = std::move(vocabularies);
+                    vocabularies[name][word] = describeTurns(score, turns);
         }
-        if (!score.instrumentMaterial.empty()) {
-            auto sampling = Value::array();
-            for (const auto& name : score.instrumentMaterial) sampling.push_back(name);
-            report["instrument_material"] = std::move(sampling);
-        }
-        if (!score.instrumentKeys.empty()) {
-            auto keys = Value::object();
-            for (const auto& [name, pitches] : score.instrumentKeys) {
-                auto list = Value::array();
-                for (int pitch : pitches) list.push_back(pitch);
-                keys[name] = std::move(list);
-            }
-            report["instrument_keys"] = std::move(keys);
-        }
-        report["node_samples"] = static_cast<std::int64_t>(score.work);
-        report["render_budget"] = static_cast<std::int64_t>(music::kWorkLimit);
-        report["renderable"] = score.work <= music::kWorkLimit && score.frames <= 12000000 &&
-                               (!score.events.empty() || score.midi);
-        report["voice_costs"] = Value::array();
+        if (!score.instrumentMaterial.empty()) report.instrumentMaterial = score.instrumentMaterial;
+        if (!score.instrumentKeys.empty()) report.instrumentKeys = score.instrumentKeys;
+        report.nodeSamples = static_cast<std::int64_t>(score.work);
+        report.renderBudget = static_cast<std::int64_t>(music::kWorkLimit);
+        report.renderable = score.work <= music::kWorkLimit && score.frames <= 12000000 &&
+                            (!score.events.empty() || score.midi);
         for (const auto& cost : score.costs) {
-            if (report["voice_costs"].size() == 32) break;
-            report["voice_costs"].push_back(
-                Value::object({{"instrument", cost.instrument},
-                               {"line", cost.line},
-                               {"events", cost.events},
-                               {"nodes", static_cast<std::int64_t>(cost.nodes)},
-                               {"node_samples", static_cast<std::int64_t>(cost.samples)}}));
+            if (report.voiceCosts.size() == 32) break;
+            report.voiceCosts.push_back({cost.instrument, cost.line, cost.events,
+                                         static_cast<std::int64_t>(cost.nodes),
+                                         static_cast<std::int64_t>(cost.samples)});
         }
+        output.typed = std::move(report);
         return output;
     }
-    const auto describeKey = [&](Value& report) {
-        report["kind"] = "audio";
-        report["key"] = *args.key;
-        report["hold"] = args.hold.value_or(.35);
-        report["velocity"] = args.velocity.value_or(1);
+    const auto describeKey = [&](auto& report) {
+        report.kind = "audio";
+        report.key = *args.key;
+        report.hold = args.hold.value_or(.35);
+        report.velocity = args.velocity.value_or(1);
         const auto& name = args.instrument ? *args.instrument : score.instruments.front();
-        report["instrument"] = name;
+        report.instrument = name;
         const auto& keys = score.keyboards.at(name);
-        report["keyboard"] = music_code::keyboardInfo(keys);
-        if (keys.pressure) report["pressure"] = args.pressure.value_or(0);
+        report.keyboard = describeKeyboard(keys);
+        if (keys.pressure) report.pressure = args.pressure.value_or(0);
         if (args.word && !args.word->empty()) {
-            report["word"] = *args.word;
-            report["turn"] = describeTurns(score, score.instrumentWords.at(name).at(*args.word));
+            report.word = *args.word;
+            report.turn = describeTurns(score, score.instrumentWords.at(name).at(*args.word));
         }
     };
     if (op == Operation::Trace) {
         auto path = music::trace(*program, args.strike(), args.bins, args.seconds, cancelled,
                                  args.windowSeconds);
         if (!path) return path.error();
-        auto& report = output.result;
-        report = music_code::describePath(*path, args.detail, args.first, args.limit,
-                                          args.connections ? &score : nullptr, recipe.source);
-        music_code::explainLines(report, recipe.source);
-        if (!work.recipeHash.empty()) report["recipe_hash"] = work.recipeHash;
-        if (!work.libraryHash.empty()) report["library_hash"] = work.libraryHash;
+        auto report = music_code::describePath(*path, args.detail, args.first, args.limit,
+                                               args.connections ? &score : nullptr, recipe.source);
+        // The shared line reader takes the lines of a page of stages.
+        auto page = Value::object({{"stages", Value::array()}});
+        for (const auto& stage : report.stages)
+            page["stages"].push_back(Value::object({{"line", stage.line}}));
+        music_code::explainLines(page, recipe.source);
+        for (const auto& line : page["lines"].asObject())
+            report.lines[line.key] = line.value.asString();
+        if (page.find("lines_omitted")) report.linesOmitted = true;
+        if (!work.recipeHash.empty()) report.recipeHash = work.recipeHash;
+        if (!work.libraryHash.empty()) report.libraryHash = work.libraryHash;
         if (args.key)
             describeKey(report);
         else
-            report["solo"] = describeEvent(score, *args.event - 1);
+            report.solo = describeEvent(score, *args.event - 1);
+        output.typed = std::move(report);
         return output;
     }
     if (op == Operation::Preview) {
-        auto report = describe(work, score, {});
+        mr::Preview report;
+        SUPPLE_TRY(describe(report, work, score, {}));
         const auto replacement = [](const auto& edit) {
-            auto patch = Value::array();
-            patch.push_back(Value::object({{"line", edit.at.line},
-                                           {"column", edit.at.column},
-                                           {"old", edit.before},
-                                           {"new", edit.after}}));
-            return patch;
+            return std::vector<mr::Replacement>{
+                {edit.at.line, edit.at.column, edit.before, edit.after}};
         };
-        if (args.swap) {
-            auto instruments = Value::array();
-            for (const auto& name : stageEdit.instruments) instruments.push_back(name);
-            report["stage_edit"] = Value::object({{"patch", replacement(stageEdit)},
-                                                  {"events", stageEdit.events},
-                                                  {"instruments", std::move(instruments)}});
-        }
+        if (args.swap)
+            report.stageEdit =
+                mr::StageEdit{replacement(stageEdit), stageEdit.events, stageEdit.instruments};
         if (score.wordEdit) {
             const auto& edit = *score.wordEdit;
+            auto& word = report.wordEdit.emplace();
             if (!edit.reason.empty()) {
-                report["word_edit"] = Value::object({{"reason", edit.reason}});
+                word.reason = edit.reason;
             } else {
-                auto events = Value::array();
+                word.patch = replacement(edit);
+                auto& events = word.events.emplace();
                 for (auto i : edit.events) events.push_back(static_cast<int>(i + 1));
-                report["word_edit"] =
-                    Value::object({{"patch", replacement(edit)}, {"events", std::move(events)}});
             }
         }
         auto hear = [&]() -> Result<audio::AudioData> {
-            if (work.mix) return music_code::mixPreview(work, *program, report, cancelled);
+            if (work.mix) {
+                auto mixed = Value::object();
+                auto sound = music_code::mixPreview(work, *program, mixed, cancelled);
+                if (sound) SUPPLE_TRY(mr::readMix(mixed, report));
+                return sound;
+            }
             if (args.tap || args.without) {
                 auto heard = music::compare(*program, args.strike(),
                                             args.tap ? music::Listen::Tap : music::Listen::Without,
                                             args.tap ? *args.tap : *args.without, cancelled);
                 if (!heard) return heard.error();
-                report[args.tap ? "tap" : "without"] = args.tap ? *args.tap : *args.without;
-                report["listen_gain_db"] = 20. * std::log10(heard->gain);
-                report["dc_removed"] = heard->dcRemoved;
+                if (args.tap)
+                    report.tap = *args.tap;
+                else
+                    report.without = *args.without;
+                report.listenGainDb = 20. * std::log10(heard->gain);
+                report.dcRemoved = heard->dcRemoved;
                 if (args.key) describeKey(report);
                 return std::move(heard->audio);
             }
@@ -704,10 +683,10 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
         };
         auto sound = hear();
         if (!sound) return sound.error();
-        if (args.event) report["solo"] = describeEvent(score, *args.event - 1);
+        if (args.event) report.solo = describeEvent(score, *args.event - 1);
         if (args.key || args.event) {
-            report["frames"] = static_cast<std::int64_t>(sound->frames());
-            report["seconds"] = sound->seconds();
+            report.frames = static_cast<std::int64_t>(sound->frames());
+            report.seconds = sound->seconds();
         }
         levels(report, *sound);
         if (args.play) {
@@ -717,14 +696,15 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
             if (!args.key)
                 ready->info.scoreBeatAt = music_code::scoreClock(work, score, args.event);
             output.audition = std::move(*ready);
-            report["loop"] = args.loop;
-            output.result = std::move(report);
+            report.loop = args.loop;
+            output.typed = std::move(report);
             return output;
         }
         auto file =
-            writePreviewFile(work.previews, std::move(report), *sound, args.preview, cancelled);
+            writePreviewFile(work.previews, Value::object(), *sound, args.preview, cancelled);
         if (!file) return file.error();
-        output.result = std::move(*file);
+        SUPPLE_TRY(mr::readFile(*file, report));
+        output.typed = std::move(report);
         return output;
     }
     auto performance = music_code::stageTake(work, *program, cancelled);
@@ -733,8 +713,9 @@ Result<Output> evaluate(Request& work, const Args& args, Operation op,
     return output;
 }
 
+// Only an audition changes the result of a typed operation.
 Result<Value> applyOutput(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Origin& origin,
-                          const Request& work, Output&& output) {
+                          const Request& work, Output& output) {
     if (output.curve)
         return music_code::publishCurve(host, dispatcher, origin, work, *output.curve);
     if (output.live)
@@ -750,43 +731,76 @@ Result<Value> applyOutput(EngineApp& host, cmd::Dispatcher& dispatcher, const cm
         auto info = host.playPreparedAudition(*output.audition,
                                               "music:" + std::to_string(work.auditionTicket));
         if (!info) return info.error();
-        output.result["audition"] = info->path;
-        output.result["audition_seconds"] = info->seconds;
-        output.result["truncated"] = info->truncated;
+        auto& report = std::get<mr::Preview>(output.typed);
+        report.audition = info->path;
+        report.auditionSeconds = info->seconds;
+        report.truncated = info->truncated;
     }
-    if (!output.performance) return std::move(output.result);
+    if (!output.performance) return Value();
     return music_code::publish(host, dispatcher, origin, work, std::move(output.performance->edit),
                                output.performance->bytes);
 }
+
+// Members every score operation adds. A typed result has a place for each.
+Result<mr::Common> provenance(const Request& work, mr::Common common) {
+    if (work.partInfo) {
+        auto part = mr::partSchema().decode(*work.partInfo);
+        if (!part) return part.error();
+        common.part = std::move(*part);
+    }
+    if (work.installed) {
+        common.fxHash = work.installed->hash;
+        if (!work.installed->warnings.empty()) common.warnings = work.installed->warnings;
+    } else if (work.voiceFile)
+        common.voiceHash = work.voiceFile->hash;
+    return common;
+}
+void merge(mr::Common& into, mr::Common&& extra) {
+    auto warnings = std::move(into.warnings);
+    if (extra.warnings) {
+        if (!warnings) warnings.emplace();
+        warnings->insert(warnings->end(), extra.warnings->begin(), extra.warnings->end());
+    }
+    into = std::move(extra);
+    into.warnings = std::move(warnings);
+}
+
 Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Origin& origin,
                      const Request& work, Output&& output) {
-    auto dropped = std::move(output.dropped);
-    auto edits = std::move(output.edits);
-    auto turns = std::move(output.turns);
-    auto lanes = std::move(output.midiLanes);
-    const auto count = output.midiControls;
-    auto result = applyOutput(host, dispatcher, origin, work, std::move(output));
-    if (result && dropped.size()) (*result)["controls_dropped"] = std::move(dropped);
-    if (result && count) {
-        (*result)["midi_lanes"] = std::move(lanes);
-        (*result)["midi_controls"] = *count;
-    }
-    if (result && turns) (*result)["turns"] = std::move(*turns);
-    if (result && edits) (*result)["edits"] = std::move(*edits);
-    if (result && work.partInfo) (*result)["part"] = *work.partInfo;
-    if (result && work.recipe.input && !result->find("input") &&
-        (result->find("take") || result->find("automation_item")))
-        (*result)["input"] = music_code::describeInput(host.view(), *work.recipe.input);
-    if (result && work.installed) {
-        if (!result->find("fx_hash")) (*result)["fx_hash"] = work.installed->hash;
-        if (!work.installed->warnings.empty()) {
-            if (!result->find("warnings")) (*result)["warnings"] = Value::array();
-            for (const auto& warning : work.installed->warnings)
-                (*result)["warnings"].push_back(warning);
-        }
-    } else if (result && work.voiceFile && !result->find("voice_hash"))
-        (*result)["voice_hash"] = work.voiceFile->hash;
-    return result;
+    auto described = provenance(work, std::move(output.common));
+    if (!described) return described.error();
+    auto& common = *described;
+    auto result = applyOutput(host, dispatcher, origin, work, output);
+    if (!result) return result;
+    return std::visit(
+        [&](auto& typed) -> Result<Value> {
+            using T = std::decay_t<decltype(typed)>;
+            if constexpr (std::is_same_v<T, std::monostate>) {
+                // A write, instrument or drawing: its publisher owns the shape.
+                auto& out = *result;
+                auto extra = mr::commonSchema().encode(common);
+                for (auto& member : extra.asObject()) {
+                    if (member.key == "warnings") {
+                        if (!out.find("warnings")) out["warnings"] = Value::array();
+                        for (auto& warning : member.value.asArray())
+                            out["warnings"].push_back(std::move(warning));
+                    } else if ((member.key != "fx_hash" && member.key != "voice_hash") ||
+                               !out.find(member.key))
+                        out[member.key] = std::move(member.value);
+                }
+                if (work.recipe.input && !out.find("input") &&
+                    (out.find("take") || out.find("automation_item")))
+                    out["input"] = music_code::describeInput(host.view(), *work.recipe.input);
+                return std::move(out);
+            } else {
+                merge(typed, std::move(common));
+                if constexpr (std::is_same_v<T, mr::Check>) return mr::checkSchema().encode(typed);
+                if constexpr (std::is_same_v<T, mr::Preview>)
+                    return mr::previewSchema().encode(typed);
+                if constexpr (std::is_same_v<T, mr::Trace>) return mr::traceSchema().encode(typed);
+            }
+        },
+        output.typed);
 }
 Result<Value> perform(Operation op, const Args& args, Context& ctx,
                       const std::shared_ptr<music_code::InputCache>& inputCache,
@@ -806,11 +820,13 @@ Result<Value> perform(Operation op, const Args& args, Context& ctx,
     if (!args.job) {
         auto result = evaluate(*work, args, op);
         if (!result) return result.error();
-        if (op == Operation::Preview && !args.play && args.includeAudio.value_or(true)) {
-            const fs::path path = result->result.find("path")->asString();
-            cmd::addInlineAudio(result->result, {&path, 1}, ctx);
-        }
-        return finish(host, dispatcher, ctx.origin(), *work, std::move(*result));
+        std::optional<fs::path> file;
+        if (op == Operation::Preview && !args.play && args.includeAudio.value_or(true))
+            file = std::get<mr::Preview>(result->typed).path.value();
+        auto done = finish(host, dispatcher, ctx.origin(), *work, std::move(*result));
+        // The shared attachment helper adds inline_audio, which the schema describes.
+        if (done && file) cmd::addInlineAudio(*done, {&*file, 1}, ctx);
+        return done;
     }
     auto& jobs = ctx.service<cmd::JobManager>();
     const bool local =
@@ -874,6 +890,9 @@ void registerMusicCommands(cmd::Registry& registry) {
                                                                    : "music.check",
                                      Kind::Action);
         command.args = argsSchema(op);
+        if (op == Operation::Check) command.result = mr::checkReply();
+        if (op == Operation::Preview) command.result = mr::previewReply();
+        if (op == Operation::Trace) command.result = mr::traceReply();
         command.tags = {"music", "code"};
         command.description =
             "A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and "

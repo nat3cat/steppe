@@ -152,8 +152,8 @@ void MusicEditor::sourceLabels(bool ready) {
             return "Unavailable";
         }
         if (!midi) return "Saved recording";
-        if (const auto* part = result_.find("part"); checked_ && part) {
-            const auto state = str(*part, "status");
+        if (checked_ && check_.part) {
+            const auto& state = check_.part->status;
             if (state == "changed") return "Saved · changed";
             if (state == "missing") return "Saved · missing";
             if (state == "unavailable") return "Saved · unavailable";
