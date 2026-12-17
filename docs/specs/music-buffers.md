@@ -49,6 +49,12 @@ and ignores extra ones; `convolve` matches `numpy.convolve` in all three
 modes; `interp` holds the end values and needs strictly increasing `xp`.
 `round` rounds halves away from zero.
 
+**Statistics.** RMS, mean and standard deviation use values scaled by the
+peak to avoid overflow when squaring large samples. A statistic outside the
+finite double range fails with `music.buffer`. For example, a constant
+buffer of `1e200` has RMS `1e200` and zero variance. The variance of
+`{-1e200, 1e200}` is too large to represent.
+
 **Noise.** `noise` and `normal` draw from a SplitMix64 stream keyed by the
 score seed and the buffer seed (0..2147483647, default 0). They do not
 consume the `rand()` stream. `normal` uses Box–Muller with one cosine per
@@ -64,7 +70,8 @@ with `music.input`.
 covers samples `k·hop − size/2 .. k·hop + size/2 − 1`, zero outside the
 signal, with a periodic Hann window. There are `ceil(#x / hop) + 1` frames,
 each `size/2 + 1` complex bins. `size` is even, 16..65 536; `hop` is
-1..`size/2`. `istft` overlap-adds each inverse frame times the same window
+1..`size/2`. `istft` accepts 2 to 16 384 frames of the same size and rate,
+with 9 to 32 769 bins each. It overlap-adds each inverse frame times the same window
 and divides by the summed squared window, which is at least 1/2 everywhere
 in range. Unedited frames reconstruct `x` to rounding. `length` is at most
 `(frames − 1)·hop` and defaults to it.
@@ -122,7 +129,9 @@ report them.
 Per compilation, checked **before** each operation allocates or computes:
 
 - **Live memory** `kBufferBytes` (128 MiB) of buffer values plus the
-  operation's estimated scratch space. Values that Lua can no longer reach
+  operation's estimated scratch space. FFT sizes with large prime factors
+  can need extra workspace, so a slightly longer power of two may fit
+  when the original length exceeds the budget. Values that Lua can no longer reach
   still count until collected. When a request would exceed the limit, the
   compiler forces one full collection and checks again.
 - **Work** `kBufferWork` (600 million units). Units are elements touched:
