@@ -7,14 +7,20 @@ the bell, which is a resonator written in C++ inside the score with
 `component [[...]]`.
 
 [rainbell.lua](rainbell.lua) has the voice and an 18-beat phrase in
-D lydian: a few drops at the window, a short tune, a hard low toll that
-settles under the melody, and a held note that the rain keeps ringing.
+D lydian (D E F♯ G♯ A B C♯): a few drops at the window, a short tune, a
+hard low toll that settles under the melody, and a held note that the
+rain keeps ringing. The toll on beat 8 is the one note outside the mode.
+It is a G natural, not lydian's raised fourth G♯, so for that bar the
+harmony leans towards plain D major. It is still ringing when the G♯5
+`glass` note enters on beat 9.5, and the two rub a semitone apart,
+three octaves up.
 
-> **Status.** `component` is still being built
-> (`libs/music/src/component.h`). This score has not been run yet. The
-> resonator's maths was checked in a throwaway Python model of the
-> component's step rules, not in Steppe. The level, glide and stability
-> figures below come from that model. Check the real peak when you play it.
+> **Status.** The figures below were measured in Steppe with
+> `music.preview` (float WAV, seed 1) on the engine built from this
+> tree. At 92 BPM and 48 kHz the 18-beat phrase renders 563,478 frames
+> (11.74 s) with 23 notes and a peak of 0.232. `music.instrument` puts
+> it on a track as an editable Script Player. Key previews use one noise
+> seed, so another drop can land a few dB higher or lower.
 
 ## Hear it
 
@@ -25,14 +31,20 @@ Set the project to 92 BPM in 4/4. Paste `rainbell.lua` into an
 
 Listen for three things.
 
-1. **Beat 8, the low G.** It is the hardest strike in the phrase.
-   Listen to its pitch for the first half-second under the high B.
+1. **Beat 8, the low G (G2).** It is the hardest strike in the phrase
+   (velocity 0.9 with `toll`). In the phrase render it starts about
+   45 cents sharp, is still about 30 cents sharp 0.25–0.5 s in under
+   the high B, and is within 10 cents after one second and about 4
+   cents by its release.
 2. **Beats 10 and 13.5.** The `drizzle` notes keep ringing because of
    the patter of rain while the key is down. They do not get a second
    attack.
-3. **The last two drops** reach A6 and E7. They are dry and short, with
-   no whistle above them. The upper mode has faded out before it reaches
-   Nyquist.
+3. **The last two drops** reach A6 and E7. They are quiet and short:
+   `plink` brings their ring down to about half a second, and the upper
+   mode lasts under a fifth of a second. That upper mode is still
+   present at these keys (about 33 dB below the fundamental on A6 and
+   19 dB below on E7 in the first 0.3 s). The fade towards Nyquist only acts
+   on far higher keys, from about key 116 at 48 kHz.
 
 To strike a single key on the instrument before installing it, give
 `music.preview` a `key`, a `velocity` and optionally a `word`.
@@ -43,7 +55,18 @@ To strike a single key on the instrument before installing it, give
 {"command":"music.preview","args":{"source":"<rainbell.lua>","key":81,"velocity":0.6,"hold":1.5,"word":"drizzle"}}
 ```
 
-Replace `<rainbell.lua>` with the file's text. Compare the first two. The loud G sinks, the quiet one doesn't.
+Replace `<rainbell.lua>` with the file's text and add `"length":18`,
+since the phrase is longer than the default 4-beat item. Compare the
+first two. The loud G sinks, the quiet one doesn't.
+
+| Strike | Peak | 0–50 ms | 50–150 ms | 0.25–0.5 s | 0.5–1 s |
+|---|---|---|---|---|---|
+| G2, velocity 1 | 0.175 | +25 ¢ | +20 ¢ | +6 ¢ | +1 ¢ |
+| G2, velocity 0.3 | 0.027 | +4 ¢ | +3 ¢ | 0 ¢ | 0 ¢ |
+| A5, velocity 0.6, `drizzle` | 0.110 | +12 ¢ | +4 ¢ | 0 ¢ | +4 ¢ |
+
+The `drizzle` strike doesn't fade: its level 1 s in is slightly above
+its level at 0.1 s, while a plain A5 falls about 31 dB over that time.
 **Make playable…** (or `music.instrument` with `target:"track"`) puts
 the voice on Script Player keys with its knobs and words.
 
@@ -59,8 +82,8 @@ the voice on Script Player keys with its knobs and words.
 Velocity sets both the size of the drop and its brightness. The
 instrument uses `dynamics="articulation"`, so on the keyboard touch
 goes only into the voice, which already scales the drop by
-`velocity^1.5`. In the model this gave about 21 dB between velocity
-0.2 and 1.
+`velocity^1.5`, which is 21 dB between velocity 0.2 and 1. Measured key
+previews gave 19–25 dB across the keyboard and 20 dB on A4.
 
 | Word | Turns | Sound |
 |---|---|---|
@@ -68,6 +91,13 @@ goes only into the voice, which already scales the drop by
 | `toll` | Ring +3, Bend +0.03 | Long, slow to settle |
 | `glass` | Bend −0.04, Bright +0.4 | Rises into tune |
 | `drizzle` | Rain +0.7 | Rain keeps it ringing while held |
+
+Measured on A4 at velocity 1 with the default knobs, a plain strike
+starts 28 cents sharp. `plink` starts 69 cents sharp and is 57 dB down
+after a second. `toll` starts 68 cents sharp, is still about 24 cents
+sharp 0.5–1 s in, and loses only 10 dB in its first second. `glass`
+gives a net Bend of −0.015, so it starts about 15 cents flat and rises
+into tune within half a second.
 
 Releasing a key damps the bell over 1.5 s (`adsr(0.001, 0, 1, 1.5)`).
 Hold a note for the full ring.
@@ -93,30 +123,45 @@ fundamental plus half the upper mode, so it can't exceed ±1.
 
 Protection on the low and high keys:
 
-- The pitch is held between 20 Hz and 45% of the sample rate.
-- The upper mode (2.76× the fundamental, ringing for 0.3× as long)
-  fades out over the 8% of the sample rate below that limit.
+- The pitch is held between 20 Hz and 45% of the sample rate. Keys 0–15
+  all sound at 20 Hz and are quiet, because the drop's lowpass sits
+  only a few times above the written pitch.
+- The upper mode (2.76× the fundamental, between a perfect and
+  an augmented eleventh above it, ringing for 0.3× as long) fades out over
+  the 8% of the sample rate below that limit. At 48 kHz that fade
+  covers keys 116–119; every lower key keeps the full upper mode.
 - Ring time follows the key between 0.3× and 1.6× of **Ring**.
 - The drop is high-passed at half the note's frequency, so low keys
   get no extra boost from the noise burst's low end.
 
-### What the model showed
+### What the renders showed
 
-The Python model followed the component's step rules. Fields update in
-statement order, a non-finite result resets every field and values under
-1e-30 settle to zero. The Lua filters and `drift` were approximated with
-one-pole filters. Expect rough agreement only.
+Measured from `music.preview` key auditions (float WAV). Peaks include
+the instrument's `gain` of 0.3. Pitch is the median instantaneous
+frequency of the fundamental over each window.
 
-- Peak at velocity 1 across keys 0–127 with the default knobs was
-  0.34–0.84. Different noise drops vary by roughly 2:1, and `tanh`
-  rounds off the loudest.
-- With Ring 8, Bend 0.08, Rain 1, and Bright 1 at 44.1, 48 and 96 kHz on
-  keys 21, 60, 108 and 127, every sample stayed finite. The largest
-  peak was 0.94. With Ring 0.2 and Bend −0.03, every sample stayed
-  finite too.
-- On A4 with the default Bend, a velocity 1 strike was about 30 cents
-  sharp in its first 50 ms. It was back at 440 Hz after one second.
-  With Bend −0.03 the strike started about 45 cents flat.
+- **Levels.** With the default knobs at velocity 1, the peak was
+  0.12–0.25 on keys 21–127 (0.25 on C4, 0.19 on A4, 0.13 on key 127).
+  Key 0 peaked at 0.029. At velocity 0.2 the same keys gave
+  0.0075–0.028.
+- **Ring.** Decay from 0.1 s to 1 s matched the key scaling: about
+  15 dB on G2 (at the 1.6× limit), 20 dB on C4, 24 dB on A4 and 53 dB
+  on C8.
+- **Extremes.** Ring 8, Bend 0.08, Rain 1 and Bright 1, plain and
+  with each of `plink`, `toll` and `glass`, held 8 s on keys 0, 21,
+  60, 108 and 127 at 44.1, 48 and 96 kHz. Every sample stayed finite.
+  The largest peak was 0.299 on key 0 at 96 kHz, where `tanh` is close
+  to its ceiling. Ring 0.2 with Bend −0.03, plain and with `glass`, on
+  the same keys and rates stayed finite with a largest peak of 0.253.
+- **Glide on A4, velocity 1.** Default Bend: +28 cents in the first
+  50 ms, +22 to 150 ms, +7 at 0.25–0.5 s, +1 at 0.5–1 s, in tune
+  after one second. Bend 0.08: about +100 cents at first and +4 cents
+  at 0.5–1 s. Bend −0.03: about 30 cents flat at first, within 2 cents
+  after half a second. At velocity 0.3 the drift stays within about
+  2 cents.
+- **Rain and Bend together.** The patter keeps adding energy, so a
+  held key never fully settles. With Ring 8, Bend 0.08 and Rain 1, a
+  held C4 was still 25–55 cents sharp throughout its 8-second hold.
 
 ## Change the algorithm
 
