@@ -45,7 +45,7 @@ PLATFORM = re.compile(r"\b(__linux__|_WIN32|__APPLE__|SUPPLE_TEST_JACK)\b")
 
 
 def portable_sources(engine: pathlib.Path) -> list[pathlib.Path]:
-    text = (engine / "CMakeLists.txt").read_text()
+    text = (engine / "CMakeLists.txt").read_text(encoding="utf-8")
     block = re.search(r"set\(_engine_test_sources(.*?)\)", text, re.S)
     if not block:
         raise SystemExit("no _engine_test_sources list in host/engine/CMakeLists.txt")
@@ -55,7 +55,7 @@ def portable_sources(engine: pathlib.Path) -> list[pathlib.Path]:
 def problems(path: pathlib.Path) -> list[str]:
     found = []
     fences: list[bool] = []  # one per open conditional: does its chain name a platform?
-    for number, line in enumerate(path.read_text().splitlines(), 1):
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         stripped = line.strip()
         if OPEN.match(stripped):
             fences.append(bool(PLATFORM.search(stripped)))
