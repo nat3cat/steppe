@@ -1,0 +1,22 @@
+AFTER HOURS
+
+Open after-hours.json in Steppe. Choose File → Project instruments… →
+Bring into this studio. Bring in the seven instruments, then play from
+the beginning. Keep the media folder beside the project when moving it.
+
+To take the solo, choose View → History and command log and double-click
+Your-turn in the list of branches. Listen for two little horn calls. The
+singer has left you bars 5–8, the region called One more time.
+
+Double-click the item on Mouth. Try drawing C♯5, E5 and F♯5. Let that
+last note hang. The chords are Dmaj9, C♯m7, Bm11 and F♯m9. At bar 9
+the horn takes over.
+
+Switch to main to hear the original again. Your changes stay on the
+Your-turn branch.
+
+Try bringing something of your own to the song. Right-click the first
+C♯4 on Ovation in bar 9. Choose Try a word… and compare call with away.
+Or right-click the low D3 on Hush in bar 5 and draw finger pressure.
+
+This session needs a build of Steppe with music code and Script Player.

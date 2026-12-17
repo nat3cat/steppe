@@ -43,6 +43,8 @@ machine, but file formats and commands can still change.
   [Water Piano](docs/demos/house-on-the-water/water-piano.instrument)
   in another song with **Library… → Open instrument…**. In [Porcelain](docs/demos/porcelain/),
   the way a pianist uses the pedal changes the tune a second player answers with.
+  Build [Seven studies](docs/demos/seven-studies/) to hear the pieces side
+  by side and take all seven instruments into a new song.
 - **Clip launcher & performance capture.** Organize scenes and clips beside the
   arrange view, launch quantized clips or whole scenes (including audio clips
   with take FX and per-pass fades, even under a pitch-keeping master playrate),

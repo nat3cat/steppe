@@ -1,0 +1,173 @@
+[
+  {
+    "key": "hush",
+    "name": "Nobody Moves",
+    "slug": "nobody-moves",
+    "title": "Seven fingers. One chord.",
+    "brief": "The seven notes start together and last 116 beats. Everything you hear after the attack comes from pressing into those same keys.",
+    "question": "Trade the low fingers for the high ones. Can you hear the motor change floors?",
+    "songs": [
+      ["Nobody Moves", "Original"],
+      ["Mirror", "Mirror"]
+    ],
+    "spots": [
+      [0, "Far bank"],
+      ["@28", "The motor"],
+      ["@56", "The whistle"],
+      ["@84", "The last crossing"]
+    ],
+    "move": "Take the session, unzip it and open nobody-moves.json. Choose File → Project instruments… → Bring into this studio. Open the MIDI item, right-click F4 and choose Draw finger pressure. Drag from 9 to 11 on the ruler. Lower a hill and press A in the roll.",
+    "info": "Hush",
+    "mark": "7/4",
+    "colour": "#ecbd66"
+  },
+  {
+    "key": "hands",
+    "name": "A Show of Hands",
+    "slug": "show-of-hands",
+    "title": "A brass band from one clap.",
+    "brief": "A clap leaves a few vibrations behind. Eight players borrow them. Count the eighth notes in groups of three, three, two, two.",
+    "question": "Put a coin in the palm. All 1,588 strikes stay where they were. Listen under the whistler.",
+    "songs": [
+      ["A Show of Hands", "Clap"],
+      ["Silver", "Silver"]
+    ],
+    "spots": [
+      [0, "The clap"],
+      ["@20", "Brass"],
+      ["@100", "Up in the gods"],
+      ["@120", "The count turns"],
+      ["@160", "One more"]
+    ],
+    "move": "Open Ovation and play A3. Turn Palm up and open Inside key. On the second Harmonics row, silence the tall second bar. Listen to the hole the octave leaves in the horn.",
+    "info": "Ovation",
+    "mark": "5/4",
+    "colour": "#ff967c"
+  },
+  {
+    "key": "landing",
+    "name": "The Landing",
+    "slug": "the-landing",
+    "title": "Who heard the singer?",
+    "brief": "At the third flight of stairs she stays longer on a lower note. The room and three other musicians have a chance to change their reply.",
+    "question": "The singer is identical in both mixes. Listen for the breath before the bass comes in.",
+    "songs": [
+      ["earlier-answers", "Old answers"],
+      ["the-landing", "New answers"]
+    ],
+    "spots": [
+      [0, "At the door"],
+      ["@24", "Another answer"],
+      [20, "The breath"],
+      ["@36", "Above us"]
+    ],
+    "move": "Open Stair runner and play D2. Turn Palm down until the string barely rings. Turn it up and play the same key. Try a softer touch with Wood turned all the way up.",
+    "info": "Stair runner",
+    "mark": "4/4",
+    "colour": "#9fcbfd"
+  },
+  {
+    "key": "piano",
+    "name": "A House on the Water",
+    "slug": "house-on-the-water",
+    "title": "A piano with strings of water.",
+    "brief": "A hammer splashes. Play it backwards and it whistles. Slow it down and a high note catches in the throat of a reed.",
+    "question": "Five people borrow from the same recording. Listen for the piano in each one.",
+    "songs": [["house-on-the-water", "The study"]],
+    "spots": [
+      [0, "The hammer"],
+      ["@18", "Updraft"],
+      ["@22", "Home"]
+    ],
+    "move": "Open Water Piano on its own. Play a low A very lightly. Raise Ripple, then play it hard. Make a playable track if you want to use a MIDI keyboard.",
+    "info": "Water Piano",
+    "mark": "4/4",
+    "colour": "#73d7db"
+  },
+  {
+    "key": "skater",
+    "name": "The Skater",
+    "slug": "skater",
+    "title": "One low A learns to bow.",
+    "brief": "After sixteen seconds the piano drops away. Every sound from there to the end uses just the opening two seconds of the piece.",
+    "question": "The second performance hands the bow part to 37 notes on a live instrument. Listen for the slide into B.",
+    "songs": [
+      ["as-written", "Score"],
+      ["skater", "Keys"]
+    ],
+    "spots": [
+      [0, "Low A"],
+      [16, "Bow alone"],
+      [20, "The long B"]
+    ],
+    "move": "Open Skater. Choose Hold 2 s and play B3. Compare climb with fall on that key. For a longer stroke, make a playable track and hold B3 on a MIDI keyboard.",
+    "info": "Skater",
+    "mark": "4/4",
+    "colour": "#d2b5fb"
+  },
+  {
+    "key": "porcelain",
+    "name": "Porcelain",
+    "slug": "porcelain",
+    "title": "What should the cup play?",
+    "brief": "A piano asks. A wet finger on the lip of a cup answers. The pianist repeats every one of the 64 notes, down to the speed of the release.",
+    "question": "Only the damper pedal changes. Listen to what the cup does in the first seven seconds.",
+    "songs": [
+      ["porcelain", "Long pedal"],
+      ["porcelain-short", "Short pedal"]
+    ],
+    "spots": [
+      [0, "The question"],
+      [3, "First reply"],
+      ["@17", "Insist"],
+      ["@28", "Remember"]
+    ],
+    "move": "Open Rubbed, choose Hold 2 s and play D♯5. Listen for the finger going around the rim. Then listen for it again on a much lower key.",
+    "mark": "4/4",
+    "colour": "#f2a5c6",
+    "info": "Rubbed"
+  },
+  {
+    "key": "glasshouse",
+    "name": "Glasshouse",
+    "slug": "glasshouse",
+    "title": "Back where we started.",
+    "brief": "An electric piano in the rain. The high notes return as a singing voice. Later that voice comes back in pieces.",
+    "question": "You can play the whole vocal line on a keyboard. What would you ask that voice to sing next?",
+    "songs": [["glasshouse", "Full piece"]],
+    "spots": [
+      [0, "Rain"],
+      [23, "First breath"],
+      [54, "Two bows"],
+      [69, "Stolen word"],
+      [92, "Double voice"]
+    ],
+    "move": "Open Mouth on its own. Try a soft C4 and a hard one. Choose Add phrase to write a line of your own for the same throat.",
+    "info": "Mouth",
+    "mark": "4/4",
+    "colour": "#b2d585"
+  },
+  {
+    "key": "encore",
+    "name": "After Hours",
+    "slug": "after-hours",
+    "title": "One more before we go.",
+    "brief": "Someone is stacking chairs. The pianist picks out the tune from Glasshouse. Everybody unpacks again.",
+    "question": "At One more time, switch to Your turn. What would you sing back before the horn comes in?",
+    "songs": [
+      ["After Hours", "Full band"],
+      ["Your turn", "Your turn"]
+    ],
+    "spots": [
+      [0, "Stacking chairs"],
+      ["@16", "One more time"],
+      ["@32", "Pass it along"],
+      ["@44", "Lights out"],
+      ["@48", "All together"]
+    ],
+    "move": "Unzip the session and open after-hours.json. Choose File → Project instruments… → Bring into this studio. Under View → History and command log, double-click Your-turn. On Mouth, the solo in bars 5–8 is yours.",
+    "info": "After Hours",
+    "mark": "4/4",
+    "colour": "#e99681"
+  }
+]
