@@ -211,6 +211,10 @@ struct Check : Summary {
     std::optional<std::map<std::string, std::vector<int>>> instrumentKeys;
     std::int64_t nodeSamples = 0, renderBudget = 0;
     bool renderable = false;
+    // A background or extended check only: its profile, and when renderable
+    // is false, the error an interactive write would return.
+    std::optional<std::string> profile;
+    std::optional<Blocked> refusal;
     std::vector<VoiceCost> voiceCosts;
 };
 

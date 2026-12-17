@@ -583,9 +583,9 @@ struct Compiled {
 };
 
 Result<Compiled> compiled(Request& work, const ScoreSpec& spec, Operation op,
-                          const Cancelled& cancelled, bool* writable = nullptr) {
+                          const Cancelled& cancelled, std::optional<Error>* refusal = nullptr) {
     music::StageEdit stageEdit;
-    auto program = music_code::compileScore(work, spec, op, cancelled, &stageEdit, writable);
+    auto program = music_code::compileScore(work, spec, op, cancelled, &stageEdit, refusal);
     if (!program) return program.error();
     const auto& score = program->score();
     Output output;
@@ -702,11 +702,44 @@ Result<Output> run(Request& work, const mc::InstrumentArgs& args, const ScoreSpe
     return std::move(c->output);
 }
 
+// Why an interactive write or render refuses a score that Interactive
+// evaluates but cannot render: its length, its render work, or no notes.
+// The messages match the ones a write or preview returns.
+Error interactiveRefusal(const music::Score& score) {
+    if (score.frames < 1 || score.frames > music::kMaxFrames)
+        return Error(
+            "music.length",
+            "a performance needs 1.." + std::to_string(music::kMaxFrames) + " audio frames",
+            "/length",
+            score.midi ? "write the MIDI take, or shorten the item to preview its sound"
+                       : "split long performances into shorter items");
+    if (score.work > music::kWorkLimit) {
+        auto error = Error("music.limit",
+                           "score needs " + std::to_string(score.work) + " node samples (limit " +
+                               std::to_string(music::kWorkLimit) + ")",
+                           "/source",
+                           "compare voice_costs, then shorten notes, releases or oneshot lengths, "
+                           "or simplify the busiest voices");
+        if (!score.costs.empty()) {
+            const auto& first = score.costs.front();
+            error.message +=
+                ". " +
+                (first.instrument.empty() ? "voice at line " + std::to_string(first.line)
+                                          : first.instrument) +
+                " uses " + std::to_string(first.samples);
+            error.loc = SourceLoc{first.line, 1};
+        }
+        return error;
+    }
+    return Error("music.empty", "the score schedules no events", "/source",
+                 "call play(signal,0,'C4',1), emit(signal,0,1) or note(0,'C4',1)");
+}
+
 Result<Output> run(Request& work, const mc::CheckArgs& args, const ScoreSpec& spec,
                    const Cancelled& cancelled = {}) {
-    // Under a larger profile, whether Interactive also accepts the score.
-    bool writable = true;
-    auto c = compiled(work, spec, Operation::Check, cancelled, &writable);
+    // Under a larger profile, why Interactive refuses the score, if it does.
+    std::optional<Error> refusal;
+    auto c = compiled(work, spec, Operation::Check, cancelled, &refusal);
     if (!c) return c.error();
     const auto& score = c->program.score();
     mr::Check report;
@@ -736,8 +769,18 @@ Result<Output> run(Request& work, const mc::CheckArgs& args, const ScoreSpec& sp
     // Always the Interactive limits that a write uses, whatever profile this
     // check ran under, including the Lua and buffer limits it evaluated with.
     report.renderBudget = static_cast<std::int64_t>(music::kWorkLimit);
-    report.renderable = writable && score.work <= music::kWorkLimit &&
+    report.renderable = !refusal && score.work <= music::kWorkLimit &&
                         score.frames <= music::kMaxFrames && (!score.events.empty() || score.midi);
+    // An interactive check's reply is unchanged: its own errors say why.
+    if (spec.profile != music::Profile::Interactive) {
+        report.profile = std::string(music::profileName(spec.profile));
+        if (!report.renderable) {
+            const auto why = refusal ? *refusal : interactiveRefusal(score);
+            report.refusal =
+                mr::Blocked{why.code, why.message, why.hint,
+                            why.loc ? std::optional<int>(why.loc->line) : std::nullopt};
+        }
+    }
     for (const auto& cost : score.costs) {
         if (report.voiceCosts.size() == 32) break;
         report.voiceCosts.push_back({cost.instrument, cost.line, cost.events,

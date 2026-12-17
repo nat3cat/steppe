@@ -260,6 +260,11 @@ TEST_CASE("music: a check or preview job can opt into a larger profile, writes c
     REQUIRE(checked["status"] == "done");
     // The check still reports what a write could render.
     CHECK(checked["result"]["renderable"] == false);
+    // ...and why, under the profile it echoes.
+    CHECK(checked["result"]["profile"] == "extended");
+    CHECK(checked["result"]["refusal"]["code"] == "music.length");
+    CHECK(checked["result"]["refusal"]["message"].asString().find("12000000") != std::string::npos);
+    CHECK_FALSE(checked["result"]["refusal"]["hint"].asString().empty());
 
     // More Lua than Interactive allows: a background check accepts the score
     // but does not call it renderable, and a write still refuses it.
@@ -272,14 +277,52 @@ TEST_CASE("music: a check or preview job can opt into a larger profile, writes c
     auto heavy = wait(r.run("music.check", busy(R"(,"job":true,"profile":"background")")));
     REQUIRE(heavy["status"] == "done");
     CHECK(heavy["result"]["renderable"] == false);
+    CHECK(heavy["result"]["profile"] == "background");
+    auto& lua = heavy["result"]["refusal"];
+    CHECK(lua["code"] == "music.limit");
+    CHECK_FALSE(lua["message"].asString().empty());
+    CHECK_FALSE(lua["hint"].asString().empty());
     auto light = wait(r.run(
         "music.check",
         R"json({"source":"local x=buffer.ones(2) emit(sine(220),0,1)","job":true,"profile":"background"})json"));
     REQUIRE(light["status"] == "done");
     CHECK(light["result"]["renderable"] == true);
+    CHECK(light["result"]["profile"] == "background");
+    CHECK_FALSE(light["result"].find("refusal"));
     CHECK(light["result"]["buffers"]["work_limit"].asInt() == 12000000000LL);
     CHECK(light["result"]["buffers"]["memory_limit"].asInt() == 512 * 1024 * 1024);
     CHECK(requireError(r.call("music.write", busy(R"(,"track":"tr_1")"))).code == "music.limit");
+
+    // Over the interactive render work, which a check evaluates anyway: the
+    // refusal names the write's error and the busiest voice's line.
+    constexpr auto kWork =
+        R"json("source":"for i=0,63 do\nplay(sine(pitch)*sine(3)*decay(9),0,'A4',200)\nend","length":200)json";
+    const auto work = [&](std::string_view extra) {
+        return "{" + std::string(kWork) + std::string(extra) + "}";
+    };
+    auto quick = requireValue(r.call("music.check", work("")));
+    CHECK(quick["renderable"] == false);
+    // An interactive check's reply is unchanged: no profile and no refusal.
+    CHECK_FALSE(quick.find("profile"));
+    CHECK_FALSE(quick.find("refusal"));
+    REQUIRE(quick["node_samples"].asInt() > quick["render_budget"].asInt());
+    auto costly = wait(r.run("music.check", work(R"(,"job":true,"profile":"background")")));
+    REQUIRE(costly["status"] == "done");
+    CHECK(costly["result"]["renderable"] == false);
+    CHECK(costly["result"]["node_samples"] == quick["node_samples"]);
+    auto& budget = costly["result"]["refusal"];
+    CHECK(budget["code"] == "music.limit");
+    CHECK(budget["message"].asString().find("800000000") != std::string::npos);
+    CHECK(budget["line"].asInt() == 2);
+    CHECK_FALSE(budget["hint"].asString().empty());
+    CHECK(requireError(r.call("music.write", work(R"(,"track":"tr_1")"))).code == "music.limit");
+
+    // A report with no notes is checked but has nothing to render.
+    auto analysis = wait(r.run(
+        "music.check", R"json({"source":"report('x',1)","job":true,"profile":"extended"})json"));
+    REQUIRE(analysis["status"] == "done");
+    CHECK(analysis["result"]["renderable"] == false);
+    CHECK(analysis["result"]["refusal"]["code"] == "music.empty");
 
     // A larger profile needs a job, does not apply to a mix preview or a lane
     // (always mixed, and written by music.automate under Interactive), and is

@@ -244,6 +244,15 @@ void addCommon(ObjectBuilder<T>& b) {
     add(b, "warnings", &T::warnings, "Mix and installed-instrument notices.");
 }
 
+Schema<Blocked> blockedSchema() {
+    auto blocked = schema::object<Blocked>("music_blocked");
+    add(blocked, "code", &Blocked::code, "Error code a write would return.");
+    add(blocked, "message", &Blocked::message, "Why.");
+    add(blocked, "hint", &Blocked::hint, "What to change.");
+    add(blocked, "line", &Blocked::line, "Source line, when known.");
+    return blocked.build();
+}
+
 template <class T>
 void addDrawing(ObjectBuilder<T>& b, bool preview) {
     add(b, "env", &T::env, "A drawing's lane.");
@@ -264,12 +273,7 @@ void addDrawing(ObjectBuilder<T>& b, bool preview) {
                 : "A drawing's item loops.");
     add(b, "baseline", &T::baseline, "A drawing item's baseline.");
     add(b, "amplitude", &T::amplitude, "A drawing item's amplitude.");
-    auto blocked = schema::object<Blocked>("music_blocked");
-    add(blocked, "code", &Blocked::code, "Error code a write would return.");
-    add(blocked, "message", &Blocked::message, "Why.");
-    add(blocked, "hint", &Blocked::hint, "What to change.");
-    add(blocked, "line", &Blocked::line, "Source line of the point.");
-    maybe(b, "blocked", &T::blocked, blocked.build(), "Why a drawing cannot be written.");
+    maybe(b, "blocked", &T::blocked, blockedSchema(), "Why a drawing cannot be written.");
     auto point = schema::object<CurvePoint>("music_curve_point");
     add(point, "beat", &CurvePoint::beat, "Quarter beats.");
     add(point, "scaled", &CurvePoint::scaled, readingSchema(), "After the item's amplitude.");
@@ -359,6 +363,9 @@ Schema<Check> buildCheck() {
     add(b, "node_samples", &Check::nodeSamples, "Work of this score.");
     add(b, "render_budget", &Check::renderBudget, "Work allowed for a render.");
     add(b, "renderable", &Check::renderable, "Fits the interactive limits for audio rendering.");
+    add(b, "profile", &Check::profile, "A background or extended check's profile.");
+    maybe(b, "refusal", &Check::refusal, blockedSchema(),
+          "With profile, why an interactive write refuses an unrenderable score.");
     auto cost = schema::object<VoiceCost>("music_voice_cost");
     add(cost, "instrument", &VoiceCost::instrument, "Voice.");
     add(cost, "line", &VoiceCost::line, "Source line.");

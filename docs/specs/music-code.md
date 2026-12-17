@@ -620,7 +620,16 @@ Background and Extended apply only to a `music.check` or `music.preview` that
 sets `job: true` and `profile`. Without `job` the call fails with
 `music.profile`, as do lane checks, lane previews and `mix` previews. A larger-profile
 check also evaluates the score within Interactive limits to report
-`renderable` accurately for an audio write. Extended gives 300 s at 48 kHz (14,400,000 frames)
+`renderable` accurately for an audio write. Its result echoes `profile`
+(`background` or `extended`), and when `renderable` is false it adds
+`refusal` (`code`, `message`, `hint`, and `line` when known): the error an
+interactive write would return. That is the Interactive evaluation's own
+error (`music.limit` for Lua, heap or buffer limits, `music.length` past
+12,000,000 frames), or, for a score Interactive evaluates but cannot render,
+`music.length` for its frames, `music.limit` naming the busiest voice and its
+line for render work over 800 million node samples, or `music.empty` for a
+score with no notes. An interactive check's reply has neither field; its own
+errors and `node_samples` say why. Extended gives 300 s at 48 kHz (14,400,000 frames)
 and at 192 kHz (57,600,000 frames); above 192 kHz the frame cap binds first,
 150 s at 384 kHz. Its time cap is checked against the project rate when the
 score is compiled (`music.length`, naming the 300 s cap).

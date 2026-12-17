@@ -511,7 +511,7 @@ Result<Request> request(EngineApp& host, const ScoreSpec& a, Operation op) {
 
 Result<music::Program> compileScore(Request& work, const ScoreSpec& args, Operation op,
                                     const std::function<bool()>& cancelled,
-                                    music::StageEdit* stageEdit, bool* writable) {
+                                    music::StageEdit* stageEdit, std::optional<Error>* refusal) {
     const auto& s = work.snapshot;
     const auto& recipe = work.recipe;
     const auto* voiceFile = std::get_if<FileVoice>(&args.voice);
@@ -615,13 +615,13 @@ Result<music::Program> compileScore(Request& work, const ScoreSpec& args, Operat
         return std::move(trial->program);
     }
     auto program = music::compile(recipe.source, c, cancelled);
-    if (program && writable && c.profile != music::Profile::Interactive) {
+    if (program && refusal && c.profile != music::Profile::Interactive) {
         // Within Interactive's own limits, so this costs at most one
         // interactive evaluation; the sound would be the same.
         c.profile = music::Profile::Interactive;
         auto plain = music::compile(recipe.source, c, cancelled);
         if (!plain && plain.error().code == "job.cancelled") return plain.error();
-        *writable = static_cast<bool>(plain);
+        if (!plain) *refusal = std::move(plain).error();
     }
     return program;
 }

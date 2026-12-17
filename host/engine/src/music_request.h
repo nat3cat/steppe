@@ -199,13 +199,13 @@ Result<Id> musicItem(const model::Session& s, const std::string& text);
 // Resolve on the model thread. Compilation, including loading a recording
 // and reading a performance, uses only this immutable view.
 Result<Request> request(EngineApp& host, const ScoreSpec& spec, Operation op);
-// With a larger profile and `writable`, the accepted score is evaluated
-// again under Interactive, and `writable` says whether a write's limits
-// accept it too. Otherwise `writable` is left as it was.
+// With a larger profile and `refusal`, the accepted score is evaluated
+// again under Interactive, and `refusal` gets the error a write's limits
+// give it, if any. Otherwise `refusal` is left as it was.
 Result<music::Program> compileScore(Request& work, const ScoreSpec& spec, Operation op,
                                     const std::function<bool()>& cancelled,
                                     music::StageEdit* stageEdit = nullptr,
-                                    bool* writable = nullptr);
+                                    std::optional<Error>* refusal = nullptr);
 json::Value droppedControls(const Request& work, const music::Score& score);
 void registerRevise(cmd::Registry& registry, const std::shared_ptr<InputCache>& inputs);
 }  // namespace supple::engine::music_code
