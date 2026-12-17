@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include "component.h"
 
 namespace supple::music::detail {
 
@@ -54,6 +55,7 @@ enum class Op {
     Travel,
     Wrap,
     Harmonics,
+    Component,  // x indexes Plan::components, y is its extra work per frame
     Pressure,
     Play  // x indexes Plan::buffers, a is the position in seconds
 };
@@ -73,7 +75,8 @@ struct Node {
 
 // Charge the bounded bank once per channel, after sharing identical nodes.
 // A formant has at most 65 partials. The sine and cosine weights of a
-// harmonic series require two recurrences. Node y carries the pair count.
+// harmonic series require two recurrences. Node y carries the pair count, or
+// a component's extra work from componentWork().
 inline std::size_t workPerFrame(const std::vector<Node>& nodes) {
     constexpr std::size_t kFormantCost = 16;
     std::size_t cost = nodes.size();
@@ -82,8 +85,18 @@ inline std::size_t workPerFrame(const std::vector<Node>& nodes) {
             cost += kFormantCost - 1;
         else if (n.op == Op::Harmonics)
             cost += 1 + (static_cast<std::size_t>(n.y) + 1) / 2;
+        else if (n.op == Op::Component)
+            cost += static_cast<std::size_t>(n.y);
     return cost;
 }
+
+// A component costs one node plus a quarter node for each instruction and
+// state field it steps per sample. The largest costs 37 nodes, a little
+// more than a 64-harmonic series.
+inline int componentWork(const Component& c) {
+    return static_cast<int>((c.instructionCount() + c.fields.size() + 3) / 4);
+}
+inline constexpr std::size_t kMaxComponents = 16;
 
 struct Harmonics {
     // Sine first, then cosine. The short form {1, .5} has two pure sines.
@@ -156,6 +169,7 @@ struct Plan {
     std::vector<Voice> voices;
     std::vector<KeyMap> maps;
     std::vector<Harmonics> spectra;
+    std::vector<Component> components;  // distinct canonical texts, by first declaration
     std::vector<std::shared_ptr<const BufferData>> buffers;  // played by Op::Play
     std::map<std::string, int> instruments;
     std::vector<int> eventVoice;
@@ -177,12 +191,13 @@ inline bool sameBuffers(const Plan& a, const Plan& b) {
 inline bool samePerformance(const Plan& a, const Plan& b) {
     const auto& x = a.score;
     const auto& y = b.score;
-    return sameBuffers(a, b) && x.frames == y.frames && !y.midi && y.curve.empty() &&
-           x.master == y.master && x.controls == y.controls && x.instruments == y.instruments &&
-           x.keyboards == y.keyboards && x.instrumentMaterial == y.instrumentMaterial &&
-           x.instrumentKeys == y.instrumentKeys && x.instrumentWords == y.instrumentWords &&
-           a.instruments == b.instruments && a.maps == b.maps && a.eventVoice == b.eventVoice &&
-           a.unison == b.unison && a.noteOff == b.noteOff && a.separateSend == b.separateSend &&
+    return sameBuffers(a, b) && a.components == b.components && x.frames == y.frames && !y.midi &&
+           y.curve.empty() && x.master == y.master && x.controls == y.controls &&
+           x.instruments == y.instruments && x.keyboards == y.keyboards &&
+           x.instrumentMaterial == y.instrumentMaterial && x.instrumentKeys == y.instrumentKeys &&
+           x.instrumentWords == y.instrumentWords && a.instruments == b.instruments &&
+           a.maps == b.maps && a.eventVoice == b.eventVoice && a.unison == b.unison &&
+           a.noteOff == b.noteOff && a.separateSend == b.separateSend &&
            a.masterSet == b.masterSet && a.echoTime == b.echoTime &&
            a.echoFeedback == b.echoFeedback && a.echoWet == b.echoWet && a.roomTime == b.roomTime &&
            a.roomWet == b.roomWet;

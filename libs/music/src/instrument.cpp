@@ -319,6 +319,26 @@ struct Writer {
                 envelope = true;
                 return "envelope(t, s.gate, " + real(n.x) + ", " + real(n.y) + ", " + real(n.z) +
                        ", " + real(n.w) + ")";
+            case Op::Component: {
+                // Only generated names reach the script. The component's own
+                // names reach the voice ID through a digest of its canonical text.
+                const auto& c = plan.components[static_cast<std::size_t>(n.x)];
+                Component::Names names;
+                const auto from = n.inputs();
+                for (std::size_t k = 0; k < c.inputs.size(); ++k)
+                    names.inputs.push_back("n" + to_string(from[k]));
+                for (std::size_t k = 0; k < c.fields.size(); ++k) {
+                    const auto field = "c" + i + "_" + to_string(k);
+                    state += "        double " + field + " = " + real(c.init[k]) + ";\n";
+                    reset += "        s." + field + " = " + real(c.init[k]) + ";\n";
+                    names.state.push_back("s." + field);
+                }
+                names.prefix = "u" + i + "_";
+                names.output = "u" + i + "_out";
+                // The names are generated above, so the writer cannot refuse them.
+                body += c.writeBody(names, "                ").value();
+                return names.output;
+            }
             case Op::Resonate: {
                 mode = true;
                 state += "        Mode mode" + i + ";\n";
@@ -509,6 +529,7 @@ std::shared_ptr<Plan> singleNote(const Plan& plan, const Voice& voice, const Key
     p->input = plan.input;
     p->maps = plan.maps;
     p->spectra = plan.spectra;
+    p->components = plan.components;
     p->buffers = plan.buffers;
     p->seed = plan.seed;
     const double gain =
@@ -624,6 +645,15 @@ struct MusicVoice : Instrument {
     // distinct, without sending a single word of Lua into the DSP.
     if (const auto words = wordTable(plan.score, name); !words.empty())
         back += "\n// Performance words " + sha256Hex(words) + "\n";
+    // Components write with generated names, so texts that differ only in
+    // names write the same script. Keep their IDs apart the same way.
+    std::string components;
+    for (const auto& n : voice.nodes)
+        if (n.op == Op::Component) {
+            const auto& text = plan.components[static_cast<std::size_t>(n.x)].canonical;
+            components += to_string(text.size()) + ":" + text;
+        }
+    if (!components.empty()) back += "\n// Components " + sha256Hex(components) + "\n";
     if (writer.noise) out.randomSeed = static_cast<int>(plan.seed);
     out.usesVelocity = writer.velocity;
     const auto digest = sha256Hex(front + back).substr(0, 32);

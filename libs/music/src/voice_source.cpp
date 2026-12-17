@@ -115,6 +115,7 @@ struct Source {
     std::vector<string> refs;
     std::vector<Line> lines;
     std::set<string> names;
+    std::map<std::size_t, string> definitions;  // Lua name of each component the voice runs
 
     Source(const Plan& p, const Voice& voice)
         : plan(p),
@@ -343,6 +344,14 @@ struct Source {
             case Op::Formant:
                 set("tone", "formant(" + a + ", " + b + ", " + c + ")");
                 break;
+            case Op::Component: {
+                const auto& definition = definitions.at(static_cast<std::size_t>(n.x));
+                string call = definition + "(" + a;
+                for (const auto* more : {&b, &c, &d})
+                    if (!more->empty()) call += ", " + *more;
+                set("processed", call + ")");
+                break;
+            }
             case Op::Resonate:
                 set("mode",
                     "resonate(" + a + ", " + b + ", " + c + (d.empty() ? "" : ", " + d) + ")");
@@ -353,7 +362,21 @@ struct Source {
         }
     }
 
+    // Declare each component the voice runs, in order of first use, before
+    // any signal. Unused components and the musician's text stay behind.
+    void declare() {
+        for (const auto& n : nodes) {
+            if (n.op != Op::Component) continue;
+            const auto index = static_cast<std::size_t>(n.x);
+            if (definitions.contains(index)) continue;
+            const auto lhs = label("processor");
+            definitions.emplace(index, lhs);
+            lines.push_back({-1, lhs, "component " + plan.components[index].luaLiteral()});
+        }
+    }
+
     Result<string> program(std::string_view name, const Keyboard& keyboard) {
+        declare();
         for (int i = 0; i < static_cast<int>(nodes.size()); ++i) emit(i);
         string root = refs.back();
         if (!lines.empty() && lines.back().id == static_cast<int>(nodes.size()) - 1 &&

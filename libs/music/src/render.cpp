@@ -81,6 +81,8 @@ struct Player {
     const Plan& plan;
     std::vector<State> states;
     std::vector<Block> values;
+    // Each component use keeps its fields here, from State::memory onwards.
+    std::vector<double> fields;
     std::int64_t offset = 0, gate = 0;
     const double rate;
 
@@ -225,6 +227,19 @@ struct Player {
                 });
                 break;
             }
+            case Op::Component: {
+                const auto& c = plan.components[static_cast<std::size_t>(n.x)];
+                const auto own = std::span(fields).subspan(static_cast<std::size_t>(state.memory),
+                                                           c.fields.size());
+                const std::array<int, Node::kInputs> from = n.inputs();
+                const auto inputs = c.inputs.size();
+                std::array<double, Node::kInputs> in{};
+                map([&](int i) {
+                    for (std::size_t k = 0; k < inputs; ++k) in[k] = values[from[k]][i];
+                    return c.step(own, std::span(in.data(), inputs), rate);
+                });
+                break;
+            }
             case Op::Sine:
             case Op::Triangle:
             case Op::Square:
@@ -366,6 +381,14 @@ struct Player {
         const auto r = root.op == Op::Stereo ? root.b : mono;
         states.assign(nodes.size(), {});
         values.resize(nodes.size());
+        // Every note starts each component use from its declared fields.
+        fields.clear();
+        for (size_t j = 0; j < nodes.size(); ++j) {
+            if (nodes[j].op != Op::Component) continue;
+            const auto& c = plan.components[static_cast<std::size_t>(nodes[j].x)];
+            states[j].memory = static_cast<double>(fields.size());
+            fields.insert(fields.end(), c.init.begin(), c.init.end());
+        }
         // Keep a hit stable when an earlier note or a tonal partial is added.
         std::uint64_t noise = 0;
         for (size_t j = 0; j < states.size(); ++j) {

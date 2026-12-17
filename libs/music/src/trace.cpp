@@ -100,6 +100,8 @@ std::string_view operation(Op op) {
             return "formant";
         case Op::Harmonics:
             return "harmonics";
+        case Op::Component:
+            return "component";
         case Op::Play:
             return "buffer";
     }
@@ -117,9 +119,11 @@ int frequencyInput(const Node& node) {
     if (node.op == Op::Resonate) return node.b;
     return oscillator(node.op) ? node.a : -1;
 }
+// A component can make its own sound, like an oscillator, or shape what
+// it is given. Every input can carry sound.
 bool generator(Op op) {
-    return oscillator(op) || op == Op::Resonate || op == Op::Noise || op == Op::Sample ||
-           op == Op::Play || op == Op::Sin || op == Op::Cos;
+    return oscillator(op) || op == Op::Component || op == Op::Resonate || op == Op::Noise ||
+           op == Op::Sample || op == Op::Play || op == Op::Sin || op == Op::Cos;
 }
 bool filter(Op op) {
     return op == Op::Lowpass || op == Op::Highpass || op == Op::Bandpass ||
@@ -238,6 +242,16 @@ struct Path {
             }
             stage.label =
                 n.op == Op::Knob ? p.score.controls[static_cast<int>(n.x)].name : stage.op;
+            if (n.op == Op::Component) {
+                const auto& c = plan.components[static_cast<std::size_t>(n.x)];
+                stage.label = c.name;
+                stage.component = TraceComponent{c.name,
+                                                 c.inputs,
+                                                 static_cast<int>(c.fields.size()),
+                                                 static_cast<int>(c.instructionCount()),
+                                                 1 + static_cast<int>(n.y),
+                                                 c.canonical};
+            }
             if (n.op == Op::Pitch) stage.unit = "Hz";
             if (n.op == Op::Time || n.op == Op::Offset) stage.unit = "s";
             stage.line = n.line;
@@ -344,7 +358,9 @@ struct Path {
             auto& previous = stages[owner[child]];
             ++previous.uses;
             auto& input = stage.inputs.emplace_back();
-            input.name = p.name;
+            input.name = n.op == Op::Component ? plan.components[static_cast<std::size_t>(n.x)]
+                                                     .inputs[static_cast<std::size_t>(slot)]
+                                               : p.name;
             input.unit = p.unit;
             input.id = previous.id;
             input.source = reference(child);

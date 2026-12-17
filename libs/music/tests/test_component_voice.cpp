@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// `component [[...]]` inside music code: declared in Lua, rendered per note,
+// written into the live script, carried in a portable voice and traced.
+#include <supple/music/music.h>
+#include <supple/music/trace.h>
+
+#include <doctest/doctest.h>
+#include <supple/test/result.h>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <string>
+#include <string_view>
+
+using namespace supple;
+
+namespace {
+const std::string kOnePole =
+    "local soft = component [[\n"
+    "struct OnePole : Processor {\n"
+    "    double y = 0;\n"
+    "    double process(double in, double hz) {\n"
+    "        const double g = 1 - exp(-6.283185307179586 * clamp(hz, 1, 0.49 * rate) / rate);\n"
+    "        y += g * (in - y);\n"
+    "        return y;\n"
+    "    }\n"
+    "};]]\n";
+
+struct Rig {
+    time::TimeMap tempo;
+    music::Context context{tempo, {}, 48000, 0, 4, 1, {}};
+    Rig() { context.allowInstrumentOnly = true; }
+    Result<music::Program> compile(std::string_view source) const {
+        return music::compile(source, context);
+    }
+    music::Program program(std::string_view source) const {
+        return requireValue(music::compile(source, context));
+    }
+    audio::AudioData render(std::string_view source) const {
+        return requireValue(music::render(program(source)));
+    }
+};
+
+double furthest(const audio::AudioData& a, const audio::AudioData& b) {
+    REQUIRE(a.channels.size() == b.channels.size());
+    double error = 0;
+    for (std::size_t c = 0; c < a.channels.size(); ++c) {
+        REQUIRE(a.channels[c].size() == b.channels[c].size());
+        for (std::size_t i = 0; i < a.channels[c].size(); ++i) {
+            const double d = std::abs(double(a.channels[c][i]) - double(b.channels[c][i]));
+            if (!std::isfinite(d)) return std::numeric_limits<double>::infinity();
+            error = std::max(error, d);
+        }
+    }
+    return error;
+}
+double peak(const audio::AudioData& a) {
+    double p = 0;
+    for (const auto& channel : a.channels)
+        for (float x : channel) p = std::max(p, std::abs(double(x)));
+    return p;
+}
+
+Error refused(const Rig& rig, const std::string& source) {
+    auto result = rig.compile(source);
+    CAPTURE(source);
+    REQUIRE_FALSE(result.ok());
+    return result.error();
+}
+}  // namespace
+
+TEST_CASE("music component: a one-pole component sounds like the built-in lowpass") {
+    Rig rig;
+    const auto mine = rig.render(kOnePole + "emit(soft(saw(220), 800) * .3, 0, 1)");
+    const auto builtIn = rig.render("emit(lowpass(saw(220), 800) * .3, 0, 1)");
+    CHECK(peak(mine) > .02);
+    CHECK(furthest(mine, builtIn) < 1e-6);
+    // A number operand is a constant signal, as for any operation.
+    const auto dark = rig.render(kOnePole + "emit(soft(saw(220), 80) * .3, 0, 1)");
+    CHECK(furthest(dark, mine) > .01);
+}
+
+TEST_CASE("music component: stereo operands run the processor once per side") {
+    Rig rig;
+    const auto pair = rig.render(
+        kOnePole + "emit(soft(stereo(saw(220), saw(330)), stereo(500, 3000)) * .3, 0, 1)");
+    const auto left = rig.render(kOnePole + "emit(soft(saw(220), 500) * .3, 0, 1)");
+    const auto right = rig.render(kOnePole + "emit(soft(saw(330), 3000) * .3, 0, 1)");
+    REQUIRE(pair.channels.size() == 2);
+    CHECK(peak(pair) > .02);
+    CHECK(pair.channels[0] == left.channels[0]);
+    CHECK(pair.channels[1] == right.channels[1]);
+    // The pair is one traced stage with its two sides.
+    const auto program =
+        rig.program(kOnePole + "emit(soft(stereo(saw(220), saw(330)), 900), 0, 1)");
+    const auto trace = requireValue(music::trace(program, std::size_t{0}));
+    const auto stage = std::find_if(trace.stages.begin(), trace.stages.end(),
+                                    [](const auto& s) { return s.op == "component"; });
+    REQUIRE(stage != trace.stages.end());
+    CHECK(stage->stereo);
+    CHECK(std::count_if(trace.stages.begin(), trace.stages.end(),
+                        [](const auto& s) { return s.op == "component"; }) == 1);
+}
+
+TEST_CASE("music component: every note starts its own state, even when notes overlap") {
+    Rig rig;
+    // A counter: any state shared between notes would change the second note.
+    const std::string count =
+        "local count = component [[struct Count : Processor { double k = 0; double process(double "
+        "in) { k += 1; return in * k / 48000; } };]]\n"
+        "local v = instrument('Count', count(sine(pitch)) * .3)\n";
+    const auto program = rig.program(count + "play(v, 0, 60, 1) play(v, .5, 60, 1)");
+    REQUIRE(program.score().events.size() == 2);
+    const auto first = requireValue(music::renderEvent(program, 0));
+    const auto second = requireValue(music::renderEvent(program, 1));
+    CHECK(peak(first) > .01);
+    CHECK(first.channels == second.channels);
+    // The score mixes both, each from its own start.
+    const auto alone = rig.render(count + "play(v, 0, 60, 1)");
+    const auto both = requireValue(music::render(program));
+    const auto offset = static_cast<std::size_t>(program.score().events[1].start);
+    for (std::size_t i = 0; i < offset; i += 97) CHECK(both.channels[0][i] == alone.channels[0][i]);
+    // A key press starts from the declared state too.
+    const auto key = requireValue(music::renderKey(program, {60, "Count", 1, .2}));
+    const auto again = requireValue(music::renderKey(program, {60, "Count", 1, .2}));
+    CHECK(key.channels == again.channels);
+    CHECK(peak(key) > .01);
+}
+
+TEST_CASE("music component: work counts instructions and state, within the limits") {
+    Rig rig;
+    const auto plain = rig.program("emit(saw(220), 0, 1)");
+    const auto shaped = rig.program(kOnePole + "emit(soft(saw(220), 800), 0, 1)");
+    REQUIRE(plain.score().costs.size() == 1);
+    REQUIRE(shaped.score().costs.size() == 1);
+    // Saw and its frequency, then the component, its cutoff and its extra work.
+    CHECK(plain.score().costs[0].nodes == 2);
+    CHECK(shaped.score().costs[0].nodes > 4);
+    CHECK(shaped.score().work > plain.score().work * 2);
+
+    // A declaration repeated in a loop is one component.
+    const std::string loop = "for i = 1, 2000 do " + kOnePole.substr(6) + " end\n" + kOnePole +
+                             "emit(soft(saw(220), 800), 0, 1)";
+    CHECK(rig.compile(loop).ok());
+
+    // Rewording the text on every pass is refused before it grows slow.
+    // Comments make each text new while the component stays the same.
+    const auto reworded = refused(
+        rig,
+        "local f\nfor i = 1, 4000 do f = component('/* ' .. i .. ' */ struct C : Processor { "
+        "double process(double in) { return in; } };') end\nemit(f(1), 0, 1)");
+    CHECK(reworded.code == "music.limit");
+    CHECK(reworded.message.find("KiB") != std::string::npos);
+    REQUIRE(reworded.loc);
+    CHECK(reworded.loc->line == 2);
+
+    // At most 16 distinct components.
+    std::string many;
+    for (int i = 1; i <= 17; ++i)
+        many += "component [[struct C : Processor { double process(double in) { return in * " +
+                std::to_string(i) + "; } };]]\n";
+    const auto tooMany = refused(rig, many + "emit(saw(220), 0, 1)");
+    CHECK(tooMany.code == "music.limit");
+    REQUIRE(tooMany.loc);
+    CHECK(tooMany.loc->line == 17);
+    // Sixteen is fine, and equal canonical texts are one component.
+    std::string sixteen;
+    for (int i = 1; i <= 16; ++i)
+        sixteen += "component [[struct C : Processor { double process(double in) { return in * " +
+                   std::to_string(i) + "; } };]]\n";
+    sixteen += "component [[struct C : Processor {double process(double in){return in*1;}};]]\n";
+    CHECK(rig.compile(sixteen + "emit(saw(220), 0, 1)").ok());
+
+    // The call matches process().
+    const auto arity = refused(rig, kOnePole + "emit(soft(saw(220)), 0, 1)");
+    CHECK(arity.code == "music.arguments");
+    CHECK(arity.message.find("OnePole takes 2 inputs") != std::string::npos);
+    CHECK(arity.hint.find("in hz") != std::string::npos);
+    CHECK(refused(rig, kOnePole + "emit(soft(saw(220), 1, 2), 0, 1)").code == "music.arguments");
+    CHECK(refused(rig, kOnePole + "emit(soft(saw(220), 'x'), 0, 1)").code == "music.arguments");
+    CHECK(refused(rig, "component(1)").code == "music.arguments");
+    CHECK(refused(rig, "component()").code == "music.arguments");
+}
+
+TEST_CASE("music component: syntax errors point into the program") {
+    Rig rig;
+    // Line 3 of the program is line 2 of the component text.
+    auto error = refused(rig,
+                         "-- a bad filter\n"
+                         "local f = component [[\n"
+                         "struct Bad : Processor {\n"
+                         "    double y = 0;\n"
+                         "    double process(double in) { if (in) y = in; return y; }\n"
+                         "};]]\n"
+                         "emit(f(saw(220)), 0, 1)\n");
+    INFO(error.toString());
+    CHECK(error.code == "music.component");
+    CHECK(error.path == "/source");
+    CHECK_FALSE(error.hint.empty());
+    REQUIRE(error.loc);
+    CHECK(error.loc->line == 5);
+    CHECK(error.loc->column == 33);
+    // On the declaring line the column counts from the start of the program line.
+    error = refused(rig, "local f = component [[struct Bad : Processor { int y = 0; }; ]]\n");
+    REQUIRE(error.loc);
+    CHECK(error.loc->line == 1);
+    CHECK(error.loc->column == 48);
+    // Computed text names the place inside it and points at the call.
+    error = refused(rig,
+                    "local text = 'struct Bad : Processor { int y = 0; };'\n"
+                    "local f = component(text)\n");
+    CHECK(error.code == "music.component");
+    REQUIRE(error.loc);
+    CHECK(error.loc->line == 2);
+    CHECK(error.message.find("component text line 1, column 26") != std::string::npos);
+}
+
+TEST_CASE("music component: the live script holds only generated names and resets each strike") {
+    Rig rig;
+    const std::string voice =
+        "local zq = component [[struct Zqlag : Processor { double zqy = 0.5; double zqz = -0.25;"
+        " double process(double zqin, double zqhz) { const double zqg = zqhz / (zqhz + rate);"
+        " zqy += zqg * (zqin - zqy); zqz = zqy; return zqy + zqz; } };]]\n"
+        "local v = instrument('Lag', zq(saw(pitch), 300 + 2000 * velocity) * .3)\n";
+    const auto program = rig.program(voice);
+    const auto live = requireValue(music::instrument(program));
+    CAPTURE(live.source);
+    CHECK(live.source.find("zq") == std::string::npos);
+    CHECK(live.source.find("Zq") == std::string::npos);
+    CHECK(live.source.find("Processor") == std::string::npos);
+    // Fields start, and restart on every strike, from their declared values.
+    const auto start = live.source.find("void startVoice");
+    REQUIRE(start != std::string::npos);
+    const auto restart = live.source.substr(start, live.source.find("}", start) - start);
+    CHECK(restart.find("= 0.5;") != std::string::npos);
+    CHECK(restart.find("= -0.25;") != std::string::npos);
+    CHECK(live.source.find("isFinite(") != std::string::npos);
+
+    // Spelling, comments and unused components don't change the instrument.
+    const auto respelled = rig.program(
+        "-- notes\nlocal unused = component [[struct Spare : Processor { double process(double "
+        "in) { return in; } };]]\n"
+        "local zq = component [[struct Zqlag:Processor{double zqy=.5;double zqz=-.25;/* tweak */"
+        "double process(double zqin,double zqhz){const double zqg=zqhz/(zqhz+rate);"
+        "zqy+=zqg*(zqin-zqy);zqz=zqy;return zqy+zqz;}};]]\n"
+        "local v = instrument('Lag', zq(saw(pitch), 300 + 2000 * velocity) * .3)\n");
+    CHECK(requireValue(music::instrument(respelled)).id == live.id);
+    // Names are part of the definition: a renamed input is another instrument.
+    auto renamed = voice;
+    for (auto at = renamed.find("zqin"); at != std::string::npos; at = renamed.find("zqin"))
+        renamed.replace(at, 4, "zqsignal");
+    CHECK(requireValue(music::instrument(rig.program(renamed))).id != live.id);
+    // Another initial value is another instrument.
+    auto changed = voice;
+    changed.replace(changed.find("0.5"), 3, "0.4");
+    CHECK(requireValue(music::instrument(rig.program(changed))).id != live.id);
+}
+
+TEST_CASE("music component: a voice without one keeps its instrument ID") {
+    Rig rig;
+    const std::string plain = "local v = instrument('Plain', lowpass(saw(pitch), 900) * .3)\n";
+    const auto before = requireValue(music::instrument(rig.program(plain)));
+    const auto after = requireValue(music::instrument(rig.program(kOnePole + plain)));
+    CHECK(after.id == before.id);
+    CHECK(after.source == before.source);
+    const auto source = requireValue(music::voiceSource(rig.program(kOnePole + plain)));
+    CHECK(source.find("component") == std::string::npos);
+}
+
+TEST_CASE("music component: a portable voice declares only what it runs and rebuilds the same") {
+    Rig rig;
+    const std::string program =
+        kOnePole +
+        "local spare = component [[struct Spare : Processor { double process(double in) { "
+        "return -in; } };]]\n"
+        "local wide = component [[struct Wide : Processor { double a = 1; double b = 2; double "
+        "process(double l, double r, double amount, double hz) { const double t = a; a = b; b = t; "
+        "return lerp(l, r, amount) * t / 2 + 0 * hz; } };]]\n"
+        "local bright = knob('Bright', 2000, 200, 6000)\n"
+        "local s = soft(stereo(saw(pitch), saw(pitch * 1.01)), 300 + bright * velocity)\n"
+        "local v = instrument('Velvet', wide(s, soft(saw(pitch), 400), .5, pitch) * "
+        "adsr(.004, .05, .7, .08), {gain = .3})\n";
+    const auto original = rig.program(program);
+    const auto live = requireValue(music::instrument(original));
+    const auto source = requireValue(music::voiceSource(original));
+    CAPTURE(source);
+    CHECK(source.find("Spare") == std::string::npos);
+    CHECK(source.find("OnePole") != std::string::npos);
+    CHECK(source.find("Wide") != std::string::npos);
+    // Each definition appears once, before the signals use it.
+    CHECK(source.find("OnePole") == source.rfind("OnePole"));
+    CHECK(source.find("component") < source.find("saw("));
+
+    Rig song;
+    const auto copy = song.program(source);
+    const auto again = requireValue(music::instrument(copy));
+    CHECK(again.id == live.id);
+    CHECK(again.source == live.source);
+    CHECK(requireValue(music::voiceSource(copy)) == source);
+    // Both play the same key the same way.
+    const music::KeyPress key{57, "Velvet", .8, .3};
+    const auto a = requireValue(music::renderKey(original, key));
+    const auto b = requireValue(music::renderKey(copy, key));
+    CHECK(peak(a) > .01);
+    CHECK(a.channels == b.channels);
+}
+
+TEST_CASE("music component: the trace names the processor, its inlets and its sound") {
+    Rig rig;
+    const auto program =
+        rig.program(kOnePole +
+                    "local v = instrument('Soft', soft(saw(pitch), 300 + 2000 * velocity) * .3)\n"
+                    "play(v, 0, 57, 1)");
+    const auto trace = requireValue(music::trace(program, std::size_t{0}));
+    const auto stage = std::find_if(trace.stages.begin(), trace.stages.end(),
+                                    [](const auto& s) { return s.op == "component"; });
+    REQUIRE(stage != trace.stages.end());
+    CHECK(stage->label == "OnePole");
+    CHECK(stage->line == 10);
+    CHECK(stage->alternatives.empty());
+    REQUIRE(stage->component);
+    const auto& c = *stage->component;
+    CHECK(c.name == "OnePole");
+    CHECK(c.inputs == std::vector<std::string>{"in", "hz"});
+    CHECK(c.states == 1);
+    CHECK(c.instructions > 0);
+    CHECK(c.cost == 1 + (c.instructions + c.states + 3) / 4);
+    CHECK(c.source.find("y += g * (in - y);") != std::string::npos);
+    REQUIRE(stage->inputs.size() == 2);
+    CHECK(stage->inputs[0].name == "in");
+    CHECK(stage->inputs[1].name == "hz");
+    CHECK(stage->sound);
+    CHECK(stage->listen);
+    CHECK_FALSE(stage->bypass);
+    const auto heard =
+        requireValue(music::compare(program, std::size_t{0}, music::Listen::Tap, stage->id));
+    CHECK(peak(heard.audio) > .01);
+}

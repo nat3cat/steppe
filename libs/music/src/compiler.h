@@ -66,6 +66,10 @@ struct Builder {
     std::map<const BufferData*, int> playedBuffers;
     std::uint64_t bufferWork = 0;
     std::size_t buffersCreated = 0, bufferCollections = 0;
+    // Component text already checked, so a declaration inside a loop is
+    // parsed once. Every distinct text read is charged in componentBytes.
+    std::map<std::string, int, std::less<>> componentTexts;
+    std::size_t componentBytes = 0;
     Builder(const Context& c, std::string_view text, const std::function<bool()>& stop)
         : context(c), source(text), random(c.seed), cancelled(stop) {
         for (std::size_t i = 0; i < text.size(); ++i) {
@@ -145,5 +149,6 @@ const audio::AudioData& material(lua_State* L);
 void bindCurve(lua_State* L);
 void bindReport(lua_State* L);
 void bindBuffers(lua_State* L);
+void bindComponents(lua_State* L);
 inline constexpr const char* kBufferType = "music.buffer";
 }  // namespace supple::music::detail

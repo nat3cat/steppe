@@ -361,6 +361,7 @@ int initialize(lua_State* L) {
     bindPart(L);
     bindReport(L);
     bindBuffers(L);
+    bindComponents(L);
     return 0;
 }
 
