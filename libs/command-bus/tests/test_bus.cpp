@@ -409,6 +409,103 @@ TEST_CASE("the reference splits by group: an index, then one file per group") {
         CHECK(std::filesystem::exists(directory / (group.name + ".md")));
     std::filesystem::remove_all(directory);
 }
+TEST_CASE("group files summarize a large result and link every field from <group>.results.md") {
+    auto registry = makeRegistry();
+    registry.describeGroup("toy", "A counter that tests add to and read.");
+    // A job command's result: the finished report, with nested members, or the job's ticket.
+    const auto exported = obj(R"({"title": "toy_report_reply", "oneOf": [
+        {"type": "object", "title": "toy_report", "properties": {
+            "peak": {"type": "integer", "description": "Highest count.", "minimum": 0},
+            "stages": {"type": "array", "description": "One per stage.", "items": {
+                "type": "object", "properties": {
+                    "name": {"type": "string", "description": "Stage name."},
+                    "level": {"type": ["number", "null"], "x-unit": "dB",
+                              "description": "Peak level|or null."}},
+                "required": ["name"]}},
+            "by_voice": {"type": "object", "description": "Per voice.",
+                         "additionalProperties": {"type": "object", "properties": {
+                             "nodes": {"type": "integer", "description": "Nodes used."}}}},
+            "mode": {"type": "string", "enum": ["fast", "full"]}},
+         "required": ["peak", "stages"]},
+        {"type": "object", "title": "toy_job",
+         "description": "With job true. Follow it with job.get for the result.",
+         "properties": {"job": {"type": "string", "description": "Job ID."}},
+         "required": ["job"]}]})");
+    Command<Count, json::Value> report;
+    report.name = "toy.report";
+    report.exposure = Exposure::McpTool;
+    report.summary = "Report the toy's stages.";
+    report.args = schema::object<Count>("count").build();
+    report.result = schema::Schema<json::Value>(
+        "toy_report_reply",
+        [](const json::Value& v, json::Value& out, schema::DecodeCtx&, const std::string&) {
+            out = v;
+            return true;
+        },
+        [](const json::Value& v) { return v; }, exported);
+    report.examples = {{"Job", obj("{}"), obj(R"({"job":"job_1"})"), "empty"}};
+    report.run = [](const Count&, Context&) -> Result<json::Value> {
+        return obj(R"({"job":"job_1"})");
+    };
+    registry.add(std::move(report));
+    const auto* info = registry.find("toy.report");
+    REQUIRE(info);
+    // registry.describe keeps the declared schema (with the bus's own `warnings` per shape).
+    const auto full = json::writeCanonical(info->resultSchema);
+    CHECK(info->resultSchema.find("oneOf")->at(1).find("properties")->find("warnings"));
+    const auto budget = full.size() - 1;
+
+    // The whole reference prints the schema whole; so does a group file under a large budget.
+    CHECK(markdownReference(registry).find(full) != std::string::npos);
+    CHECK(markdownGroup(registry, "toy").find(full) !=
+          std::string::npos);
+    CHECK(markdownGroupResults(registry, "toy").empty());
+    CHECK(markdownIndex(registry).find("toy.results.md") == std::string::npos);
+
+    // Over the budget: each shape's top-level fields, the nested ones left to the results file.
+    const auto toy = markdownGroup(registry, "toy", budget);
+    CHECK(toy.find(full) == std::string::npos);
+    CHECK(toy.find("[`toy.report@1` in `toy.results.md`](toy.results.md#toyreport1)") !=
+          std::string::npos);
+    CHECK(toy.find("`registry.describe {command: \"toy.report@1\"}`") != std::string::npos);
+    CHECK(toy.find("Shape 1 of 2: **`toy_report`** (object)") != std::string::npos);
+    CHECK(toy.find("Shape 2 of 2: **`toy_job`** (object). With job true. Follow it with job.get "
+                   "for the result.") != std::string::npos);
+    CHECK(toy.find("| `peak` | integer | yes | Highest count. At least 0. |") != std::string::npos);
+    CHECK(toy.find("| `stages` | array of object | yes | One per stage. |") != std::string::npos);
+    CHECK(toy.find("| `mode` | string |  | One of: fast, full. |") != std::string::npos);
+    CHECK(toy.find("| `job` | string | yes | Job ID. |") != std::string::npos);
+    CHECK(toy.find("stages[].name") == std::string::npos);
+    // Commands with small results in the same file are still printed whole.
+    CHECK(toy.find("## `toy.add@1`") != std::string::npos);
+    CHECK(toy.find("### Result\n\n```json\n") != std::string::npos);
+
+    const auto fields = markdownGroupResults(registry, "toy", budget);
+    CHECK(fields.starts_with("# `toy` result fields\n"));
+    CHECK(fields.find("## `toy.report@1`\n\nBack to [`toy.report@1`](toy.md#toyreport1).") !=
+          std::string::npos);
+    CHECK(fields.find("| `stages[].name` | string | yes | Stage name. |") != std::string::npos);
+    CHECK(fields.find("| `stages[].level` | number or null |  | Peak level\\|or null. Unit: dB. |") !=
+          std::string::npos);
+    CHECK(fields.find("| `by_voice.<key>.nodes` | integer |  | Nodes used. |") !=
+          std::string::npos);
+    CHECK(fields.find("| `job` | string | yes | Job ID. |") != std::string::npos);
+    CHECK(fields.find("toy.add") == std::string::npos);
+    CHECK(markdownIndex(registry, budget).find("| [`toy`](toy.md) ([result fields](toy.results.md)) |") !=
+          std::string::npos);
+
+    // The directory gets the results file only while a result is over the budget; a rerun under
+    // a larger budget removes it, so the tree depends only on the registry and the budget.
+    const auto directory = std::filesystem::temp_directory_path() / "supple-bus-md-results-test";
+    std::filesystem::remove_all(directory);
+    REQUIRE(writeMarkdownDirectory(registry, directory, budget));
+    CHECK(std::filesystem::exists(directory / "toy.results.md"));
+    CHECK_FALSE(std::filesystem::exists(directory / "batch.results.md"));
+    REQUIRE(writeMarkdownDirectory(registry, directory));
+    CHECK_FALSE(std::filesystem::exists(directory / "toy.results.md"));
+    CHECK(std::filesystem::exists(directory / "toy.md"));
+    std::filesystem::remove_all(directory);
+}
 TEST_CASE("the reference is the agent's: public commands, pattern labels and typed results") {
     struct Guard {
         std::optional<std::string> hash, side;

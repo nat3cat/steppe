@@ -153,7 +153,8 @@ say which prefix has no line and which line has no commands (each binary's tests
 `exportJson` carries the lines as `groups: {prefix: summary}`. The Markdown reference for the
 skill is split by group: `registry --markdown-dir DIR` writes `index.md` (the groups, one line
 each, linked) and `<group>.md` (every public command of the group with its arguments, result,
-errors and examples) for each group with a public command. Internal commands are left out of
+errors and examples) for each group with a public command, plus `<group>.results.md` for a
+group with a result too large to print whole (§1.6). Internal commands are left out of
 the reference, as of the index and the MCP tools: they stay registered and callable, and
 `registry.list`, `registry.describe` and the registry export still show them;
 `skill/generated/{engine,sandbox}/` holds them and the drift tests compare the whole tree, its
@@ -318,7 +319,18 @@ results checked by a drift test):
 - `markdownIndex(registry)` and `markdownGroup(registry, group)` split it by group, and
   `writeMarkdownDirectory(registry, dir)` writes `index.md` and `<group>.md` for each group
   with a public command → `skill/generated/{engine,sandbox}/` (`registry --markdown-dir`); the
-  drift tests compare the whole tree, its file list included.
+  drift tests compare the whole tree, its file list included. A group file prints a result
+  schema whole while its canonical JSON fits `kMarkdownResultBudget` (8000 bytes). A larger one
+  (such as `music.check`'s typed result or its job ticket) gets, per shape of a top-level
+  `oneOf`/`anyOf` (title, type and description, so a job form says when it is returned), a
+  table of its top-level fields (field, type, required, description with unit, range and
+  choices), and a link to `<group>.results.md#<command anchor>`. That flat sibling file
+  (`markdownGroupResults`) lists every field of each such result, nested ones as paths
+  (`a.b`, `a[].b`, `a.<key>`), each section linking back. `index.md` links it beside the
+  group. The exact schema stays in `registry.describe`, the registry export and
+  `registry --markdown`, which always prints results whole. `writeMarkdownDirectory` removes a
+  `<group>.results.md` its group no longer needs, so rerunning into a directory yields the same
+  tree.
 - `groupIndex`, `rowIndex` and `unknownGroup`: the answers `describe` and `registry --groups` /
   `--group` give (§1.3, §4.2); not generated files.
 - `luaStubs(registry)` → LuaLS annotations (`skill/generated/*.lua`).
@@ -604,9 +616,10 @@ optional and Structured Content permits JSON-object results independently:
    `string (audio|midi)`). Every top-level field is always named. The hint names the step taken
    and where the full schema is: `exec` of `registry.describe {command: <name>@<version>}`, the
    registry export (`<slug>-engine registry`) and the generated Markdown reference
-   (`skill/generated/<host>/<group>.md`). The compact view is only what `describe` shows:
-   replies are validated against, and the registry export, `registry.describe` and the Markdown
-   reference carry, the full schema. A large result schema is therefore no reason to shorten
+   (`skill/generated/<host>/<group>.md`, whose results over `kMarkdownResultBudget` list every
+   field in `<group>.results.md`, §1.6). The compact view is only what `describe` shows:
+   replies are validated against, and the registry export, `registry.describe` and
+   `registry --markdown` carry, the full schema. A large result schema is therefore no reason to shorten
    its field descriptions; large argument schemas and docs still count against the budget.
 
 `tag`, `kind` and `text` (names and summaries, ASCII letters in either case: `automate` finds
