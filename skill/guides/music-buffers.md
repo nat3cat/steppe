@@ -4,8 +4,8 @@ Score code can compute with arrays of numbers, the way you would with
 NumPy, and then play the result. Use buffers for things that are easier as
 data than as a per-note signal graph: an impulse response, a recording run
 through a room, a spectrum edited bin by bin, a wavetable from a formula.
-The contract is [docs/specs/music-buffers.md](../../docs/specs/music-buffers.md);
-[music-code.md](music-code.md) covers the rest of the language.
+See [Limits](#limits) for memory and work budgets and [Music code](music-code.md)
+for the rest of the language.
 
 Buffers are computed once, offline, when the score compiles. A voice that
 plays one renders, previews, traces and auditions normally, but cannot be
