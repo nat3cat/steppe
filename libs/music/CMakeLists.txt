@@ -30,3 +30,18 @@ target_include_directories(music-code PRIVATE "${PROJECT_SOURCE_DIR}/plugins/sui
 if(TARGET music-code.tests)
   target_include_directories(music-code.tests PRIVATE "${PROJECT_SOURCE_DIR}/plugins/suite/runtime/include")
 endif()
+
+# The signal reference (skill/generated/music-signals.md) is printed from the
+# operation registry; a test fails when the committed copy is out of date. It
+# reads constants only, so it takes the library's include paths without
+# linking or waiting for it.
+add_executable(music-signals-ref tools/music_signals_ref.cpp)
+target_include_directories(music-signals-ref PRIVATE
+  "$<TARGET_PROPERTY:music-code,INCLUDE_DIRECTORIES>")
+supple_target_defaults(music-signals-ref)
+if(SUPPLE_BUILD_TESTS)
+  add_test(NAME music-code.signals-drift
+    COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:music-signals-ref>
+            -DREFERENCE=${PROJECT_SOURCE_DIR}/skill/generated/music-signals.md
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_signals.cmake)
+endif()
