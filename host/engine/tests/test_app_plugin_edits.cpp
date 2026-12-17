@@ -488,6 +488,18 @@ TEST_CASE("a bypassed VST3's editor edit is the plug-in's, recorded once") {
         // The editor moves Level, with nothing sent by the host (which would
         // ask the stage to process by itself).
         REQUIRE(instance->paramText(2, 0.7));
+        if (isolation) {
+            // The bridge reports request_process through its watcher. The
+            // manual callback can finish all 100 bypassed blocks before that
+            // thread runs. Wait for the request without consuming it.
+            const auto deadline = std::chrono::steady_clock::now() +
+                                  std::chrono::milliseconds(engine::test::kPatientBridgeMs);
+            while (!instance->processRequested() && std::chrono::steady_clock::now() < deadline) {
+                app.tick();
+                std::this_thread::yield();
+            }
+            REQUIRE(instance->processRequested());
+        }
         blocks.cycles(100);
         CHECK(app.head().version == version + 1);
         CHECK(app.versions().history(1).front()->txn.label == "Plug-in parameter edit");
