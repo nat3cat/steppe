@@ -13,7 +13,7 @@ foreach(example IN ITEMS stolen-eighth.lua glasshouse/mouth.lua
                          house-on-the-water/skater.lua house-on-the-water/water-piano.lua
                          house-on-the-water/water-piano.instrument show-of-hands/ovation.instrument
                          nobody-moves/hush.instrument nobody-moves/hush.lua nobody-moves/pressure.lua
-                         rainbell/rainbell.lua)
+                         rainbell/rainbell.lua afterimage/afterimage.lua threadwood/threadwood.lua)
   configure_file("${source}/docs/demos/${example}" "${dest}/examples/${example}" COPYONLY)
   string(REPLACE "../../docs/demos/${example}" "../examples/${example}" text "${text}")
 endforeach()

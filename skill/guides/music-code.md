@@ -62,6 +62,7 @@ Signatures, defaults and ranges are in the [reference](music-code-reference.md).
 - **Voice inputs (signals):** `t`, `pitch`, `velocity`, `offset`, `pressure`. **Score numbers:** `beats`, `sample_rate`, `seed`, `pi`, `tau`.
 - **Controls:** `control(name, init, min, max)` returns a score number; `knob(name, init, min, max)` returns a signal.
 - **Sources:** `sine`, `saw`, `triangle`, `square`, `noise`, `drift`, `harmonics`, `formant`, `resonate`, `sample` (with `input`).
+- **Short echoes and tuned strings.** `delay(x, seconds [, feedback [, maxSeconds]])` returns the echo alone. Try `x + .4 * delay(x, .12, .5)`. For a moving tap, reserve up to .25 seconds with the last argument (default .05).
 - **Envelopes and motion:** `attack`, `decay`, `adsr`, `oneshot`, `travel`, `wrap`, `by_key`.
 - **Filters and stereo:** `lowpass`, `highpass`, `bandpass`, `stereo`, `channels`, `pan`.
 - **Signal math:** `+ - * / ^`, unary `-`, `sin`, `cos`, `tanh`, `exp`, `abs`, `min`, `max`.
@@ -256,7 +257,7 @@ A program has 64 KiB of source, 8 MiB of Lua memory (4096 bytes per string), 2,0
 ## Common mistakes
 
 - **Using `knob()` where a Lua number is required.** Passing a `knob()` into `adsr()`, `echo()`, `room()`, beat positions, durations, loop bounds, or `math.*` fails. Use `control()` for score-time numbers and `knob()` inside signal expressions.
-- **Rebuilding a voice inside a loop.** Constructing `sine(pitch) * decay(0.2)` on every iteration creates fresh signal nodes and distinct voices, hitting the 32,768-node or 131,072-expanded-node budget. Build each voice once before the loop and pass the handle to `play()` or `emit()`.
+- **Rebuilding noisy voices in a loop.** Build once before the loop and pass the handle to `play()` or `emit()`. Steppe can reuse repeated constructions at the graph limits. Each fresh `noise()` or `drift()` needs its own nodes.
 - **Wrapping a named instrument handle at the call site.** Calling `play(bell * 0.5, ...)` creates an unnamed outer expression, dropping the `"Glass Bell"` label from the event. Adjust level with the `gain` argument of `play()`.
 - **Calling `sin(440)` when you want an oscillator.** `sin(x)` is the sample-wise trigonometric function of radians, so `sin(440)` outputs a constant DC value. Use `sine(440)` for a 440 Hz oscillator, or `sin(tau * 440 * t)` for explicit phase math.
 - **Dividing by `t` at note start.** `t` is `0` on the first sample of every event, so `1 / t` produces a non-finite sample and aborts the render. Add a small positive offset such as `1 / (t + 0.001)`.
@@ -281,4 +282,6 @@ The task guides refer to these complete scores and instruments.
 - [Water Piano](../../docs/demos/house-on-the-water/water-piano.instrument), a portable instrument, and its [original score](../../docs/demos/house-on-the-water/water-piano.lua).
 - [Ovation](../../docs/demos/show-of-hands/ovation.instrument): three readings of one clap, playable without a recording.
 - [Hush](../../docs/demos/nobody-moves/hush.instrument), a voice that answers per-key pressure, with [its source](../../docs/demos/nobody-moves/hush.lua) and [the seven pressure curves](../../docs/demos/nobody-moves/pressure.lua) of *Nobody Moves*.
+- [Afterimage](../../docs/demos/afterimage/afterimage.lua) layers 336 strikes from captured buffers. Use 96 beats at 96 BPM and 44.1 or 48 kHz.
+- [Threadwood](../../docs/demos/threadwood/threadwood.lua) uses five delay lines for a playable plucked string with sympathetic resonance. Use 32 beats at 72 BPM.
 - [Rainbell](../../docs/demos/rainbell/rainbell.lua): a bell written as one `component`.
