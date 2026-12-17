@@ -803,6 +803,23 @@ controllers first, then starts the new note at zero pressure. A key's
 lane also affects unisons on the same channel. For pressure across the
 chord, send `kind="pressure"` without a number and route `aftertouch`.
 
+To reshape an existing lane, ask `midi.notes` for `poly_pressure:true`.
+Use the actual item or clip ID. This edit softens F♯4 on channel 1
+between beats 1 and 2. It keeps the point at 2 that lets go.
+
+```jsonl
+{"command":"midi.notes","args":{"item":"it_1","poly_pressure":true}}
+{"command":"midi.edit","args":{"item":"it_1","ops":[
+  {"op":"poly_pressure.clear","pitch":66,"from":1,"to":2},
+  {"op":"poly_pressure.set","pitch":66,"points":[{"beat":1,"value":35},{"beat":1.5,"value":65}]}
+]}}
+```
+
+Give `channel` on **both** operations for channels 2–16. These are
+step values. Moving a note does not move a pressure lane. To restore
+just this finger from the score on a later rewrite, use `edits:"keep"`
+and `code_lanes:["ch1:poly66"]`.
+
 ## Answer a MIDI performance
 
 Select a MIDI item and choose **Answer with music code…**. In **After

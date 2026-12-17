@@ -1648,6 +1648,22 @@ and naming. All `edit` unless marked (q) query or (a) action.
   unrolled, notes ending by their item's end; gaps empty, overlaps layered),
   or a lone item's MIDI takes layered into one take; the earliest item, its
   settings and take FX are kept.
+- **Finger pressure** ([ADR-0148](../decisions/0148-finger-pressure.md)).
+  `midi.notes` reports `poly_pressure_count` when nonzero. With
+  `poly_pressure:true`, return the points under `poly_pressure`, including
+  an empty array for a part without them. Each gives `pitch`, `beat`,
+  `value` and `channel` (omitted for channel 1). Use the same item or clip
+  beat frame as CCs. These MIDI messages address a key and channel,
+  independently of note indices, pitch changes and channel aftertouch.
+  `midi.edit` accepts two operations on these lanes.
+  - `poly_pressure.set {pitch, channel?, points:[{beat,value}]}` writes
+    step values from 0 to 127. On a tick with several supplied values
+    the last wins, replacing every old value there.
+  - `poly_pressure.clear {pitch, channel?, from?, to?}` removes points in
+    `[from,to)`, unbounded at either omitted end.
+  - Both require a MIDI key (0–127) and default to channel 1 (1–16).
+    Clear and set can run together as one undoable stroke. Code rewrites
+    can keep that lane or restore it by its `chN:polyK` identifier.
 - <a id="turns-on-notes"></a>**Turns on notes** (ADR-0133, ADR-0141). `midi.notes {item, knobs:true}` includes
   available controls in `knobs`. Each entry gives the effect in `fx`,
   the stored or default value in `base`, and a `knob` object with

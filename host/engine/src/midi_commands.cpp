@@ -15,6 +15,7 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <set>
 #include <tuple>
 
@@ -39,6 +40,7 @@ struct NotesArgs {
     std::string item;
     bool sounding = false;  // also each note's sounding pitch (a following take's)
     bool knobs = false;
+    bool polyPressure = false;
 };
 
 enum class OpKind : std::uint8_t {
@@ -53,6 +55,8 @@ enum class OpKind : std::uint8_t {
     Quantize,
     CcSet,
     CcClear,
+    PolySet,
+    PolyClear,
     TransposeDegrees,
     SnapToScale,
     FitToChord
@@ -90,7 +94,7 @@ struct MidiOp {
     // quantize
     std::optional<double> grid, strength;
     std::optional<bool> ends;
-    // cc.set / cc.clear
+    // cc.set / cc.clear and poly_pressure.set / poly_pressure.clear
     std::optional<std::int64_t> number;
     std::optional<std::vector<CcPoint>> points;
     std::optional<double> from, to;
@@ -206,7 +210,7 @@ json::Value noteJson(const midi::Note& n, const Frame& f) {
     return v;
 }
 
-Result<json::Value> describe(const model::Session& s, const Target& t, bool sounding = false) {
+Result<json::Value> describe(const model::Session& s, const Target& t, const NotesArgs& args) {
     const midi::Sequence& seq = t.midi->sequence;
     auto out =
         json::Value::object({{"item", t.item.str()}, {"ppq", static_cast<std::int64_t>(seq.ppq)}});
@@ -219,7 +223,7 @@ Result<json::Value> describe(const model::Session& s, const Target& t, bool soun
     if (t.midi->pooled) out["pooled"] = true;
     json::Value notes = json::Value::array();
     for (const midi::Note& n : seq.notes) notes.push_back(noteJson(n, t.frame));
-    if (sounding) {
+    if (args.sounding) {
         // Each note's pitch as it sounds (its first whole pass; as written when the take does
         // not follow or the note is never heard): `sounds`, beside the written `pitch`.
         const model::Item* item = s.items.find(t.item);
@@ -235,16 +239,25 @@ Result<json::Value> describe(const model::Session& s, const Target& t, bool soun
         if (!lead.alike) out["differs_by_pass"] = true;
     }
     out["notes"] = std::move(notes);
-    json::Value ccs = json::Value::array();
+    json::Value ccs = json::Value::array(), pressure = json::Value::array();
+    std::int64_t pressureCount = 0;
     for (const midi::Control& c : seq.controls) {
-        if (c.kind != midi::ControlKind::CC) continue;
-        auto v = json::Value::object({{"number", static_cast<std::int64_t>(c.number)},
-                                      {"beat", roundBeats(t.frame.beatOf(c.tick))},
-                                      {"value", static_cast<std::int64_t>(c.value)}});
+        const bool poly = c.kind == midi::ControlKind::PolyPressure;
+        if (poly) {
+            ++pressureCount;
+            if (!args.polyPressure) continue;
+        } else if (c.kind != midi::ControlKind::CC)
+            continue;
+        auto v =
+            json::Value::object({{poly ? "pitch" : "number", static_cast<std::int64_t>(c.number)},
+                                 {"beat", roundBeats(t.frame.beatOf(c.tick))},
+                                 {"value", static_cast<std::int64_t>(c.value)}});
         if (c.channel) v["channel"] = static_cast<std::int64_t>(c.channel) + 1;
-        ccs.push_back(std::move(v));
+        (poly ? pressure : ccs).push_back(std::move(v));
     }
     out["cc"] = std::move(ccs);
+    if (pressureCount) out["poly_pressure_count"] = pressureCount;
+    if (args.polyPressure) out["poly_pressure"] = std::move(pressure);
     return out;
 }
 
@@ -337,6 +350,65 @@ Status setTurn(midi::Note& note, const std::shared_ptr<const midi::Knob>& knob, 
     return {};
 }
 
+Status editLane(const MidiOp& op, midi::Sequence& seq, const Frame& f, const std::string& here) {
+    const bool pressure = op.op == OpKind::PolySet || op.op == OpKind::PolyClear;
+    const bool set = op.op == OpKind::PolySet || op.op == OpKind::CcSet;
+    if (pressure && !op.pitch)
+        return Error("midi.pressure_args", "finger pressure needs a MIDI key", here + "/pitch",
+                     "give pitch from 0 to 127 and optionally channel from 1 to 16");
+    if (pressure && (op.number || op.notes || (set ? op.from || op.to : op.points.has_value())))
+        return Error(
+            "midi.pressure_args", "finger pressure addresses a key and channel", here,
+            "give pitch and optional channel with points to set or a from/to range to clear");
+    if (set && !op.points && pressure)
+        return Error("midi.pressure_args", "poly_pressure.set needs points", here + "/points",
+                     R"({"op":"poly_pressure.set","pitch":62,"points":[{"beat":1,"value":90}]})");
+    if (set && !pressure && (!op.number || !op.points))
+        return Error("midi.cc_args", "cc.set needs number and points", here,
+                     R"({"op":"cc.set","number":1,"points":[{"beat":0,"value":64}]})");
+    if (!pressure && !op.number)
+        return Error("midi.cc_args", "cc.clear needs number", here + "/number",
+                     "provide number as the MIDI CC number from 0 to 127");
+
+    const auto kind = pressure ? midi::ControlKind::PolyPressure : midi::ControlKind::CC;
+    const auto number = static_cast<std::uint8_t>(pressure ? *op.pitch : *op.number);
+    const auto channel = static_cast<std::uint8_t>(op.channel.value_or(1) - 1);
+    // cc.clear historically spans all channels if omitted. Both
+    // pressure ops address exactly one lane, including a clear.
+    const bool all = !pressure && !set && !op.channel;
+    const auto match = [&](const midi::Control& x) {
+        return x.kind == kind && x.number == number && (all || x.channel == channel);
+    };
+    if (set) {
+        // A hand-drawn curve can have thousands of points. Round before
+        // resolving collisions, then visit the old lane only once.
+        std::map<std::int64_t, std::int32_t> points;
+        for (const CcPoint& p : *op.points) {
+            auto tick = f.tickOf(p.beat, here + "/points");
+            if (!tick) return tick.error();
+            if (*tick < 0)
+                return Error("midi.before_source", "a point is before the item's MIDI", here,
+                             "move the point to or after the take start_offset");
+            points[*tick] = static_cast<std::int32_t>(p.value);
+        }
+        std::erase_if(seq.controls,
+                      [&](const midi::Control& x) { return match(x) && points.contains(x.tick); });
+        for (const auto& [tick, value] : points)
+            seq.controls.push_back({tick, kind, channel, number, value});
+        return {};
+    }
+    auto from = op.from ? f.tickOf(*op.from, here + "/from")
+                        : Result<std::int64_t>{std::numeric_limits<std::int64_t>::min()};
+    if (!from) return from.error();
+    auto to = op.to ? f.tickOf(*op.to, here + "/to")
+                    : Result<std::int64_t>{std::numeric_limits<std::int64_t>::max()};
+    if (!to) return to.error();
+    std::erase_if(seq.controls, [&](const midi::Control& x) {
+        return match(x) && x.tick >= *from && x.tick < *to;
+    });
+    return {};
+}
+
 Status applyOp(const MidiOp& op, std::size_t at, std::vector<Working>& notes, std::size_t original,
                midi::Sequence& seq, const Frame& f, const model::Session& session, const Id& source,
                const Id& owner) {
@@ -376,7 +448,7 @@ Status applyOp(const MidiOp& op, std::size_t at, std::vector<Working>& notes, st
     if (op.points)
         for (const auto& point : *op.points)
             if (!validBeat(point.beat, true))
-                return Error("midi.range", "CC beat exceeds the finite MIDI tick range",
+                return Error("midi.range", "controller beat exceeds the finite MIDI tick range",
                              here + "/points",
                              "reduce the beat position, delta or grid so resulting source ticks "
                              "fit the finite MIDI range");
@@ -723,49 +795,11 @@ Status applyOp(const MidiOp& op, std::size_t at, std::vector<Working>& notes, st
             }
             return {};
         }
-        case OpKind::CcSet: {
-            if (!op.number || !op.points)
-                return Error("midi.cc_args", "cc.set needs number and points", here,
-                             R"({"op":"cc.set","number":1,"points":[{"beat":0,"value":64}]})");
-            const auto channel = static_cast<std::uint8_t>(op.channel.value_or(1) - 1);
-            for (const CcPoint& p : *op.points) {
-                midi::Control c;
-                c.kind = midi::ControlKind::CC;
-                auto tick = f.tickOf(p.beat, here + "/points");
-                if (!tick) return tick.error();
-                c.tick = *tick;
-                c.channel = channel;
-                c.number = static_cast<std::uint8_t>(*op.number);
-                c.value = static_cast<std::int32_t>(std::clamp<std::int64_t>(p.value, 0, 127));
-                if (c.tick < 0)
-                    return Error("midi.before_source", "a point is before the item's MIDI", here,
-                                 "use a later beat position or smaller negative delta so the note "
-                                 "or CC point is at or after the take start_offset");
-                std::erase_if(seq.controls, [&](const midi::Control& x) {
-                    return x.kind == c.kind && x.channel == c.channel && x.number == c.number &&
-                           x.tick == c.tick;
-                });
-                seq.controls.push_back(c);
-            }
-            return {};
-        }
-        case OpKind::CcClear: {
-            if (!op.number)
-                return Error("midi.cc_args", "cc.clear needs number", here + "/number",
-                             "provide number as the MIDI CC number from 0 to 127");
-            auto from = op.from ? f.tickOf(*op.from, here + "/from")
-                                : Result<std::int64_t>{std::numeric_limits<std::int64_t>::min()};
-            if (!from) return from.error();
-            auto to = op.to ? f.tickOf(*op.to, here + "/to")
-                            : Result<std::int64_t>{std::numeric_limits<std::int64_t>::max()};
-            if (!to) return to.error();
-            std::erase_if(seq.controls, [&](const midi::Control& x) {
-                return x.kind == midi::ControlKind::CC && x.number == *op.number &&
-                       x.tick >= *from && x.tick < *to &&
-                       (!op.channel || x.channel == *op.channel - 1);
-            });
-            return {};
-        }
+        case OpKind::PolySet:
+        case OpKind::PolyClear:
+        case OpKind::CcSet:
+        case OpKind::CcClear:
+            return editLane(op, seq, f, here);
     }
     return {};
 }
@@ -1139,12 +1173,13 @@ void registerMidiCommands(cmd::Registry& registry) {
     detail::registerMidiPreview(registry);
     {
         Command<NotesArgs, json::Value> c("midi.notes", Kind::Query);
-        c.summary = "List a MIDI item's or clip's notes and CC points (beats from its start).";
+        c.summary = "List MIDI notes, CCs and optional finger pressure in item or clip beats.";
         c.description =
             "Notes are in a fixed order (by start, then pitch); midi.edit refers to them by their "
             "position in this list. start/length/beat are in beats from the item's start; channel "
             "is 1-16 (omitted for 1). pooled: other items share this MIDI, and edits change them "
-            "too. A note with per-strike settings has turns [{knob,amount}]. Ask for knobs "
+            "too. poly_pressure_count counts polyphonic key pressure points when present. "
+            "A note with per-strike settings has turns [{knob,amount}]. Ask for knobs "
             "to list the current instrument's knob descriptors and saved settings. Errors: "
             "midi.sounding_clip (sounding on a clip: what it sounds as depends on where it is "
             "launched).";
@@ -1162,6 +1197,11 @@ void registerMidiCommands(cmd::Registry& registry) {
                            "midi.words. turn_warning explains where an unavailable plug-in "
                            "prevented checking the remaining layers. "
                            "Any turn whose knob is absent stays on the note but is inactive."))
+                .defaultValue(false)
+                .field("poly_pressure", &NotesArgs::polyPressure,
+                       schema::boolean().doc(
+                           "Include poly_pressure [{pitch,beat,value,channel?}] for each key. A "
+                           "point affects all sounding notes on this key and channel (default 1)."))
                 .defaultValue(false)
                 .field("sounding", &NotesArgs::sounding,
                        schema::boolean().doc("Add each note's sounding pitch as `sounds` "
@@ -1192,7 +1232,7 @@ void registerMidiCommands(cmd::Registry& registry) {
                              "/sounding",
                              "launch.state says how a launched clip follows; lay it on the "
                              "timeline (item.add {clip}) to read what sounds");
-            auto out = describe(s, *t, a.sounding);
+            auto out = describe(s, *t, a);
             if (out && a.knobs)
                 detail::describeKnobs(ctx.service<EngineApp>(), s, t->item, t->take, *out);
             return out;
@@ -1232,8 +1272,7 @@ void registerMidiCommands(cmd::Registry& registry) {
     }
     {
         Command<EditArgs, json::Value> c("midi.edit", Kind::Edit);
-        c.summary =
-            "Edit a MIDI item's notes and CCs: move, resize, quantize, fit to key or chord.";
+        c.summary = "Edit notes, CCs and key pressure. Move, resize, quantize or fit to a chord.";
         c.description =
             "ops run in order and are one undo step. notes: indices into midi.notes' list as it "
             "was before this command (every op refers to that list, so later ops are not "
@@ -1256,7 +1295,11 @@ void registerMidiCommands(cmd::Registry& registry) {
             "the note's place in the item's roll), strength? 0-1, ends?}; cc.set {number, points "
             "[{beat, "
             "value}], channel?}; cc.clear "
-            "{number, from?, to?}. Scale ops read the context track (key.set, chord.set) at "
+            "{number, from?, to?, channel?}. poly_pressure.set {pitch, channel?, points:[{beat, "
+            "value}]} writes values 0..127 on one key, last point at a tick wins. "
+            "poly_pressure.clear {pitch, channel?, from?, to?} erases from inclusive to exclusive. "
+            "Both default to channel 1. Send the first point after the note starts. "
+            "Scale ops read the context track (key.set, chord.set) at "
             "the project beat each note starts, in the order of the ops: transpose_degrees "
             "{notes, degrees, key?} moves notes by scale degrees (a pitch outside the scale "
             "first goes down to the scale); snap_to_scale {notes? (all), mode? nearest|down|up, "
@@ -1302,6 +1345,8 @@ void registerMidiCommands(cmd::Registry& registry) {
                                                     {OpKind::Quantize, "quantize"},
                                                     {OpKind::CcSet, "cc.set"},
                                                     {OpKind::CcClear, "cc.clear"},
+                                                    {OpKind::PolySet, "poly_pressure.set"},
+                                                    {OpKind::PolyClear, "poly_pressure.clear"},
                                                     {OpKind::TransposeDegrees, "transpose_degrees"},
                                                     {OpKind::SnapToScale, "snap_to_scale"},
                                                     {OpKind::FitToChord, "fit_to_chord"}}))

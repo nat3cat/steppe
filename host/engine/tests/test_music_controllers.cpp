@@ -211,6 +211,125 @@ struct ControllerRig : music_fixture::Rig {
 
 }  // namespace
 
+TEST_CASE_FIXTURE(ControllerRig, "music controllers: shape one finger of a held chord") {
+    auto it = write(R"(
+local force = math.floor(control("Force",70,0,127))
+note(0,62,3,90)
+note(0,65,3,90)
+note(0,65,3,{velocity=90,channel=2})
+cc(65,.5,112)
+midi_control({kind="pressure",beat=.5,value=91})
+midi_control({kind="poly",number=62,beat=.5,value=11})
+midi_control({kind="poly",number=65,beat=.5,value=force})
+midi_control({kind="poly",number=65,beat=2,value=0})
+midi_control({kind="poly",number=65,channel=2,beat=.5,value=41})
+)")["item"]
+                  .asString();
+    const auto points = [&]() {
+        return send("midi.notes",
+                    Value::object({{"item", it}, {"poly_pressure", true}}))["poly_pressure"];
+    };
+    const auto concise = send("midi.notes", ref(it));
+    CHECK_FALSE(concise.find("poly_pressure"));
+    CHECK(*concise.find("poly_pressure_count") == 4);
+    const auto start = points();
+    const auto original = midi(active(it)).sequence;
+    checkTake(it, false);
+    edit(it, R"([
+        {"op":"poly_pressure.clear","pitch":65,"from":0.5,"to":2},
+        {"op":"poly_pressure.set","pitch":65,"points":[{"beat":1.00001,"value":10},{"beat":0.75,"value":35},{"beat":1,"value":100}]}
+    ])");
+    // Only channel 1 on F, from inclusive to exclusive. The two
+    // points at tick 960 become one, with the last given value.
+    const auto shaped = j(R"([
+        {"pitch":62,"beat":0.5,"value":11},
+        {"pitch":65,"beat":0.5,"value":41,"channel":2},
+        {"pitch":65,"beat":0.75,"value":35},
+        {"pitch":65,"beat":1,"value":100},
+        {"pitch":65,"beat":2,"value":0}
+    ])");
+    CHECK(points() == shaped);
+    const auto played = midi(active(it)).sequence;
+    CHECK(played.notes == original.notes);
+    REQUIRE(played.controls.size() == 7);
+    CHECK(played.controls[0] == original.controls[0]);  // CC 65
+    CHECK(played.controls[1] == original.controls[1]);  // channel pressure
+    checkTake(it, true);
+    reopen(true);
+    CHECK(points() == shaped);
+    send("history.undo");
+    CHECK(points() == start);
+    checkTake(it, false);
+    send("history.redo");
+    CHECK(points() == shaped);
+    send("music.write", change(it, R"({"Force":78})"));
+    CHECK(points() == shaped);
+    send("music.write", toCode(change(it, R"({"Force":70})"), R"(["ch1:poly65"])"));
+    CHECK(points() == start);
+    checkTake(it, false);
+    edit(it, R"([{"op":"poly_pressure.clear","channel":2,"pitch":65}])");
+    CHECK(points().asArray().size() == 3);
+    send("history.undo");
+    CHECK(points() == start);
+}
+
+TEST_CASE_FIXTURE(ControllerRig, "music controllers: pressure points need one clear destination") {
+    const auto it = phrase();
+    const auto before = material(active(it));
+    for (const auto* op :
+         {R"({"op":"poly_pressure.set","pitch":62})", R"({"op":"poly_pressure.clear"})",
+          R"({"op":"poly_pressure.clear","number":60})",
+          R"({"op":"poly_pressure.clear","pitch":62,"notes":[0]})",
+          R"({"op":"poly_pressure.set","pitch":62,"points":[{"beat":-0.5,"value":33}]})",
+          R"({"op":"poly_pressure.set","pitch":62,"points":[{"beat":1,"value":131}]})",
+          R"({"op":"poly_pressure.set","pitch":62,"from":1,"points":[]})",
+          R"({"op":"poly_pressure.clear","pitch":62,"points":[]})",
+          R"({"op":"poly_pressure.clear","pitch":128})"}) {
+        CAPTURE(op);
+        auto ops = j(kDip);
+        ops.push_back(j(op));
+        auto why = refused("midi.edit", Value::object({{"item", it}, {"ops", ops}}));
+        CHECK_FALSE(why.hint.empty());
+        CHECK(material(active(it)) == before);
+    }
+}
+
+TEST_CASE_FIXTURE(ControllerRig,
+                  "music controllers: a clip shares key pressure and replays it after a merge") {
+    const auto it = phrase();
+    const auto track = app->head().items.find(id(it))->track;
+    send("scene.add", j(R"({"name":"Breath"})"));
+    const auto clip = send("clip.add", Value::object({{"track", track.str()},
+                                                      {"item", it},
+                                                      {"scene", "sc_1"},
+                                                      {"pooled", true}}))["clip"]
+                          .asString();
+    auto pressure = [&](const std::string& who) {
+        auto args = ref(who);
+        args["poly_pressure"] = true;
+        return send("midi.notes", args)["poly_pressure"];
+    };
+    CHECK(pressure(clip).size() == 0);
+    createBranch();
+    edit(
+        clip,
+        R"([{"op":"poly_pressure.set","pitch":60,"channel":3,"points":[{"beat":0.25,"value":80}]}])");
+    const auto played = pressure(clip);
+    CHECK(played == j(R"([{"beat":0.25,"pitch":60,"channel":3,"value":80}])"));
+    CHECK(pressure(it) == played);
+    switchBranch("main");
+    send("track.set", Value::object({{"track", track.str()}, {"name", "Left"}}));
+    CHECK(pressure(it).size() == 0);
+    reopen(true);
+    send("branch.merge", j(R"({"from":"variation"})"));
+    CHECK(pressure(clip) == played);
+    CHECK(pressure(it) == played);
+    send("history.undo");
+    CHECK(pressure(it).size() == 0);
+    send("history.redo");
+    CHECK(pressure(it) == played);
+}
+
 TEST_CASE_FIXTURE(ControllerRig, "music controllers: a score's pedal and ramps are its take's") {
     const auto it = phrase();
     CHECK(cc(it, 64) == pedalTo(1920));

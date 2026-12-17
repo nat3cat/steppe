@@ -1280,6 +1280,7 @@ q = nil
 ---@class Steppe.midi_notes_args
 ---@field item string Item or clip id, e.g. "it_1" or "cl_1".
 ---@field knobs? boolean Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when available. turn_players lists the instruments in playing order for midi.words. turn_warning explains where an unavailable plug-in prevented checking the remaining layers. Any turn whose knob is absent stays on the note but is inactive. (default: false)
+---@field poly_pressure? boolean Include poly_pressure [{pitch,beat,value,channel?}] for each key. A point affects all sounding notes on this key and channel (default 1). (default: false)
 ---@field sounding? boolean Add each note's sounding pitch as `sounds` (a following take's notes as they play; the first pass of a looped item, and differs_by_pass when later passes differ). `pitch` stays the written one. A clip is refused: midi.sounding_clip. (default: false)
 
 ---@class Steppe.midi_outputs_set_args
@@ -3269,9 +3270,9 @@ q = nil
 ---@field set fun(args: Steppe.marker_set_args): Steppe.marker_set_result Edit a ruler's position, name, or color.
 
 ---@class Steppe.midi
----@field edit fun(args: Steppe.midi_edit_args): table Edit a MIDI item's notes and CCs: move, resize, quantize, fit to key or chord.
+---@field edit fun(args: Steppe.midi_edit_args): table Edit notes, CCs and key pressure. Move, resize, quantize or fit to a chord.
 ---@field get fun(args: Steppe.midi_get_args): Steppe.midi_get_result Read an item's or clip's MIDI as notation, with its key and chords.
----@field notes fun(args: Steppe.midi_notes_args): table List a MIDI item's or clip's notes and CC points (beats from its start).
+---@field notes fun(args: Steppe.midi_notes_args): table List MIDI notes, CCs and optional finger pressure in item or clip beats.
 ---@field preview fun(args: Steppe.midi_preview_args): table Hear selected notes on their own track, optionally trying a word.
 ---@field words fun(args: Steppe.midi_words_args): table Read a playing instrument's words and the knobs they change on notes.
 ---@field write fun(args: Steppe.midi_write_args): Steppe.midi_write_result Replace an item's or clip's MIDI with notation (keeping its place and length).
