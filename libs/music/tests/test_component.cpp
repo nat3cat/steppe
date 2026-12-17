@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/script_scalar.h>
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -612,15 +613,15 @@ TEST_CASE("component: randomized malformed text never escapes the parser") {
         "abcdefghijklmnopqrstuvwxyzABCXYZ_0123456789 \t\r\n{}()[];:,.=+-*/%<>?!&|#\"'\\~^@$`\x01"
         "\x7f\xc3\xa9";
     const std::string words[] = {
-        "struct", "Processor", "double", "const", "process", "return", "rate", "pi",  "twoPi",
-        "clamp",  "exp",       "y",      "in",    "if",      "for",    "1e9",  "0.5", "/*",
-        "*/",     "//",        "+=",     "(",     "delay(",  ", 0.1)", ","};
+        "struct", "Processor", "double", "const", "process", "return", "rate", "pi",     "twoPi",
+        "clamp",  "exp",       "y",      "in",    "if",      "for",    "1e9",  "0.5",    "/*",
+        "*/",     "//",        "+=",     "(",     "delay(",  ", 0.1)", ",",    ", 0.5)", "delay"};
     int accepted = 0, withDelay = 0;
     for (int round = 0; round < 6000; ++round) {
         std::string text = round % 2 ? kOnePole
                                      : "struct Comb : Processor { double y = 0; double "
                                        "process(double in, double t) { y = in + 0.5 * delay(y, "
-                                       "t, 0.1); return delay(y, 0.001, 0.25); } };";
+                                       "t, 0.1); return delay(y, 0.001, 0.25, -t); } };";
         const int edits = 1 + static_cast<int>(next() % 6);
         for (int e = 0; e < edits && !text.empty(); ++e) {
             const auto at = static_cast<std::size_t>(next() % (text.size() + 1));
@@ -935,12 +936,12 @@ TEST_CASE("component: delay's arguments and limits are checked") {
         {wrap("return delay(in, 0.1, in);"), "number literal"},
         {wrap("return delay(in, 0.1, 0.1 + 0.1);"), "expected ')'"},
         {wrap("return delay(in, 0.1, (0.1));"), "number literal"},
-        {wrap("return delay(in, 0.1);"), "takes 3 arguments, not 2"},
-        {wrap("return delay(in);"), "takes 3 arguments, not 1"},
-        {wrap("return delay();"), "takes 3 arguments, not 0"},
-        {wrap("return delay(in, 0.1, 0.1, 1);"), "takes 3 arguments, not 4"},
-        {wrap("return delay;"), "'delay' is a function"},
-        {wrap("return in;", "double delay = 0;"), "reserved"},
+        {wrap("return delay(in, 0.1);"), "takes 3 or 4 arguments, not 2"},
+        {wrap("return delay(in);"), "takes 3 or 4 arguments, not 1"},
+        {wrap("return delay();"), "takes 3 or 4 arguments, not 0"},
+        {wrap("return delay(in, 0.1, 0.1, 1, 2);"), "takes 3 or 4 arguments, not 5"},
+        {wrap("return delay(in, 0.1, 0.1, );"), "expected a value"},
+        {wrap("return delay;"), "unknown name 'delay'"},
         {wrap("return " + nine + "in;"), "too many delays"},
     };
     for (const auto& k : cases) {
@@ -1155,4 +1156,174 @@ TEST_CASE("component: delay names leave a body without delays unchanged") {
     REQUIRE(with.ok());
     CHECK(with.value() == plain.value());
     CHECK(plain.value().find("delay") == std::string::npos);
+}
+
+TEST_CASE("component: delay is an ordinary name unless it is called") {
+    // Names that were valid before delay() existed stay valid, and a call
+    // still means the function even when a name `delay` is in scope.
+    const char* texts[] = {
+        "struct delay : Processor { double process(double in) { return in; } };",
+        "struct C : Processor { double delay = 0.5; double process(double in) {"
+        " delay = delay * 0.5 + in; return delay; } };",
+        "struct C : Processor { double process(double delay) { return delay * 2; } };",
+        "struct C : Processor { double process(double in) { const double delay = in * 3;"
+        " return delay; } };",
+        "struct C : Processor { double delay = 0; double process(double in) {"
+        " delay = in + 0.5 * delay(delay, 0.001, 0.1); return delay; } };",
+        "struct C : Processor { double process(double delay) {"
+        " return delay(delay(delay, 0.002, 0.1, 0.25), 0.001, 0.1, delay); } };",
+    };
+    for (const char* text : texts) {
+        INFO(text);
+        const auto c = parse(text);
+        const auto again = parse(c.canonical);
+        CHECK(again == c);
+        CHECK(again.code == c.code);
+        CHECK(again.delays == c.delays);
+    }
+    CHECK(parse(texts[0]).name == "delay");
+    CHECK(parse(texts[1]).fields == std::vector<std::string>{"delay"});
+    CHECK(parse(texts[2]).inputs == std::vector<std::string>{"delay"});
+    CHECK(parse(texts[3]).delays.empty());
+    CHECK(parse(texts[4]).delays.size() == 1);
+    const auto nested = parse(texts[5]);
+    REQUIRE(nested.delays.size() == 2);
+    CHECK(nested.canonical.find("delay(delay(delay, 0.002, 0.1, 0.25), 0.001, 0.1, delay)") !=
+          std::string::npos);
+    // The inner call takes lane 0, the outer lane 1; the outer feedback is
+    // the input register.
+    std::vector<const Component::Instruction*> calls;
+    for (const auto& in : nested.code)
+        if (in.fn == Component::Fn::Delay) calls.push_back(&in);
+    REQUIRE(calls.size() == 2);
+    CHECK(calls[0]->c == 0);
+    CHECK(calls[1]->c == 1);
+    CHECK(calls[1]->feedback == Component::kInputBase);
+    CHECK(calls[0]->feedback >= Component::kTempBase);
+    // A plain field named delay steps as it always did, with no lanes.
+    const auto field = parse(texts[1]);
+    double state[] = {0.5};
+    const double in[] = {1.0};
+    CHECK(field.step(state, in, 48000.0) == 1.25);
+    CHECK(state[0] == 1.25);
+}
+
+TEST_CASE("component: delay's fourth argument feeds the read value back into its lane") {
+    // Each call reads d first, then pushes in + clamp(feedback) * d and
+    // returns d: echoes repeat every period with no extra sample per trip.
+    const auto c =
+        parse(wrap("return delay(in, t, 0.25, g);", "", "double in, double t, double g"));
+    REQUIRE(c.delays.size() == 1);
+    CHECK(c.canonical.find("delay(in, t, 0.25, g)") != std::string::npos);
+    CHECK(parse(c.canonical).code == c.code);
+    const double rate = 1000;
+    for (const double g : {0.5, -0.25, 1.0, -3.0, 0.999}) {
+        INFO(g);
+        const double kept = std::clamp(g, -0.999, 0.999);
+        // The fake reads 0 as the newest pushed value, so the period is
+        // samples + 1.
+        const double samples = 4;
+        const int period = 5;
+        FakeLanes fake;
+        const auto lanes = fake.lanes();
+        double echo = 1.0;
+        for (int n = 0; n < 40; ++n) {
+            const double in[] = {n == 0 ? 1.0 : 0.0, samples / rate, g};
+            const double out = c.step({}, in, rate, &lanes);
+            double want = 0.0;
+            if (n > 0 && n % period == 0) {
+                want = echo;
+                echo *= kept;
+            }
+            REQUIRE(out == want);
+        }
+        // Read, then push, once per sample: nothing extra.
+        REQUIRE(fake.calls.size() == 80);
+        for (std::size_t k = 0; k < fake.calls.size(); ++k) CHECK(fake.calls[k].push == (k % 2));
+    }
+    // A fractional length matches a hand-written feedback delay sample for sample.
+    const double samples = 3.37;
+    for (const double g : {0.6, 1.0}) {
+        FakeLanes fake;
+        const auto lanes = fake.lanes();
+        std::vector<double> ref;
+        for (int n = 0; n < 200; ++n) {
+            const double x = n == 0 ? 1.0 : 0.0;
+            const double d = FakeLanes::readAt(ref, samples);
+            ref.push_back(x + std::clamp(g, -0.999, 0.999) * d);
+            const double in[] = {x, samples / rate, g};
+            REQUIRE(c.step({}, in, rate, &lanes) == d);
+        }
+        CHECK(fake.history[0] == ref);
+    }
+}
+
+TEST_CASE("component: delay feedback never writes a non-finite value") {
+    const auto c = parse(wrap("return delay(in, 0, 0.1, g);", "", "double in, double g"));
+    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    FakeLanes fake;
+    const auto lanes = fake.lanes();
+    const auto push = [&](double x, double g) {
+        const double in[] = {x, g};
+        fake.calls.clear();
+        c.step({}, in, 1000.0, &lanes);
+        REQUIRE(fake.calls.size() == 2);
+        return fake.calls[1].value;
+    };
+    CHECK(push(2.0, 0.5) == 2.0);    // d = 0: in alone
+    CHECK(push(0.0, 0.5) == 1.0);    // 0 + 0.5 * 2
+    CHECK(push(0.0, inf) == 0.999);  // clamped to 0.999
+    CHECK(push(0.0, -inf) == -0.999 * 0.999);
+    CHECK(push(1.0, nan) == 0.0);  // feedback not finite: 0 is stored
+    CHECK(push(inf, 0.5) == 0.0);  // input not finite: 0 is stored
+    CHECK(push(nan, 0.0) == 0.0);
+    for (double v : fake.history[0]) CHECK(std::isfinite(v));
+}
+
+TEST_CASE("component: the written feedback delay prints step's arithmetic") {
+    const auto c = parse(
+        "struct Zqfb : Processor { double process(double zqin, double zqt, double zqg) {"
+        " return delay(zqin, zqt, 0.25, zqg) + delay(zqin, zqt, 0.1, 1); } };");
+    Component::Names names{.inputs = {"x", "t", "g"}, .state = {}, .prefix = "k_", .output = "out"};
+    names.delays = "delays";
+    names.delayBase = 2;
+    const auto body = c.writeBody(names);
+    REQUIRE(body.ok());
+    const std::string& text = body.value();
+    INFO(text);
+    CHECK(text.find("zq") == std::string::npos);
+    const auto pos = [&](const std::string& s) {
+        const auto at = text.find(s);
+        INFO(s);
+        CHECK(at != std::string::npos);
+        return at;
+    };
+    std::vector<int> regs;
+    for (std::size_t i = 0; i < c.code.size(); ++i)
+        if (c.code[i].fn == Component::Fn::Delay) regs.push_back(static_cast<int>(i));
+    REQUIRE(regs.size() == 2);
+    const std::string o0 = "k_" + std::to_string(regs[0]), o1 = "k_" + std::to_string(regs[1]);
+    const auto r0 =
+        pos("const double " + o0 + " = delays.read(v, 2, isFinite(k_d0) ? k_d0 : 0.0);");
+    const auto w0 = pos("const double k_w0 = k_in0 + clamp(k_in2, -0.999, 0.999) * " + o0 + ";");
+    const auto p0 = pos("delays.push(v, 2, isFinite(k_w0) ? k_w0 : 0.0);");
+    const auto r1 =
+        pos("const double " + o1 + " = delays.read(v, 3, isFinite(k_d1) ? k_d1 : 0.0);");
+    const auto w1 = pos("const double k_w1 = k_in0 + clamp(1.0, -0.999, 0.999) * " + o1 + ";");
+    const auto p1 = pos("delays.push(v, 3, isFinite(k_w1) ? k_w1 : 0.0);");
+    CHECK(r0 < w0);
+    CHECK(w0 < p0);
+    CHECK(p0 < r1);
+    CHECK(r1 < w1);
+    CHECK(w1 < p1);
+    // Three arguments print exactly as before: no feedback temporary.
+    const auto plain = parse(wrap("return delay(in, 0.001, 0.1);"));
+    Component::Names n{.inputs = {"x"}, .state = {}, .prefix = "k_", .output = "out"};
+    n.delays = "delays";
+    const auto old = plain.writeBody(n);
+    REQUIRE(old.ok());
+    CHECK(old.value().find("k_w") == std::string::npos);
+    CHECK(old.value().find("delays.push(v, 0, isFinite(k_in0) ? k_in0 : 0.0);") !=
+          std::string::npos);
 }

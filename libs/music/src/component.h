@@ -30,6 +30,7 @@ struct Component {
     static constexpr double kTiny = 1e-30;            // smaller state settles to zero
     static constexpr int kMaxDelays = 8;              // delay() calls, one lane each
     static constexpr double kMaxDelaySeconds = 0.25;  // largest maxSeconds literal
+    static constexpr double kMaxFeedback = 0.999;     // delay feedback is clamped to ±this
 
     // Register file of one step. Each instruction writes its own register.
     static constexpr int kInputBase = 0;
@@ -77,12 +78,13 @@ struct Component {
         Sign,
         Mtof,
         Ftom,
-        Delay  // a input, b seconds, c lane, value max seconds
+        Delay  // a input, b seconds, c lane, value max seconds, feedback register or -1
     };
     struct Instruction {
         Fn fn = Fn::Const;
         std::uint8_t a = 0, b = 0, c = 0;  // operand registers (Delay: c is the lane)
         double value = 0;                  // Const value; Delay max seconds
+        int feedback = -1;                 // Delay: feedback register, or -1 for none
         bool operator==(const Instruction&) const = default;
     };
 
@@ -109,7 +111,9 @@ struct Component {
     // delay() call step() calls read(context, base + k, samples) and then
     // push(context, base + k, x), k being the call's lane. `samples` is
     // max(min(seconds * rate, maxSeconds * rate), 0), or 0 when that is not
-    // finite; `x` is the input, or 0 when it is not finite.
+    // finite. `x` is the input, or, for delay(in, seconds, maxSeconds,
+    // feedback), in + clamp(feedback, -kMaxFeedback, kMaxFeedback) * d with
+    // d the value read; 0 when that is not finite. The call returns d.
     struct DelayLanes {
         void* context = nullptr;
         double (*read)(void* context, std::size_t lane, double samples) noexcept = nullptr;
@@ -141,12 +145,13 @@ struct Component {
     };
     // Script Player statements that do exactly what step() does, one per
     // line, each starting with `indent`. Every identifier is one of `names`
-    // or the prefix followed by generated digits. Rejects names that are not
+    // or the prefix followed by generated letters and digits, plus the
+    // builtins (isFinite, abs, clamp, ...). Rejects names that are not
     // plain generated identifiers or simple expressions. A delay call
     // reads `<delays>.read(<voice>, <lane>, samples)` and then
-    // `<delays>.push(<voice>, <lane>, x)`, with lane delayBase + k printed
-    // as a number. A component without delays writes the same body it
-    // always did, whatever the delay names hold.
+    // `<delays>.push(<voice>, <lane>, x)` (x as step() computes it), with lane delayBase + k
+    // printed as a number. A component without delays writes the same body it always did, whatever
+    // the delay names hold.
     Result<std::string> writeBody(const Names& names, std::string_view indent = "") const;
 
     // The canonical text as a double-quoted Lua string literal.

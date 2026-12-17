@@ -48,7 +48,7 @@ return     := "return" expr ";"
 expr       := sum;  sum := product (("+" | "-") product)*
 product    := sign (("*" | "/") sign)*;  sign := ("-" | "+") sign | atom
 atom       := number | Name | "rate" | "pi" | "twoPi" | function "(" args ")" | "(" expr ")"
-            | "delay" "(" expr "," expr "," number ")"
+            | "delay" "(" expr "," expr "," number ["," expr] ")"
 number     := decimal digits with optional "." and exponent (no suffix, no hex)
 ```
 
@@ -69,13 +69,24 @@ number     := decimal digits with optional "." and exponent (no suffix, no hex)
   order of occurrence; `Component::delays` holds each lane's `maxSeconds`
   in that order. `maxSeconds` is a plain number literal above 0 and at
   most 0.25 (no sign, name or expression); `seconds` is any expression,
-  read every sample. Feedback goes through a state field:
+  read every sample. Feedback can go through a state field:
   `y = in + 0.5 * delay(y, t, 0.1);` delays the field's value from before
-  this sample.
+  this sample, so each trip round the loop adds one sample.
+- `delay(in, seconds, maxSeconds, feedback)` keeps the loop inside the
+  lane: it reads `d` as above, pushes `in + clamp(feedback, -0.999, 0.999)
+  * d` (`Component::kMaxFeedback`) instead of `in`, and returns `d`. An
+  impulse then repeats exactly every `seconds`, scaled by the clamped
+  feedback each time, with no extra sample per trip. `feedback` is any
+  expression, read every sample; an integer such as `1` is clamped like
+  any other value. The three-argument form is unchanged.
+- `delay` is special only when called. It may still name the component,
+  a field, an input or a local, and `delay(...)` means the function even
+  then: `double process(double delay) { return delay(delay, 0.01, 0.1); }`
+  delays the input named `delay`.
 - Comments (`//`, `/* */`) are allowed anywhere whitespace is and are
   dropped. Comment text may be any bytes; everything else must be ASCII.
 - Names: letters, digits and `_`, at most 63 characters, not a C++ keyword,
-  not a function or constant above, not `delay`, `process`, `Processor`, `isFinite`,
+  not a function or constant above (`delay` is allowed), not `process`, `Processor`, `isFinite`,
   and not starting with `__` or `_` plus a capital. Every name is declared
   once (struct, fields, inputs and locals share one namespace).
 
@@ -85,7 +96,8 @@ preprocessor lines, other types (`float`, `int`, `auto`, `bool`), other
 methods, non-const locals, writes to inputs or locals, statements after
 `return`, unknown names and functions, wrong argument counts, number
 suffixes, hex and out-of-range literals, a `delay` whose third argument is
-not a literal in (0, 0.25], a ninth `delay` call, and any text after the
+not a literal in (0, 0.25], a `delay` with fewer than 3 or more than 4
+arguments, a ninth `delay` call, and any text after the
 closing `};`.
 
 ### Limits
@@ -111,8 +123,11 @@ afterwards.
 2. Statements run in order. A `delay` call, where it occurs, first reads
    its lane `samples` back, where `samples` is
    `max(min(seconds * rate, maxSeconds * rate), 0)`, or 0 when that is not
-   finite; then it pushes `in` into the lane, or 0 when `in` is not finite.
-   So the lane's memory only ever holds finite values. How a read at
+   finite; then it pushes `x` into the lane, or 0 when `x` is not finite,
+   where `x` is `in`, or `in + clamp(feedback, -0.999, 0.999) * d` with
+   `d` the value just read when the call has a fourth argument. The call's
+   value is `d`. So the lane's memory only ever holds finite values (a NaN
+   feedback passes `clamp` and makes `x` NaN, so 0 is stored). How a read at
    `samples` back is interpolated, and what an unfilled lane holds, is the
    delay memory's contract, not the component's.
    A state field read after an assignment sees the
@@ -393,10 +408,12 @@ struct Component {
 
     static constexpr int kMaxDelays = 8;
     static constexpr double kMaxDelaySeconds = 0.25;
+    static constexpr double kMaxFeedback = 0.999;
 
     enum class Fn : std::uint8_t { Const, Add, Sub, Mul, Div, Neg, Sin, ..., Mtof, Ftom, Delay };
-    // Delay: a = input register, b = seconds register, c = lane, value = maxSeconds.
-    struct Instruction { Fn fn; std::uint8_t a, b, c; double value; };
+    // Delay: a = input register, b = seconds register, c = lane, value = maxSeconds,
+    // feedback = feedback register or -1 for the three-argument form.
+    struct Instruction { Fn fn; std::uint8_t a, b, c; double value; int feedback = -1; };
 
     std::string name;                 // struct name
     std::vector<std::string> inputs;  // process() parameters
@@ -441,7 +458,8 @@ Result<Component> parseComponent(std::string_view source);
 - `step` allocates nothing (a fixed register array on the stack) and is
   `noexcept`. At each delay call it calls `lanes->read(context, base + k,
   samples)` and then `lanes->push(context, base + k, x)`, with `k` the
-  call's lane and the bounded `samples` and finite `x` of
+  call's lane and the bounded `samples` and finite `x` (with feedback
+  when the call has it) of
   [Meaning of one sample](#meaning-of-one-sample). Both are plain function
   pointers with a context so the caller can reach its memory without
   allocating; they must not allocate, block or throw either. A component
@@ -468,6 +486,13 @@ Result<Component> parseComponent(std::string_view source);
   const double <prefix>d<k> = max(min(<seconds> * <prefix>rate, <maxSeconds> * <prefix>rate), 0.0);
   const double <prefix><i> = <delays>.read(<voice>, <lane>, isFinite(<prefix>d<k>) ? <prefix>d<k> : 0.0);
   <delays>.push(<voice>, <lane>, isFinite(<in>) ? <in> : 0.0);
+  ```
+
+  and with a fourth argument, between the read and the push,
+
+  ```cpp
+  const double <prefix>w<k> = <in> + clamp(<feedback>, -0.999, 0.999) * <prefix><i>;
+  <delays>.push(<voice>, <lane>, isFinite(<prefix>w<k>) ? <prefix>w<k> : 0.0);
   ```
 
   where `<lane>` is `delayBase + k` printed as a decimal number, the same
