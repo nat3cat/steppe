@@ -12,16 +12,16 @@ Cocoa/OpenGL, plus Metal for stock plug-in editors and headless DSP preview),
 and **Windows** (x86_64, Windows 10 1903+, UTF-8 process code page,
 WASAPI/ASIO/WinMM, Win32).
 
-- The music-code branch still needs native macOS and Windows CI and a
-  physical keyboard and audio-device trial.
-- `c32789b79` passed all six local Linux presets, license and format checks,
-  and a disconnected build from a fresh clone. Native CI passed on
-  [Linux](https://github.com/nat3cat/steppe/actions/runs/49512294024/job/152430037609)
-  (606 checks),
-  [Windows clang-cl](https://github.com/nat3cat/steppe/actions/runs/49512294024/job/152430037785)
-  (544) and
-  [macOS arm64](https://github.com/nat3cat/steppe/actions/runs/49515267127/job/152440329440)
-  (547). GitHub had no macOS runner available on the first attempt.
+- The music-code branch passed native CI on
+  [Linux](https://github.com/nat3cat/steppe/actions/runs/50044198021/job/154273962729)
+  (640 checks) and
+  [macOS arm64](https://github.com/nat3cat/steppe/actions/runs/50044198021/job/154273962532)
+  (581) at `56ecf5a72`.
+  [Windows clang-cl](https://github.com/nat3cat/steppe/actions/runs/50047836190/job/154286496791)
+  passed 578 checks at `0f111a439` after adding missing test headers.
+- All six local Linux presets, license and format checks, and a disconnected
+  build from a fresh clone passed. Four GCC groups passed on rerun after
+  freeing temporary space. A physical keyboard and audio-device trial remains open.
 - Local CI covers license, format, `dev`, `release` (with `SUPPLE_TESTS_FULL=1`
   running all standalone `plugin.export.source` builds, extended clip-rate
   sets, and full seeded engine sets), `gcc`, `asan`, `tsan`, and `rtsan`.
