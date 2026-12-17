@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// A voice that runs a small processor written in restricted C++ with
+// `component [[...]]`, heard the way a musician would: on Script Player keys
+// against the score, live, in a portable file and in a song handed to another
+// studio.
+#include <doctest/doctest.h>
+#include <supple/audio/audio_file.h>
+#include <supple/base/files.h>
+#include <supple/test/result.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <source_location>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "engine_fixture.h"
+
+namespace {
+using namespace supple;
+using namespace supple::engine;
+using namespace engine_fixture;
+using Value = json::Value;
+using Sound = std::vector<std::vector<float>>;
+namespace fs = std::filesystem;
+
+const fs::path kPlayer = fs::path(STOCK_CLAP_DIR) / "Script Player.clap";
+
+const std::string kOnePole =
+    "struct OnePole : Processor { double y = 0; double process(double in, double hz) { "
+    "const double g = 1 - exp(-6.283185307179586 * clamp(hz, 1, 0.49 * rate) / rate); "
+    "y += g * (in - y); return y; } };";
+
+// The voice, a note to self and a component the voice never uses.
+std::string velvet(const std::string& component = kOnePole, const std::string& sketch = "z = in") {
+    return "-- studio notes: keep the top soft\n"
+           "local soft=component [[" +
+           component +
+           "]]\n"
+           "local spare=component [[// private sketch\n"
+           "struct Spare : Processor { double z = 0; double process(double in) { " +
+           sketch +
+           "; return z; } };]]\n"
+           "local bright=knob('Bright',2000,200,6000)\n"
+           "local velvet=instrument('Velvet',soft(saw(pitch),300+bright*velocity)"
+           "*adsr(.004,.05,.7,.08),{gain=.3})\n";
+}
+
+// Two overlapping notes, a turned note, then one strike repeated exactly.
+const std::string kPhrase = R"lua(
+play(velvet,0,45,.5,{velocity=1})
+play(velvet,.25,52,.5,{velocity=64/127})
+play(velvet,.5,69,.25,{velocity=100/127,turn={Bright=-1500}})
+play(velvet,1,57,.25,{velocity=100/127})
+play(velvet,1.5,57,.25,{velocity=100/127})
+)lua";
+const std::string kNotes =
+    "note(0,45,.5,127) note(.25,52,.5,64) note(1,57,.25,100) note(1.5,57,.25,100)";
+
+struct Folder {
+    fs::path path = test::uniqueTempDir("supple-music-component-");
+    Folder() { fs::create_directories(path); }
+    ~Folder() {
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
+    Folder(const Folder&) = delete;
+    Folder& operator=(const Folder&) = delete;
+};
+
+// One app whose libraries are all in a folder of its own.
+struct Studio {
+    Folder root;
+    EngineRegistry registry;
+    std::unique_ptr<EngineApp> app;
+    std::unique_ptr<cmd::Dispatcher> bus;
+    explicit Studio(int rate = 48000) {
+        AppOptions options;
+        options.workdir = root.path / "work";
+        options.scratchDir = root.path / "unsaved";
+        options.chainDir = root.path / "chains";
+        options.presetDir = root.path / "presets";
+        options.templateDir = root.path / "track-templates";
+        options.projectTemplateDir = root.path / "templates";
+        options.pluginPath = {kPlayer};
+        app = createApp(std::move(options), model::Project::linear());
+        bus = std::make_unique<cmd::Dispatcher>(registry, *app);
+        auto project = model::Project::linear();
+        project.sampleRate = rate;
+        REQUIRE(app->newProject(project));
+    }
+    Result<Value> call(const std::string& name, Value args = Value::object()) {
+        return bus->execute({name, std::move(args), {cmd::Origin::Type::Test, "component", {}}});
+    }
+    Value run(const std::string& name, Value args = Value::object(),
+              std::source_location at = std::source_location::current()) {
+        INFO(name);
+        return requireValue(call(name, std::move(args)), at);
+    }
+    Sound mix(const std::string& name) {
+        auto made = run("render.mix", Value::object({{"name", name}, {"end_beat", 2}}));
+        return requireValue(audio::readAudio(fs::path(made["path"].asString()))).channels;
+    }
+    // The whole score as the music language renders it, without Script Player.
+    Sound score(const std::string& source, Value controls = Value::object()) {
+        auto made = run("music.preview", Value::object({{"source", source},
+                                                        {"length", 2},
+                                                        {"controls", std::move(controls)},
+                                                        {"preview", false},
+                                                        {"include_audio", false}}));
+        return requireValue(audio::readAudio(fs::path(made["path"].asString()))).channels;
+    }
+    Value keys(const std::string& source) {
+        return run("music.instrument", Value::object({{"source", source},
+                                                      {"target", "track"},
+                                                      {"instrument", "Velvet"},
+                                                      {"length", 2},
+                                                      {"copy_notes", true}}));
+    }
+    void set(const Value& fx, const char* knob, double value) {
+        auto values = Value::object();
+        values[knob] = value;
+        run("fx.param.set", Value::object({{"fx", fx}, {"values", std::move(values)}}));
+    }
+    void mute(const Value& track, bool on) {
+        run("track.set", Value::object({{"track", track}, {"mute", on}}));
+    }
+    // Generated definitions installed in this studio.
+    std::size_t definitions() const {
+        std::size_t count = 0;
+        if (fs::exists(app->scriptDir()))
+            for (const auto& entry : fs::directory_iterator(app->scriptDir()))
+                count +=
+                    entry.is_directory() && entry.path().filename().string().starts_with("music_");
+        return count;
+    }
+};
+
+double loudest(const Sound& sound, std::size_t from, std::size_t to) {
+    REQUIRE(sound.size() == 2);
+    double peak = 0;
+    for (const auto& channel : sound) {
+        REQUIRE(to <= channel.size());
+        for (auto i = from; i < to; ++i)
+            peak = std::max(peak, std::abs(static_cast<double>(channel[i])));
+    }
+    return peak;
+}
+
+// The largest difference between `a` from frame `at` and `b` from frame `from`.
+double furthest(const Sound& a, std::size_t at, const Sound& b, std::size_t frames,
+                std::size_t from = 0) {
+    REQUIRE(a.size() == 2);
+    REQUIRE(b.size() == 2);
+    double error = 0;
+    for (std::size_t c = 0; c < 2; ++c) {
+        REQUIRE(at + frames <= a[c].size());
+        REQUIRE(from + frames <= b[c].size());
+        for (std::size_t i = 0; i < frames; ++i)
+            error = std::max(error, std::abs(static_cast<double>(a[c][at + i]) -
+                                             static_cast<double>(b[c][from + i])));
+    }
+    return error;
+}
+
+void hasOnlyTheVoice(const std::string& text) {
+    CAPTURE(text);
+    CHECK(text.find("component") != text.npos);
+    CHECK(text.find("OnePole") != text.npos);
+    CHECK(text.find("process(") != text.npos);
+    CHECK(text.find("studio notes") == text.npos);
+    CHECK(text.find("Spare") == text.npos);
+    CHECK(text.find("private sketch") == text.npos);
+    CHECK(text.find("play(") == text.npos);
+}
+
+Value publication(Value plan) {
+    INFO(json::writeCompact(plan));
+    REQUIRE(plan["ready"] == true);
+    return Value::object({{"dry_run", false}, {"expect_hash", plan["plan_hash"]}});
+}
+
+TEST_CASE("music component: Script Player keys match the score at three rates") {
+    if (!fs::exists(kPlayer)) return;
+    const auto source = velvet() + kPhrase;
+    for (int rate : {44100, 48000, 96000}) {
+        CAPTURE(rate);
+        const auto second = static_cast<std::size_t>(rate);
+        Studio k(rate);
+        auto made = k.keys(source);
+        CHECK(made["editable"] == true);
+        CHECK(made["notes"] == 5);
+        const auto played = k.mix("velvet");
+        REQUIRE(played[0].size() == second);
+        REQUIRE(loudest(played, 0, second / 4) > .05);
+        // Release tails overlap the next strikes; only the end tapers differ.
+        CHECK(furthest(played, 0, k.score(source), second) < 1e-4);
+        // Each strike starts the processor afresh, so a repeat sounds the same.
+        CHECK(furthest(played, second / 2, played, second / 5, second * 3 / 4) < 1e-6);
+
+        // Velocity and the knob both reach the processor.
+        k.set(made["fx"], "bright", 300);
+        const auto darker = k.mix("darker");
+        CHECK(furthest(darker, 0, played, second) > .01);
+        CHECK(furthest(darker, 0, k.score(source, Value::object({{"Bright", 300}})), second) <
+              1e-4);
+
+        // A real Script Player instance in the callback plays the same.
+        DummyBackend backend{{.mode = DummyBackend::Mode::Manual, .captureFrames = 3 * 96000}};
+        REQUIRE(k.app->startEngine(backend,
+                                   {.sampleRate = static_cast<double>(rate), .blockSize = 128},
+                                   {.anticipative = false}));
+        k.run("transport.play");
+        backend.run(static_cast<std::int64_t>(second / 128 + 100));
+        const auto latency = k.app->engine()->outputLatency();
+        k.app->stopEngine();
+        CHECK(furthest(backend.capture().channels, latency, darker, second) == 0);
+    }
+}
+
+TEST_CASE("music component: every strike starts from the state the component declares") {
+    if (!fs::exists(kPlayer)) return;
+    const auto lag = [](const char* start) {
+        return std::string("local lag=component [[struct Lag : Processor { double y = ") + start +
+               "; double process(double in) { y += 0.0005 * (in - y); return y; } };]]\n"
+               "local velvet=instrument('Velvet',lag(sine(pitch)*.1)*oneshot(.1),{gain=1})\n"
+               "play(velvet,0,69,.25,{velocity=1}) play(velvet,1,69,.25,{velocity=1})\n";
+    };
+    Studio k;
+    auto held = k.keys(lag("0.5"));
+    const auto played = k.mix("held");
+    const auto tenth = std::size_t{4800}, early = std::size_t{480};
+    // The first strike and the repeat both open on the declared value.
+    CHECK(loudest(played, 0, early) > .3);
+    CHECK(loudest(played, 24000, 24000 + early) > .3);
+    CHECK(furthest(played, 0, played, tenth, 24000) < 1e-6);
+    CHECK(furthest(played, 0, k.score(lag("0.5")), 48000) < 1e-4);
+    auto key = Value::object({{"source", lag("0.5")},
+                              {"key", 69},
+                              {"velocity", 1},
+                              {"hold", .05},
+                              {"preview", false},
+                              {"include_audio", false}});
+    const auto struck =
+        requireValue(audio::readAudio(fs::path(k.run("music.preview", key)["path"].asString())));
+    REQUIRE(struck.frames() >= tenth);
+    CHECK(furthest(played, 24000, struck.channels, tenth - 96) < 1e-5);
+
+    // From rest the same processor is a quiet sine: a different definition.
+    k.mute(held["track"], true);
+    auto rest = k.keys(lag("0"));
+    CHECK(rest["plugin"] != held["plugin"]);
+    CHECK(loudest(k.mix("rest"), 0, early) < .1);
+}
+
+TEST_CASE("music component: one definition is shared and another implementation coexists") {
+    if (!fs::exists(kPlayer)) return;
+    Studio k;
+    auto a = k.keys(velvet() + kPhrase);
+    // Formatting, comments and unused code don't make a different instrument.
+    auto b = k.keys("-- the second arrangement\n" + velvet(kOnePole, "z = -in") +
+                    "play(velvet,0,60,1,{velocity=1})");
+    CHECK(a["plugin"] == b["plugin"]);
+    CHECK(a["fx"] != b["fx"]);
+    CHECK(k.definitions() == 1);
+    const auto both = k.mix("both");
+
+    auto halved = kOnePole;
+    const auto at = halved.find("y += g");
+    REQUIRE(at != std::string::npos);
+    halved.replace(at, 6, "y += .5 * g");
+    const auto other = velvet(halved) + kPhrase;
+    auto c = k.keys(other);
+    CHECK(c["plugin"] != a["plugin"]);
+    CHECK(k.definitions() == 2);
+    CHECK(k.app->findPlugin(a["plugin"].asString()));
+    CHECK(k.app->findPlugin(c["plugin"].asString()));
+
+    // Installing the other leaves the first two as they sounded.
+    k.mute(c["track"], true);
+    CHECK(k.mix("unchanged") == both);
+    k.mute(c["track"], false);
+    k.mute(a["track"], true);
+    k.mute(b["track"], true);
+    const auto alone = k.mix("other");
+    CHECK(furthest(alone, 0, k.score(other), 48000) < 1e-4);
+    CHECK(furthest(alone, 0, k.score(velvet() + kPhrase), 48000) > .01);
+
+    auto project = Value::object({{"path", (k.root.path / "both.json").string()}});
+    k.run("project.save", project);
+    k.run("project.open", project);
+    CHECK(k.mix("reopened") == alone);
+}
+
+TEST_CASE("music component: an instrument file plays and edits the same in a clean studio") {
+    if (!fs::exists(kPlayer)) return;
+    Folder shared;
+    const auto path = shared.path / "Velvet.instrument";
+    Sound reference;
+    std::string plugin;
+    {
+        Studio donor;
+        auto made = donor.run("music.instrument", Value::object({{"source", velvet() + kPhrase},
+                                                                 {"target", "track"},
+                                                                 {"instrument", "Velvet"}}));
+        donor.run("music.write", Value::object({{"track", made["track"]}, {"source", kNotes}}));
+        donor.set(made["fx"], "bright", 900);
+        reference = donor.mix("reference");
+        REQUIRE(loudest(reference, 0, 12000) > .05);
+        donor.run("music.instrument",
+                  Value::object({{"fx", made["fx"]}, {"target", "file"}, {"path", path.string()}}));
+    }
+    const auto bytes = requireValue(readTextFile(path));
+    hasOnlyTheVoice(bytes);
+
+    Studio clean;
+    auto check = clean.run(
+        "music.check", Value::object({{"voice_file", path.string()}, {"include_source", true}}));
+    const auto text = check["source"].asString();
+    hasOnlyTheVoice(text);
+    auto arrived = clean.run("music.instrument",
+                             Value::object({{"voice_file", path.string()}, {"target", "track"}}));
+    clean.run("music.write", Value::object({{"track", arrived["track"]}, {"source", kNotes}}));
+    CHECK(clean.mix("arrived") == reference);
+
+    // The recovered program is ordinary source: it builds the same player again.
+    clean.mute(arrived["track"], true);
+    auto rebuilt =
+        clean.run("music.instrument", Value::object({{"source", text}, {"target", "track"}}));
+    CHECK(rebuilt["plugin"] == arrived["plugin"]);
+    CHECK(clean.definitions() == 1);
+    clean.run("music.write", Value::object({{"track", rebuilt["track"]}, {"source", kNotes}}));
+    CHECK(clean.mix("rebuilt") == reference);
+}
+
+TEST_CASE("music component: a collected song brings its component voice to an empty studio") {
+    if (!fs::exists(kPlayer)) return;
+    Folder handoff;
+    const auto song = handoff.path / "song.json";
+    Sound reference;
+    Value made;
+    fs::path donorScripts;
+    {
+        Studio donor;
+        donor.run("project.save", Value::object({{"path", song.string()}}));
+        made = donor.keys(velvet() + kPhrase);
+        donor.set(made["fx"], "bright", 1200);
+        donor.run("project.save");
+        reference = donor.mix("reference");
+        REQUIRE(loudest(reference, 0, 12000) > .05);
+        auto plan = donor.run("music.collect");
+        REQUIRE(plan["instruments"].size() == 1);
+        donor.run("music.collect", publication(plan));
+        donorScripts = donor.app->scriptDir();
+    }
+    REQUIRE_FALSE(fs::exists(donorScripts));
+
+    Studio k;
+    k.run("project.open", Value::object({{"path", song.string()}}));
+    CHECK_FALSE(bool(k.app->findPlugin(made["plugin"].asString())));
+    k.run("music.bring", publication(k.run("music.bring")));
+    CHECK(k.definitions() == 1);
+    CHECK(k.mix("arrived") == reference);
+    auto voice =
+        k.run("music.check", Value::object({{"fx", made["fx"]}, {"include_source", true}}));
+    hasOnlyTheVoice(voice["source"].asString());
+    k.set(made["fx"], "bright", 300);
+    CHECK(furthest(k.mix("turned"), 0, reference, 48000) > .01);
+}
+}  // namespace
