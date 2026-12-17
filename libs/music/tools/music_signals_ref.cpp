@@ -122,7 +122,7 @@ std::string_view note(Op op) {
             return "Distance since note-on, from zero, at `rate` units per second (either sign). "
                    "Use it for tape, phase or progress through a gesture";
         case Op::Wrap:
-            return "Position within the current turn, from 0 up to but excluding 1. "
+            return "Input in turns. Returns the fractional part in [0, 1). "
                    "`wrap(-.25)` is `.75`";
         case Op::Harmonics:
             return "One oscillator playing a harmonic series. The weights are fixed numbers";

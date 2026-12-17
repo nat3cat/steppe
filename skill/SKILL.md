@@ -52,7 +52,8 @@ Registry commands use dotted names (`fx.patch.list`); dedicated MCP tools use un
 Use the relevant guide when writing code or notation in Steppe. Each covers details beyond `describe`.
 
 - **Compose and synthesize sound** with `guides/music-code.md`, a short core with units, examples and common mistakes. Use `query` for `music.examples`, `music.list` or `music.get` and `exec` for `music.check`, `music.preview`, `music.write`, `music.automate` or `music.instrument`. Load a task guide only when the work needs it:
-  - `guides/music-code-reference.md`: every built-in function, chord and scale names, all limits.
+  - `guides/music-code-reference.md`: score functions, chord and scale names, and program limits.
+  - `generated/music-signals.md`: signal calls, port units, live support, trace names and processing costs.
   - `guides/music-code-songs.md`: find, revise and audition scores in a song, including several together with `music.revise`.
   - `guides/music-code-phrases.md`: notation as Lua notes, timing and touch.
   - `guides/music-code-voices.md`: vowels, per-note slides, named words, ringing strings, pressure, mapped kits.

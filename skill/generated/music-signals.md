@@ -58,7 +58,7 @@ Frequencies are in Hz, times and positions in seconds, phases in radians and amo
 | Lua call | Graph ports | Output | Trace | Note |
 |---|---|---|---|---|
 | `travel(rate)` | `rate` amount | signal | `travel` Travel | Distance since note-on, from zero, at `rate` units per second (either sign). Use it for tape, phase or progress through a gesture |
-| `wrap(input)` | `input` signal | signal | `wrap` Wrap | Position within the current turn, from 0 up to but excluding 1. `wrap(-.25)` is `.75` |
+| `wrap(input)` | `input` signal | signal | `wrap` Wrap | Input in turns. Returns the fractional part in [0, 1). `wrap(-.25)` is `.75` |
 
 ## Oscillators
 
