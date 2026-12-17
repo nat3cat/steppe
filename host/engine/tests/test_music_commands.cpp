@@ -1583,7 +1583,7 @@ TEST_CASE("music buffers: only the voice that plays a buffer is refused as a liv
     };
     const auto refused = requireError(live("Tape"));
     CHECK(refused.code == "music.buffer");
-    CHECK(refused.path == "/source");
+    CHECK(refused.path == "/args/source");
     CHECK_FALSE(refused.hint.empty());
     auto glass = requireValue(live("Glass"));
     CHECK(glass["source"].asString().find("voiceHz(") != std::string::npos);
