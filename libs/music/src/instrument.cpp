@@ -3,6 +3,7 @@
 // Lower a single voice into the same DSP language that musicians can edit.
 // Only numeric literals, quoted labels and fixed expressions leave the graph.
 // In particular, no Lua text ever appears in a script, even in a comment.
+#include "delay_pool.h"
 #include "live.h"
 #include "observer.h"
 
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <optional>
 #include <set>
 
 namespace supple::music {
@@ -135,6 +137,11 @@ struct Writer {
     bool velocity = false, byKey = false;
     bool edge = false, envelope = false, mode = false, formant = false, harmonics = false;
     int noise = 0;
+    // Delay lanes handed out so far, in node order: the order of
+    // delayLayout(), so node k's first lane is the sum of earlier delays.
+    std::size_t delayLanes = 0;
+    // The first refusal while writing; the script is then discarded.
+    std::optional<Error> failure;
     std::set<string> keys{"output_gain", "voice_limit", "key_dynamics", "articulation", "material"};
 
     void emit(const string& line) { body += "                " + line + "\n"; }
@@ -335,8 +342,18 @@ struct Writer {
                 }
                 names.prefix = "u" + i + "_";
                 names.output = "u" + i + "_out";
-                // The names are generated above, so the writer cannot refuse them.
-                body += c.writeBody(names, "                ").value();
+                if (!c.delays.empty()) {
+                    names.delays = "delays";
+                    names.voice = "v";
+                    names.delayBase = delayLanes;
+                    delayLanes += c.delays.size();
+                }
+                auto text = c.writeBody(names, "                ");
+                if (!text) {
+                    if (!failure) failure = Error(text.error()).at("/source");
+                    return "0.0";
+                }
+                body += *text;
                 return names.output;
             }
             case Op::Resonate: {
@@ -376,7 +393,8 @@ struct Writer {
         return {};
     }
 
-    string script(const Voice& voice, const Instrument& instrument) {
+    // `pool` is delayPoolSource()'s text, or empty for a voice without delays.
+    string script(const Voice& voice, const Instrument& instrument, const string& pool) {
         const auto& keyboard = instrument.keyboard;
         // Script Player requires distinct display names as well as distinct
         // keys. Preserve the musician's labels and the built-in patch keys.
@@ -452,20 +470,22 @@ struct Writer {
                            .smoothed(10).help("Gain per voice at full key velocity.");
 
 )dsp" + (mode ? kMode : "") +
-               (formant ? kFormant : "") + (harmonics ? kHarmonics : "") +
-               R"dsp(    struct Voice {
+               (formant ? kFormant : "") + (harmonics ? kHarmonics : "") + pool +
+               (pool.empty() ? "" : "\n") + R"dsp(    struct Voice {
         double age = 0.0;
         double gate = -1.0;
 )dsp" + state + R"dsp(    };
     Array<Voice, 64> voices;
 
     void update() { setVoiceLimit(voiceLimit.index()); }
-
+)dsp" + (pool.empty() ? "" : "    void prepare() { delays.prepare(sampleRate()); }\n") +
+               R"dsp(
     void startVoice(int v) {
         Voice& s = voices[v];
         s.age = 0.0;
         s.gate = -1.0;
-)dsp" + reset + R"dsp(    }
+)dsp" + (pool.empty() ? "" : "        delays.start(v);\n") +
+               reset + R"dsp(    }
     void releaseVoice(int v) { voices[v].gate = voices[v].age / sampleRate(); }
     void stopVoice(int v) { voices[v].age = 0.0; }
 )dsp" + (edge ? kEdge : "") +
@@ -780,7 +800,19 @@ string canonicalVoice(const Plan& plan, const Voice& voice, const Instrument& ou
     return text;
 }
 
-Instrument generate(const Plan& plan, const Voice& voice, std::string_view name, int generator) {
+Result<Instrument> generate(const Plan& plan, const Voice& voice, std::string_view name,
+                            int generator) {
+    // A voice that delays a signal gets one pool of delay memory, laid out
+    // per component use in node order. Refuse a layout the pool cannot hold
+    // before writing any text: there is no dry fallback.
+    const auto layout = delayLayout(plan, voice);
+    string pool;
+    if (!layout.empty()) {
+        if (auto ok = checkDelayLayout(layout); !ok) return Error(ok.error()).at("/source");
+        auto text = delayPoolSource(layout);
+        if (!text) return Error(text.error()).at("/source");
+        pool = std::move(*text);
+    }
     Instrument out;
     out.name = name;
     out.generator = generator;
@@ -798,6 +830,10 @@ Instrument generate(const Plan& plan, const Voice& voice, std::string_view name,
         const auto expr = writer.expression(plan, n, to_string(i), out);
         if (n.op != Op::Stereo) writer.emit("const double n" + to_string(i) + " = " + expr + ";");
     }
+    if (writer.failure) return *writer.failure;
+    if (writer.delayLanes != layout.size())
+        return Error("music.delay", "the voice's delay lanes do not match its delay layout",
+                     "/source", "report this voice; it cannot become a live instrument");
     // The score and unused controls do not affect a voice's identity. All
     // live defaults and the generated implementation do.
     const auto front = string(kInclude) + versionLine(generator) + string(kGenerationOne) +
@@ -805,7 +841,7 @@ Instrument generate(const Plan& plan, const Voice& voice, std::string_view name,
 struct MusicVoice : Instrument {
     static constexpr Info info = {.name = )dsp" +
                        literal(name) + ", .id = \"";
-    auto back = "\", .voices = 64};\n\n" + writer.script(voice, out);
+    auto back = "\", .voices = 64};\n\n" + writer.script(voice, out, pool);
     // One ID owns one editable voice.lua. Keep different vocabularies
     // distinct, without sending a single word of Lua into the DSP.
     if (const auto words = wordTable(plan.score, name); !words.empty())
@@ -863,7 +899,8 @@ Result<Instrument> matchInstrument(const Program& program, std::string_view name
     auto generator = scriptGenerator(installed);
     if (!generator) return generator.error();
     auto result = generate(plan, plan.voices[*id], name, *generator);
-    if (result.source != installed)
+    if (!result) return result.error();
+    if (result->source != installed)
         return Error("music.instrument", "this voice does not match the installed script",
                      "/instrument", "check the installed instrument and its source");
     return result;

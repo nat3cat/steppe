@@ -412,6 +412,10 @@ The signal path shows the distance and its `rate` input. This is a
 control stage. A sample reader or sinusoid driven by it can be audible.
 See [ADR-0134](../decisions/0134-travel.md).
 
+[`delay(signal, seconds [, feedback [, maxSeconds]])`](music-delay.md)
+reads a fractional tap in a fresh per-note line. It returns the wet signal
+only. The processor form takes the literal maximum before feedback.
+
 `wrap(x)` returns the position within a unit cycle. It takes one
 finite number, mono signal or stereo pair, like `abs`. Each channel
 computes `x - floor(x)` in double precision. An integer maps to zero,
@@ -536,7 +540,7 @@ voice that also calls `sample` needs the separate recording.
 | Lua | 8 MiB, strings of at most 4096 bytes, 2 million VM instructions including native work in [standard functions](music-lua.md#budgets) |
 | Table scans | 4,194,304 total allocated slots visited by the bindings, including holes and deleted entries |
 | Controls and named instruments | 64 controls, 32 instruments, names of 1 to 64 UTF-8 bytes |
-| Signal graph | 32,768 constructed nodes in addition to built-in inputs, 1,024 per lowered voice, 131,072 across voices |
+| Signal graph | 32,768 constructed nodes in addition to built-in inputs, 1,024 per lowered voice, 131,072 across [distinct voice constructions](music-graph-reuse.md) |
 | Playable voice | 192 weighted nodes and up to 64 simultaneous voices |
 | Key maps | 32 calls, each covering at most 128 keys |
 | Notation | 256 phrase calls sharing one [phrase budget](notation.md#part-c--compile-and-decompile) |
@@ -570,7 +574,9 @@ over-budget score. An isolated event must fit on its own. MIDI generation
 does not depend on the cost of rendering the reference sound.
 
 Callers may pass a cancellation predicate. The VM hook checks it every
-thousand instructions. Rendering checks it between blocks. Errors use
+thousand instructions. Rendering checks it between blocks, and a long
+score's notes may render on helper threads with the predicate polled only
+on the calling thread ([music-parallel.md](music-parallel.md)). Errors use
 `supple::Result` with a path, hint and source location when available.
 The saved performance is authoritative across builds. Regenerating on a
 different platform can give small differences in floating point results.
