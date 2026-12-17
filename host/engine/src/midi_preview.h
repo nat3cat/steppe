@@ -14,6 +14,7 @@ struct MidiPreviewArgs {
     bool keepOthers = false, preview = true, job = false, play = false;
     std::optional<bool> includeAudio;
     std::optional<int> pass;
+    std::optional<double> from, to;
     double tail = .6;
 };
 
@@ -21,6 +22,7 @@ struct MidiSelection {
     model::Id item, take, track;
     midi::Sequence sequence;
     std::size_t changed = 0;
+    double origin = 0, period = 0;  // midi.notes beat zero on pass zero, and the increment per pass
 };
 
 // Use the edit's interpreter and check the entire roll for collisions

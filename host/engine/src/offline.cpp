@@ -1397,6 +1397,10 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
                                        : opt.tailSeconds,
                         p.rate);
     std::int64_t contentFrames = timelineLength;
+    std::int64_t cueFrame = 0;
+    if (opt.cueSeconds && *opt.cueSeconds > opt.startSeconds)
+        cueFrame = time::samplesAt(std::min(*opt.cueSeconds, opt.endSeconds), p.rate) -
+                   time::samplesAt(opt.startSeconds, p.rate);
     // The launches in stream frames: song frames converted on the way below.
     std::vector<LaunchLogEntry> launches = opt.launches;
     if (p.rateEnabled) {
@@ -1404,43 +1408,42 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
         // prepass never renders audio and never allocates an expanded timeline.
         auto& timeline = *p.timelines[0];
         std::int64_t device = 0;
-        // Launches in song frames (in frame order): each takes the first
-        // stream frame whose song position reaches it, found in the chunk
-        // ensured while it is there.
+        // A cut, launch and render end at the same song position must
+        // all land on the very same output frame, even inside a rate ramp.
+        const auto firstAt = [&](std::int64_t lo, std::int64_t hi, std::int64_t reach) {
+            while (lo < hi) {
+                const auto mid = lo + (hi - lo) / 2;
+                if (timeline.phase(mid) < double(reach))
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo;
+        };
         std::size_t unplaced = opt.launchesInSong ? 0 : launches.size();
-        const auto placeLaunches = [&](std::int64_t from, std::int64_t to) {
+        bool needCue = cueFrame > 0;
+        const auto place = [&](std::int64_t from, std::int64_t to) {
+            const double reached = timeline.phase(to);
             while (unplaced < launches.size() &&
-                   timeline.phase(to) >= double(launches[unplaced].runningFrame)) {
-                const double reach = double(launches[unplaced].runningFrame);
-                std::int64_t lo = from, hi = to;
-                while (lo < hi) {
-                    const auto mid = lo + (hi - lo) / 2;
-                    if (timeline.phase(mid) < reach)
-                        lo = mid + 1;
-                    else
-                        hi = mid;
-                }
-                launches[unplaced++].runningFrame = lo;
+                   reached >= double(launches[unplaced].runningFrame)) {
+                auto& launch = launches[unplaced++];
+                launch.runningFrame = firstAt(from, to, launch.runningFrame);
+            }
+            if (needCue && reached >= double(cueFrame)) {
+                cueFrame = firstAt(from, to, cueFrame);
+                needCue = false;
             }
         };
-        placeLaunches(0, 0);  // those at the start
+        place(0, 0);
         while (timeline.phase(device) < double(timelineLength)) {
             if (device + tailFrames + outputLatency > (std::int64_t(1) << 28))
                 return Error("engine.too_long", "playrate-expanded render exceeds the frame budget",
                              {}, "shorten the timeline range or increase the master playrate");
             const auto end = device + 4096;
             timeline.ensure(end);
-            placeLaunches(device, end);
+            place(device, end);
             if (timeline.phase(end) >= double(timelineLength)) {
-                auto lo = device, hi = end;
-                while (lo < hi) {
-                    const auto mid = lo + (hi - lo) / 2;
-                    if (timeline.phase(mid) < double(timelineLength))
-                        lo = mid + 1;
-                    else
-                        hi = mid;
-                }
-                device = lo;
+                device = firstAt(device, end, timelineLength);
                 break;
             }
             device = end;
@@ -1716,6 +1719,7 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
     audio.join();
 
     OfflineResult r;
+    r.cueFrame = cueFrame;
     for (const auto& fx : s.fx) pool.service(fx.id);
     for (host::Instance* in : instances) {
         for (auto& line : in->takeLog()) r.log.push_back(in->info().name + ": " + line);

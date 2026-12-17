@@ -1347,7 +1347,18 @@ The difference between two filters on `pressure` makes a quick
 push sound different from a slow one. Install it on a new track and
 write [the seven curves](../../docs/demos/nobody-moves/pressure.lua)
 with `music.write`, `length:116`. Try `midi.preview` on note index 4
-for F4 and then on all seven for the whole phrase.
+for F4 and then on all seven for the whole phrase. To hear only the
+turn in the middle, send the following to `midi.preview` with your item ID.
+
+```json
+{"item":"it_1","notes":[0,1,2,3,4,5,6],"from":56,"to":70,"preview":false}
+```
+
+Mark either or both ends in the same beats you read from `midi.notes`.
+Keep the long notes selected even when they began much earlier. The
+renderer plays the lead-in privately, so you hear the fingers already
+pressing the keys and the room already ringing. On a long take use
+`job:true` and read the file when the job completes.
 
 ### Mapped kits, per-key tails, and stereo voices
 

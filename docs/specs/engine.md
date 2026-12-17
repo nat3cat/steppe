@@ -5925,8 +5925,12 @@ source state off the callback before publishing the seek epoch, returning a stru
 error if preparation fails. The old playback and live monitoring continue until
 publication. Stopped playback also prepares before resuming.
 
-Offline ranges are timeline ranges; inverse clock boundaries determine output
-length. Tail duration stays in device seconds, and fixed output PDC is cropped
+Offline ranges are timeline ranges. Inverse clock boundaries determine output
+length. For a render with lead-in, `OfflineSettings::cueSeconds` marks a cut
+within that range in song seconds. `OfflineResult::cueFrame` gives its output
+frame, found in the same clock pass as the render end. Adjacent excerpts
+then share a boundary without keeping the per-block clock.
+Tail duration stays in device seconds, and fixed output PDC is cropped
 in device frames. `OfflineSettings::applyMasterPlayrate` defaults true; analysis
 taps and item-FX renders set it false. Converted output is capped at 2^28 frames;
 clock history has a separate bounded capacity and reports `playrate.budget` when

@@ -435,6 +435,9 @@ instrument("Wind", sine(pitch)*color*adsr(.001,0,1,.2))"""
             assert heard["peak"] < 1e-6 and heard["frames"] > 0, heard
             assert trial["content"][1]["mimeType"] == "audio/wav"
             assert base64.b64decode(trial["content"][1]["data"]) == Path(heard["path"]).read_bytes()
+            middle = mirrored(mcp.tool("exec", {"command": "midi.preview", "args": {
+                "item": part, "notes": [1], "preview": False, "from": 2.25, "to": 2.5}}))
+            assert middle["start_beat"] == 2.25 and middle["frames"] * 4 == heard["frames"], middle
             assert saved(part) == before
             mcp.tool("exec", {"command": "midi.edit", "args": {
                 "item": part, "ops": [

@@ -819,6 +819,12 @@ Result<detail::MidiSelection> detail::midiSelection(EngineApp& app, const model:
     const auto track = t->frame.clip ? s.clips.find(t->item)->track : s.items.find(t->item)->track;
     MidiSelection out{t->item, t->take, track, t->midi->sequence};
     auto& seq = out.sequence;
+    out.origin = t->frame.itemPosition + t->frame.shift;
+    if (t->frame.clip) {
+        const auto& loop = s.clips.find(t->item)->loop;
+        if (loop.on && loop.length > 0) out.origin -= loop.start;
+    } else if (s.items.find(t->item)->loop)
+        out.period = static_cast<double>(seq.length) / t->frame.ppq / t->frame.rate;
     // A trial uses the same edit interpreter as the final command, including
     // offsets on notes which are silent on the player that defines the word.
     MidiOp op;

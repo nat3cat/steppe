@@ -24,7 +24,6 @@ namespace supple::engine::detail {
 namespace {
 using json::Value;
 using Args = MidiPreviewArgs;
-using Clock = std::vector<std::pair<std::int64_t, double>>;
 
 struct Work {
     model::Session snapshot;
@@ -33,7 +32,7 @@ struct Work {
     host::HostIdentity identity;
     LoadOverrides overrides;
     OfflineSettings settings;
-    double onset = 0, deviceRate = 0;
+    double deviceRate = 0;
     std::int64_t auditionFrames = 0;
     std::uint64_t ticket = 0, overridesVersion = 0;
     fs::path previews;
@@ -144,6 +143,42 @@ Status captureChain(EngineApp& app, const model::Session& song, model::EditTxn& 
     return {};
 }
 
+Error windowError(const std::string& field) {
+    return Error("midi.preview", "that window contains no part of the preview", "/" + field,
+                 "use a range from midi.notes in item or clip beats, with to later than from");
+}
+
+// The passage is in song beats. The musician marks beats in the frame
+// of midi.notes and the pressure points, even for a later loop pass.
+// Intersect with the original preview, including its tail. Only the
+// returned audio moves to the new start, never the render itself.
+Status window(const model::Session& song, const Args& a, double origin, Passage& span,
+              OfflineSettings& settings) {
+    auto& end = settings.endSeconds;
+    end = song.timeMap->secondsAt(span.last) + a.tail;
+    if (std::isfinite(span.next)) end = std::min(end, song.timeMap->secondsAt(span.next));
+    if (a.from && a.to && *a.to <= *a.from) return windowError("to");
+    if (a.from) {
+        const double beat = origin + *a.from;
+        if (beat >= song.timeMap->beatAt(end)) return windowError("from");
+        span.first = std::max(span.first, beat);
+    }
+    if (a.to) {
+        const double beat = origin + *a.to;
+        if (beat <= span.first) return windowError("to");
+        if (beat < song.timeMap->beatAt(end)) end = song.timeMap->secondsAt(beat);
+    }
+    const auto onset = song.timeMap->secondsAt(span.first);
+    settings.cueSeconds = onset;
+    if (a.from || a.to) {
+        const double rate = song.project->sampleRate;
+        if (time::samplesAt(end, rate) <= time::samplesAt(onset, rate))
+            return windowError(a.to ? "to" : "from");
+    }
+    if (!(end > onset)) return outside();
+    return {};
+}
+
 Result<Work> prepare(EngineApp& app, const Args& a) {
     const auto s = app.view();
     auto selection = midiSelection(app, s, a);
@@ -197,11 +232,7 @@ Result<Work> prepare(EngineApp& app, const Args& a) {
     auto span = clip ? clipPass(*clip, take, w.snapshot.midi.find(source)->sequence)
                      : itemPass(w.snapshot, picked.item, count, a.pass);
     if (!span) return span.error();
-    w.onset = s.timeMap->secondsAt(span->first);
-    cfg.endSeconds = s.timeMap->secondsAt(span->last) + a.tail;
-    if (std::isfinite(span->next))
-        cfg.endSeconds = std::min(cfg.endSeconds, s.timeMap->secondsAt(span->next));
-    if (!(cfg.endSeconds > w.onset)) return outside();
+    SUPPLE_TRY(window(s, a, picked.origin + span->pass * picked.period, *span, cfg));
     // Start at the take's beginning to reproduce earlier controllers,
     // sustain and automation, then discard this lead-in from the result.
     SUPPLE_TRY(checkRenderRange(w.snapshot, cfg));
@@ -239,36 +270,16 @@ Result<Work> prepare(EngineApp& app, const Args& a) {
     return w;
 }
 
-// Locate the attack in device frames. The offline clock includes its bends
-// under master playrate automation, even inside a block.
-std::int64_t firstFrame(const Work& w, const Clock& clock) {
-    const auto rate = w.snapshot.project->sampleRate;
-    if (clock.empty())
-        return time::samplesAt(w.onset, rate) - time::samplesAt(w.settings.startSeconds, rate);
-    const auto target = static_cast<double>(time::samplesAt(w.onset, rate)) / rate;
-    const auto next =
-        std::lower_bound(clock.begin(), clock.end(), target,
-                         [](const auto& sample, double time) { return sample.second < time; });
-    if (next == clock.begin()) return 0;
-    const auto& [frame, sec] = *std::prev(next);
-    if (next == clock.end() || next->second <= sec) return frame;
-    const auto pos =
-        static_cast<double>(next->first - frame) * (target - sec) / (next->second - sec);
-    return frame + static_cast<std::int64_t>(std::ceil(pos - 1e-6));
-}
-
 Result<ResultAudio> evaluate(const Work& w, const Args& args,
                              const std::function<bool()>& cancelled = {}) {
-    auto settings = w.settings;
-    Clock clock;
-    if (w.onset > settings.startSeconds &&
-        (w.snapshot.project->playrate.rate != 1 || model::activePlayrateEnvelope(w.snapshot)))
-        settings.songClock = &clock;
-    auto rendered = renderSnapshot(w.snapshot, settings, w.catalogue, w.identity, w.overrides);
+    auto rendered = renderSnapshot(w.snapshot, w.settings, w.catalogue, w.identity, w.overrides);
     if (!rendered) return std::move(rendered).error();
     auto& audio = rendered->audio;
-    const auto start = firstFrame(w, clock);
-    if (start < 0 || static_cast<std::uint64_t>(start) >= audio.frames()) return outside();
+    const auto start = rendered->cueFrame;
+    if (start < 0 || static_cast<std::uint64_t>(start) >= audio.frames()) {
+        if (args.from || args.to) return windowError(args.to ? "to" : "from");
+        return outside();
+    }
     double peak = 0;
     for (auto& channel : audio.channels) {
         channel.erase(channel.begin(), channel.begin() + start);
@@ -372,6 +383,8 @@ void registerMidiPreview(cmd::Registry& registry) {
         "Omits downstream sends and master processing. A clip "
         "launches once at beat zero. Without pass, tries passes from zero in order, then notes "
         "held over the opening edge if no pass contains the selection. "
+        "Limit what you hear with from and to in midi.notes beats. The earlier notes in "
+        "the selection and their controllers still play into this window. "
         "Give a word as in midi.edit to try it, or omit word to hear the current turns. "
         "play true uses the running device, otherwise returns a preview file. job true renders "
         "in the background. Returns peak, seconds, frames, changed note count and any warnings.";
@@ -394,6 +407,10 @@ void registerMidiPreview(cmd::Registry& registry) {
             .field("pass", &Args::pass,
                    schema::integerOf<int>().min(-1).doc(
                        "Loop pass from zero, or -1 for notes held across the opening edge."))
+            .field("from", &Args::from,
+                   schema::number().doc("Listen from this item or clip beat, as in midi.notes."))
+            .field("to", &Args::to,
+                   schema::number().doc("Stop before this beat, even during the release."))
             .field("tail_seconds", &Args::tail,
                    schema::number().range(0., 4.).doc(
                        "Release in song seconds, stopping before the next repetition."))

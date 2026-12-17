@@ -84,3 +84,19 @@ Similarly, the last value a gain envelope sent can remain in the
 plug-in after the musician has removed that envelope. Use the stored
 knob underneath it, or the whole stored state when a plug-in only
 offers an opaque block of settings.
+
+## A note that lasts a minute, 2026-12-17
+
+In *Nobody Moves* there are only seven attacks, all on the downbeat.
+When the F pushes through the chord in bar nine, playing from that
+bar would miss the attack. Striking a new F there would change the
+answer. Start at the item edge as usual and let the player mark which
+beats to return. A window can start in the middle of an evolving
+sound and end before the keys come up.
+
+A cut is the first output frame that reaches its song position. Find
+it alongside the render end in the renderer's inverse clock pass.
+That gives adjacent windows exactly one common boundary, including
+when a moving clock puts that point a fraction beyond a sample. It
+also saves keeping a clock trace just to throw a lead-in away. We
+still pay for rendering that lead-in, subject to the same frame limit.

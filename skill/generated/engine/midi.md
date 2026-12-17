@@ -539,7 +539,7 @@ Result:
 
 Hear selected notes on their own track, optionally trying a word.
 
-Hear selected notes through their take and track, with layers, controllers, faders and automation. Ignores mute gates on that track and incoming MIDI sends. Omits downstream sends and master processing. A clip launches once at beat zero. Without pass, tries passes from zero in order, then notes held over the opening edge if no pass contains the selection. Give a word as in midi.edit to try it, or omit word to hear the current turns. play true uses the running device, otherwise returns a preview file. job true renders in the background. Returns peak, seconds, frames, changed note count and any warnings.
+Hear selected notes through their take and track, with layers, controllers, faders and automation. Ignores mute gates on that track and incoming MIDI sends. Omits downstream sends and master processing. A clip launches once at beat zero. Without pass, tries passes from zero in order, then notes held over the opening edge if no pass contains the selection. Limit what you hear with from and to in midi.notes beats. The earlier notes in the selection and their controllers still play into this window. Give a word as in midi.edit to try it, or omit word to hear the current turns. play true uses the running device, otherwise returns a preview file. job true renders in the background. Returns peak, seconds, frames, changed note count and any warnings.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -553,6 +553,8 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `fx` | string |  |  |  | Layer defining the word. All matching layers hear the turns. id, e.g. "fx_1". |
 | `keep_others` | boolean |  |  | false | Keep offsets on vocabulary knobs omitted by this word. |
 | `pass` | integer |  | -1.0.. |  | Loop pass from zero, or -1 for notes held across the opening edge. |
+| `from` | number |  |  |  | Listen from this item or clip beat, as in midi.notes. |
+| `to` | number |  |  |  | Stop before this beat, even during the release. |
 | `tail_seconds` | number |  | 0.0..4.0 | 0.6 | Release in song seconds, stopping before the next repetition. |
 | `play` | boolean |  |  | false |  |
 | `preview` | boolean |  |  | true | MP3 by default. False returns project-rate float WAV. |

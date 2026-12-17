@@ -1711,8 +1711,8 @@ and naming. All `edit` unless marked (q) query or (a) action.
     `turn`. The eight-turn limit applies to the result. A command
     containing either operation refuses a final merge of identical
     notes with `midi.word_merge`. Replay never looks up a word.
-  - `midi.preview {item, notes, word?, fx?, keep_others?, pass?, tail_seconds?,
-    play?, job?, preview?, include_audio?}` (ADR-0142) hears 1 to 16,384
+  - `midi.preview {item, notes, word?, fx?, keep_others?, pass?, from?,
+    to?, tail_seconds?, play?, job?, preview?, include_audio?}` (ADR-0142) hears 1 to 16,384
     zero-based indices from `midi.notes`. Duplicates count once. Omit
     `word` to hear the current performance. With a word, `fx` and
     `keep_others` work as on an edit. Resolve the turns and check for
@@ -1740,7 +1740,18 @@ and naming. All `edit` unless marked (q) query or (a) action.
       outside the window. The pass search examines up to 65,536 note
       occurrences. The render including lead-in must fit 12 million
       frames at the slowest master rate.
-    - The result gives `item`, `track`, `start_beat`, `pass` (timeline),
+    - Optionally narrow that preview to a window. `from` is inclusive,
+      `to` exclusive. Either edge can be omitted. Both are beats in the
+      frame of `midi.notes` on the chosen pass, including negative beats
+      after a trim. A clip uses its own beat numbers even when its
+      play window starts later. Intersect the range with the preview,
+      including its release. Reject an empty or reversed range or one
+      with no output frames (`midi.preview`). Process the whole lead-in
+      so notes already sounding, controllers and effects carry into the
+      excerpt. A cut uses the same output frame on either side, even
+      under playrate automation.
+    - The result gives `item`, `track`, `start_beat` (song beat of the
+      returned audio), `pass` (timeline),
       `notes` and `changed` as counts, `word` when tried, `frames`,
       `seconds`, `sample_rate`, `peak` and any render `warnings`. File
       results include `path`, `format` and `file_sample_rate`. The default

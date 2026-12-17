@@ -460,6 +460,9 @@ struct OfflineSettings {
     // and the launches' running frames count across the wraps. Not under a
     // master playrate (`render.loop`).
     std::optional<std::pair<double, double>> loop;
+    // Internal (midi.preview): locate one cut in song seconds on the
+    // same inverse clock as endSeconds. The render still includes the lead-in.
+    std::optional<double> cueSeconds;
 };
 
 struct OfflineResult {
@@ -476,6 +479,9 @@ struct OfflineResult {
     // Each plugin's read-only values (meters, readouts) as the render ended,
     // by FX id, for the plugins that have any (instanceReadouts).
     std::map<std::string, json::Value> meters;
+    // First output frame at or after cueSeconds, within [0, contentFrames].
+    // Zero when no cue requested. Independent of compensated latency.
+    std::int64_t cueFrame = 0;
 };
 
 // An instance's read-only parameters as they stand: a semantic plugin's by

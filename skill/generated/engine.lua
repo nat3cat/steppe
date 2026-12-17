@@ -1301,6 +1301,8 @@ q = nil
 ---@field fx? string Layer defining the word. All matching layers hear the turns. id, e.g. "fx_1".
 ---@field keep_others? boolean Keep offsets on vocabulary knobs omitted by this word. (default: false)
 ---@field pass? integer Loop pass from zero, or -1 for notes held across the opening edge.
+---@field from? number Listen from this item or clip beat, as in midi.notes.
+---@field to? number Stop before this beat, even during the release.
 ---@field tail_seconds? number Release in song seconds, stopping before the next repetition. (default: 0.6)
 ---@field play? boolean (default: false)
 ---@field preview? boolean MP3 by default. False returns project-rate float WAV. (default: true)

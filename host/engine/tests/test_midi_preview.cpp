@@ -12,6 +12,7 @@
 #include <cmath>
 #include <filesystem>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "app_rig.h"
@@ -688,3 +689,146 @@ TEST_CASE("midi preview: only the current audition can start after rendering") {
 }
 
 }  // namespace
+
+namespace {
+void checkExcerpt(const Channels& whole, const Channels& part, std::size_t begin, std::size_t end) {
+    REQUIRE(part.size() == whole.size());
+    for (std::size_t ch = 0; ch < whole.size(); ++ch) {
+        REQUIRE(begin < end);
+        REQUIRE(end <= whole[ch].size());
+        REQUIRE(part[ch].size() == end - begin);
+        CHECK(std::equal(part[ch].begin(), part[ch].end(),
+                         whole[ch].begin() + static_cast<std::ptrdiff_t>(begin)));
+    }
+}
+}  // namespace
+
+TEST_CASE_FIXTURE(PreviewRig,
+                  "midi preview: hear the middle of a pressed note without another attack") {
+    if (!fs::exists(kPlayer)) return;
+    // The only change of pressure happens before the window. A restart
+    // here would have the instrument at rest and put the hammer back.
+    auto song =
+        run("music.write",
+            Value::object({{"track", made["track"]}, {"position", 5}, {"length", 4}, {"source", R"(
+note(.5,62,3,79)
+midi_control({kind="poly",beat=.81,number=62,value=99})
+midi_control({kind="poly",beat=2.63,number=62,value=0})
+)"}}))["item"];
+    auto a = select(song, {0}, "mm");
+    const auto quiet = hear(a);
+    run("fx.patch.merge", R"({"fx":"fx_1","patch":{"routes":{"pressure>lip":{"amount":0.7}}}})");
+    const auto whole = hear(a);
+    a["from"] = 1.083;
+    a["to"] = 1.873;
+    auto clip = hear(a);
+    checkExcerpt(whole, clip, 13992, 32952);
+    CHECK(peakOf(clip) > 1.3 * peakOf(quiet));
+    auto heard = run("midi.preview", a);
+    CHECK(heard["start_beat"].asDouble() == doctest::Approx(6.083));
+    CHECK(heard["pass"] == 0);
+    CHECK(heard["word"] == "mm");
+    CHECK(heard["changed"] == 1);
+    a.asObject().erase("to");
+    checkExcerpt(whole, hear(a), 13992, whole.front().size());
+    a.asObject().erase("from");
+    a["to"] = 1.873;
+    checkExcerpt(whole, hear(a), 0, 32952);
+    a["from"] = -20;
+    a["to"] = 400;
+    CHECK(whole == hear(a));
+}
+
+TEST_CASE_FIXTURE(PreviewRig,
+                  "midi preview: window follows a pressure point through an offset and pass") {
+    if (!fs::exists(kPlayer)) return;
+    run("item.set",
+        Value::object({{"item", item}, {"position", 5}, {"length", 6}, {"loop", true}}));
+    run("take.set",
+        Value::object({{"take", made["take"]}, {"start_offset", 4.75}, {"playrate", 2}}));
+    // E starts at -1.875 in midi.notes, .125 in the roll and 7.125 in
+    // the song on pass 2. Its word and timing should survive the cut.
+    auto roll = notes(item);
+    REQUIRE(roll.at(1).find("start")->asDouble() == doctest::Approx(-1.875));
+    auto a = select(item, {1}, "cry");
+    a["pass"] = 2;
+    const auto full = hear(a);
+    a["from"] = -1.8;
+    a["to"] = -1.65;
+    auto r = run("midi.preview", a);
+    CHECK(r["start_beat"].asDouble() == doctest::Approx(7.2));
+    CHECK(r["pass"] == 2);
+    checkExcerpt(full, hear(a), 1800, 5400);
+}
+
+TEST_CASE_FIXTURE(PreviewRig, "midi preview: a clip window uses the roll's beats before launch") {
+    if (!fs::exists(kPlayer)) return;
+    run("scene.add", Value::object({{"name", "Held"}}));
+    const auto clip = run("clip.add", Value::object({{"track", made["track"]},
+                                                     {"scene", "sc_1"},
+                                                     {"item", item},
+                                                     {"pooled", true}}))["clip"];
+    run("clip.set", R"({"clip":"cl_1","loop":{"on":true,"start":0.75,"length":1}})");
+    auto a = select(clip, {1}, "mm");
+    auto full = hear(a);
+    a["from"] = 1.125;
+    a["to"] = 1.375;
+    auto r = run("midi.preview", a);
+    CHECK(r["start_beat"].asDouble() == doctest::Approx(.375));
+    CHECK_FALSE(r.find("pass"));
+    checkExcerpt(full, hear(a), 3000, 9000);
+}
+
+TEST_CASE_FIXTURE(PreviewRig, "midi preview: trim either way under a moving clock") {
+    if (!fs::exists(kPlayer)) return;
+    run("tempo.set", R"({"points":[{"beat":0,"bpm":91,"ramp":true},{"beat":2,"bpm":143}]})");
+    run("env.add",
+        R"({"track":"tr_0","param":"playrate","points":[{"beat":0,"value":0.80},{"beat":1.37,"value":1.6},{"beat":2.5,"value":0.65}]})");
+    auto a = select(item, {0, 1}, "cry");
+    a["tail_seconds"] = 0;
+    auto whole = hear(a);
+    a["to"] = 1.354;
+    auto first = hear(a);
+    REQUIRE(first.front().size() < whole.front().size());
+    a.asObject().erase("to");
+    a["from"] = 1.354;
+    checkExcerpt(whole, first, 0, first.front().size());
+    checkExcerpt(whole, hear(a), first.front().size(), whole.front().size());
+}
+
+TEST_CASE_FIXTURE(PreviewRig,
+                  "midi preview: refuse empty or reversed windows with a field to fix") {
+    if (!fs::exists(kPlayer)) return;
+    const auto v = app->head().version;
+    for (const auto& [from, to, field] :
+         std::vector<std::tuple<double, double, std::string>>{{0, .8, "to"},
+                                                              {1.25, 1.25, "to"},
+                                                              {1.3, 1.2, "to"},
+                                                              {2, 3, "from"},
+                                                              {1.2, 1.2 + 1e-9, "to"}}) {
+        auto a = select(item, {1});
+        a["tail_seconds"] = 0;
+        a["from"] = from;
+        a["to"] = to;
+        CAPTURE(from);
+        CAPTURE(to);
+        const auto error = refusal("midi.preview", a);
+        CHECK(error.code == "midi.preview");
+        CHECK(error.path == "/args/" + field);
+        CHECK_FALSE(error.hint.empty());
+    }
+    CHECK(app->head().version == v);
+}
+
+TEST_CASE_FIXTURE(PreviewRig, "midi preview: both sides of a cut use the same output frame") {
+    if (!fs::exists(kPlayer)) return;
+    run("transport.playrate.set", R"({"rate":0.99999999999,"preserve_pitch":false})");
+    auto a = select(item, {0, 1}, "cry");
+    const auto full = hear(a);
+    a["to"] = 1;
+    const auto left = hear(a);
+    a.asObject().erase("to");
+    a["from"] = 1;
+    checkExcerpt(full, left, 0, left.front().size());
+    checkExcerpt(full, hear(a), left.front().size(), full.front().size());
+}
