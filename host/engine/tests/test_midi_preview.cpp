@@ -47,7 +47,7 @@ const std::string kGlass = voice("Glass", "mm={Lip=-.1},cry={Air=.3}");
 double peakOf(const Channels& sound) {
     double out = 0;
     for (const auto& channel : sound)
-        for (const float x : channel) out = std::max(out, std::abs(double{x}));
+        for (const float x : channel) out = std::max(out, std::abs(static_cast<double>(x)));
     return out;
 }
 double furthest(const Channels& a, const Channels& b, std::size_t frames) {

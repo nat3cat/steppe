@@ -37,7 +37,7 @@ Id id(const std::string& text) {
 double peak(const Audio& audio) {
     double out = 0;
     for (const auto& channel : audio)
-        for (const float x : channel) out = std::max(out, std::abs(double{x}));
+        for (const float x : channel) out = std::max(out, std::abs(static_cast<double>(x)));
     return out;
 }
 // `original` as the merge's target knows it.
@@ -276,7 +276,7 @@ struct LiveRig : ProcessingRig {
         for (const auto& channel : backend.capture().channels) {
             REQUIRE(channel.size() >= to);
             for (std::size_t n = from; n < to; ++n)
-                out = std::max(out, std::abs(double{channel[n]}));
+                out = std::max(out, std::abs(static_cast<double>(channel[n])));
         }
         return out;
     }

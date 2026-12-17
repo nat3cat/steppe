@@ -325,7 +325,7 @@ Result<std::shared_ptr<const VoiceFile>> readSample(VoiceCache& cache, const fs:
     if (!sample) return missing();
     VoiceFile file;
     file.hash = std::string(selector) + ":" + std::to_string(sample->size) + ":" +
-                std::to_string(sample->time.time_since_epoch().count());
+                std::to_string(static_cast<long long>(sample->time.time_since_epoch().count()));
     if (auto saved = cachedVoice(cache, file.hash)) return saved;
     if (auto read = readRecording(file, *sample, cancelled); !read) {
         if (read.error().code == "job.cancelled") return read.error();
@@ -372,7 +372,7 @@ Result<Definition> identify(const Installed& installed) {
     // for repeat key presses while the exact patch and sample are unchanged.
     file.hash = "instance:" + installed.hash + file.hash + sha256Hex(definition->script) + ":" +
                 std::to_string(sample->size) + ":" +
-                std::to_string(sample->time.time_since_epoch().count());
+                std::to_string(static_cast<long long>(sample->time.time_since_epoch().count()));
     definition->sample = std::move(*sample);
     return definition;
 }

@@ -609,11 +609,11 @@ TEST_CASE("audition: a looping voice is freed once its fade is over, or the engi
     auto [pool, media, backend, engine] =
         ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128});
     REQUIRE(engine.load(model::Session::create(model::Project::linear())));
-    auto publish = [&engine = engine] {
+    auto publish = [&rig = engine] {
         auto voice = rampVoice(50);
         voice->loop = true;
         std::weak_ptr<AuditionVoice> watch = voice;
-        engine.audition(std::move(voice));
+        rig.audition(std::move(voice));
         return watch;
     };
     const auto first = publish();
