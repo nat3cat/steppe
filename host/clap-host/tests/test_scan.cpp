@@ -171,7 +171,8 @@ TEST_CASE("the agent skill ships beside the binary") {
     for (const auto* name :
          {"stolen-eighth.lua", "glasshouse/mouth.lua", "house-on-the-water/skater.lua",
           "house-on-the-water/water-piano.lua", "house-on-the-water/water-piano.instrument",
-          "show-of-hands/ovation.instrument"})
+          "show-of-hands/ovation.instrument", "nobody-moves/hush.instrument",
+          "nobody-moves/hush.lua", "nobody-moves/pressure.lua"})
         CHECK(fs::is_regular_file(*skill / "examples" / name));
 }
 

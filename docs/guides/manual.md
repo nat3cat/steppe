@@ -1252,7 +1252,9 @@ snapping to it on and off, and **Quantize** does what `Q` does.
 
 With an instrument that responds to finger pressure, play a chord
 and let one of its notes grow over the others. You can draw this on
-an ordinary computer.
+an ordinary computer. Try [Nobody Moves](../demos/nobody-moves/).
+Its seven notes last the whole piece. On **main**, the first swell
+on F4 is the third note of the tune.
 
 1. Right-click a long note and choose **Draw finger pressure**. You
    can also open **Lanes → Finger pressure** and select one note.

@@ -107,7 +107,9 @@ WASAPI/ASIO/WinMM, Win32).
   Voices can respond to a change in finger pressure while a key is
   held. Try a steady pressure with `music.preview` or `music.trace`.
   Shape one key in **Lanes → Finger pressure** or with the
-  `poly_pressure` operations in `midi.edit`.
+  `poly_pressure` operations in `midi.edit`. In
+  [Nobody Moves](docs/demos/nobody-moves/), hold seven keys and
+  trade their pressure curves to hear two different tunes.
   A voice can use stereo signals, pads with
   individual slices and tails, or grains with independent starting times.
   `travel` follows a moving speed through a bend, stop or reversal.

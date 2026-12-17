@@ -1340,6 +1340,15 @@ the `.instrument` file. A performance recorded in the song stays
 there. On a voice with a knob, a player can also route ordinary channel
 pressure to the knob in the plug-in. Its source is `aftertouch`.
 
+In *Nobody Moves*, seven notes last the whole piece. Check the voice
+[Hush](../../docs/demos/nobody-moves/hush.instrument) with
+`voice_file` or read [its source](../../docs/demos/nobody-moves/hush.lua).
+The difference between two filters on `pressure` makes a quick
+push sound different from a slow one. Install it on a new track and
+write [the seven curves](../../docs/demos/nobody-moves/pressure.lua)
+with `music.write`, `length:116`. Try `midi.preview` on note index 4
+for F4 and then on all seven for the whole phrase.
+
 ### Mapped kits, per-key tails, and stereo voices
 
 `by_key(table [, fallback])` turns a table of pitch names (`"C2"`, `"C#2"`,

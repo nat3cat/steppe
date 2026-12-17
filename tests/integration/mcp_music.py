@@ -77,6 +77,23 @@ instrument("Wind", sine(pitch)*color*adsr(.001,0,1,.2))"""
                                         "args": dict(bad_key, pressure=.2)}, refused=True)
                 assert bad["structuredContent"]["code"] == "music.key"
 
+            # Nobody Moves. The separate player needs no recording and responds to
+            # steady pressure. The long gestures belong to the MIDI item.
+            piece = house.parent / "nobody-moves"
+            hush = dict(voice_file=str(piece / "hush.instrument"))
+            voice = mirrored(run("check", **hush))
+            hush_code = (piece / "hush.lua").read_text(encoding="utf-8")
+            written = mirrored(run("check", source=hush_code))
+            assert voice["instrument_keyboard"]["Hush"]["pressure"]
+            assert voice["instrument_nodes"] == written["instrument_nodes"]
+            played = dict(key=65, hold=.75, pressure=.8, preview=False)
+            left = mirrored(run("preview", **hush, **played))
+            right = mirrored(run("preview", source=hush_code, seed=617, **played))
+            assert left["path"] == right["path"]
+            curves = (piece / "pressure.lua").read_text(encoding="utf-8")
+            hands = mirrored(run("check", source=curves, length=116))
+            assert hands["report"]["Points"] == 3671 and hands["events"] == 7
+
             # Three cycles of the clap from A Show of Hands travel without a sample.
             horn = dict(voice_file=str(house.parent / "show-of-hands/ovation.instrument"))
             ovation = mirrored(run("check", **horn))
