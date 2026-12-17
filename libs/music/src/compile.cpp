@@ -103,13 +103,12 @@ std::string name(lua_State* L, int index) {
 }
 // Count constructed nodes separately from the pre-bound inputs. Adding an
 // input must not put a working program over budget.
-constexpr std::pair<Op, const char*> kInputs[] = {{Op::Time, "t"},
-                                                  {Op::Pitch, "pitch"},
-                                                  {Op::Velocity, "velocity"},
-                                                  {Op::Offset, "offset"},
-                                                  {Op::Pressure, "pressure"}};
-
-constexpr std::size_t kNodes = 32768 + std::size(kInputs);
+constexpr std::size_t inputCount() {
+    std::size_t count = 0;
+    for (const auto& row : optable::kInfo) count += row.binding == optable::Binding::Value;
+    return count;
+}
+constexpr std::size_t kNodes = 32768 + inputCount();
 
 std::optional<Builder::NodeKey> Builder::key(const Node& n, Site at) const {
     // Random sources stay independent, and so does anything built on them.
@@ -289,79 +288,49 @@ int control(lua_State* L) {
     return 1;
 }
 
+// Every operator and plain operation function: the registry row gives the
+// arity, its hint and the signal operands; the cases below add what a row
+// cannot say.
 int operation(lua_State* L) {
     const auto op = static_cast<Op>(lua_tointeger(L, lua_upvalueindex(1)));
+    const auto& row = opInfo(op);
+    // Lua passes a second, dummy operand to unary metamethods.
+    if (op != Op::Neg) arity(L, row.minArgs, row.maxArgs, row.usage.data());
     Node n{op};
+    // Operands past minArgs are optional.
+    int* slots[] = {&n.a, &n.b, &n.c, &n.d};
+    for (int i = 0; i < row.inputs; ++i)
+        if (i < row.minArgs || !lua_isnoneornil(L, i + 1)) *slots[i] = signal(L, i + 1);
     switch (op) {
         case Op::Stereo:
-            arity(L, 2, 2, "use stereo(left, right)");
-            n.a = signal(L, 1);
-            n.b = signal(L, 2);
             if (builder(L).nodes[n.a].op == Op::Stereo || builder(L).nodes[n.b].op == Op::Stereo)
                 return fail(L, "music.stereo",
                             "stereo needs two mono signals. Split a pair with channels(signal)");
             return pushSignal(L, node(L, n));
         case Op::Balance:
-            arity(L, 2, 2, "use pan(signal, position)");
-            n.a = signal(L, 1);
-            n.b = signal(L, 2);
             if (builder(L).nodes[n.b].op == Op::Stereo)
                 return fail(L, "music.stereo", "pan needs one position from -1 to 1");
             break;
-        case Op::Noise:
-            arity(L, 0, 0, "use noise()");
-            break;
         case Op::Adsr:
-            arity(L, 4, 4,
-                  "use adsr(attack_seconds, decay_seconds, sustain_level, release_seconds)");
             n.x = range(L, 1, 0, 60, "attack must be 0..60 seconds");
             n.y = range(L, 2, 0, 60, "decay must be 0..60 seconds");
             n.z = range(L, 3, 0, 1, "sustain must be 0..1");
             n.w = range(L, 4, 0, 60, "release must be 0..60 seconds");
             break;
-        case Op::Formant:
-            arity(L, 3, 3, "use formant(frequency_hz, centre_hz, width_hz)");
-            n.a = signal(L, 1);
-            n.b = signal(L, 2);
-            n.c = signal(L, 3);
-            break;
-        case Op::Resonate:
-            arity(L, 3, 4, "use resonate(excitation, frequency_hz, ring_seconds [, strike])");
-            n.a = signal(L, 1);
-            n.b = signal(L, 2);
-            n.c = signal(L, 3);
-            if (!lua_isnoneornil(L, 4)) n.d = signal(L, 4);
-            break;
         case Op::Lowpass:
         case Op::Highpass:
         case Op::Bandpass:
-            arity(L, 2, 3, "use filter(signal, frequency_hz [, Q])");
-            n.a = signal(L, 1);
-            n.b = signal(L, 2);
             if (!lua_isnoneornil(L, 3) || op == Op::Bandpass) {
                 n.implicitQ = lua_isnoneornil(L, 3);
-                n.c = n.implicitQ ? node(L, {Op::Number, -1, -1, 1}) : signal(L, 3);
+                if (n.implicitQ)
+                    n.c = node(L, {Op::Number, -1, -1, 1});
+                else if (n.c < 0)
+                    n.c = signal(L, 3);
                 if (op == Op::Lowpass) n.op = Op::ResonantLowpass;
                 if (op == Op::Highpass) n.op = Op::ResonantHighpass;
             }
             break;
-        case Op::Min:
-        case Op::Max:
-        case Op::Add:
-        case Op::Sub:
-        case Op::Mul:
-        case Op::Div:
-        case Op::Pow:
-            arity(L, 2, 2, "expected two signals or numbers");
-            n.a = signal(L, 1);
-            n.b = signal(L, 2);
-            break;
-        case Op::Neg:  // Lua passes a second, dummy operand to unary metamethods.
-            n.a = signal(L, 1);
-            break;
         default:
-            arity(L, 1, 1, "expected one signal or number");
-            n.a = signal(L, 1);
             break;
     }
     return pushOperation(L, n);
@@ -374,53 +343,31 @@ int channels(lua_State* L) {
     pushSignal(L, n.op == Op::Stereo ? n.b : id);
     return 2;
 }
-void bindOp(lua_State* L, const char* key, Op op, bool method = false) {
+void bindOp(lua_State* L, Op op) {
     lua_pushinteger(L, static_cast<int>(op));
     lua_pushcclosure(L, operation, 1);
-    if (method)
-        lua_setfield(L, -2, key);
-    else
-        lua_setglobal(L, key);
 }
+// Bind from the operation registry, in Op order. The inputs come first among
+// constructed nodes, so they keep ids 0.. in that order.
 void bindSignals(lua_State* L) {
+    using optable::Binding;
     luaL_newmetatable(L, kSignal);
-    bindOp(L, "__add", Op::Add, true);
-    bindOp(L, "__sub", Op::Sub, true);
-    bindOp(L, "__mul", Op::Mul, true);
-    bindOp(L, "__div", Op::Div, true);
-    bindOp(L, "__pow", Op::Pow, true);
-    bindOp(L, "__unm", Op::Neg, true);
+    for (const auto& row : optable::kInfo)
+        if (row.binding == Binding::Operator) {
+            bindOp(L, row.op);
+            lua_setfield(L, -2, std::string(row.meta).c_str());
+        }
     lua_pop(L, 1);
     lua_pushcfunction(L, channels);
     lua_setglobal(L, "channels");
-    bindOp(L, "stereo", Op::Stereo);
-    bindOp(L, "pan", Op::Balance);
-    bindOp(L, "travel", Op::Travel);
-    bindOp(L, "wrap", Op::Wrap);
-    bindOp(L, "sine", Op::Sine);
-    bindOp(L, "saw", Op::Saw);
-    bindOp(L, "triangle", Op::Triangle);
-    bindOp(L, "square", Op::Square);
-    bindOp(L, "noise", Op::Noise);
-    bindOp(L, "drift", Op::Drift);
-    bindOp(L, "sin", Op::Sin);
-    bindOp(L, "cos", Op::Cos);
-    bindOp(L, "tanh", Op::Tanh);
-    bindOp(L, "exp", Op::Exp);
-    bindOp(L, "abs", Op::Abs);
-    bindOp(L, "min", Op::Min);
-    bindOp(L, "max", Op::Max);
-    bindOp(L, "attack", Op::Attack);
-    bindOp(L, "decay", Op::Decay);
-    bindOp(L, "adsr", Op::Adsr);
-    bindOp(L, "resonate", Op::Resonate);
-    bindOp(L, "formant", Op::Formant);
-    bindOp(L, "bandpass", Op::Bandpass);
-    bindOp(L, "lowpass", Op::Lowpass);
-    bindOp(L, "highpass", Op::Highpass);
-    for (const auto& [op, label] : kInputs) {
-        pushSignal(L, node(L, {op}));
-        lua_setglobal(L, label);
+    for (const auto& row : optable::kInfo) {
+        if (row.binding == Binding::Function && !row.own) {
+            bindOp(L, row.op);
+            lua_setglobal(L, std::string(row.lua).c_str());
+        } else if (row.binding == Binding::Value) {
+            pushSignal(L, node(L, {row.op}));
+            lua_setglobal(L, std::string(row.lua).c_str());
+        }
     }
     lua_pushnumber(L, std::numbers::pi);
     lua_setglobal(L, "pi");

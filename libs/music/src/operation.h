@@ -137,6 +137,7 @@ struct Info {
     std::string_view display = {};  // the GUI's name, empty to show the stage label
     std::string_view local = {};    // base of the local name in an extracted voice
     Binding binding = Binding::Function;
+    std::string_view meta = {};  // an Operator's signal metamethod
     Category category = Category::Constant;
     std::uint16_t flags = 0;
     std::int8_t minArgs = 1, maxArgs = 1;  // Lua arguments, after any method receiver
@@ -147,6 +148,7 @@ struct Info {
     Family family = Family::None;
     bool live = true;  // can run in a generated live instrument
     Cost cost = Cost::Node;
+    bool own = false;  // a Function with its own Lua entry point, not compile.cpp's operation()
     std::string_view usage = {};  // hint when the Lua arity is wrong
 
     constexpr bool is(Flag f) const { return (flags & f) != 0; }
@@ -196,36 +198,37 @@ inline constexpr Info kInfo[] = {
     {.op = Op::Offset, .lua = "offset", .trace = "offset", .local = "offset", .binding = Value,
      .category = Input, .flags = kControlStage, .minArgs = 0, .maxArgs = 0, .unit = "s"},
     {.op = Op::ByKey, .lua = "by_key", .trace = "by_key", .display = "Key map", .local = "keys",
-     .category = Control, .maxArgs = 2, .usage = "use by_key({C2=0, [38]=0.25} [, fallback])"},
+     .category = Control, .maxArgs = 2, .own = true,
+     .usage = "use by_key({C2=0, [38]=0.25} [, fallback])"},
     // The operand, when wired, is a by_key map of durations.
     {.op = Op::OneShot, .lua = "oneshot", .trace = "oneshot", .display = "One-shot",
      .local = "ring", .category = Control, .flags = kControlStage, .inputs = 1,
-     .ports = one(seconds("time")), .usage = "use oneshot(seconds)"},
+     .ports = one(seconds("time")), .own = true, .usage = "use oneshot(seconds)"},
     {.op = Op::Knob, .lua = "knob", .trace = "knob", .local = "dial", .category = Control,
-     .flags = kControlStage, .minArgs = 4, .maxArgs = 4,
+     .flags = kControlStage, .minArgs = 4, .maxArgs = 4, .own = true,
      .usage = "use knob(name, initial, min, max) or control(name, initial, min, max)"},
     {.op = Op::Sample, .lua = "sample", .trace = "sample", .display = "Recording",
      .local = "recording", .category = Recording, .flags = kGenerator, .maxArgs = 2, .inputs = 1,
-     .ports = one(seconds("position")), .usage = "use sample(seconds [, channel])"},
+     .ports = one(seconds("position")), .own = true, .usage = "use sample(seconds [, channel])"},
     {.op = Op::Add, .lua = "+", .trace = "add", .display = "Sum", .local = "signal",
-     .binding = Operator, .category = Arithmetic, .flags = kSum, .minArgs = 2, .maxArgs = 2,
-     .inputs = 2, .ports = pair, .usage = kTwo},
+     .binding = Operator, .meta = "__add", .category = Arithmetic, .flags = kSum, .minArgs = 2,
+     .maxArgs = 2, .inputs = 2, .ports = pair, .usage = kTwo},
     {.op = Op::Sub, .lua = "-", .trace = "sub", .display = "Difference", .local = "signal",
-     .binding = Operator, .category = Arithmetic, .flags = kSum, .minArgs = 2, .maxArgs = 2,
-     .inputs = 2, .ports = pair, .usage = kTwo},
+     .binding = Operator, .meta = "__sub", .category = Arithmetic, .flags = kSum, .minArgs = 2,
+     .maxArgs = 2, .inputs = 2, .ports = pair, .usage = kTwo},
     {.op = Op::Mul, .lua = "*", .trace = "mul", .display = "Multiply", .local = "signal",
-     .binding = Operator, .category = Arithmetic, .minArgs = 2, .maxArgs = 2, .inputs = 2,
-     .ports = pair, .usage = kTwo},
+     .binding = Operator, .meta = "__mul", .category = Arithmetic, .minArgs = 2, .maxArgs = 2,
+     .inputs = 2, .ports = pair, .usage = kTwo},
     {.op = Op::Div, .lua = "/", .trace = "div", .display = "Divide", .local = "signal",
-     .binding = Operator, .category = Arithmetic, .minArgs = 2, .maxArgs = 2, .inputs = 2,
-     .ports = two(in, amount("divisor")), .usage = kTwo},
+     .binding = Operator, .meta = "__div", .category = Arithmetic, .minArgs = 2, .maxArgs = 2,
+     .inputs = 2, .ports = two(in, amount("divisor")), .usage = kTwo},
     {.op = Op::Pow, .lua = "^", .trace = "pow", .display = "Power", .local = "signal",
-     .binding = Operator, .category = Arithmetic, .minArgs = 2, .maxArgs = 2, .inputs = 2,
-     .ports = two(in, amount("exponent")), .usage = kTwo},
+     .binding = Operator, .meta = "__pow", .category = Arithmetic, .minArgs = 2, .maxArgs = 2,
+     .inputs = 2, .ports = two(in, amount("exponent")), .usage = kTwo},
     // Lua passes a second, dummy operand to unary metamethods.
     {.op = Op::Neg, .lua = "-", .trace = "neg", .display = "Negate", .local = "signal",
-     .binding = Operator, .category = Arithmetic, .flags = kKeepsSilence, .inputs = 1,
-     .ports = one(in)},
+     .binding = Operator, .meta = "__unm", .category = Arithmetic, .flags = kKeepsSilence,
+     .inputs = 1, .ports = one(in)},
     {.op = Op::Abs, .lua = "abs", .trace = "abs", .display = "Magnitude", .local = "signal",
      .category = Shaping, .flags = kKeepsSilence, .inputs = 1, .ports = one(in), .usage = kOne},
     {.op = Op::Sin, .lua = "sin", .trace = "sin", .local = "signal", .category = Shaping,
@@ -302,12 +305,12 @@ inline constexpr Info kInfo[] = {
     {.op = Op::Harmonics, .lua = "harmonics", .trace = "harmonics", .display = "Harmonics",
      .local = "tone", .category = Oscillator, .flags = kOsc, .minArgs = 2, .maxArgs = 2,
      .inputs = 1, .ports = one(hz("frequency")), .cost = Cost::Harmonics,
-     .usage = "use harmonics(frequency_hz, weights)"},
+     .own = true, .usage = "use harmonics(frequency_hz, weights)"},
     // A component's input names and count come from its declaration.
     {.op = Op::Component, .lua = "component", .trace = "component", .local = "processed",
      .category = Category::Component, .flags = kGenerator, .maxArgs = 4, .inputs = 4,
      .ports = {{in, other, other, other}}, .cost = Cost::Component,
-     .usage = "use local f = component [[struct Name : Processor { ... };]]"},
+     .own = true, .usage = "use local f = component [[struct Name : Processor { ... };]]"},
     {.op = Op::Pressure, .lua = "pressure", .trace = "pressure", .display = "Pressure",
      .local = "pressure", .binding = Value, .category = Input, .flags = kControlStage, .minArgs = 0,
      .maxArgs = 0},
@@ -350,6 +353,10 @@ constexpr bool consistent() {
         if (row.inputs < 0 || row.inputs > 4 || row.minArgs > row.maxArgs) return false;
         if (row.trace.empty() || row.local.empty()) return false;
         if ((row.binding == Binding::Literal) != row.lua.empty()) return false;
+        if ((row.binding == Binding::Operator) != !row.meta.empty()) return false;
+        if (row.own && row.binding != Binding::Function) return false;
+        // compile.cpp passes the hint to luaL_error as a C string.
+        if (row.binding == Binding::Function && !row.own && row.usage.empty()) return false;
         for (int slot = 0; slot < row.inputs; ++slot)
             if (row.ports[static_cast<std::size_t>(slot)].name.empty()) return false;
         if (row.pitchSlot >= row.inputs) return false;

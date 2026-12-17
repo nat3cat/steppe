@@ -1252,6 +1252,58 @@ TEST_CASE("music reuse: separate calls, noise and named instruments are never me
     CHECK(ep.voices[ep.eventVoice[7999]].original != ep.voices[ep.instruments.at("Lead")].original);
 }
 
+TEST_CASE("music signals: registry bindings keep input ids, arity hints and special cases") {
+    using music::detail::Op;
+    Rig r;
+    const auto p = r.program(
+        "local s = stereo(sine(pitch), -saw(velocity))\n"
+        "emit(bandpass(s, 800) + lowpass(noise(), 300, 2) + resonate(noise(), 440, .2) *\n"
+        "     adsr(.01, .1, .5, .2) + pan(sine(offset), t) - pressure, 0, 1)");
+    const auto& nodes = planOf(p).wiring->nodes;
+    // The pre-bound inputs come first, in Op order.
+    REQUIRE(nodes.size() > 5);
+    CHECK(nodes[0].op == Op::Time);
+    CHECK(nodes[1].op == Op::Pitch);
+    CHECK(nodes[2].op == Op::Velocity);
+    CHECK(nodes[3].op == Op::Offset);
+    CHECK(nodes[4].op == Op::Pressure);
+    const auto count = [&](Op op) {
+        return std::ranges::count(nodes, op, &music::detail::Node::op);
+    };
+    CHECK(count(Op::Neg) == 1);  // the unary minus ignores Lua's dummy operand
+    CHECK(count(Op::Stereo) >= 1);
+    CHECK(count(Op::ResonantLowpass) >= 1);
+    CHECK(std::ranges::any_of(nodes,
+                              [](const auto& n) { return n.op == Op::Bandpass && n.implicitQ; }));
+    CHECK(
+        std::ranges::any_of(nodes, [](const auto& n) { return n.op == Op::Resonate && n.d < 0; }));
+    CHECK(std::ranges::any_of(nodes, [](const auto& n) {
+        return n.op == Op::Adsr && n.x == .01 && n.y == .1 && n.z == .5 && n.w == .2;
+    }));
+    const auto error = [&](std::string_view source) {
+        return requireError(music::compile(source, r.context));
+    };
+    for (const auto& [source, message] : std::initializer_list<std::pair<const char*, const char*>>{
+             {"emit(sine(), 0, 1)", "expected one signal or number"},
+             {"emit(min(1), 0, 1)", "expected two signals or numbers"},
+             {"emit(noise(1), 0, 1)", "use noise()"},
+             {"emit(lowpass(t), 0, 1)", "use filter(signal, frequency_hz [, Q])"},
+             {"emit(stereo(t), 0, 1)", "use stereo(left, right)"},
+             {"emit(adsr(1, 1, 1), 0, 1)",
+              "use adsr(attack_seconds, decay_seconds, sustain_level, release_seconds)"},
+             {"emit(formant(1, 2), 0, 1)", "use formant(frequency_hz, centre_hz, width_hz)"},
+             {"emit(resonate(t, 1), 0, 1)",
+              "use resonate(excitation, frequency_hz, ring_seconds [, strike])"},
+         }) {
+        CAPTURE(source);
+        const auto e = error(source);
+        CHECK(e.code == "music.arguments");
+        CHECK(e.message.find(message) != std::string::npos);
+    }
+    CHECK(error("emit(stereo(stereo(t, t), t), 0, 1)").code == "music.stereo");
+    CHECK(error("emit(pan(t, stereo(t, t)), 0, 1)").code == "music.stereo");
+}
+
 TEST_CASE("music capture: rendering one signal again charges no further expansion") {
     Rig r;
     r.context.inspectOnly = true;
