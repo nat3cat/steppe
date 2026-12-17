@@ -337,6 +337,12 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         voices_.midi(m, *this);
         if (m.isPitchBend()) pitchBend_ = m.pitchBend();
         if (m.isChannelPressure()) aftertouch_ = m.pressure();
+        // MIDI poly pressure addresses all sounding notes on this port,
+        // channel and key, including notes that started with a CLAP ID.
+        if (m.isPolyPressure() && m.data[1] < 128 && m.data[2] < 128)
+            noteExpression({NoteExpression::Type::Pressure,
+                            {-1, m.port, static_cast<int16_t>(m.channel()), m.data[1]},
+                            m.pressure()});
         if (m.isController() && m.controller() >= 0 && m.controller() < 128)
             controllers_[static_cast<size_t>(m.controller())] = m.value() / 127.0;
     }

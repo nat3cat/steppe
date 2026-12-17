@@ -1135,6 +1135,85 @@ struct E : Instrument {
     near(rms(right, 16800), sine * std::sqrt(1.0 + 16.0 * down * down));
 }
 
+TEST(midi_poly_pressure_follows_the_key_and_channel_in_an_already_playing_chord) {
+    const auto d = compileText(R"(#include <supple/script.h>
+struct P : Instrument {
+    static constexpr Info info = {.name = "P", .id = "com.example.pressure", .voices = 4};
+    Param amount = percent("Amount", 0).polyModulated();
+    void startVoice(int v) {}
+    void releaseVoice(int v) { voiceFinished(v); }
+    void process(Block& io) {
+        for (int v = 0; v < voiceCount(); ++v) {
+            if (!voicePlaying(v)) continue;
+            const double id = voiceKey(v) == 60 ? (voiceChannel(v) == 0 ? .1 : .2) : .4;
+            for (int i = 0; i < io.frames; ++i) {
+                io[0][i] += id * voicePressure(v);
+                io[1][i] += id * amount.forVoice(v);
+            }
+        }
+    }
+};
+)");
+    if (!d) return;
+    using Type = EngineEvent::Type;
+    std::vector<std::pair<int, EngineEvent>> events;
+    auto note = [&](int frame, int16_t key, int16_t channel, int32_t id, bool on = true) {
+        EngineEvent e;
+        e.type = Type::Note;
+        e.note = {on ? NoteEvent::Type::On : NoteEvent::Type::Off, key, channel, 0, id, 1.0};
+        events.emplace_back(frame, e);
+    };
+    auto press = [&](int frame, MidiMessage m) {
+        EngineEvent e;
+        e.type = Type::Midi;
+        e.midi = m;
+        events.emplace_back(frame, e);
+    };
+    note(0, 60, 0, 10);
+    note(0, 60, 1, 11);
+    note(0, 61, 0, 12);
+    press(17, MidiMessage::make(0xA0, 0, 60, 127));
+    press(26, MidiMessage::make(0xD0, 0, 99));  // Channel aftertouch leaves this expression alone.
+    auto otherPort = MidiMessage::make(0xA0, 0, 61, 127);
+    otherPort.port = 1;
+    press(31, otherPort);
+    press(52, MidiMessage::make(0xA0, 1, 60, 63));
+    press(103, MidiMessage::make(0xA0, 0, 60, 0));
+    // The same note still responds to a native CLAP expression addressed by ID.
+    EngineEvent x;
+    x.type = Type::Expression;
+    x.address.noteId = 11;
+    x.expression = NoteExpression::Type::Pressure;
+    x.value = .75;
+    events.emplace_back(117, x);
+    note(134, 60, 1, 11, false);
+    note(135, 60, 1, 13);
+    press(148, MidiMessage::make(0xA0, 0, 61, 127));
+    for (int block : {23, 64, 192}) {
+        Engine engine(d);
+        engine.setProperty(0, "pressure>amount 100\n");
+        engine.activate(48000, block, 0, 2);
+        std::vector<double> left(192), right(192);
+        for (int start = 0; start < 192; start += block) {
+            double* out[] = {left.data() + start, right.data() + start};
+            const int n = std::min(block, 192 - start);
+            BlockEvents b{&events, start, n};
+            engine.process<double>(nullptr, out, n, b);
+        }
+        double direct = 0, routed = 0;
+        for (size_t i = 0; i < left.size(); ++i) {
+            double want = i >= 17 && i < 103 ? .1 : 0;
+            if (i >= 52 && i < 117) want += .2 * 63 / 127;
+            if (i >= 117 && i < 134) want += .2 * .75;
+            if (i >= 148) want += .4;
+            direct = std::max(direct, std::abs(left[i] - want));
+            routed = std::max(routed, std::abs(right[i] - want));
+        }
+        CHECK_NEAR(direct, 0.0, 1e-9);
+        CHECK_NEAR(routed, 0.0, 1e-9);
+    }
+}
+
 TEST(routes_move_a_parameter_by_their_sources_values_in_its_unit) {
     // Each voice a constant at Level (dB): what the routes do to the level
     // is what comes out.

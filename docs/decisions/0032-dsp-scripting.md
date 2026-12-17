@@ -373,6 +373,11 @@ Where the work stands, and where it departs from the text above:
   `voicePressure(v)` read the first, `param.forVoice(v)` the second, and
   the tuning expression joins `voicePitch`. An instrument declares all
   seven expressions (`noteExpressions`), so the VST3 wrapper offers them.
+  MIDI polyphonic key pressure (0xA0) updates the same pressure expression
+  on every active voice matching its port, channel and key, regardless
+  of note ID. Its value is the second data byte divided by 127. A new
+  strike starts at zero. MIDI channel pressure remains the separate
+  global `aftertouch` source.
 - Files, 2026-10-13: a script declares `AudioFile sample =
   audioFile("Sample")` or `Convolver room = impulseResponse("Room")` as a
   member, and each is a file property of the plugin (framework 1.19.0

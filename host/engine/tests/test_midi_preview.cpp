@@ -265,6 +265,48 @@ TEST_CASE_FIXTURE(PreviewRig, "midi preview: other notes are silent and each lay
     CHECK(turns(item) == Turns{"Air 0.3, Hand 0.4", ""});
 }
 
+TEST_CASE_FIXTURE(PreviewRig, "midi preview: finger pressure changes one note in a held chord") {
+    if (!fs::exists(kPlayer)) return;
+    const auto lead =
+        run("music.write",
+            Value::object({{"track", made["track"]}, {"position", 4}, {"length", 4}, {"source", R"(
+note(0,62,3,90)
+note(0,66,3,90)
+midi_control({kind="poly",beat=1,number=66,value=127})
+midi_control({kind="poly",beat=2,number=66,value=0})
+)"}}))["item"];
+    run("scene.add", Value::object({{"name", "Held"}}));
+    const auto clip = run("clip.add", Value::object({{"track", made["track"]},
+                                                     {"scene", "sc_1"},
+                                                     {"item", lead},
+                                                     {"pooled", true}}))["clip"];
+    for (auto owner : {lead, clip}) {
+        const auto d = hear(select(owner, {0}));
+        const auto upper = hear(select(owner, {1}));
+        CHECK(peakOf(d) > .02);
+        CHECK(peakOf(upper) > .02);
+        run("fx.patch.merge",
+            Value::object(
+                {{"fx", made["fx"]},
+                 {"patch",
+                  Value::object(
+                      {{"routes",
+                        Value::object({{"pressure>lip", Value::object({{"amount", .7}})}})}})}}));
+        CHECK(d == hear(select(owner, {0})));
+        const auto raised = hear(select(owner, {1}));
+        REQUIRE(raised.front().size() == upper.front().size());
+        REQUIRE(raised.front().size() >= 72000);
+        double delta[3] = {};
+        for (std::size_t i = 0; i < 72000; ++i)
+            delta[i / 24000] = std::max(
+                delta[i / 24000], std::abs(double(raised.front()[i]) - double(upper.front()[i])));
+        CHECK(delta[0] < 1e-6);
+        CHECK(delta[1] > .05);
+        CHECK(delta[2] < 1e-6);
+        run("history.undo");
+    }
+}
+
 TEST_CASE_FIXTURE(PreviewRig, "midi preview: a pooled launcher clip tries its item's words") {
     if (!fs::exists(kPlayer)) return;
     run("scene.add", Value::object({{"name", "Verse"}}));

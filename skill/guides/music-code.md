@@ -786,6 +786,22 @@ controller changes. Compare its size with `midi_controls`.
   controller changes fit, counting both ends of each pedal and the
   steps in every swell. For a dense passage split the performance.
 
+Try two held notes on a Script Player with a `pressure` route to a
+knob. Press just the upper one for a beat.
+
+```lua
+note(0, 62, 3, 90)
+note(0, 66, 3, 90)
+midi_control({kind="poly", beat=1, number=66, value=110})
+midi_control({kind="poly", beat=2, number=66, value=0})
+```
+
+Use `mix:true` to hear the player. The number is the sounding MIDI key.
+Put the first point after the attack. At the same tick Steppe sends
+controllers first, then starts the new note at zero pressure. A key's
+lane also affects unisons on the same channel. For pressure across the
+chord, send `kind="pressure"` without a number and route `aftertouch`.
+
 ## Answer a MIDI performance
 
 Select a MIDI item and choose **Answer with music code…**. In **After

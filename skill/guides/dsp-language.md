@@ -422,6 +422,11 @@ octave), `random` (new for each note), `pressure` and `slide` (the note's
 pressure and brightness expressions) per voice, and `modwheel`, `breath`,
 `expression` (CC 11), `aftertouch` and `pitchbend` for all voices.
 
+MIDI polyphonic key pressure reaches both `voicePressure(v)` and the
+`pressure` source. A value of 127 gives 1 on all voices already sounding
+on that port, channel and key. New notes start at zero. For a keyboard
+that sends one pressure value for the whole chord, route `aftertouch`.
+
 Routes move a parameter marked `.modulated()` (from global sources) or, in
 an instrument, `.polyModulated()` (from any source). The audio code reads
 the moved value where it uses it: `p.forVoice(v)` for a voice, `p.routed(i)`
