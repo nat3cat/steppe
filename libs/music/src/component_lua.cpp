@@ -11,6 +11,7 @@
 #include <optional>
 
 #include "buffer.h"
+#include "delay_pool.h"
 
 namespace supple::music::detail {
 namespace {
@@ -143,11 +144,23 @@ int processBuffers(lua_State* L) {
         if (!in.shape) in.shape = d;
     }
     const std::size_t frames = in.shape->size();
+    // Its delays get the lanes a voice of this component alone would, checked
+    // before anything is allocated for them.
+    if (!c.delays.empty())
+        if (auto ok = checkDelayLayout(c.delays); !ok)
+            return bufferError(L, ok.error().code.c_str(), c.name + ": " + ok.error().message,
+                               ok.error().hint.c_str());
+    const double rate = in.shape->rate;
     // Per frame: every instruction, every field written back, every input
-    // gathered and the output stored.
-    const double perFrame =
-        static_cast<double>(c.instructionCount() + c.fields.size() + c.inputs.size() + 1);
-    admitBuffer(L, perFrame * static_cast<double>(frames), 8. * static_cast<double>(frames));
+    // gathered and the output stored, and each delay's read and push, which
+    // costs about what a voice charges for it (componentWork). Memory: the
+    // result and the delay lanes.
+    const double perFrame = static_cast<double>(c.instructionCount() + c.fields.size() +
+                                                c.inputs.size() + 1 + 4 * c.delays.size());
+    const double delayBytes =
+        c.delays.empty() ? 0. : static_cast<double>(delayScratchBytes(c.delays, rate));
+    admitBuffer(L, perFrame * static_cast<double>(frames),
+                8. * static_cast<double>(frames) + delayBytes);
     auto& b = builder(L);
     return produceBuffer(L, c.name.c_str(), [&] {
         auto out = newBuffer(L, frames, in.shape->rate);
@@ -156,13 +169,26 @@ int processBuffers(lua_State* L) {
         c.reset(fields);
         std::array<double, Component::kMaxInputs> now{};
         const std::span<const double> inputs(now.data(), c.inputs.size());
-        const double rate = in.shape->rate;
+        // Fresh delay memory on every call, like the fields.
+        DelayNote delays;
+        Component::DelayLanes lanes;
+        if (!c.delays.empty()) {
+            delays.prepare(c.delays, rate);
+            lanes.context = &delays;
+            lanes.read = [](void* note, std::size_t lane, double samples) noexcept {
+                return static_cast<DelayNote*>(note)->read(static_cast<int>(lane), samples);
+            };
+            lanes.push = [](void* note, std::size_t lane, double x) noexcept {
+                static_cast<DelayNote*>(note)->push(static_cast<int>(lane), x);
+            };
+        }
+        const auto* use = c.delays.empty() ? nullptr : &lanes;
         for (std::size_t i = 0; i < frames; ++i) {
             if (i % kCancelStride == kCancelStride - 1 && b.cancelled && b.cancelled())
                 bufferError(L, "job.cancelled", "music buffer work cancelled", "retry when ready");
             for (int k = 0; k < count; ++k)
                 now[k] = in.data[k] ? in.data[k]->values[i] : in.scalar[k];
-            out->values[i] = c.step(fields, inputs, rate);
+            out->values[i] = c.step(fields, inputs, rate, use);
         }
         return out;
     });

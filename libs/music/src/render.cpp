@@ -102,6 +102,11 @@ struct Player {
     std::vector<Block> values;
     // Each component use keeps its fields here, from State::memory onwards.
     std::vector<double> fields;
+    // The note's delay memory (delay_pool.h), laid out by delayLayout(): a
+    // component use's lanes start at State::second. Laid out again only
+    // when the layout changes; every note starts it afresh by age.
+    DelayNote delays;
+    std::vector<double> delayStages;
     std::int64_t offset = 0, gate = 0;
     const double rate;
 
@@ -253,9 +258,19 @@ struct Player {
                 const std::array<int, Node::kInputs> from = n.inputs();
                 const auto inputs = c.inputs.size();
                 std::array<double, Node::kInputs> in{};
+                Component::DelayLanes lanes;
+                lanes.context = &delays;
+                lanes.read = [](void* note, std::size_t lane, double samples) noexcept {
+                    return static_cast<DelayNote*>(note)->read(static_cast<int>(lane), samples);
+                };
+                lanes.push = [](void* note, std::size_t lane, double x) noexcept {
+                    static_cast<DelayNote*>(note)->push(static_cast<int>(lane), x);
+                };
+                lanes.base = static_cast<std::size_t>(state.second);
+                const auto* use = c.delays.empty() ? nullptr : &lanes;
                 map([&](int i) {
                     for (std::size_t k = 0; k < inputs; ++k) in[k] = values[from[k]][i];
-                    return c.step(own, std::span(in.data(), inputs), rate);
+                    return c.step(own, std::span(in.data(), inputs), rate, use);
                 });
                 break;
             }
@@ -417,13 +432,28 @@ struct Player {
         const auto r = root.op == Op::Stereo ? root.b : mono;
         states.assign(nodes.size(), {});
         values.resize(nodes.size());
-        // Every note starts each component use from its declared fields.
+        // Every note starts each component use from its declared fields,
+        // and its delay lanes from silence.
         fields.clear();
+        std::size_t lane = 0;
         for (size_t j = 0; j < nodes.size(); ++j) {
             if (nodes[j].op != Op::Component) continue;
             const auto& c = plan.components[static_cast<std::size_t>(nodes[j].x)];
             states[j].memory = static_cast<double>(fields.size());
+            states[j].second = static_cast<double>(lane);
+            lane += c.delays.size();
             fields.insert(fields.end(), c.init.begin(), c.init.end());
+        }
+        if (lane > 0) {
+            auto layout = delayLayout(plan, nodes);
+            // Compilation admitted the voice; refuse rather than assume.
+            if (auto ok = checkDelayLayout(layout); !ok)
+                return Error(ok.error()).at("/source").withLoc({event.line, 1});
+            if (layout != delayStages) {
+                delays.prepare(layout, rate);
+                delayStages = std::move(layout);
+            }
+            delays.start();
         }
         // Keep a hit stable when an earlier note or a tonal partial is added.
         std::uint64_t noise = 0;
@@ -652,14 +682,22 @@ int renderBuffer(lua_State* L) {
         return bufferError(L, "music.offset", "the voice does not use offset",
                            "try sample(offset + t)");
     const bool stereo = voice.nodes.back().op == Op::Stereo;
-    // The player's scratch: one block per node, its state and component fields.
+    // Delays are checked before anything is allocated for them.
+    const auto layout = delayLayout(b.plan, voice);
+    if (!layout.empty())
+        if (auto ok = checkDelayLayout(layout); !ok)
+            return bufferError(L, ok.error().code.c_str(), ok.error().message,
+                               ok.error().hint.c_str());
+    // The player's scratch: one block per node, its state, component fields
+    // and the note's delay memory.
     std::size_t fields = 0;
     for (const auto& n : voice.nodes)
         if (n.op == Op::Component)
             fields += b.plan.components[static_cast<std::size_t>(n.x)].init.size();
     const double scratch =
         static_cast<double>(voice.nodes.size()) * (sizeof(Block) + sizeof(State)) +
-        static_cast<double>(fields) * sizeof(double);
+        static_cast<double>(fields) * sizeof(double) +
+        (layout.empty() ? 0. : static_cast<double>(delayScratchBytes(layout, rate)));
     const double result = (stereo ? 2. : 1.) * static_cast<double>(frames) * sizeof(double);
     admitBuffer(L, static_cast<double>(frames) * static_cast<double>(voice.work), result + scratch);
 

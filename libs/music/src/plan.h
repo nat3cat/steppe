@@ -6,6 +6,7 @@
 #include <array>
 #include <bitset>
 #include "component.h"
+#include "delay_pool.h"
 #include "operation.h"
 
 namespace supple::music::detail {
@@ -48,10 +49,12 @@ inline std::size_t workPerFrame(const std::vector<Node>& nodes) {
 }
 
 // A component costs one node plus a quarter node for each instruction and
-// state field it steps per sample. The largest costs 37 nodes, a little
-// more than a 64-harmonic series.
+// state field it steps per sample, and one node more for each delay call:
+// a delay reads two neighbouring samples, interpolates and pushes, about
+// the work of a one-pole filter. A component without delays costs what it
+// always did. The largest costs 45 nodes.
 inline int componentWork(const Component& c) {
-    return static_cast<int>((c.instructionCount() + c.fields.size() + 3) / 4);
+    return static_cast<int>((c.instructionCount() + c.fields.size() + 3) / 4 + c.delays.size());
 }
 inline constexpr std::size_t kMaxComponents = 16;
 
@@ -137,6 +140,32 @@ struct Plan {
     double echoTime = 0, echoFeedback = 0, echoWet = 0;
     double roomTime = 0, roomWet = 0;
 };
+
+// The delay stages of a voice (delay_pool.h): every delay lane of every
+// component node, in node order and, within a node, in the component's lane
+// order. The lanes of node j start after those of the component nodes before
+// it, so each use, and each side of a stereo voice that does not share the
+// node, has lanes of its own. The offline player and the live pool both lay
+// a voice out from this. Empty for a voice without delays.
+inline std::vector<double> delayLayout(const Plan& plan, const std::vector<Node>& nodes) {
+    std::vector<double> seconds;
+    for (const auto& n : nodes)
+        if (n.op == Op::Component) {
+            const auto& c = plan.components[static_cast<std::size_t>(n.x)];
+            seconds.insert(seconds.end(), c.delays.begin(), c.delays.end());
+        }
+    return seconds;
+}
+inline std::vector<double> delayLayout(const Plan& plan, const Voice& voice) {
+    return delayLayout(plan, voice.nodes);
+}
+// Admits a voice's delays before any delay memory is allocated: a voice
+// without delays always passes; otherwise checkDelayLayout() decides.
+inline Result<void> checkVoiceDelays(const Plan& plan, const Voice& voice) {
+    const auto seconds = delayLayout(plan, voice);
+    if (seconds.empty()) return {};
+    return checkDelayLayout(seconds);
+}
 
 // A proposed source edit must preserve the performance settings. Check
 // events and wiring separately for the particular edit. The source hash

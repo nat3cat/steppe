@@ -534,3 +534,212 @@ TEST_CASE("music component: a long run over a buffer can be cancelled") {
     CHECK(e.message.find("music buffer work cancelled") != std::string::npos);
     CHECK(music::detail::liveBufferBytes() == 0);
 }
+
+namespace {
+// y = in + 0.5 y[375 samples ago] at 48 kHz: 2^-7 s is exactly 375 frames.
+const std::string kComb =
+    "local comb = component [[\n"
+    "struct Comb : Processor {\n"
+    "    double y = 0;\n"
+    "    double process(double in) {\n"
+    "        y = in + 0.5 * delay(y, 0.0078125, 0.01);\n"
+    "        return y;\n"
+    "    }\n"
+    "};]]\n";
+// A modulated feed-forward delay: fractional taps every sample.
+const std::string kWobble =
+    "local wobble = component [[\n"
+    "struct Wobble : Processor {\n"
+    "    double process(double in, double s) { return in - delay(in, s, 0.02); }\n"
+    "};]]\n";
+// One lane of the longest allowed delay.
+const std::string kLong =
+    "local long = component [[\n"
+    "struct Long : Processor {\n"
+    "    double process(double in) { return delay(in, 0.1, 0.25); }\n"
+    "};]]\n";
+
+// Element-wise sum of renders in the order the score mixes them; a shorter
+// render reads as silence past its end.
+audio::AudioData mixed(const std::vector<audio::AudioData>& parts, std::size_t frames) {
+    audio::AudioData out;
+    out.sampleRate = parts.front().sampleRate;
+    out.channels.assign(2, std::vector<float>(frames, 0.f));
+    for (const auto& p : parts)
+        for (std::size_t c = 0; c < 2; ++c)
+            for (std::size_t i = 0; i < std::min(frames, p.channels[c].size()); ++i)
+                out.channels[c][i] += p.channels[c][i];
+    return out;
+}
+}  // namespace
+
+TEST_CASE("music component delay: feedback is exact across blocks, in voices and over buffers") {
+    DataRig rig;
+    const auto program = rig.program(kComb + R"(
+        local x = buffer.render(saw(220), 0.03)
+        local y = buffer.render(comb(saw(220)), 0.03)
+        report("x", x:table())
+        report("voice", y:table())
+        -- Every call starts with empty lanes.
+        report("same", (buffer.render(comb(saw(220)), 0.03) - y):abs():max(),
+               (comb(x) - y):abs():max(), (comb(x) - y):abs():max())
+    )");
+    const auto x = reported(program, "x");
+    REQUIRE(x.size() == 1440);  // five 256-frame blocks and three echoes
+    std::vector<double> y(x.size());
+    for (std::size_t n = 0; n < x.size(); ++n) y[n] = x[n] + 0.5 * (n >= 376 ? y[n - 376] : 0.0);
+    CHECK(reported(program, "voice") == y);
+    CHECK(reported(program, "same") == std::vector<double>{0, 0, 0});
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+TEST_CASE("music component delay: fractional taps match between a voice and a buffer") {
+    DataRig rig;
+    const auto program = rig.program(kWobble + R"(
+        local x = buffer.render(saw(220), 0.1)
+        local s = buffer.render(0.005 + 0.004 * sine(3), 0.1)
+        local y = buffer.render(wobble(saw(220), 0.005 + 0.004 * sine(3)), 0.1)
+        report("same", (wobble(x, s) - y):abs():max(), 0)
+        -- The delayed copy is heard once the lane has filled.
+        report("heard", (y - x):sub(1000, #x):abs():max(), 0)
+    )");
+    CHECK(reported(program, "same") == std::vector<double>{0, 0});
+    CHECK(reported(program, "heard").at(0) > .01);
+}
+
+TEST_CASE("music component delay: each stereo side and each use has lanes of its own") {
+    DataRig rig;
+    const auto program = rig.program(kComb + R"(
+        local l, r = buffer.render(comb(stereo(saw(220), saw(330))), 0.03)
+        local left = buffer.render(comb(saw(220)), 0.03)
+        local right = buffer.render(comb(saw(330)), 0.03)
+        local both = buffer.render(comb(saw(220)) + comb(saw(330)), 0.03)
+        report("same", (l - left):abs():max(), (r - right):abs():max(),
+               (both - (left + right)):abs():max())
+        report("loud", left:abs():max(), right:abs():max())
+    )");
+    CHECK(reported(program, "same") == std::vector<double>{0, 0, 0});
+    for (double loud : reported(program, "loud")) CHECK(loud > .5);
+}
+
+TEST_CASE("music component delay: every note and key press starts its lanes afresh") {
+    Rig rig;
+    // Layouts differ between the voices, so the player lays the memory out
+    // again between notes; the third note must not hear the first.
+    const std::string voices = kComb + kLong +
+                               "local a = comb(saw(220)) * .2\n"
+                               "local b = long(saw(330)) * .2\n";
+    const auto full = rig.render(voices + "emit(a, 0, 1) emit(b, 1, 1) emit(a, 2, 1)");
+    const auto first = rig.render(voices + "emit(a, 0, 1)");
+    const auto second = rig.render(voices + "emit(b, 1, 1)");
+    const auto third = rig.render(voices + "emit(a, 2, 1)");
+    CHECK(peak(first) > .01);
+    CHECK(peak(second) > .01);
+    CHECK(furthest(full, mixed({first, second, third}, full.channels[0].size())) == 0);
+
+    const auto program = rig.program(kComb +
+                                     "local v = instrument('Comb', comb(saw(pitch)) * .2)\n"
+                                     "play(v, 0, 60, 1) play(v, .5, 60, 1)");
+    const auto one = requireValue(music::renderEvent(program, 0));
+    const auto two = requireValue(music::renderEvent(program, 1));
+    CHECK(peak(one) > .01);
+    CHECK(one.channels == two.channels);
+    const auto key = requireValue(music::renderKey(program, {60, "Comb", 1, .2}));
+    const auto again = requireValue(music::renderKey(program, {60, "Comb", 1, .2}));
+    CHECK(key.channels == again.channels);
+}
+
+TEST_CASE("music component delay: a voice's layout is the node-ordered concatenation") {
+    Rig rig;
+    const auto c = requireValue(music::detail::parseComponent(componentText(kComb)));
+    const auto w = requireValue(music::detail::parseComponent(componentText(kWobble)));
+    music::detail::Plan plan;
+    plan.components = {c, w};
+    music::detail::Voice voice;
+    using music::detail::Node;
+    using music::detail::Op;
+    voice.nodes = {Node{Op::Number}, Node{Op::Component}, Node{Op::Saw}, Node{Op::Component},
+                   Node{Op::Component}};
+    voice.nodes[1].x = 1;
+    voice.nodes[3].x = 0;
+    voice.nodes[4].x = 1;
+    CHECK(music::detail::delayLayout(plan, voice) == std::vector<double>{.02, .01, .02});
+    CHECK(music::detail::checkVoiceDelays(plan, voice).ok());
+    voice.nodes = {Node{Op::Number}, Node{Op::Saw}};
+    CHECK(music::detail::delayLayout(plan, voice).empty());
+    CHECK(music::detail::checkVoiceDelays(plan, voice).ok());
+}
+
+TEST_CASE("music component delay: invalid layouts are refused before any memory") {
+    Rig rig;
+    DataRig data;
+    // Two lanes of 0.25 s need 192002 samples at 384 kHz; 131072 fit.
+    const auto pair = data.error(kLong + "buffer.render(long(saw(220)) + long(saw(330)), 0.1)");
+    CHECK(pair.code == "music.limit");
+    CHECK(pair.message.find("192002") != std::string::npos);
+    CHECK_FALSE(pair.hint.empty());
+    CHECK(music::detail::liveBufferBytes() == 0);
+    // One lane fits.
+    CHECK(data.program(kLong + "report('n', #buffer.render(long(saw(220)), 0.1))")
+              .score()
+              .events.empty());
+
+    // A scored voice is refused at compilation, before anything plays.
+    const auto e = refused(rig, kLong + "emit(long(saw(220)) + long(saw(330)), 0, 1)");
+    CHECK(e.code == "music.limit");
+    CHECK(e.message.find("192002") != std::string::npos);
+
+    // More than 64 stages, however short.
+    const std::string eight =
+        "local eight = component [[struct Eight : Processor { double process(double in) { return "
+        "delay(in, 0, 0.0001) + delay(in, 0, 0.0001) + delay(in, 0, 0.0001) + "
+        "delay(in, 0, 0.0001) + delay(in, 0, 0.0001) + delay(in, 0, 0.0001) + "
+        "delay(in, 0, 0.0001) + delay(in, 0, 0.0001); } };]]\n"
+        "local sum = 0\n"
+        "for i = 1, 9 do sum = sum + eight(saw(100 * i)) end\n";
+    const auto stages = data.error(eight + "buffer.render(sum, 0.01)");
+    CHECK(stages.code == "music.limit");
+    CHECK(stages.message.find("72 delay stages") != std::string::npos);
+    CHECK(music::detail::liveBufferBytes() == 0);
+
+    // Over buffers, a component's own lanes must fit one voice.
+    const auto twice = data.error(
+        "local two = component [[struct Two : Processor { double process(double in) { return "
+        "delay(in, 0.1, 0.25) + delay(in, 0.1, 0.25); } };]]\n"
+        "report('n', #two(buffer.ones(16)))");
+    CHECK(twice.code == "music.limit");
+    CHECK(twice.message.find("Two: ") != std::string::npos);
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+TEST_CASE("music component delay: work and memory charge each delay") {
+    // A delay costs one node in a voice; a component without one costs
+    // exactly what it did before delays existed.
+    const auto onePole = requireValue(music::detail::parseComponent(componentText(kOnePole)));
+    CHECK(music::detail::componentWork(onePole) ==
+          static_cast<int>((onePole.instructionCount() + onePole.fields.size() + 3) / 4));
+    const auto comb = requireValue(music::detail::parseComponent(componentText(kComb)));
+    CHECK(music::detail::componentWork(comb) ==
+          static_cast<int>((comb.instructionCount() + comb.fields.size() + 3) / 4) + 1);
+
+    // Over buffers, each delay adds four units per frame to the step.
+    DataRig rig;
+    const std::string setup = kComb + "local x = buffer.ones(4097)\n";
+    const auto before = rig.program(setup + "report('n', #x)").score().bufferStats.work;
+    const auto after =
+        rig.program(setup + "local y = comb(x) report('n', #y)").score().bufferStats.work;
+    const auto perFrame = comb.instructionCount() + comb.fields.size() + comb.inputs.size() + 1 + 4;
+    CHECK(after - before == perFrame * 4097 + 16);
+
+    // The lanes count against the memory buffers may hold at once: at
+    // 768 kHz one 0.25 s lane is 1.5 MB, which tips an input sized to fit
+    // at 48 kHz over 128 MiB.
+    constexpr std::int64_t kFrames = 8338608;
+    const std::string large = kLong + "local x = buffer.ones(" + std::to_string(kFrames) + ")";
+    const auto tight = rig.error(large + ":with_rate(768000)\nreport('n', #long(x))");
+    CHECK(tight.code == "music.limit");
+    CHECK(tight.message.find("128 MiB") != std::string::npos);
+    CHECK(music::detail::liveBufferBytes() == 0);
+    CHECK(reported(rig.program(large + "\nreport('n', #long(x), 0)"), "n") ==
+          std::vector<double>{double(kFrames), 0});
+}
