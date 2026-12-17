@@ -540,7 +540,9 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
                          "choose a continuous lane with a known range and a base curve");
     }
     // Background and Extended hold their Lua heap and buffer memory from the
-    // shared pool for the whole evaluation. Interactive takes nothing.
+    // shared pool for the whole evaluation, then keep only the played
+    // buffers' bytes for as long as the plan can play them. Interactive
+    // takes nothing.
     const auto& limits = budgetFor(c.profile);
     auto reserved = Reservation::take(limits.compileBytes(), "evaluating this score");
     if (!reserved) return std::move(reserved).error();
@@ -648,6 +650,10 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
             .withLoc({first.line, 1});
     }
     b.plan.wiring = std::make_shared<const Wiring>(Wiring{std::move(b.nodes), sha256Hex(source)});
+    // Played buffers outlive the evaluation: their bytes move into shares
+    // owned with the buffers, and the rest of the reservation returns once
+    // the Lua state has closed.
+    SUPPLE_TRY(holdPlayedBuffers(b.plan.buffers, *reserved));
     return std::move(b.plan);
 }
 

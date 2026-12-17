@@ -8,9 +8,13 @@
 #include <supple/test/result.h>
 #include <algorithm>
 #include <array>
+#include <functional>
+#include <optional>
 #include <string>
 
 #include "../src/budget.h"
+#include "../src/observer.h"
+#include "../src/plan.h"
 
 using namespace supple;
 
@@ -209,5 +213,144 @@ TEST_CASE("music profiles: background work shares one memory pool and reports mu
     CHECK(requireError(music::detail::Reservation::take(music::kProfilePoolBytes + 1, "it")).code ==
           "music.limit");
     CHECK(music::detail::reservedBytes() == 0);
+}
+
+// A 1,000,000-value buffer played by the note, and a 2,000,000-value one
+// that is garbage by the end of the score.
+constexpr auto kPlayed = R"(
+local ir = buffer.zeros(1000000)
+local scrap = buffer.ones(2000000):sum()
+play(ir:play(t) + sine(pitch)*decay(.2), 0, 'A4', 1)
+play(ir:play(t*.5), 1, 'A4', 1)
+)";
+constexpr std::size_t kPlayedBytes = 1000000 * sizeof(double);
+
+TEST_CASE("music profiles: played buffers stay reserved for as long as a plan can play them") {
+    Rig r;
+    using P = music::Profile;
+    using music::detail::reservedBytes;
+    REQUIRE(reservedBytes() == 0);
+    std::optional<music::Program> program = requireValue(r.compile(kPlayed, P::Background));
+    // The evaluation's share shrinks to exactly the one played buffer: the
+    // garbage and the Lua heap are returned, and a buffer played by two
+    // notes counts once.
+    CHECK(program->score().buffers.size() == 1);
+    CHECK(reservedBytes() == kPlayedBytes);
+    CHECK(music::detail::liveBufferBytes() == static_cast<std::int64_t>(kPlayedBytes));
+    // Rendering reserves its own memory beside the buffer and returns it.
+    CHECK(requireValue(music::render(*program)).frames() == 96000);
+    CHECK(reservedBytes() == kPlayedBytes);
+    // The held bytes count against other work in the pool.
+    {
+        const auto busy = requireError(music::detail::Reservation::take(
+            music::kProfilePoolBytes - kPlayedBytes + 1, "another job"));
+        CHECK(busy.code == "music.busy");
+        auto fits = requireValue(music::detail::Reservation::take(
+            music::kProfilePoolBytes - kPlayedBytes, "another job"));
+        CHECK(reservedBytes() == music::kProfilePoolBytes);
+    }
+    CHECK(reservedBytes() == kPlayedBytes);
+
+    // Copies of the program, of its plan and of the buffer list share the
+    // one reservation, which returns only with the last of them.
+    std::optional<music::Program> copy = *program;
+    std::optional<music::detail::Plan> plan = music::detail::Inspector::plan(*program);
+    auto buffers = plan->buffers;
+    REQUIRE(buffers.size() == 1);
+    CHECK(buffers[0]->bytes == kPlayedBytes);
+    CHECK(reservedBytes() == kPlayedBytes);
+    program.reset();
+    CHECK(reservedBytes() == kPlayedBytes);
+    copy.reset();
+    CHECK(reservedBytes() == kPlayedBytes);
+    plan.reset();
+    CHECK(reservedBytes() == kPlayedBytes);
+    CHECK(music::detail::liveBufferBytes() == static_cast<std::int64_t>(kPlayedBytes));
+    buffers.clear();
+    CHECK(reservedBytes() == 0);
+    CHECK(music::detail::liveBufferBytes() == 0);
+
+    // A plan made for one note, as renderEvent and renderKey make, holds it
+    // too while it renders.
+    program = requireValue(r.compile(kPlayed, P::Extended));
+    CHECK(reservedBytes() == kPlayedBytes);
+    CHECK(requireValue(music::renderEvent(*program, 1)).frames() > 0);
+    CHECK(reservedBytes() == kPlayedBytes);
+    program.reset();
+    CHECK(reservedBytes() == 0);
+
+    // Interactive never touches the pool, played buffers included.
+    program = requireValue(r.compile(kPlayed, P::Interactive));
+    CHECK(program->score().buffers.size() == 1);
+    CHECK(reservedBytes() == 0);
+    program.reset();
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+TEST_CASE("music profiles: an evaluation that fails or is cancelled keeps no buffer bytes") {
+    Rig r;
+    using P = music::Profile;
+    using music::detail::reservedBytes;
+    // Refused after the buffer was played.
+    r.context.length = 1000;  // 500 s
+    const auto longer = requireError(r.compile(kPlayed, P::Background));
+    CHECK(longer.code == "music.length");
+    CHECK(reservedBytes() == 0);
+    CHECK(music::detail::liveBufferBytes() == 0);
+    r.context.length = 4;
+
+    // Cancelled after the buffer was played, while more buffer work runs.
+    const std::string later =
+        std::string(kPlayed) + "local x = buffer.zeros(10) for i = 1, 100 do x = x + 1 end\n";
+    int calls = 0, total = 0;
+    const std::function<bool()> count = [&] {
+        ++total;
+        return false;
+    };
+    {
+        auto c = r.context;
+        c.profile = P::Background;
+        const auto finished = requireValue(music::compile(later, c, count));
+        CHECK(reservedBytes() == kPlayedBytes);
+    }
+    CHECK(reservedBytes() == 0);
+    REQUIRE(total > 20);
+    for (const int at : {total / 2, total - 1}) {
+        calls = 0;
+        const std::function<bool()> stop = [&] { return ++calls > at; };
+        auto c = r.context;
+        c.profile = P::Background;
+        const auto e = requireError(music::compile(later, c, stop));
+        CHECK(e.code == "job.cancelled");
+        CHECK(reservedBytes() == 0);
+        CHECK(music::detail::liveBufferBytes() == 0);
+    }
+
+    // The pool's fail-fast refusal is unchanged with buffers in the score.
+    {
+        auto held = requireValue(
+            music::detail::Reservation::take(music::kProfilePoolBytes - 1024, "another job"));
+        CHECK(requireError(r.compile(kPlayed, P::Background)).code == "music.busy");
+    }
+    CHECK(reservedBytes() == 0);
+}
+
+TEST_CASE("music profiles: a reservation splits without touching the pool") {
+    using music::detail::Reservation;
+    using music::detail::reservedBytes;
+    auto whole = requireValue(Reservation::take(1000, "it"));
+    auto part = whole.split(300);
+    CHECK(part.bytes() == 300);
+    CHECK(whole.bytes() == 700);
+    CHECK(reservedBytes() == 1000);
+    auto rest = whole.split(5000);  // at most what is held
+    CHECK(rest.bytes() == 700);
+    CHECK(whole.bytes() == 0);
+    CHECK(Reservation().split(10).bytes() == 0);
+    CHECK(reservedBytes() == 1000);
+    part = Reservation();
+    CHECK(reservedBytes() == 700);
+    rest = Reservation();
+    CHECK(reservedBytes() == 0);
 }
 }  // namespace

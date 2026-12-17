@@ -23,6 +23,10 @@ class Reservation {
     Reservation& operator=(const Reservation&) = delete;
     ~Reservation();
     std::size_t bytes() const { return bytes_; }
+    // Moves `bytes` (at most bytes()) of this share into a new one without
+    // touching the pool, so the moved bytes stay held throughout and are
+    // never counted twice.
+    Reservation split(std::size_t bytes);
 
   private:
     explicit Reservation(std::size_t bytes) : bytes_(bytes) {}

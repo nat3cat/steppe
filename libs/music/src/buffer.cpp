@@ -32,6 +32,40 @@ std::atomic<std::int64_t> allBytes{0};
 
 std::int64_t liveBufferBytes() { return allBytes.load(); }
 
+namespace {
+// Owns a played buffer and its pool share. Members are destroyed in reverse
+// order, so the values are freed before the bytes return to the pool.
+struct Held {
+    Reservation share, extra;
+    std::shared_ptr<const BufferData> data;
+};
+}  // namespace
+
+Status holdPlayedBuffers(std::vector<std::shared_ptr<const BufferData>>& buffers,
+                         Reservation& evaluation) {
+    if (!evaluation.bytes()) return {};
+    // Take every shortfall before changing anything, so a refusal leaves the
+    // plan as it was. admitBuffer keeps live bytes, and so the played ones,
+    // within the evaluation's share; the shortfall is a guard.
+    std::size_t total = 0;
+    for (const auto& d : buffers) total += d->bytes;
+    Reservation extra;
+    if (total > evaluation.bytes()) {
+        auto taken = Reservation::take(total - evaluation.bytes(), "keeping played buffers");
+        if (!taken) return std::move(taken).error();
+        extra = std::move(*taken);
+    }
+    for (auto& d : buffers) {
+        auto held = std::make_shared<Held>();
+        held->share = evaluation.split(d->bytes);
+        if (held->share.bytes() < d->bytes)
+            held->extra = extra.split(d->bytes - held->share.bytes());
+        held->data = std::move(d);
+        d = std::shared_ptr<const BufferData>(held, held->data.get());
+    }
+    return {};
+}
+
 BufferData::BufferData(std::size_t count, double sampleRate, bool isComplex,
                        std::shared_ptr<BufferLedger> account)
     : values(isComplex ? 2 * count : count),

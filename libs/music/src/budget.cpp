@@ -78,6 +78,12 @@ Reservation& Reservation::operator=(Reservation&& other) noexcept {
     return *this;
 }
 
+Reservation Reservation::split(std::size_t bytes) {
+    bytes = std::min(bytes, bytes_);
+    bytes_ -= bytes;
+    return Reservation(bytes);
+}
+
 Reservation::~Reservation() {
     if (bytes_) pool.fetch_sub(bytes_, std::memory_order_relaxed);
 }
