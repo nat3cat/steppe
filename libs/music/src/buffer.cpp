@@ -1564,6 +1564,8 @@ void method(lua_State* L, const char* key, lua_CFunction fn, lua_Integer upvalue
 
 void bindBuffers(lua_State* L) {
     lua_newtable(L);  // namespace
+    lua_pushcfunction(L, guarded<renderBuffer>);
+    lua_setfield(L, -2, "render");
     lua_newtable(L);  // methods
     method(L, "zeros", guarded<constant>, 0);
     method(L, "ones", guarded<constant>, 1);

@@ -17,6 +17,8 @@
 
 namespace supple::music::detail {
 
+int renderBuffer(lua_State* L);
+
 // The buffer at `index`, or nullptr when it is not a buffer.
 const BufferData* toBuffer(lua_State* L, int index);
 // The buffer at `index`; raises music.arguments, or music.buffer for a signal.
