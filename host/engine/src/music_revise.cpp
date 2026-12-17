@@ -10,6 +10,7 @@
 #include <set>
 
 #include "music_automation.h"
+#include "music_hash.h"
 
 namespace supple::engine::music_code {
 namespace {
@@ -27,9 +28,7 @@ struct Change {
 };
 
 auto changeSchema() {
-    auto guard = [](const char* text) {
-        return schema::string().pattern("^sha256:[a-f0-9]{64}$", text);
-    };
+    auto guard = [](const char* text) { return hashArg(text); };
     auto target =
         schema::object<Target>("music_score_ref")
             .field("item", &Target::item, idArg("it", "The generated active take of this item."))

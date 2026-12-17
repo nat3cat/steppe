@@ -11,8 +11,8 @@
 #include <utility>
 
 #include "music_automation.h"
+#include "music_hash.h"
 #include "music_library.h"
-#include "supple/base/sha256.h"
 #include "supple/model/schemas.h"
 
 namespace supple::engine::music_code {
@@ -26,9 +26,9 @@ struct List {
 
 void summary(Value& row, const model::MusicRecipe& recipe) {
     const std::string_view source = recipe.source;
-    row["source_hash"] = "sha256:" + sha256Hex(source);
+    row["source_hash"] = sha256Text(source);
     if (const auto end = functionsEnd(source))
-        row["functions_hash"] = "sha256:" + sha256Hex(source.substr(0, end));
+        row["functions_hash"] = sha256Text(source.substr(0, end));
     row["seed"] = recipe.seed;
     row["controls"] = Value::object();
     row["adjusted"] = Value::array();

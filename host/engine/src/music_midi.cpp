@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "music_midi.h"
-#include <supple/base/sha256.h>
 #include <supple/json/write.h>
 #include <supple/model/schemas.h>
 #include <cmath>
+#include "music_hash.h"
 
 namespace supple::engine::music_code {
 
 std::string midiHash(const midi::Sequence& sequence) {
     const model::MidiSource plain{sequence, false};
-    return "sha256:" + sha256Hex(json::writeCompact(model::toJson(plain)));
+    return sha256Text(json::writeCompact(model::toJson(plain)));
 }
 std::string midiHash(const model::MidiSource& source) { return midiHash(source.sequence); }
 

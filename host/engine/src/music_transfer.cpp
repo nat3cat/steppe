@@ -6,6 +6,7 @@
 // Project open, history and branch replay know nothing about installation.
 #include "file_platform.h"
 #include "media_files.h"
+#include "music_hash.h"
 #include "music_material.h"
 #include "music_publish.h"
 
@@ -55,8 +56,7 @@ auto transferSchema(Direction direction) {
              "Check without writing. Set false with expect_hash to carry out the approved plan."))
         .defaultValue(true);
     b.field("expect_hash", &Options::expected,
-            schema::string().pattern("^sha256:[a-f0-9]{64}$",
-                                     "The plan_hash from a successful check of this selection."));
+            hashArg("The plan_hash from a successful check of this selection."));
     b.field("only", &Options::only,
             schema::arrayOf(schema::string().minLength(1).maxLength(100))
                 .minItems(1)
@@ -332,8 +332,8 @@ Status checkInstallation(const fs::path& library, const Group& group, const Live
     };
     installed = true;
     SUPPLE_TRY(check(group.script + ".cpp", live.instrument.source.size(),
-                     "sha256:" + sha256Hex(live.instrument.source)));
-    SUPPLE_TRY(check("voice.lua", live.origin.size(), "sha256:" + sha256Hex(live.origin)));
+                     sha256Text(live.instrument.source)));
+    SUPPLE_TRY(check("voice.lua", live.origin.size(), sha256Text(live.origin)));
     if (!group.sample.empty())
         SUPPLE_TRY(
             check("material-" + group.sample + ".wav", materialSize, "sha256:" + group.sample));
@@ -537,8 +537,7 @@ Status inspect(Transfer& work, const Cancel& cancel = {},
     }
     guard.push_back(work.song.library.string());
     guard.push_back(work.song.project.string());
-    out["plan_hash"] =
-        "sha256:" + sha256Hex(json::writeCanonical(guard) + json::writeCanonical(out));
+    out["plan_hash"] = sha256Text(json::writeCanonical(guard) + json::writeCanonical(out));
     if (collecting) out["media_files"] = otherFiles(work, false, cancel);
     out["unsaved"] = work.unsaved;
     out["other_plugins"] = work.otherPlugins;

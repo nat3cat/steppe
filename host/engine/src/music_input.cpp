@@ -3,6 +3,7 @@
 // A score reads an immutable interval. Its optional origin lets a musician
 // compare that interval with today's take without reading any files.
 #include "media_files.h"
+#include "music_hash.h"
 #include "music_publish.h"
 #include "supple/base/sha256.h"
 #include "supple/model/audio_warp.h"
@@ -85,9 +86,8 @@ Result<Selection> selectRecording(const model::Session& s, Id id) {
 // Leave the item id out. Two takes that refer to the same samples
 // should agree even after copying a phrase to another item or branch.
 std::string rangeHash(const model::MusicInput& range) {
-    return "sha256:" +
-           sha256Hex("music-input/1:" + range.hash + ":" + std::to_string(range.firstFrame) + ":" +
-                     std::to_string(range.frames));
+    return sha256Text("music-input/1:" + range.hash + ":" + std::to_string(range.firstFrame) + ":" +
+                      std::to_string(range.frames));
 }
 
 json::Value describeInput(const model::Session& s, const model::MusicInput& saved) {

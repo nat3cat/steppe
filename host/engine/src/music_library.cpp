@@ -10,9 +10,9 @@
 
 #include "media_files.h"
 #include "music_automation.h"
+#include "music_hash.h"
 #include "session_lock.h"
 #include "supple/base/files.h"
-#include "supple/base/sha256.h"
 #include "supple/json/utf8.h"
 #include "supple/lua/source.h"
 
@@ -30,13 +30,8 @@ fs::path directory(const EngineApp& host) {
     const auto& options = host.options();
     return options.musicDir.empty() ? options.workdir / "music-code" : options.musicDir;
 }
-std::string utf8(const fs::path& path) {
-    const auto s = path.u8string();
-    return std::string(reinterpret_cast<const char*>(s.data()), s.size());
-}
 fs::path pathFor(const fs::path& dir, const std::string& name) {
-    const auto leaf = name + ".lua";
-    return dir / std::u8string(leaf.begin(), leaf.end());
+    return dir / pathFromUtf8(name + ".lua");
 }
 std::string folded(std::string text) {
     for (auto& c : text)
@@ -161,7 +156,7 @@ Result<Document> decode(std::string bytes) {
     d.score.source = std::string(body);
     SUPPLE_TRY(valid(d.score));
     d.score.functions = functionsEnd(body);
-    d.score.hash = "sha256:" + sha256Hex(bytes);
+    d.score.hash = sha256Text(bytes);
     d.bytes = std::move(bytes);
     return d;
 }
@@ -268,7 +263,7 @@ Result<std::set<std::string>> names(const fs::path& dir, const List& query) {
     if (ec == std::errc::no_such_file_or_directory) return result;
     for (; !ec && it != fs::directory_iterator{}; it.increment(ec)) {
         if (it->path().extension() != ".lua") continue;
-        const auto name = utf8(it->path().stem());
+        const auto name = pathToUtf8(it->path().stem());
         if (name <= query.after || json::firstInvalidUtf8(name) != name.npos ||
             folded(name).find(search) == std::string::npos)
             continue;
@@ -287,7 +282,7 @@ Result<Value> list(const List& query, Context& ctx) {
     auto page = names(dir, query);
     if (!page) return page.error();
     Value out = Value::object(
-        {{"directory", utf8(dir)}, {"entries", Value::array()}, {"skipped", Value::array()}});
+        {{"directory", pathToUtf8(dir)}, {"entries", Value::array()}, {"skipped", Value::array()}});
     if (page->size() > static_cast<std::size_t>(query.limit)) {
         page->erase(std::prev(page->end()));
         out["next"] = *page->rbegin();
@@ -421,7 +416,7 @@ Result<Value> save(const Save& args, Context& ctx) {
     std::error_code ec;
     for (fs::directory_iterator it(dir, ec); !ec && it != fs::directory_iterator{};
          it.increment(ec)) {
-        const auto leaf = utf8(it->path().filename());
+        const auto leaf = pathToUtf8(it->path().filename());
         if (leaf != args.name + ".lua" && folded(leaf) == wanted + ".lua")
             return Error("music.library.name",
                          "another program has this name with different casing", "/name",
@@ -464,7 +459,7 @@ Result<Value> save(const Save& args, Context& ctx) {
     } else if (!old) {
         SUPPLE_TRY(published(publishNew(file, *bytes), file, *bytes, uncertain));
     }
-    score->hash = "sha256:" + sha256Hex(*bytes);
+    score->hash = sha256Text(*bytes);
     auto out = summary(args.name, *score);
     if (uncertain)
         out["warning"] =
@@ -553,8 +548,7 @@ void registerLibrary(cmd::Registry& registry) {
                        schema::boolean().doc(
                            "Default to the selected MIDI part’s length. No notes are saved."))
                 .field("expect_hash", &Save::expect,
-                       schema::string().pattern("^sha256:[a-f0-9]{64}$",
-                                                "a program hash from music.library.get"))
+                       hashArg("a program hash from music.library.get"))
                 .build();
         cmd.summary = "Save a reusable Lua score or an active take’s program to the library.";
         cmd.description =

@@ -6,10 +6,10 @@
 #include "music_material.h"
 #include "music_publish.h"
 
-#include <supple/base/sha256.h>
 #include <supple/engine/music.h>
 #include <supple/model/schemas.h>
 #include <algorithm>
+#include "music_hash.h"
 
 namespace supple::engine::music_code {
 using Value = json::Value;
@@ -18,8 +18,8 @@ namespace {
 // compare only the stored sound. Mixer settings, names and wiring can
 // change independently on the receiving branch.
 std::string basis(const model::FxInstance& fx) {
-    return "sha256:" + sha256Hex(fx.plugin.id + "\n" +
-                                 (fx.patch ? json::writeCanonical(*fx.patch) : "defaults"));
+    return sha256Text(fx.plugin.id + "\n" +
+                      (fx.patch ? json::writeCanonical(*fx.patch) : "defaults"));
 }
 
 Error staleInstrument() {
@@ -39,8 +39,7 @@ const auto& revisionSchema() {
     static const auto schema =
         schema::object<Revision>("music_instrument_commit")
             .field("fx", &Revision::fx, model::idSchema())
-            .field("basis_hash", &Revision::basisHash,
-                   schema::string().pattern("^sha256:[a-f0-9]{64}$", "hash of the old sound"))
+            .field("basis_hash", &Revision::basisHash, hashArg("hash of the old sound"))
             .field("sound", &Revision::sound, model::schemaOf<model::FxInstance>())
             .field("compatible", &Revision::compatible,
                    schema::arrayOf(schema::string()).maxItems(68))

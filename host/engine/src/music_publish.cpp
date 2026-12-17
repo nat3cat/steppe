@@ -4,6 +4,7 @@
 // attaches already generated material, and verifies it without loading Lua.
 #include "music_publish.h"
 #include "media_files.h"
+#include "music_hash.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/model/schemas.h"
@@ -14,7 +15,7 @@
 namespace supple::engine::music_code {
 std::string recipeHash(const model::MusicRecipe& recipe, json::Value* encoded) {
     auto value = model::toJson(recipe);
-    auto hash = "sha256:" + sha256Hex(json::writeCompact(value));
+    auto hash = sha256Text(json::writeCompact(value));
     if (encoded) *encoded = std::move(value);
     return hash;
 }
@@ -59,10 +60,8 @@ auto commitSchema() {
         .field("audio", &Commit::audio, model::schemaOf<model::MediaSource>())
         .field("material", &Commit::material, model::schemaOf<model::MediaSource>())
         .field("midi", &Commit::midi, model::schemaOf<model::MidiSource>())
-        .field("basis_hash", &Commit::basisHash,
-               schema::string().pattern("^sha256:[a-f0-9]{64}$", "hash of the previous MIDI"))
-        .field("played_hash", &Commit::playedHash,
-               schema::string().pattern("^sha256:[a-f0-9]{64}$", "hash of the combined MIDI"))
+        .field("basis_hash", &Commit::basisHash, hashArg("hash of the previous MIDI"))
+        .field("played_hash", &Commit::playedHash, hashArg("hash of the combined MIDI"))
         .field("offset", &Commit::offset, schema::number())
         .field("anchors", &Commit::anchors,
                schema::arrayOf(schema::number()).maxItems(model::kMaxAudioMarkers))
@@ -213,7 +212,7 @@ Result<Performance> stageTake(const Request& work, const music::Program& program
     auto encoded = audio::encodeWav(*sound);
     if (!encoded) return encoded.error();
     SUPPLE_TRY(stop());
-    edit.recipe.outputHash = "sha256:" + sha256Hex(*encoded);
+    edit.recipe.outputHash = sha256Text(*encoded);
     SUPPLE_TRY(stop());
     if (work.mix)
         output.samples = std::make_shared<const audio::AudioData>(std::move(*sound));
@@ -394,7 +393,7 @@ Result<std::vector<TakeState>> takeStates(EngineApp& host, const model::Session&
         auto saved = host.instances().currentState(id, fx);
         if (!saved) return saved.error();
         if (!*saved) continue;
-        auto hash = "sha256:" + sha256Hex((*saved)->data);
+        auto hash = sha256Text((*saved)->data);
         if (fx.state != hash) states.push_back({i, std::move(hash), std::move(*saved)});
     }
     return states;

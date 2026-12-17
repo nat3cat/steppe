@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "supple/base/sha256.h"
+#include "music_hash.h"
 #include "supple/model/automation_item.h"
 #include "supple/model/env_shape.h"
 #include "supple/model/freeze.h"
@@ -55,8 +55,8 @@ std::string hash(const AutomationItem& ai) {
         row.push_back(pt.tension);
         points.push_back(std::move(row));
     }
-    return "sha256:" + sha256Hex(json::writeCompact(Value::object(
-                           {{"source_length", ai.sourceLength}, {"points", std::move(points)}})));
+    return sha256Text(json::writeCompact(
+        Value::object({{"source_length", ai.sourceLength}, {"points", std::move(points)}})));
 }
 
 // Hash just the data a score can read from its lane. Branch replay can
@@ -73,8 +73,8 @@ std::string baseHash(const Session& s, const Lane& lane, double start, double le
     AutomationItem base;
     base.sourceLength = length;
     base.points.assign(first, last);
-    return "sha256:" + sha256Hex(json::writeCompact(
-                           Value::object({{"param", env.target.param},
+    return sha256Text(
+        json::writeCompact(Value::object({{"param", env.target.param},
                                           {"unit", lane.unit},
                                           {"min", lane.minimum},
                                           {"max", lane.maximum},
