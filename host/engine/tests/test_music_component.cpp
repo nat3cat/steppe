@@ -342,6 +342,38 @@ TEST_CASE("music component: every strike starts from the state the component dec
     CHECK(loudest(k.mix("rest"), 0, early) < .1);
 }
 
+TEST_CASE("music component: rotated state is heard in turn on keys and in the score") {
+    if (!fs::exists(kPlayer)) return;
+    // Each sample reads every field before any is stored, so the three states take
+    // turns; storing in order would let `c = t` see the new `a` and cycle only two.
+    const std::string source =
+        "local rot=component [[struct Rot : Processor { double a = 1; double b = 2; "
+        "double c = 3; double process(double in) { const double t = a; a = b; b = c; "
+        "c = t; return a * in; } };]]\n"
+        "local velvet=instrument('Velvet',rot(velocity)*adsr(.004,.05,.7,.08),{gain=.1})\n"
+        "play(velvet,0,60,1,{velocity=1})\n";
+    Studio k;
+    CHECK(k.keys(source)["notes"] == 1);
+    const auto played = k.mix("rot");
+    // Compare only the sustain, well clear of the note's attack and release tapers.
+    const std::size_t at = 9600, span = 9600;
+    REQUIRE(loudest(played, at, at + span) > .05);
+    CHECK(furthest(played, at, k.score(source), span, at) < 1e-4);
+    // Three distinct, sounding values repeat every third sample, not every first or second.
+    CHECK(furthest(played, at + 3, played, span, at) < 1e-6);
+    CHECK(furthest(played, at + 1, played, span, at) > .01);
+    CHECK(furthest(played, at + 2, played, span, at) > .01);
+    const auto& left = played[0];
+    const double v0 = left[at], v1 = left[at + 1], v2 = left[at + 2];
+    CAPTURE(v0);
+    CAPTURE(v1);
+    CAPTURE(v2);
+    for (double v : {v0, v1, v2}) CHECK(std::abs(v) > .01);
+    CHECK(std::abs(v0 - v1) > .01);
+    CHECK(std::abs(v1 - v2) > .01);
+    CHECK(std::abs(v0 - v2) > .01);
+}
+
 TEST_CASE("music component: one definition is shared and another implementation coexists") {
     if (!fs::exists(kPlayer)) return;
     Studio k;
