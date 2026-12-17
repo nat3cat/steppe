@@ -336,6 +336,33 @@ TEST_CASE("music component: every strike starts from the state the component dec
         CAPTURE(strike);
         CHECK(furthest(played, strike, score, tenth - fade, strike) < 1e-4);
         CHECK(furthest(played, strike + tenth, score, 24000 - tenth, strike + tenth) < 1e-4);
+        // Inside the fade both carry the same signal: frame j of the strike is
+        // scaled by (tenth - j) / 96 on the keys and (tenth - j - 1) / 96 in the
+        // score, so the score reaches silence on the last frame and the keys one
+        // frame later. Undo each gain and the two agree across the whole fade.
+        for (std::size_t c = 0; c < 2; ++c) {
+            CAPTURE(c);
+            double error = 0, level = 0;
+            for (auto j = tenth - fade; j + 1 < tenth; ++j) {
+                const auto keys =
+                    static_cast<double>(played[c][strike + j]) * double(fade) / double(tenth - j);
+                const auto scored = static_cast<double>(score[c][strike + j]) * double(fade) /
+                                    double(tenth - j - 1);
+                error = std::max(error, std::abs(keys - scored));
+                level = std::max(level, std::abs(keys));
+            }
+            CHECK(error < 1e-4);
+            REQUIRE(level > .01);  // the fade carries sound, not silence
+            // The last frame: the score is silent, the keys hold 1/96 of the signal.
+            const auto last = strike + tenth - 1;
+            CHECK(score[c][last] == 0.f);
+            const auto before = static_cast<double>(played[c][last - 1]) / 2;  // 2/96 there
+            CHECK(std::abs(before) > 1e-4);
+            CHECK(std::abs(static_cast<double>(played[c][last]) - before) < 1e-5);
+            // One frame later both are silent.
+            CHECK(played[c][last + 1] == 0.f);
+            CHECK(score[c][last + 1] == 0.f);
+        }
     }
     auto key = Value::object({{"source", lag("0.5")},
                               {"key", 69},
@@ -426,6 +453,83 @@ TEST_CASE("music component: one definition is shared and another implementation 
     k.run("project.save", project);
     k.run("project.open", project);
     CHECK(k.mix("reopened") == alone);
+}
+
+TEST_CASE("music component: names in the source are part of the definition") {
+    if (!fs::exists(kPlayer)) return;
+    // Each rewrite compiles to the same instructions; only what a reader sees differs.
+    const auto rewrite = [](std::string text, const std::string& from, const std::string& to) {
+        for (auto at = text.find(from); at != std::string::npos;
+             at = text.find(from, at + to.size()))
+            text.replace(at, from.size(), to);
+        return text;
+    };
+    const auto another = rewrite(kOnePole, "OnePole", "AnotherPole");
+    const auto renamed =
+        rewrite(rewrite(kOnePole, "double in,", "double signal,"), "(in - y)", "(signal - y)");
+    REQUIRE(another != kOnePole);
+    REQUIRE(renamed.find("signal") != std::string::npos);
+    REQUIRE(renamed.find("(in") == std::string::npos);
+    // Comments and spacing are not part of the definition.
+    auto spaced = rewrite(kOnePole, " { ", "\n{\n    // a pole, gently\n    ");
+    spaced = rewrite(spaced, "y += g", "y   +=   g /* soft */");
+    REQUIRE(spaced != kOnePole);
+
+    Studio k;
+    auto one = k.keys(velvet() + kPhrase);
+    k.mute(one["track"], true);
+    auto other = k.keys(velvet(another) + kPhrase);
+    k.mute(other["track"], true);
+    auto input = k.keys(velvet(renamed) + kPhrase);
+    k.mute(input["track"], true);
+    auto same = k.keys(velvet(spaced) + kPhrase);
+
+    CHECK(other["plugin"] != one["plugin"]);
+    CHECK(input["plugin"] != one["plugin"]);
+    CHECK(input["plugin"] != other["plugin"]);
+    CHECK(same["plugin"] == one["plugin"]);
+    CHECK(k.definitions() == 3);
+
+    // Each player gives back the source it was built from.
+    const auto recovered = [&](Value made) {
+        return k
+            .run("music.check",
+                 Value::object({{"fx", made["fx"]}, {"include_source", true}}))["source"]
+            .asString();
+    };
+    const auto oneText = recovered(one), otherText = recovered(other), inputText = recovered(input),
+               sameText = recovered(same);
+    {
+        CAPTURE(oneText);
+        CHECK(oneText.find("OnePole") != std::string::npos);
+        CHECK(oneText.find("AnotherPole") == std::string::npos);
+        CHECK(squeezed(oneText).find("y+=g*(in-y)") != std::string::npos);
+    }
+    {
+        CAPTURE(otherText);
+        CHECK(otherText.find("AnotherPole") != std::string::npos);
+        CHECK(otherText.find("struct OnePole") == std::string::npos);
+        CHECK(squeezed(otherText).find("y+=g*(in-y)") != std::string::npos);
+    }
+    {
+        CAPTURE(inputText);
+        CHECK(inputText.find("OnePole") != std::string::npos);
+        CHECK(squeezed(inputText).find("process(doublesignal,doublehz)") != std::string::npos);
+        CHECK(squeezed(inputText).find("y+=g*(signal-y)") != std::string::npos);
+        CHECK(squeezed(inputText).find("(in-y)") == std::string::npos);
+    }
+    {
+        CAPTURE(sameText);
+        CHECK(sameText == oneText);
+    }
+    // The same instructions sound the same under every name.
+    const auto all = k.mix("all");
+    k.mute(same["track"], true);
+    k.mute(other["track"], false);
+    CHECK(k.mix("other") == all);
+    k.mute(other["track"], true);
+    k.mute(input["track"], false);
+    CHECK(k.mix("input") == all);
 }
 
 TEST_CASE("music component: an instrument file plays and edits the same in a clean studio") {
