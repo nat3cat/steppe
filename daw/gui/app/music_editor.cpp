@@ -43,6 +43,21 @@ class ScoreSettings final : public ui::Node {
     }
 };
 
+// Use the same scale as the piano roll. One arrow step is one
+// MIDI pressure unit, with a menu for quick comparisons.
+class KeyPressure final : public ui::Button {
+  public:
+    using Button::Button;
+    std::function<void(int)> step;
+    bool onKey(const ui::KeyEvent& e) override {
+        if (!e.mods && (e.key == SDLK_LEFT || e.key == SDLK_RIGHT)) {
+            if (step) step(e.key == SDLK_LEFT ? -1 : 1);
+            return true;
+        }
+        return Button::onKey(e);
+    }
+};
+
 // Resetting a tuned control releases its setting even if the program
 // now declares exactly the value the musician picked.
 class ScoreSlider final : public ui::Slider {
@@ -651,8 +666,15 @@ Status MusicEditor::show() {
     midiWidgets(right);
     w_.liveLabel = &label(right, "music.live.label", "Playable instrument", true);
     w_.liveLabel->layout.height = SizeRule::fixed(20);
-    w_.voice = &button(right, "music.voice", "", [this] { voices(); });
-    w_.voice->layout.height = SizeRule::fixed(26);
+    w_.voiceRow = &row(right, "music.voice.row", 26, 6);
+    w_.voice = &button(*w_.voiceRow, "music.voice", "", [this] { voices(); });
+    auto& pressure = w_.voiceRow->emplace<KeyPressure>(
+        "music.pressure", "Pressure " + std::to_string(pressure_), [this] { pressureMenu(); });
+    pressure.layout.width = SizeRule::fixed(111);
+    pressure.step = [this](int delta) { pressKey(pressure_ + delta); };
+    pressure.hint.name =
+        "Steady finger pressure on test keys, 0–127. Left and Right change it by one.";
+    w_.pressure = &pressure;
     wordWidgets(right);
     w_.keys = &right.emplace<MusicKeyboard>();
     wireInspector();
@@ -830,7 +852,9 @@ void MusicEditor::refresh() {
                       str(result_, "kind") == "midi";
     const bool showInstrument = !midi && !gesture && (!edited || (checked_ && audio));
     midiDisplay(ready);
+    show(*w_.voiceRow, showInstrument);
     show(*w_.voice, showInstrument);
+    show(*w_.pressure, showInstrument && w_.keys->visible && readsPressure());
     w_.live->setText(revising ? "Make a copy…" : "Make playable…");
     show(*w_.liveRow, showInstrument);
     show(*w_.live, showInstrument);
@@ -928,6 +952,7 @@ void MusicEditor::refresh() {
     // interactive until its replacement arrives, and validate before sound.
     enable(*w_.keys, ready && !voice_.empty() && draft_.source == checkedSource_);
     enable(*w_.hold, w_.keys->enabled);
+    enable(*w_.pressure, w_.keys->enabled);
     if (hasWords) wordDisplay(w_.keys->enabled);
     if (!w_.keys->enabled || !w_.keys->visible) w_.keys->endGesture();
     enable(*w_.live, ready && instrument && count <= maxNodes);
@@ -1301,6 +1326,35 @@ void MusicEditor::voices() {
     popup(*w_.voice, std::move(items));
 }
 
+bool MusicEditor::readsPressure() const {
+    const auto* keyboards = result_.find("instrument_keyboard");
+    const auto* voice = keyboards ? keyboards->find(voice_) : nullptr;
+    const auto* pressure = voice ? voice->find("pressure") : nullptr;
+    return pressure && pressure->asBool();
+}
+
+void MusicEditor::pressKey(int level) {
+    follow();
+    if (!w_.pressure || !w_.pressure->visibleInTree() || !w_.pressure->enabled || conflict_ ||
+        publishing() || !readsPressure())
+        return;
+    pressure_ = std::clamp(level, 0, 127);
+    w_.pressure->setText("Pressure " + std::to_string(pressure_));
+    // As with Hold, changing the test key never replaces a selected
+    // written note or its pending draft edit.
+    if (!strike_.event) w_.keys->onPlay(w_.keys->selected(), w_.keys->touch());
+}
+
+void MusicEditor::pressureMenu() {
+    std::vector<ui::MenuItem> items;
+    for (int level : {0, 16, 32, 48, 64, 80, 96, 112, 127}) {
+        auto option = entry(std::to_string(level), [this, level] { pressKey(level); });
+        option.checked = pressure_ == level;
+        items.push_back(std::move(option));
+    }
+    popup(*w_.pressure, std::move(items));
+}
+
 void MusicEditor::holdMenu() {
     std::vector<ui::MenuItem> items;
     for (const double seconds : {.05, .1, .35, 1., 2., 5., 8.}) {
@@ -1644,6 +1698,7 @@ void MusicEditor::addStrike(Value& args, const Request& r) const {
         args["key"] = r.key;
         args["velocity"] = r.velocity;
         args["hold"] = holdSeconds_;
+        if (readsPressure()) args["pressure"] = pressure_ / 127.;
         if (!word_.empty()) args["word"] = word_;
     }
     if (r.event > 0) {
@@ -1900,6 +1955,8 @@ void MusicEditor::completed(const Job& job, const Value& result) {
                 : result.find("mix")                       ? "In mix"
                 : result.find("reference_voice")->asBool() ? "MIDI reference voice"
                                                            : "Full score";
+            if (const auto* pressure = result.find("pressure"); job.request.key >= 0 && pressure)
+                info += "    Pressure " + std::to_string(std::lround(pressure->asDouble() * 127));
             info +=
                 peak == 0 ? "    Silent" : "    Peak " + number(20 * std::log10(peak), 3) + " dBFS";
             const auto& hit = solo ? *solo : result;
@@ -2052,8 +2109,8 @@ void MusicEditor::sync(Clock::time_point now) {
     // navigation hint is useful until the player starts comparing sounds.
     const bool comparing =
         (inspecting() && w_.inside->onChoice(hover) && !audition_.stage.empty()) ||
-        (audition_.key >= 0 &&
-         (hover == w_.previousWord || hover == w_.nextWord || hover == w_.hold)) ||
+        (audition_.key >= 0 && (hover == w_.previousWord || hover == w_.nextWord ||
+                                hover == w_.hold || hover == w_.pressure)) ||
         (audition_.event && (hover == w_.previousNoteWord || hover == w_.nextNoteWord ||
                              (hover == w_.noteWord && strike_.noteWord)));
     const auto hint = comparing                                  ? std::string()

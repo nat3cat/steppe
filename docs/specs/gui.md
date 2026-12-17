@@ -3113,8 +3113,18 @@ it replays the current key with its word and touch. If a written event
 is selected, leave that event and its word comparison alone and use
 the new duration on the next key. Keep this choice in the editor,
 outside the project and draft history. Send the same instrument,
-key, velocity, hold and word to `music.preview` with `play:true` and
-to the key's signal path in `music.trace`.
+key, velocity, hold, word and test-key pressure to `music.preview` with `play:true`
+and to the key's signal path in `music.trace`.
+
+Show **Pressure** (`music.pressure`) next to the instrument name only
+when the selected keyboard reads finger pressure. Start at 0. Offer
+0, 16, 32, 48, 64, 80, 96, 112 and 127. Left and Right on the button
+change it by one. Divide by 127 for the score's steady `pressure` input.
+Like **Hold**, changing pressure repeats a test key, including its touch
+and word, or leaves a selected event alone. Keep it in the editor, even
+when moving to a different voice. Never send it to an unresponsive
+voice or to a scheduled event. Test under "music pressure".
+
 These are isolated, one-at-a-time strikes. Changing **Loop** or **In mix**
 leaves a key strike alone. With a voice and no phrase, show **Try key**
 and disable writing until the score schedules events. Installing an

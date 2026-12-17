@@ -779,6 +779,10 @@ to hear what happens to eight players when you put a coin in a clap.
   release. Try 0.05 s for a tap and 5 s to hear how the sound develops.
   **Inside key** follows the same key and hold. Add a phrase and the
   button becomes **Inside note**. Written notes keep their own lengths.
+  If **Pressure** appears beside the instrument name, try 0 and
+  96 on the same key. Use Left and Right on that button for smaller
+  steps. This is a steady pressure for listening. To lean into a note
+  as it plays, [draw in the roll](#leaning-into-a-held-note).
   To let your touch change the tone at a steady level,
   use `velocity` in the sound and give `instrument` a third argument
   such as `{gain=.3, voices=12, dynamics="articulation"}`.

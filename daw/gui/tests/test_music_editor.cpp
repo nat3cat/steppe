@@ -6455,3 +6455,145 @@ play(v,phrase([[1: A4:q(on) G4:q B4:h]])))";
 }
 
 }  // namespace
+
+TEST_CASE("music pressure: compare the same touch, hold and word and hear the chosen key") {
+    Studio f(true, true);
+    if (!f.music) return;
+    f.create();
+    f.type(R"(local air=knob("Air",.1,0,1)
+local level=air + pressure*.8
+instrument("Willow",sine(pitch)*level*adsr(.001,0,1,.1),
+           {gain=.35,words={oh={Air=.1}}}))");
+    f.settle();
+    const auto source = f.code().text(), draft = f.music->draftKey();
+    const auto version = f.app->head().version;
+    REQUIRE(f.node("music.pressure").visibleInTree());
+    CHECK(f.text("music.pressure") == "Pressure 0");
+    CHECK(f.node("music.voice").bounds().right() < f.node("music.pressure").bounds().x);
+    const auto keys = f.node("music.keys").bounds();
+    const ui::Point p{keys.x + keys.w * .55f, keys.y + keys.h * .72f};
+    f.r().pointer({.type = ui::PointerEvent::Type::Down, .pos = p, .button = 1});
+    f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = p, .button = 1});
+    f.settle();
+    f.click("music.word.next");
+    f.settle();
+    f.click("music.hold");
+    f.choose("2 s");
+    f.settle();
+    const auto level = [&] {
+        f.manualBackend->run(24);
+        f.app->tick();
+        f.frame();
+        const auto end = f.manualBackend->cycles() * 256;
+        const auto& a = f.manualBackend->capture().channels.front();
+        REQUIRE(end <= a.size());
+        float peak = 0;
+        for (auto i = end - 2048; i < end; i++) peak = std::max(peak, std::abs(a[i]));
+        return static_cast<double>(peak);
+    };
+    const auto base = level();
+    REQUIRE(base > .01);
+    f.click("music.inside");
+    f.settle();
+    f.click("music.pressure");
+    f.frame();
+    auto options = ui::menuItems(f.node("music.menu"));
+    REQUIRE(options.size() == 9);
+    CHECK(options.front().checked);
+    f.choose("64");
+    f.settle();
+    CHECK(f.text("music.pressure") == "Pressure 64");
+    CHECK(f.text("music.status").find("C4    Velocity 0.81") != std::string::npos);
+    CHECK(f.text("music.status").find("Pressure 64") != std::string::npos);
+    CHECK(f.text("music.status").find("(oh)") != std::string::npos);
+    CHECK(f.text("music.trace.title").find("2.1 s") != std::string::npos);
+    CHECK(level() / base == doctest::Approx(1. + 4. * 64 / 127).epsilon(.002));
+    f.r().focus(&f.node("music.trace.rows"));
+    f.r().key(SDLK_HOME);
+    for (int i = 0; i < 16 && !f.text("music.trace.rows").starts_with("Pressure"); ++i)
+        f.r().key(SDLK_DOWN);
+    CHECK(f.text("music.trace.rows").starts_with("Pressure"));
+    gui::test::snapshot(f.r(), "music-pressure.png");
+    f.r().focus(&f.node("music.pressure"));
+    f.r().key(SDLK_LEFT);
+    f.settle();
+    CHECK(f.text("music.pressure") == "Pressure 63");
+    CHECK(level() / base == doctest::Approx(1. + 4. * 63 / 127).epsilon(.002));
+    f.click("music.pressure");
+    f.choose("127");
+    f.settle();
+    CHECK(level() / base == doctest::Approx(5).epsilon(.002));
+    f.click("music.pressure");
+    f.choose("0");
+    f.settle();
+    CHECK(level() == doctest::Approx(base).epsilon(.002));
+    CHECK(f.code().text() == source);
+    CHECK(f.music->draftKey() == draft);
+    CHECK(f.app->head().version == version);
+}
+
+TEST_CASE("music pressure: an ordinary voice never gets a previous player's pressure") {
+    Studio f(true);
+    if (!f.music) return;
+    f.create();
+    f.type(R"(instrument("Air",sine(pitch)*(.1+pressure))
+instrument("Bow",sine(pitch)*.5))");
+    f.settle();
+    f.click("music.voice");
+    f.choose("Air");
+    f.click("music.pressure");
+    f.choose("96");
+    f.settle();
+    REQUIRE(f.text("music.pressure") == "Pressure 96");
+    f.click("music.voice");
+    f.choose("Bow");
+    f.settle();
+    CHECK_FALSE(f.node("music.pressure").visibleInTree());
+    const auto old = f.app->auditionStatus().path;
+    f.r().pointer({.type = ui::PointerEvent::Type::Move, .pos = {2, 2}});
+    f.r().focus(&f.node("music.keys"));
+    f.r().key(SDLK_SPACE);
+    f.settle();
+    CHECK(f.text("music.status").find("Pressure") == std::string::npos);
+    INFO(f.text("music.status"));
+    CHECK(f.text("music.status").find("Bow") != std::string::npos);
+    CHECK(f.app->auditionStatus().path != old);
+    CHECK(f.app->auditionStatus().playing);
+    f.click("music.voice");
+    f.choose("Air");
+    f.settle();
+    CHECK(f.text("music.pressure") == "Pressure 96");
+}
+
+TEST_CASE("music pressure: a written attack and pending word edit stay untouched") {
+    WordStudio f;
+    if (!f.music) return;
+    f.create();
+    f.type(R"(local k=knob("Air",.1,0,1)
+local v=instrument("Willow",sine(pitch)*(.1+pressure+k),{words={oh={Air=.1},ah={Air=.2}}})
+play(v,phrase([[1: C4:w(oh)]])))");
+    f.settle();
+    f.click("music.inside");
+    f.settle();
+    INFO(f.text("music.status"));
+    REQUIRE(f.node("music.note.word").visibleInTree());
+    f.say("ah");
+    REQUIRE(f.node("music.note.use").enabled);
+    auto before = f.app->auditionStatus().path;
+    auto title = f.text("music.trace.title");
+    f.click("music.pressure");
+    f.choose("80");
+    f.settle();
+    CHECK(f.text("music.pressure") == "Pressure 80");
+    CHECK(f.app->auditionStatus().path == before);
+    CHECK(f.text("music.trace.title") == title);
+    REQUIRE(f.node("music.note.use").enabled);
+    f.click("music.note.use");
+    f.settle();
+    CHECK(f.code().text().find("C4:w(ah)") != std::string::npos);
+    f.r().pointer({.type = ui::PointerEvent::Type::Move, .pos = {2, 2}});
+    f.r().focus(&f.node("music.keys"));
+    f.r().key(SDLK_SPACE);
+    f.settle();
+    CHECK(f.text("music.status").find("Pressure 80") != std::string::npos);
+}

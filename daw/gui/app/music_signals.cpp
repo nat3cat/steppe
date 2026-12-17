@@ -52,6 +52,7 @@ std::string operationName(std::string_view op) {
         {"attack", "Attack"},
         {"pitch", "Pitch"},
         {"velocity", "Velocity"},
+        {"pressure", "Pressure"},
         {"drift", "Drift"},
         {"stereo", "Stereo"}};
     if (const auto it = names.find(op); it != names.end()) return it->second;

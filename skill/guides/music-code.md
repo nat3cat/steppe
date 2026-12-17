@@ -1321,7 +1321,9 @@ play(pipe, 0, "D4", 2)
 ```
 
 Check `instrument_keyboard.Wind.pressure`. Compare the same key with
-two steady pressures and the same strike velocity.
+two steady pressures and the same strike velocity. The **Pressure**
+button in the Music window uses MIDI values. Divide by 127 for the
+same level in a command.
 
 ```jsonl
 {"command":"music.preview","args":{"item":"it_1","key":62,"velocity":0.7,"hold":1,"pressure":0}}
