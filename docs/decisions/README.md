@@ -168,3 +168,6 @@ current state.
 | [0147](0147-draw-harmonics.md) | Shape a harmonic sound by ear | Accepted |
 | [0148](0148-finger-pressure.md) | Play a melody without striking another key | Accepted |
 | [0149](0149-shared-numerical-kernels.md) | Write each numerical formula once per side of the export boundary | Accepted |
+| [0150](0150-music-buffers.md) | Compute with arrays of numbers in a score and hear them | Accepted |
+| [0151](0151-prepared-fft-for-scripts.md) | Give DSP scripts a prepared Fourier transform with its own work storage | Accepted |
+| [0152](0152-music-components.md) | Write a small processor once and use it in music code | Accepted |

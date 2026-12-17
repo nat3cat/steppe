@@ -51,9 +51,9 @@ Registry commands use dotted names (`fx.patch.list`); dedicated MCP tools use un
 
 Use the relevant guide when writing code or notation in Steppe. Each covers details beyond `describe`.
 
-- **Compose and synthesize sound** with `guides/music-code.md`. Use `query` for `music.examples`, `music.list` or `music.get` and `exec` for `music.check`, `music.preview`, `music.write`, `music.automate` or `music.instrument`. Preview the score alone or in the mix. Keep the program on a take or a mixer automation item. Check and update several scores together with `music.revise`. Use `music.library` for reusable programs.
+- **Compose and synthesize sound** with `guides/music-code.md`. Use `query` for `music.examples`, `music.list` or `music.get` and `exec` for `music.check`, `music.preview`, `music.write`, `music.automate` or `music.instrument`. Preview the score alone or in the mix. Keep the program on a take or a mixer automation item. Check and update several scores together with `music.revise`. Use `music.library` for reusable programs. Compute arrays once, offline, with `guides/music-buffers.md` (a voice that plays a buffer cannot go live). Write a small stateful processor for a playable voice with `component [[...]]` (a straight-line C++ subset, not general C++; see *Write a small processor* in the music guide).
 - **MIDI notation:** `guides/notation.md` (and `generated/notation-reference.md` for complete duration, chord, drum, and CC tables)
-- **Custom DSP plugins (`Effect` / `Instrument`):** `guides/dsp-language.md` (and `generated/dsp-examples.md` for tested example scripts)
+- **Custom DSP plugins (`Effect` / `Instrument`):** `guides/dsp-language.md` (and `generated/dsp-examples.md` for tested example scripts). Use its prepared `Fft` for spectral effects on a live signal.
 - **Custom rack modules (`Module`):** `guides/modules.md` (plus `module.get` on any built-in module)
 
 `generated/` also holds build-verified offline snapshots of command docs, Lua stubs, and built-in rack modules; prefer live `describe` and `module.describe` against the running host.

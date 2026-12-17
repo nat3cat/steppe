@@ -3742,6 +3742,19 @@ repair the player without first loading the missing file. A merge keeps
 the other stored settings. Restoring the original WAV and running
 `music.bring` also retries failed players when there are no files to write.
 
+A generated music instrument can run a [component](music-components.md)
+(ADR-0152). Its script carries a body printed from the component's
+verified instructions with generated names, never the musician's text,
+and its state in per-voice fields reset to the declared values at each
+note start. Instrument identity follows the canonical text, so comments,
+layout and unused components keep the same CLAP ID and installed
+definition, while a different processor installs beside it. A voice that
+plays a computed [buffer](music-buffers.md) (ADR-0150) has no live form:
+`music.instrument` refuses it with `music.buffer`. `music.trace` describes
+a component stage with a `component` object (`name`, `inputs`, `states`,
+`instructions`, `cost` and canonical `source`); see
+[Read a component](music-code.md#read-a-component).
+
 `fx.patch.list {fx}` lists read-only factory patch documents as `patches`
 in declaration order (empty if unsupported). `fx.patch.set` takes exactly
 one of `patch` or factory `name`, using the existing validated replacement

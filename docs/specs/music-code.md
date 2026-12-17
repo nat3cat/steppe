@@ -4,7 +4,10 @@
 [musician's guide](../../skill/guides/music-code.md) gives the function
 signatures, units and complete examples. The
 [command reference](../../skill/generated/engine/music.md) is generated from
-the registry. Both the editor and MCP use that registry.
+the registry. Both the editor and MCP use that registry. Two extensions
+have their own contracts: [music buffers](music-buffers.md) (computed
+arrays, ADR-0150) and [music components](music-components.md) (small C++
+processors, ADR-0152).
 
 ## From source to a performance
 
@@ -57,6 +60,26 @@ the same seed and sample rate to compare noise and drift. Preserve signal
 construction order, sharing and signed zeros to reproduce the generated DSP
 exactly. The live limit of 192 weighted nodes and the usual source limit of
 64 KiB both apply. Expanding many dense key maps can exceed the latter.
+
+### Where a computation runs
+
+| Need | Use | Runs | Live instrument |
+| --- | --- | --- | --- |
+| An array computed once: an impulse response, an edited spectrum, a wavetable | `buffer` in score Lua, heard with `b:play(position)` ([contract](music-buffers.md)) | Natively, once, at compilation | No. `music.instrument`, `matchInstrument` and `voiceSource` refuse a played buffer with `music.buffer` |
+| A small per-sample processor with its own state inside a voice | `component [[struct Name : Processor { ... };]]` ([contract](music-components.md)) | Every sample of every strike, from verified instructions | Yes. The Script Player export prints the same instructions |
+| Spectral processing on a live signal: framed blocks, correlation, peak picking | A Script Player DSP script with a prepared `Fft` member ([guide](../../skill/guides/dsp-language.md#spectral-work-fft), ADR-0151) | In the plug-in's `process()`, after `prepare(size)` | It is itself the plug-in |
+
+A component is a strict, straight-line subset of C++: `double` fields
+with literal starting values, one `double process(...)` of 1 to 4 inputs,
+`const double` locals, field assignments and one `return`. It has no
+conditions, loops, arrays or other methods. The text is parsed and
+checked without a C++ compiler and is never pasted into a generated
+script. Arbitrary C++ belongs in a DSP script (`dsp.write`), not in a
+score. The component's canonical text, with comments removed and
+spacing normalised, is what an instrument file, a trace and the
+instrument's identity carry. Two scores whose used components have equal
+canonical text and otherwise equal voices make the same instrument.
+Each strike starts from the declared field values.
 
 ### Phrases and the piano roll
 
@@ -511,6 +534,8 @@ voice that also calls `sample` needs the separate recording.
 | Events | 16,384 |
 | Duration and rate | Above 0 through 4096 beats at 8,000 through 384,000 Hz |
 | Audio render | 1 to 12 million frames and at most 800 million node samples |
+| Buffers | 128 MiB live (`kBufferBytes`), 600 million work units (`kBufferWork`), 64 played buffers (`kBufferPlays`); see [budgets](music-buffers.md#budgets) |
+| Components | 4096 bytes of text, 1–4 inputs, 16 fields, 128 instructions, 32 levels of nesting; see [limits](music-components.md#limits) |
 
 The cost of an event is its rendered frame count including release multiplied
 by the weighted count of nodes in its lowered graph. `instrument_nodes`
@@ -938,6 +963,25 @@ oscillators is refused with `music.stage`. The player can open the
 exported instrument to edit its fixed weights independently of the score.
 See [ADR-0147](../decisions/0147-draw-harmonics.md).
 
+#### Read a component
+
+A stage that runs a [component](music-components.md) has `op` set to
+`component` and the `line` of the Lua call. Its `inputs` are named after
+the `process()` parameters in order. Only these rows carry `component`:
+
+```json
+{"name": "OnePole", "inputs": ["in", "hz"], "states": 1,
+ "instructions": 0, "cost": 0, "source": "struct OnePole : Processor {\n..."}
+```
+
+`name` is the struct name. `states` counts fields, `instructions` the
+verified instructions and `cost` the stage's work; the zeros above stand
+for positive integers. `source` is the canonical
+text: comments are removed, so private notes in the program never leave
+through a trace. A sounding component stage can be heard with `tap` like
+any other stage. It offers no `alternatives` and no `bypass`. The editor's
+reader is described in the [GUI spec](gui.md).
+
 ### In-mix preview
 
 [ADR-0123](../decisions/0123-gesture-audition.md) covers the private
@@ -1097,7 +1141,9 @@ alongside it. Run the program in an isolated four-beat context at 48 kHz.
 Require exactly one named voice, no scheduled events, extra controls or
 report, and a recording exactly when the voice needs one. Re-extract the
 voice before use. A difference in Lua formatting is acceptable if the
-regenerated script is identical.
+regenerated script is identical. A used component travels as its
+canonical text in a quoted Lua string. Unused components, Lua comments
+and notes in the component are not written.
 
 `include_source:true` on a check returns this independent program. A
 `patch` operates on the program. Explicit `source` replaces it. New

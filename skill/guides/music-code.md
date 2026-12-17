@@ -451,6 +451,8 @@ All frequency and cutoff arguments are in Hz and accept signals or finite number
 | `harmonics(hz, weights)` | Hz, list of 1–64 numbers or sine and cosine pairs | One oscillator playing a [harmonic series](#hold-a-few-milliseconds-on-the-keyboard) |
 | `formant(hz, centre, width)` | Hz for all three | One moving band of phase-locked sine harmonics |
 | `resonate(x, hz, ring [, strike])` | drive, Hz, seconds, starting level | One vibrating mode. A key can strike it and a recording can keep it ringing |
+| `component [[...]]` then `name(a, ...)` | 1–4 signals or numbers | Your own per-sample processor in a small C++ subset. See [Write a small processor](#write-a-small-processor) |
+| `b:play(position)` | seconds | A computed [buffer](music-buffers.md), offline only |
 
 Resonant filters accept signal-rate Q and clamp it to `0.1..80`. More Q makes a narrower peak. For a changing vowel try two bandpasses on a shared sawtooth and move their centre frequencies separately.
 
@@ -519,6 +521,8 @@ Accepted scale names are `major`, `minor`, `harmonic_minor`, `melodic_minor`, `d
 | Item length | `(0, 4096]` beats. Rendering audio or auditioning MIDI also requires `1..12,000,000` frames |
 | Sample rate | `8,000..384,000` Hz |
 | Voice sample magnitude | Finite and `<= 1e6` before gain and pan |
+| Buffers | 128 MiB live, 600 million work units, 64 played buffers. See [music-buffers.md](music-buffers.md#limits) |
+| One component | 4096 bytes of text, 1–4 inputs, 16 fields, 128 instructions (each operator, call and distinct constant), 32 levels of nesting, names up to 63 bytes |
 
 ## Make a vowel
 
@@ -1535,7 +1539,9 @@ The change lasts for one preview. Your score stays intact.
 The stages show raw levels. You hear them at the strike's level and pan,
 without room or echo. A loud tap or bypass can be turned down for listening.
 Check `listen_gain_db` and `dc_removed`. For all the arithmetic use
-`detail:true`. Continue at `first:next` using the returned page number.
+`detail:true`. A [component](#write-a-small-processor) stage also carries
+`component` with its canonical C++ `source`. Continue at `first:next`
+using the returned page number.
 Trace again after editing the program.
 
 ## Find a note or an expensive voice
@@ -1618,6 +1624,82 @@ When `can_keep_edits` is false, the original sequence is unavailable.
 That can happen after rewriting a trimmed part from the beginning.
 The source library saves the program alone. Save the project to keep
 the performance.
+
+## Write a small processor
+
+Three tools compute beyond the built-in signals. Pick by where the work
+has to happen.
+
+| You want | Use | Where it runs |
+| --- | --- | --- |
+| An array computed once: an impulse response, a spectrum edited bin by bin, a wavetable | [`buffer`](music-buffers.md), heard with `b:play(t)` | Offline only. A voice that plays a buffer previews, traces and renders, but `music.instrument` refuses it with `music.buffer` |
+| A filter, clipper or resonator with its own state inside a playable voice | `component [[...]]` | Every sample of every strike, in previews and on Script Player keys |
+| Spectral processing of a live signal: block convolution, correlation, peak picking | A DSP script with an `Fft` member ([dsp-language.md](dsp-language.md#spectral-work-fft)) | Inside the plug-in, on any track |
+
+A component is a `struct Name : Processor` with `double` fields that
+start from a number and one `double process(...)` taking 1 to 4 `double`
+inputs. The body holds `const double` locals, assignments to fields and
+one `return` at the end. There is no `if`, loop, comparison, array or
+second method: choose with `min`, `max`, `clamp` and `sign`. Available
+functions are Script Player's double math (`sin`, `exp`, `tanh`, `abs`,
+`clamp`, `lerp`, `mtof` and the rest), plus `rate`, `pi` and `twoPi`. It
+is not general C++: anything larger is a [DSP script](dsp-language.md).
+
+```lua
+local soft = component [[
+struct OnePole : Processor {
+    double y = 0;
+    double process(double in, double hz) {
+        const double g = 1 - exp(-6.283185307179586 * clamp(hz, 1, 0.49 * rate) / rate);
+        y += g * (in - y);
+        return y;
+    }
+};]]
+local bright = knob("Bright", 2000, 200, 6000)
+local velvet = instrument("Velvet",
+    soft(saw(pitch), 300 + bright * velocity) * adsr(.004, .05, .7, .08), {gain = .3})
+play(velvet, 0, 45, .5, {velocity = 1})
+play(velvet, .5, 69, .25, {velocity = 100/127, turn = {Bright = -1500}})
+```
+
+Call the component like a function. Its arguments are ordinary signals,
+so knobs, velocity, `t` and turns reach it. Each strike gets its own
+copy, starting from the field values you wrote. A field read after an
+assignment sees the new value, and all fields are stored together after
+`return`, so `const double t = a; a = b; b = t;` swaps. If the output or a
+field stops being finite, that sample is 0 and every field returns to its
+starting value: a dropout means the maths needs fixing. Errors are
+`music.component` with the line and column inside the component text and
+a hint.
+
+### Walk through Rainbell
+
+Rainbell is a bell whose pitch settles with its own stored energy,
+written as one component with four inputs (`drop`, `hz`, `ring`, `bend`).
+Its score and notes are `docs/demos/rainbell/` in the Steppe source tree.
+
+1. **Hear it.** `music.check`, then `music.preview` with the text of
+   `rainbell.lua`. Strike one key loud and soft to compare the glide:
+   `{"source":"<rainbell.lua>","key":43,"velocity":1,"hold":1.5}`, then
+   `velocity:0.3`.
+2. **Look inside the note.** Run `music.trace` with the same key and
+   `"instrument":"Rainbell"`. The stage with `op:"component"` has
+   `component.name`, its `inputs` in `process()` order, `states`,
+   `instructions`, `cost` and the canonical `source` (comments removed).
+   Its `inputs` show what `drop`, `hz`, `ring` and `bend` read at the
+   cursor. In the editor, open the key with **Inside key**, select the
+   row marked **C++** and press **C** for the source.
+3. **Listen to the stage.** Pass its `id` as `tap` to `music.preview`.
+   Compare with the whole dry note by dropping `tap`.
+4. **Change it.** Edit the text between `[[` and `]]`, for example the
+   `2.76` mode ratio, and preview again. Trace again after editing: stage
+   IDs follow the source.
+5. **Take it with you.** `music.instrument` with `target:"track"` puts the
+   voice on Script Player keys with its knobs and words.
+   `target:"file"` writes a portable `.instrument`, and `music.collect`
+   and `music.bring` carry the song to another studio. Each carries only
+   the canonical component text the voice uses, never your comments or
+   unused components. Equal canonical text makes the same instrument.
 
 ## Common mistakes
 

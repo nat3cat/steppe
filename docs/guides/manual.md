@@ -1009,6 +1009,11 @@ little keyboard. **Test key** means you’re hearing a new strike.
   a wire or **K** to find its knobs. Press **W** to return to the list.
 - In the list, press **Enter** to open the line that made the selected
   sound or **Escape** to return to your previous place.
+- A row marked **C++** is a processor written in the score with
+  `component [[...]]`. Its name, state and instruction counts appear
+  when you select it. Press **C** to read its C++ source with each
+  input's reading. **Space** and **D** still play, and **C** or
+  **Escape** returns to the list.
 
 To change the sound, select an oscillator and choose **Try wave…**.
 On a filter choose **Try filter…**. **F** opens either comparison.
@@ -1060,6 +1065,20 @@ source. You’ll hear that note again. Undo and redo to compare the two
 sounds. If the note now belongs to another line, the whole phrase
 plays. Press **Ctrl+Enter** to put the
 change back in the context of the phrase.
+
+### Write a processor in the score
+
+Paste `rainbell.lua` from [Rainbell](../demos/rainbell/) into an
+18-beat draft at 92 BPM and press **Preview**. The bell between `component [[` and `]]` is a small
+piece of C++: fields that keep their value from sample to sample and
+one `process` function. Change `2.76` to `2.0` for a rounder bell and
+preview again. If the parser refuses a line, the message gives the line
+and column inside the component. It has no `if` or loops; use `min`,
+`max` and `clamp` to choose. **Make playable…** puts the bell on Script
+Player keys, and its instrument file and a collected song carry it to
+another studio. The [music guide](../../skill/guides/music-code.md#write-a-small-processor)
+compares components with computed buffers, which play only offline, and
+with DSP scripts for spectral effects.
 
 ### Make room for a voice
 
