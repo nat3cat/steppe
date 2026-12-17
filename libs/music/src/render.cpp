@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include "buffer.h"
+#include "compiler.h"
 #include "observer.h"
 
 #include <supple/dsp/kernels.h>
@@ -76,6 +78,15 @@ double readMaterial(const audio::AudioData& in, double seconds, int channel) {
     if (channel == 2) return read(1);
     return .5 * (read(0) + read(1));
 }
+
+// One note as the player sees it. A scored event reads these from the plan;
+// buffer.render() supplies its own without adding anything to the score.
+struct Take {
+    const Event& event;
+    const std::vector<Node>& nodes;
+    std::uint32_t unison = 0;
+    std::int64_t noteOff = 0;  // frame of note-off, in the item
+};
 
 struct Player {
     const Plan& plan;
@@ -373,8 +384,25 @@ struct Player {
     template <bool inspect>
     Status perform(size_t index, audio::AudioData* audio, const std::function<bool()>& cancelled,
                    bool solo, audio::AudioData* sends, Observation* view) {
-        const auto& event = plan.score.events[index];
-        const auto& nodes = inspect ? view->nodes : plan.voices[plan.eventVoice[index]].nodes;
+        const Take take{plan.score.events[index],
+                        inspect ? view->nodes : plan.voices[plan.eventVoice[index]].nodes,
+                        plan.unison[index], plan.noteOff[index]};
+        return run<inspect, false>(take, audio, cancelled, solo, sends, view, nullptr, nullptr);
+    }
+
+    // The voice's own output from frame 0, before the end taper, gain, pan,
+    // master and sends. `right` is null for a mono voice.
+    Status capture(const Take& take, double* left, double* right,
+                   const std::function<bool()>& cancelled) {
+        return run<false, true>(take, nullptr, cancelled, true, nullptr, nullptr, left, right);
+    }
+
+    template <bool inspect, bool raw>
+    Status run(const Take& take, audio::AudioData* audio, const std::function<bool()>& cancelled,
+               bool solo, audio::AudioData* sends, Observation* view, double* rawLeft,
+               double* rawRight) {
+        const auto& event = take.event;
+        const auto& nodes = take.nodes;
         const auto& root = nodes.back();
         const auto mono = static_cast<int>(nodes.size()) - 1;
         const auto l = root.op == Op::Stereo ? root.a : mono;
@@ -395,7 +423,7 @@ struct Player {
             if (nodes[j].op != Op::Noise && nodes[j].op != Op::Drift) continue;
             const auto salt = (static_cast<std::uint64_t>(event.start) << 32) |
                               (static_cast<std::uint64_t>(event.pitch) << 24) |
-                              (static_cast<std::uint64_t>(plan.unison[index]) << 10) | noise++;
+                              (static_cast<std::uint64_t>(take.unison) << 10) | noise++;
             states[j].noise = plan.seed * 0x9e3779b97f4a7c15ULL + salt;
             if (nodes[j].op == Op::Drift) {
                 states[j].memory = 2 * randomUnit(states[j].noise) - 1;
@@ -404,7 +432,7 @@ struct Player {
         }
         const double left = event.gain * plan.score.master * std::sqrt(1 - event.pan);
         const double right = event.gain * plan.score.master * std::sqrt(1 + event.pan);
-        gate = plan.noteOff[index] - event.start;
+        gate = take.noteOff - event.start;
         const auto length = event.end - event.start;
         for (offset = 0; offset < length; offset += kBlock) {
             if (cancelled && cancelled())
@@ -432,6 +460,19 @@ struct Player {
                         view->collect(j, offset,
                                       {values[j].data(), static_cast<std::size_t>(count)});
                 }
+            }
+            if constexpr (raw) {
+                for (int i = 0; i < count; ++i) {
+                    const auto x = values[l][i];
+                    const auto y = values[r][i];
+                    if (std::max(std::abs(x), std::abs(y)) > 1e6)
+                        return Error("music.signal", "signal magnitude exceeds 1e6", "/source",
+                                     "scale the voice to approximately -1..1")
+                            .withLoc({event.line, 1});
+                    rawLeft[offset + i] = x;
+                    if (rawRight) rawRight[offset + i] = y;
+                }
+                continue;
             }
             for (int i = 0; i < count; ++i) {
                 const auto frame = (solo ? 0 : event.start) + offset + i;
@@ -541,6 +582,109 @@ Status detail::observe(const Plan& plan, std::size_t event, Observation& view,
                        audio::AudioData* audio, const std::function<bool()>& cancelled) {
     return Player(plan).perform<true>(event, audio, cancelled, true, nullptr, &view);
 }
+
+namespace detail {
+namespace {
+constexpr const char* kRenderExample =
+    "use buffer.render(signal, seconds [, {key='A4', velocity=1, pressure=0, offset=0, "
+    "gate=seconds}])";
+constexpr std::int64_t kRenderFrames = 12000000;  // the longest item
+
+// The voice reachable from `root`, without leaving it in the plan: a
+// capture is data, and the score keeps the voices its events play.
+Voice captureVoice(lua_State* L, int root) {
+    auto& b = builder(L);
+    const bool known = b.compiled.contains(root);
+    const int index = b.voice(L, root);
+    if (known) return b.plan.voices[static_cast<std::size_t>(index)];
+    Voice voice = std::move(b.plan.voices.back());
+    b.plan.voices.pop_back();
+    b.compiled.erase(root);
+    return voice;
+}
+}  // namespace
+
+// buffer.render(signal, seconds [, options]): one note of `signal` from its
+// onset, sample for sample what the player computes for a scored note at
+// frame 0, before the end taper, gain, pan, master and effects. Returns one
+// buffer, or left and right buffers for a stereo signal, at the score's rate.
+int renderBuffer(lua_State* L) {
+    arity(L, 2, 3, kRenderExample);
+    auto& b = builder(L);
+    const double rate = b.plan.score.sampleRate;
+    const double seconds = range(L, 2, 0, 86400, "seconds must be greater than 0");
+    const auto frames = time::samplesAt(seconds, rate);
+    if (frames < 1) argumentError(L, 2, "seconds must cover at least one sample");
+    if (frames > kRenderFrames)
+        return bufferError(L, "music.limit", "a rendered buffer holds at most 12000000 frames",
+                           "render a shorter note, or render sections and join them");
+    if (!lua_isnoneornil(L, 3) && !lua_istable(L, 3))
+        argumentError(L, 3, "expected an options table, e.g. {key='C4', velocity=.8}");
+    const bool named = options(L, 3, {"key", "velocity", "pressure", "offset", "gate"},
+                               "render options are key, velocity, pressure, offset and gate");
+    const auto supplied = [&](int slot) { return named && !lua_isnoneornil(L, slot); };
+    const double semitones = supplied(3) ? tunedPitch(L, 3) : 69.;
+    const int key = static_cast<int>(std::round(semitones));
+    Event event{0, 0, key, 1, 0, 1, line(L), {}, 0, frames};
+    event.cents = (semitones - key) * 100;
+    if (supplied(4)) event.velocity = range(L, 4, 0, 1, "velocity must be 0..1");
+    if (supplied(5)) event.pressure = range(L, 5, 0, 1, "pressure must be 0..1");
+    if (supplied(6)) event.offset = range(L, 6, 0, 86400, "offset must be 0..86400 seconds");
+    std::int64_t gate = frames;
+    if (supplied(7))
+        gate = time::samplesAt(range(L, 7, 0, 86400, "gate must be 0..86400 seconds"), rate);
+    const int root = signal(L, 1);
+    const Voice voice = captureVoice(L, root);
+    if (!supplied(3) && !voice.keys.all())
+        return bufferError(L, "music.key", "this voice is mapped by key",
+                           "give the key to render, e.g. {key='C4'}");
+    if (!voice.keys.test(static_cast<std::size_t>(key)))
+        return bufferError(L, "music.key",
+                           "MIDI key " + std::to_string(key) + " is not in this voice's by_key map",
+                           "choose one of the mapped keys or give by_key a fallback");
+    if (event.offset != 0 && !voice.usesOffset)
+        return bufferError(L, "music.offset", "the voice does not use offset",
+                           "try sample(offset + t)");
+    const bool stereo = voice.nodes.back().op == Op::Stereo;
+    // The player's scratch: one block per node, its state and component fields.
+    std::size_t fields = 0;
+    for (const auto& n : voice.nodes)
+        if (n.op == Op::Component)
+            fields += b.plan.components[static_cast<std::size_t>(n.x)].init.size();
+    const double scratch =
+        static_cast<double>(voice.nodes.size()) * (sizeof(Block) + sizeof(State)) +
+        static_cast<double>(fields) * sizeof(double);
+    const double result = (stereo ? 2. : 1.) * static_cast<double>(frames) * sizeof(double);
+    admitBuffer(L, static_cast<double>(frames) * static_cast<double>(voice.work), result + scratch);
+
+    std::shared_ptr<BufferData> left, right;
+    Status status;
+    bool exhausted = false;
+    try {
+        left = newBuffer(L, static_cast<std::size_t>(frames), rate);
+        if (stereo) right = newBuffer(L, static_cast<std::size_t>(frames), rate);
+        const Take take{event, voice.nodes, 0, gate};
+        status = Player(b.plan).capture(take, left->values.data(),
+                                        right ? right->values.data() : nullptr, b.cancelled);
+    } catch (const std::bad_alloc&) {
+        exhausted = true;
+    }
+    if (exhausted)
+        return bufferError(L, "music.memory", "out of memory while rendering a signal",
+                           "render a shorter note");
+    if (!status) {
+        const auto& e = status.error();
+        auto message = e.message;
+        if (e.loc && e.loc->line != event.line)
+            message += " (signal made on line " + std::to_string(e.loc->line) + ")";
+        return bufferError(L, e.code.c_str(), message, e.hint.c_str());
+    }
+    pushBuffer(L, std::move(left), "buffer.render");
+    if (!stereo) return 1;
+    pushBuffer(L, std::move(right), "buffer.render");
+    return 2;
+}
+}  // namespace detail
 
 Result<audio::AudioData> renderEvent(const Program& program, size_t index,
                                      const std::function<bool()>& cancelled) {

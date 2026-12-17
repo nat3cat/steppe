@@ -8,6 +8,8 @@
 #include <cmath>
 #include <numbers>
 
+#include "../src/plan.h"
+
 using namespace supple;
 
 namespace {
@@ -952,5 +954,136 @@ TEST_CASE("music: wrap needs just one finite position") {
         CHECK(requireError(music::compile(bad, r.context)).code == "music.arguments");
     }
     CHECK(requireError(music::render(r.program("emit(wrap(t/t),0,1)"))).code == "music.signal");
+}
+
+// buffer.render captures one note of a signal as data (docs/specs/music-capture.md).
+std::vector<double> numbers(const json::Value& report, std::string_view key) {
+    const auto* v = report.find(key);
+    REQUIRE(v);
+    std::vector<double> out;
+    const auto at = [](const json::Value& x) {
+        return x.isInt() ? double(x.asInt()) : x.asDouble();
+    };
+    if (!v->isArray()) return {at(*v)};
+    for (std::size_t i = 0; i < v->size(); ++i) out.push_back(at(v->at(i)));
+    return out;
+}
+
+TEST_CASE("music capture: a rendered note is the scored note before gain, pan and taper") {
+    Rig r;
+    const auto program = r.program(R"(
+local v = (saw(pitch * 1.5) + .1 * noise()) * decay(.05) * velocity
+local b = buffer.render(v, .02, {key = 'C4', velocity = .5})
+report("b", b:table())
+report("rate", b:rate())
+play(v, 0, 'C4', 1, 1, 0, .5)
+)");
+    const auto& report = program.score().report;
+    const auto b = numbers(report, "b");
+    REQUIRE(b.size() == 960);
+    CHECK(numbers(report, "rate")[0] == 48000);
+    CHECK(program.score().events.size() == 1);
+    const auto note = requireValue(music::renderEvent(program, 0));
+    bool same = true;
+    for (std::size_t i = 0; i < b.size(); ++i)
+        same = same && note.channels[0][i] == static_cast<float>(b[i]);
+    CHECK(same);
+    CHECK(std::any_of(b.begin(), b.end(), [](double x) { return std::abs(x) > .1; }));
+}
+
+TEST_CASE("music capture: stereo gives two buffers, the gate releases, nothing is scheduled") {
+    Rig r;
+    r.context.inspectOnly = true;
+    const auto program = r.program(R"(
+local l, r = buffer.render(stereo(sine(pitch), -sine(pitch)) * adsr(0, 0, 1, .005), .02,
+                           {gate = .01})
+report("n", {#l, #r})
+report("sum", (l + r):peak())
+report("l", l[101])
+report("tail", l:sub(721):peak())
+report("held", buffer.render(adsr(0, 0, 1, .005), .02):min())
+)");
+    const auto& report = program.score().report;
+    CHECK(numbers(report, "n") == std::vector<double>{960, 960});
+    CHECK(numbers(report, "sum")[0] == 0);
+    CHECK(std::abs(numbers(report, "l")[0] - std::sin(2 * std::numbers::pi * 440 * 100 / 48000.)) <
+          1e-12);
+    CHECK(numbers(report, "tail")[0] == 0);
+    CHECK(numbers(report, "held")[0] == 1);
+    CHECK(program.score().events.empty());
+}
+
+TEST_CASE("music capture: rendering leaves the score's voices and noise untouched") {
+    Rig r;
+    const auto plain = r.hear("local v = noise() * decay(.1)\nemit(v, 0, 1)\n");
+    const auto first =
+        r.hear("local v = noise() * decay(.1)\nlocal x = buffer.render(v, .1)\nemit(v, 0, 1)\n");
+    const auto after = r.hear(
+        "local v = noise() * decay(.1)\nemit(v, 0, 1)\nlocal x = buffer.render(v * 2, .1)\n");
+    CHECK(plain.channels == first.channels);
+    CHECK(plain.channels == after.channels);
+}
+
+TEST_CASE("music capture: a rendered note composes with buffer operations and plays back") {
+    Rig r;
+    constexpr auto source = R"(
+local hit = buffer.render(sine(pitch) * decay(.02), .05, {key = 'A3'})
+local both = buffer.concat(hit:reverse(), hit)
+report("peak", both:peak())
+emit(both:play(t), 0, 1)
+)";
+    const auto a = r.program(source);
+    CHECK(numbers(a.score().report, "peak")[0] > .5);
+    const auto heard = requireValue(music::render(a));
+    CHECK(heard.channels == r.hear(source).channels);
+    CHECK(std::abs(heard.channels[0][2300]) > .05f);
+    // The example in docs/specs/music-capture.md.
+    const auto example = r.hear(R"(
+local hit = buffer.render(resonate(noise() * decay(.002), pitch, .4), .5, {key = 'A3'})
+local swell = buffer.concat(hit:reverse(), hit)
+emit(swell:play(t), 0, 2)
+)");
+    CHECK(std::any_of(example.channels[0].begin(), example.channels[0].end(),
+                      [](float x) { return x != 0; }));
+}
+
+TEST_CASE("music capture: work is charged to the buffer budget and limits refuse early") {
+    Rig r;
+    r.context.inspectOnly = true;
+    const auto charged =
+        r.program("report(\"n\", #buffer.render(sine(440), 1))").score().bufferStats;
+    CHECK(charged.work >= 96000);
+    CHECK(charged.peakBytes >= 48000 * sizeof(double));
+    const auto code = [&](std::string_view source) {
+        CAPTURE(source);
+        return requireError(music::compile(source, r.context)).code;
+    };
+    CHECK(code("local s = 0\nfor i = 1, 40 do s = s + sine(i * 100) end\n"
+               "buffer.render(s, 200)") == "music.limit");
+    CHECK(code("buffer.render(sine(440), 300)") == "music.limit");
+    CHECK(code("buffer.render(sine(440), 0)") == "music.arguments");
+    CHECK(code("buffer.render(sine(440))") == "music.arguments");
+    CHECK(code("buffer.render(sine(440), 1, 5)") == "music.arguments");
+    CHECK(code("buffer.render(sine(440), 1, {keey = 60})") == "music.arguments");
+    CHECK(code("buffer.render(sine(440), 1, {velocity = 2})") == "music.arguments");
+    CHECK(code("buffer.render(buffer.zeros(3), 1)") == "music.buffer");
+    CHECK(code("buffer.render(by_key({C4 = 1}), 1)") == "music.key");
+    CHECK(code("buffer.render(by_key({C4 = 1}), 1, {key = 'D4'})") == "music.key");
+    CHECK(code("buffer.render(sine(440), 1, {offset = .5})") == "music.offset");
+    CHECK(code("buffer.render(1 / (t - t), .01)") == "music.signal");
+    CHECK(code("buffer.render(t * 1e7, 1)") == "music.signal");
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+TEST_CASE("music capture: cancellation stops a long render and frees its buffers") {
+    Rig r;
+    r.context.inspectOnly = true;
+    int calls = 0;
+    const std::function<bool()> stop = [&] { return ++calls > 40; };
+    const auto e = requireError(
+        music::compile("local b = buffer.render(saw(pitch) * decay(1), 60)", r.context, stop));
+    CHECK(e.code == "job.cancelled");
+    CHECK(calls > 40);
+    CHECK(music::detail::liveBufferBytes() == 0);
 }
 }  // namespace
