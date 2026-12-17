@@ -725,6 +725,9 @@ whole bow stroke on a single key, then edit the duet in the piano roll.
 you can open separately. Start with **Mouth** at bar 13.
 In [A Show of Hands](../demos/show-of-hands/), switch to **Silver**
 to hear what happens to eight players when you put a coin in a clap.
+[After Hours](../demos/after-hours/) brings seven instruments from seven
+pieces together on live MIDI tracks. Switch to **Your-turn** to take
+the singer's solo in bars 5–8.
 
 - The window starts with the current loop, or one bar at the playhead.
   Right-click empty space on a channel to start at that point instead. Set
