@@ -13,27 +13,14 @@ using detail::Node;
 using detail::Op;
 using detail::Plan;
 using detail::StageToken;
-struct Choice {
-    Op op;
-    std::string_view name;
-};
-
-std::span<const Choice> family(const Node& n) {
-    static constexpr Choice oscillators[] = {
-        {Op::Sine, "sine"}, {Op::Triangle, "triangle"}, {Op::Saw, "saw"}, {Op::Square, "square"}};
-    static constexpr Choice filters[] = {{Op::Lowpass, "lowpass"}, {Op::Highpass, "highpass"}};
-    static constexpr Choice resonant[] = {{Op::ResonantLowpass, "lowpass"},
-                                          {Op::Bandpass, "bandpass"},
-                                          {Op::ResonantHighpass, "highpass"}};
+// Alternatives keep the arguments, so a swap rewrites only the call's name.
+std::span<const Op> family(const Node& n) {
     // A two-argument bandpass supplies Q=1 internally. Dropping it would
     // also change the number of inlets and the order of the filter.
     if (n.implicitQ) return {};
-    for (auto group : {std::span<const Choice>(oscillators), std::span<const Choice>(filters),
-                       std::span<const Choice>(resonant)})
-        for (auto c : group)
-            if (c.op == n.op) return group;
-    return {};
+    return detail::optable::family(detail::opInfo(n.op).family);
 }
+std::string_view spelling(Op op) { return detail::opInfo(op).lua; }
 
 using lua::source::Token;
 constexpr std::size_t kTrials = 4;
@@ -125,8 +112,8 @@ bool TraceStage::hasWeightList(std::string_view source) const {
 
 std::vector<std::string> detail::alternatives(const Node& n) {
     std::vector<std::string> names;
-    for (auto c : family(n))
-        if (c.op != n.op) names.emplace_back(c.name);
+    for (Op c : family(n))
+        if (c != n.op) names.emplace_back(spelling(c));
     return names;
 }
 
@@ -147,9 +134,9 @@ Result<StageTrial> changeStage(std::string_view source, const Context& context,
     const auto& n = a.wiring->nodes[*id];
     std::string_view name;
     auto op = n.op;
-    for (auto c : family(n)) {
-        if (c.op == n.op) name = c.name;
-        if (c.name == operation) op = c.op;
+    for (Op c : family(n)) {
+        if (c == n.op) name = spelling(c);
+        if (spelling(c) == operation) op = c;
     }
     std::optional<Harmonics> shape;
     if (operation == "harmonics" && op == Op::Harmonics) {

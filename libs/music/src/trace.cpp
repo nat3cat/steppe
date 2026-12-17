@@ -12,156 +12,19 @@ namespace supple::music {
 namespace {
 using namespace detail;
 
-std::string_view operation(Op op) {
-    switch (op) {
-        case Op::Number:
-            return "number";
-        case Op::Stereo:
-            return "stereo";
-        case Op::Balance:
-            return "pan";
-        case Op::Time:
-            return "t";
-        case Op::Travel:
-            return "travel";
-        case Op::Pitch:
-            return "pitch";
-        case Op::Velocity:
-            return "velocity";
-        case Op::Pressure:
-            return "pressure";
-        case Op::Offset:
-            return "offset";
-        case Op::ByKey:
-            return "by_key";
-        case Op::OneShot:
-            return "oneshot";
-        case Op::Knob:
-            return "knob";
-        case Op::Sample:
-            return "sample";
-        case Op::Add:
-            return "add";
-        case Op::Sub:
-            return "sub";
-        case Op::Mul:
-            return "mul";
-        case Op::Div:
-            return "div";
-        case Op::Pow:
-            return "pow";
-        case Op::Neg:
-            return "neg";
-        case Op::Wrap:
-            return "wrap";
-        case Op::Abs:
-            return "abs";
-        case Op::Sin:
-            return "sin";
-        case Op::Cos:
-            return "cos";
-        case Op::Exp:
-            return "exp";
-        case Op::Tanh:
-            return "tanh";
-        case Op::Min:
-            return "min";
-        case Op::Max:
-            return "max";
-        case Op::Sine:
-            return "sine";
-        case Op::Saw:
-            return "saw";
-        case Op::Triangle:
-            return "triangle";
-        case Op::Square:
-            return "square";
-        case Op::Noise:
-            return "noise";
-        case Op::Drift:
-            return "drift";
-        case Op::Attack:
-            return "attack";
-        case Op::Decay:
-            return "decay";
-        case Op::Adsr:
-            return "adsr";
-        case Op::Lowpass:
-        case Op::ResonantLowpass:
-            return "lowpass";
-        case Op::Highpass:
-        case Op::ResonantHighpass:
-            return "highpass";
-        case Op::Bandpass:
-            return "bandpass";
-        case Op::Resonate:
-            return "resonate";
-        case Op::Formant:
-            return "formant";
-        case Op::Harmonics:
-            return "harmonics";
-        case Op::Component:
-            return "component";
-        case Op::Play:
-            return "buffer";
-    }
-    return {};
-}
-bool oscillator(Op op) {
-    return op == Op::Formant || op == Op::Harmonics || op == Op::Sine || op == Op::Saw ||
-           op == Op::Square || op == Op::Triangle;
-}
-// Measuring and tapping must agree about which input carries a pitch.
+std::string_view operation(Op op) { return opInfo(op).trace; }
+bool is(Op op, optable::Flag flag) { return opInfo(op).is(flag); }
+bool generator(Op op) { return is(op, optable::kGenerator); }
+bool sum(Op op) { return is(op, optable::kSum); }
+// Measuring and tapping must agree about which input carries a pitch. A
+// band or harmonic series can contain only the upper harmonics of a
+// sub-audio fundamental, so it is judged by its measured energy instead.
 int frequencyInput(const Node& node) {
-    // A band or harmonic series can contain only the upper harmonics of a sub-audio
-    // fundamental. Judge the sound in its band by the measured energy.
-    if (node.op == Op::Formant || node.op == Op::Harmonics) return -1;
-    if (node.op == Op::Resonate) return node.b;
-    return oscillator(node.op) ? node.a : -1;
+    const int slot = opInfo(node.op).pitchSlot;
+    return slot < 0 ? -1 : node.inputs()[static_cast<std::size_t>(slot)];
 }
-// A component can make its own sound, like an oscillator, or shape what
-// it is given. Every input can carry sound.
-bool generator(Op op) {
-    return oscillator(op) || op == Op::Component || op == Op::Resonate || op == Op::Noise ||
-           op == Op::Sample || op == Op::Play || op == Op::Sin || op == Op::Cos;
-}
-bool filter(Op op) {
-    return op == Op::Lowpass || op == Op::Highpass || op == Op::Bandpass ||
-           op == Op::ResonantLowpass || op == Op::ResonantHighpass;
-}
-bool sum(Op op) { return op == Op::Add || op == Op::Sub; }
-
-struct Port {
-    const char* name;
-    const char* unit;
-    bool signal;
-};
-Port port(Op op, int slot) {
-    if (op == Op::Formant) {
-        if (slot == 1) return {"centre", "Hz", false};
-        if (slot == 2) return {"width", "Hz", false};
-    }
-    if (oscillator(op) || op == Op::Drift) return {"frequency", "Hz", false};
-    if (op == Op::Sin || op == Op::Cos) return {"phase", "rad", false};
-    if (op == Op::Sample || op == Op::Play) return {"position", "s", false};
-    if (op == Op::Travel) return {"rate", "", false};
-    if (op == Op::Attack || op == Op::Decay || op == Op::OneShot) return {"time", "s", false};
-    if (op == Op::Resonate) {
-        if (slot == 0) return {"excitation", "", true};
-        if (slot == 1) return {"frequency", "Hz", false};
-        if (slot == 2) return {"ring", "s", false};
-        return {"strike", "", false};
-    }
-    if (filter(op)) {
-        if (slot == 1) return {"cutoff", "Hz", false};
-        if (slot == 2) return {"Q", "", false};
-    }
-    if (op == Op::Balance && slot == 1) return {"pan", "", false};
-    if (op == Op::Stereo) return {slot ? "right" : "left", "", true};
-    if (op == Op::Div && slot == 1) return {"divisor", "", false};
-    if (op == Op::Pow && slot == 1) return {"exponent", "", false};
-    return {slot ? "other" : "input", "", true};
-}
+using Port = optable::Port;
+Port port(Op op, int slot) { return opInfo(op).port(slot); }
 
 struct StageNodes {
     int first, second;  // first alone for mono
@@ -252,8 +115,7 @@ struct Path {
                                                  1 + static_cast<int>(n.y),
                                                  c.canonical};
             }
-            if (n.op == Op::Pitch) stage.unit = "Hz";
-            if (n.op == Op::Time || n.op == Op::Offset) stage.unit = "s";
+            if (const auto unit = opInfo(n.op).unit; !unit.empty()) stage.unit = unit;
             stage.line = n.line;
             stage.stereo = members.back().second >= 0;
             const auto& pair = members.back();
@@ -264,7 +126,7 @@ struct Path {
                 stage.sound = (audible[pair.first] || silent[pair.first]) &&
                               (audible[pair.second] || silent[pair.second]) &&
                               (audible[pair.first] || audible[pair.second]);
-            stage.bypass = stage.sound && (filter(n.op) || n.op == Op::Tanh);
+            stage.bypass = stage.sound && is(n.op, optable::kBypass);
             // A struck mode can ring with no audio input. Only offer to
             // substitute the excitation if it really carries sound.
             if (stage.sound && n.op == Op::Resonate) {
@@ -289,9 +151,7 @@ struct Path {
             const auto& n = nodes[i];
             carrier[i] = generator(n.op);
             silent[i] = (n.op == Op::Number && n.x == 0) ||
-                        ((filter(n.op) || n.op == Op::Balance || n.op == Op::Tanh ||
-                          n.op == Op::Abs || n.op == Op::Wrap || n.op == Op::Neg) &&
-                         silent[n.a]) ||
+                        (is(n.op, optable::kKeepsSilence) && silent[n.a]) ||
                         (n.op == Op::Mul && (silent[n.a] || silent[n.b])) ||
                         (sum(n.op) && silent[n.a] && silent[n.b]);
             int slot = 0;
@@ -345,9 +205,7 @@ struct Path {
         const auto& n = view.nodes[members[i].operation];
         stage.compact = stage.output || stage.bypass ||
                         (stage.sound && (generator(n.op) || sum(n.op) || n.op == Op::Balance)) ||
-                        n.op == Op::Adsr || n.op == Op::Decay || n.op == Op::Attack ||
-                        n.op == Op::OneShot || n.op == Op::Knob || n.op == Op::Pitch ||
-                        n.op == Op::Velocity || n.op == Op::Pressure || n.op == Op::Offset;
+                        is(n.op, optable::kControlStage);
         int slot = 0;
         for (int child : n.inputs()) {
             if (child < 0) {

@@ -6,59 +6,10 @@
 #include <array>
 #include <bitset>
 #include "component.h"
+#include "operation.h"
 
 namespace supple::music::detail {
 
-// Operands precede their users. A voice holds only nodes reachable from its
-// output, with local indices. Shared nodes are evaluated once per note.
-enum class Op {
-    Number,
-    Stereo,  // pair of mono roots, never a sample-rate operand
-    Balance,
-    Time,
-    Pitch,
-    Velocity,
-    Offset,
-    ByKey,
-    OneShot,
-    Knob,
-    Sample,
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Pow,
-    Neg,
-    Abs,
-    Sin,
-    Cos,
-    Exp,
-    Tanh,
-    Min,
-    Max,
-    Sine,
-    Saw,
-    Triangle,
-    Square,
-    Noise,
-    Drift,
-    Attack,
-    Decay,
-    Adsr,
-    Lowpass,
-    Highpass,
-    Bandpass,
-    ResonantLowpass,
-    ResonantHighpass,
-    Resonate,
-    Formant,
-    Travel,
-    Wrap,
-    Harmonics,
-    Component,  // x indexes Plan::components, y is its extra work per frame
-    Pressure,
-    Play  // x indexes Plan::buffers, a is the position in seconds
-};
 struct Node {
     Op op;
     int a = -1, b = -1;
@@ -77,16 +28,22 @@ struct Node {
 // A formant has at most 65 partials. The sine and cosine weights of a
 // harmonic series require two recurrences. Node y carries the pair count, or
 // a component's extra work from componentWork().
+inline std::size_t nodeWork(const Node& n) {
+    switch (opInfo(n.op).cost) {
+        case optable::Cost::Node:
+            break;
+        case optable::Cost::Formant:
+            return optable::kFormantCost;
+        case optable::Cost::Harmonics:
+            return 2 + (static_cast<std::size_t>(n.y) + 1) / 2;
+        case optable::Cost::Component:
+            return 1 + static_cast<std::size_t>(n.y);
+    }
+    return 1;
+}
 inline std::size_t workPerFrame(const std::vector<Node>& nodes) {
-    constexpr std::size_t kFormantCost = 16;
-    std::size_t cost = nodes.size();
-    for (const auto& n : nodes)
-        if (n.op == Op::Formant)
-            cost += kFormantCost - 1;
-        else if (n.op == Op::Harmonics)
-            cost += 1 + (static_cast<std::size_t>(n.y) + 1) / 2;
-        else if (n.op == Op::Component)
-            cost += static_cast<std::size_t>(n.y);
+    std::size_t cost = 0;
+    for (const auto& n : nodes) cost += nodeWork(n);
     return cost;
 }
 

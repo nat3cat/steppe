@@ -8,6 +8,9 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <string>
+#include <vector>
+#include "../src/operation.h"
 
 using namespace supple;
 
@@ -658,5 +661,54 @@ emit(cos(tau*phase),0,1,.3)
     CHECK(head.inputs.front().value == doctest::Approx(55.25));
     CHECK_FALSE(head.listen);
     CHECK(stage(path, "cos").listen);
+}
+TEST_CASE("trace: stage names, ports and alternatives come from one operation table") {
+    using music::detail::Op;
+    using music::detail::opInfo;
+    namespace table = music::detail::optable;
+    for (std::size_t i = 0; i < music::detail::kOpCount; ++i) {
+        const auto& info = opInfo(static_cast<Op>(i));
+        CAPTURE(info.trace);
+        CHECK(static_cast<std::size_t>(info.op) == i);
+        for (int slot = 0; slot < info.inputs; ++slot) CHECK_FALSE(info.port(slot).name.empty());
+        // Past the wired operands a port is a plain operand.
+        CHECK(info.port(info.inputs).signal);
+    }
+    CHECK(opInfo(Op::ResonantLowpass).trace == "lowpass");
+    CHECK(opInfo(Op::ResonantLowpass).lua == "lowpass");
+    CHECK(opInfo(Op::Balance).trace == "pan");
+    CHECK(opInfo(Op::Play).trace == "buffer");
+    CHECK_FALSE(opInfo(Op::Play).live);
+    CHECK(opInfo(Op::Knob).display.empty());
+    CHECK(opInfo(Op::Formant).cost == table::Cost::Formant);
+    CHECK(table::family(table::Family::Oscillator).size() == 4);
+
+    Rig r;
+    const auto p = r.program(
+        "local x = saw(pitch + t) / 2 ^ velocity\n"
+        "emit(pan(bandpass(highpass(lowpass(x, 900, 2), 80), 500), .2), 0, 1)");
+    const auto path = look(p);
+    const auto names = [](const music::TraceStage& s) {
+        std::vector<std::string> result;
+        for (const auto& input : s.inputs) result.push_back(input.name + "/" + input.unit);
+        return result;
+    };
+    CHECK(stage(path, "saw").alternatives ==
+          std::vector<std::string>{"sine", "triangle", "square"});
+    CHECK(stage(path, "lowpass").alternatives == std::vector<std::string>{"bandpass", "highpass"});
+    CHECK(stage(path, "highpass").alternatives == std::vector<std::string>{"lowpass"});
+    // A two-argument bandpass supplies its own Q, so it has no alternative.
+    CHECK(stage(path, "bandpass").alternatives.empty());
+    CHECK(names(stage(path, "lowpass")) == std::vector<std::string>{"input/", "cutoff/Hz", "Q/"});
+    CHECK(names(stage(path, "saw")) == std::vector<std::string>{"frequency/Hz"});
+    CHECK(names(stage(path, "div")) == std::vector<std::string>{"input/", "divisor/"});
+    CHECK(names(stage(path, "pow")) == std::vector<std::string>{"input/", "exponent/"});
+    CHECK(names(stage(path, "add")) == std::vector<std::string>{"input/", "other/"});
+    CHECK(names(stage(path, "pan")) == std::vector<std::string>{"input/", "pan/"});
+    CHECK(stage(path, "pitch").unit == "Hz");
+    CHECK(stage(path, "t").unit == "s");
+    CHECK(stage(path, "velocity").unit.empty());
+    CHECK(stage(path, "velocity").compact);
+    CHECK(stage(path, "lowpass").bypass);
 }
 }  // namespace

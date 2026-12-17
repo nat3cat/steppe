@@ -83,22 +83,8 @@ string keyTable(const KeyMap& map) {
     return out + (fallback ? "}, " + number(*fallback) + ")" : "})");
 }
 
-string infix(Op op) {
-    switch (op) {
-        case Op::Add:
-            return "+";
-        case Op::Sub:
-            return "-";
-        case Op::Mul:
-            return "*";
-        case Op::Div:
-            return "/";
-        case Op::Pow:
-            return "^";
-        default:
-            return {};
-    }
-}
+// Lua's arithmetic metamethods, written infix.
+bool infix(Op op) { return opInfo(op).binding == optable::Binding::Operator && op != Op::Neg; }
 
 struct Line {
     int id;
@@ -129,7 +115,7 @@ struct Source {
                 if (arg >= 0) ++uses[arg];
             // Lua would fold arithmetic on plain numbers. Retain a signal
             // for unary minus or one side of a binary operation.
-            if (node.op == Op::Neg || (!infix(node.op).empty() && nodes[node.b].op == Op::Number))
+            if (node.op == Op::Neg || (infix(node.op) && nodes[node.b].op == Op::Number))
                 needsSignal[node.a] = true;
         }
     }
@@ -201,165 +187,72 @@ struct Source {
                 return;
             }
         }
-        const auto op = infix(n.op);
-        const bool arithmetic = !op.empty() || n.op == Op::Neg;
-        const auto [a, b, c, d] = arguments(n, arithmetic);
-        auto set = [&](const string& base, string text) {
-            refs[i] = label(base);
+        const auto& info = opInfo(n.op);
+        const bool arithmetic = info.binding == optable::Binding::Operator;
+        const auto args = arguments(n, arithmetic);
+        const auto& [a, b, c, d] = args;
+        auto set = [&](std::string_view base, string text) {
+            refs[i] = label(string(base));
             lines.push_back({i, refs[i], std::move(text), arithmetic});
-        };
-        auto unary = [&](const string& base, const string& function) {
-            set(base, function + "(" + a + ")");
-        };
-        auto filter = [&](const string& name) {
-            set("filtered", name + "(" + a + ", " + b + (c.empty() ? "" : ", " + c) + ")");
         };
         switch (n.op) {
             case Op::Time:
-                refs[i] = "t";
-                break;
             case Op::Pitch:
-                refs[i] = "pitch";
-                break;
             case Op::Velocity:
-                refs[i] = "velocity";
-                break;
             case Op::Pressure:
-                refs[i] = "pressure";
-                break;
             case Op::Offset:
-                refs[i] = "offset";
-                break;
+                refs[i] = info.lua;
+                return;
             case Op::Number:
-                set("value", "channels(" + number(n.x) + ")");
-                break;
+                return set(info.local, "channels(" + number(n.x) + ")");
             case Op::Knob: {
                 const auto& k = plan.score.controls[static_cast<int>(n.x)];
-                set(knobName(k.name), "knob(" + literal(k.name) + ", " + number(k.value) + ", " +
-                                          number(k.minimum) + ", " + number(k.maximum) + ")");
-                break;
+                return set(knobName(k.name), "knob(" + literal(k.name) + ", " + number(k.value) +
+                                                 ", " + number(k.minimum) + ", " +
+                                                 number(k.maximum) + ")");
             }
             case Op::ByKey:
-                set("keys", keyTable(plan.maps[static_cast<std::size_t>(n.x)]));
-                break;
+                return set(info.local, keyTable(plan.maps[static_cast<std::size_t>(n.x)]));
             case Op::OneShot:
-                set("ring", "oneshot(" + (n.a < 0 ? number(n.x) : a) + ")");
-                break;
+                return set(info.local, "oneshot(" + (n.a < 0 ? number(n.x) : a) + ")");
             case Op::Play:  // liveVoice refuses computed buffers before this
-                set("buffer", "0");
-                break;
+                return set(info.local, "0");
             case Op::Sample:
-                set("recording", "sample(" + a +
-                                     (n.x == 0 && !std::signbit(n.x) ? "" : ", " + number(n.x)) +
-                                     ")");
-                break;
-            case Op::Stereo:
-                set("pair", "stereo(" + a + ", " + b + ")");
-                break;
+                return set(info.local,
+                           "sample(" + a +
+                               (n.x == 0 && !std::signbit(n.x) ? "" : ", " + number(n.x)) + ")");
             case Op::Balance: {
                 const auto pair = "channels(pan(" + a + ", " + b + "))";
-                if (n.x < 0)
-                    set("left", "(" + pair + ")");
-                else
-                    set("right", "select(2, " + pair + ")");
-                break;
+                if (n.x < 0) return set("left", "(" + pair + ")");
+                return set("right", "select(2, " + pair + ")");
             }
-            case Op::Add:
-            case Op::Sub:
-            case Op::Mul:
-            case Op::Div:
-            case Op::Pow:
-                set("signal", a + " " + op + " " + b);
-                break;
             case Op::Neg:
-                set("signal", "-" + a);
-                break;
-            case Op::Wrap:
-                unary("position", "wrap");
-                break;
-            case Op::Abs:
-                unary("signal", "abs");
-                break;
-            case Op::Sin:
-                unary("signal", "sin");
-                break;
-            case Op::Cos:
-                unary("signal", "cos");
-                break;
-            case Op::Exp:
-                unary("signal", "exp");
-                break;
-            case Op::Tanh:
-                unary("signal", "tanh");
-                break;
-            case Op::Min:
-                set("signal", "min(" + a + ", " + b + ")");
-                break;
-            case Op::Max:
-                set("signal", "max(" + a + ", " + b + ")");
-                break;
-            case Op::Travel:
-                unary("distance", "travel");
-                break;
-            case Op::Sine:
-                unary("tone", "sine");
-                break;
-            case Op::Saw:
-                unary("tone", "saw");
-                break;
-            case Op::Triangle:
-                unary("tone", "triangle");
-                break;
-            case Op::Square:
-                unary("tone", "square");
-                break;
-            case Op::Noise:
-                set("air", "noise()");
-                break;
-            case Op::Drift:
-                unary("motion", "drift");
-                break;
-            case Op::Attack:
-                unary("rise", "attack");
-                break;
-            case Op::Decay:
-                unary("fall", "decay");
-                break;
+                return set(info.local, "-" + a);
             case Op::Adsr:
-                set("env", "adsr(" + number(n.x) + ", " + number(n.y) + ", " + number(n.z) + ", " +
-                               number(n.w) + ")");
-                break;
-            case Op::Lowpass:
-            case Op::ResonantLowpass:
-                filter("lowpass");
-                break;
-            case Op::Highpass:
-            case Op::ResonantHighpass:
-                filter("highpass");
-                break;
+                return set(info.local, "adsr(" + number(n.x) + ", " + number(n.y) + ", " +
+                                           number(n.z) + ", " + number(n.w) + ")");
             case Op::Harmonics:
-                set("tone", "harmonics(" + a + ", " +
-                                harmonicTable(plan.spectra[static_cast<std::size_t>(n.x)]) + ")");
-                break;
-            case Op::Formant:
-                set("tone", "formant(" + a + ", " + b + ", " + c + ")");
-                break;
-            case Op::Component: {
-                const auto& definition = definitions.at(static_cast<std::size_t>(n.x));
-                string call = definition + "(" + a;
-                for (const auto* more : {&b, &c, &d})
-                    if (!more->empty()) call += ", " + *more;
-                set("processed", call + ")");
-                break;
-            }
-            case Op::Resonate:
-                set("mode",
-                    "resonate(" + a + ", " + b + ", " + c + (d.empty() ? "" : ", " + d) + ")");
-                break;
-            case Op::Bandpass:
-                filter("bandpass");
+                return set(info.local,
+                           "harmonics(" + a + ", " +
+                               harmonicTable(plan.spectra[static_cast<std::size_t>(n.x)]) + ")");
+            default:
                 break;
         }
+        if (arithmetic) return set(info.local, a + " " + string(info.lua) + " " + b);
+        // Every other operation is a call with its wired operands in order. A
+        // filter's Q and a resonator's strike are optional; a component's
+        // function is the local that declares it.
+        string call = n.op == Op::Component ? definitions.at(static_cast<std::size_t>(n.x))
+                                            : string(info.lua);
+        call += "(";
+        bool first = true;
+        for (const auto& arg : args) {
+            if (arg.empty()) continue;
+            if (!first) call += ", ";
+            call += arg;
+            first = false;
+        }
+        set(info.local, call + ")");
     }
 
     // Declare each component the voice runs, in order of first use, before
