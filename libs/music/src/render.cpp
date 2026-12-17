@@ -22,6 +22,9 @@
 
 namespace supple::music {
 namespace {
+Error cancelledError() {
+    return Error("job.cancelled", "music render cancelled", {}, "retry when ready");
+}
 using namespace detail;
 constexpr int kBlock = 256;
 constexpr double kTau = 2 * std::numbers::pi;
@@ -474,8 +477,7 @@ struct Player {
         gate = take.noteOff - event.start;
         const auto length = event.end - event.start;
         for (offset = 0; offset < length; offset += kBlock) {
-            if (cancelled && cancelled())
-                return Error("job.cancelled", "music render cancelled", {}, "retry when ready");
+            if (cancelled && cancelled()) return cancelledError();
             const int count = static_cast<int>(std::min<std::int64_t>(kBlock, length - offset));
             for (int j = 0; j < static_cast<int>(nodes.size()); ++j) {
                 if constexpr (inspect) {
@@ -590,8 +592,7 @@ Status effects(const Plan& p, audio::AudioData& out, const std::function<bool()>
     if (p.echoWet && delay < frames) ring.resize(delay);
     size_t at = 0;
     for (size_t i = 0; i < frames; ++i) {
-        if ((i % 4096) == 0 && cancelled && cancelled())
-            return Error("job.cancelled", "music render cancelled", {}, "retry when ready");
+        if ((i % 4096) == 0 && cancelled && cancelled()) return cancelledError();
         const auto& input = sends ? *sends : out;
         float l = input.channels[0][i], r = input.channels[1][i];
         if (!ring.empty()) {
@@ -790,10 +791,6 @@ struct Helpers {
     Helpers(const Helpers&) = delete;
     Helpers& operator=(const Helpers&) = delete;
 };
-
-Error cancelledError() {
-    return Error("job.cancelled", "music render cancelled", {}, "retry when ready");
-}
 
 // One note rendered on its own from frame zero. Each sample holds exactly the
 // float the single-thread path adds to the output, so adding the notes in

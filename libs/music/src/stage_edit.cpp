@@ -162,8 +162,7 @@ Result<StageTrial> changeStage(std::string_view source, const Context& context,
     // compiling each candidate in its own bounded VM, one at a time.
     bool literal = false;
     for (const auto& token : matches) {
-        if (cancelled && cancelled())
-            return Error("job.cancelled", "music compilation cancelled", {}, "retry when ready");
+        if (cancelled && cancelled()) return detail::compileCancelled();
         std::vector<StageToken> changes;
         if (shape) {
             auto weights = detail::harmonicTokens(source, token,

@@ -104,8 +104,7 @@ class Pacer {
     void step(std::size_t units) {
         if ((done_ += units) < kCancelWork) return;
         done_ = 0;
-        if (b_.cancelled && b_.cancelled())
-            bufferError(L_, "job.cancelled", "music buffer work cancelled", "retry when ready");
+        if (b_.cancelled && b_.cancelled()) bufferCancelled(L_);
     }
 
   private:
@@ -151,6 +150,9 @@ int bufferError(lua_State* L, const char* code, const std::string& message, cons
     builder(L).errorHint = hint;
     return fail(L, code, message.c_str());
 }
+int bufferCancelled(lua_State* L) {
+    return bufferError(L, "job.cancelled", "music buffer work cancelled", "retry when ready");
+}
 
 int outOfMemory(lua_State* L) {
     return bufferError(L, "music.memory", "out of memory while computing a buffer",
@@ -161,8 +163,7 @@ int outOfMemory(lua_State* L) {
 // largest scratch space the kernel allocates.
 void admitBuffer(lua_State* L, double work, double bytes) {
     auto& b = builder(L);
-    if (b.cancelled && b.cancelled())
-        bufferError(L, "job.cancelled", "music buffer work cancelled", "retry when ready");
+    if (b.cancelled && b.cancelled()) bufferCancelled(L);
     work += 16;
     if (!(work <= static_cast<double>(kBufferWork - b.bufferWork)))
         bufferError(L, "music.limit", "buffer work limit reached (600 million units)",

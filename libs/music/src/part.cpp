@@ -27,6 +27,9 @@ const char* controlKindName(midi::ControlKind kind) {
 
 namespace detail {
 namespace {
+int partCancelled(lua_State* L) {
+    return fail(L, "job.cancelled", "reading the part was cancelled");
+}
 using Tick = std::int64_t;
 using Kind = midi::ControlKind;
 
@@ -119,8 +122,7 @@ int part(lua_State* L) {
     const int call = line(L);
     lua_createtable(L, static_cast<int>(notes.size()), 0);
     for (size_t i = 0; i < notes.size(); ++i) {
-        if (i % 128 == 0 && b.cancelled && b.cancelled())
-            return fail(L, "job.cancelled", "reading the part was cancelled");
+        if (i % 128 == 0 && b.cancelled && b.cancelled()) return partCancelled(L);
         const auto& n = notes[i];
         pushPhraseNote(
             L, n, first, static_cast<double>(n.start) / 960., static_cast<double>(n.length) / 960.,
@@ -163,8 +165,7 @@ int partControls(lua_State* L) {
     charge(L, controls.size());
     lua_createtable(L, static_cast<int>(controls.size()), 0);
     for (size_t i = 0; i < controls.size(); ++i) {
-        if (i % 128 == 0 && b.cancelled && b.cancelled())
-            return fail(L, "job.cancelled", "reading the part was cancelled");
+        if (i % 128 == 0 && b.cancelled && b.cancelled()) return partCancelled(L);
         const auto& c = controls[i];
         lua_createtable(L, 0, 5);
         lua_pushnumber(L, static_cast<double>(c.tick) / 960.);

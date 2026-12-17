@@ -186,7 +186,7 @@ int processBuffers(lua_State* L) {
         const auto* use = c.delays.empty() ? nullptr : &lanes;
         for (std::size_t i = 0; i < frames; ++i) {
             if (i % kCancelStride == kCancelStride - 1 && b.cancelled && b.cancelled())
-                bufferError(L, "job.cancelled", "music buffer work cancelled", "retry when ready");
+                bufferCancelled(L);
             for (int k = 0; k < count; ++k)
                 now[k] = in.data[k] ? in.data[k]->values[i] : in.scalar[k];
             out->values[i] = c.step(fields, inputs, rate, use);

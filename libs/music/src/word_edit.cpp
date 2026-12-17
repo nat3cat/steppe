@@ -71,8 +71,7 @@ Status checkWordEdit(Plan& plan, std::string_view source, const Context& context
         plan.voices != result->voices)
         return refuseEdit("This change would also alter the instruments, effects or performance.");
     for (std::size_t i = 0; i < events.size(); ++i) {
-        if (i % 128 == 0 && cancelled && cancelled())
-            return Error("job.cancelled", "music compilation cancelled", {}, "retry when ready");
+        if (i % 128 == 0 && cancelled && cancelled()) return compileCancelled();
         const auto& played = score.events[i];
         const auto& written = events[i];
         // A longer word moves the spelling of later notes on this line.

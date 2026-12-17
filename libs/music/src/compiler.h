@@ -170,6 +170,8 @@ constexpr std::size_t kLuaStringBytes = 4096;  // longest Lua string a program c
 void chargeTable(lua_State* L, int index);
 int fail(lua_State* L, const char* code, const char* message);
 int fail(lua_State* L, Error error);
+// job.cancelled for a compilation stopped outside a running score.
+Error compileCancelled();
 void arity(lua_State* L, int least, int most, const char* example);
 double number(lua_State* L, int index);
 double range(lua_State* L, int index, double lo, double hi, const char* message);

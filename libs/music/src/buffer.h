@@ -28,6 +28,8 @@ const BufferData* checkRealBuffer(lua_State* L, int index);
 
 // Raises `code` with a message and hint at the score's line.
 int bufferError(lua_State* L, const char* code, const std::string& message, const char* hint);
+// Raises job.cancelled for buffer work.
+int bufferCancelled(lua_State* L);
 
 // Charges `work` units and checks that `bytes` more of results and scratch
 // fit the live budget, after one forced collection if needed. Raises

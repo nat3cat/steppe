@@ -294,7 +294,7 @@ struct Source {
         if (!words.empty()) field("words", words);
         if (!settings.empty()) text += ",\n    {" + settings + "}";
         text += ")\n";
-        if (text.size() > 65536)
+        if (text.size() > kSourceBytes)
             return Error("music.instrument", "the extracted voice exceeds 64 KiB of music code",
                          "/instrument", "use fewer keys or words, or smaller maps");
         return text;

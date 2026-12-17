@@ -23,6 +23,9 @@ int line(lua_State* L) {
     return 1;
 }
 constexpr int kInstructionLimit = 2000000;
+Error compileCancelled() {
+    return Error("job.cancelled", "music compilation cancelled", {}, "retry when ready");
+}
 void stopScore(lua_State* L, bool cancelled, int level) {
     auto& b = builder(L);
     b.errorCode = cancelled ? "job.cancelled" : "music.limit";
@@ -499,7 +502,7 @@ const Score& Program::score() const { return plan_->score; }
 Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c,
                                        const std::function<bool()>& cancelled) {
     using namespace detail;
-    if (source.empty() || source.size() > 65536 || source.find('\0') != source.npos ||
+    if (source.empty() || source.size() > kSourceBytes || source.find('\0') != source.npos ||
         json::firstInvalidUtf8(source) != source.npos)
         return Error("music.source", "expected 1..65536 UTF-8 bytes without NUL", "/source",
                      "use a short Lua program, e.g. emit(sine(440)*decay(.1),0,1,.2)");
@@ -514,12 +517,11 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
                      "use a rate in 8000..384000 Hz");
     if (c.seed < 0)
         return Error("music.context", "negative seed", "/seed", "use a nonnegative seed");
-    if (cancelled && cancelled())
-        return Error("job.cancelled", "music compilation cancelled", {}, "retry when ready");
+    if (cancelled && cancelled()) return detail::compileCancelled();
     if (c.part) SUPPLE_TRY(validatePart(*c.part));
     if (const auto& in = c.input) {
         if (!(in->sampleRate >= 8000 && in->sampleRate <= 384000) || in->channelCount() < 1 ||
-            in->channelCount() > 2 || !in->frames() || in->frames() > 12000000 ||
+            in->channelCount() > 2 || !in->frames() || in->frames() > kMaterialFrames ||
             (in->channelCount() == 2 && in->channels[1].size() != in->frames()))
             return Error("music.input", "invalid audio input", "/input",
                          "supply 1 to 12000000 mono or stereo frames at 8000 to 384000 Hz");
