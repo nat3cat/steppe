@@ -1643,9 +1643,9 @@ std::vector<const json::Value*> resultShapes(const json::Value& schema) {
 // "With job true...").
 std::string shapeLine(const json::Value& shape, std::size_t index, std::size_t count) {
     auto* title = shape.find("title");
-    std::string line = count > 1 ? "Shape " + std::to_string(index + 1) + " of " +
-                                       std::to_string(count) + ": "
-                                 : std::string();
+    std::string line =
+        count > 1 ? "Shape " + std::to_string(index + 1) + " of " + std::to_string(count) + ": "
+                  : std::string();
     line += "**`" + (title && title->isString() ? title->asString() : std::string("result")) +
             "`** (" + resultType(shape) + ")";
     if (auto* description = shape.find("description"); description && description->isString())
@@ -1762,8 +1762,7 @@ std::string markdownGroup(const Registry& registry, std::string_view group,
                        "Generated from the command registry; `index.md` lists the groups.\n" +
                        kReferenceNotes;
     for (auto* info : registry.all())
-        if (Registry::groupOf(info->name) == group)
-            appendCommandMarkdown(text, info, resultBudget);
+        if (Registry::groupOf(info->name) == group) appendCommandMarkdown(text, info, resultBudget);
     return text;
 }
 std::string markdownGroupResults(const Registry& registry, std::string_view group,
@@ -1841,8 +1840,8 @@ Status writeMarkdownDirectory(const Registry& registry, const std::filesystem::p
             SUPPLE_TRY(write(resultsFile(group.name), results));
         else if (std::filesystem::remove(directory / resultsFile(group.name), ec); ec)
             return Error("io.write",
-                         "cannot remove " + (directory / resultsFile(group.name)).string() +
-                             ": " + ec.message(),
+                         "cannot remove " + (directory / resultsFile(group.name)).string() + ": " +
+                             ec.message(),
                          "/directory", "check the directory is writable");
     }
     return {};

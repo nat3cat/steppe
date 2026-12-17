@@ -457,8 +457,7 @@ TEST_CASE("group files summarize a large result and link every field from <group
 
     // The whole reference prints the schema whole; so does a group file under a large budget.
     CHECK(markdownReference(registry).find(full) != std::string::npos);
-    CHECK(markdownGroup(registry, "toy").find(full) !=
-          std::string::npos);
+    CHECK(markdownGroup(registry, "toy").find(full) != std::string::npos);
     CHECK(markdownGroupResults(registry, "toy").empty());
     CHECK(markdownIndex(registry).find("toy.results.md") == std::string::npos);
 
@@ -485,14 +484,15 @@ TEST_CASE("group files summarize a large result and link every field from <group
     CHECK(fields.find("## `toy.report@1`\n\nBack to [`toy.report@1`](toy.md#toyreport1).") !=
           std::string::npos);
     CHECK(fields.find("| `stages[].name` | string | yes | Stage name. |") != std::string::npos);
-    CHECK(fields.find("| `stages[].level` | number or null |  | Peak level\\|or null. Unit: dB. |") !=
-          std::string::npos);
+    CHECK(
+        fields.find("| `stages[].level` | number or null |  | Peak level\\|or null. Unit: dB. |") !=
+        std::string::npos);
     CHECK(fields.find("| `by_voice.<key>.nodes` | integer |  | Nodes used. |") !=
           std::string::npos);
     CHECK(fields.find("| `job` | string | yes | Job ID. |") != std::string::npos);
     CHECK(fields.find("toy.add") == std::string::npos);
-    CHECK(markdownIndex(registry, budget).find("| [`toy`](toy.md) ([result fields](toy.results.md)) |") !=
-          std::string::npos);
+    CHECK(markdownIndex(registry, budget)
+              .find("| [`toy`](toy.md) ([result fields](toy.results.md)) |") != std::string::npos);
 
     // The directory gets the results file only while a result is over the budget; a rerun under
     // a larger budget removes it, so the tree depends only on the registry and the budget.
