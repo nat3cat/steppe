@@ -91,6 +91,7 @@ struct Geometry {
         d.pitch = s.drawnPitch(i, n);
         return d;
     }
+    void paintPassage(ui::Canvas& c, bool ruler = false) const;
     ui::Rect rectOf(const RollNote& n) const {
         const float x = xOf(n.start);
         return {x, yOf(n.pitch) + 1, std::max(3.0f, xOf(n.start + n.length) - x - 1),
@@ -198,6 +199,9 @@ class BarStrip : public ui::Node {
     static constexpr float kHeight = 16, kGap = 12;
     BarStrip(const RollState& s, MidiEditor& editor, std::vector<int>& labelled,
              std::vector<std::string>& chords);
+    ui::Hint hintAt(ui::Point p) const override;
+    ui::Cursor cursorAt(ui::Point p) const override;
+    bool onKey(const ui::KeyEvent& e) override;
     // The chord row's window x of a project beat.
     float chordX(double beat) const;
     // A double-click on the chord row edits the chord whose start or name is
@@ -227,7 +231,8 @@ class BarStrip : public ui::Node {
     // A clip's key points: a tick at each and its name, as the ruler's key
     // row draws them; a name this build cannot read is quiet.
     void paintKeys(ui::Canvas& c, const ui::Rect& row);
-    enum class Held { None, Chord, Key };
+    void endPassage(bool accept);
+    enum class Held { None, Chord, Key, Passage };
     Held held_ = Held::None;
     double from_ = 0, draft_ = 0;  // the held point's beat, and where it would land
     float pressX_ = 0;

@@ -183,6 +183,7 @@ void Roll::paint(ui::Canvas& c) {
             c.text({r.x + 3, r.y, r.w - 4, r.h}, harmony::spell(n.pitch, s_.namePlace(i, n)),
                    ui::Font::Ui, t.type("caption") - 1, t.color("ground"), ui::kLeft | ui::kMiddle);
     }
+    g.paintPassage(c);
     if (s_.drag == RollState::Drag::Marquee) {
         c.fillRect(s_.marquee, t.color("selection").withAlpha(0.35f));
         c.strokeRect(s_.marquee, t.color("focus"));

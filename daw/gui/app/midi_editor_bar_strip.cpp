@@ -4,6 +4,7 @@
 // midi_editor_internal.h.
 #include "midi_editor_internal.h"
 
+#include <SDL3/SDL_keycode.h>
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -25,16 +26,79 @@ BarStrip::BarStrip(const RollState& s, MidiEditor& editor, std::vector<int>& lab
     layout.height = ui::SizeRule::fixed(kHeight);
 }
 
+void Geometry::paintPassage(ui::Canvas& c, bool ruler) const {
+    if (!s.passage || area.w <= 0 || area.h <= 0) return;
+    const auto left = xOf(s.passage->from), right = xOf(s.passage->to);
+    if (right < area.x || left > area.right()) return;
+    const auto ink = c.theme().color("focus");
+    c.save();
+    c.clip(area);
+    c.fillRect({left, area.y, right - left, area.h}, ink.withAlpha(ruler ? .24f : .07f));
+    if (ruler) c.fillRect({left, area.bottom() - 2, right - left, 2}, ink);
+    for (auto x : {left, right})
+        c.fillRect({x, area.y, ruler ? 2.f : 1.f, area.h}, ink.withAlpha(ruler ? 1.f : .8f));
+    c.restore();
+}
+
 float BarStrip::chordX(double beat) const {
     const ui::Rect b = bounds();
     return Geometry{s_, {b.x + kKeysWidth, b.y, b.w - kKeysWidth, b.h}}.xOf(beat - s_.itemPosition);
 }
 
+ui::Hint BarStrip::hintAt(ui::Point p) const {
+    const auto b = bounds();
+    if (s_.audio || p.y >= b.y + kHeight) return {};
+    if (s_.selected.empty())
+        return {"Select notes, then drag over the bar numbers to hear a passage.", {}};
+    return {s_.passage ? "A to hear the marked passage    Click the bar numbers to clear    Escape "
+                         "cancels a drag"
+                       : "Drag over the bar numbers to hear a passage    Alt ignores Snap",
+            {}};
+}
+
+ui::Cursor BarStrip::cursorAt(ui::Point p) const {
+    return !s_.audio && !s_.selected.empty() && p.y < bounds().y + kHeight &&
+                   p.x >= bounds().x + kKeysWidth
+               ? ui::Cursor::ResizeHorizontal
+               : ui::Cursor::Arrow;
+}
+
+void BarStrip::endPassage(bool accept) {
+    held_ = Held::None;
+    if (auto* r = root()) {
+        r->capture(nullptr);
+        if (r->focused() == this) r->focus(editor_.roll());
+    }
+    editor_.endPassage(accept);
+}
+
+bool BarStrip::onKey(const ui::KeyEvent& e) {
+    if (held_ != Held::Passage) return false;
+    if (e.key == SDLK_ESCAPE) endPassage(false);
+    return true;
+}
+
 bool BarStrip::onPointer(const ui::PointerEvent& e) {
     using T = ui::PointerEvent::Type;
+    if (held_ == Held::Passage && (e.type == T::Cancel || s_.audio)) {
+        endPassage(false);
+        return true;
+    }
     if (s_.audio) return false;  // an audio clip's ruler: no chords or keys
     const ui::Rect b = bounds();
     const Geometry g{s_, {b.x + kKeysWidth, b.y, b.w - kKeysWidth, b.h}};
+    const auto edge = [&] {
+        const auto at = g.beatOf(e.pos.x);
+        return (e.mods & ui::kAlt) ? at : s_.snapBeat(at);
+    };
+    if (held_ == Held::Passage) {
+        if (e.type == T::Move || e.type == T::Up) {
+            moved_ = moved_ || std::abs(e.pos.x - pressX_) >= 3;
+            editor_.markPassage(from_, moved_ ? edge() : from_);
+            if (e.type == T::Up) endPassage(true);
+        }
+        return true;
+    }
     auto snap = [&](double at) {
         at = std::max(0.0, at);
         return s_.snap && s_.grid > 0 ? std::round(at / s_.grid) * s_.grid : at;
@@ -71,6 +135,19 @@ bool BarStrip::onPointer(const ui::PointerEvent& e) {
         }
     }
     if (e.type != T::Down || e.pos.x < b.x + kKeysWidth) return false;
+    // The top strip is time. Leave the rows below and a clip's first
+    // double click to the existing chord and key gestures.
+    if (e.pos.y < b.y + kHeight && e.button == 1 && e.clicks == 1 && editor_.beginPassage()) {
+        held_ = Held::Passage;
+        from_ = edge();
+        pressX_ = e.pos.x;
+        moved_ = false;
+        if (auto* r = root()) {
+            r->focus(this);
+            r->capture(this);
+        }
+        return true;
+    }
     std::optional<double> hit;
     for (const ChordHit& h : chordHits_)
         if (h.label.contains(e.pos)) hit = h.beat;
@@ -197,7 +274,7 @@ void BarStrip::paint(ui::Canvas& c) {
             rowLabel(c, row, s_.otherLabel);
         }
         // A point in hand: where it lands.
-        if (held_ != Held::None && moved_) {
+        if ((held_ == Held::Chord || held_ == Held::Key) && moved_) {
             const float x = chordX(draft_);
             const ui::Rect rows{area.x, b.bottom(), area.w, whole.bottom() - b.bottom()};
             c.save();
@@ -213,6 +290,7 @@ void BarStrip::paint(ui::Canvas& c) {
         paintTime(c, b, area);
         return;
     }
+    g.paintPassage(c, true);
     if (s_.barLines.empty()) return;
     const float size = t.type("caption");
     const int last = s_.firstBar + static_cast<int>(s_.barLines.size()) - 1;

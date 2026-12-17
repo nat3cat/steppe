@@ -1272,6 +1272,16 @@ whole chord and press **Hear** again. `A` or **Hear selection** on
 the note menu also works with the lane closed. You can do this with
 any MIDI instrument. Press `A` again to stop.
 
+To hear the middle of the note, select it and **drag across the bar
+numbers** above the piano roll. In *Nobody Moves*, try dragging from
+9 to 11. The player presses the key and plays the lead-in out of
+earshot, so you hear the note as it reaches bar 9. A long lead-in
+can take a moment. Hold Alt to ignore Snap.
+
+Redraw a curve and press `A` to hear the same stretch again. Click
+**Clear** beside the bar numbers to hear whole notes on the next
+play. Changing the selected notes also clears the mark.
+
 The pressure stays at that time and pitch if you later move the note.
 An item following the song's harmony uses the key you hear on the
 pass shown. A clip that follows when launched uses its written pitch,

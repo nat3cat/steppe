@@ -3,8 +3,10 @@
 // Hear selected notes on their own track, from the roll or a word trial.
 #include "midi_editor.h"
 
+#include <algorithm>
 #include "music_widgets.h"
 #include "supple/engine/app.h"
+#include "supple/ui/widgets.h"
 
 namespace supple::gui {
 namespace {
@@ -97,8 +99,57 @@ std::optional<MidiEditor::Performance::Report> MidiEditor::Performance::poll() {
     return report;
 }
 
+void MidiEditor::forgetPassage() {
+    marking_.reset();
+    previousPassage_.reset();
+    passageSelection_.clear();
+    if (!state_.passage) return;
+    state_.passage.reset();
+    if (panel_) panel_->invalidate();
+}
+
+void MidiEditor::refreshPassage() {
+    if (marking_ && !marking_->current()) endPassage(false);
+    if (!marking_ && state_.passage && passageSelection_ != state_.selected) forgetPassage();
+}
+
+bool MidiEditor::beginPassage() {
+    const auto v = beginGesture();
+    refreshPassage();
+    if (words_ || !isOpen() || state_.audio || state_.selected.empty()) return false;
+    marking_.emplace(*this, v);
+    previousPassage_ = state_.passage;
+    return true;
+}
+
+void MidiEditor::markPassage(double from, double to) {
+    if (!marking_) return;
+    state_.passage = RollState::Passage{std::min(from, to), std::max(from, to)};
+    panel_->invalidate();
+}
+
+void MidiEditor::endPassage(bool accept) {
+    if (!marking_) return;
+    if (!accept || !marking_->current()) {
+        state_.passage = previousPassage_;
+        marking_.reset();
+        previousPassage_.reset();
+        panel_->invalidate();
+        return;
+    }
+    marking_.reset();
+    previousPassage_.reset();
+    listening_.reset();
+    if (!state_.passage || state_.passage->from == state_.passage->to) {
+        forgetPassage();
+        return;
+    }
+    passageSelection_ = state_.selected;
+    hearSelection();
+}
+
 void MidiEditor::hearSelection() {
-    if (words_) return;
+    if (words_ || marking_) return;
     if (listening_) {
         listening_.reset();
         notice("Stopped the selection.");
@@ -109,12 +160,50 @@ void MidiEditor::hearSelection() {
         *state_.selected.rbegin() >= state_.notes.size())
         return refuse("Select the notes you want to hear in the piano roll.");
     if (!app_.engine()) return refuse("Start audio to hear the selection.");
+    refreshPassage();
     auto& player = listening_.emplace(*this, v);
-    if (auto ok = player.play(player.notes()); !ok) {
+    auto args = player.notes();
+    if (state_.passage) {
+        args["from"] = state_.passage->from - state_.frameShift;
+        args["to"] = state_.passage->to - state_.frameShift;
+    }
+    if (auto ok = player.play(std::move(args)); !ok) {
         listening_.reset();
         return refuse(ok.error().message);
     }
-    notice("Preparing the selection…");
+    notice(state_.passage ? "Preparing the marked passage…" : "Preparing the selection…");
+}
+
+void MidiEditor::syncHearing() {
+    refreshPassage();
+    pollSelection();
+    if (!rulerHear_) return;
+    if (rulerHear_->visible == state_.audio) {
+        rulerHear_->visible = !state_.audio;
+        root_.relayout();
+    }
+    if (state_.audio) return;
+    const bool active = listening_.has_value();
+    for (auto* button : {rulerHear_, hear_}) {
+        if (!button->visibleInTree()) continue;
+        const bool clear = button == rulerHear_ && state_.passage;
+        const bool enable = clear || active || (app_.engine() && !state_.selected.empty());
+        const char* label = clear ? "Clear" : active ? "Stop" : "Hear";
+        const char* hint =
+            clear            ? "Clear the passage and hear whole notes with A"
+            : !app_.engine() ? "Start audio to hear the selected notes."
+            : active         ? "Stop the selection"
+            : state_.passage ? "Hear only the passage marked above the roll"
+            : state_.selected.empty()
+                ? "Select the notes you want to hear."
+                : "Hear the selected notes. Drag over the bar numbers to hear a passage.";
+        if (button->enabled == enable && button->valueText() == label && button->hint.name == hint)
+            continue;
+        button->enabled = enable;
+        button->setText(label);
+        button->hint.name = hint;
+        button->invalidate();
+    }
 }
 
 void MidiEditor::pollSelection() {

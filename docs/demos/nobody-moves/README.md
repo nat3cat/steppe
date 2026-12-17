@@ -29,6 +29,12 @@ Press `A` again to stop. The first hill is the third note of the tune.
 Draw a much lower hill in its place and listen to the chord. A softer F
 makes a hole between E and A. One **Undo** brings F back.
 
+Keep F4 selected. Zoom out with the wheel over the roll until you
+can see bars 9 to 11. Drag from 9 to 11 along the bar numbers.
+The three little hills you hear all come from the key you pressed
+back in bar 1. Change one and press `A` to hear the same stretch.
+Click **Clear** by the numbers to return to whole notes.
+
 The seven notes are D3, A3, D4, E4, F4, A4 and C5. Each has its own
 lane. The music you see is in [pressure.lua](pressure.lua). Each
 `arc` names a key, the start and width in beats, the strength of the

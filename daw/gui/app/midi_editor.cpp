@@ -428,6 +428,20 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     left.layout.dir = ui::Layout::Dir::Column;
     left.layout.width = ui::SizeRule::fraction();
     bars_ = &left.emplace<BarStrip>(state_, *this, barLabels_, chordLabels_);
+    bars_->layout.dir = ui::Layout::Dir::Row;
+    bars_->layout.align = ui::Layout::Align::Start;
+    rulerHear_ = &bars_->emplace<ui::Button>("midi.bars.hear", "Hear", [this] {
+        if (state_.passage) {
+            listening_.reset();
+            forgetPassage();
+            notice("Cleared the passage. A plays the whole selection.");
+        } else
+            hearSelection();
+        root_.focus(roll_);
+    });
+    rulerHear_->layout.width = ui::SizeRule::fixed(kKeysWidth - 1);
+    rulerHear_->layout.height = ui::SizeRule::fixed(BarStrip::kHeight);
+    rulerHear_->quiet = true;
     auto& rollRow = left.emplace<ui::Node>("midi.rollrow");
     rollRow.layout.dir = ui::Layout::Dir::Row;
     rollRow.layout.height = ui::SizeRule::fraction();
@@ -506,6 +520,7 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
 }
 
 Status MidiEditor::open(const std::string& item) {
+    forgetPassage();
     listening_.reset();
     closeWords();
     const std::string previous = state_.item;
@@ -559,6 +574,7 @@ Status MidiEditor::open(const std::string& item) {
 }
 
 void MidiEditor::close() {
+    forgetPassage();
     listening_.reset();
     closeWords();
     wordLayers_.clear();
@@ -2598,8 +2614,11 @@ void MidiEditor::openNoteMenu(ui::Point at, double itemBeat) {
     add("Cut", "ui.midi.notes.cut", any, [this] { cutSelected(); });
     add("Paste", "ui.midi.notes.paste", canPaste(), [this, itemBeat] { paste(itemBeat); });
     add("Duplicate", "ui.midi.notes.duplicate", any, [this] { duplicate(); });
-    add(listening_ ? "Stop audition" : "Hear selection", "ui.midi.hear",
-        listening_.has_value() || (any && app_.engine()), [this] { hearSelection(); });
+    add(listening_       ? "Stop audition"
+        : state_.passage ? "Hear marked passage"
+                         : "Hear selection",
+        "ui.midi.hear", listening_.has_value() || (any && app_.engine()),
+        [this] { hearSelection(); });
     add(pressureShown_ ? "Hide finger pressure" : "Draw finger pressure", "ui.midi.pressure",
         pressureShown_ || state_.selected.size() == 1, [this] { pressureLane(!pressureShown_); });
     root_.openPopup(ui::makeMenu("midi.menu", std::move(items), [this] { root_.closePopup(); }),
@@ -2632,21 +2651,8 @@ void MidiEditor::sync(std::chrono::steady_clock::time_point now) {
     follow(now);
     if (pressureLane_ && pressureLane_->visible)
         static_cast<PressureLane*>(pressureLane_)->refresh();
-    pollSelection();
+    syncHearing();
     pollWords();
-    if (pressureLane_ && pressureLane_->visible) {
-        const bool active = listening_.has_value();
-        const bool enable = active || (app_.engine() && !state_.selected.empty());
-        const char* label = active ? "Stop" : "Hear";
-        if (hear_->enabled != enable || hear_->valueText() != label || hear_->hint.name.empty()) {
-            hear_->enabled = enable;
-            hear_->setText(label);
-            hear_->hint.name = !app_.engine() ? "Start audio to hear the selected notes."
-                               : active       ? "Stop the selection"
-                                              : "Hear the selected notes through their track";
-            hear_->invalidate();
-        }
-    }
 }
 
 // The editor follows the window, the session, the text's pending compile and

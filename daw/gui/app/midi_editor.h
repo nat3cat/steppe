@@ -126,6 +126,11 @@ struct RollState {
     // roll beat = engine beat + frameShift (the whole loop lengths in
     // start_offset, over the playrate; 0 without a loop or for a clip).
     double frameShift = 0;
+    // What to hear, in the same beats as the drawn notes. Never a song edit.
+    struct Passage {
+        double from = 0, to = 0;
+    };
+    std::optional<Passage> passage;
     std::vector<RollNote> notes;
     std::set<std::size_t> selected;
     // The colour the notes are drawn in: the item's in the arrangement (its
@@ -414,6 +419,9 @@ class MidiEditor {
     ui::TextArea* notation() const { return text_; }
     MidiEventList* eventList() const { return eventList_.get(); }
     std::uint64_t beginGesture();
+    bool beginPassage();
+    void markPassage(double from, double to);
+    void endPassage(bool accept);
     // A refusal the roll gives itself (the pencil in the sounding view), to
     // the actions' error hook, so the status line says it.
     void refuse(const std::string& message);
@@ -602,7 +610,11 @@ class MidiEditor {
         std::optional<int> pass;
         std::string job, playing;
     };
-    std::optional<Performance> listening_;
+    std::optional<Performance> listening_, marking_;
+    std::optional<RollState::Passage> previousPassage_;
+    std::set<std::size_t> passageSelection_;
+    void forgetPassage();
+    void refreshPassage();
     void hearSelection();
     void pollSelection();
     class WordPanel;
@@ -614,7 +626,8 @@ class MidiEditor {
     void pickLane(const midi::Knob* knob);
     ui::Node* ccLane_ = nullptr;
     ui::Node* pressureLane_ = nullptr;
-    ui::Button* hear_ = nullptr;
+    ui::Button *hear_ = nullptr, *rulerHear_ = nullptr;
+    void syncHearing();
     bool pressureShown_ = false;
     void pressureLane(bool show);
     ui::Button* lanesButton_ = nullptr;

@@ -2601,14 +2601,30 @@ none is selected), Escape clears it. With the event list shown, the delete
 action removes its selected rows, notes and CC events alike.
 
 **Hear selection** on the note menu, A in the roll
-(`ui.midi.hear`) and **Hear** on the finger pressure lane play the
+(`ui.midi.hear`) and **Hear** beside the bar numbers or on
+the finger pressure lane play the
 selected notes through their track using `midi.preview`. The same
 action stops the audition. It works without a named word or a
 generated instrument. It takes the selected pass for items whose
 pitches vary by pass. As for **Try a word…**, a new selection,
 a session or loading change, or closing the editor ends the
 trial and releases the job. A later audition from another window
-keeps playing. Tests in `test_midi_editor` under "hear selection".
+keeps playing.
+
+**Hearing a passage.** Drag across the bar numbers on `midi.bars`
+above selected notes in either direction. Use Snap unless Alt is
+down. Shade the span in the ruler, roll and note lanes. On release,
+hear only that range. Send `from` and `to` in `midi.notes` beats,
+subtracting the roll's whole-cycle shift. Play the lead-in privately
+even for notes struck long before the start. This changes neither
+the time selection nor the song. The mark belongs to the selected
+notes and persists through pressure edits and their undo. A and
+**Hear** replay the passage. The word popup still tries whole notes.
+Clear the mark with a click on the bar numbers or **Clear** at their
+left (`midi.bars.hear`, normally **Hear** or **Stop**). Changing the
+selection or reopening the roll also clears it. Escape or capture loss
+cancels a drag, keeping a previous mark. A stale gesture starts no
+audition. Tests in `test_midi_editor` under "hear selection".
 
 **Edge scroll**, as in the arrange view (§4.3, the same zone and speeds): a
 note move, a change of a note's start or end, or a marquee held within 24

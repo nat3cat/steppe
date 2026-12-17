@@ -46,6 +46,7 @@ void VelocityLane::paint(ui::Canvas& c) {
         c.fillRound({x - 2, a.bottom() - h - 2, 6, 4}, 1, col);
     }
     c.restore();
+    Geometry{s_, a}.paintPassage(c);
 }
 
 bool VelocityLane::onPointer(const ui::PointerEvent& e) {

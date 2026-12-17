@@ -7250,3 +7250,142 @@ TEST_CASE("hear selection: stale jobs, closing the roll and a later audition") {
     CHECK(f.app->auditionStatus().playing);
     CHECK(f.app->auditionStatus().path == path);
 }
+
+namespace {
+ui::Point listenAt(Hearing& f, double beat) {
+    return {f.at(beat, 69).x, f.root->find("midi.bars")->bounds().y + 7};
+}
+}  // namespace
+
+TEST_CASE("hear selection: mark two beats of a held note and replay after a pressure edit") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    Hearing f;
+    if (!f.ok) return;
+    f.exec("project.set", R"({"console9":false})");
+    const std::string score = R"(
+local v = instrument("Lung",sine(pitch)*(.08+pressure)*adsr(.001,0,1,.1),{gain=.4})
+play(v,0,69,5)
+)";
+    auto voice =
+        f.exec("music.instrument",
+               json::writeCompact(json::Value::object(
+                   {{"source", score}, {"length", 6}, {"copy_notes", true}, {"target", "track"}})));
+    f.item = voice.find("item")->asString();
+    REQUIRE(f.editor->open(f.item));
+    f.frame();
+    f.pickLane("Finger pressure");
+    auto& s = f.editor->state();
+    s.selected = {0};
+    s.snap = true;
+    s.grid = .25;
+    f.frame();
+    const auto before = f.steps();
+    f.drag(listenAt(f, 4.04), listenAt(f, 1.96));
+    auto first = f.sample();
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(1.));
+    CHECK(f.steps() == before);
+    CHECK(s.selected == std::set<std::size_t>{0});
+    f.root->key(SDLK_A);
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    const auto lane = f.root->find("midi.pressure")->bounds();
+    const auto high = [&](double beat) { return ui::Point{f.at(beat, 69).x, lane.y + 24}; };
+    f.drag(high(.3), high(1.5));
+    CHECK(f.steps() == before + 1);
+    REQUIRE(f.press("midi.pressure.hear"));
+    const auto next = f.sample();
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(1.));
+    CHECK(*std::max_element(next.begin(), next.end()) >
+          5.f * *std::max_element(first.begin(), first.end()));
+    f.snapshot("midi-hear-passage.png");
+    REQUIRE(f.press("midi.pressure.hear"));
+    f.exec("history.undo", "{}");
+    f.frame();
+    f.root->key(SDLK_A);
+    CHECK(f.sample() == first);
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(1.));
+    f.click(listenAt(f, 2.5));
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    f.root->key(SDLK_A);
+    f.settleTrial();
+    CHECK(f.app->auditionStatus().seconds > 2.5);
+    CHECK(f.steps() == before);
+}
+TEST_CASE("hear selection: a ruler gesture belongs to its song, selection and pass") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    Hearing f;
+    if (!f.ok) return;
+    using T = ui::PointerEvent::Type;
+    auto& s = f.editor->state();
+    s.selected = {0, 1};
+    s.snap = false;
+    f.frame();
+    const auto start = listenAt(f, .1), end = listenAt(f, .4);
+    f.drag(start, end);
+    f.settleTrial();
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.15));
+    f.root->key(SDLK_A);
+    f.pointer(T::Down, listenAt(f, .2));
+    f.pointer(T::Move, listenAt(f, .7));
+    SUBCASE("Escape") { f.root->key(SDLK_ESCAPE); }
+    SUBCASE("Capture lost") { f.root->releaseWithin(f.root->find("midi.bars")); }
+    SUBCASE("Selection changed") { s.selected = {1}; }
+    SUBCASE("Song changed") {
+        f.exec("midi.edit", R"({"item":")" + f.item +
+                                R"(","ops":[{"op":"add","start":0,"length":1,"pitch":52}]})");
+    }
+    f.pointer(T::Up, listenAt(f, .7));
+    CHECK(f.editor->hearingJob().empty());
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    if (s.selected.empty()) return;
+    f.root->focus(f.editor->roll());
+    f.root->key(SDLK_A);
+    f.settleTrial();
+    if (s.selected.size() == 2)
+        CHECK(f.app->auditionStatus().seconds == doctest::Approx(.15));
+    else
+        CHECK(f.app->auditionStatus().seconds > .6);
+}
+
+TEST_CASE("hear selection: ruler uses the drawn beats for a slipped loop and a launcher clip") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    Hearing f;
+    if (!f.ok) return;
+    auto& s = f.editor->state();
+    SUBCASE("two whole cycles omitted from the roll") {
+        f.exec("item.set", R"({"item":")" + f.item + R"(","length":6,"position":5,"loop":true})");
+        f.exec("take.set",
+               R"({"take":")" + f.made["take"].asString() + R"(","start_offset":4,"playrate":2})");
+        f.frame();
+        CHECK(s.frameShift == doctest::Approx(2));
+        CHECK(s.notes.at(2).start == doctest::Approx(.5));
+    }
+    SUBCASE("launch inside a clip") {
+        f.exec("scene.add", R"({"name":"Lift"})");
+        auto clip =
+            f.exec("clip.add", json::writeCompact(json::Value::object({{"track", f.made["track"]},
+                                                                       {"scene", "sc_1"},
+                                                                       {"item", f.item},
+                                                                       {"pooled", true}})));
+        f.exec("clip.set", R"({"clip":"cl_1","loop":{"on":true,"start":0.375,"length":1}})");
+        REQUIRE(f.editor->open(clip["clip"].asString()));
+        f.frame();
+        CHECK(s.notes.at(2).start == doctest::Approx(1));
+    }
+    s.selected = {2};
+    s.grid = 1;
+    s.snap = true;
+    f.frame();
+    const auto n = s.notes.at(2).start;
+    const auto v = f.app->head().version;
+    f.drag(listenAt(f, n + .05), listenAt(f, n + .20), ui::kAlt);
+    f.settleTrial();
+    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.075).epsilon(.001));
+    REQUIRE(f.press("midi.bars.hear"));
+    CHECK_FALSE(s.passage);
+    CHECK_FALSE(f.app->auditionStatus().playing);
+    f.frame();
+    REQUIRE(f.press("midi.bars.hear"));
+    f.settleTrial();
+    CHECK(f.app->auditionStatus().seconds > .15);
+    CHECK(f.app->head().version == v);
+}

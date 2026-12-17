@@ -175,6 +175,7 @@ void PressureLane::paint(ui::Canvas& c) {
         drawRange(points_.begin(), points_.end());
     step(end, level);
     c.restore();
+    Geometry{s_, a}.paintPassage(c);
 }
 
 void PressureLane::draw(Tick tick, int value) {

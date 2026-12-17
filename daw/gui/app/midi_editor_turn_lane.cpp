@@ -460,6 +460,7 @@ void TurnLane::paint(ui::Canvas& c) {
             c.fillRound(point, w * .5f, mark);
     }
     c.restore();
+    Geometry{s_, a}.paintPassage(c);
 }
 
 ui::Hint TurnLane::hintAt(ui::Point p) const {

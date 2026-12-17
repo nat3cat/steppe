@@ -134,8 +134,9 @@ WASAPI/ASIO/WinMM, Win32).
   each play the same turn. `midi.preview` hears a selection on that
   track with its current turns or a proposed word. `from` and `to`
   isolate a passage in item or clip beats, including the middle
-  of a long note with its preceding pressure and effects. In the roll, press
-  `A` to hear a selection through any instrument. **Try a word…** in
+  of a long note with its preceding pressure and effects. In the roll,
+  drag across the bar numbers to hear a passage or press `A` to hear
+  the selection through any instrument. **Try a word…** in
   the roll compares both sounds and the knob amounts before Apply.
   Voice revisions protect the knobs the notes use.
   A bound recording supplies samples, levels, attacks, spectral peaks and

@@ -53,6 +53,7 @@ void CcLane::paint(ui::Canvas& c) {
         c.fillRect({g.xOf(s_.ccFrom), a.y, g.xOf(s_.ccTo) - g.xOf(s_.ccFrom), a.h},
                    t.color("meter-clip").withAlpha(0.2f));
     c.restore();
+    Geometry{s_, a}.paintPassage(c);
 }
 
 bool CcLane::onPointer(const ui::PointerEvent& e) {
