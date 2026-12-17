@@ -220,11 +220,30 @@ struct Score {
     json::Value report = json::Value::object();  // inert snapshots from report()
 };
 
+// Versions of the DSP generator that writes an instrument's script
+// (ADR-0153). Every emitted byte belongs to one version. New instruments use
+// kVoiceGenerator; an installed script is verified by regenerating it with
+// the version that wrote it, never by trusting its text. Generator 1 has no
+// version line, and later versions put "// Music voice generator N" on the
+// line after the include.
+inline constexpr int kVoiceGenerator = 1;
+inline constexpr int kOldestVoiceGenerator = 1;
+// Version of the canonical voice serialization behind Instrument::fingerprint.
+inline constexpr std::string_view kVoiceFingerprint = "music-voice-1";
+
 // A stand-alone DSP script with an ID and library name derived from its
 // contents. Parameters map control names to stable semantic patch keys.
 // Generating source never touches a library or loads a plug-in.
 struct Instrument {
+    // `id` and `script` name the exact implementation: a digest of `source`,
+    // so the same voice written by two generators has two IDs.
     std::string name, id, script, source;
+    // Names the voice independently of the generator: a digest of the
+    // reachable graph, its knobs, keyboard, keys, words and baked seed,
+    // prefixed with kVoiceFingerprint. Equal fingerprints mean the same voice
+    // definition, not the same bytes; it never replaces the exact match.
+    std::string fingerprint;
+    int generator = kVoiceGenerator;  // the version that wrote `source`
     std::map<std::string, std::string> parameters;
     Keyboard keyboard;
     std::optional<int> randomSeed;  // only noise and drift bake the seed into DSP
@@ -275,8 +294,17 @@ Result<Instrument> instrument(const Program& program, std::string_view name = {}
 // For inspecting the metadata of an existing instrument only. Require the
 // identical generated script. Do not render test notes on a missing sample.
 // Installation always uses instrument() with the actual recording.
+// The generator also decides which version must reproduce `installed`, so a
+// script from an older supported generator still matches after an upgrade.
 Result<Instrument> matchInstrument(const Program& program, std::string_view name,
                                    std::string_view installed);
+// The generator version that wrote an installed script, read from its header.
+// Fails for text that no supported generator writes, including a newer one.
+Result<int> scriptGenerator(std::string_view installed);
+// As instrument(), with the probe, but written by the generator that wrote
+// `installed`. The caller still requires source == installed byte for byte.
+Result<Instrument> regenerateInstrument(const Program& program, std::string_view name,
+                                        std::string_view installed);
 // Self-contained Lua for the selected live voice. Control decisions are fixed,
 // knobs remain playable and sample() uses the separately supplied recording.
 // The source declares a local named voice and schedules no phrase.

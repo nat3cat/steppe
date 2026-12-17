@@ -171,3 +171,4 @@ current state.
 | [0150](0150-music-buffers.md) | Compute with arrays of numbers in a score and hear them | Accepted |
 | [0151](0151-prepared-fft-for-scripts.md) | Give DSP scripts a prepared Fourier transform with its own work storage | Accepted |
 | [0152](0152-music-components.md) | Write a small processor once and use it in music code | Accepted |
+| [0153](0153-music-voice-fingerprint.md) | Name a music voice apart from the script that plays it | Accepted |

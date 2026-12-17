@@ -84,20 +84,20 @@ Result<fs::path> filename(const std::string& path, bool writing) {
 // the performance, an analysis or the rest of the donor's program. The
 // sandbox and its normal work limits also apply to the initial read.
 Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<bool()>& cancelled,
-                                        const music::Instrument* original,
-                                        const WordLookup* lookup) {
+                                        const music::Instrument* original, const WordLookup* lookup,
+                                        std::string_view installed) {
     const time::TimeMap tempo;
     music::Context context{tempo, {}, 48000, 0, 4, file.seed, {}};
     context.allowInstrumentOnly = true;
     context.input = file.sound;
-    const bool installed = file.instrument.empty();
+    const bool inferName = file.instrument.empty();
     auto program = music::compile(file.source, context, cancelled);
     if (!program) {
         if (program.error().code == "job.cancelled") return program.error();
         return damaged("cannot read this instrument: " + program.error().message);
     }
     const auto& score = program->score();
-    if (installed && score.instruments.size() == 1) file.instrument = score.instruments.front();
+    if (inferName && score.instruments.size() == 1) file.instrument = score.instruments.front();
     if (score.instruments.size() != 1 || score.instruments.front() != file.instrument ||
         !score.events.empty() || score.midi || !score.curve.empty() || score.report.size() ||
         score.hitCount || score.master != 1)
@@ -105,13 +105,17 @@ Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<boo
     auto code = music::voiceSource(*program, file.instrument);
     if (!code || (original && *code != file.source))
         return damaged("cannot extract this instrument");
+    // Reproduce an existing script with its own generator. Only a new
+    // instrument uses the current one.
+    if (original) installed = original->source;
     const auto inspect = [&](const music::Program& p) {
-        return lookup ? music::matchInstrument(p, file.instrument, lookup->script)
-                      : music::instrument(p, file.instrument);
+        if (lookup) return music::matchInstrument(p, file.instrument, lookup->script);
+        if (!installed.empty()) return music::regenerateInstrument(p, file.instrument, installed);
+        return music::instrument(p, file.instrument);
     };
     auto voice = inspect(*program);
     if (!voice) return voice.error();
-    if (installed) {
+    if (inferName) {
         file.panel = instrumentPanel(*voice, score);
         file.mappedKeys = voice->mappedKeys;
     }

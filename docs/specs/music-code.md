@@ -1227,6 +1227,20 @@ can share it. The script and source must still agree when the voice is
 read. Rebuild the plug-in in isolation and require identical DSP and ID
 before applying the captured parameters by semantic key.
 
+The plug-in ID and script name are a digest of the exact generated script,
+and `Instrument::generator` names the DSP generator version that wrote it
+(ADR-0153). Generator 1 scripts have no version line; later versions put
+`// Music voice generator N` after the include. Every check of an existing
+script (rebuild, word lookup, an existing `voice.lua`, collection) uses
+`matchInstrument` or `regenerateInstrument`, which regenerate with the
+installed script's own version and still compare byte for byte. A version
+that is unknown, newer or retired fails with `music.generator`; the text
+is never trusted. New installations always use the current generator.
+`Instrument::fingerprint` (`music-voice-1:` and 64 hex digits) names the
+voice itself: its graph in evaluation order, knobs, keyboard, keys, words
+and any baked seed. It survives extraction and is independent of the
+generator, but never replaces the exact match.
+
 For a sampler accept only the matching hash-named WAV in the local
 script's folder. Require ordinary files and verify the digest, float
 format, dimensions, duration and samples as on file import. An alias for

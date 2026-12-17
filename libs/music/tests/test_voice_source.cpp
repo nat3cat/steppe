@@ -41,6 +41,8 @@ std::string roundTrip(const music::Program& original, const std::string& name = 
     CHECK(again.id == live.id);
     CHECK(again.script == live.script);
     CHECK(again.source == live.source);
+    CHECK(again.fingerprint == live.fingerprint);
+    CHECK(again.generator == live.generator);
     CHECK(again.parameters == live.parameters);
     CHECK(again.usesVelocity == live.usesVelocity);
     CHECK(again.keyboard == live.keyboard);
@@ -186,6 +188,97 @@ TEST_CASE("music voice source: generation one can reopen installed voices") {
     CHECK(noise.randomSeed == 7);
     CHECK(drift.randomSeed == 7);
     CHECK_FALSE(key.randomSeed);
+    // The voice fingerprint is pinned the same way, under its own version.
+    CHECK(noise.generator == 1);
+    CHECK(noise.fingerprint ==
+          "music-voice-1:1596543f893bad04470778ae627334def160b949a5fe9de8155fe7562a118a85");
+    CHECK(drift.fingerprint ==
+          "music-voice-1:cc3d522ef943101f53cc9a2840a7f4013a686fe2c03b977efa9f4f4596178cf4");
+    CHECK(key.fingerprint ==
+          "music-voice-1:cdd63dd2f59e0bc9da57073ad7eb54564bc1ca8a628bb73a1939ef11309a3bab");
+    for (const auto* v : {&noise, &drift, &key}) {
+        CHECK(requireValue(music::scriptGenerator(v->source)) == 1);
+        CHECK(v->source.starts_with("#include <supple/script.h>\n\n// Generated from"));
+    }
+}
+
+TEST_CASE("music voice source: the fingerprint names the voice, not its spelling") {
+    Rig r;
+    const auto print = [&](const std::string& code) {
+        return requireValue(music::instrument(r.program(code))).fingerprint;
+    };
+    const auto base = print("instrument('V',sine(pitch)*knob('Tone',.5,0,1)*decay(.3))");
+    CHECK(base.starts_with(std::string(music::kVoiceFingerprint) + ":"));
+    CHECK(base.size() == music::kVoiceFingerprint.size() + 1 + 64);
+    // Lua spelling, locals, unused controls and the seed of a voice without
+    // noise do not change it.
+    CHECK(print("local unused = knob('U', 0, 0, 1)\nlocal tone = sine(pitch)\n"
+                "instrument('V', tone * knob('Tone', 0.5, 0, 1) * decay(0.3))") == base);
+    r.context.seed = 99;
+    CHECK(print("instrument('V',sine(pitch)*knob('Tone',.5,0,1)*decay(.3))") == base);
+    r.context.seed = 1;
+    // Everything a player hears or sees does.
+    for (const char* other : {
+             "instrument('W',sine(pitch)*knob('Tone',.5,0,1)*decay(.3))",
+             "instrument('V',sine(pitch)*knob('Tone',.6,0,1)*decay(.3))",
+             "instrument('V',sine(pitch)*knob('Tone',.5,0,2)*decay(.3))",
+             "instrument('V',sine(pitch)*knob('Tint',.5,0,1)*decay(.3))",
+             "instrument('V',sine(pitch)*knob('Tone',.5,0,1)*decay(.31))",
+             "instrument('V',saw(pitch)*knob('Tone',.5,0,1)*decay(.3))",
+             "instrument('V',sine(pitch)*knob('Tone',.5,0,1)*decay(.3),{voices=9})",
+             "instrument('V',sine(pitch)*knob('Tone',.5,0,1)*decay(.3),{gain=.5})",
+             "instrument('V',sine(pitch)*knob('Tone',.5,0,1)*decay(.3),{words={a={Tone=1}}})",
+         }) {
+        CAPTURE(other);
+        CHECK(print(other) != base);
+    }
+    // A baked noise seed is part of the voice.
+    const auto noisy = print("instrument('N',noise()*decay(.2))");
+    r.context.seed = 2;
+    CHECK(print("instrument('N',noise()*decay(.2))") != noisy);
+}
+
+TEST_CASE("music voice source: installed scripts verify with the generator that wrote them") {
+    Rig r;
+    const auto p = r.program("instrument('V',sine(pitch)*velocity*knob('Tone',.5,0,1))");
+    const auto live = requireValue(music::instrument(p));
+    CHECK(live.generator == music::kVoiceGenerator);
+
+    // The exact installed bytes match, by inspection or with the probe.
+    const auto matched = requireValue(music::matchInstrument(p, "V", live.source));
+    CHECK(matched.source == live.source);
+    CHECK(matched.id == live.id);
+    CHECK(matched.fingerprint == live.fingerprint);
+    const auto again = requireValue(music::regenerateInstrument(p, "V", live.source));
+    CHECK(again.source == live.source);
+    CHECK(again.generator == 1);
+
+    // Any other text is refused, even when it would still compile.
+    auto spaced = live.source + "\n";
+    CHECK(requireError(music::matchInstrument(p, "V", spaced)).code == "music.instrument");
+    auto other = live.source;
+    other.replace(other.find("0.5"), 3, "0.6");
+    CHECK(requireError(music::matchInstrument(p, "V", other)).code == "music.instrument");
+
+    // A version line the generator does not support is never trusted.
+    const auto body = live.source.substr(std::string_view("#include <supple/script.h>\n\n").size());
+    const auto marked = [&](std::string_view line) {
+        return "#include <supple/script.h>\n\n" + std::string(line) + body;
+    };
+    const auto next =
+        "// Music voice generator " + std::to_string(music::kVoiceGenerator + 1) + "\n";
+    for (const auto& text :
+         {marked(next), marked("// Music voice generator 1\n"),
+          marked("// Music voice generator 02\n"), marked("// Music voice generator 2x\n"),
+          marked("// Music voice generator -2\n"), marked("// Music voice generator 2"), body,
+          std::string(), std::string("// Generated from a named music voice.")}) {
+        CAPTURE(text.substr(0, 80));
+        CHECK(requireError(music::scriptGenerator(text)).code == "music.generator");
+        CHECK(requireError(music::matchInstrument(p, "V", text)).code == "music.generator");
+        CHECK(requireError(music::regenerateInstrument(p, "V", text)).code == "music.generator");
+    }
+    CHECK(requireError(music::scriptGenerator(marked(next))).message.find("newer") !=
+          std::string::npos);
 }
 
 TEST_CASE("music voice source: independent noise keeps its declaration order") {

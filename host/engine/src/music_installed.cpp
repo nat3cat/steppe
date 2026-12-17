@@ -283,7 +283,7 @@ Result<std::string> prepareOrigin(const fs::path& library, const music::Instrume
     auto file = parseOrigin(text);
     if (!file) return file.error();
     file->sound = voice.material;
-    auto original = validateVoice(*file, cancelled);
+    auto original = validateVoice(*file, cancelled, nullptr, nullptr, voice.source);
     if (!original && original.error().code == "job.cancelled") return original.error();
     if (!original || original->source != voice.source)
         return unavailable("the saved voice does not recreate the generated script");
@@ -388,7 +388,8 @@ Result<music::Instrument> rebuild(Definition& definition, const Installed& insta
                      "choose a recording in the score and make the sampler playable again");
     // Rebuild the installed defaults first. Only the reachable, extracted
     // voice can reach the second compile with today's playing settings.
-    auto voice = validateVoice(file, cancelled);
+    // Reproduce the installed script with the generator that wrote it.
+    auto voice = validateVoice(file, cancelled, nullptr, nullptr, definition.script);
     if (!voice && voice.error().code == "job.cancelled") return voice.error();
     if (!voice || voice->id != installed.plugin || voice->source != definition.script)
         return unavailable("the instrument source and the installed script no longer agree");

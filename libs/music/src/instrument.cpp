@@ -619,13 +619,179 @@ Result<int> detail::liveVoice(const Plan& plan, std::string_view& name) {
 }
 
 namespace {
-Instrument generate(const Plan& plan, const Voice& voice, std::string_view name) {
+constexpr std::string_view kInclude = "#include <supple/script.h>\n\n";
+constexpr std::string_view kGenerationOne = "// Generated from a named music voice.";
+constexpr std::string_view kGeneratorLine = "// Music voice generator ";
+
+// Generator 1 predates the version line and must stay byte-identical, so its
+// scripts are recognised by their fixed header. Later versions name
+// themselves on the line after the include.
+string versionLine(int generator) {
+    return generator == 1 ? string() : string(kGeneratorLine) + to_string(generator) + "\n";
+}
+
+// Stable names. Never reuse the enumerator order, which may change.
+std::string_view opName(Op op) {
+    switch (op) {
+        case Op::Number:
+            return "number";
+        case Op::Stereo:
+            return "stereo";
+        case Op::Balance:
+            return "balance";
+        case Op::Time:
+            return "time";
+        case Op::Pitch:
+            return "pitch";
+        case Op::Velocity:
+            return "velocity";
+        case Op::Offset:
+            return "offset";
+        case Op::ByKey:
+            return "by_key";
+        case Op::OneShot:
+            return "oneshot";
+        case Op::Knob:
+            return "knob";
+        case Op::Sample:
+            return "sample";
+        case Op::Add:
+            return "add";
+        case Op::Sub:
+            return "sub";
+        case Op::Mul:
+            return "mul";
+        case Op::Div:
+            return "div";
+        case Op::Pow:
+            return "pow";
+        case Op::Neg:
+            return "neg";
+        case Op::Abs:
+            return "abs";
+        case Op::Sin:
+            return "sin";
+        case Op::Cos:
+            return "cos";
+        case Op::Exp:
+            return "exp";
+        case Op::Tanh:
+            return "tanh";
+        case Op::Min:
+            return "min";
+        case Op::Max:
+            return "max";
+        case Op::Sine:
+            return "sine";
+        case Op::Saw:
+            return "saw";
+        case Op::Triangle:
+            return "triangle";
+        case Op::Square:
+            return "square";
+        case Op::Noise:
+            return "noise";
+        case Op::Drift:
+            return "drift";
+        case Op::Attack:
+            return "attack";
+        case Op::Decay:
+            return "decay";
+        case Op::Adsr:
+            return "adsr";
+        case Op::Lowpass:
+            return "lowpass";
+        case Op::Highpass:
+            return "highpass";
+        case Op::Bandpass:
+            return "bandpass";
+        case Op::ResonantLowpass:
+            return "resonant_lowpass";
+        case Op::ResonantHighpass:
+            return "resonant_highpass";
+        case Op::Resonate:
+            return "resonate";
+        case Op::Formant:
+            return "formant";
+        case Op::Travel:
+            return "travel";
+        case Op::Wrap:
+            return "wrap";
+        case Op::Harmonics:
+            return "harmonics";
+        case Op::Component:
+            return "component";
+        case Op::Pressure:
+            return "pressure";
+        case Op::Play:
+            return "play";
+    }
+    return "unknown";
+}
+
+// Canonical serialization of what a voice is, independent of how any
+// generator spells it in DSP. Each line is one fact. Nodes keep their
+// evaluation order, which also decides the noise streams. Table indices are
+// replaced by their contents. Source lines, derived costs and spelling flags
+// such as an implicit bandpass Q are left out. Numbers keep their exact
+// shortest round-trip spelling.
+string canonicalVoice(const Plan& plan, const Voice& voice, const Instrument& out) {
+    string text = string(kVoiceFingerprint) + "\nname " + literal(out.name) + "\n";
+    const auto& k = out.keyboard;
+    text += "keyboard " + real(k.gain) + " " + real(k.articulation) + " " + to_string(k.voices) +
+            " " + string(k.response()) + (k.pressure ? " pressure" : "") + "\n";
+    text += "keys " + voice.keys.to_string() + "\n";
+    bool random = false;
+    for (std::size_t i = 0; i < voice.nodes.size(); ++i) {
+        const auto& n = voice.nodes[i];
+        text += to_string(i) + " " + string(opName(n.op));
+        for (int input : n.inputs()) text += " " + to_string(input);
+        const auto index = [&] { return static_cast<std::size_t>(n.x); };
+        switch (n.op) {
+            case Op::Knob: {
+                const auto& c = plan.score.controls[index()];
+                text += " " + literal(c.name) + " " + real(c.minimum) + " " + real(c.maximum) +
+                        " " + real(c.value);
+                break;
+            }
+            case Op::ByKey:
+                for (double v : plan.maps[index()].values) text += " " + real(v);
+                break;
+            case Op::Harmonics: {
+                const auto& h = plan.spectra[index()];
+                text += " " + to_string(h.count);
+                for (int j = 0; j < 2 * h.count; ++j) text += " " + real(h.weights[j]);
+                break;
+            }
+            case Op::Component: {
+                const auto& c = plan.components[index()].canonical;
+                text += " " + to_string(c.size()) + ":" + c;
+                break;
+            }
+            default:
+                random = random || n.op == Op::Noise || n.op == Op::Drift;
+                text += " " + real(n.x) + " " + real(n.y) + " " + real(n.z) + " " + real(n.w);
+        }
+        text += "\n";
+    }
+    if (random) text += "seed " + to_string(plan.seed) + "\n";
+    if (const auto words = wordTable(plan.score, out.name); !words.empty())
+        text += "words " + to_string(words.size()) + ":" + words + "\n";
+    return text;
+}
+
+Instrument generate(const Plan& plan, const Voice& voice, std::string_view name, int generator) {
     Instrument out;
     out.name = name;
+    out.generator = generator;
     out.keyboard = plan.score.keyboards.at(out.name);
     if (const auto keys = plan.score.instrumentKeys.find(out.name);
         keys != plan.score.instrumentKeys.end())
         out.mappedKeys = keys->second;
+    out.fingerprint = string(kVoiceFingerprint) + ":" + sha256Hex(canonicalVoice(plan, voice, out));
+    // Every byte below belongs to `generator`. A change to any of them is a
+    // new generator version: branch on `generator` and keep older output
+    // exactly, as long as that version is supported (ADR-0153).
     Writer writer;
     for (size_t i = 0; i < voice.nodes.size(); ++i) {
         const auto& n = voice.nodes[i];
@@ -634,9 +800,8 @@ Instrument generate(const Plan& plan, const Voice& voice, std::string_view name)
     }
     // The score and unused controls do not affect a voice's identity. All
     // live defaults and the generated implementation do.
-    const auto front = R"dsp(#include <supple/script.h>
-
-// Generated from a named music voice. Mix effects and the phrase stay in the score.
+    const auto front = string(kInclude) + versionLine(generator) + string(kGenerationOne) +
+                       R"dsp( Mix effects and the phrase stay in the score.
 struct MusicVoice : Instrument {
     static constexpr Info info = {.name = )dsp" +
                        literal(name) + ", .id = \"";
@@ -662,18 +827,59 @@ struct MusicVoice : Instrument {
     out.source = front + out.id + back;
     return out;
 }
+
 }  // namespace
+
+Result<int> scriptGenerator(std::string_view installed) {
+    const auto unknown = [] {
+        return Error("music.generator", "this is not a script written by the music generator",
+                     "/instrument", "reinstall the instrument from its music voice");
+    };
+    if (!installed.starts_with(kInclude)) return unknown();
+    auto rest = installed.substr(kInclude.size());
+    if (rest.starts_with(kGenerationOne)) return 1;
+    if (!rest.starts_with(kGeneratorLine)) return unknown();
+    rest.remove_prefix(kGeneratorLine.size());
+    int version = 0;
+    const auto [end, ec] = std::from_chars(rest.data(), rest.data() + rest.size(), version);
+    // Exactly the canonical spelling. Version 1 never writes this line.
+    if (ec != std::errc{} || end == rest.data() + rest.size() || *end != '\n' || version < 2 ||
+        rest.front() == '0')
+        return unknown();
+    if (version > kVoiceGenerator)
+        return Error("music.generator", "a newer version wrote this instrument", "/instrument",
+                     "open it with the version that installed it, or reinstall the voice here");
+    if (version < kOldestVoiceGenerator)
+        return Error("music.generator", "this instrument's generator is no longer supported",
+                     "/instrument", "reinstall the instrument from its music voice");
+    return version;
+}
 
 Result<Instrument> matchInstrument(const Program& program, std::string_view name,
                                    std::string_view installed) {
     const auto& plan = detail::Inspector::plan(program);
     auto id = liveVoice(plan, name);
     if (!id) return id.error();
-    auto result = generate(plan, plan.voices[*id], name);
+    auto generator = scriptGenerator(installed);
+    if (!generator) return generator.error();
+    auto result = generate(plan, plan.voices[*id], name, *generator);
     if (result.source != installed)
         return Error("music.instrument", "this voice does not match the installed script",
                      "/instrument", "check the installed instrument and its source");
     return result;
+}
+
+Result<Instrument> regenerateInstrument(const Program& program, std::string_view name,
+                                        std::string_view installed) {
+    const auto& plan = detail::Inspector::plan(program);
+    auto id = liveVoice(plan, name);
+    if (!id) return id.error();
+    auto generator = scriptGenerator(installed);
+    if (!generator) return generator.error();
+    // The probe renders the graph offline, the same for every generator.
+    auto current = instrument(program, name);
+    if (!current || *generator == kVoiceGenerator) return current;
+    return generate(plan, plan.voices[*id], name, *generator);
 }
 
 Result<Instrument> instrument(const Program& program, std::string_view name) {
@@ -696,7 +902,7 @@ Result<Instrument> instrument(const Program& program, std::string_view name) {
             return error;
         }
     }
-    return generate(plan, voice, name);
+    return generate(plan, voice, name, kVoiceGenerator);
 }
 
 }  // namespace supple::music
