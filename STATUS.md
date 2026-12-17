@@ -48,7 +48,7 @@ WASAPI/ASIO/WinMM, Win32).
   per-branch undo, diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches, and crash recovery of
   unsaved projects and recordings.
-- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0148). The editor
+- **Music code** ([spec](docs/specs/music-code.md), ADR-0121 to ADR-0153). The editor
   and MCP compile Lua scores to stereo audio or editable MIDI, audition a
   phrase or an isolated event, and keep the program on a take. Piano-roll
   notation becomes a list of notes that a score can reshape and play.
@@ -121,12 +121,19 @@ WASAPI/ASIO/WinMM, Win32).
   Read each harmonic in `music.trace` and try new levels on the whole
   note. A checked patch can change several written weights together.
   [Numerical buffers](skill/guides/music-buffers.md) let scores build
-  waveforms, edit spectra, convolve and resample recordings. A voice
+  waveforms, edit spectra, convolve and resample recordings. Capture a
+  strike with `buffer.render`, run a processor over the samples and place
+  the results with `buffer.mix`. [Afterimage](docs/demos/afterimage/)
+  builds a minute of music from 336 strikes this way. A voice
   that reads a buffer with `b:play(t)` renders offline. Other voices in
   the same score can still become playable instruments.
   `component [[...]]` declares a small per-sample processor in a
   straight-line C++ subset ([spec](docs/specs/music-components.md)) and
   uses it like any signal in a voice, with fresh state on every strike.
+  [Threadwood](docs/demos/threadwood/) uses fractional delays for a plucked
+  string and three open strings that ring in sympathy. The same
+  [delay lines](docs/specs/music-delay.md) work in Lua signal expressions,
+  processors over buffers and portable instruments.
   Previews and renders run it, portable voices carry it, and
   `music.instrument` writes it into the Script Player voice.
   `music.trace` shows it as a `component` stage with its named inputs,
@@ -258,7 +265,9 @@ WASAPI/ASIO/WinMM, Win32).
   Use a plug-in preset to keep internal modulation routes. A portable
   instrument includes its recording and must fit in 64 MiB. A component
   has no branches, loops or arrays, and a program may declare at most 16
-  distinct components from 256 KiB of checked text.
+  distinct components from 256 KiB of checked text. One delay can hold
+  up to 0.25 s. The per-voice pool holds about 0.34 s across all lanes,
+  including the two sides of a stereo pair.
 
 - **Paste and merge.** Replaying a versioned paste needs the retained
   clipboard version and its recorded bindings. If the version expired or
