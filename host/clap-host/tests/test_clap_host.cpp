@@ -2773,12 +2773,19 @@ TEST_CASE("more than a late bridge can carry resets it and keeps each parameter'
         CHECK(peer.instance->process(buf.block(64, {&on, 1}), nullptr) == Outcome::Late);
     }
     GatedPeer::waitFor(peer.accepted, 1);
-    // A note, then more parameter changes than fit: ten parameters, cycling.
-    std::vector<Event> skipped{note(Event::Kind::NoteOn, 64)};
+    // Notes that nearly fill the carry, then more parameter changes than fit
+    // beside them: ten parameters, cycling. Notes cannot be merged; the
+    // parameters' changes give way to their latest only.
+    std::vector<Event> notes{note(Event::Kind::NoteOn, 64)};
+    while (notes.size() < RemoteInstance::kMaxCarried - 3)
+        notes.push_back(note(notes.size() % 2 ? Event::Kind::NoteOff : Event::Kind::NoteOn, 64));
+    REQUIRE(notes.back().kind == Event::Kind::NoteOn);
+    std::vector<Event> skipped;
     const std::uint32_t changes = RemoteInstance::kMaxCarried + 88;
     for (std::uint32_t i = 0; i < changes; ++i) skipped.push_back(param(i % 10, i, i % 64));
     {
         Past past;
+        CHECK(peer.instance->process(buf.block(64, notes), nullptr) == Outcome::Late);
         CHECK(peer.instance->process(buf.block(64, skipped), nullptr) == Outcome::Late);
     }
     peer.release();
@@ -3122,6 +3129,126 @@ TEST_CASE("a strike crowded out of a late bridge's carry by global parameters le
             CHECK(last->value == (id == 0 && !fits ? 0.75 : double(id)));
         }
     }
+}
+
+namespace {
+// A note expression (CLAP_NOTE_EXPRESSION_TUNING 3, _PRESSURE 6) for the
+// voice `strike` makes for `noteId`.
+Event expression(std::uint32_t id, double value, std::int32_t noteId, std::uint32_t time = 0) {
+    Event e = param(id, value, time);
+    e.kind = Event::Kind::NoteExpression;
+    e.port = 1;
+    e.channel = 5;
+    e.key = 64;
+    e.noteId = noteId;
+    return e;
+}
+Event noteOff(std::int32_t noteId, std::uint32_t time = 0) {
+    Event e = note(Event::Kind::NoteOff, 64, time);
+    e.port = 1;
+    e.channel = 5;
+    e.noteId = noteId;
+    return e;
+}
+}  // namespace
+
+TEST_CASE("a late bridge carries sustained voices' expressions without a reset") {
+    // Review: every expression and per-voice amount of a skipped block was
+    // carried, so eight sustained voices moving tuning, pressure and two
+    // amounts every 8 frames filled the 512 within 512 frames, and the
+    // overflow reset the plug-in, cutting the voices.
+    GatedPeer peer;
+    Buffers buf(64);
+    holdBlock(peer, buf);
+    constexpr std::int32_t kVoices = 8;
+    std::vector<Event> struck;
+    for (std::int32_t v = 0; v < kVoices; ++v) append(struck, strike(v, 2, 1));
+    skipBlock(peer, buf, struck);
+    constexpr std::uint32_t kBlocks = 8;  // 512 frames
+    std::uint32_t sent = 0;
+    auto streams = [](std::int32_t v, double value, std::uint32_t time) {
+        return std::vector<Event>{expression(3, value, v, time), expression(6, value / 4, v, time),
+                                  mod(0, value / 2, time, v), mod(1, value / 3, time, v)};
+    };
+    for (std::uint32_t block = 0; block < kBlocks; ++block) {
+        std::vector<Event> events;
+        for (std::uint32_t frame = 0; frame < 64; frame += 8)
+            for (std::int32_t v = 0; v < kVoices; ++v)
+                append(events, streams(v, block * 64 + frame + v / 16.0, frame));
+        sent += static_cast<std::uint32_t>(events.size());
+        skipBlock(peer, buf, events);
+    }
+    REQUIRE(sent > RemoteInstance::kMaxCarried);
+    peer.release();
+    processBlock(peer, buf);
+
+    using bridge::Cmd;
+    CHECK(peer.commands == std::vector{Cmd::Process, Cmd::Process});  // no reset
+    // Each strike whole, then each target's latest value, in the order
+    // each target first came.
+    std::vector<Event> expected = atStart(struck);
+    for (std::int32_t v = 0; v < kVoices; ++v)
+        append(expected, atStart(streams(v, (kBlocks - 1) * 64 + 56 + v / 16.0, 0)));
+    REQUIRE(peer.blocks.size() == 2);
+    checkEvents(peer.blocks[1], expected);
+    CHECK(buf.ol[0] == 1.0f);  // the voices still sound
+    CHECK_FALSE(peer.instance->failed());
+}
+
+TEST_CASE("a late bridge's carry never moves a value across a note boundary") {
+    GatedPeer peer;
+    Buffers buf(64);
+    holdBlock(peer, buf);
+    // Voice 7 ends and its note id strikes again; voice 8 plays on.
+    std::vector<Event> first{expression(3, 1.0, 7, 2), expression(3, 0.5, 8, 2), param(5, 0.1, 2),
+                             noteOff(7, 4)};
+    append(first, strike(7, 0, 6));
+    const std::vector<Event> second{expression(3, 2.0, 7, 1), expression(3, 0.6, 8, 1),
+                                    param(5, 0.2, 1), expression(3, 3.0, 7, 9), param(5, 0.3, 9)};
+    skipBlock(peer, buf, first);
+    skipBlock(peer, buf, second);
+    peer.release();
+    processBlock(peer, buf);
+
+    using bridge::Cmd;
+    CHECK(peer.commands == std::vector{Cmd::Process, Cmd::Process});
+    // Voice 7's last value before its end stays before it, the new voice's
+    // latest after its strike; voice 8's latest takes its place, since
+    // nothing between addressed it; the global parameter does not cross the
+    // note-on.
+    std::vector<Event> expected{expression(3, 1.0, 7), expression(3, 0.6, 8), param(5, 0.1),
+                                noteOff(7)};
+    append(expected, atStart(strike(7, 0)));
+    expected.push_back(expression(3, 3.0, 7));
+    expected.push_back(param(5, 0.3));
+    REQUIRE(peer.blocks.size() == 2);
+    checkEvents(peer.blocks[1], expected);
+}
+
+TEST_CASE("a late bridge's carry full of voice values gives way to a note end, never resets") {
+    GatedPeer peer;
+    Buffers buf(64);
+    holdBlock(peer, buf);
+    std::vector<Event> skipped;
+    for (std::int32_t v = 0; v < std::int32_t(RemoteInstance::kMaxCarried); ++v)
+        skipped.push_back(expression(6, 0.25, 1000 + v, 1));
+    skipBlock(peer, buf, skipped);
+    // A note end: the oldest voice value gives way. A later value of a
+    // carried target still takes its place; one for a new target has no
+    // room and is lost, without a reset.
+    skipBlock(peer, buf,
+              {noteOff(1000, 2), expression(6, 0.75, 1001, 3), expression(6, 0.5, 5000, 4)});
+    peer.release();
+    processBlock(peer, buf);
+
+    using bridge::Cmd;
+    CHECK(peer.commands == std::vector{Cmd::Process, Cmd::Process});
+    std::vector<Event> expected{expression(6, 0.75, 1001)};
+    for (std::int32_t v = 2; v < std::int32_t(RemoteInstance::kMaxCarried); ++v)
+        expected.push_back(expression(6, 0.25, 1000 + v));
+    expected.push_back(noteOff(1000));
+    REQUIRE(peer.blocks.size() == 2);
+    checkEvents(peer.blocks[1], expected);
 }
 
 TEST_CASE("a start posted under a live deadline is waited for off the callback for what is left") {

@@ -3920,18 +3920,34 @@ instance).
   for a failed bridge), the chain's MIDI bus ends what the stage held and resets the
   controllers it moved (ADR-0088, below). At most
   `RemoteInstance::kMaxCarried` (512) are carried. A note-on and its
-  adjacent per-voice parameter amounts at the same frame and note ID
-  enter the carry as a unit. An addressed amount is discarded with its
-  note on reset or overflow. Only global amounts count as parameters
-  for recovery (ADR-0133). Beyond 512 events, or when they
-  and the next block's would not fit the arena's 2048, the notes and MIDI are
-  dropped, each parameter keeps its latest value, and, if anything but
-  parameters went, the plug-in is reset before that block, so no note whose
-  end it never heard hangs. A carry full of distinct parameters still takes
-  a later value of one of them; a value for a 513th target is lost. A legal
-  block (at most 2048 events) never loses one of its own to the carry: the
-  carried parameters it sets again give way to its later values, as many of
-  the rest as fit go before it, and the others wait for the next block. Stop, reset
+  adjacent per-voice parameter amounts and expressions at the same frame
+  and note ID enter the carry as a unit (a strike) and stay whole. Values
+  (parameters, amounts, note expressions) are carried latest-wins: a later
+  value takes the place of its target's last carried one (same kind, id
+  and address), unless a note boundary for that target lies between or
+  that value is a strike's own, in which case it is appended. A note
+  boundary is a note-on, off or choke that may address the target's voice
+  (equal note IDs; with no ID, wildcard-matching port, channel and key, or
+  any note for a `ParamMod` by ID), any note for a global value, or a MIDI
+  note on or off for any value. So sustained voices' expression streams
+  carry one value per target however long the bridge is late. When the
+  carry is full, a note event or global value first displaces the oldest
+  per-voice values that are no strike's own (their voices' next values
+  restore them); a per-voice value with no room is lost and never resets.
+  An addressed amount or expression is discarded with its note on reset or
+  overflow. Only global amounts count as parameters for recovery
+  (ADR-0133). When still more than 512 remain, or when they and the next
+  block's would not fit the arena's 2048, any carried notes and MIDI are
+  dropped with the per-voice values, each global parameter keeps its latest
+  value, and the plug-in is reset before that block, so no note whose end it
+  never heard hangs; a carry of values alone keeps each target's latest
+  with no reset. A carry full of distinct parameters still takes a later
+  value of one of them; a value for a 513th target is lost. A legal block
+  (at most 2048 events) never loses one of its own to the carry: the
+  carried values it sets again give way to its later values, as many of
+  the rest as fit go before it, and the others wait for the next block,
+  except a per-voice value that block reaches a note boundary for, which is
+  dropped rather than sent after that boundary. Stop, reset
   and flush asked for meanwhile are kept, once each, and sent first when the
   answer comes, in the order reset, stop, flush; a reset drops the carried
   notes, which came before it. A start not answered by the deadline returns

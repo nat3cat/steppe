@@ -1261,6 +1261,88 @@ bool sameTarget(const Event& a, const Event& b) SUPPLE_RT {
     return a.kind == b.kind && a.paramId == b.paramId && a.port == b.port &&
            a.channel == b.channel && a.key == b.key && a.noteId == b.noteId;
 }
+// A value that only its latest matters for: a parameter, a modulation
+// amount or a note expression. Everything else is a note event or MIDI.
+bool isValue(const Event& e) SUPPLE_RT {
+    return e.kind == Event::Kind::Param || e.kind == Event::Kind::ParamMod ||
+           e.kind == Event::Kind::NoteExpression;
+}
+// A value addressed to voices rather than to the whole parameter.
+bool isVoiceValue(const Event& e) SUPPLE_RT {
+    return (e.kind == Event::Kind::ParamMod && e.noteId >= 0) ||
+           e.kind == Event::Kind::NoteExpression;
+}
+bool fieldMatches(std::int32_t a, std::int32_t b) SUPPLE_RT { return a < 0 || b < 0 || a == b; }
+// Whether event `n` may start, end or retrigger a voice value `v` reaches
+// (or, for a global `v`, any voice): a later value of `v`'s target must not
+// take the place of one before `n`. A MIDI note is a boundary for every
+// target; other MIDI, such as a controller, is for none.
+bool isBoundary(const Event& n, const Event& v) SUPPLE_RT {
+    if (isValue(n)) return false;
+    if (n.kind == Event::Kind::Midi) {
+        const std::uint8_t status = n.midi[0] & 0xF0;
+        return status == 0x80 || status == 0x90;
+    }
+    if (!isVoiceValue(v)) return true;
+    if (n.noteId >= 0 && v.noteId >= 0) return n.noteId == v.noteId;
+    if (v.kind == Event::Kind::ParamMod) return true;  // its address is the id alone
+    return fieldMatches(n.port, v.port) && fieldMatches(n.channel, v.channel) &&
+           fieldMatches(n.key, v.key);
+}
+// While carried, a strike's own amounts and expressions are marked by their
+// time (any other carried event's is 0): they set up the voice at its
+// note-on, so a later value never takes their place. The mark is cleared
+// when they are sent.
+constexpr std::uint32_t kStruck = 1;
+
+// Puts `e` in the place of its target's last value in `carried`, unless a
+// note boundary for it, or that value's strike, comes between. False:
+// it was not taken.
+bool coalesce(Event* carried, std::uint32_t count, const Event& e) SUPPLE_RT {
+    if (!isValue(e)) return false;
+    for (std::uint32_t j = count; j-- > 0;) {
+        Event& c = carried[j];
+        if (sameTarget(c, e)) {
+            if (c.time == kStruck) return false;  // a strike's own: the value follows it
+            c = e;
+            c.time = 0;
+            return true;
+        }
+        if (isBoundary(c, e)) return false;
+    }
+    return false;
+}
+
+// Drops up to `needed` of the oldest voice values in `carried` that are no
+// strike's own, to make room for notes.
+void yieldVoiceValues(Event* carried, std::uint32_t& count, std::uint32_t needed) SUPPLE_RT {
+    std::uint32_t kept = 0;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const Event& c = carried[i];
+        if (needed && isVoiceValue(c) && c.time != kStruck) {
+            --needed;
+            continue;
+        }
+        carried[kept++] = c;
+    }
+    count = kept;
+}
+
+void dropEndedVoiceValues(Event* carried, std::uint32_t& count,
+                          std::span<const Event> events) SUPPLE_RT {
+    // Values left for the block after `events`: a voice's must not cross a
+    // note boundary for it there, so it is dropped (that voice's later
+    // values are the plug-in's own). Global ones go on, as before.
+    std::uint32_t kept = 0;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        bool ended = false;
+        if (isVoiceValue(carried[i]))
+            for (std::size_t j = 0; j < events.size() && !ended; ++j)
+                ended = isBoundary(events[j], carried[i]);
+        if (!ended) carried[kept++] = carried[i];
+    }
+    count = kept;
+}
 }  // namespace
 
 bool RemoteInstance::settle() SUPPLE_RT {
@@ -1315,13 +1397,15 @@ void RemoteInstance::dropCarriedNotes() SUPPLE_RT {
 }
 
 void RemoteInstance::overflow() SUPPLE_RT {
+    // Notes and MIDI cannot be merged, so if any is carried they all go and
+    // a reset follows; it ends every voice, so their values go too. Values
+    // alone are kept, the latest of each target: with no note between them
+    // none crosses a note boundary, and no reset is needed.
+    bool notes = false;
+    for (std::uint32_t i = 0; i < carriedCount_ && !notes; ++i) notes = !isValue(carried_[i]);
     std::uint32_t kept = 0;
-    bool dropped = false;
     for (std::uint32_t i = 0; i < carriedCount_; ++i) {
-        if (!isParam(carried_[i])) {
-            dropped = true;
-            continue;
-        }
+        if (notes ? !isParam(carried_[i]) : !isValue(carried_[i])) continue;
         bool later = false;
         for (std::uint32_t j = i + 1; j < carriedCount_ && !later; ++j)
             later = sameTarget(carried_[i], carried_[j]);
@@ -1330,7 +1414,7 @@ void RemoteInstance::overflow() SUPPLE_RT {
     carriedCount_ = kept;
     // A dropped note's end may be among what was dropped: a reset, sent
     // before the next block, means none can hang.
-    if (dropped) lifecycle_ = static_cast<std::uint8_t>(lifecycle_ | kKeepReset);
+    if (notes) lifecycle_ = static_cast<std::uint8_t>(lifecycle_ | kKeepReset);
 }
 
 void RemoteInstance::carry(std::span<const Event> events) SUPPLE_RT {
@@ -1347,35 +1431,42 @@ void RemoteInstance::carry(std::span<const Event> events) SUPPLE_RT {
                    events[end].noteId == e.noteId && events[end].time == e.time)
                 ++end;
         }
-        if (end - i > kMaxCarried - carriedCount_) overflow();
-        if (end - i > 1 && end - i > kMaxCarried - carriedCount_) {
-            lifecycle_ = static_cast<std::uint8_t>(lifecycle_ | kKeepReset);
+        const auto size = static_cast<std::uint32_t>(end - i);
+        // A later value takes the place of its target's last carried one
+        // unless a note boundary for it, or its strike, lies between: a
+        // stream of expressions and amounts carries its latest value only.
+        if (size == 1 && coalesce(carried_.get(), carriedCount_, e)) continue;
+        // Room for notes before resetting: a voice's values give way first.
+        // Its next value restores one; a lost note end would hang.
+        if (size > kMaxCarried - carriedCount_ && !isVoiceValue(e))
+            yieldVoiceValues(carried_.get(), carriedCount_, size - (kMaxCarried - carriedCount_));
+        // Still too much: unless only values are carried, notes go behind a
+        // reset. A voice's value never forces one; it is lost when no room.
+        if (size > kMaxCarried - carriedCount_ && !isVoiceValue(e)) overflow();
+        if (size > kMaxCarried - carriedCount_) {
+            // A strike lost whole behind its reset (never split), or a value
+            // for a target with no room.
+            if (size > 1) lifecycle_ = static_cast<std::uint8_t>(lifecycle_ | kKeepReset);
+            // overflow() kept each target's latest: a later value of one
+            // still takes its place.
+            else if (!coalesce(carried_.get(), carriedCount_, e) && !isValue(e))
+                lifecycle_ = static_cast<std::uint8_t>(lifecycle_ | kKeepReset);
             i = end - 1;
             continue;
         }
-        if (carriedCount_ < kMaxCarried) {
+        for (std::size_t k = i; k < end; ++k) {
             Event& kept = carried_[carriedCount_++];
-            kept = e;
-            kept.time = 0;
-            continue;
+            kept = events[k];
+            kept.time = k > i ? kStruck : 0;
         }
-        // Still full, of parameters with distinct targets: a later value of
-        // one of them replaces it, since only the latest counts. A value for
-        // another target is lost; anything else is lost behind a reset.
-        if (!isParam(e)) {
-            lifecycle_ = static_cast<std::uint8_t>(lifecycle_ | kKeepReset);
-            continue;
-        }
-        for (std::uint32_t j = 0; j < carriedCount_; ++j)
-            if (sameTarget(carried_[j], e)) {
-                carried_[j] = e;
-                carried_[j].time = 0;
-                break;
-            }
+        i = end - 1;
     }
 }
 
 void RemoteInstance::supersede(std::span<const Event> events) SUPPLE_RT {
+    // Only values are carried here (overflow() ran), so no strike's own.
+    // One that `events` sets again gives way whatever comes between: left
+    // for the next block, it would undo that later value.
     std::uint32_t kept = 0;
     for (std::uint32_t i = 0; i < carriedCount_; ++i) {
         bool later = false;
@@ -1620,6 +1711,7 @@ Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
     if (carriedCount_ + own > kMaxEvents) supersede(b.events.first(own));
     const std::uint32_t lead = std::min(carriedCount_, kMaxEvents - own);
     std::copy_n(carried_.get(), lead, events);
+    for (std::uint32_t i = 0; i < lead; ++i) events[i].time = 0;  // clears kStruck
     std::copy_n(b.events.begin(), own, events + lead);
     hdr_->eventCount = lead + own;
     hdr_->frames = frames;
@@ -1635,6 +1727,7 @@ Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
     // The bridge has those it sent, whether it answers in time or not.
     std::copy(carried_.get() + lead, carried_.get() + carriedCount_, carried_.get());
     carriedCount_ -= lead;
+    if (carriedCount_) dropEndedVoiceValues(carried_.get(), carriedCount_, b.events.first(own));
     if (sent != Sent::Answered) return lose();
     // The acknowledged arena is untrusted. Snapshot once, before copying any
     // output, and fail through the same atomic path as a dead bridge.
