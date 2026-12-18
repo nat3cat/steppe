@@ -45,13 +45,14 @@ Result<Render> prepare(EngineApp& e, const model::Session& s, const Spec& spec, 
 
 // The link a capture of `spec` that wrote `sequence` keeps, fingerprinted against `s`, the
 // state it rendered. `except`: the item whose notes these are, never one of its own inputs.
-model::RackCapture link(const model::Session& s, const Spec& spec, const midi::Sequence& sequence,
-                        std::optional<model::Id> except);
+model::RackCapture link(const rack::Catalog& catalog, const model::Session& s, const Spec& spec,
+                        const midi::Sequence& sequence, std::optional<model::Id> except);
 
 // The link's fingerprints of `s` now (ADR-0156): the rack and its plug-ins and cables, their
 // automation, the timing map and master playrate, and the MIDI and routes the rack hears in the
 // window. `except` as for link().
-model::RackCaptureFingerprint fingerprint(const model::Session& s, const model::RackCapture& link,
+model::RackCaptureFingerprint fingerprint(const rack::Catalog& catalog, const model::Session& s,
+                                          const model::RackCapture& link,
                                           std::optional<model::Id> except);
 
 // The Spec a midi link renders.

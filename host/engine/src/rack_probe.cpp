@@ -1200,13 +1200,14 @@ void registerRackCapture(cmd::Registry& registry) {
         auto prepared = rack_capture::prepare(e, s, spec, a.async, settings);
         if (!prepared) return prepared.error();
         auto render = std::move(*prepared);
-        auto publish = [s, a, spec, rack = *rack, track = *track, at, beats,
-                        &dispatcher = ctx.service<cmd::Dispatcher>(),
+        auto publish = [modules = settings.modules, s, a, spec, rack = *rack, track = *track, at,
+                        beats, &dispatcher = ctx.service<cmd::Dispatcher>(),
                         origin = ctx.origin()](rack_capture::Notes result) -> Result<json::Value> {
             CaptureCommitArgs args;
             args.track = track;
             // A link is fingerprinted against the snapshot the notes were rendered from.
-            if (a.link) args.link = rack_capture::link(s, spec, result.sequence, std::nullopt);
+            if (a.link)
+                args.link = rack_capture::link(*modules, s, spec, result.sequence, std::nullopt);
             args.source.sequence = std::move(result.sequence);
             args.name = a.name.value_or(model::rackLabel(s, rack));
             args.at = at;

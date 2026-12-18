@@ -464,3 +464,43 @@ TEST_CASE("rack capture link: async refresh refuses a transaction; sync joins a 
     REQUIRE(f.call("batch", args));
     CHECK(f.links()[0]["status"].asString() == "current");
 }
+
+TEST_CASE("rack capture link: changing a custom module's code marks the performance stale") {
+    Fixture f;
+    f.rack();
+    auto install = [&](int pitch) {
+        std::string program = R"(#include <supple/script.h>
+struct LinkedPulse : Module {
+    static constexpr ModuleInfo info = {.name = "Pulse", .id = "com.example.pulse", .vendor = "Example", .description = "Play a pulse."};
+    Output pitch = pitchOut("Pitch");
+    Output gate = gateOut("Gate");
+    void process(int frames) {
+        for (int i = 0; i < frames; ++i) {
+            gate[0][i] = 1;
+            pitch[0][i] = )" + std::to_string(pitch) +
+                              R"(;
+        }
+    }
+};
+)";
+        auto out = requireValue(
+            f.call("module.write", json::Value::object({{"name", "pulse"}, {"source", program}})));
+        INFO(json::writeCompact(out));
+        REQUIRE(out["ok"] == true);
+    };
+    install(0);
+    f.run("module.add", R"({"rack":"rk_1","type":"com.example.pulse"})");
+    auto captured = f.run(
+        "rack.capture",
+        R"({"rack":"rk_1","track":"tr_2","pitch":"mo_3.pitch","gate":"mo_3.gate","beats":1,"link":true})");
+    auto before = f.links().at(0);
+    CHECK(before["status"] == "current");
+    install(1);
+    auto after = f.links().at(0);
+    REQUIRE(after["status"] == "stale");
+    CHECK(after["state_hash"] != before["state_hash"]);
+    requireValue(f.call(
+        "rack.capture.refresh",
+        json::Value::object({{"take", captured["take"]}, {"expect_hash", after["state_hash"]}})));
+    CHECK(f.pitches(id(captured["take"])) == std::set<int>{72});
+}

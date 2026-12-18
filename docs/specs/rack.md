@@ -1040,7 +1040,7 @@ fingerprint is `sha256:` of the compact JSON of `[id, object]` rows:
 
 | Fingerprint | Rows |
 | --- | --- |
-| `rack` | the rack; its modules; the plug-ins its Plugin modules hold; cables from or to its modules |
+| `rack` | the rack; its modules and the source digest of each custom type; the plug-ins its Plugin modules hold; cables from or to its modules |
 | `automation` | envelopes on those modules and plug-ins, and their automation items |
 | `timing` | tempo points, meters, the sample rate, the master playrate and its envelope with its items |
 | `inputs` | items on the tracks the rack's Notes modules play that overlap the window, with their active take (without its link) and that take's notes; routes into the rack's In modules, and MIDI routes into those tracks |

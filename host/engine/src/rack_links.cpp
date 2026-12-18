@@ -45,10 +45,12 @@ std::string digest(const json::Value& rows) {
 
 }  // namespace
 
-model::RackCaptureFingerprint fingerprint(const model::Session& s, const model::RackCapture& link,
+model::RackCaptureFingerprint fingerprint(const rack::Catalog& catalog, const model::Session& s,
+                                          const model::RackCapture& link,
                                           std::optional<Id> except) {
     const Id rack = link.rack;
     std::set<Id> modules, fx, envelopes, notesTracks;
+    std::set<std::string> types;
     json::Value graph = json::Value::array(), automation = json::Value::array(),
                 timing = json::Value::array(), inputs = json::Value::array();
     if (const auto* r = s.racks.find(rack)) row(graph, rack, *r);
@@ -56,6 +58,13 @@ model::RackCaptureFingerprint fingerprint(const model::Session& s, const model::
         if (m.value->rack != rack) continue;
         modules.insert(m.id);
         row(graph, m.id, *m.value);
+        // A library edit can change the sound without touching any project object.
+        // Carry the source digest once per type, independent of its installation path.
+        if (types.insert(m.value->type).second) {
+            const auto* entry = catalog.find(m.value->type);
+            if (entry && !entry->type->source().empty())
+                graph.push_back(music_code::sha256Text(entry->type->source()));
+        }
         if (m.value->type == model::kNotesModule)
             notesTracks.insert(m.value->source.value_or(s.racks.find(rack)->track));
     }
@@ -134,8 +143,8 @@ Spec specOf(const model::RackCapture& link) {
     return spec;
 }
 
-model::RackCapture link(const model::Session& s, const Spec& spec, const midi::Sequence& sequence,
-                        std::optional<Id> except) {
+model::RackCapture link(const rack::Catalog& catalog, const model::Session& s, const Spec& spec,
+                        const midi::Sequence& sequence, std::optional<Id> except) {
     model::RackCapture out;
     out.kind = "midi";
     out.rack = spec.rack;
@@ -147,7 +156,7 @@ model::RackCapture link(const model::Session& s, const Spec& spec, const midi::S
     out.quantize = spec.quantize;
     out.notes = spec.notes;
     out.outputHash = music_code::midiHash(sequence);
-    out.fingerprint = fingerprint(s, out, except);
+    out.fingerprint = fingerprint(catalog, s, out, except);
     return out;
 }
 
@@ -210,7 +219,7 @@ Reading read(EngineApp& e, const model::Session& s, const model::TakeOwners& own
                 break;
             }
     }
-    r.now = rack_capture::fingerprint(s, *r.link, r.item);
+    r.now = rack_capture::fingerprint(*e.modules(), s, *r.link, r.item);
     const auto& was = r.link->fingerprint;
     if (r.now.rack != was.rack) r.changed.push_back("rack");
     if (r.now.automation != was.automation) r.changed.push_back("automation");
@@ -524,13 +533,13 @@ void registerRackLinks(cmd::Registry& registry) {
                 return err;
             }
             auto render = std::move(*prepared);
-            auto publish = [s, spec, take = *take, item = reading->item,
+            auto publish = [modules = settings.modules, s, spec, take = *take, item = reading->item,
                             expect = reading->stateHash, edited = reading->edited,
                             &dispatcher = ctx.service<cmd::Dispatcher>(),
                             origin = ctx.origin()](rack_capture::Notes result) -> Result<Value> {
                 RefreshCommit args;
                 args.take = take;
-                args.link = rack_capture::link(s, spec, result.sequence, item);
+                args.link = rack_capture::link(*modules, s, spec, result.sequence, item);
                 args.source.sequence = std::move(result.sequence);
                 args.expect = expect;
                 args.voices = result.voices;
