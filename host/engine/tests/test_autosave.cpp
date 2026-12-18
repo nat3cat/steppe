@@ -622,13 +622,14 @@ TEST_CASE("every edit command a saved branch may replay has been audited") {
         "music.commit", "music.instrument.commit",
         "music.detach",  // attach verified audio, MIDI or points, or drop the recipe. No Lua.
         // reads only files in the media folder; writes none (its action made the copies)
-        "project.media.collect.commit",
-        "project.set", "rack.add", "rack.arrange", "rack.capture.commit", "rack.paste",
-        "rack.patch", "rack.preset.load", "rack.remove", "rack.set", "record.commit", "region.add",
-        "region.remove", "region.set", "render.preset.load", "route.add", "route.learn.remove",
-        "route.learn.set", "route.remove", "route.set", "scene.add", "scene.capture",
-        "scene.insert", "scene.move", "scene.remove", "scene.set", "take.activate", "take.add",
-        "take.extract", "take.hits.set", "take.remove",
+        "project.media.collect.commit", "project.set", "rack.add", "rack.arrange",
+        "rack.capture.commit",
+        // attaches the WAV its action wrote (checked by hash); renders nothing
+        "rack.capture.signal.commit", "rack.paste", "rack.patch", "rack.preset.load", "rack.remove",
+        "rack.set", "record.commit", "region.add", "region.remove", "region.set",
+        "render.preset.load", "route.add", "route.learn.remove", "route.learn.set", "route.remove",
+        "route.set", "scene.add", "scene.capture", "scene.insert", "scene.move", "scene.remove",
+        "scene.set", "take.activate", "take.add", "take.extract", "take.hits.set", "take.remove",
         "take.bake",  // records the pitches it wrote
         "take.comp",  // splits and moves items; writes no file
         "take.set", "take.stretch.add", "take.stretch.move", "take.stretch.remove", "tempo.set",

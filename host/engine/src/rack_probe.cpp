@@ -6,18 +6,25 @@
 // audio, rate and duty for gates, the notes a pitch visits, the range and
 // speed of a CV.
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <set>
 
 #include "command_validation.h"
 #include "rack_runtime.h"
 #include "song_clock.h"
+#include "supple/audio/audio_file.h"
+#include "supple/base/sha256.h"
 #include "supple/engine/app.h"
 #include "supple/engine/offline.h"
 #include "supple/harmony/harmony.h"
 #include "supple/model/follow.h"
 #include "supple/model/schemas.h"
+#include "supple/music/music.h"
+#include "supple/time/timeline.h"
 
 namespace supple::engine {
 
@@ -35,7 +42,9 @@ namespace sd = script::detail;
 json::Value j(std::string_view text) { return json::parse(text).value(); }
 
 struct CaptureArgs {
-    std::string rack, pitch, gate, track;
+    std::string rack, track;
+    // Notes from pitch and gate (with velocity), or the samples of one port (rack-capture.md).
+    std::optional<std::string> pitch, gate, port;
     std::optional<std::string> velocity, notes, name;
     std::optional<double> beats, fromBeat, at, quantize;
     bool async = false;
@@ -66,6 +75,134 @@ auto captureCommitSchema() {
         .field("voices", &CaptureCommitArgs::voices, schema::integer().range(0, 16))
         .field("warnings", &CaptureCommitArgs::warnings)
         .build();
+}
+
+// rack.capture with `port` (rack-capture.md): the port's samples as a mono float WAV in the
+// project's media folder. The commit stores the written file's reference, so branch replay and
+// redo attach the same file and never render again.
+struct SignalCommitArgs {
+    Id track;
+    model::MediaSource media;
+    std::string name, signal;
+    double at = 0;
+    double peak = 0;
+    std::vector<std::string> warnings;
+};
+auto signalCommitSchema() {
+    return schema::object<SignalCommitArgs>("rack_capture_signal_commit_args")
+        .field("track", &SignalCommitArgs::track, model::idSchema())
+        .field("media", &SignalCommitArgs::media, model::schemaOf<model::MediaSource>())
+        .field("name", &SignalCommitArgs::name)
+        .field("signal", &SignalCommitArgs::signal)
+        .field("at", &SignalCommitArgs::at, schema::number().min(0))
+        .field("peak", &SignalCommitArgs::peak, schema::number().min(0))
+        .field("warnings", &SignalCommitArgs::warnings)
+        .build();
+}
+
+// The most frames one signal capture writes: what buffer.input reads at once
+// (music::kMaterialFrames), which also bounds the render's memory.
+constexpr std::int64_t kSignalFrames = music::kMaterialFrames;
+
+// A capture's file until it is attached: a dropped capture (cancelled, stale, failed) removes
+// what it wrote, a published one keeps it for undo and redo.
+struct SignalFile {
+    std::filesystem::path pending, published;
+    bool kept = false;
+    ~SignalFile() {
+        if (kept) return;
+        std::error_code ec;
+        if (!published.empty()) std::filesystem::remove(published, ec);
+        if (!pending.empty()) {
+            std::filesystem::remove(pending, ec);
+            std::filesystem::remove(pending.parent_path(), ec);  // only when empty
+        }
+    }
+};
+
+const char* signalName(sd::PortModel::Signal signal) {
+    static const char* const kinds[] = {"audio", "pitch", "gate", "cv", "unipolar", "phase"};
+    return kinds[static_cast<int>(signal)];
+}
+
+// Whether an async capture's target changed between its snapshot `s` and now (rack.md §7.3):
+// the project or branch, the rack's modules, FX, cables and their automation, the timing map,
+// the destination's existence, type and frozen state, and items (with their takes and
+// sources) on the destination overlapping [first, last) seconds.
+bool captureTargetChanged(EngineApp& e, const model::Session& s, std::uint64_t generation,
+                          const std::string& branch, Id rack, Id track, double first, double last) {
+    const auto now = e.view();
+    bool stale = e.projectGeneration() != generation || e.versions().branch() != branch ||
+                 now.racks.find(rack) != s.racks.find(rack) || !now.tracks.find(track) ||
+                 now.tracks.find(track)->type != s.tracks.find(track)->type ||
+                 now.tracks.find(track)->freeze != s.tracks.find(track)->freeze ||
+                 now.project->sampleRate != s.project->sampleRate;
+    if (stale) return true;
+    // Immutable object identities catch removals, replacements and additions.
+    auto same = [](const auto& before, const auto& after, auto selected) {
+        for (const auto& entry : before)
+            if (selected(entry) && after.find(entry.id) != entry.value.get()) return false;
+        for (const auto& entry : after)
+            if (selected(entry) && before.find(entry.id) != entry.value.get()) return false;
+        return true;
+    };
+    stale |= !same(s.tempo, now.tempo, [](const auto&) { return true; }) ||
+             !same(s.meters, now.meters, [](const auto&) { return true; });
+    auto module = [&](Id moduleId) {
+        const auto* m = s.modules.find(moduleId);
+        if (!m) m = now.modules.find(moduleId);
+        return m && m->rack == rack;
+    };
+    stale |=
+        !same(s.modules, now.modules, [&](const auto& entry) { return entry.value->rack == rack; });
+    stale |= !same(s.fx, now.fx, [&](const auto& entry) {
+        const auto owner = model::moduleOfFx(s, entry.id);
+        const auto next = model::moduleOfFx(now, entry.id);
+        return (owner && module(*owner)) || (next && module(*next));
+    });
+    stale |= !same(s.cables, now.cables,
+                   [&](const auto& entry) { return module(entry.value->from.object); });
+    auto automated = [&](Id envelopeId) {
+        for (const auto* state : {&s, &now}) {
+            const auto* env = state->envelopes.find(envelopeId);
+            if (!env) continue;
+            if (module(env->target.object)) return true;
+            const auto owner = model::moduleOfFx(*state, env->target.object);
+            if (owner && module(*owner)) return true;
+        }
+        return false;
+    };
+    stale |=
+        !same(s.envelopes, now.envelopes, [&](const auto& entry) { return automated(entry.id); });
+    stale |= !same(s.autoItems, now.autoItems,
+                   [&](const auto& entry) { return automated(entry.value->envelope); });
+    std::set<Id> items, takes, sources;
+    auto collect = [&](const model::Session& state) {
+        for (const auto& entry : state.items) {
+            if (entry.value->track != track) continue;
+            const auto span = model::itemSpan(state, *entry.value);
+            if (span.startSec >= last || span.endSec <= first) continue;
+            items.insert(entry.id);
+            for (Id take : entry.value->takes) {
+                takes.insert(take);
+                if (const auto* value = state.takes.find(take); value && value->source)
+                    sources.insert(*value->source);
+            }
+        }
+    };
+    collect(s);
+    collect(now);
+    stale |= !same(s.items, now.items, [&](const auto& entry) { return items.contains(entry.id); });
+    stale |= !same(s.takes, now.takes, [&](const auto& entry) { return takes.contains(entry.id); });
+    stale |= !same(s.midi, now.midi, [&](const auto& entry) { return sources.contains(entry.id); });
+    stale |=
+        !same(s.media, now.media, [&](const auto& entry) { return sources.contains(entry.id); });
+    return stale;
+}
+
+Error captureStale() {
+    return Error("rack.capture_stale", "capture target changed during rendering", "/rack",
+                 "submit rack.capture again for the current rack, track and position");
 }
 
 struct ProbeArgs {
@@ -154,8 +291,7 @@ json::Value describe(const std::vector<std::vector<double>>& voices, int width,
                      const sd::PortModel& port, const std::string& end, double rate, double seconds,
                      double bpm, const PlaceAt& placeAt) {
     auto out = json::Value::object({{"port", end}});
-    static const char* const kinds[] = {"audio", "pitch", "gate", "cv", "unipolar", "phase"};
-    const std::string kind = kinds[static_cast<int>(port.signal)];
+    const std::string kind = signalName(port.signal);
     out["signal"] = kind;
     out["channels"] = static_cast<std::int64_t>(std::max(width, 1));
     const std::size_t frames = voices[0].size();
@@ -351,6 +487,214 @@ Status addNotes(model::EditTxn& t, const model::Session& s, Id rack, const std::
     return {};
 }
 
+// What a signal capture rendered, before it is attached.
+struct SignalResult {
+    SignalCommitArgs commit;
+    std::shared_ptr<SignalFile> file;
+};
+
+// rack.capture with `port` (rack-capture.md): a copy of the project in which a new Out module
+// carries the port into a new channel, whose pre-fader output is rendered at unity playrate
+// with the plan's delay compensation, so frame k of the file is the port at project frame
+// samplesAt(start) + k. The new channel and Out are the copy's alone; the project is not
+// changed until the commit attaches the file.
+Result<json::Value> captureSignal(const CaptureArgs& a, Context& ctx, const model::Session& s,
+                                  Id rack, Id track, double fromBeat, double at, double beats) {
+    EngineApp& e = ctx.service<EngineApp>();
+    if (a.pitch || a.gate || a.velocity || a.quantize)
+        return Error("rack.capture_ports", "port records samples, not notes",
+                     a.pitch      ? "/pitch"
+                     : a.gate     ? "/gate"
+                     : a.velocity ? "/velocity"
+                                  : "/quantize",
+                     "give port alone for audio or CV, or pitch and gate (no port) for notes");
+    auto port = outputEnd(e, s, rack, *a.port, "/port", "rack.port");
+    if (!port) return std::move(port).error();
+    const double rate = s.project->sampleRate;
+    const double start = s.timeMap->secondsAt(fromBeat);
+    const double end = s.timeMap->secondsAt(fromBeat + beats);
+    const std::int64_t first = time::samplesAt(start, rate);
+    const std::int64_t frames = time::samplesAt(end, rate) - first;
+    if (frames < 1)
+        return Error("rack.capture", "the capture holds no frames", "/beats",
+                     "capture a longer span");
+    if (frames > kSignalFrames)
+        return Error("rack.capture_size",
+                     "the capture would hold " + std::to_string(frames) + " frames at " +
+                         fixed(rate, 0) + " Hz; the limit is " + std::to_string(kSignalFrames),
+                     "/beats",
+                     "capture fewer beats (what buffer.input reads at once), in several parts");
+    // The item's span on the destination, in seconds on the project's sample grid.
+    const double placed = static_cast<double>(time::samplesAt(s.timeMap->secondsAt(at), rate));
+    const double itemFirst = placed / rate,
+                 itemLast = (placed + static_cast<double>(frames)) / rate;
+    SUPPLE_TRY(model::checkedBeat(s, s.timeMap->beatAt(itemLast), "/beats"));
+
+    model::EditTxn copyTxn(s, s.version + 1);
+    model::RackModule out;
+    out.rack = rack;
+    out.type = std::string(model::kOutModule);
+    out.version = "1.0.0";
+    out.params = json::Value::object();
+    const Id outId = copyTxn.create(out);
+    copyTxn.create(model::Cable{port->first, {outId, "l"}, std::nullopt, ""});
+    model::Track listen;
+    listen.name = "capture";
+    listen.parent = model::kMaster;
+    const Id listenId = copyTxn.create(listen);
+    copyTxn.modify<model::Track>(model::kMaster,
+                                 [&](model::Track& m) { m.children.push_back(listenId); });
+    model::Route route;
+    route.from.module = outId;
+    route.to.track = listenId;
+    const Id routeId = copyTxn.create(route);
+    copyTxn.modify<model::Track>(listenId, [&](model::Track& x) { x.record.input = routeId; });
+    // Linear summing: the channel's strip adds no console curve to the port's values.
+    auto project = copyTxn.project();
+    project.consoleEncode = project.consoleDecode = model::ConsoleAlgorithm::None;
+    copyTxn.setProject(std::move(project));
+    if (a.notes) SUPPLE_TRY(addNotes(copyTxn, s, rack, *a.notes, fromBeat));
+    auto copy = copyTxn.commit();
+    if (!copy) return std::move(copy).error();
+
+    InstancePool::Resolver resolver;
+    if (!a.async)
+        resolver = [&e](const model::PluginRef& ref) { return e.findPlugin(ref.id); };
+    else {
+        std::vector<host::PluginInfo> catalogue;
+        if (!copy->fx.empty()) {
+            auto plugins = e.plugins();
+            if (!plugins) return plugins.error();
+            catalogue.assign(plugins->begin(), plugins->end());
+        }
+        resolver = [catalogue = std::move(catalogue)](const model::PluginRef& ref) {
+            return EngineApp::findPlugin(catalogue, ref.id);
+        };
+    }
+    OfflineSettings settings;
+    settings.applyMasterPlayrate = false;  // song time: frame k is project frame first + k
+    settings.track = listenId;
+    settings.tap = model::Tap::PreFader;
+    settings.startSeconds = start;
+    settings.endSeconds = end;
+    settings.projectDir = e.projectDir();
+    settings.modules = e.modules();
+
+    static std::atomic<std::uint64_t> serial{0};
+    const std::string stem =
+        "rack-capture-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
+        std::to_string(serial.fetch_add(1));
+    const std::filesystem::path mediaDir = e.mediaDir();
+    const bool relative = !e.projectDir().empty();  // a first save moves scratch media
+    SignalCommitArgs base;
+    base.track = track;
+    base.name = a.name.value_or(model::rackLabel(s, rack));
+    base.signal = signalName(port->second->signal);
+    base.at = at;
+    auto render = [copy = std::move(*copy), resolver = std::move(resolver),
+                   identity = e.options().identity, overrides = e.loadOverrides(), frames, rate,
+                   mediaDir, relative, stem,
+                   base](const OfflineSettings& renderSettings) -> Result<SignalResult> {
+        InstancePool pool(resolver, identity);
+        pool.setOverrides(overrides);
+        auto rendered = renderOffline(copy, pool, renderSettings);
+        if (!rendered) return std::move(rendered).error();
+        // One channel: the Out's right input is normalled to its left.
+        audio::AudioData data;
+        data.sampleRate = rate;
+        data.channels.assign(1, std::vector<float>(static_cast<std::size_t>(frames), 0.f));
+        if (!rendered->audio.channels.empty()) {
+            const auto& left = rendered->audio.channels.front();
+            std::copy_n(left.begin(), std::min(left.size(), data.channels[0].size()),
+                        data.channels[0].begin());
+        }
+        double peak = 0;
+        for (float x : data.channels[0]) {
+            if (!std::isfinite(x))
+                return Error("rack.capture_signal", "the port carried a non-finite value", "/port",
+                             "repair the patch feeding the port, then capture again");
+            peak = std::max(peak, static_cast<double>(std::fabs(x)));
+        }
+        SignalResult result;
+        result.commit = base;
+        result.commit.peak = rounded(peak);
+        for (const auto& warning : rendered->warnings) result.commit.warnings.push_back(warning);
+        result.file = std::make_shared<SignalFile>();
+        const std::string name = stem + ".wav";
+        result.file->pending = mediaDir / ".rack-capture-pending" / name;
+        std::error_code ec;
+        std::filesystem::create_directories(result.file->pending.parent_path(), ec);
+        if (ec)
+            return Error("rack.capture_media", ec.message(), "/track",
+                         "choose a writable project media folder");
+        audio::WavOptions wav;
+        wav.format = audio::SampleFormat::Float32;
+        SUPPLE_TRY(audio::writeWav(result.file->pending, data, wav));
+        auto hash = sha256File(result.file->pending);
+        if (!hash) return hash.error();
+        result.commit.media = {
+            relative ? name : (mediaDir / name).string(), *hash, "wav", rate, 1, frames};
+        return result;
+    };
+    // On the main thread: the file into the media folder, then one undoable edit.
+    auto publish = [mediaDir, &dispatcher = ctx.service<cmd::Dispatcher>(),
+                    origin = ctx.origin()](SignalResult result) -> Result<json::Value> {
+        std::error_code ec;
+        const auto output = mediaDir / result.file->pending.filename();
+        if (std::filesystem::exists(output, ec))
+            return Error("rack.capture_media", "the capture's file name is already in use",
+                         "/track", "capture again to reserve a new name");
+        std::filesystem::rename(result.file->pending, output, ec);
+        if (ec)
+            return Error("rack.capture_media", ec.message(), "/track",
+                         "check the media folder's permissions and free space");
+        result.file->published = output;
+        auto done = dispatcher.transact("rack.capture", origin, [&]() {
+            return dispatcher.execute(
+                {"rack.capture.signal.commit", signalCommitSchema().encode(result.commit), origin});
+        });
+        if (done) result.file->kept = true;
+        return done;
+    };
+    if (!a.async) {
+        auto rendered = render(settings);
+        if (!rendered) return rendered.error();
+        return publish(std::move(*rendered));
+    }
+    auto& jobs = ctx.service<cmd::JobManager>();
+    auto& dispatcher = ctx.service<cmd::Dispatcher>();
+    const auto job = jobs.create();
+    const auto generation = e.projectGeneration();
+    const auto branch = e.versions().branch();
+    settings.cancelFlag = jobs.cancellationFlag(job);
+    settings.progressFlag = jobs.progressFlag(job);
+    e.startJob([&e, &jobs, &dispatcher, job, generation, branch, s, rack, track, itemFirst,
+                itemLast, mediaDir, settings, render = std::move(render),
+                publish = std::move(publish)](StopToken stop) mutable {
+        settings.stopToken = stop;
+        auto rendered = render(settings);
+        if (!rendered) {
+            if (!jobs.cancelled(job)) (void)jobs.fail(job, rendered.error());
+            return;
+        }
+        dispatcher.post(
+            "rack.capture.complete",
+            [&e, &jobs, job, generation, branch, s, rack, track, itemFirst, itemLast, mediaDir,
+             rendered = std::move(*rendered), publish = std::move(publish)]() mutable -> Status {
+                if (jobs.cancelled(job)) return {};
+                if (e.mediaDir() != mediaDir || captureTargetChanged(e, s, generation, branch, rack,
+                                                                     track, itemFirst, itemLast))
+                    return jobs.fail(job, captureStale());
+                auto done = publish(std::move(rendered));
+                if (!done) return jobs.fail(job, done.error());
+                return jobs.complete(job, std::move(*done));
+            },
+            cmd::Dispatcher::PostKind::Edit);
+    });
+    return json::Value::object({{"job", job}});
+}
+
 }  // namespace
 
 void registerRackCapture(cmd::Registry& registry);
@@ -528,16 +872,82 @@ void registerRackCapture(cmd::Registry& registry) {
         };
         addChecked(registry, std::move(commit));
     }
+    {
+        Command<SignalCommitArgs, json::Value> commit("rack.capture.signal.commit", Kind::Edit,
+                                                      cmd::Exposure::Internal);
+        commit.summary = "Attach a rack capture's rendered port samples as an audio item.";
+        commit.args = signalCommitSchema();
+        commit.run = [](const SignalCommitArgs& a, Context& ctx) -> Result<json::Value> {
+            auto& e = ctx.service<EngineApp>();
+            const auto s = e.view();
+            const auto* track = s.tracks.find(a.track);
+            if (!track)
+                return Error("rack.capture_stale", "capture destination is unavailable", "/track",
+                             "submit rack.capture again onto an existing track");
+            SUPPLE_TRY(checkItemTrack(s, a.track, {}, "/track"));
+            const double rate = s.project->sampleRate;
+            if (a.media.sampleRate != rate || a.media.channels != 1 || a.media.frames < 1)
+                return Error("rack.capture_stale", "the capture's rate no longer matches", "/media",
+                             "submit rack.capture again at the project's rate");
+            // The file must be the one the capture wrote (undo/redo and branch replay read it).
+            std::filesystem::path path = a.media.path;
+            if (path.is_relative()) path = e.mediaDir() / path;
+            auto hash = sha256File(path);
+            auto info = hash ? audio::inspect(path) : Result<audio::FileInfo>(hash.error());
+            if (!hash || !info || *hash != a.media.hash || info->truncated ||
+                info->frames != a.media.frames || info->sampleRate != a.media.sampleRate ||
+                info->channels != a.media.channels)
+                return Error("rack.capture_media", "the capture's file is missing or changed",
+                             "/media", "restore " + path.string() + " or capture again");
+            const double placed =
+                static_cast<double>(time::samplesAt(s.timeMap->secondsAt(a.at), rate));
+            const double first = placed / rate;
+            const double last = (placed + static_cast<double>(a.media.frames)) / rate;
+            SUPPLE_TRY(model::checkedBeat(s, s.timeMap->beatAt(last), "/at"));
+            model::EditTxn& t = e.txn();
+            const Id src = t.create(a.media);
+            model::Take take;
+            take.name = a.name;
+            take.source = src;
+            const Id tk = t.create(std::move(take));
+            model::Item item;
+            item.track = a.track;
+            model::placeItemSeconds(s, item, first, last);
+            item.takes = {tk};
+            item.activeTake = tk;
+            const Id it = t.create(std::move(item));
+            auto out = json::Value::object({{"item", it.str()},
+                                            {"take", tk.str()},
+                                            {"source", src.str()},
+                                            {"position", a.at},
+                                            {"length", s.timeMap->beatAt(last) - a.at},
+                                            {"signal", a.signal},
+                                            {"frames", a.media.frames},
+                                            {"sample_rate", rate},
+                                            {"channels", static_cast<std::int64_t>(1)},
+                                            {"peak", a.peak}});
+            if (!a.warnings.empty()) {
+                out["warnings"] = json::Value::array();
+                for (const auto& warning : a.warnings) out["warnings"].push_back(warning);
+            }
+            return out;
+        };
+        addChecked(registry, std::move(commit));
+    }
 
     Command<CaptureArgs, json::Value> c("rack.capture", Kind::Action);
-    c.summary = "Record a rack's pitch and gate as notes in a MIDI item on a track.";
+    c.summary = "Record a rack's notes as a MIDI item, or a port's samples as an audio item.";
     c.description =
         "Renders the project offline from from_beat (default 0) for beats (default 16, at most "
         "1024) and writes the notes that the pitch and gate outputs (\"mo_N.<output>\", poly: "
         "a note per voice) play as a MIDI item on track at at (default from_beat): a gate's "
         "rise starts a note at the pitch then (round(60 + 12 x pitch)), its fall ends it. "
         "velocity: an output (0..1) read at each rise; default 96. quantize: a grid in beats "
-        "(0.25 = sixteenths) for starts and lengths. notes: notation the rack's Notes modules "
+        "(0.25 = sixteenths) for starts and lengths. Or port (instead of pitch and gate): any "
+        "output, audio or CV, recorded sample for sample at the project rate, as heard at "
+        "unity playrate (a poly cable's voices summed) into a mono 32-bit float WAV and an "
+        "audio item placed on the sample grid, ready for music input and buffer.input; at most "
+        "12000000 frames. notes: notation the rack's Notes modules "
         "play, as rack.probe takes it. The rack is not changed; edit the notes with midi.edit, "
         "or play them through any instrument. async:true returns {job}; rendering uses a snapshot, "
         "cancellation leaves the project unchanged, and completion adds one undo step. A changed "
@@ -554,6 +964,8 @@ void registerRackCapture(cmd::Registry& registry) {
                         schema::string().pattern("^mo_[0-9]+\\.[a-z][a-z0-9_]*$", "an output port"))
                  .field("gate", &CaptureArgs::gate,
                         schema::string().pattern("^mo_[0-9]+\\.[a-z][a-z0-9_]*$", "an output port"))
+                 .field("port", &CaptureArgs::port,
+                        schema::string().pattern("^mo_[0-9]+\\.[a-z][a-z0-9_]*$", "an output port"))
                  .field("velocity", &CaptureArgs::velocity,
                         schema::string().pattern("^mo_[0-9]+\\.[a-z][a-z0-9_]*$", "an output port"))
                  .field("track", &CaptureArgs::track,
@@ -568,6 +980,14 @@ void registerRackCapture(cmd::Registry& registry) {
     c.errors = {{"rack.unknown", "no such rack", "rack.list"},
                 {"rack.port", "not an output of a module in the rack", "rack.get lists them"},
                 {"rack.capture", "the render is too long", "capture at most 600 seconds"},
+                {"rack.capture_ports", "neither port nor pitch and gate, or both",
+                 "give port alone, or pitch and gate"},
+                {"rack.capture_size", "a port capture over 12000000 frames",
+                 "capture fewer beats, in several parts"},
+                {"rack.capture_signal", "the port carried a non-finite value",
+                 "repair the patch feeding the port"},
+                {"rack.capture_media", "the capture's file could not be written or has changed",
+                 "check the media folder, or capture again"},
                 {"rack.capture_stale", "capture target changed during rendering",
                  "submit rack.capture again for the current rack, track and position"}};
     c.examples = {{"Print a chord the rack plays to a MIDI item on the second track",
@@ -575,6 +995,13 @@ void registerRackCapture(cmd::Registry& registry) {
                "track": "tr_2", "beats": 4, "notes": "voice v; 1: [C4 E4 G4]:h r:h"})"),
                    j(R"({"item": "<any>", "take": "<any>", "source": "<any>", "position": 0.0,
                "length": 4.0, "notes": 3, "voices": 3})"),
+                   "song_with_rack_preset"},
+                  {"Record the rack's Out signal as an audio item for buffer.input",
+                   j(R"({"rack": "rk_1", "port": "mo_2.gate", "track": "tr_2", "beats": 4,
+               "notes": "voice v; 1: C4:h r:h"})"),
+                   j(R"({"item": "<any>", "take": "<any>", "source": "<any>", "position": 0.0,
+               "length": "<any>", "signal": "gate", "frames": "<any>", "sample_rate": "<any>",
+               "channels": 1, "peak": 1.0})"),
                    "song_with_rack_preset"}};
     c.run = [](const CaptureArgs& a, Context& ctx) -> Result<json::Value> {
         EngineApp& e = ctx.service<EngineApp>();
@@ -591,7 +1018,11 @@ void registerRackCapture(cmd::Registry& registry) {
         const model::Track* to = track ? s.tracks.find(*track) : nullptr;
         if (!to) return Error("tr.unknown", "no track " + a.track, "/track", "see track.list");
         SUPPLE_TRY(checkItemTrack(s, *track, {}, "/track"));
-        if (to->type == model::StripType::Master)
+        if (!a.port && (!a.pitch || !a.gate))
+            return Error("rack.capture_ports", "give port, or pitch and gate",
+                         a.pitch ? "/gate" : "/pitch",
+                         "pitch and gate write notes; port alone writes an output's samples");
+        if (!a.port && to->type == model::StripType::Master)
             return Error("track.strip_type", "a master holds audio items only", "/track",
                          "capture onto a channel");
         const double fromBeat = a.fromBeat.value_or(0.0), at = a.at.value_or(fromBeat);
@@ -604,11 +1035,12 @@ void registerRackCapture(cmd::Registry& registry) {
                 "rack.capture",
                 "the capture lasts " + std::to_string(static_cast<int>(seconds)) + " seconds",
                 "/beats", "capture at most 600 seconds at a time");
+        if (a.port) return captureSignal(a, ctx, s, *rack, *track, fromBeat, at, beats);
         // A copy with the listener cabled in.
         model::EditTxn copyTxn(s, s.version + 1);
-        auto pitch = outputEnd(e, s, *rack, a.pitch, "/pitch", "rack.port");
+        auto pitch = outputEnd(e, s, *rack, *a.pitch, "/pitch", "rack.port");
         if (!pitch) return std::move(pitch).error();
-        auto gate = outputEnd(e, s, *rack, a.gate, "/gate", "rack.port");
+        auto gate = outputEnd(e, s, *rack, *a.gate, "/gate", "rack.port");
         if (!gate) return std::move(gate).error();
         model::RackModule listener;
         listener.rack = *rack;
@@ -767,88 +1199,11 @@ void registerRackCapture(cmd::Registry& registry) {
                  rendered = std::move(*rendered),
                  publish = std::move(publish)]() mutable -> Status {
                     if (jobs.cancelled(job)) return {};
-                    const auto now = e.view();
-                    bool stale =
-                        e.projectGeneration() != generation || e.versions().branch() != branch ||
-                        now.racks.find(rack) != s.racks.find(rack) || !now.tracks.find(track) ||
-                        now.tracks.find(track)->type != s.tracks.find(track)->type ||
-                        now.tracks.find(track)->freeze != s.tracks.find(track)->freeze ||
-                        now.project->sampleRate != s.project->sampleRate;
-                    // Immutable object identities catch removals, replacements and additions.
-                    auto same = [](const auto& before, const auto& after, auto selected) {
-                        for (const auto& entry : before)
-                            if (selected(entry) && after.find(entry.id) != entry.value.get())
-                                return false;
-                        for (const auto& entry : after)
-                            if (selected(entry) && before.find(entry.id) != entry.value.get())
-                                return false;
-                        return true;
-                    };
-                    stale |= !same(s.tempo, now.tempo, [](const auto&) { return true; }) ||
-                             !same(s.meters, now.meters, [](const auto&) { return true; });
-                    auto module = [&](Id moduleId) {
-                        const auto* m = s.modules.find(moduleId);
-                        if (!m) m = now.modules.find(moduleId);
-                        return m && m->rack == rack;
-                    };
-                    stale |= !same(s.modules, now.modules,
-                                   [&](const auto& entry) { return entry.value->rack == rack; });
-                    stale |= !same(s.fx, now.fx, [&](const auto& entry) {
-                        const auto owner = model::moduleOfFx(s, entry.id);
-                        const auto next = model::moduleOfFx(now, entry.id);
-                        return (owner && module(*owner)) || (next && module(*next));
-                    });
-                    stale |= !same(s.cables, now.cables, [&](const auto& entry) {
-                        return module(entry.value->from.object);
-                    });
-                    auto automated = [&](Id envelopeId) {
-                        for (const auto* state : {&s, &now}) {
-                            const auto* env = state->envelopes.find(envelopeId);
-                            if (!env) continue;
-                            if (module(env->target.object)) return true;
-                            const auto owner = model::moduleOfFx(*state, env->target.object);
-                            if (owner && module(*owner)) return true;
-                        }
-                        return false;
-                    };
-                    stale |= !same(s.envelopes, now.envelopes,
-                                   [&](const auto& entry) { return automated(entry.id); });
-                    stale |= !same(s.autoItems, now.autoItems, [&](const auto& entry) {
-                        return automated(entry.value->envelope);
-                    });
-                    const double first = s.timeMap->secondsAt(at),
-                                 last = s.timeMap->secondsAt(at + beats);
-                    std::set<Id> items, takes, sources;
-                    auto collect = [&](const model::Session& state) {
-                        for (const auto& entry : state.items) {
-                            if (entry.value->track != track) continue;
-                            const auto span = model::itemSpan(state, *entry.value);
-                            if (span.startSec >= last || span.endSec <= first) continue;
-                            items.insert(entry.id);
-                            for (Id take : entry.value->takes) {
-                                takes.insert(take);
-                                if (const auto* value = state.takes.find(take);
-                                    value && value->source)
-                                    sources.insert(*value->source);
-                            }
-                        }
-                    };
-                    collect(s);
-                    collect(now);
-                    stale |= !same(s.items, now.items,
-                                   [&](const auto& entry) { return items.contains(entry.id); });
-                    stale |= !same(s.takes, now.takes,
-                                   [&](const auto& entry) { return takes.contains(entry.id); });
-                    stale |= !same(s.midi, now.midi,
-                                   [&](const auto& entry) { return sources.contains(entry.id); });
-                    stale |= !same(s.media, now.media,
-                                   [&](const auto& entry) { return sources.contains(entry.id); });
-                    if (stale || !model::checkedBeat(now, at + beats, "/at"))
-                        return jobs.fail(job,
-                                         Error("rack.capture_stale",
-                                               "capture target changed during rendering", "/rack",
-                                               "submit rack.capture again for the current rack, "
-                                               "track and position"));
+                    if (captureTargetChanged(e, s, generation, branch, rack, track,
+                                             s.timeMap->secondsAt(at),
+                                             s.timeMap->secondsAt(at + beats)) ||
+                        !model::checkedBeat(e.view(), at + beats, "/at"))
+                        return jobs.fail(job, captureStale());
                     auto done = publish(std::move(rendered));
                     if (!done) return jobs.fail(job, done.error());
                     return jobs.complete(job, std::move(*done));

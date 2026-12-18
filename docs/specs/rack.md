@@ -568,7 +568,7 @@ All `com.suppleaudio.rack.<name>`, version 1.0.0.
 | `notes_out` (id suffix `notes-out`) | in `pitch`, `gate`, `velocity` (poly) | `channel` 1..16 (1), displayed **MIDI channel** | Note Out plays a channel's instrument through `route.add {from: {module: mo_N}, to: {track: tr_X}, midi: {}}`; the short type alias `notes_out` is accepted by module commands |
 | `transport` | out `playing` (gate), `reset` (trigger at play and locate), `bar` and `beat` (triggers), `clock` (trigger at `division`), `bar_phase`, `beat_phase` (phase), `tempo` (cv: bpm / 300) | `division` (1/1 … 1/64, dotted, triplets; 1/16) , `swing` % 0..75 (0) | From the timeline: positions are exact at every frame |
 | `mod_out` (id suffix `mod-out`) | in `in_1` .. `in_16` (cv, normal 0) | none | Each input is a modulation source (ADR-0096): channel 0 of its cables, clamped to −1..1, sampled at each grid point and held. Modulation routes (`mr_*`, session-model "Modulation") take it to parameters outside the rack. An input shows the label of the module feeding it (first cable by id), else "Mod N", and reports 0..1 when every cable into it comes from a unipolar, gate or phase output, else −1..1. Bypassed, every input holds 0 |
-| `plugin` | in `in_l`, `in_r` (audio, `in_r` normalled to `in_l`; poly cables summed), `pitch`, `gate`, `velocity` (poly, normal 0.8); out `out_l`, `out_r` (audio) | the plug-in's, as cable targets `fx_N.<key>` | Its `fx` is an ordinary FX instance in no chain; clicking the module opens its editor. Each gate channel is a voice: rising to 0.5 or above plays key round(60 + 12 × pitch) at its velocity, falling below 0.25 (or its cable going) ends it |
+| `plugin` | in `in_l`, `in_r` (audio, `in_r` normalled to `in_l`; poly cables summed), `pitch`, `gate`, `velocity` (poly, normal 0.8), `pressure` (poly unipolar); out `out_l`, `out_r` (audio) | the plug-in's, as cable targets `fx_N.<key>`; its own: `per_voice` (switch, off; hidden) | Its `fx` is an ordinary FX instance in no chain; clicking the module opens its editor. Each gate channel is a voice: rising to 0.5 or above plays key round(60 + 12 × pitch) at its velocity, falling below 0.25 (or its cable going) ends it. `pressure` and `per_voice` (each voice its own note: pitch glides, per-note cables): [music-rack-voices.md](music-rack-voices.md) |
 
 ## 6. Engine integration (`host/engine`)
 
@@ -718,7 +718,10 @@ All `com.suppleaudio.rack.<name>`, version 1.0.0.
   the rack's grid (never where a host block splits it, so renders do not
   depend on the block size) the module sends each parameter its cables'
   sum (first voice) times the parameter's CLAP range as a CLAP `param_mod`
-  event, and 0 once when its last cable goes. A plug-in that was replaced
+  event, and 0 once when its last cable goes. With `per_voice` on, a
+  per-note parameter gets each voice's channel instead, addressed to that
+  voice's note id, along with its tuning and pressure expressions
+  ([music-rack-voices.md](music-rack-voices.md)). A plug-in that was replaced
   or reset (a seek; `host::Instance::resets()` counts) is sent its
   modulation again and plays the gates still held. The plug-in's FX
   settings apply as on a strip (oversampling, bypass on silence). The parameter must be modulatable; VST3 plug-ins take
@@ -776,7 +779,7 @@ examples run as tests. Ends are strings: `"mo_3.out"`.
 | `rack.list` | query | `{}` → racks with their home tracks, module counts and Out modules |
 | `rack.get` | query | `{rack, detail?: brief\|full}` → modules (id, type, label, changed params, position, size), cables (with `feedback`), Out modules and the channels they feed, node/per-Out `latency_samples`, `note_outs`, problems |
 | `rack.probe` | query | `{rack, ports: ["mo_N.<output>", …≤8], seconds? (≤10, 2), from_beat?, notes? (notation the rack's Notes modules play)}` → per port: peak, rms, dc, min, max; audio (the first 4 voices summed): dB and pitch (Hz, note, cents) when periodic; gates over the voices: count, per second, per beat, duty; pitch: the notes visited; CV: rate; a one-line description. An offline render of a copy with a listener (`ProbeModule`) on each port; nothing changes; refused with `rack.probe_size` when the listeners would need more than 512 MiB (§7.2 "Probe names"). Note names (a pitch port's `notes`, an audio port's `pitch.note`, and the description) are spelled by `harmony::spell` at the key and chord of the context track that hold at the project beat they were heard at (ADR-0100; §7.2 "Probe names") |
-| `rack.capture` | action | `{rack, pitch, gate, velocity?, track, beats? (≤1024, 16), from_beat?, at?, quantize?, notes?, name?, async?}` → `{item, take, source, position, length, notes, voices, warnings?}`: an offline render of a copy as `rack.probe`'s, with a listener (`CaptureModule`) on the ports, written as a MIDI item (§7.3); one undo step |
+| `rack.capture` | action | `{rack, pitch, gate, velocity?, track, beats? (≤1024, 16), from_beat?, at?, quantize?, notes?, name?, async?}` → `{item, take, source, position, length, notes, voices, warnings?}`: an offline render of a copy as `rack.probe`'s, with a listener (`CaptureModule`) on the ports, written as a MIDI item (§7.3); one undo step; or `{rack, port, track, …}` → `{item, take, source, position, length, signal, frames, sample_rate, channels, peak, warnings?}`: one output's samples as a mono float audio item ([rack-capture.md](rack-capture.md)) |
 | `rack.levels` | query | `{rack}` → `{modules: {mo_N: {port: level}}}`: every module and known output port, latest block's linear peak across all channels; stopped or silent reads zero, missing types have an empty port object |
 | `rack.patch` | edit | `{rack, modules: {name: {type\|plugin, params?, preset?, label?, x?, y?, source?, device?}}, cables?: [[from, to, amount?, color?] \| {from, to, amount?, color?}], x?, y?}` → `{modules: {name: id}, cables}`: ends `"name.port"`, `"name.knob"` (a plugin module's: its plug-in's) or `"mo_N.port"`; modules without a place laid out as §7.2; a name labels its module (§7.2); checked as `module.add` and `cable.add` check, all or nothing |
 | `rack.arrange` | edit | `{rack, modules?, x?, y?}` → `{modules: {mo_N: {x, y}}}`: lays out the modules (default all the rack's) as §7.2 from x, y (default their top-left corner), along the cables among them; one undo step |
@@ -980,7 +983,8 @@ context says. `rack.capture` writes MIDI numbers and names nothing.
 
 ### 7.3 Capture
 
-`rack.capture` turns what a rack plays into notes. It renders a copy of the
+`rack.capture` turns what a rack plays into notes (with `port` instead of
+`pitch` and `gate`, into an audio item: [rack-capture.md](rack-capture.md)). It renders a copy of the
 project offline from `from_beat` for `beats` (at most 600 seconds), the
 rack's Notes modules also playing `notes` as `rack.probe`'s do, with a
 listener cabled to the `pitch`, `gate` and optional `velocity` outputs. The
