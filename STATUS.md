@@ -238,10 +238,11 @@ WASAPI/ASIO/WinMM, Win32).
   as its own CLAP note: pitch glides, pressure and per-note cables
   (`docs/specs/music-rack-voices.md`); its pressure inlet works by key
   without it.
-  `rack.capture {link: true}` keeps the printed take
-  linked (ADR-0156): `rack.capture.links` reports stale, edited or missing
-  links, and only an explicit `rack.capture.refresh` (refusing hand edits
-  unless discarded) or `rack.capture.detach` changes one. The rack window offers
+  `rack.capture {link: true}` keeps the printed take, MIDI notes or a port's
+  audio/CV samples, linked (ADR-0156): `rack.capture.links` reports stale,
+  edited or missing links and what plays or reads each take, and only an
+  explicit `rack.capture.refresh` (refusing hand edits unless discarded) or
+  `rack.capture.detach` changes one. The rack window offers
   Linked captures… for guarded refresh. A link fingerprints the routes into the
   rack but not the audio upstream of them.
 - **Sync, recording & hardware MIDI** (`docs/specs/sync.md`, ADR-0069 to

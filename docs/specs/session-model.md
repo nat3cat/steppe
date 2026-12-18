@@ -242,7 +242,9 @@ it is allowed.
 link a `rack.capture {link: true}` keeps, `{kind, rack, ports: {role: "mo_N.key"},
 from_beat, beats, quantize?, notes?, output_hash, fingerprint: {rack, automation,
 timing, inputs}}`, written in full ([rack](rack.md) §7.4). A take holds a `music`
-recipe or a `rack_capture`, never both; a `midi` link's take holds MIDI. A kind
+recipe or a `rack_capture`, never both; a `midi` link's take holds MIDI, and an
+`audio` link's (`ports: {audio}` alone, no `quantize`: a port capture,
+[rack-capture](rack-capture.md) "Linked captures") a media source. A kind
 this build does not know is kept. The link is provenance: it never plays, and
 nothing renders it but `rack.capture.refresh`.
 

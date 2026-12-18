@@ -462,6 +462,10 @@ struct Checker {
             if (t.rackCapture && t.rackCapture->kind == "midi" &&
                 (!t.source || t.source->kind != Kind::Midi))
                 fail(at("takes", e.id, "rack_capture"), "a midi rack capture needs a MIDI source");
+            if (t.rackCapture && t.rackCapture->kind == "audio" &&
+                (!t.source || t.source->kind != Kind::Media))
+                fail(at("takes", e.id, "rack_capture"),
+                     "an audio rack capture needs a media source");
         }
     }
 

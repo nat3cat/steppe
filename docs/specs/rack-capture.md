@@ -10,7 +10,7 @@ contract for the `port` form; everything it does not restate is as rack.md
 ## Arguments
 
 `{rack, port, track, beats? (16), from_beat? (0), at? (from_beat), notes?,
-name?, async?}`.
+name?, async?, link? (false)}`.
 
 - `port`: an output `"mo_N.<key>"` of a module in `rack`, of any signal
   kind (audio, pitch, gate, cv, unipolar, phase). Not an output:
@@ -21,6 +21,7 @@ name?, async?}`.
   included (it holds audio items).
 - `notes`: as rack.probe takes it; the rack's Notes modules play it from
   `from_beat` in the copy that is rendered.
+- `link`: keep the take linked to the rack (below, "Linked captures").
 
 ## What is recorded
 
@@ -77,7 +78,7 @@ source frames `0 .. frames − 1` of a hashed mono recording at the project
 rate, so `buffer.input()` returns every captured frame at `sample_rate`.
 
 Result: `{item, take, source, position, length, signal, frames,
-sample_rate, channels: 1, peak, warnings?}`; `position` is `at`, `length`
+sample_rate, channels: 1, peak, linked?, warnings?}`; `position` is `at`, `length`
 the item's beats, `signal` the port's kind, `peak` the largest magnitude
 (rounded to 1e-4). Render warnings (missing plug-ins) are passed on.
 
@@ -91,24 +92,54 @@ overlap span being the item's own seconds, plus a changed media folder
 (a save-as) as `rack.capture_stale`. A cancelled, stale or failed capture
 removes the file it wrote; nothing is added to the project.
 
-## Hooks for a persistent link
+## Linked captures
 
-This command does not link the item to the rack. A later change that keeps
-the captured item tied to its rack (re-capture on demand, staleness shown
-on the item) needs, in this file's terms:
+*ADR-0156, rack.md §7.4.* With `link: true` the commit also stores the
+take's `rack_capture` (session-model §1.5, schema 2.29) with `kind: "audio"`:
 
-1. **Provenance in the commit.** `SignalCommitArgs` gains the capture's
-   arguments (`rack`, `port`, `from_beat`, `beats`, `notes`) and the commit
-   stores them on the take or media (a model field and schema change, with
-   migration and round-trip test). The commit is the only writer, so replay
-   carries the link.
-2. **A fingerprint of what was heard.** `captureTargetChanged` already
-   names what invalidates a capture (rack modules, FX, cables, their
-   automation, timing). A link stores a fingerprint of those (as
-   `upstreamFingerprint` does for consolidation) next to the provenance, so
-   a query can report the item as current or changed without rendering.
-3. **Re-capture into the same item.** A `rack.capture` option naming an
-   existing item replaces its active take's source with the new file
-   (`take.source`) instead of creating an item; `captureSignal`'s publish
-   step is the place, and `music_input.cpp`'s `describeInput` then reports
-   the score's bound input as `changed` through the new hash.
+- `ports: {audio: port}`, exactly that one role, and no `quantize` (the
+  model refuses either otherwise); `rack`, `from_beat`, `beats` and `notes`
+  as captured. `at`, `track` and `name` are the item's and are not kept.
+- `output_hash`: the WAV's file hash, the `MediaSource.hash` the commit
+  attaches. The session refuses an `audio` link on a take whose source is
+  not a media source, as it refuses a `midi` one on a take without MIDI.
+- The four fingerprints of rack.md §7.4, computed against the snapshot the
+  samples were rendered from (an async capture's included).
+
+The commit is the only writer, so undo, redo and branch replay carry the
+link with the file. The listing, its `status` and `state_hash`, its
+guards and `rack.capture.detach` are rack.md §7.4's; for this kind:
+
+- **Edited** means the take's source is no longer the file the capture
+  wrote: its media hash differs from `output_hash` (another file was
+  attached, consolidated or relinked to different bytes). Item edits
+  (position, length, fades, gain) and take settings (play rate, offset) do
+  not count. Refresh refuses an edited take unless `discard_edits: true`;
+  detach keeps it as it is.
+- **Consumers** (`consumers`): scores whose saved input came from the
+  item or holds its file's hash (`via: "music_input"`, `status` as
+  `music.list` reports the input), and routes from the item's track into a
+  rack's In module (`via: "route"`).
+
+`rack.capture.refresh` on an audio link renders as this command does from
+the link's arguments, with the link's own item muted in the copy, into a
+new `rack-capture-<serial>.wav`. On the main thread the file moves from
+`.rack-capture-pending/` into the media folder and the internal
+`rack.capture.refresh.commit` gives **the same take** a new media source
+for it, with the link refingerprinted against the rendered state (it reads
+`current`). The item keeps its place, length and take settings; when the
+window's frame count changed with the timing, the item is not resized.
+The replaced media source stays in the pool and its file on disk, so undo
+restores it. The commit stores the file's reference, as
+`rack.capture.signal.commit` does, and verifies it (`rack.capture_media`
+when the file is missing or changed, `rack.capture_stale` when the
+project's rate changed), so redo and branch replay attach the same file and
+never render. Result: `{take, item?, source, frames, sample_rate, signal,
+peak, discarded_edits?, warnings?}`.
+
+A refresh's file lives and dies with its commit, as a capture's does: a
+cancelled, stale (`expect_hash`, a changed state hash, project, branch or
+media folder) or failed refresh removes it, and a synchronous refresh that
+joins a batch or script removes it if that transaction rolls back. A
+score that read the old file keeps it, and its input reads `changed` until
+it is revised.

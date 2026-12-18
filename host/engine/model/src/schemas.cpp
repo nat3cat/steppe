@@ -1125,6 +1125,13 @@ const Schema<RackCapture>& schemaOf<RackCapture>() {
                 (!link.ports.contains("pitch") || !link.ports.contains("gate")))
                 ctx.error("take.rack_capture", "a midi capture reads a pitch and a gate port",
                           "set ports.pitch and ports.gate");
+            // An audio capture (rack-capture.md) records one port's samples, of any signal kind.
+            if (link.kind == "audio" && (link.ports.size() != 1 || !link.ports.contains("audio")))
+                ctx.error("take.rack_capture", "an audio capture reads one port, ports.audio",
+                          "set ports.audio alone");
+            if (link.kind == "audio" && link.quantize)
+                ctx.error("take.rack_capture", "an audio capture is not quantized",
+                          "leave quantize out");
         });
         return b.build();
     }();

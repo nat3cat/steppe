@@ -779,10 +779,10 @@ examples run as tests. Ends are strings: `"mo_3.out"`.
 | `rack.list` | query | `{}` → racks with their home tracks, module counts and Out modules |
 | `rack.get` | query | `{rack, detail?: brief\|full}` → modules (id, type, label, changed params, position, size), cables (with `feedback`), Out modules and the channels they feed, node/per-Out `latency_samples`, `note_outs`, problems |
 | `rack.probe` | query | `{rack, ports: ["mo_N.<output>", …≤8], seconds? (≤10, 2), from_beat?, notes? (notation the rack's Notes modules play)}` → per port: peak, rms, dc, min, max; audio (the first 4 voices summed): dB and pitch (Hz, note, cents) when periodic; gates over the voices: count, per second, per beat, duty; pitch: the notes visited; CV: rate; a one-line description. An offline render of a copy with a listener (`ProbeModule`) on each port; nothing changes; refused with `rack.probe_size` when the listeners would need more than 512 MiB (§7.2 "Probe names"). Note names (a pitch port's `notes`, an audio port's `pitch.note`, and the description) are spelled by `harmony::spell` at the key and chord of the context track that hold at the project beat they were heard at (ADR-0100; §7.2 "Probe names") |
-| `rack.capture` | action | `{rack, pitch, gate, velocity?, track, beats? (≤1024, 16), from_beat?, at?, quantize?, notes?, name?, async?, link?}` → `{item, take, source, position, length, notes, voices, linked?, warnings?}`: an offline render of a copy as `rack.probe`'s, with a listener (`CaptureModule`) on the ports, written as a MIDI item (§7.3); one undo step; or `{rack, port, track, …}` → `{item, take, source, position, length, signal, frames, sample_rate, channels, peak, warnings?}`: one output's samples as a mono float audio item ([rack-capture.md](rack-capture.md)) |
-| `rack.capture.links` | query | `{rack?, track?}` → `{links: [{take, item?, track?, position?, active?, clip?, name, rack, kind, ports, from_beat, beats, quantize?, notes?, status, stale, edited, changed, missing?, state_hash}]}`: the linked takes and what each says now (§7.4); renders nothing |
-| `rack.capture.refresh` | action | `{item \| take, discard_edits? (false), expect_hash?, async?}` → `{take, item?, source, notes, voices, discarded_edits?, warnings?}` or `{job}`: renders a link again and replaces its take's notes (§7.4); one undo step |
-| `rack.capture.detach` | edit | `{item \| take}` → `{take}`: keeps the notes and drops the link (§7.4) |
+| `rack.capture` | action | `{rack, pitch, gate, velocity?, track, beats? (≤1024, 16), from_beat?, at?, quantize?, notes?, name?, async?, link?}` → `{item, take, source, position, length, notes, voices, linked?, warnings?}`: an offline render of a copy as `rack.probe`'s, with a listener (`CaptureModule`) on the ports, written as a MIDI item (§7.3); one undo step; or `{rack, port, track, …, link?}` → `{item, take, source, position, length, signal, frames, sample_rate, channels, peak, linked?, warnings?}`: one output's samples as a mono float audio item ([rack-capture.md](rack-capture.md)) |
+| `rack.capture.links` | query | `{rack?, track?}` → `{links: [{take, item?, track?, position?, active?, clip?, name, rack, kind, ports, from_beat, beats, quantize?, notes?, status, stale, edited, changed, missing?, state_hash, consumers}]}`: the linked takes, MIDI and audio, what each says now and what plays or reads it (§7.4); renders nothing |
+| `rack.capture.refresh` | action | `{item \| take, discard_edits? (false), expect_hash?, async?}` → `{take, item?, source, notes, voices, discarded_edits?, warnings?}` (midi), `{take, item?, source, frames, sample_rate, signal, peak, discarded_edits?, warnings?}` (audio) or `{job}`: renders a link again into the same take (§7.4); one undo step |
+| `rack.capture.detach` | edit | `{item \| take}` → `{take}`: keeps the notes or samples and drops the link (§7.4) |
 | `rack.levels` | query | `{rack}` → `{modules: {mo_N: {port: level}}}`: every module and known output port, latest block's linear peak across all channels; stopped or silent reads zero, missing types have an empty port object |
 | `rack.patch` | edit | `{rack, modules: {name: {type\|plugin, params?, preset?, label?, x?, y?, source?, device?}}, cables?: [[from, to, amount?, color?] \| {from, to, amount?, color?}], x?, y?}` → `{modules: {name: id}, cables}`: ends `"name.port"`, `"name.knob"` (a plugin module's: its plug-in's) or `"mo_N.port"`; modules without a place laid out as §7.2; a name labels its module (§7.2); checked as `module.add` and `cable.add` check, all or nothing |
 | `rack.arrange` | edit | `{rack, modules?, x?, y?}` → `{modules: {mo_N: {x, y}}}`: lays out the modules (default all the rack's) as §7.2 from x, y (default their top-left corner), along the cables among them; one undo step |
@@ -1031,7 +1031,9 @@ uses `async` (gui.md §4.12).
 
 *ADR-0156.* `rack.capture {link: true}` keeps, on the take it writes, what
 renders it again: the take's `rack_capture` (session-model §1.5) holds the
-kind (`midi`), the rack, the ports by role (`pitch`, `gate`, `velocity`),
+kind (`midi`, or `audio` for a port capture: [rack-capture.md](rack-capture.md)
+"Linked captures"), the rack, the ports by role (`pitch`, `gate`, `velocity`;
+`audio` alone for a port capture),
 `from_beat`, `beats`, `quantize` and `notes`, the hash of the notes it wrote
 (`output_hash`, the hash music recipes use for MIDI: the compact JSON of the
 source with `pooled` false and no `music_base`), and four fingerprints of the
@@ -1056,7 +1058,21 @@ no longer hash to `output_hash` (edited beats stale: refresh refuses it);
 `missing` when the rack or a port is gone (`missing` says which); or
 `unsupported` for a kind this build cannot render. `stale` and `edited` are
 also reported as booleans. `state_hash` hashes the link, the four current
-fingerprints, the notes' hash and the take id.
+fingerprints, the take's output hash (as `output_hash` is computed) and the
+take id.
+
+`consumers` lists, without rendering, what plays or reads the take
+downstream, each `{via, …}`:
+
+| `via` | Kind | Row |
+| --- | --- | --- |
+| `music_part` | midi | `{take \| auto_item, owner?, status}`: a score whose saved part (music.md) came from the link's item; `status` as `music.list` reports the part |
+| `music_input` | audio | `{take \| auto_item, owner?, status}`: a score whose saved input came from the link's item or holds its file's hash; `status` as `music.list` reports the input |
+| `notes` | midi | `{rack, module}`: a Notes module playing the item's track |
+| `route` | both | `{route, module?, track?}`: a MIDI route from the item's track (midi), or a route from it into a rack's In module (audio) |
+
+A refresh changes the take only: a consumer that saved what it read
+(a score's part or input) then reads `changed` until it is revised.
 
 `rack.capture.refresh` is the only way a link renders again: nothing
 refreshes when the rack changes. It takes the item (its active take) or the
@@ -1079,8 +1095,10 @@ project or branch fails it too.
 `rack.capture.detach` drops the link and keeps the notes; one undo step.
 Copying a linked item (duplicate, paste) keeps the link when the rack exists
 in the destination history and drops it otherwise. Gluing MIDI and previews
-drop it. Ports are kept by role so that a capture of another kind (for one,
-an audio port's samples) can keep a link of its own kind (ADR-0156).
+drop it. Ports are kept by role, so a port capture keeps an `audio` link of
+its own ([rack-capture.md](rack-capture.md) "Linked captures"): the same
+fingerprints, listing, guards and detach, with the samples' file hash as
+`output_hash` and a refresh that writes a new file into the same take.
 
 ## 8. The rack window (`daw/gui`)
 

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Linked rack captures (rack.md §7.4, ADR-0156): rack.capture {link: true} keeps what renders
-// the take again; the listing says stale, edited, missing or current; refresh is explicit,
-// guarded and one undo step; detach keeps the notes; the link survives save and reopen.
+// Linked rack captures (rack.md §7.4, ADR-0156, rack-capture.md): rack.capture {link: true}
+// keeps what renders the take again, notes or a port's samples; the listing says stale, edited,
+// missing or current and what consumes the take; refresh is explicit, guarded, one undo step and
+// never renders on replay; detach keeps the take; the link survives save and reopen.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 
@@ -65,6 +66,35 @@ struct Fixture {
         args["track"] = track;
         args["at"] = at;
         return requireValue(call("rack.capture", args));
+    }
+    // The rack's Notes pitch as samples from beat 0 for 4 beats, linked, as an audio item.
+    json::Value captureSignal(const char* track = "tr_2", double at = 8) {
+        auto args = requireValue(json::parse(R"({"rack": "rk_1", "port": "mo_2.pitch",
+            "beats": 4, "notes": "voice v; 1: C4:q E4:q r:h", "link": true})"));
+        args["track"] = track;
+        args["at"] = at;
+        return requireValue(call("rack.capture", args));
+    }
+    const model::MediaSource& mediaOf(model::Id take) {
+        return *app->head().media.find(*app->head().takes.find(take)->source);
+    }
+    std::filesystem::path file(const model::MediaSource& m) {
+        std::filesystem::path p = m.path;
+        return p.is_relative() ? app->mediaDir() / p : p;
+    }
+    // The WAV files anywhere in the media folder, and whether a pending one is left.
+    std::size_t wavs() {
+        std::size_t n = 0;
+        std::error_code ec;
+        if (std::filesystem::exists(app->mediaDir(), ec))
+            for (const auto& e : std::filesystem::recursive_directory_iterator(app->mediaDir(), ec))
+                n += e.path().extension() == ".wav";
+        return n;
+    }
+    bool noPending() {
+        std::error_code ec;
+        const auto pending = app->mediaDir() / ".rack-capture-pending";
+        return !std::filesystem::exists(pending, ec) || std::filesystem::is_empty(pending, ec);
     }
     std::vector<json::Value> links(std::string_view args = "{}") {
         const auto rows = run("rack.capture.links", args)["links"].asArray();
@@ -503,4 +533,318 @@ struct LinkedPulse : Module {
         "rack.capture.refresh",
         json::Value::object({{"take", captured["take"]}, {"expect_hash", after["state_hash"]}})));
     CHECK(f.pitches(id(captured["take"])) == std::set<int>{72});
+}
+
+TEST_CASE("rack capture link: a linked port capture keeps its port and its file's hash") {
+    Fixture f;
+    f.rack();
+    auto r = f.captureSignal();
+    CHECK(r["linked"].asBool());
+    CHECK(r["signal"].asString() == "pitch");
+    const auto take = id(r["take"]);
+    const auto& kept = f.app->head().takes.find(take)->rackCapture;
+    REQUIRE(kept);
+    CHECK(kept->kind == "audio");
+    CHECK(kept->ports == std::map<std::string, std::string>{{"audio", "mo_2.pitch"}});
+    CHECK(kept->beats == 4);
+    CHECK_FALSE(kept->quantize);
+    CHECK(kept->notes == "voice v; 1: C4:q E4:q r:h");
+    CHECK(kept->outputHash == f.mediaOf(take).hash);
+    auto rows = f.links();
+    REQUIRE(rows.size() == 1u);
+    CHECK(rows[0]["kind"].asString() == "audio");
+    CHECK(rows[0]["status"].asString() == "current");
+    CHECK(rows[0]["ports"]["audio"].asString() == "mo_2.pitch");
+    // Without link nothing is kept; with pitch, gate or quantize, port is still refused.
+    auto plain = f.run("rack.capture", R"({"rack": "rk_1", "port": "mo_2.gate",
+        "track": "tr_2", "beats": 2, "at": 16})");
+    CHECK_FALSE(plain.find("linked"));
+    CHECK_FALSE(f.app->head().takes.find(id(plain["take"]))->rackCapture);
+    CHECK(requireError(f.call("rack.capture", *json::parse(R"({"rack": "rk_1",
+        "port": "mo_2.gate", "quantize": 0.25, "track": "tr_2", "link": true})")))
+              .code == "rack.capture_ports");
+    CHECK(f.links().size() == 1);
+    // One undo step, link and all; the file stays for redo.
+    const auto path = f.file(f.mediaOf(take));
+    f.run("history.undo");
+    f.run("history.undo");
+    CHECK(f.links().size() == 0);
+    CHECK(std::filesystem::exists(path));
+}
+
+TEST_CASE("rack capture link: an audio refresh writes a new file into the same take") {
+    Fixture f;
+    f.rack();
+    auto r = f.captureSignal();
+    const auto take = id(r["take"]), item = id(r["item"]);
+    const auto before = f.mediaOf(take);
+    const auto oldSource = *f.app->head().takes.find(take)->source;
+    const auto position = f.app->head().items.find(item)->position;
+    const auto length = f.app->head().items.find(item)->length;
+    // The rack now hears a held G4: stale inputs, and a refresh hears it.
+    f.held({model::Kind::Track, 1}, 0, 67);
+    auto row = f.links()[0];
+    CHECK(row["status"].asString() == "stale");
+    CHECK(row["changed"].at(0).asString() == "inputs");
+    const auto files = f.wavs();
+    auto done = f.run("rack.capture.refresh", R"({"item": "it_1"})");
+    CHECK(done["take"].asString() == take.str());
+    CHECK(done["item"].asString() == item.str());
+    CHECK(done["signal"].asString() == "pitch");
+    CHECK(done["frames"].asInt() == before.frames);
+    const auto after = f.mediaOf(take);
+    CHECK(after.hash != before.hash);
+    CHECK(f.app->head().takes.find(take)->rackCapture->outputHash == after.hash);
+    CHECK(f.links()[0]["status"].asString() == "current");
+    CHECK(f.app->head().items.find(item)->position == position);
+    CHECK(f.app->head().items.find(item)->length == length);
+    CHECK(f.wavs() == files + 1);
+    CHECK(std::filesystem::exists(f.file(before)));
+    CHECK(f.noPending());
+    // Undo gives the take its first file back, and redo the second.
+    f.run("history.undo");
+    CHECK(*f.app->head().takes.find(take)->source == oldSource);
+    CHECK(f.mediaOf(take).hash == before.hash);
+    CHECK(f.links()[0]["status"].asString() == "stale");
+    f.run("history.redo");
+    CHECK(f.mediaOf(take).hash == after.hash);
+    CHECK(f.links()[0]["status"].asString() == "current");
+    CHECK(f.wavs() == files + 1);
+}
+
+TEST_CASE("rack capture link: an audio refresh's redo reads its file and never renders") {
+    Fixture f;
+    f.rack();
+    const auto take = id(f.captureSignal()["take"]);
+    f.held({model::Kind::Track, 1}, 0, 67);
+    f.run("rack.capture.refresh", R"({"item": "it_1"})");
+    const auto refreshed = f.mediaOf(take);
+    const auto files = f.wavs();
+    f.run("history.undo");
+    f.run("history.redo");
+    CHECK(f.mediaOf(take).hash == refreshed.hash);
+    CHECK(f.mediaOf(take).path == refreshed.path);
+    CHECK(f.wavs() == files);
+    CHECK(f.links()[0]["status"].asString() == "current");
+    // The edit log holds the file's reference: the internal commit replays from its arguments
+    // alone, and refuses a file that is no longer the one the refresh wrote.
+    const auto head = f.app->head();
+    auto commit = json::Value::object({{"take", take.str()},
+                                       {"media", model::toJson(refreshed)},
+                                       {"link", model::toJson(*head.takes.find(take)->rackCapture)},
+                                       {"expect", f.links()[0]["state_hash"]},
+                                       {"voices", std::int64_t{0}},
+                                       {"peak", 0.0},
+                                       {"discarded", false},
+                                       {"warnings", json::Value::array()}});
+    std::filesystem::remove(f.file(refreshed));
+    auto gone = requireError(f.call("rack.capture.refresh.commit", commit));
+    CHECK(gone.code == "rack.capture_media");
+    CHECK(f.wavs() == files - 1);
+}
+
+TEST_CASE("rack capture link: an audio take whose samples changed is protected") {
+    Fixture f;
+    f.rack();
+    const auto take = id(f.captureSignal()["take"]);
+    f.held({model::Kind::Track, 1}, 0, 67);
+    // Replace the take's samples by hand: another file, as a consolidate or relink would.
+    auto tx = requireValue(f.app->beginTransaction(origin, "Replace"));
+    auto other = f.mediaOf(take);
+    other.hash = "sha256:" + std::string(64, '0');
+    const auto replaced = f.app->txn().create(other);
+    f.app->txn().modify<model::Take>(take, [&](model::Take& t) { t.source = replaced; });
+    REQUIRE(f.app->commitTransaction(tx));
+    CHECK(f.links()[0]["status"].asString() == "edited");
+    auto refused = requireError(f.call("rack.capture.refresh", *json::parse(R"({"item":"it_1"})")));
+    CHECK(refused.code == "rack.capture_edited");
+    CHECK(refused.path == "/args/discard_edits");
+    CHECK(*f.app->head().takes.find(take)->source == replaced);
+    SUBCASE("discard") {
+        auto done = f.run("rack.capture.refresh", R"({"item": "it_1", "discard_edits": true})");
+        CHECK(done["discarded_edits"].asBool());
+        CHECK(f.links()[0]["status"].asString() == "current");
+        f.run("history.undo");
+        CHECK(*f.app->head().takes.find(take)->source == replaced);
+    }
+    SUBCASE("detach") {
+        f.run("rack.capture.detach", R"({"item": "it_1"})");
+        CHECK_FALSE(f.app->head().takes.find(take)->rackCapture);
+        CHECK(*f.app->head().takes.find(take)->source == replaced);
+        CHECK(f.links().size() == 0);
+    }
+}
+
+TEST_CASE(
+    "rack capture link: an audio refresh in a batch or script that rolls back leaves no file") {
+    const char* refresh = R"({"command":"rack.capture.refresh","args":{"item":"it_1"}})";
+    SUBCASE("a later batch step fails") {
+        Fixture f;
+        f.rack();
+        const auto take = id(f.captureSignal()["take"]);
+        f.held({model::Kind::Track, 1}, 0, 67);
+        const auto source = *f.app->head().takes.find(take)->source;
+        const auto version = f.app->head().version;
+        const auto files = f.wavs();
+        auto failed =
+            f.call("batch", *json::parse(std::string(R"({"steps":[)") + refresh +
+                                         R"(,{"command":"track.set","args":{"track":"tr_9"}}]})"));
+        REQUIRE_FALSE(failed);
+        CHECK(failed.error().code == "batch.step_failed");
+        CHECK(f.app->head().version == version);
+        CHECK(*f.app->head().takes.find(take)->source == source);
+        CHECK(f.wavs() == files);
+        CHECK(f.noPending());
+        CHECK(f.links()[0]["status"].asString() == "stale");
+    }
+    SUBCASE("a script's q.batch fails after it") {
+        Fixture f;
+        f.app->attachCommands(*f.bus);
+        f.rack();
+        f.captureSignal();
+        f.held({model::Kind::Track, 1}, 0, 67);
+        const auto files = f.wavs();
+        auto failed =
+            f.call("script.run", json::Value::object({{"code",
+                                                       "q.batch('refresh', function()\n"
+                                                       "  q.rack.capture.refresh{item='it_1'}\n"
+                                                       "  error('stop')\nend)"}}));
+        REQUIRE_FALSE(failed);
+        CHECK(f.wavs() == files);
+        CHECK(f.noPending());
+    }
+    SUBCASE("the batch commits: the file stays through undo and redo") {
+        Fixture f;
+        f.rack();
+        const auto take = id(f.captureSignal()["take"]);
+        f.held({model::Kind::Track, 1}, 0, 67);
+        const auto files = f.wavs();
+        REQUIRE(f.call("batch", *json::parse(std::string(R"({"steps":[)") + refresh + "]}")));
+        const auto path = f.file(f.mediaOf(take));
+        CHECK(f.wavs() == files + 1);
+        f.run("history.undo");
+        CHECK(std::filesystem::exists(path));
+        f.run("history.redo");
+        CHECK(f.file(f.mediaOf(take)) == path);
+        CHECK(f.links()[0]["status"].asString() == "current");
+        CHECK(f.noPending());
+    }
+}
+
+TEST_CASE("rack capture link: an async audio refresh publishes once, or leaves nothing") {
+    for (int change = 0; change <= 1; ++change) {
+        CAPTURE(change);
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool entered = false, release = false, finished = false;
+        AppOptions options;
+        options.jobStartedHook = [&] {
+            std::unique_lock lock(mutex);
+            entered = true;
+            cv.notify_all();
+            cv.wait(lock, [&] { return release; });
+        };
+        options.jobFinishedHook = [&] {
+            std::lock_guard lock(mutex);
+            finished = true;
+            cv.notify_all();
+        };
+        Fixture f(options);
+        struct Unblock {
+            std::mutex& mutex;
+            std::condition_variable& cv;
+            bool& release;
+            ~Unblock() {
+                std::lock_guard lock(mutex);
+                release = true;
+                cv.notify_all();
+            }
+        } unblock{mutex, cv, release};
+        f.rack();
+        const auto take = id(f.captureSignal()["take"]);
+        f.held({model::Kind::Track, 1}, 0, 67);
+        const auto files = f.wavs();
+        auto job = f.run("rack.capture.refresh", R"({"item": "it_1", "async": true})");
+        {
+            std::unique_lock lock(mutex);
+            cv.wait(lock, [&] { return entered; });
+        }
+        if (change == 1) f.run("module.add", R"({"rack": "rk_1", "type": "vca"})");
+        const auto version = f.app->head().version;
+        {
+            std::lock_guard lock(mutex);
+            release = true;
+            cv.notify_all();
+        }
+        {
+            std::unique_lock lock(mutex);
+            cv.wait(lock, [&] { return finished; });
+        }
+        f.bus->flushJobEvents();
+        auto state = requireValue(f.bus->jobs().status(job["job"].asString()));
+        if (change == 0) {
+            REQUIRE(state["status"].asString() == "done");
+            CHECK(f.links()[0]["status"].asString() == "current");
+            CHECK(f.wavs() == files + 1);
+            CHECK(f.app->head().takes.find(take)->rackCapture->outputHash == f.mediaOf(take).hash);
+        } else {
+            CHECK(state["status"].asString() == "failed");
+            CHECK(state["error"]["code"].asString() == "rack.capture_stale");
+            CHECK(f.app->head().version == version);
+            CHECK(f.wavs() == files);
+        }
+        CHECK(f.noPending());
+    }
+}
+
+TEST_CASE("rack capture link: the listing names the take's consumers, MIDI and audio") {
+    Fixture f;
+    f.rack();
+    // MIDI onto the Notes track: rk_1's Notes module plays it, and a score reads it as a part.
+    auto notes = f.capture("tr_1", 8);
+    f.run("music.write", R"x({"part": "it_1", "source": "note(part())", "new_track": true})x");
+    auto via = [](json::Value row, const char* kind) {
+        std::vector<json::Value> out;
+        for (const auto& c : row["consumers"].asArray())
+            if (c.find("via")->asString() == kind) out.push_back(c);
+        return out;
+    };
+    auto row = f.links()[0];
+    REQUIRE(via(row, "notes").size() == 1);
+    CHECK(via(row, "notes")[0]["rack"].asString() == "rk_1");
+    CHECK(via(row, "notes")[0]["module"].asString() == "mo_2");
+    REQUIRE(via(row, "music_part").size() == 1);
+    CHECK(via(row, "music_part")[0]["status"].asString() == "current");
+    CHECK(via(row, "music_input").empty());
+    // Audio on tr_2: a score reads it as input; an In module hears tr_2 through a route.
+    auto audio = f.captureSignal("tr_2", 16);
+    f.run("music.write",
+          json::writeCompact(json::Value::object({{"input", audio["item"]},
+                                                  {"source", "emit(sample(t),0,1,1)"},
+                                                  {"length", 1},
+                                                  {"new_track", true}})));
+    f.run("module.add", R"({"rack": "rk_1", "type": "in"})");
+    auto tx = requireValue(f.app->beginTransaction(origin, "Route"));
+    model::Route route;
+    route.from.track = model::Id{model::Kind::Track, 2};
+    route.to.module = model::Id{model::Kind::Module, 3};
+    f.app->txn().create(route);
+    REQUIRE(f.app->commitTransaction(tx));
+    auto rows = f.links(R"({"track": "tr_2"})");
+    REQUIRE(rows.size() == 1);
+    REQUIRE(via(rows[0], "music_input").size() == 1);
+    CHECK(via(rows[0], "music_input")[0]["status"].asString() == "current");
+    REQUIRE(via(rows[0], "route").size() == 1);
+    CHECK(via(rows[0], "route")[0]["module"].asString() == "mo_3");
+    CHECK(via(rows[0], "notes").empty());
+    // A refresh changes the take, not its consumers: the score's input now reads changed.
+    f.held({model::Kind::Track, 1}, 0, 67);
+    f.run("rack.capture.refresh",
+          json::writeCompact(json::Value::object({{"item", audio["item"]}})));
+    rows = f.links(R"({"track": "tr_2"})");
+    CHECK(via(rows[0], "music_input")[0]["status"].asString() == "changed");
+    f.run("rack.capture.refresh",
+          json::writeCompact(json::Value::object({{"item", notes["item"]}})));
+    CHECK(via(f.links(R"({"track": "tr_1"})")[0], "music_part")[0]["status"].asString() ==
+          "changed");
 }

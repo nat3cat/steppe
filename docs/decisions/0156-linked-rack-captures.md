@@ -84,3 +84,9 @@ without a schema change:
   its commit (the old file stays for undo, as the capture's own commit
   does). `prepared_sources` already ignores the link when it keys audio
   preparation.
+
+*Implemented as planned for `rack.capture {port, link: true}`*
+([rack-capture](../specs/rack-capture.md) "Linked captures"), with one
+refinement: the media source a refresh replaces stays in the pool, as an
+item's removal leaves it, rather than being removed like replaced notes.
+The listing also names each take's downstream consumers for both kinds.

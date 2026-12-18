@@ -740,12 +740,66 @@ TEST_CASE("rack capture link: a kind this build does not know is kept") {
     Linked l = linked(p);
     auto doc = json::parse(serializeProject(l.s)).value();
     auto& link = doc["takes"][l.take.str()]["rack_capture"];
-    link["kind"] = "audio";
-    link["ports"] = json::parse(R"({"audio": "mo_2.saw"})").value();
+    link["kind"] = "spectrum";
+    link["ports"] = json::parse(R"({"band": "mo_2.saw"})").value();
     auto loaded = projectFromJson(doc);
     REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().message));
-    CHECK(loaded->takes.find(l.take)->rackCapture->kind == "audio");
-    CHECK(loaded->takes.find(l.take)->rackCapture->ports.at("audio") == "mo_2.saw");
+    CHECK(loaded->takes.find(l.take)->rackCapture->kind == "spectrum");
+    CHECK(loaded->takes.find(l.take)->rackCapture->ports.at("band") == "mo_2.saw");
+}
+
+TEST_CASE("rack capture link: an audio link holds one port and a media source") {
+    Patch p = patch();
+    EditTxn t(p.s, p.s.version + 1);
+    MediaSource wav{"rack-capture-1.wav", "sha256:" + std::string(64, 'a'), "wav", 48000, 1, 96000};
+    const Id media = t.create(wav);
+    RackCapture link = captureLink(p.rack);
+    link.kind = "audio";
+    link.ports = {{"audio", "mo_1.out"}};
+    link.quantize.reset();
+    Take take;
+    take.source = media;
+    take.rackCapture = link;
+    const Id tk = t.create(take);
+    Item item;
+    item.track = p.other;
+    item.position = 8;
+    item.length = 2;
+    item.takes = {tk};
+    item.activeTake = tk;
+    t.create(item);
+    auto s = t.commit();
+    REQUIRE_MESSAGE(s, (s ? "" : s.error().message));
+    const std::string bytes = serializeProject(*s);
+    auto loaded = parseProject(bytes);
+    REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().message));
+    CHECK(serializeProject(*loaded) == bytes);
+    CHECK(*loaded->takes.find(tk)->rackCapture == link);
+    const auto doc = json::parse(bytes).value();
+    auto refused = [&](auto change) {
+        auto bad = doc;
+        change(bad["takes"][tk.str()]["rack_capture"]);
+        return !projectFromJson(bad);
+    };
+    CHECK(refused([](json::Value& v) { v["ports"]["gate"] = "mo_1.gate"; }));
+    CHECK(refused(
+        [](json::Value& v) { v["ports"] = json::parse(R"({"pitch": "mo_1.out"})").value(); }));
+    CHECK(refused([](json::Value& v) { v["quantize"] = 0.25; }));
+    // A midi link on audio, and an audio link on MIDI, are refused by the session.
+    CHECK(refused([](json::Value& v) {
+        v["kind"] = "midi";
+        v["ports"] = json::parse(R"({"pitch": "mo_1.pitch", "gate": "mo_1.gate"})").value();
+    }));
+    Patch q = patch();
+    Linked l = linked(q);
+    auto onMidi = json::parse(serializeProject(l.s)).value();
+    auto& other = onMidi["takes"][l.take.str()]["rack_capture"];
+    other["kind"] = "audio";
+    other["ports"] = json::parse(R"({"audio": "mo_1.out"})").value();
+    other.asObject().erase("quantize");
+    auto wrong = projectFromJson(onMidi);
+    REQUIRE_FALSE(wrong);
+    CHECK(wrong.error().message.find("media source") != std::string::npos);
 }
 
 TEST_CASE("rack capture link: a malformed link or one beside a score is refused") {

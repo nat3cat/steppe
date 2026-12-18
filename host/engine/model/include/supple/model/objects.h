@@ -424,14 +424,16 @@ struct RackCaptureFingerprint {
 };
 struct RackCapture {
     // What the listener turns into the take: "midi" (pitch, gate and velocity ports to
-    // notes). A kind this build does not know is kept and reads unsupported.
+    // notes, a MIDI source) or "audio" (ports.audio's samples, any signal kind, to a mono float
+    // WAV media source; rack-capture.md). A kind this build does not know is kept and reads
+    // unsupported.
     std::string kind = "midi";
     Id rack{Kind::Rack, 0};
     std::map<std::string, std::string> ports;  // role ("pitch", "gate", ...) -> "mo_N.key"
     double fromBeat = 0, beats = 16;
     std::optional<double> quantize;
     std::optional<std::string> notes;  // notation the rack's Notes modules also play
-    std::string outputHash;            // midiHash of the notes it last wrote
+    std::string outputHash;  // midiHash of the notes, or the WAV's file hash, it last wrote
     RackCaptureFingerprint fingerprint;
     bool operator==(const RackCapture&) const = default;
 };
