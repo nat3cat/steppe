@@ -68,7 +68,8 @@ Error mediaError(std::string message, std::string path, std::string hint) {
     return Error("project.media", std::move(message), std::move(path), std::move(hint));
 }
 Error staleError() {
-    return Error("project.stale", "the active branch, its recordings or the media folder changed "
+    return Error("project.stale",
+                 "the active branch, its recordings or the media folder changed "
                  "since the check",
                  "/expect_hash", "check the project's media again before collecting");
 }
@@ -178,7 +179,7 @@ Result<Plan> check(EngineApp& host, const std::function<bool()>& cancel = {}) {
     const auto& versions = host.versions();
     const std::string branch = versions.branch();
     const auto heads = versions.heads();
-    std::map<fs::path, std::string> files;  // every file the plan relied on: identity or ""
+    std::map<fs::path, std::string> files;       // every file the plan relied on: identity or ""
     std::map<std::string, std::string> claimed;  // new copy name: its hash
     Value rows = Value::array(), remaining = Value::array();
     std::size_t copies = 0, relinks = 0;
@@ -206,9 +207,11 @@ Result<Plan> check(EngineApp& host, const std::function<bool()>& cancel = {}) {
             const fs::path target = plan.media / name;
             auto id = entryIdentity(target);
             if (!id)
-                return mediaError("the media folder holds a link, a folder or an unreadable "
-                                  "entry named " + name,
-                                  {}, "move it aside, then check again");
+                return mediaError(
+                    "the media folder holds a link, a folder or an unreadable "
+                    "entry named " +
+                        name,
+                    {}, "move it aside, then check again");
             files[target] = *id;
             if (id->empty()) {
                 claimed.emplace(name, hash);
@@ -303,17 +306,17 @@ Result<Plan> check(EngineApp& host, const std::function<bool()>& cancel = {}) {
         if (state != "present") remain(*use.spellings.begin(), use.branches, state);
     }
 
-    auto report = Value::object(
-        {{"operation", kCommand},
-         {"scope", "active_branch"},
-         {"branch", branch},
-         {"project", host.projectPath().string()},
-         {"folder", plan.media.string()},
-         {"rows", std::move(rows)},
-         {"create", Value::object({{"copies", static_cast<std::int64_t>(copies)},
-                                   {"relinks", static_cast<std::int64_t>(relinks)}})},
-         {"ready", !plan.blocked.has_value()},
-         {"remaining", remaining}});
+    auto report =
+        Value::object({{"operation", kCommand},
+                       {"scope", "active_branch"},
+                       {"branch", branch},
+                       {"project", host.projectPath().string()},
+                       {"folder", plan.media.string()},
+                       {"rows", std::move(rows)},
+                       {"create", Value::object({{"copies", static_cast<std::int64_t>(copies)},
+                                                 {"relinks", static_cast<std::int64_t>(relinks)}})},
+                       {"ready", !plan.blocked.has_value()},
+                       {"remaining", remaining}});
     Value guard = Value::array();
     guard.push_back(heads.current);
     for (const auto& [name, version] : heads.heads)
@@ -401,8 +404,8 @@ Result<Value> commit(const Commit& c, Context& ctx) {
     const auto song = host.view();
     const fs::path root = host.projectDir();
     if (root.empty() || !folderUnsafe(root, song.project->mediaDir).empty())
-        return mediaError("the media folder is not inside the project folder",
-                          "/project/media_dir", "save the project, then collect its media again");
+        return mediaError("the media folder is not inside the project folder", "/project/media_dir",
+                          "save the project, then collect its media again");
     const fs::path media = host.mediaDir();
     std::map<fs::path, std::string> verified;
     Value out = Value::array();
@@ -424,8 +427,7 @@ Result<Value> commit(const Commit& c, Context& ctx) {
         const fs::path file = media / to;
         if (!verified.contains(file)) {
             auto id = entryIdentity(file);
-            if (!id || id->empty() || !detail::resolvedInside(root, file))
-                return commitStale();
+            if (!id || id->empty() || !detail::resolvedInside(root, file)) return commitStale();
             auto bytes = sha256File(file);
             if (!bytes) return bytes.error();
             verified[file] = *bytes;

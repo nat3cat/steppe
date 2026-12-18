@@ -87,8 +87,7 @@ std::shared_ptr<const rack::ModuleType> pluginModuleType() {
             p.def = 0;
             p.hidden = true;
             p.automatable = false;
-            p.description =
-                "Each voice its own note: pitch glides, pressure and cables per voice.";
+            p.description = "Each voice its own note: pitch glides, pressure and cables per voice.";
             params.push_back(std::move(p));
         }
         return rack::ModuleType::host(std::move(info), std::move(params), std::move(ports));
@@ -1526,8 +1525,7 @@ void PluginModule::sendVoice(Voice& v, int c, std::uint32_t time, int frame, boo
     for (int j = 0; j < count; ++j) {
         const Voice::Amount& want = now[static_cast<std::size_t>(j)];
         int k = 0;
-        while (k < v.amountCount && v.amounts[static_cast<std::size_t>(k)].param != want.param)
-            ++k;
+        while (k < v.amountCount && v.amounts[static_cast<std::size_t>(k)].param != want.param) ++k;
         // A new note starts at 0: nothing to send for a 0.
         const double heard =
             k < v.amountCount ? v.amounts[static_cast<std::size_t>(k)].amount : 0.0;

@@ -234,10 +234,9 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   pinBuf, auxOutPin, auxOut, auxOutPtr, auxWritten, blockEvents,
                                   voices, pendingVoices, noteSources, noteSourceIndex, turns,
                                   sourceIds, nextNoteId, ownNoteIds, releases, voiceDropped,
-                                  modDeferred,
-                                  outStorage, outEvents, blocks, openGesture, openGestures,
-                                  pdcIgnore, parallel, group, groupEnd, before, align, groupIn,
-                                  groupOut, os, osFilters, osIn, osOut, osKey, osPad] = st;
+                                  modDeferred, outStorage, outEvents, blocks, openGesture,
+                                  openGestures, pdcIgnore, parallel, group, groupEnd, before, align,
+                                  groupIn, groupOut, os, osFilters, osIn, osOut, osKey, osPad] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);

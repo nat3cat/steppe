@@ -519,10 +519,10 @@ void prepareNoteIds(Stage& st) SUPPLE_RT {
                        event.kind == host::Event::Kind::NoteChoke) {
                 if (!validNoteEndAddress(event.port, event.channel, event.key, event.noteId))
                     continue;
-                event.velocity = event.kind == host::Event::Kind::NoteChoke ||
-                                         !std::isfinite(event.velocity)
-                                     ? 0.0
-                                     : std::clamp(event.velocity, 0.0, 1.0);
+                event.velocity =
+                    event.kind == host::Event::Kind::NoteChoke || !std::isfinite(event.velocity)
+                        ? 0.0
+                        : std::clamp(event.velocity, 0.0, 1.0);
             }
             st.blockEvents[kept] = event;
             st.sourceIds[kept++] = -1;

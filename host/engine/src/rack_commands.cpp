@@ -2296,8 +2296,8 @@ void registerRackPresetCommands(cmd::Registry& registry) {
                     plugins[k] = std::move(ready->front());
                     m.version = "1.0.0";
                     if (const auto* params = o.find("params")) {
-                        auto own = pluginModuleParams(json::Value::object(), *params,
-                                                      at + "/params", {});
+                        auto own =
+                            pluginModuleParams(json::Value::object(), *params, at + "/params", {});
                         if (own)
                             m.params = std::move(*own);
                         else
@@ -3290,8 +3290,8 @@ void registerRackPatchCommand(cmd::Registry& registry) {
             if (const auto* fx = added->find("fx")) fxOf[n] = fx->asString();
             ids[n] = made[n].str();
         }
-        static const std::set<std::string> pluginPorts = {
-            "in_l", "in_r", "pitch", "gate", "velocity", "pressure", "out_l", "out_r"};
+        static const std::set<std::string> pluginPorts = {"in_l",     "in_r",     "pitch", "gate",
+                                                          "velocity", "pressure", "out_l", "out_r"};
         auto endText = [&](const End& end, bool to) {
             if (auto it = made.find(end.name); it != made.end()) {
                 if (to && fxOf.count(end.name) && !pluginPorts.count(end.key))

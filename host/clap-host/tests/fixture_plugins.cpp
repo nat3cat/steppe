@@ -1798,8 +1798,8 @@ bool CLAP_ABI voiceSineTextToValue(const clap_plugin_t*, clap_id, const char* te
 }
 void CLAP_ABI voiceSineFlush(const clap_plugin_t*, const clap_input_events_t*,
                              const clap_output_events_t*) {}
-const clap_plugin_params_t kVoiceSineParams = {voiceSineParamCount, voiceSineParamInfo,
-                                               voiceSineParamValue, voiceSineValueToText,
+const clap_plugin_params_t kVoiceSineParams = {voiceSineParamCount,  voiceSineParamInfo,
+                                               voiceSineParamValue,  voiceSineValueToText,
                                                voiceSineTextToValue, voiceSineFlush};
 const void* CLAP_ABI voiceSineExt(const clap_plugin_t*, const char* id) {
     if (!std::strcmp(id, CLAP_EXT_STATE)) return &kSineState;
@@ -1850,8 +1850,7 @@ clap_process_status CLAP_ABI voiceSineProcess(const clap_plugin_t* pl, const cla
                     if (!voiceSineMatches(v, ne->note_id, ne->channel, ne->key)) continue;
                     v.on = false;
                     clap_event_note_t end{};
-                    end.header = {sizeof(end), i, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_END,
-                                  0};
+                    end.header = {sizeof(end), i, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_END, 0};
                     end.note_id = v.noteId;
                     end.port_index = 0;
                     end.key = static_cast<int16_t>(v.key);
