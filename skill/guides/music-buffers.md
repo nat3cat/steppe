@@ -3,7 +3,8 @@
 Score code can compute with arrays of numbers, the way you would with
 NumPy, and then play the result. Use buffers for things that are easier as
 data than as a per-note signal graph: an impulse response, a recording run
-through a room, a spectrum edited bin by bin, a wavetable from a formula.
+through a room, a spectrum edited bin by bin, a wavetable from a formula, a
+cloud of thousands of grains, a recording frozen in its spectrum.
 See [Limits](#limits) for memory and work budgets and [Music code](music-code.md)
 for the rest of the language.
 
@@ -28,7 +29,7 @@ one-based, like every Lua list.
 | `len(x)`, `x[0]`, `x[-1]` | `#x`, `x[1]`, `x[#x]` |
 | `x[a:b]`, `x[-100:]` | `x:sub(a + 1, b)`, `x:sub(-100)` |
 | `np.pad(x, (a, b))`, `np.tile(x, k)`, `np.concatenate([a, b])` | `x:pad(a, b)`, `x:tile(k)`, `buffer.concat(a, b)` |
-| `out = np.zeros(n); out[at:at+len(y)] += g * y` (many times) | `buffer.mix(n, {{y, at, g}, ...})` |
+| `out = np.zeros(n); out[at:at+len(y)] += g * y` (many times) | `buffer.mix(n, {{y, at, g}, ...})`, or `buffer.mix(n, count, fn)` one part at a time |
 | `x[idx]` | `x:take(idx)` (one-based positions in a buffer) |
 | `np.where(mask, a, b)` | `buffer.where(mask, a, b)` |
 | `x[::-1]`, `np.cumsum(x)`, `np.diff(x)` | `x:reverse()`, `x:cumsum()`, `x:diff()` |
@@ -40,6 +41,7 @@ one-based, like every Lua list.
 | `np.max(np.abs(x))`, `np.sqrt(np.mean(x**2))` | `x:peak()`, `x:rms()` |
 | `x / np.max(np.abs(x))` | `x:normalize()` |
 | `np.interp(x, xp, fp)` | `buffer.interp(x, xp, fp)` |
+| `scipy.ndimage.map_coordinates(x, [pos * sr], order=3)` (zero outside) | `x:read(pos)` (positions in seconds, Catmull-Rom like `x:play`) |
 | `np.fft.rfft(x)`, `np.fft.irfft(X, n)` | `buffer.rfft(x)`, `buffer.irfft(X, n)` |
 | `np.fft.fft`, `np.fft.ifft`, `np.fft.rfftfreq(n, 1/sr)` | `buffer.fft`, `buffer.ifft`, `buffer.rfftfreq(n, sr)` |
 | `X.real`, `X.imag`, `np.abs(X)`, `np.angle(X)`, `X.conj()` | `X:real()`, `X:imag()`, `X:abs()`, `X:angle()`, `X:conj()` |
@@ -186,6 +188,82 @@ one-second comb with `#a = 437` uses about 42 million of the 600 million.
 Keep the feedback below 1 in magnitude: an unstable filter fails with a
 non-finite value and says so.
 
+## Example: a grain cloud over a recording
+
+`x:read(positions)` gives the values `x:play` would play at those
+positions (seconds, Catmull-Rom between samples, silence outside), as a
+buffer at the positions' rate. Reading `times * ratio + from` is a grain
+at another speed: no resampling table, no search. `buffer.mix(n, count,
+fn)` calls `fn(i)` for each part and adds what it returns (`b, at
+[, gain]`, or `nil` to skip), so only one grain is alive at a time.
+
+```lua
+-- 900 grains in 12 seconds, drifting through the recording in a chord.
+local x = buffer.input(0)
+local sr = x:rate()
+local times = buffer.time(0.09, sr)              -- 90 ms of read times
+local window = buffer.hann(#times):with_rate(sr)
+local n = math.floor(12 * sr)
+local semis = {0, 7, 12, -12, 19}
+local cloud = buffer.mix(n, 900, function(i)
+    local from = (0.1 + 0.8 * i / 900) * x:seconds() + (rand() - 0.5) * 0.25
+    local ratio = 2 ^ (semis[i % 5 + 1] / 12)
+    local at = math.floor((i - 1) / 900 * (n - #times) + (rand() - 0.5) * 0.02 * sr)
+    return x:read(times * ratio + from) * window, at, 0.12 + 0.08 * rand()
+end)
+report("cloud", cloud:info())
+emit(cloud:play(t), 0, beat_at(cloud:seconds()), 1)
+```
+
+This costs about 46 million work units and a few MiB at 48 kHz. Reading
+does not filter: a grain read at speed 3 folds anything above a sixth of
+the rate back down. Low-pass the source first (`buffer.filter`) for clean
+upward shifts. Positions outside the recording read silence, so a grain
+that starts near either end fades in or out of nothing. Build the same
+cloud as a list (`{{grain, at, gain}, ...}`) and every grain stays alive
+until `mix` returns: 3600 grains of 90 ms pass 128 MiB.
+
+## Example: a freeze that drifts
+
+`buffer.istft(count, hop, fn [, length])` asks `fn(k)` for frame `k` when
+it needs it and adds it at once. A long stretch then holds the result and
+one frame, not a list of every frame. Here a read head moves through the
+recording's spectrum along a curve (0 is the start, 1 the end): at its own
+speed, then slowing to a standstill that holds one moment as a drone, then
+drifting on. Magnitudes are interpolated between analysis frames, and each
+bin's phase advances by its own step between them.
+
+```lua
+local x = buffer.input(0, 0, 4)                  -- at most four seconds
+local size, hop = 2048, 512
+local F = buffer.stft(x, size, hop)
+local mags, steps = {}, {}
+for j = 1, #F do mags[j] = F[j]:abs() end
+for j = 1, #F - 1 do steps[j] = F[j + 1]:angle() - F[j]:angle() end
+local frames = math.floor(12 * x:rate() / hop)   -- twelve seconds out
+local knots = buffer.array({0, 0.15, 0.4, 0.75, 1})
+local places = buffer.array({0, 0.3, 0.45, 0.45, 0.9})
+local phase = F[1]:angle()
+local y = buffer.istft(frames, hop, function(k)
+    local p = 1 + buffer.interp((k - 1) / (frames - 1), knots, places) * (#F - 2)
+    local j = math.floor(p)
+    local f = p - j
+    local frame = buffer.polar(mags[j] * (1 - f) + mags[j + 1] * f, phase)
+    phase = phase + steps[j]
+    return frame
+end)
+report("freeze", y:info())
+emit(y:play(t), 0, beat_at(y:seconds()), 1)
+```
+
+The FFTs are almost all of the cost: about 150 thousand units per frame
+at size 2048, so twelve seconds at 48 kHz take about 250 million and
+twenty take 374 million. Past about 25 seconds use a Background check
+(12 billion units) or a larger hop. Slice long recordings with
+`buffer.input(0, start, seconds)` before `stft`. To wrap a phase into
+−π..π, for example to compare it with a bin's expected advance, use
+`d - tau * (d / tau):round()`.
+
 ## Limits
 
 - Live buffers: 128 MiB, including values you no longer reference that
@@ -199,5 +277,9 @@ non-finite value and says so.
   STFT: 16 384 frames, even sizes 16 to 65 536, hop up to `size / 2`.
 - Resample by 1/8 to 8 per call. Resampling works in 32-bit floats.
 - Up to 64 distinct buffers played per score.
+- `buffer.mix(n, count, fn)` and `buffer.istft(count, hop, fn)` call a Lua
+  function per part or frame, which spends score instructions as well as
+  buffer work: a few hundred thousand calls fit in the 2 million
+  instructions. A streamed `istft` takes up to 1 048 576 frames.
 - Played buffers stay offline. Rebuild a voice from signals and `sample()`
   when it must become a live instrument.
