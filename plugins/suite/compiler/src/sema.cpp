@@ -346,8 +346,9 @@ const Type* Sema::resolve(TypeSpec* spec, StructDecl* scope, bool allowVoid) {
             t = b_.floatType();
         else if (first == "double")
             t = b_.doubleType();
-        else if (first == "Array" || first == "Buffer" || first == "SharedArray") {
-            const bool isArray = first != "Buffer";
+        else if (first == "Array" || first == "Buffer" || first == "ScratchBuffer" ||
+                 first == "SharedArray") {
+            const bool isArray = first == "Array" || first == "SharedArray";
             if (spec->typeArgs.empty() || (isArray && spec->valueArgs.size() != 1) ||
                 (!isArray && spec->typeArgs.size() != 1) || spec->argIsType.empty() ||
                 !spec->argIsType[0]) {
@@ -355,7 +356,8 @@ const Type* Sema::resolve(TypeSpec* spec, StructDecl* scope, bool allowVoid) {
                       first == "SharedArray"
                           ? "write SharedArray<type, size>, such as SharedArray<float, 256>"
                       : isArray ? "write Array<type, size>, such as Array<float, 512>"
-                                : "write Buffer<type>, such as Buffer<float>",
+                      : first == "ScratchBuffer" ? "write ScratchBuffer<double>"
+                                                 : "write Buffer<type>, such as Buffer<float>",
                       "an Array has a fixed size; a Buffer is sized in prepare()");
                 return nullptr;
             }
@@ -439,7 +441,13 @@ const Type* Sema::resolve(TypeSpec* spec, StructDecl* scope, bool allowVoid) {
                           "other types");
                     return nullptr;
                 }
-                t = bufferType(element);
+                if (first == "ScratchBuffer" && element->kind != TypeKind::Double) {
+                    error(spec->loc, "script.type.buffer", "a ScratchBuffer holds double",
+                          "ScratchBuffer<double>, or a Buffer<T> for other numbers");
+                    return nullptr;
+                }
+                t = first == "ScratchBuffer" ? b_.cls("ScratchBuffer<double>")->type
+                                             : bufferType(element);
             }
         } else if (StructDecl* s = findStruct(first, scope)) {
             layout(s);

@@ -676,7 +676,8 @@ mouse.
   including those in nested structs and arrays' spare elements, and releases
   them on destruction. A host's reset snapshot copies their contents into
   independent storage; restoring buffers of the same size does not allocate
-  or free.
+  or free. (`ScratchBuffer` is an internal name for generated music voices,
+  which a reset does not clear; use `Buffer`.)
 - Locals have a value when declared: `double y = 0.0;`, `auto& v = voices[i];`.
   References bind to the selected variable or member; a `const` reference
   to a converted number holds a temporary value. Assignments evaluate the

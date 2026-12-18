@@ -346,9 +346,9 @@ bool Builtins::reserved(const std::string& name) const {
         "cvIn",       "cvOut",     "unipolarIn",      "unipolarOut",  "phaseIn",     "phaseOut"};
     return byName_.count(name) || classByName_.count(name) || enumByName_.count(name) ||
            constants_.count(name) || factories.count(name) || name == "pi" || name == "twoPi" ||
-           name == "Array" || name == "Buffer" || name == "Unit" || name == "Curve" ||
-           name == "Shared" || name == "SharedArray" || name == "Params" || name == "Inputs" ||
-           name == "Outputs";
+           name == "Array" || name == "Buffer" || name == "ScratchBuffer" || name == "Unit" ||
+           name == "Curve" || name == "Shared" || name == "SharedArray" || name == "Params" ||
+           name == "Inputs" || name == "Outputs";
 }
 
 const BuiltinClass* Builtins::shared(const Type* value) const {
@@ -393,6 +393,17 @@ void Builtins::addClasses() {
     buffer.operator()<double>(double_);
     buffer.operator()<float>(float_);
     buffer.operator()<int>(int_);
+    // Internal, for generated code: a Buffer<double> that a reset leaves as
+    // it is (script.h). The same layout and intrinsics as a Buffer.
+    {
+        using Scratch = S::ScratchBuffer<double>;
+        static_assert(sizeof(Scratch) == sizeof(S::Buffer<double>));
+        auto* c = addClass("ScratchBuffer<double>", sizeof(Scratch), alignof(Scratch));
+        c->type->kind = TypeKind::Buffer;
+        c->type->element = double_;
+        c->resource = true;
+        r.lifetime<Scratch>(c);
+    }
 
     // Plain value views and records the runtime hands a script.
     auto* transport = addClass("Transport", sizeof(S::Transport), alignof(S::Transport));

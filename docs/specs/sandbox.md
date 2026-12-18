@@ -1120,6 +1120,15 @@ with no pushes since prepare or clear needs only its dimensions in the image.
 Reset clears the existing audio storage in place. Each prepare refreshes the
 image, even if the sample rate stays the same.
 
+The one exception is the internal `ScratchBuffer<double>`, which generated
+music voices use for per-slot delay memory
+([ADR-0155](../decisions/0155-scratch-buffer-reset.md)). The image always
+keeps it as its size alone, without a scan, and a reset leaves its live
+contents as they are, in O(1). Code that uses it must never read an element
+it has not written since the reset; the delay pool's restored lane ages see
+to that. Any other copy of it (a different size, or from live storage)
+copies as a `Buffer` does. The compiler accepts it for `double` only.
+
 The compiler walks audio hooks and their callees to determine what to
 restore. In an `Effect` or `Instrument` struct it may skip an unused plain
 numeric array or an arithmetic buffer that audio code cannot change. Writes

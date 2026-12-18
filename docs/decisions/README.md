@@ -173,3 +173,4 @@ current state.
 | [0152](0152-music-components.md) | Write a small processor once and use it in music code | Accepted |
 | [0153](0153-music-voice-fingerprint.md) | Name a music voice apart from the script that plays it | Accepted |
 | [0154](0154-music-profile-writes.md) | Preserve the execution profile of an editable music take | Accepted |
+| [0155](0155-scratch-buffer-reset.md) | Let generated delay memory skip the reset clear | Accepted |

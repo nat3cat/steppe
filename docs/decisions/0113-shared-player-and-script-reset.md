@@ -1,7 +1,8 @@
 # ADR-0113: Share the Script Player build and generate audio reset routines
 
 **Accepted 2026-12-14.** Amends [ADR-0109](0109-shared-stock-plugin-build.md)
-§2 and §4. See the [plugin guide](../../plugins/README.md) and the
+§2 and §4. Amended by [ADR-0155](0155-scratch-buffer-reset.md): an internal
+`ScratchBuffer` is not cleared on reset. See the [plugin guide](../../plugins/README.md) and the
 [sandbox contract](../specs/sandbox.md).
 
 ## Context

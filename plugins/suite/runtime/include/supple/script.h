@@ -188,9 +188,29 @@ class Buffer {
 
   private:
     friend struct detail::Layout;
+    template <class>
+    friend class ScratchBuffer;
     T* items_ = nullptr;
     int size_ = 0;
     T spare_ = T();
+};
+
+// Internal, for generated code (music voices' per-slot delay memory): a
+// Buffer<double> in every respect but one. A reset leaves its contents as
+// they are, in O(1), where a Buffer's are cleared back to what prepare()
+// left; the reset image keeps only its size. So after a reset it holds
+// whatever it held before: code that uses it must never read an element it
+// has not written since the reset (the delay pool's lane ages, which the
+// reset does restore, see to that). A copy from a live one copies, as a
+// Buffer's does. Not for scripts written by hand: use a Buffer.
+template <class T>
+class ScratchBuffer : public Buffer<T> {
+    static_assert(std::is_same_v<T, double>, "a ScratchBuffer holds double");
+
+  public:
+    ScratchBuffer() = default;
+    ScratchBuffer(const ScratchBuffer& other) : Buffer<T>() { *this = other; }
+    ScratchBuffer& operator=(const ScratchBuffer& other);
 };
 
 // --- parameters ----------------------------------------------------------------

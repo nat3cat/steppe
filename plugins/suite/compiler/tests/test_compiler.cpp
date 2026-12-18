@@ -182,6 +182,115 @@ TEST_CASE("script reset copies mutable buffers, including writes through aliases
     }
 }
 
+TEST_CASE("a reset leaves a ScratchBuffer as it is, in place, and clears a Buffer") {
+    // The prepared image keeps both as their size alone (nothing allocated,
+    // nothing scanned for a ScratchBuffer); restoring it clears the Buffer
+    // and leaves every ScratchBuffer, in an Array or a nested struct, with
+    // what the audio code wrote. A copy from a live instance copies both.
+    const char* source = R"cpp(#include <supple/script.h>
+                               struct Pool {
+                                   Array<ScratchBuffer<double>, 2> slots;
+                                   int written = 0;
+                               };
+                               struct Scratch : Effect {
+                                   static constexpr Info info = {.name = "Scratch", .id = "com.example.scratch"};
+                                   Buffer<double> plain;
+                                   ScratchBuffer<double> kept;
+                                   Pool pool;
+                                   void prepare() {
+                                       plain.resize(70000);
+                                       kept.resize(70000);
+                                       pool.slots[0].resize(70000);
+                                       pool.slots[1].resize(3);
+                                   }
+                                   void process(Block& io) {
+                                       io[0][0] = plain[69999] + kept[69999] +
+                                                  pool.slots[0][69999] + pool.slots[1][2] +
+                                                  pool.written;
+                                       plain[69999] = 1;
+                                       kept[69999] = 10;
+                                       pool.slots[0][69999] = 100;
+                                       pool.slots[1][2] = 1000;
+                                       pool.written = 10000;
+                                   }
+                               };
+    )cpp";
+    namespace D = script::detail;
+    for (bool interpret : {false, true}) {
+        CAPTURE(interpret);
+        const auto code = compileOk(source, {.interpret = interpret}).program;
+        JitRunner run(code), image(code), copy(code);
+        run.prepare();
+        const auto prepared = D::bufferAllocations();
+        {
+            D::PristineCopy kept;
+            code->copyAudioState(image.self(), run.self());
+        }
+        CHECK(D::bufferAllocations() == prepared);
+        auto play = [&](JitRunner& r) {
+            Audio io(2, 1);
+            r.process(io);
+            return io.data[0][0];
+        };
+        CHECK(play(run) == 0);
+        CHECK(play(run) == 11111);
+        // The reset: the Buffer and the plain int are back to prepare()'s,
+        // the ScratchBuffers keep what was written, sizes and storage alike.
+        code->copyAudioState(run.self(), image.self());
+        CHECK(D::bufferAllocations() == prepared);
+        CHECK(play(run) == 1110);
+        code->copyAudioState(run.self(), image.self());
+        // A copy from a live instance is a copy, contents and all.
+        code->copyAudioState(copy.self(), run.self());
+        CHECK(D::bufferAllocations() == prepared + 4);
+        CHECK(play(copy) == 1110);
+    }
+}
+
+TEST_CASE("a ScratchBuffer copies as a Buffer except from a prepared image") {
+    namespace D = script::detail;
+    script::ScratchBuffer<double> live, image, other;
+    live.resize(5);
+    live[4] = 7;
+    {
+        D::PristineCopy kept;
+        image = live;  // its size alone, though it is not all zero
+    }
+    CHECK(image.size() == 5);
+    CHECK(image.begin() == nullptr);
+    live = image;  // a reset: in place, contents kept
+    CHECK(live.size() == 5);
+    CHECK(live[4] == 7);
+    other = live;  // an ordinary copy allocates and copies
+    CHECK(other.size() == 5);
+    CHECK(other[4] == 7);
+    CHECK(other.begin() != live.begin());
+    script::ScratchBuffer<double> sized;
+    sized = image;  // another size: storage of that size, zeros
+    CHECK(sized.size() == 5);
+    CHECK(sized.begin() != nullptr);
+    CHECK(sized[4] == 0);
+}
+
+TEST_CASE("ScratchBuffer holds double, and its name is the runtime's") {
+    CHECK(firstError(R"cpp(#include <supple/script.h>
+                           struct S : Effect {
+                               static constexpr Info info = {.name = "S", .id = "com.example.s"};
+                               ScratchBuffer<float> b;
+                               void process(Block& io) { io[0][0] = 0; }
+                           };
+          )cpp") == "script.type.buffer");
+    CHECK(firstError(R"cpp(#include <supple/script.h>
+                           struct ScratchBuffer {
+                               int x = 0;
+                           };
+                           struct S : Effect {
+                               static constexpr Info info = {.name = "S", .id = "com.example.s"};
+                               void process(Block& io) { io[0][0] = 0; }
+                           };
+          )cpp") == "script.name.builtin");
+}
+
 TEST_CASE("compiled buffers release their allocations and copies own independent storage") {
     namespace D = script::detail;
     // Three direct buffers plus 3 x 3 Cells (the nested arrays' spares too),

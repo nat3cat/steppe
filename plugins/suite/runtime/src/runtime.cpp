@@ -426,6 +426,27 @@ template class Buffer<double>;
 template class Buffer<float>;
 template class Buffer<int>;
 
+// A reset copies from the prepared image, which holds a ScratchBuffer as its
+// size alone: equal sizes, so the contents stay, in O(1), whatever they are.
+// The image itself never keeps contents (no scan, no copy). Anything else is
+// a Buffer's copy.
+template <class T>
+ScratchBuffer<T>& ScratchBuffer<T>::operator=(const ScratchBuffer& other) {
+    if (this == &other) return *this;
+    if (!other.items_ && this->size_ == other.size_ && (this->items_ || this->size_ == 0))
+        return *this;
+    if (tPristineCopy) {
+        freeBuffer(this->items_);
+        this->items_ = nullptr;
+        this->size_ = other.size_;
+        return *this;
+    }
+    Buffer<T>::operator=(other);
+    return *this;
+}
+
+template class ScratchBuffer<double>;
+
 // --- parameters ----------------------------------------------------------------
 
 namespace detail {
