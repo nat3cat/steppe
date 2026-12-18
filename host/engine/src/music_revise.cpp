@@ -107,7 +107,11 @@ struct Revision {
     std::int64_t frames = 0;
     std::int64_t work = 0;
     // Raised to the longest take a score's profile allows, so one Extended
-    // score of the maximum length can be revised (ADR-0154).
+    // score of the maximum length can be revised (ADR-0154). Each larger-
+    // profile row keeps its WAV in the shared pool until commit
+    // (Performance::hold). Rows render one at a time, so the files held
+    // before a row and that row's encoding peak stay within the peak of one
+    // take of frameCap frames, which publicationMemory() shows fits the pool.
     std::int64_t frameCap = kGroupFrames;
 };
 
@@ -414,7 +418,7 @@ Result<Value> apply(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& or
                 e.row["recipe_hash"] = recipeHash(take.edit.recipe);
                 if (take.edit.midi) e.row["midi_hash"] = midiHash(*take.edit.midi);
                 auto made =
-                    publish(host, bus, origin, w, std::move(take.edit), take.bytes, &created);
+                    publish(host, bus, origin, w, std::move(take.edit), take.bytes(), &created);
                 if (!made) return e.locate(made.error());
                 e.row["take"] = (*made)["take"];
             }

@@ -215,6 +215,69 @@ TEST_CASE("music profiles: background work shares one memory pool and reports mu
     CHECK(music::detail::reservedBytes() == 0);
 }
 
+TEST_CASE("music profiles: a render can keep its share for publication, counted once") {
+    Rig r;
+    using P = music::Profile;
+    using music::detail::reservedBytes;
+    REQUIRE(reservedBytes() == 0);
+    const auto program = requireValue(r.compile(kNote, P::Background));
+    const auto memory = music::renderMemory(program);
+    constexpr std::size_t kOutput = 96000 * 2 * sizeof(float);
+    REQUIRE(memory >= kOutput);
+    const auto reference = requireValue(music::render(program));
+    CHECK(reservedBytes() == 0);
+
+    music::PoolHold hold;
+    // Keeping less than the render needs keeps the render's own share.
+    CHECK(requireValue(music::render(program, {}, 0, hold)).channels == reference.channels);
+    CHECK(hold.bytes() == memory);
+    CHECK(reservedBytes() == memory);
+    // Keeping more takes one share of the larger size, never both, and a
+    // second render into the hold first returns the old share.
+    CHECK(requireValue(music::render(program, {}, 4 * memory, hold)).channels ==
+          reference.channels);
+    CHECK(hold.bytes() == 4 * memory);
+    CHECK(reservedBytes() == 4 * memory);
+    // Copies, as a posted job result makes, share the hold.
+    auto copy = hold;
+    CHECK(reservedBytes() == 4 * memory);
+    // Narrowing returns the rest for every copy, and never grows the share.
+    hold.keep(kOutput);
+    CHECK(copy.bytes() == kOutput);
+    CHECK(reservedBytes() == kOutput);
+    copy.keep(2 * kOutput);
+    CHECK(hold.bytes() == kOutput);
+    // The kept bytes count against other work until the last copy goes.
+    CHECK(requireError(music::detail::Reservation::take(music::kProfilePoolBytes - kOutput + 1,
+                                                        "another job"))
+              .code == "music.busy");
+    hold = {};
+    CHECK(reservedBytes() == kOutput);
+    copy = {};
+    CHECK(reservedBytes() == 0);
+
+    // A refused render leaves the hold empty and the pool as it was.
+    {
+        auto other = requireValue(
+            music::detail::Reservation::take(music::kProfilePoolBytes - 1024, "another job"));
+        const auto busy = requireError(music::render(program, {}, kOutput, hold));
+        CHECK(busy.code == "music.busy");
+        CHECK(busy.message.find("rendering and publishing") != std::string::npos);
+        CHECK(hold.bytes() == 0);
+    }
+    CHECK(requireError(music::render(program, {}, music::kProfilePoolBytes + 1, hold)).code ==
+          "music.limit");
+    CHECK(hold.bytes() == 0);
+    CHECK(reservedBytes() == 0);
+
+    // Interactive never reserves, whatever the caller would keep.
+    const auto interactive = requireValue(r.compile(kNote, P::Interactive));
+    CHECK(requireValue(music::render(interactive, {}, 4 * memory, hold)).channels ==
+          reference.channels);
+    CHECK(hold.bytes() == 0);
+    CHECK(reservedBytes() == 0);
+}
+
 // A 1,000,000-value buffer played by the note, and a 2,000,000-value one
 // that is garbage by the end of the score.
 constexpr auto kPlayed = R"(

@@ -13,10 +13,11 @@ describe a profiled write.
 
 Code: `host/engine/src/music_request.{h,cpp}` (validation, the saved profile),
 `host/engine/src/music_commands.cpp` (arguments, check report),
-`host/engine/src/music_publish.cpp` (recipe, replay check),
+`host/engine/src/music_publish.cpp` (recipe, replay check, publication memory),
 `host/engine/src/music_revise.cpp`, `host/engine/src/music_list.cpp`,
 `host/engine/model/src/music_recipe.cpp` and `schemas.cpp` (schema 2.28).
 Tests: `host/engine/model/tests/test_music_recipe.cpp`,
+`libs/music/tests/test_budget.cpp`,
 `host/engine/tests/test_music_commands.cpp`,
 `host/engine/tests/test_music_history.cpp`.
 
@@ -102,6 +103,32 @@ and the cap on their combined length is the larger of 32,000,000 frames and
 the longest take any row's profile allows (57,600,000 frames with an Extended
 row). Exceeding it fails with `music.limit`, naming the cap.
 
+## Publication memory
+
+A Background or Extended audio write charges the WAV it publishes to the
+shared pool ([music-code](music-code.md#execution-profiles)) until the take is
+handed off. Interactive writes, MIDI takes and mix previews (always
+interactive) do not touch the pool.
+
+- The whole-score render reserves one share: the larger of its render memory
+  (`music::renderMemory`) and the publication peak, 4 × (frames × 8 + 4096)
+  bytes. The peak covers the float output, the WAV encoder's interleaved
+  payload and writer buffer, and the returned file. The render memory cap of
+  the profile (`renderBytes`) still applies to the render alone.
+- After encoding, the float output is freed and the share narrows to the
+  file's size. The staged take holds it until the write's edit is published,
+  or until a revision's transaction commits or fails. Copies of the staged
+  take share the one share.
+- The render's share and the publication's are the same reservation, never
+  added together. A refusal is `music.busy` or `music.limit` at `/profile`,
+  naming "rendering and publishing this score", before any audio is rendered.
+- The Extended frame cap (57,600,000 frames) needs 1758 MiB at its peak.
+  With the 768 MiB an evaluation reserves that is 2526 MiB, within the
+  2560 MiB pool, so a single Extended score of any accepted length can be
+  written when no other background work holds the pool. A revision renders
+  its rows one at a time: the files earlier rows hold and the current row's
+  peak stay within the peak of one take at the revision's frame cap.
+
 ## Check fields for a profiled write
 
 A `music.check` job with a larger profile already reports `renderable`,
@@ -122,11 +149,10 @@ three fields.
 
 ## Limits of phase 1
 
-- The process-wide 2560 MiB pool covers evaluation and the whole-score render.
-  It does not cover the WAV encoding, the copy held until the take is
-  published, or the copies a revision holds until it commits. An Extended
-  take at the frame cap holds about 440 MiB of float samples and the same
-  again as WAV while it is published.
+- The process-wide 2560 MiB pool covers evaluation, the whole-score render and,
+  for a larger profile, its publication (see above). Interactive rows of a
+  revision hold their WAVs outside the pool, as before, within the revision's
+  frame cap. A preview's audio and its MP3 or WAV file are not counted.
 - The [music editor](music-profile-editor.md) exposes the profile in Draft.
 - Live voices, instruments, traces and drawings remain interactive.
 - A build before 2.28 opens a 2.28 project with a newer-minor warning and

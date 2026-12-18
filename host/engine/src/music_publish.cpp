@@ -160,6 +160,17 @@ Result<json::Value> attach(const Commit& result, cmd::Context& ctx) {
 }
 }  // namespace
 
+std::size_t publicationMemory(std::int64_t frames) {
+    // Float32 stereo WAV: 8 bytes a frame, and a header well under 4096.
+    const auto file = static_cast<std::size_t>(std::max<std::int64_t>(frames, 0)) * 8 + 4096;
+    return 4 * file;
+}
+// The longest Extended take, published alone after its evaluation's whole
+// share, fits the pool, so music.busy is the only pool refusal of a write.
+static_assert(4 * (static_cast<std::size_t>(music::kExtendedBudget.frames) * 8 + 4096) +
+                  music::kExtendedBudget.heapBytes + music::kExtendedBudget.bufferBytes <=
+              music::kProfilePoolBytes);
+
 void Request::rememberControls(model::MusicRecipe& result, const music::Score& score) const {
     for (const auto& ctl : score.controls) {
         const auto saved = adjustments.find(ctl.name);
@@ -213,7 +224,9 @@ Result<Performance> stageTake(const Request& work, const music::Program& program
             for (const auto& m : work.playback->stretchMarkers) anchors.push_back(m.sourcePos);
         }
     }
-    auto sound = music::render(program, cancelled);
+    // A larger profile keeps the render's pool share through encoding and
+    // publication, sized for the encoding peak (music-profiles.md).
+    auto sound = music::render(program, cancelled, publicationMemory(score.frames), output.hold);
     if (!sound) return sound.error();
     const auto stop = [&]() -> Status {
         if (cancelled && cancelled())
@@ -226,10 +239,18 @@ Result<Performance> stageTake(const Request& work, const music::Program& program
     SUPPLE_TRY(stop());
     edit.recipe.outputHash = sha256Text(*encoded);
     SUPPLE_TRY(stop());
-    if (work.mix)
+    // Free what is not kept before narrowing the share to what is, so the
+    // pool never counts less than the memory still in use.
+    if (work.mix) {
+        encoded->clear();
+        encoded->shrink_to_fit();
+        output.hold.keep(sound->frames() * sound->channels.size() * sizeof(float));
         output.samples = std::make_shared<const audio::AudioData>(std::move(*sound));
-    else
-        output.bytes = std::move(*encoded);
+    } else {
+        *sound = {};
+        output.wav = std::make_shared<const std::vector<std::uint8_t>>(std::move(*encoded));
+        output.hold.keep(output.bytes().size());
+    }
     edit.audio = model::MediaSource{
         filename(edit.recipe), edit.recipe.outputHash, "wav", score.sampleRate, 2, score.frames};
     return output;

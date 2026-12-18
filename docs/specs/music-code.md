@@ -672,7 +672,10 @@ Background and Extended work shares one process-wide pool of 2560 MiB
 live buffers. When compilation finishes, the pool releases all but the bytes
 of buffers retained for playback. Each such buffer holds its share until the
 last copy drops it. A whole-score render also reserves its estimate until it
-returns the audio. A request that does not fit fails immediately with
+returns the audio. An audio write under these profiles keeps that share,
+sized for the WAV encoding, until the take is published or the revision
+commits ([music-profiles](music-profiles.md#publication-memory)). A request
+that does not fit fails immediately with
 `music.busy` (path `/profile`). Up to three evaluations can run concurrently
 when nothing else holds a reservation. Interactive work never touches this
 pool. The pool tracks reservations, independent of free system memory.

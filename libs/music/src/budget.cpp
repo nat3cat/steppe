@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <memory>
 
 namespace supple::music {
 
@@ -43,6 +44,14 @@ std::optional<Profile> profileNamed(std::string_view name) {
     for (const auto p : {Profile::Interactive, Profile::Background, Profile::Extended})
         if (profileName(p) == name) return p;
     return std::nullopt;
+}
+
+std::size_t PoolHold::bytes() const { return share_ ? share_->bytes() : 0; }
+
+void PoolHold::keep(std::size_t bytes) {
+    // The kept bytes move to a new share without leaving the pool, and the
+    // assignment returns the rest. Every copy sees the smaller share.
+    if (share_ && bytes < share_->bytes()) *share_ = share_->split(bytes);
 }
 
 namespace detail {

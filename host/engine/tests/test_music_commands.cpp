@@ -4,6 +4,7 @@
 #include <set>
 #include "music_fixture.h"
 #include "music_jobs.h"
+#include "music_publish.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -454,6 +455,39 @@ TEST_CASE("music: a write job records a larger profile, and the item regenerates
     CHECK(got["recipe"]["source"].asString().find("decay(.3)") != std::string::npos);
     row = revised["scores"].at(0);
     CHECK(got["recipe_hash"] == row["recipe_hash"]);
+}
+
+TEST_CASE("music: a staged take keeps a larger profile's pool share narrowed to its WAV") {
+    Rig r;
+    engine::music_code::Request work;
+    work.snapshot = r.app->view();
+    time::TimeMap tempo;
+    for (const auto profile :
+         {music::Profile::Interactive, music::Profile::Background, music::Profile::Extended}) {
+        CAPTURE(music::profileName(profile));
+        music::Context context{tempo, {}, 48000, 0, 4, 1, {}};
+        context.profile = profile;
+        std::optional<music::Program> program =
+            requireValue(music::compile("play(sine(pitch)*decay(.2),0,'A4',1)\n", context));
+        auto staged = requireValue(engine::music_code::stageTake(work, *program, {}));
+        REQUIRE(staged.edit.audio);
+        REQUIRE(staged.bytes().size() > 96000 * 8);
+        CHECK(staged.bytes().size() < engine::music_code::publicationMemory(96000));
+        CHECK_FALSE(staged.samples);
+        // The program's evaluation is gone; the WAV stays charged until the
+        // take is published, and a copy shares the one hold.
+        program.reset();
+        if (profile == music::Profile::Interactive)
+            CHECK(staged.hold.bytes() == 0);
+        else
+            CHECK(staged.hold.bytes() == staged.bytes().size());
+        const auto copy = staged;
+        CHECK(copy.bytes().data() == staged.bytes().data());
+        CHECK(copy.hold.bytes() == staged.hold.bytes());
+    }
+    // Float output, interleaved payload, writer buffer and returned file.
+    CHECK(engine::music_code::publicationMemory(57600000) ==
+          4 * (std::size_t{57600000} * 8 + 4096));
 }
 
 TEST_CASE("music: a take saved under a profile this build does not know still plays") {

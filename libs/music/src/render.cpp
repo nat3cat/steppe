@@ -969,6 +969,13 @@ std::size_t renderMemory(const Program& program) {
 Profile profileOf(const Program& program) { return program.plan_->profile; }
 
 Result<audio::AudioData> render(const Program& program, const std::function<bool()>& cancelled) {
+    PoolHold returned;
+    return render(program, cancelled, 0, returned);
+}
+
+Result<audio::AudioData> render(const Program& program, const std::function<bool()>& cancelled,
+                                std::size_t keepBytes, PoolHold& hold) {
+    hold = {};
     const auto& p = *program.plan_;
     if (!p.score.curve.empty())
         return Error("music.output", "an automation curve has no sound by itself", "/env",
@@ -979,7 +986,8 @@ Result<audio::AudioData> render(const Program& program, const std::function<bool
         return Error("music.limit", "the preview exceeds the audio render budget", "/length",
                      "audition a shorter passage or write the full MIDI take without a preview");
     // Background and Extended bound the render's memory and hold it in the
-    // shared pool until the output is returned. Interactive is unchanged.
+    // shared pool until the output is returned, or with `hold` until the
+    // caller lets it go. Interactive is unchanged.
     std::optional<detail::Reservation> reserved;
     if (limits.renderBytes) {
         const auto memory = renderMemory(program);
@@ -989,7 +997,11 @@ Result<audio::AudioData> render(const Program& program, const std::function<bool
                              detail::mebibytes(limits.renderBytes) + " in the " +
                              std::string(profileName(p.profile)) + " profile)",
                          "/length", "shorten the item or lower the project sample rate");
-        auto taken = detail::Reservation::take(memory, "rendering this score");
+        // What the caller keeps afterwards shares the render's bytes, so a
+        // score the pool can render alone can also be published alone.
+        auto taken = detail::Reservation::take(
+            std::max(memory, keepBytes),
+            keepBytes > memory ? "rendering and publishing this score" : "rendering this score");
         if (!taken) return std::move(taken).error();
         reserved = std::move(*taken);
     }
@@ -1023,6 +1035,7 @@ Result<audio::AudioData> render(const Program& program, const std::function<bool
             SUPPLE_TRY(player.play(i, result, cancelled, false, bus));
     }
     SUPPLE_TRY(effects(p, result, cancelled, bus));
+    if (reserved) hold.share_ = std::make_shared<detail::Reservation>(std::move(*reserved));
     return result;
 }
 

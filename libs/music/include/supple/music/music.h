@@ -324,7 +324,26 @@ struct Instrument {
 namespace detail {
 struct Plan;
 struct Inspector;
+class Reservation;
 }  // namespace detail
+class Program;
+
+// Bytes of kProfilePoolBytes that stay reserved after the call that took
+// them returns, so the audio a write publishes counts against the pool until
+// the take is handed off. Copies share one hold, which returns to the pool
+// with the last of them. Empty for Interactive work, which never reserves.
+class PoolHold {
+  public:
+    PoolHold() = default;
+    std::size_t bytes() const;
+    // Returns all but `bytes` to the pool. Copies share the smaller hold.
+    void keep(std::size_t bytes);
+
+  private:
+    std::shared_ptr<detail::Reservation> share_;
+    friend Result<audio::AudioData> render(const Program&, const std::function<bool()>&,
+                                           std::size_t, PoolHold&);
+};
 
 // An independent strike on a named voice. The keyboard uses the initial
 // live patch's level and articulation, without score effects or master.
@@ -352,6 +371,8 @@ class Program {
     friend Result<audio::AudioData> renderEvent(const Program&, std::size_t,
                                                 const std::function<bool()>&);
     friend Result<audio::AudioData> render(const Program&, const std::function<bool()>&);
+    friend Result<audio::AudioData> render(const Program&, const std::function<bool()>&,
+                                           std::size_t, PoolHold&);
     friend std::size_t renderMemory(const Program&);
     friend Profile profileOf(const Program&);
 };
@@ -391,6 +412,14 @@ Result<audio::AudioData> renderEvent(const Program& program, std::size_t index,
 // fixed reference timbre makes it possible to audition without a plug-in.
 Result<audio::AudioData> render(const Program& program,
                                 const std::function<bool()>& cancelled = {});
+// render() for audio that outlives the call, as a write publishes it. Under a
+// profile that reserves render memory it reserves the larger of
+// renderMemory(program) and `keepBytes` in one share and hands it to `hold`
+// instead of returning it, so the output and what the caller makes of it
+// stay charged without being counted twice. Interactive and a failed render
+// leave `hold` empty.
+Result<audio::AudioData> render(const Program& program, const std::function<bool()>& cancelled,
+                                std::size_t keepBytes, PoolHold& hold);
 // The most memory render() holds at once: stereo output, a separate stereo
 // send bus when the score has one, and the parallel note scratch it may use.
 std::size_t renderMemory(const Program& program);

@@ -982,7 +982,7 @@ Result<Value> applyOutput(EngineApp& host, cmd::Dispatcher& dispatcher, const cm
     }
     if (!output.performance) return Value();
     return music_code::publish(host, dispatcher, origin, work, std::move(output.performance->edit),
-                               output.performance->bytes);
+                               output.performance->bytes());
 }
 
 // Members every score operation adds. A typed result has a place for each.

@@ -129,9 +129,20 @@ struct Commit {
 // decoded buffer for a private offline render.
 struct Performance {
     Commit edit;
-    std::vector<std::uint8_t> bytes;
+    // The reservation outlives the shared WAV, including copies handed to
+    // the main thread (docs/specs/music-profiles.md).
+    music::PoolHold hold;
+    std::shared_ptr<const std::vector<std::uint8_t>> wav;
     std::shared_ptr<const audio::AudioData> samples;
+    std::span<const std::uint8_t> bytes() const {
+        if (!wav) return {};
+        return *wav;
+    }
 };
+// The most a staged audio take of `frames` stereo frames holds while it is
+// encoded: the float output, the WAV encoder's interleaved payload and
+// writer buffer, and the returned file.
+std::size_t publicationMemory(std::int64_t frames);
 Result<Performance> stageTake(const Request& work, const music::Program& program,
                               const std::function<bool()>& cancelled);
 Result<Id> putTake(const model::Session& session, model::EditTxn& txn, const Commit& result);
