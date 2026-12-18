@@ -174,6 +174,9 @@ class PluginModule final : public rack::HostModule {
         // its tuning, its pressure and each slot's amount (NaN: unsent).
         std::int32_t noteId = -1;
         double tuning = 0, pressure = 0;
+        // This note was sent a pressure (so a skipped block resends it, and
+        // its cable going sends 0).
+        bool pressed = false;
         struct Amount {
             std::uint32_t param = 0;
             double amount = 0;
@@ -183,10 +186,16 @@ class PluginModule final : public rack::HostModule {
     };
     std::array<Voice, rack::kChannels> voices_{};
     std::int32_t nextNoteId_ = 0;  // wraps below kPluginNoteIds
-    // Voice c's pressure (by key when not per voice) and, per voice, its
-    // tuning and per-note amounts, each sent at `time` when it changed from
-    // what the voice last heard; values read at `frame`. A full block keeps
-    // what it could not send for the next grid point.
+    // The addressing in force (music-rack-voices.md, "Switching while notes
+    // sound"): the per_voice knob is adopted at a grid point while no voice
+    // holds a key, or when the plug-in starts over, so a held note never
+    // changes how its pressure and modulation reach it.
+    bool perVoice_ = false;
+    // Voice c's pressure (by key when not per voice; 0 once its cable goes)
+    // and, per voice, its tuning and per-note amounts, each sent at `time`
+    // when it changed from what the voice last heard; values read at
+    // `frame`. A full block keeps what it could not send for the next grid
+    // point.
     void sendVoice(Voice& v, int c, std::uint32_t time, int frame, bool perVoice,
                    const rack::Instance& in, const script::Input& pitch,
                    const script::Input& pressure, Stage& st) SUPPLE_RT;

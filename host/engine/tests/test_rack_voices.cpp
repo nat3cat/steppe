@@ -10,6 +10,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <supple/engine/offline.h>
@@ -61,9 +62,9 @@ Id voicesPlugin(model::EditTxn& t, Id rack, bool perVoice) {
     return t.create(m);
 }
 
-void voicesCable(model::EditTxn& t, Id from, std::string fromKey, Id to, std::string toKey,
-                 std::optional<double> amount = std::nullopt) {
-    t.create(model::Cable{{from, std::move(fromKey)}, {to, std::move(toKey)}, amount, ""});
+Id voicesCable(model::EditTxn& t, Id from, std::string fromKey, Id to, std::string toKey,
+               std::optional<double> amount = std::nullopt) {
+    return t.create(model::Cable{{from, std::move(fromKey)}, {to, std::move(toKey)}, amount, ""});
 }
 
 void voicesListen(model::EditTxn& t, Id out, Id channel) {
@@ -131,6 +132,69 @@ model::Session transportVoice(bool perVoice, const char* into) {
     voicesCable(t, sine, "out_l", out, "l");
     voicesListen(t, out, channel);
     return requireValue(t.commit());
+}
+
+// One note a bar (120 BPM: its gate the bar phase, from frame 48000 to
+// 96000 of each 96000), its pitch the bar phase (struck at key 66; per voice
+// it glides towards 72) and Level moved by the transport playing, 0.25 times
+// Level's range: 0.25 * 0.8 * (1 + 0.5) = 0.3 in either mode.
+model::Session barVoice(bool perVoice) {
+    model::Project project;
+    project.setConsole9(false);
+    model::EditTxn t(model::Session::create(project), 1);
+    const Id channel = voicesChannel(t);
+    const Id rack = t.create(model::Rack{channel, ""});
+    const Id transport = voicesModule(t, rack, "com.suppleaudio.rack.transport");
+    const Id sine = voicesPlugin(t, rack, perVoice);
+    const Id out = voicesModule(t, rack, "com.suppleaudio.rack.out");
+    voicesCable(t, transport, "bar_phase", sine, "gate");
+    voicesCable(t, transport, "bar_phase", sine, "pitch");
+    voicesCable(t, transport, "playing", *t.preview().modules.find(sine)->fx, "3", 0.25);
+    voicesCable(t, sine, "out_l", out, "l");
+    voicesListen(t, out, channel);
+    return requireValue(t.commit());
+}
+
+// The session with its plugin module's per_voice set (a knob edit: the
+// module and its plug-in instance survive it).
+model::Session withPerVoice(const model::Session& s, bool perVoice) {
+    model::EditTxn edit(s, 2);
+    for (const auto& entry : s.modules)
+        if (entry.value->type == model::kPluginModule)
+            edit.modify<model::RackModule>(entry.id, [&](model::RackModule& m) {
+                m.params = perVoice ? json::Value::object({{"per_voice", true}})
+                                    : json::Value::object();
+            });
+    return requireValue(edit.commit());
+}
+
+// Plays `first` live from the start, loads `second` once `at` frames have
+// played, and returns `total` frames of the left output from the start.
+std::vector<float> playSwitched(const model::Session& first, const model::Session& second,
+                                std::int64_t at, std::int64_t total) {
+    constexpr std::int64_t kBlock = 128;
+    auto [pool, media, backend, engine] = engine_fixture::ManualRig(
+        {}, {.sampleRate = 48000, .blockSize = kBlock}, {.captureFrames = total + 4096});
+    REQUIRE(engine.load(first));
+    REQUIRE(engine.awaitPlan());
+    engine.play();
+    std::int64_t played = 0;
+    auto run = [&](std::int64_t until) {
+        for (; played < until; played += kBlock) {
+            backend.run(1);
+            engine.service();
+        }
+    };
+    run(at);
+    REQUIRE(engine.load(second));
+    REQUIRE(engine.awaitPlan());
+    run(total + 2048);
+    engine.stop();
+    CHECK(engine.processErrors() == 0);
+    const auto& cap = backend.capture().channels[0];
+    const auto delay = engine.outputLatency();
+    REQUIRE(cap.size() >= delay + static_cast<std::size_t>(total));
+    return std::vector<float>(cap.begin() + delay, cap.begin() + delay + total);
 }
 
 }  // namespace
@@ -294,4 +358,68 @@ TEST_CASE_FIXTURE(app_test::AppRig, "rack voices: per_voice is a plugin module's
     for (auto& c : rack["cables"].asArray())
         pressureToPort |= c.find("to")->asString() == synth + ".pressure";
     CHECK(pressureToPort);
+}
+
+TEST_CASE("rack voices: per_voice switched while a note is held waits for its release" *
+          doctest::description("rt")) {
+    // The switch lands 12000 frames into the first note (48000..96000); the
+    // second note (144000..192000) is the first struck after it. Late in a
+    // note (bar phase 0.8..0.9) a gliding voice is near key 70.2 (about 94
+    // cycles in 0.2 s) and a keyed one holds key 66 (74).
+    constexpr std::int64_t kSwitch = 60000, kTotal = 196000;
+    const double glide = 440 * std::pow(2.0, 1.2 / 12) * 0.2,
+                 held = 440 * std::pow(2.0, -3.0 / 12) * 0.2;
+    auto lateIn = [](std::size_t note) {
+        return std::pair<std::size_t, std::size_t>(note + 28800, note + 38400);
+    };
+    for (const bool from : {false, true}) {
+        CAPTURE(from);
+        const auto first = barVoice(from);
+        const auto x = playSwitched(first, withPerVoice(first, !from), kSwitch, kTotal);
+        const auto [a0, a1] = lateIn(48000);
+        const auto [b0, b1] = lateIn(144000);
+        // The held note keeps its addressing: Level is neither lost (0.2:
+        // the keyed note without the global amount) nor doubled (0.4: the
+        // per-note amount and the global one), and its pitch keeps (or
+        // keeps not) gliding as it was struck.
+        CHECK(peak(x, kSwitch + 1000, 94000) == doctest::Approx(0.3).epsilon(0.02));
+        CHECK(crossings(x, a0, a1) == doctest::Approx(from ? glide : held).epsilon(0.04));
+        // The next strike takes the new mode, at the same level.
+        CHECK(peak(x, 144000, 190000) == doctest::Approx(0.3).epsilon(0.02));
+        CHECK(crossings(x, b0, b1) == doctest::Approx(from ? held : glide).epsilon(0.04));
+        // Before the switch it played as its mode does.
+        CHECK(peak(x, 48000, kSwitch) == doctest::Approx(0.3).epsilon(0.02));
+    }
+}
+
+TEST_CASE("rack voices: a held voice's pressure returns to 0 when its cable goes" *
+          doctest::description("rt")) {
+    // One note held from the start, pressed fully (0.2 * (1 + 1) = 0.4);
+    // its pressure cable is removed while it sounds, the plug-in instance
+    // and the module surviving: the note goes back to 0.2, by key and by note.
+    for (const bool perVoice : {false, true}) {
+        CAPTURE(perVoice);
+        model::Project project;
+        project.setConsole9(false);
+        model::EditTxn t(model::Session::create(project), 1);
+        const Id channel = voicesChannel(t);
+        const Id rack = t.create(model::Rack{channel, ""});
+        const Id transport = voicesModule(t, rack, "com.suppleaudio.rack.transport");
+        const Id sine = voicesPlugin(t, rack, perVoice);
+        const Id out = voicesModule(t, rack, "com.suppleaudio.rack.out");
+        voicesCable(t, transport, "playing", sine, "gate");
+        const Id press = voicesCable(t, transport, "playing", sine, "pressure");
+        voicesCable(t, sine, "out_l", out, "l");
+        voicesListen(t, out, channel);
+        const auto pressed = requireValue(t.commit());
+        model::EditTxn edit(pressed, 2);
+        edit.remove<model::Cable>(press);
+        const auto released = requireValue(edit.commit());
+        constexpr std::int64_t kCut = 24000;
+        const auto x = playSwitched(pressed, released, kCut, 72000);
+        CHECK(peak(x, 4800, kCut) == doctest::Approx(0.4).epsilon(0.02));
+        CHECK(peak(x, 48000, 72000) == doctest::Approx(0.2).epsilon(0.02));
+        // Still one note: the cable going struck nothing.
+        CHECK(crossings(x, 48000, 57600) == doctest::Approx(52.3).epsilon(0.04));
+    }
 }

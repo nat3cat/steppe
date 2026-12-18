@@ -1294,20 +1294,32 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
     // modulation: held gates play again, modulation is sent again. (A
     // bypassed stage still takes its events.)
     const std::uint32_t resets = st.instance ? st.instance->resets() : 0;
+    const bool knob = in.param(kPerVoiceParam) >= 0.5;
+    const bool onGrid = ((ctx.position % rack::kGrid) + rack::kGrid) % rack::kGrid == 0;
     if (st.instance != heard_ || resets != heardResets_) {
         voices_ = {};
         sentCount_ = 0;
         heard_ = st.instance;
         heardResets_ = resets;
+        perVoice_ = knob;  // the plug-in holds nothing of ours: any mode is safe
     }
+    // A per_voice switch waits for a grid point with no key held: a held
+    // note keeps the addressing it was struck with (its pressure, tuning and
+    // amounts by note id, or by key and the global amount), and the global
+    // pass below sends or withdraws the per-note parameters' global amounts
+    // at that same grid point, before the next strike can double or miss one.
+    if (onGrid && knob != perVoice_) {
+        bool held = false;
+        for (const Voice& v : voices_) held |= v.key >= 0;
+        if (!held) perVoice_ = knob;
+    }
+    const bool perVoice = perVoice_;
     // Notes: a voice's gate rising plays its pitch; falling (below 0.25) ends it.
     // Per voice (music-rack-voices.md), each note has its own id and hears its
     // tuning, pressure and per-note amounts: at each grid point first, for
     // the notes then sounding, then at each note-on, from that frame.
     st.blockEvents.clear();
-    const bool onGrid = ((ctx.position % rack::kGrid) + rack::kGrid) % rack::kGrid == 0;
     const script::Input& pressure = in.inputMember(5);
-    const bool perVoice = in.param(kPerVoiceParam) >= 0.5;
     const int voices = std::min(gate.channels(), rack::kChannels);
     if (onGrid)
         for (int c = 0; c < voices; ++c) {
@@ -1336,6 +1348,7 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
             // A new note starts neutral: no tuning, pressure or amounts.
             v.noteId = -1;
             v.tuning = v.pressure = 0;
+            v.pressed = false;
             v.amountCount = 0;
             if (v.high) {
                 const double pVal = pitch[c][i];
@@ -1439,7 +1452,8 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
         constexpr double unsent = std::numeric_limits<double>::quiet_NaN();
         for (int k = 0; k < sentCount_; ++k) sent_[static_cast<std::size_t>(k)].amount = unsent;
         for (Voice& v : voices_) {
-            v.tuning = v.pressure = unsent;
+            v.tuning = unsent;
+            if (v.pressed) v.pressure = unsent;
             for (int k = 0; k < v.amountCount; ++k)
                 v.amounts[static_cast<std::size_t>(k)].amount = unsent;
         }
@@ -1468,11 +1482,14 @@ void PluginModule::sendVoice(Voice& v, int c, std::uint32_t time, int frame, boo
         return true;
     };
     using Kind = host::Event::Kind;
-    if (pressure.connected()) {
-        const double x = pressure[c][frame];
-        const double want = std::isfinite(x) ? std::clamp(x, 0.0, 1.0) : 0.0;
-        if (want != v.pressure && push(Kind::NoteExpression, CLAP_NOTE_EXPRESSION_PRESSURE, want))
-            v.pressure = want;
+    // Unconnected, the voice is pressed by nothing: a note never pressed is
+    // sent nothing, one whose cable went is sent 0 once.
+    const double x = pressure.connected() ? pressure[c][frame] : 0.0;
+    const double targetPressure = std::isfinite(x) ? std::clamp(x, 0.0, 1.0) : 0.0;
+    if (targetPressure != v.pressure &&
+        push(Kind::NoteExpression, CLAP_NOTE_EXPRESSION_PRESSURE, targetPressure)) {
+        v.pressure = targetPressure;
+        v.pressed = true;
     }
     if (!perVoice || v.noteId < 0) return;
     // The pitch past the key it struck, in semitones (CLAP's tuning range).

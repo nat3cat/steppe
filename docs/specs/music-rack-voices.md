@@ -31,9 +31,32 @@ its cables' first channel for the whole plug-in. Saved patches carry no
   Edit in music code: checked while `per_voice` is on, a pick toggles it with
   one `module.set {module, params: {per_voice: bool}}` (one undo step).
   Disabled while several modules are selected; an effect does not offer it.
-- A knob edit on a running rack reaches the module without a recompile.
-  Notes already sounding keep the addressing they started with; the next
-  strike uses the new mode.
+- A knob edit on a running rack reaches the module without a recompile,
+  and takes effect as described in [Switching](#switching-while-notes-sound).
+
+### Switching while notes sound
+
+The module plays in one mode at a time, the mode in force. It adopts the
+knob's value:
+
+- at a rack grid point (32 frames) at which no voice holds a key (every
+  gate has fallen, or its cable has gone), checked before that grid
+  point's events; or
+- at once, when its plug-in starts over (a new or replaced instance, a
+  reset such as a seek, or a fault): the plug-in then holds no note, and
+  no modulation, from the module.
+
+Until then held notes, and notes struck meanwhile, use the previous mode:
+their pressure, tuning and amounts keep their addressing, and the global
+pass keeps sending (or withholding) the per-note parameters' global
+amounts. A held note therefore never hears its modulation twice (per note
+and globally) or loses it. At the switching grid point the global pass
+sends the per-note parameters' global amounts (switching off) or sets them
+back to 0 (switching on), before any strike in that call. A patch whose
+gates overlap without a gap keeps the previous mode until they all fall
+together. A release tail sounding at the switch keeps its last per-note
+amount and hears the global change, like any tail under global
+modulation.
 
 ## Inlets
 
@@ -42,7 +65,7 @@ its cables' first channel for the whole plug-in. Saved patches carry no
 | `gate` | poly gate | Each channel is a voice: rise ≥ 0.5 strikes, fall < 0.25 (or its cable going) ends it. | The same; each strike gets its own note id. |
 | `pitch` | poly pitch, octaves from C4 | Read at the rise only: the key. | The key at the rise, then the voice's CLAP **tuning** expression `60 + 12 × pitch − key` semitones (clamped to ±120), so the note glides with the cable. At the strike the tuning is the rounding remainder (±0.5), so the note sounds at the exact pitch. |
 | `velocity` | poly unipolar, normal 0.8 | Read at the rise. | Read at the rise. |
-| `pressure` (new) | poly unipolar, 0..1, normal none | While a voice sounds, its CLAP **pressure** expression, addressed by key (port 0, channel 0, the key, note id −1): unisons on one key share it, as MIDI poly pressure does (ADR-0148). Unconnected: nothing is sent. | The same value, addressed to the voice's note id. |
+| `pressure` (new) | poly unipolar, 0..1, normal none | While a voice sounds, its CLAP **pressure** expression, addressed by key (port 0, channel 0, the key, note id −1): unisons on one key share it, as MIDI poly pressure does (ADR-0148). Unconnected: nothing is sent to a note never pressed; a held note that was sent a pressure is sent 0 once its cable goes (if the module and plug-in survive the edit). | The same value, addressed to the voice's note id. |
 | `fx_N.<param>` cables | per parameter, ≤ 16 cables | Sum of the cables' channel 0, times the parameter's CLAP range, as a global `param_mod`. | A parameter the plug-in marks `CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID` (Script Player: every `polyModulated()` knob, which includes every generated Music knob) gets, per sounding voice, the sum of its cables' channel c (a mono cable reaches every voice; past a poly cable's channels, 0) as a per-note `param_mod` to that voice's note id, and no global amount. Other parameters keep the global amount. |
 
 A mono cable into `pitch`, `pressure` or `velocity` serves every voice.
@@ -54,9 +77,11 @@ Everything follows the rack's 32-frame grid, so renders do not depend on
 where host blocks split it (as the existing modulation, rack.md §4.2):
 
 1. At each grid point, before any note event of the call, every sounding
-   voice is sent what changed since it last heard: pressure, then (per
-   voice) tuning, then per-note amounts (a parameter whose cables went
-   goes back to 0 once). Values are read at the grid point.
+   voice is sent what changed since it last heard: pressure (0 once its
+   cable went), then (per voice) tuning, then per-note amounts (a
+   parameter whose cables went goes back to 0 once). Values are read at
+   the grid point. A `per_voice` switch is adopted first, only while no
+   key is held (Switching while notes sound).
 2. At a strike (any frame), the note-on, then at the same frame and
    immediately after it the voice's starting tuning, pressure and amounts
    that differ from neutral (0). A new CLAP note starts neutral, so a
@@ -87,7 +112,8 @@ where host blocks split it (as the existing modulation, rack.md §4.2):
   16 amounts twice per grid block, and `sendVoice` always leaves room for
   every voice's note-off and note-on. What does not fit waits for the next
   grid point (its memo is left unsent); a skipped plug-in block marks every
-  voice's values unsent, so they are sent again.
+  voice's values unsent, so they are sent again (pressure only for a note
+  that was sent one).
 - A plug-in that is replaced or reset (a seek) forgets the module's voices:
   held gates strike again with new ids and their values from neutral.
 - `perNote` is resolved on the main thread when the plan binds the cable
@@ -113,6 +139,11 @@ reaches the voice by key and by note; a poly cable into a per-note
 parameter gives two voices different amounts per voice and the same one
 otherwise; renders match across block sizes; the stage keeps the module's
 note ids; the commands accept, write canonically and refuse as above.
+Live (rt): `per_voice` switched either way while a note is held leaves that
+note's level (a mono cable into the per-note `Level`) and glide as struck,
+and the next strike after its release takes the new mode at the same
+level; a held note's pressure cable removed returns it to unpressed, by
+key and by note, without a new strike.
 `daw/gui/tests/test_racks.cpp` ("an instrument module's menu switches
 per-voice expression"): the row is offered on a generated voice beside
 Edit in music code and not on an effect, shows its checked state, toggles
