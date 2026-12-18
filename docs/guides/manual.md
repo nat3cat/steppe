@@ -841,6 +841,13 @@ plug-ins too. A ready set of instruments only covers the voices you chose.
 For another kind of plug-in, or if a voice cannot be collected, freeze the
 track or send a recording too.
 
+For a song with custom rack modules or DSP scripts, an agent can check
+the saved folder with `project.collect`. Read the list of remaining
+dependencies before sharing it. If recordings live elsewhere,
+`project.media.collect` can copy them into the folder and point the
+active branch at those copies. Undo restores the old links. Check other
+branches separately and save before collecting the whole song again.
+
 ### Find a moment in the song
 
 Choose **View → Music scores…**, or **Scores…** beside the controls in
@@ -1791,6 +1798,10 @@ master plays nowhere until you choose. Masters that share outputs add up, and
 all masters reach the device at the same moment, whatever their effects'
 latency. The metronome plays on outputs 1 and 2. The menu lists the outputs
 only while the audio engine is running.
+
+Use `rack.capture` with a single output in `port` to record audio or
+control voltage. For a control signal, mute the destination track first.
+A Music score can read the result as a recording with `buffer.input(0)`.
 
 Agents can print rack notes with `rack.capture {async:true, ...}` and follow
 `job.get`; `job.cancel` leaves the project unchanged. Completion adds one

@@ -1,6 +1,6 @@
 # Spec: Music Code instruments in a rack
 
-**Status:** Built (engine). The rack window's install action is not built yet.
+**Status:** Available in the engine and [music editor](music-rack-editor.md).
 **Code:** `host/engine/src/music_rack.cpp`, `music_instrument.cpp`
 (`publishLive`), `music_revision.cpp` (`checkRevision`), `music_request.cpp`
 (`validate(InstrumentArgs)`). Tests: `host/engine/tests/test_music_rack_instrument.cpp`.
@@ -59,7 +59,7 @@ Every member `target:"library"` returns (`instrument`, `plugin`, `script`,
 | `rack` | The rack. |
 | `module` | The new plugin module, `mo_N`. |
 | `fx` | Its plug-in instance, `fx_N` (in no chain). |
-| `ports` | `{inputs: {key: "mo_N.key"}, outputs: {key: "mo_N.key"}}`: `in_l`, `in_r`, `pitch`, `gate`, `velocity` in; `out_l`, `out_r` out. |
+| `ports` | `{inputs: {key: "mo_N.key"}, outputs: {key: "mo_N.key"}}`: `in_l`, `in_r`, `pitch`, `gate`, `velocity`, `pressure` in; `out_l`, `out_r` out. |
 | `knobs` | `{<control name>: "fx_N.<key>"}`: the cable end of each connected `knob(...)`, the target `cable.add {to}` takes (rack.md §6 "Plugin modules"). |
 
 No `track`, `item` or `notes`.

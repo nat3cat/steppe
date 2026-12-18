@@ -28,6 +28,13 @@ notes and moves across the stereo field with its control voltage.
 In the editor use **Make playable → Add to rack**. Right-click the Plugin
 module and choose **Edit in music code** to return to the voice.
 
+For independent glides and accents, run `module.set` with the Plugin
+module ID and `params:{"per_voice":true}`. A held note now follows its
+pitch cable. Wire a unipolar signal to `ports.inputs.pressure` and use
+`pressure` in the voice. Two notes on the same key can now have different
+pressures and knob modulation. A mono cable reaches every note. Keep the
+default off for a patch that samples pitch only at the start of a note.
+
 ## Turn a processor into a module
 
 In Ripple Loom the Reed program uses the same wave shaper twice. Inside
