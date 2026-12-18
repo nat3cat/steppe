@@ -2496,7 +2496,7 @@ TEST_CASE("rack window: linked captures are listed and refreshed from the captur
     gate.arm();
     REQUIRE(f.pick("rack.capture.links", rowLabel));
     CHECK(f.racks->capturing());
-    CHECK(statusText().find("Refreshing notes\u2026") != std::string::npos);
+    CHECK(statusText().find("Refreshing capture\u2026") != std::string::npos);
     CHECK(f.r().find("rack.capture.stop")->visible);
     finish();
     CHECK(statusText().find("Refreshed: 16 notes on " + trackLabel) != std::string::npos);

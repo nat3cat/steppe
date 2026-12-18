@@ -59,7 +59,7 @@ state_hash>, async: true}`. `discard_edits` is never sent.
   hand; the refresh kept them". Other errors are shown as the engine gives
   them.
 - Accepted, it is a job like a capture: the status bar reads "Refreshing
-  notes… 40 %" with **Stop** (`job.cancel`, nothing is replaced: "Refresh
+  capture… 40 %" with **Stop** (`job.cancel`, nothing is replaced: "Refresh
   stopped"), and capturing or refreshing again waits for it. It is polled
   with the window closed too.
 - Done, the status bar reads "Refreshed: N notes on <channel>" (without the
@@ -71,14 +71,10 @@ state_hash>, async: true}`. `discard_edits` is never sent.
 
 ## Audio and CV links
 
-The menu does not filter by `kind`. A link of another kind (ADR-0156 "Reuse
-for audio port capture") is listed with its kind in brackets. While this
-build cannot render it, the engine lists it `unsupported` and the row is not
-offered; once the engine renders it, it reads `current` or `stale` and
-refreshes through the same request, since `rack.capture.refresh` dispatches
-on `kind`. The window's done message counts `notes` and falls back to
-"Refreshed: 0 notes" if a future audio result carries no count; a follow-up
-should word that result for audio when its backend lands.
+Modules without pitch and gate outputs offer Linked captures… directly.
+The menu lists non-MIDI links with their kind in brackets. A successful
+refresh with no note count reads "Recording refreshed" and the channel name.
+Unknown kinds stay disabled.
 
 ## Tests
 

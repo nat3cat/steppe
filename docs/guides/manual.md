@@ -2235,6 +2235,11 @@ length: the notes land there as a MIDI item, from the bar the playhead is
 in, and Undo takes them away. While it renders, the status bar shows how far
 it has got, with **Stop**; if you change the rack or that channel meanwhile,
 nothing is added and the status bar asks you to capture again.
+The notes stay linked to the rack. Open **Capture notes to track…** again
+and choose **Linked captures…** to see what changed. Pick a take to refresh
+it in one undo step. Hand-edited takes stay protected. Modules without note
+outputs offer **Linked captures…** directly.
+
 A rack's performance controls are its **Macro** modules: cable a Macro's
 outputs to what you want to play, and the channel the rack feeds shows those
 knobs at the top of its FX chain window (the **fx** button), named after

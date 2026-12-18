@@ -1935,7 +1935,7 @@ bool RackWindow::pollCapture() {
     if (state == "running") {
         const json::Value* progress = got->find("progress");
         const json::Value* fraction = progress ? progress->find("fraction") : nullptr;
-        std::string text = capture_->refresh ? "Refreshing notes\u2026" : "Capturing notes\u2026";
+        std::string text = capture_->refresh ? "Refreshing capture\u2026" : "Capturing notes\u2026";
         if (fraction && fraction->isNumber() && fraction->asDouble() > 0)
             text += " " +
                     std::to_string(static_cast<int>(std::lround(fraction->asDouble() * 100))) +
@@ -1959,7 +1959,8 @@ bool RackWindow::pollCapture() {
                                       ? model::trackLabel(app_.head(), *track)
                                       : std::string();
         if (refresh)
-            notice_ = "Refreshed: " + notes + (where.empty() ? "" : " on " + where);
+            notice_ = (count ? "Refreshed: " + notes : std::string("Recording refreshed")) +
+                      (where.empty() ? "" : " on " + where);
         else
             notice_ = n == 0 ? "No notes: the gate did not rise in those bars"
                              : "Captured " + notes + " to " + where;
@@ -2152,7 +2153,7 @@ void RackWindow::refreshLink(const std::string& take, const std::string& stateHa
     }
     const json::Value* job = r->find("job");
     if (!job || !job->isString()) return;
-    capture_ = Capturing{job->asString(), track, "Refreshing notes\u2026", true};
+    capture_ = Capturing{job->asString(), track, "Refreshing capture\u2026", true};
     error_.clear();
     notice_.clear();
     showCapture();
@@ -2348,6 +2349,10 @@ void RackWindow::moduleMenu(model::Id module, ui::Point at) {
     if (type && noteOutputs(*type->type))
         items.push_back({"Capture notes to track\u2026", "",
                          [this, module, at] { captureMenu(module, at); }, !several && !capture_});
+    else
+        items.push_back({"Linked captures\u2026", "",
+                         [this, rack = m->rack, at] { linksMenu(rack, at); },
+                         !several && !capture_});
     items.push_back({"Save as patch\u2026", "", [this, selected] {
                          savePreset(std::vector<model::Id>(selected.begin(), selected.end()));
                      }});

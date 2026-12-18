@@ -3737,7 +3737,9 @@ a new channel). It follows rack.md §8.
   length (1, 2, 4, 8 or 16 bars, from the bar the playhead is in) and runs
   `rack.capture` with the module's first pitch and gate outputs (and its
   `velocity` output, if any) as a job (`async`): one undo step, a MIDI item
-  on that channel at that bar. While it renders, the status bar reads
+  on that channel at that bar. Window captures keep a link. The
+  [Linked captures… menu](rack-link-editor.md) lists and refreshes them.
+  While it renders, the status bar reads
   "Capturing notes… 40 %" (`job.get`, polled with the window closed too)
   with a **Stop** button (`job.cancel`: nothing is added), and the menu
   entry is disabled. Then the status bar says how many notes it caught,
