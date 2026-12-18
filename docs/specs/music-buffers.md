@@ -37,10 +37,10 @@ Each method is also available as `buffer.name(b, ...)`.
 | Arithmetic | `+ - * / ^`, unary `-`, `buffer.minimum`, `buffer.maximum`, `buffer.atan2(y, x)`, `b:clip(lo, hi)`, `b:normalize([peak = 1])` |
 | Comparison | `b:gt(x)`, `b:lt(x)`, `b:ge(x)`, `b:le(x)`, `b:eq(x)`, `b:ne(x)` (masks of 0 and 1), `buffer.where(mask, a, b)` |
 | Math | `abs sqrt exp log log10 log2 sin cos tan tanh atan floor ceil round sign`, `db` (20 log10 \|x\|), `undb` (10^(x/20)) |
-| Shape | `sub`, `take(positions)`, `pad(before [, after])` (zeros), `tile(times)`, `buffer.concat(a, ...)` (1 to 256 parts), `buffer.mix(length, {{b, at [, gain]}, ...} [, rate])`, `reverse`, `cumsum`, `diff`, `with_rate(rate)` (same values, new rate) |
+| Shape | `sub`, `take(positions)`, `read(position)` (cubic), `pad(before [, after])` (zeros), `tile(times)`, `buffer.concat(a, ...)` (1 to 256 parts), `buffer.mix(length, {{b, at [, gain]}, ...} [, rate])`, `buffer.mix(length, count, fn [, rate])`, `reverse`, `cumsum`, `diff`, `with_rate(rate)` (same values, new rate) |
 | Complex | `real`, `imag`, `abs`, `angle`, `conj`, and `+ - * /` with real or complex operands |
 | Filters | `buffer.filter(b, a, x)` (`scipy.signal.lfilter`) |
-| Transforms | `fft`, `ifft`, `rfft` (`n/2 + 1` bins), `irfft(bins [, n])` (default `2(bins − 1)`), `stft(x, size, hop)`, `istft(frames, hop [, length])`, `convolve(a, v [, "full" \| "same" \| "valid"])`, `resample(b, rate)`, `interp(x, xp, fp)` |
+| Transforms | `fft`, `ifft`, `rfft` (`n/2 + 1` bins), `irfft(bins [, n])` (default `2(bins − 1)`), `stft(x, size, hop)`, `istft(frames, hop [, length])`, `istft(count, hop, fn [, length])`, `convolve(a, v [, "full" \| "same" \| "valid"])`, `resample(b, rate)`, `interp(x, xp, fp)` |
 | Playback | `b:play(position)`: a signal |
 
 Semantics follow NumPy where a counterpart exists: `linspace` includes both
@@ -60,6 +60,9 @@ of a real buffer of whole positions, one-based, with negative positions
 counting from the end as in `sub`; any other position is a `music.buffer`
 error that names the entry and its value. The result has `#positions`
 values, `b`'s kind and `b`'s rate.
+
+See [Grains and streamed spectra](music-grains.md) for cubic reads and the
+callback forms of `mix` and `istft`, including memory and work costs.
 
 **Mixing.** `buffer.mix(length, placements [, rate])` is overlap-add, the
 NumPy `out[at:at + len(y)] += gain * y`. It makes `length` zeros and adds
