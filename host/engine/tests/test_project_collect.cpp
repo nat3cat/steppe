@@ -198,8 +198,10 @@ TEST_CASE("project collect: a check lists every dependency and only an approved 
     addMedia(s, "gone.wav", {});
     addMedia(s, (elsewhere.path / "outside.wav").string(), {});
     s.runJson("branch.create", R"({"name": "alt"})");
-    REQUIRE(s.run("module.write", Value::object({{"name", "pulse"}, {"source", pulse}}))["ok"] ==
-            true);
+    const auto pulsed =
+        s.run("module.write", Value::object({{"name", "pulse"}, {"source", pulse}}));
+    INFO(json::writeCompact(pulsed));
+    REQUIRE(pulsed.find("ok")->asBool());
     s.runJson("module.add", R"({"rack": "rk_1", "type": "com.example.pulse"})");
 
     auto plan = check(s, folder);
