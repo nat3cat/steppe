@@ -975,7 +975,7 @@ TEST_CASE("music component: long delay lines play live as in the score, from a p
         auto made = k.keys(source);
         const auto script = installedScript(k, "struct DelayPool");
         REQUIRE_FALSE(script.empty());
-        CHECK(script.find("Array<Buffer<double>, 8> memory;") != std::string::npos);
+        CHECK(script.find("Array<ScratchBuffer<double>, 8> memory;") != std::string::npos);
         CHECK(script.find(".voices = 8};") != std::string::npos);
         CHECK(squeezed(script).find("integer(\"Voices\",1,8,8)") != std::string::npos);
         const auto played = k.mix("long");
@@ -1012,7 +1012,7 @@ TEST_CASE("music component: a voice within the first release's delay bound keeps
     const auto script = installedScript(k, "struct DelayPool");
     REQUIRE_FALSE(script.empty());
     CHECK(script.find("Buffer<double> memory;") != std::string::npos);
-    CHECK(script.find("Array<Buffer<double>") == std::string::npos);
+    CHECK(script.find("Array<ScratchBuffer<double>") == std::string::npos);
     CHECK(script.find(".voices = 64};") != std::string::npos);
 }
 
@@ -1035,7 +1035,7 @@ TEST_CASE("music component: a per-voice delay pool past the runtime's memory is 
                                                           {"copy_notes", true}}));
     REQUIRE(made.ok());
     const auto script = installedScript(k, "struct DelayPool");
-    CHECK(script.find("Array<Buffer<double>, 64> memory;") != std::string::npos);
+    CHECK(script.find("Array<ScratchBuffer<double>, 64> memory;") != std::string::npos);
     DummyBackend backend{{.mode = DummyBackend::Mode::Manual, .captureFrames = kRate}};
     REQUIRE(k.app->startEngine(backend, {.sampleRate = kRate, .blockSize = 128},
                                {.anticipative = false}));

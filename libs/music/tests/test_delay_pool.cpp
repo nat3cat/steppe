@@ -333,7 +333,7 @@ TEST_CASE("delay pool: the per-voice pool's slots, memory and text") {
     const auto text = m::delayLargePoolSource({0.5, 1.5}, 12);
     REQUIRE(text.ok());
     CHECK(text->find("Array<double, 2> seconds = {0.5, 1.5};") != std::string::npos);
-    CHECK(text->find("Array<Buffer<double>, 12> memory;") != std::string::npos);
+    CHECK(text->find("Array<ScratchBuffer<double>, 12> memory;") != std::string::npos);
     CHECK(text->find("Array<DelayLane, 24> lanes;") != std::string::npos);
     CHECK(text->find("for (int v = 0; v < 12; ++v) {") != std::string::npos);
     CHECK(text->find("memory[v].resize(at);") != std::string::npos);

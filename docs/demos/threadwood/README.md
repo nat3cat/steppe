@@ -79,7 +79,7 @@ ring.
 ## How the string works
 
 The pluck is 1.5 ms of low-passed noise. Inside the component, five
-delay lanes (0.0535 s of maxima in all, well under the roughly 0.34 s budget per
+delay lanes (0.0535 s of maxima in all, well under the 8 s budget per
 mono voice) do the rest:
 
 | Lane | Max | Job |
@@ -121,8 +121,8 @@ peak or less. The output goes through `tanh`.
 Edit the C++ between `component [[` and `]]`. It must stay straight-line
 code: `const double` locals, assignments to fields, one `return`. Use
 `min`, `max` and `clamp` to choose. At most 8 `delay` calls, each with a
-literal maximum of at most 0.25 s, and keep the sum of those maxima
-under 0.32 s.
+literal maximum of at most 2 s. Keep the sum of all maxima in a voice
+within 8 s.
 
 - **Retune the open strings.** Change the three `delay(drive, ...)`
   times to `1 / Hz` of the strings you want, and raise the matching

@@ -22,7 +22,9 @@
 //   age        a lane counts the samples pushed since its start (up to its
 //              length). A tap older than that reads 0, so start() forgets a
 //              lane in O(stages) without clearing memory: nothing is cleared
-//              per note, in the player or live.
+//              per note, in the player or live. A host reset restores every
+//              lane to what prepare() left (fresh = 0), so no memory needs
+//              clearing then either.
 //   push       a non-finite input is stored as 0.
 //
 // Limits (docs/specs/music-delay.md): one stage holds at most
@@ -43,6 +45,14 @@
 // counted against Script Player's per-instance limit: past it the runtime
 // stops the script and reports script.runtime.memory. There is no dry
 // fallback in either shape.
+//
+// Resets: Script Player returns a voice to its prepared state on every host
+// reset, on the audio thread. A Buffer is cleared then, so the classic pool
+// clears all of its memory (up to kDelayPoolCapBytes at kDelayCapRate; its
+// text cannot change). The large pool keeps each slot in a ScratchBuffer,
+// which a reset leaves as it is in O(1); only the lane table is restored
+// (delayLargePoolResetBytes()). That is safe because the ages decide every
+// read: after a reset no lane reads memory it has not written since.
 #pragma once
 
 #include <supple/base/result.h>
@@ -156,6 +166,14 @@ inline bool delayLayoutClassic(const std::vector<double>& seconds) {
 inline std::int64_t delayLargePoolBytes(const std::vector<double>& seconds, int slots,
                                         double rate) {
     return std::int64_t{slots} * delayVoiceElements(seconds, rate) * std::int64_t{sizeof(double)};
+}
+
+// Bytes a host reset writes for a large pool's lane table, whatever the rate:
+// at most kDelayVoices * kDelayMaxStages lanes of 24 bytes (96 KiB). Its
+// memory is not written (ScratchBuffer).
+inline std::int64_t delayLargePoolResetBytes(const std::vector<double>& seconds, int slots) {
+    return std::int64_t{slots} * static_cast<std::int64_t>(seconds.size()) *
+           std::int64_t{sizeof(DelayLane)};
 }
 
 // Admits a layout or says why not: 1..kDelayMaxStages stages, each finite,
@@ -354,6 +372,9 @@ inline Result<std::string> delayPoolSource(const std::vector<double>& seconds) {
 // a voice-limit knob of at most `slots`. prepare() sizes each slot at the
 // actual rate; Script Player counts every resize against its per-instance
 // memory limit and stops the script, reporting it, when they do not fit.
+// Each slot is a ScratchBuffer<double>: a host reset restores the lanes and
+// leaves the memory as it is, so a reset costs the lane table, not the
+// memory (delayLargePoolResetBytes()).
 inline Result<std::string> delayLargePoolSource(const std::vector<double>& seconds, int slots) {
     if (auto ok = checkDelayLayout(seconds); !ok) return Error(ok.error());
     if (slots < 1 || slots > kDelayVoices)
@@ -366,8 +387,8 @@ inline Result<std::string> delayLargePoolSource(const std::vector<double>& secon
     for (std::size_t k = 0; k < seconds.size(); ++k)
         table += (k ? ", " : "") + delayReal(seconds[k]);
     return R"dsp(    // Delay memory: one buffer per voice, one ring per stage in it, sized
-    // at the actual rate. A start forgets a lane by its age; memory is never
-    // cleared.
+    // at the actual rate. A start or a reset forgets a lane by its age;
+    // memory is never cleared.
     struct DelayLane {
         int base = 0;
         int length = 2;
@@ -378,7 +399,7 @@ inline Result<std::string> delayLargePoolSource(const std::vector<double>& secon
     struct DelayPool {
         Array<double, )dsp" +
            S + "> seconds = {" + table + R"dsp(};
-        Array<Buffer<double>, )dsp" +
+        Array<ScratchBuffer<double>, )dsp" +
            V + R"dsp(> memory;
         Array<DelayLane, )dsp" +
            L + R"dsp(> lanes;

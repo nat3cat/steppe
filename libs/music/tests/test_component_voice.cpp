@@ -297,7 +297,7 @@ TEST_CASE(
     // Within the first release's bound: one buffer for 64 voices, as before.
     const auto classic = live("delay(saw(pitch), .1, .3, .25) + delay(saw(pitch), .05, 0, .09)");
     CHECK(classic.source.find("        Buffer<double> memory;\n") != std::string::npos);
-    CHECK(classic.source.find("Array<Buffer<double>") == std::string::npos);
+    CHECK(classic.source.find("Array<ScratchBuffer<double>") == std::string::npos);
     CHECK(classic.source.find(".voices = 64};") != std::string::npos);
     CHECK(classic.source.find("\"Voices\", 1, 64, 8)") != std::string::npos);
     CHECK(classic.source.find(*music::detail::delayPoolSource({0.25, 0.09})) != std::string::npos);
@@ -313,7 +313,7 @@ TEST_CASE(
     CHECK(large.source.find("        delays.start(v);\n") != std::string::npos);
     const auto wide = live("delay(saw(pitch), .1, .3, 2) + delay(saw(pitch), .5, {max = 1.5})",
                            ", {voices = 24}");
-    CHECK(wide.source.find("Array<Buffer<double>, 24> memory;") != std::string::npos);
+    CHECK(wide.source.find("Array<ScratchBuffer<double>, 24> memory;") != std::string::npos);
     CHECK(wide.source.find(".voices = 24};") != std::string::npos);
     CHECK(wide.source.find("\"Voices\", 1, 24, 24)") != std::string::npos);
     CHECK(wide.id != large.id);
@@ -322,7 +322,7 @@ TEST_CASE(
         "delay(saw(pitch), .1, 0, 2) + delay(saw(pitch), .2, 0, 2) + "
         "delay(saw(pitch), .3, 0, 2) + delay(saw(pitch), .4, 0, 2)",
         ", {voices = 64}");
-    CHECK(most.source.find("Array<Buffer<double>, 64> memory;") != std::string::npos);
+    CHECK(most.source.find("Array<ScratchBuffer<double>, 64> memory;") != std::string::npos);
     // The same program builds the same text.
     CHECK(live("delay(saw(pitch), .1, .3, 2) + delay(saw(pitch), .5, {max = 1.5})").source ==
           large.source);

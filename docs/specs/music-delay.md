@@ -178,7 +178,7 @@ its pool at the actual sample rate. Two shapes exist:
   instrument installed before keeps its ID (pinned by hash in
   `test_delay_pool.cpp`). At most 64 MiB at 384 kHz.
 - **Per voice** (`delayLargePoolSource`): any larger legal layout. One
-  `Buffer` per voice slot, as many slots as the instrument's `voices`
+  `ScratchBuffer<double>` per voice slot, as many slots as the instrument's `voices`
   (default 8, at most 64); the script declares `.voices` and a
   voice-limit knob maximum of that count, so it never starts a voice
   without memory. Raising polyphony past it means reinstalling the voice
@@ -207,3 +207,11 @@ return zero even when the voice slot held a ringing note immediately
 before it. Offline notes, captured signals, processors over buffers and
 both live shapes use the same tap convention, ring lengths and arithmetic
 as Script Player.
+
+A host reset restores every lane to its prepared state (age 0) on the
+audio thread. The classic pool's `Buffer` is also cleared then (its text
+is fixed): up to 64 MiB at 384 kHz. The per-voice pool keeps each slot in
+an internal `ScratchBuffer<double>`, which the reset leaves as it is, so a
+reset writes only the lane table, at most 96 KiB
+(`delayLargePoolResetBytes`), whatever the rate or memory
+([ADR-0155](../decisions/0155-scratch-buffer-reset.md)).

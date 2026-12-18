@@ -24,3 +24,17 @@ if(SUPPLE_BUILD_TESTS AND SUPPLE_SANITIZE MATCHES "realtime")
   set_tests_properties(rtsan-announce-check.audio-child PROPERTIES WILL_FAIL TRUE)
   add_test(NAME rtsan-announce-check.cold COMMAND rtsan-announce-check cold)
 endif()
+
+# The large live delay pool's text through Script Player's compiler: a host
+# reset keeps its ScratchBuffer memory and plays as a fresh pool.
+if(SUPPLE_BUILD_TESTS)
+  add_executable(music-delay-reset.tests music_delay_reset.cpp)
+  target_include_directories(music-delay-reset.tests PRIVATE
+    "${PROJECT_SOURCE_DIR}/plugins/suite/compiler/tests"
+    "$<TARGET_PROPERTY:music-code,INCLUDE_DIRECTORIES>")
+  target_link_libraries(music-delay-reset.tests PRIVATE supple::script-compiler supple::core-base
+                        supple::doctest-main)
+  supple_target_defaults(music-delay-reset.tests)
+  add_test(NAME music-delay-reset.tests COMMAND music-delay-reset.tests)
+  set_tests_properties(music-delay-reset.tests PROPERTIES LABELS "music-code;script-compiler")
+endif()
