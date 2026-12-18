@@ -171,3 +171,8 @@ again reports them as collected.
 - There is no receiving command for DSP scripts or modules beyond what
   already exists: project open loads `<project>/modules`, and `music.bring`
   installs instruments.
+
+Absolute recording paths count as external even when the file currently
+sits inside the project. Moving the project would break those references.
+The report keeps relative and absolute references to the same file separate.
+A linked module directory blocks collection and project module saves.

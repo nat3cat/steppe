@@ -77,6 +77,13 @@ Result<std::string> availableModuleName(const fs::path& dir, std::string_view st
         const std::string name = std::string(stem.substr(0, 64 - suffix.size())) + suffix;
         const fs::path file = modulePath(dir, name);
         std::error_code ec;
+        for (const auto& folder : {dir, file.parent_path()}) {
+            const auto kind = fs::symlink_status(folder, ec);
+            if ((ec && ec != std::errc::no_such_file_or_directory) ||
+                (fs::exists(kind) && !fs::is_directory(kind)))
+                return Error("module.path", "cannot use module folder " + folder.string(),
+                             folder.string(), "choose a regular directory without links");
+        }
         const fs::file_status status = fs::symlink_status(file, ec);
         if (ec && ec != std::errc::no_such_file_or_directory)
             return Error("module.path", "cannot inspect " + file.string() + ": " + ec.message(),

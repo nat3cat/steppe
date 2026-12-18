@@ -162,7 +162,7 @@ struct ProjectPart {
         std::string path;
         std::set<std::string> hashes, branches;
     };
-    std::map<fs::path, MediaUse> mediaUses;
+    std::map<std::pair<fs::path, std::string>, MediaUse> mediaUses;
     std::vector<EngineApp::ProjectPlugin> plugins;
     bool catalogueEmpty = false;
     // Filled by the check and guarded on publication.
@@ -747,7 +747,7 @@ std::shared_ptr<ProjectPart> projectPart(EngineApp& host, const Snapshot& song) 
             const fs::path named = source.path;
             const auto file =
                 (named.is_absolute() ? named : part->media / named).lexically_normal();
-            auto& use = part->mediaUses[file];
+            auto& use = part->mediaUses[{file, source.path}];
             use.path = source.path;
             if (!source.hash.empty()) use.hashes.insert(source.hash);
             use.branches.insert(name);
@@ -838,6 +838,7 @@ Status inspectProject(Transfer& work, const Cancel& cancel) {
             SUPPLE_TRY(checkInside(part.root, part.modules, "module"));
             auto folder = detail::availableModuleName(part.modules, name, id);
             if (!folder) return folder.error();
+            SUPPLE_TRY(checkInside(part.root, part.modules / *folder, "module"));
             if (auto [it, fresh] = claimed.emplace(*folder, id); !fresh && it->second != id)
                 return projectError("two modules would share the folder name " + *folder,
                                     "fork one of them under another name with module.fork", {});
@@ -943,7 +944,8 @@ Status inspectProject(Transfer& work, const Cancel& cancel) {
     // Media the heads name. Only an ordinary file inside the project folder,
     // with the bytes the project recorded, travels with it.
     Value media = Value::array();
-    for (const auto& [file, use] : part.mediaUses) {
+    for (const auto& [key, use] : part.mediaUses) {
+        const auto& file = key.first;
         if (cancel && cancel()) return cancelled();
         Value row = Value::object(
             {{"path", use.path}, {"file", file.string()}, {"branches", names(use.branches)}});
@@ -955,7 +957,7 @@ Status inspectProject(Transfer& work, const Cancel& cancel) {
             state = "missing";
         else if (ec || !fs::is_regular_file(status))
             state = "not_file";
-        else if (!detail::resolvedInside(part.root, file))
+        else if (fs::path(use.path).is_absolute() || !detail::resolvedInside(part.root, file))
             state = "external";
         else if (auto identity = detail::files::identity(file, true); !identity)
             state = "unreadable";

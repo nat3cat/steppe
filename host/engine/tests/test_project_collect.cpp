@@ -194,6 +194,7 @@ TEST_CASE("project collect: a check lists every dependency and only an approved 
     REQUIRE(writeFileAtomic(media / "edited.wav", "edited bytes"));
     REQUIRE(writeFileAtomic(elsewhere.path / "outside.wav", "outside bytes"));
     addMedia(s, "take.wav", requireValue(sha256File(media / "take.wav")));
+    addMedia(s, (media / "take.wav").string(), {});
     addMedia(s, "edited.wav", requireValue(sha256File(media / "take.wav")));
     addMedia(s, "gone.wav", {});
     addMedia(s, (elsewhere.path / "outside.wav").string(), {});
@@ -230,6 +231,7 @@ TEST_CASE("project collect: a check lists every dependency and only an approved 
     CHECK(unresolved(plan, "plugin", "missing"));
     // Media.
     CHECK(status(plan, "media", "path", "take.wav") == "present");
+    CHECK(status(plan, "media", "path", (media / "take.wav").string()) == "external");
     CHECK(status(plan, "media", "path", "edited.wav") == "changed");
     CHECK(status(plan, "media", "path", "gone.wav") == "missing");
     CHECK(status(plan, "media", "path", (elsewhere.path / "outside.wav").string()) == "external");
@@ -249,6 +251,17 @@ TEST_CASE("project collect: a check lists every dependency and only an approved 
 
     // A file appearing where a copy would go refuses the approved plan and is kept.
     const auto foreign = module("Other", "com.example.other", "Someone else's.");
+    fs::create_directories(folder / "modules");
+    std::error_code linkError;
+    fs::create_directory_symlink(elsewhere.path, folder / "modules" / "pulse", linkError);
+    if (!linkError) {
+        auto blocked = check(s, folder);
+        CHECK(blocked["ready"] == false);
+        CHECK(unresolved(blocked, "module", "blocked"));
+        CHECK_FALSE(s.call("project.collect", approve(blocked)));
+        CHECK_FALSE(fs::exists(elsewhere.path / "pulse.cpp"));
+        REQUIRE(fs::remove(folder / "modules" / "pulse"));
+    }
     fs::create_directories(folder / "modules" / "pulse");
     REQUIRE(writeFileAtomic(folder / "modules" / "pulse" / "pulse.cpp", foreign));
     const auto before = contents(folder);
