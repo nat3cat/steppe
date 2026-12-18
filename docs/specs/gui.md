@@ -2668,6 +2668,10 @@ playhead. The empty-lane command uses the clicked channel and beat.
 Double-click opens code on generated audio and still opens the roll on MIDI.
 The panel persists its layout and participates in snapshots as `music`.
 
+**Limits.** A take keeps the execution profile it was written under, and
+**Draft…** chooses Interactive, Background or Extended limits for a score.
+See [music-profile-editor](music-profile-editor.md).
+
 **Project instruments.** **File → Project instruments…**
 (`ui.music.instruments`) uses a separate page in the Music window.
 Check `music.bring` first. Show **Bring into this studio** for blocked

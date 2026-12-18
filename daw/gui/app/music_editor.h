@@ -187,6 +187,13 @@ class MusicEditor {
     void openProgram(Value program, bool keepLength);
     void insertFunctions(std::string text);
     void menu();
+    // Draft…'s Limits choices for a score (music-profile-editor.md).
+    void profileMenu(std::vector<ui::MenuItem>& items);
+    void chooseProfile(std::string name);
+    std::string profileInfo() const;
+    // Whether a full-score preview plays in the arrangement: always for a
+    // lane, never under a larger profile.
+    bool mixing() const;
     void voices();
     void holdMenu();
     bool readsPressure() const;

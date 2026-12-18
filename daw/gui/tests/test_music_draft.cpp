@@ -389,3 +389,77 @@ TEST_CASE("music draft: writing pins sources through the whole history") {
     CHECK(same.input == "installed");
     CHECK(same.sampleInput == "sha256:s");
 }
+
+TEST_CASE("music draft: a score names its limits only where the engine needs them") {
+    Song1 f;
+    auto d = f.draft();
+    d.item.reset();
+    d.take.reset();
+    using enum ProfileUse;
+    // A new interactive score sends nothing, exactly as before profiles.
+    for (auto use : {Check, Preview, MixPreview, Write}) CHECK_FALSE(profileArgument(d, use));
+    d.profile = "background";
+    CHECK(profileArgument(d, Check) == "background");
+    CHECK(profileArgument(d, Preview) == "background");
+    CHECK(profileArgument(d, Write) == "background");
+    CHECK_FALSE(profileArgument(d, MixPreview));
+
+    // An opened take: checks and previews name its saved profile, which they
+    // never inherit. A write inherits it and names only another choice.
+    auto take = f.draft();
+    take.profile = take.savedProfile = "extended";
+    CHECK(profileArgument(take, Check) == "extended");
+    CHECK(profileArgument(take, Preview) == "extended");
+    CHECK_FALSE(profileArgument(take, Write));
+    take.profile = "interactive";
+    CHECK(profileArgument(take, Write) == "interactive");
+    CHECK_FALSE(profileArgument(take, Check));
+    CHECK_FALSE(profileRefusal(take));
+
+    // A newer build's profile: checks run interactive, a write is refused
+    // until the musician chooses known limits.
+    take.profile = take.savedProfile = "studio";
+    CHECK_FALSE(profileArgument(take, Check));
+    CHECK_FALSE(profileArgument(take, Preview));
+    CHECK_FALSE(profileArgument(take, Write));
+    REQUIRE(profileRefusal(take));
+    CHECK(profileRefusal(take)->find("studio") != std::string::npos);
+    CHECK(profileLabel("studio") == "studio");
+    CHECK(profileLabel("extended") == "Extended");
+
+    // Lanes and installed instruments always use interactive limits.
+    auto lane = f.draft();
+    lane.item.reset();
+    lane.env = f.lane;
+    lane.profile = "background";
+    for (auto use : {Check, Preview, MixPreview, Write}) CHECK_FALSE(profileArgument(lane, use));
+    CHECK_FALSE(profileRefusal(lane));
+}
+
+TEST_CASE("music draft: limits follow the code, never a reread take") {
+    Song1 f;
+    auto d = f.draft();
+    d.profile = d.savedProfile = "extended";
+    auto copy = d;
+    moveToProject(copy, 7, "main");
+    CHECK(copy.profile == "extended");
+    CHECK(copy.savedProfile.empty());
+    // A profile this build cannot run does not travel to a new item.
+    copy = d;
+    copy.profile = "studio";
+    moveToProject(copy, 7, "main");
+    CHECK(copy.profile == "interactive");
+
+    // A late write keeps limits chosen after it began.
+    Draft next = f.draft();
+    next.profile = next.savedProfile = "extended";
+    d.profile = "background";
+    keepNewer(d, next);
+    CHECK(next.profile == "background");
+    CHECK(next.savedProfile == "extended");
+    // Using this code on the active take keeps that take's own limits.
+    Draft active = f.draft();
+    active.profile = active.savedProfile = "interactive";
+    adoptCode(d, active, true, f.s);
+    CHECK(active.profile == "interactive");
+}

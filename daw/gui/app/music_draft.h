@@ -6,6 +6,7 @@
 #pragma once
 
 #include <supple/model/session.h>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -21,6 +22,23 @@ namespace supple::gui::music_draft {
 
 // A selector naming the copy a write kept with its take or drawing.
 inline constexpr std::string_view kSaved = "saved:";
+
+// Execution profiles (music-profiles.md, ADR-0154). The engine decides which
+// limits accept a score. The editor only names one, and every editor request
+// runs as a job, which a larger profile requires.
+inline constexpr std::string_view kInteractive = "interactive";
+struct ProfileChoice {
+    std::string_view name, label, about;
+};
+inline constexpr std::array<ProfileChoice, 3> kProfiles{{
+    {"interactive", "Interactive", "the usual limits"},
+    {"background", "Background", "more code and render work"},
+    {"extended", "Extended", "Background, with items up to 300 s"},
+}};
+// A profile this build can run. A take may name a newer one.
+bool knownProfile(std::string_view name);
+// "Background" for a known profile, the saved name for any other.
+std::string profileLabel(std::string_view name);
 
 struct Sources {
     std::string input = "none", part = "none";
@@ -66,6 +84,11 @@ struct Draft : Content {
     std::shared_ptr<const model::AutomationItem> base;
     std::string recipeHash, midiHash;
     std::set<std::string> codeLanes;
+    // The limits the next check, preview and write use. An opened take
+    // starts from the profile saved with it (savedProfile, empty for a new
+    // score). Only the musician's choice changes it. Drawings and installed
+    // instruments are always interactive.
+    std::string profile = std::string(kInteractive), savedProfile;
     bool canKeep = false, keepEdits = false;
     bool pinned() const { return item || drawing || instrument; }
     double position = 0;
@@ -89,8 +112,19 @@ const model::MusicRecipe* recipe(const model::Session& s, model::Id id);
 using InstrumentCheck = std::function<bool(const Instrument&)>;
 bool valid(const Draft& d, const Song& song, const InstrumentCheck& matches);
 
+// The profile argument a request carries, if any. A check or preview never
+// inherits a saved profile, so it names a larger one. A write to an item
+// omits the saved profile, which the engine inherits, and names any other
+// choice explicitly. A mix preview, drawing or instrument stays interactive.
+enum class ProfileUse { Check, Preview, MixPreview, Write };
+std::optional<std::string> profileArgument(const Draft& d, ProfileUse use);
+// Why the editor will not write this draft as chosen: a take saved under a
+// profile this build cannot run, which only an explicit choice can replace.
+std::optional<std::string> profileRefusal(const Draft& d);
+
 // Drop every binding to the old target before using the code elsewhere.
 // Leaving the project or branch also forgets selectors that name its items.
+// The chosen profile goes with the code unless this build cannot run it.
 void moveToProject(Draft& d, std::uint64_t project, std::string_view branch);
 // Carry the sources to a reread draft, except saved copies that have gone.
 void keepSources(const Draft& from, Draft& next, const model::Session& s);

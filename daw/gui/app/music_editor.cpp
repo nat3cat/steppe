@@ -209,6 +209,11 @@ Result<MusicEditor::Draft> MusicEditor::read(const std::string& item) {
     }
     d.name = str(*result, "name");
     d.source = str(recipe, "source");
+    // An interactive recipe omits the member. A drawing always writes
+    // interactive; music.automate refuses one saved under another profile.
+    d.savedProfile =
+        recipe.find("profile") ? str(recipe, "profile") : std::string(music_draft::kInteractive);
+    if (!gesture) d.profile = d.savedProfile;
     if (recipe.find("input")) d.input = "saved:" + (gesture ? item : d.take->str());
     if (recipe.find("part")) d.part = "saved:" + (gesture ? item : d.take->str());
     d.length = number(recipe["length"].asDouble());
@@ -733,7 +738,10 @@ void MusicEditor::refresh() {
     const auto* blocked = gesture && checked_ && check_.blocked ? &*check_.blocked : nullptr;
     const bool varying = blocked && blocked->code == "music.cover";
     const bool writable = !blocked || (varying && cover_);
-    const bool mix = gesture || (!revising && mix_);
+    const bool mix = mixing();
+    // A mix preview keeps the interactive limits its arrangement uses.
+    const bool profiled =
+        music_draft::profileArgument(draft_, music_draft::ProfileUse::Preview).has_value();
     const bool playing = auditioning();
     const auto* track =
         draft_.track && !conflict_ ? app_.head().tracks.find(*draft_.track) : nullptr;
@@ -749,7 +757,8 @@ void MusicEditor::refresh() {
     w_.info->setText(
         conflict_ ? "Target"
                   : "Bar " + std::to_string(position.bar) + "." + std::to_string(position.beat) +
-                        (position.fraction > .0001 ? "+" + number(position.fraction, 2) : ""));
+                        (position.fraction > .0001 ? "+" + number(position.fraction, 2) : "") +
+                        profileInfo());
     const auto module = draft_.instrument && !conflict_
                             ? model::moduleOfFx(app_.head(), draft_.instrument->fx)
                             : std::nullopt;
@@ -843,7 +852,11 @@ void MusicEditor::refresh() {
     lanes_.showDrawing(drawing);
     w_.liveLabel->setText(gesture ? "Automation" : "Playable instrument");
     w_.mix->setOn(mix);
-    enable(*w_.mix, ready && !analysis && !gesture && !onlyKeys);
+    enable(*w_.mix, ready && !analysis && !gesture && !onlyKeys && !profiled);
+    w_.mix->hint.name =
+        profiled ? "In mix plays within interactive limits. Choose Interactive in Draft… to listen "
+                   "in the arrangement."
+                 : "Listen in the arrangement with effects, sends and the channel's instrument";
     if (checked_ && !voice_.empty()) {
         std::bitset<128> keys;
         const auto& maps = check_.instrumentKeys;
@@ -1203,13 +1216,19 @@ void MusicEditor::menu() {
     }
     items.push_back(entry("Keep code on a new track", [this] {
         Draft copy = draft_;
+        const auto before = copy.profile;
         music_draft::moveToProject(copy, app_.projectGeneration(), app_.versions().branch());
         copy.track.reset();
         if (conflict_ && range) copy.position = std::max(0., range().first);
         copy.dirty = true;
         copy.modified = false;
+        const bool dropped = copy.profile != before && !draft_.instrument;
         load(std::move(copy), true);
+        if (dropped)
+            status("This build cannot run the " + before +
+                   " profile. The new item uses interactive limits; choose others in Draft….");
     }));
+    if (!draft_.instrument) profileMenu(items);
     if (draft_.instrument) {
         const auto fx = draft_.instrument->fx;
         items.push_back(entry(
@@ -1243,11 +1262,70 @@ void MusicEditor::menu() {
             if (!next) return status(next.error().message);
             music_draft::adoptCode(draft_, *next, draft_.branch == app_.versions().branch(),
                                    app_.head());
+            const auto chosen = draft_.profile;
             load(std::move(*next), true);
+            if (chosen != draft_.profile)
+                status("The active take keeps its " + music_draft::profileLabel(draft_.profile) +
+                       " limits. Choose others in Draft… to write under " +
+                       music_draft::profileLabel(chosen) + ".");
         }));
     }
     items.push_back(entry("Discard and close", [this] { replace([this] { fresh(); }); }));
     popup(*w_.menu, std::move(items));
+}
+
+void MusicEditor::profileMenu(std::vector<ui::MenuItem>& items) {
+    ui::MenuItem rule;
+    rule.separator = true;
+    items.push_back(std::move(rule));
+    for (const auto& p : music_draft::kProfiles) {
+        auto option = entry("Limits: " + std::string(p.label) + " (" + std::string(p.about) + ")",
+                            [this, name = std::string(p.name)] { chooseProfile(name); });
+        option.checked = draft_.profile == p.name;
+        items.push_back(std::move(option));
+    }
+    // A newer build's profile stays shown, and stays chosen until replaced.
+    if (!music_draft::knownProfile(draft_.profile)) {
+        auto saved =
+            entry("Limits: " + draft_.profile + " (saved; not in this build)", [] {}, false);
+        saved.checked = true;
+        items.push_back(std::move(saved));
+    }
+}
+
+void MusicEditor::chooseProfile(std::string name) {
+    if (publishing() || draft_.env || draft_.instrument || name == draft_.profile) return;
+    stop();
+    draft_.profile = std::move(name);
+    ++revision_;
+    alert_.clear();
+    // The displayed check described other limits.
+    schedule(Clock::now());
+    const auto label = music_draft::profileLabel(draft_.profile);
+    std::string note = draft_.profile == music_draft::kInteractive
+                           ? "Interactive limits."
+                           : label + " limits. Checks, previews and writes run as background jobs.";
+    if (draft_.item && draft_.profile != draft_.savedProfile)
+        note += " The next take is written under them; the active take keeps " +
+                music_draft::profileLabel(draft_.savedProfile) + ".";
+    if (mix_ && draft_.profile != music_draft::kInteractive)
+        note += " In mix is paused: the arrangement plays within interactive limits.";
+    status(std::move(note));
+}
+
+std::string MusicEditor::profileInfo() const {
+    if (draft_.env || draft_.instrument) return {};
+    const bool changed = draft_.item && draft_.profile != draft_.savedProfile;
+    if (draft_.profile == music_draft::kInteractive && !changed) return {};
+    std::string info = "    ·    " + music_draft::profileLabel(draft_.profile) + " limits";
+    if (changed) info += " (saved " + music_draft::profileLabel(draft_.savedProfile) + ")";
+    return info;
+}
+
+bool MusicEditor::mixing() const {
+    if (draft_.env) return true;
+    return !draft_.instrument && mix_ &&
+           !music_draft::profileArgument(draft_, music_draft::ProfileUse::Preview);
 }
 
 void MusicEditor::voices() {
@@ -1589,6 +1667,11 @@ void MusicEditor::request(Request r) {
     if (draft_.instrument && checked_ && voice_.empty() && check_.instruments.size() > 1 &&
         (r.action == Action::Revise || (r.action == Action::Preview && !check_.events)))
         return refresh();
+    if (r.action == Action::Write)
+        if (auto refused = music_draft::profileRefusal(draft_)) {
+            alert_ = *refused;
+            return status(alert_);
+        }
     if (instrumentOnly()) {
         if (r.action == Action::Write) return;
         if (r.action == Action::Preview && r.key < 0) {
@@ -1685,8 +1768,18 @@ void MusicEditor::run(Request r) {
             }
         }
     }
-    const bool mix = r.action == Action::Preview && !r.event && r.key < 0 && !draft_.instrument &&
-                     (mix_ || draft_.env);
+    const bool mix = r.action == Action::Preview && !r.event && r.key < 0 && mixing();
+    {
+        using Use = music_draft::ProfileUse;
+        const auto use = r.action == Action::Check     ? std::optional{Use::Check}
+                         : r.action == Action::Write   ? std::optional{Use::Write}
+                         : r.action != Action::Preview ? std::nullopt
+                         : mix                         ? std::optional{Use::MixPreview}
+                                                       : std::optional{Use::Preview};
+        if (use)
+            if (auto profile = music_draft::profileArgument(draft_, *use))
+                args["profile"] = std::move(*profile);
+    }
     if (!draft_.env && !draft_.item && (r.action == Action::Write || mix)) {
         if (draft_.track)
             args["track"] = draft_.track->str();
@@ -1790,6 +1883,15 @@ void MusicEditor::fail(const Value& error, Action action) {
         if (action == Action::Check) w_.phrase->setScore({});
     }
     alert_ = text + (hint.empty() ? "" : "    " + hint);
+    const auto code = str(error, "code");
+    if ((code == "music.limit" || code == "music.length") && !draft_.env && !draft_.instrument &&
+        draft_.profile == music_draft::kInteractive &&
+        (action == Action::Check || action == Action::Preview || action == Action::Write))
+        alert_ += "    Larger limits are in Draft….";
+    else if (code == "music.busy")
+        alert_ = text + "    Other large scores are running. Try again shortly.";
+    else if (code == "music.profile" && !draft_.env && !draft_.instrument)
+        alert_ = text + "    Choose limits in Draft….";
     if (draft_.keepEdits && str(error, "code").starts_with("music.edits"))
         alert_ = text + "    Turn off Keep piano-roll edits to try the code alone.";
     status(alert_);
@@ -1851,9 +1953,16 @@ void MusicEditor::checked(const music_results::Check& report, const Value& raw) 
     w_.summary->setText((midi ? "MIDI    " : "Audio    ") + std::to_string(count) +
                         (count == 1 ? " note    " : " notes    ") + number(report.seconds, 4) +
                         " s");
+    // A larger-profile check also says whether a write under that profile
+    // renders the score. renderable and refusal keep describing interactive.
+    const bool profiled = report.profileRenderable.has_value();
+    const bool renderable = profiled ? *report.profileRenderable : report.renderable;
+    const auto budget =
+        profiled && report.profileRenderBudget ? *report.profileRenderBudget : report.renderBudget;
+    const auto limits = music_draft::profileLabel(draft_.profile);
     const double pct = 100 * static_cast<double>(report.nodeSamples) /
-                       static_cast<double>(std::max<std::int64_t>(report.renderBudget, 1));
-    w_.cost->setText(number(pct, 3) + "% of render budget");
+                       static_cast<double>(std::max<std::int64_t>(budget, 1));
+    w_.cost->setText(number(pct, 3) + "% of " + (profiled ? limits + " budget" : "render budget"));
     w_.cost->setTextColor(pct > 100 ? "meter-hot" : "");
     w_.cost->hint.name = "Cost by voice. Choose a voice to find its source.";
     if (midi && count == 0) {
@@ -1867,9 +1976,20 @@ void MusicEditor::checked(const music_results::Check& report, const Value& raw) 
             status(file_->voiceProgram == draft_.source
                        ? "Try a key, then choose Add phrase to hear it in a tune."
                        : "Try a key or make an instrument track. Add play() to write a phrase.");
-    } else if (!report.renderable)
+    } else if (!renderable && profiled && report.profileRefusal) {
+        const auto& why = *report.profileRefusal;
+        if (why.line && *why.line > 0) w_.code->setMarks({{*why.line, 1, why.message}});
+        status(limits + " limits cannot write this score. " + why.message +
+               (why.hint.empty() ? "" : "    " + why.hint));
+    } else if (!renderable)
         status(midi ? "Too large for preview. You can still write the MIDI notes."
-                    : "Over the render budget. Click the cost to find expensive voices.");
+               : draft_.instrument || draft_.profile != music_draft::kInteractive
+                   ? "Over the render budget. Click the cost to find expensive voices."
+                   : "Over the render budget. Click the cost to find expensive voices, or choose "
+                     "larger limits in Draft….");
+    else if (profiled && !report.renderable)
+        status(limits + " limits write this score as a background job. Interactive limits " +
+               "would not" + (report.refusal ? ": " + report.refusal->message : std::string(".")));
     else
         refresh();
     if (inspecting()) trace(true);
