@@ -181,8 +181,20 @@ class RackWindow {
     // runs as a job (async): the status bar shows its progress and a Stop
     // button, then what it caught, that it stopped or why it failed.
     void captureNotes(model::Id module, model::Id track, int bars);
-    // Its menus: a channel, then a length.
+    // Its menus: a channel, then a length; and Linked captures…
     void captureMenu(model::Id module, ui::Point at);
+    // The takes captures of `rack` keep linked (rack.capture.links, read
+    // when the menu opens; docs/specs/rack-link-editor.md): each says
+    // whether it is current, what changed, that its notes were edited by
+    // hand or what is missing. A current or changed one refreshes
+    // (refreshLink); edited, missing and unsupported ones are shown, not
+    // offered, so the window never discards hand edits.
+    void linksMenu(model::Id rack, ui::Point at);
+    // rack.capture.refresh {take, expect_hash, async}: renders the link
+    // again as a job, the same Stop and status line as a capture. Refused
+    // when the take's state no longer hashes to `stateHash` (the listing's).
+    void refreshLink(const std::string& take, const std::string& stateHash,
+                     std::optional<model::Id> track);
     // A Notes module's live MIDI input (`device`: None, Any or a device from
     // engine.inputs) and the track whose MIDI it plays (`source`: Home or a
     // channel), each `module.set`, null for the default (rack.md §2.2).
@@ -231,8 +243,9 @@ class RackWindow {
     // shown or not.
     struct Capturing {
         std::string job;
-        model::Id track;
-        std::string progress;  // "Capturing notes… 40 %"
+        std::optional<model::Id> track;  // none: a refreshed clip take
+        std::string progress;            // "Capturing notes… 40 %"
+        bool refresh = false;            // rack.capture.refresh, not rack.capture
     };
     std::optional<Capturing> capture_;
     ui::Button* stop_ = nullptr;

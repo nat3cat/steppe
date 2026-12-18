@@ -1917,6 +1917,7 @@ void RackWindow::captureNotes(model::Id module, model::Id track, int bars) {
     args["beats"] = beats;
     args["from_beat"] = from;
     args["async"] = true;
+    args["link"] = true;  // Linked captures… refreshes it (rack.md §7.4)
     auto r = exec("rack.capture", std::move(args));
     if (!r) return;
     const json::Value* job = r->find("job");
@@ -1934,7 +1935,7 @@ bool RackWindow::pollCapture() {
     if (state == "running") {
         const json::Value* progress = got->find("progress");
         const json::Value* fraction = progress ? progress->find("fraction") : nullptr;
-        std::string text = "Capturing notes\u2026";
+        std::string text = capture_->refresh ? "Refreshing notes\u2026" : "Capturing notes\u2026";
         if (fraction && fraction->isNumber() && fraction->asDouble() > 0)
             text += " " +
                     std::to_string(static_cast<int>(std::lround(fraction->asDouble() * 100))) +
@@ -1944,7 +1945,8 @@ bool RackWindow::pollCapture() {
         showCapture();
         return true;
     }
-    const model::Id track = capture_->track;
+    const std::optional<model::Id> track = capture_->track;
+    const bool refresh = capture_->refresh;
     capture_.reset();
     if (!got) {
         report(got.error());
@@ -1952,22 +1954,33 @@ bool RackWindow::pollCapture() {
         const json::Value* result = got->find("result");
         const json::Value* count = result ? result->find("notes") : nullptr;
         const int n = count && count->isNumber() ? static_cast<int>(count->asDouble()) : 0;
-        notice_ = n == 0 ? "No notes: the gate did not rise in those bars"
-                         : "Captured " + std::to_string(n) + (n == 1 ? " note" : " notes") +
-                               " to " + model::trackLabel(app_.head(), track);
+        const std::string notes = std::to_string(n) + (n == 1 ? " note" : " notes");
+        const std::string where = track && app_.head().tracks.contains(*track)
+                                      ? model::trackLabel(app_.head(), *track)
+                                      : std::string();
+        if (refresh)
+            notice_ = "Refreshed: " + notes + (where.empty() ? "" : " on " + where);
+        else
+            notice_ = n == 0 ? "No notes: the gate did not rise in those bars"
+                             : "Captured " + notes + " to " + where;
         noticeVersion_ = app_.head().version;
     } else if (state == "failed") {
         const json::Value* e = got->find("error");
         const std::string code = e ? str(*e, "code") : std::string();
         // The rack, the channel's items or the tempo changed while it
-        // rendered: nothing was added.
+        // rendered: nothing was added (or replaced).
         if (code == "rack.capture_stale")
-            report(Error(code, "The rack or the channel changed while capturing; capture again"));
+            report(Error(code, refresh ? "The rack or what it plays changed while refreshing; "
+                                         "refresh again"
+                                       : "The rack or the channel changed while capturing; "
+                                         "capture again"));
+        else if (code == "rack.capture_edited")
+            report(Error(code, "The notes were edited while refreshing; they were kept"));
         else
             report(Error(code, e ? str(*e, "message") : "The capture failed", "",
                          e ? str(*e, "hint") : std::string()));
     } else {
-        notice_ = "Capture stopped";
+        notice_ = refresh ? "Refresh stopped" : "Capture stopped";
         noticeVersion_ = app_.head().version;
     }
     showCapture();
@@ -2024,9 +2037,125 @@ void RackWindow::captureMenu(model::Id module, ui::Point at) {
              true, false, false, root().theme().trackColor(e.value->color)});
     }
     if (items.empty()) items.push_back({"No channels to capture to", "", {}, false});
+    if (const model::RackModule* m = s.modules.find(module)) {
+        items.push_back({"", "", {}, true, true});
+        items.push_back({"Linked captures\u2026", "",
+                         [this, rack = m->rack, at] { linksMenu(rack, at); }, !capture_});
+    }
     root().openPopup(
         ui::makeMenu("rack.capture.track", std::move(items), [this] { root().closePopup(); }),
         {at.x, at.y, 1, 1});
+}
+
+namespace {
+// A link's row in Linked captures…: where its take is, and what it says now.
+struct LinkRow {
+    std::string label, detail, take, stateHash;
+    std::optional<model::Id> track;
+    bool refreshable = false;
+};
+LinkRow linkRow(const model::Session& s, const json::Value& link) {
+    LinkRow row;
+    row.take = str(link, "take");
+    row.stateHash = str(link, "state_hash");
+    const std::string status = str(link, "status");
+    const auto track = model::Id::parse(str(link, "track"));
+    if (track && s.tracks.contains(*track)) row.track = *track;
+    const json::Value* position = link.find("position");
+    if (row.track && position && position->isNumber())
+        row.label = model::trackLabel(s, *row.track) + ", bar " +
+                    std::to_string(s.timeMap->barBeat(position->asDouble()).bar);
+    else if (link.find("clip"))
+        row.label = "Launcher clip";
+    else
+        row.label = "Take " + row.take;
+    // A take the item does not play is still listed, and refreshes.
+    if (const json::Value* active = link.find("active");
+        active && active->isBool() && !active->asBool())
+        row.label += " (inactive take)";
+    const std::string name = str(link, "name");
+    if (!name.empty()) row.label += ": " + name;
+    // Audio and CV links share the schema (ADR-0156); the build that
+    // renders them reads current or stale, and they refresh the same way.
+    const std::string kind = str(link, "kind");
+    if (!kind.empty() && kind != "midi") row.label += " [" + kind + "]";
+    if (status == "current") {
+        row.detail = "current";
+        row.refreshable = true;
+    } else if (status == "stale") {
+        std::string changed;
+        if (const json::Value* c = link.find("changed"); c && c->isArray())
+            for (const auto& what : c->asArray())
+                if (what.isString()) changed += (changed.empty() ? "" : ", ") + what.asString();
+        row.detail = changed.empty() ? "changed" : changed + " changed";
+        row.refreshable = true;
+    } else if (status == "edited") {
+        row.detail = "edited by hand";  // a refresh would discard the edits
+    } else if (status == "missing") {
+        row.detail = "missing: " + str(link, "missing");
+    } else if (status == "unsupported") {
+        row.detail = "not supported";
+    } else {
+        row.detail = status;
+    }
+    return row;
+}
+}  // namespace
+
+void RackWindow::linksMenu(model::Id rack, ui::Point at) {
+    auto args = json::Value::object({{"rack", rack.str()}});
+    auto r = exec("rack.capture.links", std::move(args));
+    if (!r) return;
+    const model::Session& s = app_.head();
+    std::vector<ui::MenuItem> items;
+    const json::Value* links = r->find("links");
+    bool edited = false;
+    if (links && links->isArray())
+        for (const auto& link : links->asArray()) {
+            if (!link.isObject()) continue;
+            LinkRow row = linkRow(s, link);
+            edited = edited || str(link, "status") == "edited";
+            items.push_back({row.label, row.detail,
+                             [this, take = row.take, hash = row.stateHash, track = row.track] {
+                                 refreshLink(take, hash, track);
+                             },
+                             row.refreshable && !capture_ && !row.stateHash.empty()});
+        }
+    if (items.empty()) items.push_back({"No linked captures of this rack", "", {}, false});
+    if (edited) {
+        items.push_back({"", "", {}, true, true});
+        items.push_back({"Edited takes keep their notes", "", {}, false});
+    }
+    root().openPopup(
+        ui::makeMenu("rack.capture.links", std::move(items), [this] { root().closePopup(); }),
+        {at.x, at.y, 1, 1});
+}
+
+void RackWindow::refreshLink(const std::string& take, const std::string& stateHash,
+                             std::optional<model::Id> track) {
+    if (capture_) return;
+    // Never discard_edits: an edited take is not offered, and one edited
+    // since the listing changes its state hash, so the refresh is refused.
+    auto args = json::Value::object({{"take", take}, {"expect_hash", stateHash}, {"async", true}});
+    auto r = dispatcher_.execute({"rack.capture.refresh", std::move(args), kOrigin});
+    if (!r) {
+        const std::string& code = r.error().code;
+        if (code == "rack.capture_stale")
+            report(Error(code,
+                         "The capture changed since it was listed; open Linked captures "
+                         "again"));
+        else if (code == "rack.capture_edited")
+            report(Error(code, "The notes were edited by hand; the refresh kept them"));
+        else
+            report(views::modulationRefusal(app_.head(), "rack.capture.refresh", r.error()));
+        return;
+    }
+    const json::Value* job = r->find("job");
+    if (!job || !job->isString()) return;
+    capture_ = Capturing{job->asString(), track, "Refreshing notes\u2026", true};
+    error_.clear();
+    notice_.clear();
+    showCapture();
 }
 
 void RackWindow::notesInputMenu(model::Id module, ui::Point at) {

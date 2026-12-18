@@ -2251,6 +2251,11 @@ struct JobGate {
         hold = true;
         entered = finished = false;
     }
+    // The next job is waited for afresh (not held).
+    void arm() {
+        std::lock_guard lock(mutex);
+        entered = finished = false;
+    }
     void release() {
         std::lock_guard lock(mutex);
         hold = false;
@@ -2397,6 +2402,160 @@ TEST_CASE("rack window: a sequencer's notes are captured to a track from its men
     CHECK(items() == 0);
     CHECK(statusText() == "The rack or the channel changed while capturing; capture again");
     f.snapshot("rack-capture-stale.png");
+}
+
+// docs/specs/rack-link-editor.md: a capture from the window keeps its link;
+// Linked captures… lists what each says now and refreshes on request, guarded
+// by the state hash it listed, and never discards notes edited by hand.
+TEST_CASE("rack window: linked captures are listed and refreshed from the capture menu") {
+    JobGate gate;
+    Fixture f(ui::Theme::dark(), {}, 1100, 560, [&](engine::AppOptions& o) { gate.configure(o); });
+    Unhold unhold{gate};
+    if (!f.ok) return;
+    const std::string rack = f.exec("rack.add", R"({"name":"Seq"})")["rack"].asString();
+    const std::string seq = f.add(rack, "sequencer", 40, 40);
+    const model::Id track = f.app->head().racks.find(*model::Id::parse(rack))->track;
+    const std::string trackLabel = model::trackLabel(f.app->head(), track);
+    f.open();
+    const auto statusText = [&] {
+        const ui::Node* status = f.r().find("rack.status");
+        REQUIRE(status);
+        return static_cast<const ui::Label*>(status)->text();
+    };
+    auto finish = [&] {
+        REQUIRE(gate.waitFinished());
+        f.dispatcher->flushJobEvents();
+        CHECK(f.racks->tick(std::chrono::steady_clock::now()));
+        f.frame();
+        CHECK_FALSE(f.racks->capturing());
+    };
+    // The links menu from `module`'s capture menu: its rows.
+    auto links = [&](const std::string& module) {
+        REQUIRE(f.moduleMenu(*model::Id::parse(module)));
+        REQUIRE(f.pick("rack.module.menu", "Capture notes to track"));
+        REQUIRE(f.pick("rack.capture.track", "Linked captures"));
+        const ui::Node* menu = f.r().find("rack.capture.links");
+        REQUIRE(menu);
+        const auto rows = ui::menuItems(*menu);
+        return std::vector<ui::MenuItem>(rows.begin(), rows.end());
+    };
+    auto close = [&] {
+        f.r().closePopups();
+        f.frame();
+    };
+    auto listed = [&] {
+        return f.exec("rack.capture.links", R"({"rack":")" + rack + R"("})")["links"];
+    };
+
+    // Nothing captured yet: the menu says so.
+    {
+        const auto rows = links(seq);
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0].label == "No linked captures of this rack");
+        CHECK_FALSE(rows[0].enabled);
+        close();
+    }
+    // A capture from the window is linked.
+    gate.arm();
+    REQUIRE(f.moduleMenu(*model::Id::parse(seq)));
+    REQUIRE(f.pick("rack.module.menu", "Capture notes to track"));
+    REQUIRE(f.pick("rack.capture.track", trackLabel));
+    REQUIRE(f.pick("rack.capture.length", "1 bar"));
+    finish();
+    REQUIRE(listed().size() == 1);
+    const std::string take = listed().asArray()[0]["take"].asString();
+    const std::string rowLabel = trackLabel + ", bar 1";
+    {
+        const auto rows = links(seq);
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0].label.rfind(rowLabel, 0) == 0);
+        CHECK(rows[0].shortcut == "current");
+        CHECK(rows[0].enabled);
+        close();
+    }
+    // The rack changes: the link says what changed and still refreshes; nothing
+    // renders until it is picked.
+    const auto sourceOf = [&] {
+        const model::Take* t = f.app->head().takes.find(*model::Id::parse(take));
+        REQUIRE(t);
+        REQUIRE(t->source);
+        return *t->source;
+    };
+    const model::Id before = sourceOf();
+    f.add(rack, "vca", 400, 40);
+    f.frame();
+    CHECK(sourceOf() == before);
+    CHECK(listed().asArray()[0]["status"].asString() == "stale");
+    {
+        const auto rows = links(seq);
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0].shortcut == "rack changed");
+        CHECK(rows[0].enabled);
+    }
+    const auto steps = f.steps();
+    gate.arm();
+    REQUIRE(f.pick("rack.capture.links", rowLabel));
+    CHECK(f.racks->capturing());
+    CHECK(statusText().find("Refreshing notes\u2026") != std::string::npos);
+    CHECK(f.r().find("rack.capture.stop")->visible);
+    finish();
+    CHECK(statusText().find("Refreshed: 16 notes on " + trackLabel) != std::string::npos);
+    CHECK(sourceOf() != before);
+    CHECK(listed().asArray()[0]["status"].asString() == "current");
+    CHECK(listed().asArray()[0]["take"].asString() == take);  // the same take, a new source
+    CHECK(f.steps() == steps + 1);                            // one undo step
+
+    // Listed, then changed before the pick: the refresh is refused by the hash
+    // it listed and nothing renders.
+    {
+        const auto rows = links(seq);
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0].shortcut == "current");
+    }
+    f.add(rack, "vca", 400, 300);
+    f.frame();  // the menu stays open
+    const model::Id unchanged = sourceOf();
+    REQUIRE(f.pick("rack.capture.links", rowLabel));
+    CHECK_FALSE(f.racks->capturing());
+    CHECK(sourceOf() == unchanged);
+    CHECK(statusText() == "The capture changed since it was listed; open Linked captures again");
+
+    // Notes edited by hand: listed, not offered, and kept.
+    {
+        auto tx = f.app->beginTransaction(kTest, "Hand edit");
+        REQUIRE(tx);
+        f.app->txn().modify<model::MidiSource>(
+            unchanged, [](model::MidiSource& m) { m.sequence.notes[0].pitch = 72; });
+        REQUIRE(f.app->commitTransaction(*tx));
+    }
+    f.frame();
+    CHECK(listed().asArray()[0]["status"].asString() == "edited");
+    {
+        const auto rows = links(seq);
+        REQUIRE(rows.size() == 3);
+        CHECK(rows[0].shortcut == "edited by hand");
+        CHECK_FALSE(rows[0].enabled);
+        CHECK(rows[2].label == "Edited takes keep their notes");
+        CHECK_FALSE(f.pick("rack.capture.links", rowLabel));
+        close();
+    }
+    CHECK(sourceOf() == unchanged);
+    CHECK(f.app->head().midi.find(unchanged)->sequence.notes[0].pitch == 72);
+
+    // Undo the edit, then remove the module it captured: missing, not offered;
+    // the menu is reached from a new module in its place.
+    f.exec("history.undo", "{}");
+    CHECK(listed().asArray()[0]["status"].asString() == "stale");
+    f.exec("module.remove", R"({"module":")" + seq + R"("})");
+    const std::string other = f.add(rack, "sequencer", 40, 40);
+    f.frame();
+    {
+        const auto rows = links(other);
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0].shortcut.rfind("missing: ", 0) == 0);
+        CHECK_FALSE(rows[0].enabled);
+        close();
+    }
 }
 
 TEST_CASE("rack window: Tidy up lays out the rack, or the selection, in one undo step") {
