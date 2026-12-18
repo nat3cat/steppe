@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (c) 2026 Supple Audio
 """Independent NumPy replay of cloud.lua and freeze.lua.
 
 Written from the contracts in docs/specs/music-buffers.md and

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
+-- Copyright (c) 2026 Supple Audio
 -- Brief: the grain cloud with b:read and a list mix (every grain alive at once).
 -- 46.1 M units, 80.8 MiB peak. With N = 3600 over 48 s it passes 128 MiB.
 -- Shared grain schedule: deterministic so NumPy can replay it exactly.

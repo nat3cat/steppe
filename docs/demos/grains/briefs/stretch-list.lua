@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
+-- Copyright (c) 2026 Supple Audio
 -- Brief: freeze.lua built the earlier way, as a list of every output frame
 -- handed to buffer.istft at the end. Same values as freeze.lua (before its
 -- normalize); about three times the peak memory.

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
+-- Copyright (c) 2026 Supple Audio
 -- Brief: the grain cloud with linear buffer.interp per grain and a list mix.
 -- 100.6 M units, 95.9 MiB peak; matches numpy.interp.
 -- Shared grain schedule: deterministic so NumPy can replay it exactly.

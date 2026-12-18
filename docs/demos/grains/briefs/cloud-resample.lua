@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
+-- Copyright (c) 2026 Supple Audio
 -- Brief: the grain cloud with resample per grain (before b:read).
 -- Stops with music.limit (work) at about grain 670 of 900.
 -- Shared grain schedule: deterministic so NumPy can replay it exactly.

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
+-- Copyright (c) 2026 Supple Audio
 -- Held breath: a recording read through its spectrum along a curve. It
 -- plays at its own pace, slows to a standstill, holds one moment as a
 -- drone, then drifts on at a fraction of the speed.

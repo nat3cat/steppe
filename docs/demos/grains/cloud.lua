@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
+-- Copyright (c) 2026 Supple Audio
 -- Pollen over a voice: 900 pitched grains drift through a recording in
 -- twelve seconds, spread across the stereo field.
 --
