@@ -75,7 +75,7 @@ TEST_CASE("music delay reset: the large pool keeps memory through a reset and pl
         std::string diagnostics;
         for (const auto& d : compiled.diagnostics) diagnostics += d.code + ": " + d.message + "\n";
         INFO(diagnostics);
-        REQUIRE(compiled.program);
+        REQUIRE(static_cast<bool>(compiled.program));
         const auto& code = compiled.program;
         JitRunner run(code, rate), image(code, rate), fresh(code, rate);
         run.prepare();
