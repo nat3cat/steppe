@@ -1029,7 +1029,7 @@ routes: sd_1 tr_2 → tr_6 ch 1/2→3/4 pre-fader −6 dB (sidechain)
 markers: mk_1 "Verse" bar 1 · regions: rg_1 "Chorus" bars 9–17
 ```
 
-## 5. Project file (`supple.project/2.27`)
+## 5. Project file (`supple.project/2.28`)
 
 ### 5.1 Shape
 
@@ -1060,8 +1060,11 @@ when omitted from a captured part, and remembers a control adjustment
 when a new default equals the player's setting. Schema 2.27 remembers
 which audio item supplied a score's recording (ADR-0138). Older
 recordings keep their original ranges without a source hint.
+Schema 2.28 stores a non-interactive music recipe's `profile` (ADR-0154).
+An absent profile means interactive. Unknown names survive a save. Their
+audio still plays, and regeneration needs a supported profile.
 
-The loader accepts 1.x and 2.x documents and saves the current schema (2.27,
+The loader accepts 1.x and 2.x documents and saves the current schema (2.28,
 §5). Migration allocates child channel IDs in track-ID order, inserts each
 child first, and moves the source items and record/input FX there while
 keeping user inserts on the buss. Hardware/MIDI record routes follow the new

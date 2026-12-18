@@ -127,7 +127,7 @@ three fields.
   published, or the copies a revision holds until it commits. An Extended
   take at the frame cap holds about 440 MiB of float samples and the same
   again as WAV while it is published.
-- The editor and the generated command reference are not updated here.
+- The [music editor](music-profile-editor.md) exposes the profile in Draft.
 - Live voices, instruments, traces and drawings remain interactive.
 - A build before 2.28 opens a 2.28 project with a newer-minor warning and
   ignores the member. Regenerating such a take there uses interactive limits
