@@ -1106,3 +1106,365 @@ TEST_CASE("buffer: the guide's mixing example builds a minute within its budgets
     }
     CHECK(music::detail::liveBufferBytes() == 0);
 }
+
+// ---------------------------------------------------------------------------
+// Grains and streamed spectra (docs/specs/music-grains.md)
+
+namespace {
+// Catmull-Rom written from its definition, with zeros outside the buffer.
+double catmull(const std::vector<double>& v, double frame) {
+    if (frame < 0 || frame >= double(v.size())) return 0;
+    const auto i = static_cast<std::size_t>(frame);
+    const double t = frame - double(i);
+    const auto at = [&](std::ptrdiff_t k) {
+        const auto j = static_cast<std::ptrdiff_t>(i) + k;
+        return j < 0 || j >= static_cast<std::ptrdiff_t>(v.size()) ? 0. : v[std::size_t(j)];
+    };
+    const double p0 = at(-1), p1 = at(0), p2 = at(1), p3 = at(2);
+    return 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t +
+                  (3 * p1 - p0 - 3 * p2 + p3) * t * t * t);
+}
+}  // namespace
+
+TEST_CASE("buffer: read gives Catmull-Rom values at fractional positions, as play would") {
+    Rig r;
+    const auto out = r.report(R"(
+        local b = buffer.array({0.5, -1, 2, 0.25, 3}):with_rate(10)
+        report("v", b:table())
+        local at = buffer.array({-0.05, 0, 0.1, 0.13, 0.25, 0.37, 0.4, 0.45, 0.4999, 0.5, 7})
+        report("at", at:table())
+        local got = b:read(at)
+        report("got", got:table())
+        report("rate", got:rate(), #got)
+        report("one", b:read(0.13), b:read(-1), b:read(1e300))
+    )");
+    const auto v = field(out, "v");
+    const auto at = field(out, "at");
+    const auto got = field(out, "got");
+    REQUIRE(got.size() == at.size());
+    for (std::size_t i = 0; i < at.size(); ++i)
+        CHECK(got[i] == doctest::Approx(catmull(v, at[i] * 10)).epsilon(1e-12));
+    CHECK(got[1] == .5);  // whole positions return the value itself
+    CHECK(got[2] == -1);
+    CHECK(got[0] == 0);  // before the start and from #b / rate on: silence
+    CHECK(got[9] == 0);
+    CHECK(got[10] == 0);
+    close(field(out, "rate"), {48000, 11});  // the positions' rate and length
+    close(field(out, "one"), {catmull(v, 1.3), 0, 0});
+
+    // The same positions played and read agree sample for sample.
+    r.context.inspectOnly = false;
+    {
+        const auto program = r.program(R"(
+        local b = buffer.normal(3000, 9)
+        emit(b:play(t * 0.731 + 0.0005), 0, beat_at(0.04), 1)
+        report("read", b:read(buffer.time(0.04) * 0.731 + 0.0005):table())
+    )");
+        const auto expected = field(program.score().report, "read");
+        const auto audio = requireValue(music::render(program));
+        REQUIRE(expected.size() == 1920);
+        // The renderer fades the last 2 ms of a note; compare before that.
+        for (std::size_t i = 0; i < 1800; ++i)
+            CHECK(static_cast<double>(audio.channels[0][i]) ==
+                  doctest::Approx(static_cast<double>(static_cast<float>(expected[i]))));
+    }
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+TEST_CASE("buffer: a pitched grain from read matches an independent reading") {
+    Rig r;
+    std::vector<float> mono(4800);
+    for (std::size_t i = 0; i < mono.size(); ++i)
+        mono[i] = static_cast<float>(std::sin(2 * kPi * 330 * double(i) / 48000) *
+                                     (0.5 + 0.5 * std::cos(double(i) / 700)));
+    r.context.input = recording(48000, mono);
+    const auto out = r.report(R"(
+        local x = buffer.input(0)
+        local times = buffer.time(0.02)
+        local g = x:read(times * 1.5 + 0.01) * buffer.hann(#times)
+        report("g", g:table())
+    )");
+    const auto g = field(out, "g");
+    REQUIRE(g.size() == 960);
+    std::vector<double> source(mono.begin(), mono.end());
+    for (std::size_t j = 0; j < g.size(); ++j) {
+        const double window = 0.5 - 0.5 * std::cos(2 * kPi * double(j) / 959);
+        const double position = (double(j) / 48000 * 1.5 + 0.01) * 48000;
+        CHECK(g[j] ==
+              doctest::Approx(catmull(source, position) * window).epsilon(1e-9).scale(1e-12));
+    }
+}
+
+TEST_CASE("buffer: a streamed mix equals the list form and checks every part") {
+    Rig r;
+    const auto out = r.report(R"(
+        local a, b = buffer.linspace(1, 2, 5), buffer.array({-1, 3})
+        local parts = {{a, 2, 0.5}, {b, -1}, {a, 8, -2}, {b, 9}}
+        report("list", buffer.mix(10, parts):table())
+        local s = buffer.mix(10, 4, function(i) return parts[i][1], parts[i][2], parts[i][3] end)
+        report("stream", s:table())
+        report("skip", buffer.mix(4, 3, function(i) if i == 2 then return nil end return b, i end):table())
+        report("none", buffer.mix(3, 0, function() error("not called") end):table())
+        report("silent rate", buffer.mix(3, 0, function() end):rate())
+        local slow = buffer.ones(2):with_rate(100)
+        report("rate", buffer.mix(4, 1, function() return slow, 1 end):rate(),
+               buffer.mix(4, 1, function() return slow, 1 end, 100):rate())
+    )");
+    close(field(out, "stream"), field(out, "list"));
+    close(field(out, "list"), {3, 0, .5, .625, .75, .875, 1, 0, -2, -3.5});
+    close(field(out, "skip"), {0, -1, 3, -1});
+    close(field(out, "none"), {0, 0, 0});
+    CHECK(reportScalar(out, "silent rate") == 48000);
+    close(field(out, "rate"), {100, 100});
+
+    struct Case {
+        const char* source;
+        const char* code;
+        const char* text;
+    };
+    const Case cases[] = {
+        {"local x = buffer.mix(4, 2, function(i) return i end)", "music.buffer",
+         "buffer.mix part 1 needs a buffer"},
+        {"local x = buffer.mix(4, 2, function(i) if i == 2 then return {} end return "
+         "buffer.ones(1), 0 end)",
+         "music.buffer", "buffer.mix part 2 needs a buffer"},
+        {"local x = buffer.mix(4, 1, function() return buffer.ones(1), 0.5 end)", "music.buffer",
+         "whole frame"},
+        {"local x = buffer.mix(4, 1, function() return buffer.ones(1), 0, 'loud' end)",
+         "music.buffer", "finite gain"},
+        {"local x = buffer.mix(4, 1, function() return buffer.rfft(buffer.ones(16)), 0 end)",
+         "music.buffer", "complex bins"},
+        {"local x = buffer.mix(4, 2, function(i) return buffer.ones(1):with_rate(1000 * i), 0 end)",
+         "music.buffer", "part 2 has rate 2000 Hz, not 1000 Hz"},
+        {"local x = buffer.mix(4, 1, function() return buffer.ones(1), 0 end, 100)", "music.buffer",
+         "not 100 Hz"},
+        {"local x = buffer.mix(4, 1.5, function() end)", "music.arguments", "count"},
+        {"local x = buffer.mix(4, 2, 'f')", "music.arguments", "function"},
+        {"local x = buffer.mix(4, 1, function() return buffer.full(1, 1e308), 0, 1e308 end)",
+         "music.buffer", "non-finite"},
+        {"local x = buffer.mix(4, 3, function(i)\n  if i == 3 then error('grain failed') end\n  "
+         "return buffer.ones(1), 0\nend)",
+         "music.score", "grain failed"},
+    };
+    for (const auto& c : cases) {
+        CAPTURE(c.source);
+        const auto e = r.error(c.source);
+        CHECK(e.message.find(c.text) != std::string::npos);
+        if (std::string_view(c.code) != "music.score") CHECK(e.code == c.code);
+        CHECK(music::detail::liveBufferBytes() == 0);
+    }
+}
+
+TEST_CASE("buffer: a streamed istft equals the list form and checks every frame") {
+    Rig r;
+    const auto out = r.report(R"(
+        local x = buffer.normal(3000, 4)
+        local frames = buffer.stft(x, 256, 64)
+        local list = buffer.istft(frames, 64, #x)
+        local calls = 0
+        local stream = buffer.istft(#frames, 64, function(k) calls = calls + 1; return frames[k] end, #x)
+        report("same", (list - stream):peak(), (stream - x):peak(), calls, #stream)
+        report("default", #buffer.istft(#frames, 64, function(k) return frames[k] end))
+    )");
+    const auto same = field(out, "same");
+    CHECK(same[0] == 0);  // bit for bit
+    CHECK(same[1] < 1e-12);
+    CHECK(same[2] == 48);
+    CHECK(same[3] == 3000);
+    CHECK(reportScalar(out, "default") == 47 * 64);
+
+    struct Case {
+        const char* source;
+        const char* code;
+        const char* text;
+    };
+    const char* frames = "local F = buffer.stft(buffer.normal(1000, 1), 64, 16)\n";
+    const Case cases[] = {
+        {"local y = buffer.istft(4, 16, function(k) return buffer.ones(33) end)", "music.buffer",
+         "frame 1 is not complex bins"},
+        {"local y = buffer.istft(4, 16, function(k) if k == 3 then return 1 end return F[k] end)",
+         "music.buffer", "frame 3 is not complex bins"},
+        {"local G = buffer.stft(buffer.normal(1000, 1), 128, 16)\n"
+         "local y = buffer.istft(4, 16, function(k) return k == 2 and G[1] or F[k] end)",
+         "music.buffer", "frame 2 has 65 bins at 48000 Hz; the first had 33 at 48000 Hz"},
+        {"local y = buffer.istft(4, 16, function(k) return k == 4 and F[k]:with_rate(100) or F[k] "
+         "end)",
+         "music.buffer", "frame 4 has 33 bins at 100 Hz"},
+        {"local y = buffer.istft(1, 16, function(k) return F[k] end)", "music.arguments",
+         "2 to 1048576"},
+        {"local y = buffer.istft(4, 40, function(k) return F[k] end)", "music.arguments", "hop"},
+        {"local y = buffer.istft(4, 16, function(k) return F[k] end, 49)", "music.arguments",
+         "last centre"},
+        {"local y = buffer.istft(4, 16, function(k) return buffer.rfft(buffer.ones(8)) end)",
+         "music.buffer", "too short"},
+        {"local y = buffer.istft(4e6, 16, function(k) return F[1] end)", "music.arguments",
+         "1048576"},
+        {"local y = buffer.istft(300000, 16, function(k) return F[1] end)", "music.limit",
+         "work limit"},
+    };
+    for (const auto& c : cases) {
+        CAPTURE(c.source);
+        const auto e = r.error(std::string(frames) + c.source);
+        CHECK(e.code == c.code);
+        CHECK(e.message.find(c.text) != std::string::npos);
+        CHECK(music::detail::liveBufferBytes() == 0);
+    }
+}
+
+TEST_CASE("buffer: streamed parts need the memory of one part, not of all of them") {
+    Rig r;
+    // 1000 half-second grains are 192 MB of values: past 128 MiB as a list,
+    // and a few MiB streamed.
+    constexpr auto kList = R"(
+        local x = buffer.normal(48000, 2)
+        local times = buffer.time(0.5)
+        local places = {}
+        for i = 1, 1000 do
+            places[i] = {x:read(times * (1 + i % 3 * 0.25) + i % 7 * 0.05), (i - 1) * 2400, 0.01}
+        end
+        report("n", #buffer.mix(48000 * 50, places))
+    )";
+    auto e = r.error(kList);
+    CHECK(e.code == "music.limit");
+    CHECK(e.message.find("128 MiB") != std::string::npos);
+    CHECK(music::detail::liveBufferBytes() == 0);
+    const auto p = r.program(R"(
+        local x = buffer.normal(48000, 2)
+        local times = buffer.time(0.5)
+        local y = buffer.mix(48000 * 50, 1000, function(i)
+            return x:read(times * (1 + i % 3 * 0.25) + i % 7 * 0.05), (i - 1) * 2400, 0.01
+        end)
+        report("n", #y)
+    )");
+    CHECK(reportScalar(p.score().report, "n") == 2400000);
+    const auto& stats = p.score().bufferStats;
+    // The result (19.2 MB) and the source dominate; garbage parts are
+    // collected as they go rather than at the limit.
+    CHECK(stats.peakBytes < 64u << 20);
+    CHECK(stats.collections == 0);
+    // 16 per part plus the frames written, the result and each grain's reads.
+    CHECK(stats.work > 1000 * (16 + 24000 + 4 * 24000));
+    CHECK(music::detail::liveBufferBytes() == 0);
+
+    // A 6000-frame stretch keeps no list of frames.
+    const auto s = r.program(R"(
+        local F = buffer.stft(buffer.normal(48000, 3), 1024, 256)
+        local y = buffer.istft(6000, 256, function(k) return F[k % #F + 1] * 0.5 end)
+        report("seconds", y:seconds())
+    )");
+    CHECK(reportScalar(s.score().report, "seconds") == doctest::Approx(5999 * 256 / 48000.));
+    CHECK(s.score().bufferStats.peakBytes < 40u << 20);  // 6000 frames are 49 MB
+    CHECK(music::detail::liveBufferBytes() == 0);
+}
+
+TEST_CASE("buffer: cancellation stops a streamed mix or istft between parts") {
+    Rig r;
+    // Each part is one prepared buffer: no buffer work happens inside the
+    // function, so only the checks between parts can see the request.
+    for (const char* source : {
+             R"(local g = buffer.ones(100)
+                local y = buffer.mix(1000000, 100000, function(i) return g, i end))",
+             R"(local F = buffer.stft(buffer.ones(1000), 64, 16)
+                local y = buffer.istft(200000, 16, function(k) return F[1] end))",
+         }) {
+        CAPTURE(source);
+        int calls = 0;
+        const std::function<bool()> stop = [&] { return ++calls > 40; };
+        const auto e = requireError(music::compile(source, r.context, stop));
+        CHECK(e.code == "job.cancelled");
+        CHECK(music::detail::liveBufferBytes() == 0);
+    }
+}
+
+// The grain and freeze examples of skill/guides/music-buffers.md, verbatim.
+constexpr auto kGrainCloud =
+    R"(-- 900 grains in 12 seconds, drifting through the recording in a chord.
+local x = buffer.input(0)
+local sr = x:rate()
+local times = buffer.time(0.09, sr)              -- 90 ms of read times
+local window = buffer.hann(#times):with_rate(sr)
+local n = math.floor(12 * sr)
+local semis = {0, 7, 12, -12, 19}
+local cloud = buffer.mix(n, 900, function(i)
+    local from = (0.1 + 0.8 * i / 900) * x:seconds() + (rand() - 0.5) * 0.25
+    local ratio = 2 ^ (semis[i % 5 + 1] / 12)
+    local at = math.floor((i - 1) / 900 * (n - #times) + (rand() - 0.5) * 0.02 * sr)
+    return x:read(times * ratio + from) * window, at, 0.12 + 0.08 * rand()
+end)
+report("cloud", cloud:info())
+emit(cloud:play(t), 0, beat_at(cloud:seconds()), 1)
+)";
+constexpr auto kDriftingFreeze =
+    R"(local x = buffer.input(0, 0, 4)                  -- at most four seconds
+local size, hop = 2048, 512
+local F = buffer.stft(x, size, hop)
+local mags, steps = {}, {}
+for j = 1, #F do mags[j] = F[j]:abs() end
+for j = 1, #F - 1 do steps[j] = F[j + 1]:angle() - F[j]:angle() end
+local frames = math.floor(12 * x:rate() / hop)   -- twelve seconds out
+local knots = buffer.array({0, 0.15, 0.4, 0.75, 1})
+local places = buffer.array({0, 0.3, 0.45, 0.45, 0.9})
+local phase = F[1]:angle()
+local y = buffer.istft(frames, hop, function(k)
+    local p = 1 + buffer.interp((k - 1) / (frames - 1), knots, places) * (#F - 2)
+    local j = math.floor(p)
+    local f = p - j
+    local frame = buffer.polar(mags[j] * (1 - f) + mags[j + 1] * f, phase)
+    phase = phase + steps[j]
+    return frame
+end)
+report("freeze", y:info())
+emit(y:play(t), 0, beat_at(y:seconds()), 1)
+)";
+
+TEST_CASE("buffer: the guide's grain cloud and freeze run over a recording at either rate") {
+    for (const double rate : {44100., 48000.}) {
+        CAPTURE(rate);
+        Rig r;
+        r.context.inspectOnly = false;
+        r.context.length = 26;  // 13 s at 120 BPM
+        std::vector<float> mono(static_cast<std::size_t>(3 * rate));
+        for (std::size_t i = 0; i < mono.size(); ++i) {
+            const double s = double(i) / rate;
+            mono[i] = static_cast<float>(0.5 * std::sin(2 * kPi * 220 * s) * std::exp(-s) +
+                                         0.2 * std::sin(2 * kPi * 1320 * s));
+        }
+        r.context.input = recording(rate, mono);
+        {
+            const auto program = r.program(kGrainCloud);
+            const auto& cloud = *program.score().report.find("cloud");
+            CHECK(num(*cloud.find("length")) == std::floor(12 * rate));
+            CHECK(num(*cloud.find("rate")) == rate);
+            CHECK(num(*cloud.find("rms")) > 0.01);
+            const auto& stats = program.score().bufferStats;
+            CHECK(stats.work < music::kBufferWork / 8);
+            CHECK(stats.peakBytes < 32u << 20);
+            // What plays is the cloud itself.
+            const auto audio = requireValue(music::render(program));
+            double squares = 0;
+            for (std::size_t i = 0; i < 575000; ++i)
+                squares += double(audio.channels[0][i]) * double(audio.channels[0][i]);
+            CHECK(std::sqrt(squares / 575000) ==
+                  doctest::Approx(num(*cloud.find("rms"))).epsilon(0.05));
+        }
+        {
+            const auto program = r.program(kDriftingFreeze);
+            const auto& freeze = *program.score().report.find("freeze");
+            CHECK(num(*freeze.find("seconds")) == doctest::Approx(12).epsilon(0.002));
+            CHECK(num(*freeze.find("rms")) > 0.05);
+            const auto& stats = program.score().bufferStats;
+            CHECK(stats.work < music::kBufferWork / 2);
+            CHECK(stats.peakBytes < 48u << 20);
+            const auto audio = requireValue(music::render(program));
+            // Held on one moment (4.8 s to 9 s), the steady 1320 Hz partial
+            // keeps its level; the decaying 220 Hz one stays where it was.
+            CHECK(tone(audio.channels[0], 264000, 408000, 1320, 48000) ==
+                  doctest::Approx(0.1).epsilon(0.1));
+            const double held = tone(audio.channels[0], 264000, 336000, 220, 48000);
+            CHECK(
+                held ==
+                doctest::Approx(tone(audio.channels[0], 336000, 408000, 220, 48000)).epsilon(0.05));
+        }
+        CHECK(music::detail::liveBufferBytes() == 0);
+    }
+}

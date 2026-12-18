@@ -1067,19 +1067,120 @@ int concat(lua_State* L) {
     });
 }
 
+// One part of an overlap-add: a buffer, its gain and the frames of the
+// result it writes.
+struct Place {
+    const BufferData* data;
+    double at, gain;
+    std::size_t from, to;
+};
+constexpr const char* kMixShape =
+    "write each entry as {b, at} or {b, at, gain}, with at in "
+    "frames from 0, e.g. math.floor(seconds * sample_rate)";
+constexpr const char* kPartShape =
+    "return b, at [, gain] from the function, with at in frames from 0, or nil to skip a part";
+constexpr const char* kMixOverflow =
+    "the sum overflowed: lower the gains or normalize the parts first";
+
+// Checks the buffer, start and gain at three stack slots. The first part
+// fixes `rate` when it is still 0; `total` is the result's length.
+Place readPlace(lua_State* L, int slot, const std::string& label, const char* shape, double& rate,
+                double total) {
+    const auto* d = toBuffer(L, slot);
+    const double at = lua_type(L, slot + 1) == LUA_TNUMBER ? lua_tonumber(L, slot + 1) : 0.5;
+    const bool gainNumber = lua_isnil(L, slot + 2) || lua_type(L, slot + 2) == LUA_TNUMBER;
+    const double gain = lua_isnil(L, slot + 2) ? 1 : lua_tonumber(L, slot + 2);
+    if (!d) misuse(L, label + " needs a buffer first", shape);
+    if (d->complex)
+        misuse(L, label + " holds complex bins",
+               "mix real buffers; turn bins back into samples with buffer.irfft first");
+    if (at != std::floor(at) || std::abs(at) > kMaxValues)
+        misuse(L, label + " needs a whole frame position 'at'", shape);
+    if (!gainNumber || !std::isfinite(gain)) misuse(L, label + " needs a finite gain", shape);
+    if (rate == 0) rate = d->rate;
+    if (d->rate != rate)
+        misuse(L, label + " has rate " + show(d->rate) + " Hz, not " + show(rate) + " Hz",
+               "resample it with b:resample(rate) or relabel it with b:with_rate(rate)");
+    const double from = std::clamp(at, 0., total);
+    const double to = std::clamp(at + static_cast<double>(d->size()), 0., total);
+    return {d, at, gain, static_cast<std::size_t>(from), static_cast<std::size_t>(to)};
+}
+
+// out[from:to] += gain * part, checking for cancellation as it goes.
+void addPlace(std::vector<double>& out, const Place& p, Pacer& pace) {
+    const auto offset = static_cast<std::ptrdiff_t>(p.at);
+    pace.step(1);
+    for (std::size_t from = p.from; from < p.to;) {
+        const auto to = std::min(p.to, from + kCancelWork);
+        for (std::size_t i = from; i < to; ++i)
+            out[i] +=
+                p.gain *
+                p.data->values[static_cast<std::size_t>(static_cast<std::ptrdiff_t>(i) - offset)];
+        pace.step(to - from);
+        from = to;
+    }
+}
+
+// Lets Lua's collector catch up with the native bytes of a part that has
+// just become garbage. Lua sees only a small handle per buffer, so without
+// this a long stream of parts piles up until the memory limit forces a
+// full collection. Collection timing never changes a result.
+void releasePart(lua_State* L, std::size_t bytes) {
+    lua_gc(L, LUA_GCSTEP, static_cast<int>(std::min<std::size_t>(bytes / 1024, 1 << 20)));
+}
+
+// buffer.mix(length, count, fn [, rate]): the same overlap-add, with part i
+// returned by fn(i) as b, at [, gain] (nil skips it). Only the result and
+// the current part need to be alive, so a cloud of any number of grains fits
+// in the memory of one grain.
+int mixStream(lua_State* L, std::size_t length) {
+    arity(L, 3, 4, "use buffer.mix(length, count, function(i) return b, at, gain end [, rate])");
+    const auto parts = count(L, 2, 0, kMaxValues, "use a whole count of parts from 0");
+    luaL_checktype(L, 3, LUA_TFUNCTION);
+    double rate = lua_isnoneornil(L, 4) ? 0 : rateArgument(L, 4);
+    const double total = static_cast<double>(length);
+    admitBuffer(L, total, 8 * total);
+    return produceBuffer(
+        L, "buffer.mix",
+        [&] {
+            // The rate is settled by the first part; the bytes are live from
+            // here on, so every allocation inside fn sees them.
+            auto out = make(L, length, rate);
+            Pacer pace(L);
+            for (std::size_t i = 1; i <= parts; ++i) {
+                lua_pushvalue(L, 3);
+                lua_pushinteger(L, static_cast<lua_Integer>(i));
+                lua_call(L, 1, 3);
+                const int slot = lua_gettop(L) - 2;
+                if (lua_isnil(L, slot)) {
+                    lua_pop(L, 3);
+                    admitBuffer(L, 0, 0);
+                    continue;
+                }
+                const auto label = "buffer.mix part " + std::to_string(i);
+                const auto place = readPlace(L, slot, label, kPartShape, rate, total);
+                // 16 per part and the frames it writes, as for a list entry.
+                admitBuffer(L, static_cast<double>(place.to - place.from), 0);
+                addPlace(out->values, place, pace);
+                const auto bytes = place.data->bytes;
+                lua_pop(L, 3);
+                releasePart(L, bytes);
+            }
+            out->rate = rate == 0 ? sampleRate(L) : rate;
+            return out;
+        },
+        kMixOverflow);
+}
+
 // Overlap-add: a buffer of `length` zeros with each placed buffer, times its
 // gain, added from frame `at` (0 is the start). Parts outside the result are
 // cut. One allocation; work is the length plus the frames written.
 int mix(lua_State* L) {
-    arity(L, 2, 3, "use buffer.mix(length, {{b, at [, gain]}, ...} [, rate])");
     const auto length = count(L, 1, 1, kMaxValues, "use a whole length of at least 1");
+    if (lua_type(L, 2) == LUA_TNUMBER) return mixStream(L, length);
+    arity(L, 2, 3, "use buffer.mix(length, {{b, at [, gain]}, ...} [, rate])");
     luaL_checktype(L, 2, LUA_TTABLE);
     double rate = lua_isnoneornil(L, 3) ? 0 : rateArgument(L, 3);
-    struct Place {
-        const BufferData* data;
-        double at, gain;
-        std::size_t from, to;  // the frames of the result it writes
-    };
     const auto entries = static_cast<std::size_t>(lua_rawlen(L, 2));
     // Reading the entries and their scratch list are charged before the
     // list is allocated, so a huge table is refused rather than copied.
@@ -1093,37 +1194,15 @@ int mix(lua_State* L) {
     for (std::size_t i = 1; i <= entries; ++i) {
         pace.step(16);
         const auto label = "buffer.mix entry " + std::to_string(i);
-        constexpr const char* kShape =
-            "write each entry as {b, at} or {b, at, gain}, with at in "
-            "frames from 0, e.g. math.floor(seconds * sample_rate)";
         if (lua_rawgeti(L, 2, static_cast<lua_Integer>(i)) != LUA_TTABLE)
-            return misuse(L, label + " is not a table", kShape);
+            return misuse(L, label + " is not a table", kMixShape);
         lua_rawgeti(L, -1, 1);
-        const auto* d = toBuffer(L, -1);
         lua_rawgeti(L, -2, 2);
         lua_rawgeti(L, -3, 3);
-        const double at = lua_type(L, -2) == LUA_TNUMBER ? lua_tonumber(L, -2) : 0.5;
-        const bool gainNumber = lua_isnil(L, -1) || lua_type(L, -1) == LUA_TNUMBER;
-        const double gain = lua_isnil(L, -1) ? 1 : lua_tonumber(L, -1);
+        // The entry table stays on the stack and keeps its buffer alive.
+        places.push_back(readPlace(L, lua_gettop(L) - 2, label, kMixShape, rate, total));
         lua_pop(L, 4);
-        if (!d) return misuse(L, label + " needs a buffer first", kShape);
-        if (d->complex)
-            return misuse(L, label + " holds complex bins",
-                          "mix real buffers; turn bins back into samples with buffer.irfft first");
-        if (at != std::floor(at) || std::abs(at) > kMaxValues)
-            return misuse(L, label + " needs a whole frame position 'at'", kShape);
-        if (!gainNumber || !std::isfinite(gain))
-            return misuse(L, label + " needs a finite gain", kShape);
-        if (rate == 0) rate = d->rate;
-        if (d->rate != rate)
-            return misuse(L,
-                          label + " has rate " + show(d->rate) + " Hz, not " + show(rate) + " Hz",
-                          "resample it with b:resample(rate) or relabel it with b:with_rate(rate)");
-        const double from = std::clamp(at, 0., total);
-        const double to = std::clamp(at + static_cast<double>(d->size()), 0., total);
-        written += to - from;
-        places.push_back(
-            {d, at, gain, static_cast<std::size_t>(from), static_cast<std::size_t>(to)});
+        written += static_cast<double>(places.back().to - places.back().from);
     }
     if (rate == 0) rate = sampleRate(L);
     // The entries were charged above; the scratch list is still alive.
@@ -1132,21 +1211,10 @@ int mix(lua_State* L) {
         L, "buffer.mix",
         [&] {
             auto out = make(L, length, rate);
-            for (const auto& p : places) {
-                const auto offset = static_cast<std::ptrdiff_t>(p.at);
-                pace.step(1);
-                for (std::size_t from = p.from; from < p.to;) {
-                    const auto to = std::min(p.to, from + kCancelWork);
-                    for (std::size_t i = from; i < to; ++i)
-                        out->values[i] += p.gain * p.data->values[static_cast<std::size_t>(
-                                                       static_cast<std::ptrdiff_t>(i) - offset)];
-                    pace.step(to - from);
-                    from = to;
-                }
-            }
+            for (const auto& p : places) addPlace(out->values, p, pace);
             return out;
         },
-        "the sum overflowed: lower the gains or normalize the parts first");
+        kMixOverflow);
 }
 
 // ---------------------------------------------------------------------------
@@ -1221,6 +1289,8 @@ int filter(lua_State* L) {
 double fftWork(double n) { return 6 * n * std::max(1., std::ceil(std::log2(n))) + 4 * n; }
 constexpr double kFftMax = 1 << 22;
 constexpr std::size_t kFrameMax = 65536;
+// Frames one streamed istft may ask for.
+constexpr std::size_t kStreamFrames = std::size_t{1} << 20;
 
 // Bytes one RealFft transform of n points holds at its peak, beyond the
 // caller's own input and output. RealFft keeps 16n of scratch and, for
@@ -1522,7 +1592,131 @@ int stft(lua_State* L) {
     return 1;
 }
 
+// Overlap-adds inverse frames into `sum`, dividing by the summed squared
+// window at the end (istft below).
+class Synthesis {
+  public:
+    Synthesis(std::size_t bins, std::size_t hop, std::vector<double>& sum)
+        : bins_(bins),
+          size_(2 * (bins - 1)),
+          hop_(hop),
+          sum_(sum),
+          weight_(sum.size()),
+          frame_(size_),
+          spectrum_(bins) {
+        fft_.prepare(size_);
+    }
+    // Frame k counts from 0.
+    bool add(const BufferData& f, std::size_t k) {
+        for (std::size_t i = 0; i < bins_; ++i)
+            spectrum_[i] = {f.values[2 * i], f.values[2 * i + 1]};
+        if (!fft_.inverse(spectrum_, frame_)) return false;
+        const auto start =
+            static_cast<std::ptrdiff_t>(k * hop_) - static_cast<std::ptrdiff_t>(size_ / 2);
+        const auto n = static_cast<std::ptrdiff_t>(sum_.size());
+        for (std::size_t j = 0; j < size_; ++j) {
+            const auto s = start + static_cast<std::ptrdiff_t>(j);
+            if (s < 0 || s >= n) continue;
+            const double w = window(j, size_);
+            sum_[static_cast<std::size_t>(s)] += frame_[j] * w;
+            weight_[static_cast<std::size_t>(s)] += w * w;
+        }
+        return true;
+    }
+    void finish() {
+        for (std::size_t i = 0; i < sum_.size(); ++i) sum_[i] /= weight_[i];
+    }
+
+  private:
+    std::size_t bins_, size_, hop_;
+    std::vector<double>& sum_;
+    std::vector<double> weight_, frame_;
+    std::vector<Complex> spectrum_;
+    dsp::RealFft fft_;
+};
+
+// The frame sizes istft accepts, checked on the first frame.
+void checkSynthesisBins(lua_State* L, std::size_t bins) {
+    if (bins < 9) misuse(L, "the frames are too short", "use a frame size of at least 16");
+    if (bins > kFrameMax / 2 + 1)
+        tooMany(L, "buffer.istft frames are limited to size 65536",
+                "use frames from buffer.stft, at most 32769 bins each");
+}
+
+// Charges an inverse of `frames` frames into `n` values: the result
+// accumulates the windowed sum in place; the weights, one frame and its
+// spectrum are scratch.
+void admitSynthesis(lua_State* L, std::size_t frames, std::size_t size, std::size_t n) {
+    if (static_cast<double>(n) > kMaxValues)
+        tooMany(L, "buffer.istft would hold too many values",
+                "pass a shorter length, or use fewer frames or a smaller hop");
+    admitBuffer(
+        L, static_cast<double>(frames) * (fftWork(double(size)) + 3. * double(size)) + double(n),
+        16. * static_cast<double>(n) + 8. * double(size) + 8. * double(size / 2 + 1) * 2 +
+            fftScratch(size));
+}
+
+// buffer.istft(count, hop, fn [, length]): frame k comes from fn(k) and is
+// added as soon as it arrives, so only the result and one frame need to be
+// alive. Long freezes and stretches no longer keep a list of every frame.
+int istftStream(lua_State* L) {
+    arity(L, 3, 4, "use buffer.istft(count, hop, function(k) return frame end [, length])");
+    const auto frames =
+        count(L, 1, 2, double(kStreamFrames), "use a whole count of 2 to 1048576 frames");
+    luaL_checktype(L, 3, LUA_TFUNCTION);
+    lua_settop(L, 4);  // frames go above the arguments; slot 4 stays the length
+    constexpr const char* kSame =
+        "return complex bins of one size and rate from every call, as buffer.stft makes them";
+    const auto next = [&](std::size_t k) {
+        lua_pushvalue(L, 3);
+        lua_pushinteger(L, static_cast<lua_Integer>(k));
+        lua_call(L, 1, 1);
+        const auto* f = toBuffer(L, -1);
+        if (!f || !f->complex)
+            misuse(L, "buffer.istft frame " + std::to_string(k) + " is not complex bins", kSame);
+        return f;
+    };
+    // The first frame fixes the size and rate; it stays on the stack.
+    const auto* first = next(1);
+    const auto bins = first->size();
+    const double rate = first->rate;
+    checkSynthesisBins(L, bins);
+    const auto size = 2 * (bins - 1);
+    const auto hop = count(L, 2, 1, static_cast<double>(size / 2), "use the hop given to stft");
+    const auto most = (frames - 1) * hop;
+    const auto n = lua_isnoneornil(L, 4) ? most
+                                         : count(L, 4, 1, static_cast<double>(most),
+                                                 "use a length up to the last centre");
+    admitSynthesis(L, frames, size, n);
+    return produceBuffer(L, "buffer.istft", [&] {
+        auto out = make(L, n, rate);
+        Synthesis synth(bins, hop, out->values);
+        if (!synth.add(*first, 0)) fftFailed(L, "buffer.istft");
+        lua_pop(L, 1);
+        for (std::size_t k = 2; k <= frames; ++k) {
+            const auto* f = next(k);
+            if (f->size() != bins || f->rate != rate)
+                misuse(L,
+                       "buffer.istft frame " + std::to_string(k) + " has " +
+                           std::to_string(f->size()) + " bins at " + show(f->rate) +
+                           " Hz; the first had " + std::to_string(bins) + " at " + show(rate) +
+                           " Hz",
+                       kSame);
+            if (!synth.add(*f, k - 1)) fftFailed(L, "buffer.istft");
+            const auto bytes = f->bytes;
+            lua_pop(L, 1);
+            // The frame's own operations checked cancellation; check here too
+            // for a function that returns one prepared frame every time.
+            admitBuffer(L, 0, 0);
+            releasePart(L, bytes);
+        }
+        synth.finish();
+        return out;
+    });
+}
+
 int istft(lua_State* L) {
+    if (lua_type(L, 1) == LUA_TNUMBER) return istftStream(L);
     arity(L, 2, 3, "use buffer.istft(frames, hop [, length])");
     luaL_checktype(L, 1, LUA_TTABLE);
     const auto frames = static_cast<std::size_t>(lua_rawlen(L, 1));
@@ -1542,46 +1736,67 @@ int istft(lua_State* L) {
     }
     const auto bins = list[0]->size();
     const double rate = list[0]->rate;
-    if (bins < 9) return misuse(L, "the frames are too short", "use a frame size of at least 16");
-    if (bins > kFrameMax / 2 + 1)
-        return tooMany(L, "buffer.istft frames are limited to size 65536",
-                       "use frames from buffer.stft, at most 32769 bins each");
+    checkSynthesisBins(L, bins);
     const auto size = 2 * (bins - 1);
     const auto hop = count(L, 2, 1, static_cast<double>(size / 2), "use the hop given to stft");
     const auto most = (frames - 1) * hop;
     const auto n = lua_isnoneornil(L, 3) ? most
                                          : count(L, 3, 1, static_cast<double>(most),
                                                  "use a length up to the last centre");
-    if (static_cast<double>(n) > kMaxValues)
-        return tooMany(L, "buffer.istft would hold too many values",
-                       "pass a shorter length, or use fewer frames or a smaller hop");
-    // The result accumulates the windowed sum in place; only the weights,
-    // one frame and its spectrum are scratch.
-    admitBuffer(
-        L, static_cast<double>(frames) * (fftWork(double(size)) + 3. * double(size)) + double(n),
-        16. * static_cast<double>(n) + 8. * double(size) + 16. * double(bins) + fftScratch(size));
+    admitSynthesis(L, frames, size, n);
     return produceBuffer(L, "buffer.istft", [&] {
         auto out = make(L, n, rate);
-        auto& sum = out->values;
-        std::vector<double> weight(n), frame(size);
-        std::vector<Complex> spectrum(bins);
-        dsp::RealFft fft;
-        fft.prepare(size);
-        for (std::size_t k = 0; k < frames; ++k) {
-            const auto& f = list[k]->values;
-            for (std::size_t i = 0; i < bins; ++i) spectrum[i] = {f[2 * i], f[2 * i + 1]};
-            if (!fft.inverse(spectrum, frame)) fftFailed(L, "buffer.istft");
-            const auto start =
-                static_cast<std::ptrdiff_t>(k * hop) - static_cast<std::ptrdiff_t>(size / 2);
-            for (std::size_t j = 0; j < size; ++j) {
-                const auto s = start + static_cast<std::ptrdiff_t>(j);
-                if (s < 0 || s >= static_cast<std::ptrdiff_t>(n)) continue;
-                const double w = window(j, size);
-                sum[static_cast<std::size_t>(s)] += frame[j] * w;
-                weight[static_cast<std::size_t>(s)] += w * w;
-            }
-        }
-        for (std::size_t i = 0; i < n; ++i) sum[i] /= weight[i];
+        Synthesis synth(bins, hop, out->values);
+        for (std::size_t k = 0; k < frames; ++k)
+            if (!synth.add(*list[k], k)) fftFailed(L, "buffer.istft");
+        synth.finish();
+        return out;
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Reading at fractional positions
+
+// The value b:play(position) gives at `frame` (position times the rate):
+// four-point Catmull-Rom with zeros outside [0, #b), written as render.cpp's
+// reader so data and playback agree bit for bit. Checked before converting
+// to an integer, so any finite position is safe.
+double cubicAt(const std::vector<double>& v, double frame) {
+    if (!(frame >= 0 && frame < static_cast<double>(v.size()))) return 0.;
+    const auto i = static_cast<std::size_t>(frame);
+    const double t = frame - static_cast<double>(i);
+    const double a = i == 0 ? 0. : v[i - 1];
+    const double c = i + 1 >= v.size() ? 0. : v[i + 1];
+    const double d = i + 2 >= v.size() ? 0. : v[i + 2];
+    return dsp::kernel::catmullRom(a, v[i], c, d, t);
+}
+
+// b:read(position): what b:play(position) would play, as data. Positions
+// are seconds (a number or a real buffer); the result takes their rate.
+// This is the gather for pitched grains, varispeed and scrubbing, where
+// resample or interp would cost a table or a search per call.
+int read(lua_State* L) {
+    arity(L, 2, 2, "use b:read(position_seconds), e.g. x:read(buffer.time(0.1) * 1.5 + 0.25)");
+    const auto* d = checkBuffer(L, 1);
+    if (d->complex)
+        return misuse(L, "complex bins cannot be read at a position",
+                      "turn them back into samples with buffer.irfft or buffer.istft");
+    if (lua_type(L, 2) == LUA_TNUMBER) {
+        const double at = number(L, 2);
+        admitBuffer(L, 4, 0);
+        lua_pushnumber(L, cubicAt(d->values, at * d->rate));
+        return 1;
+    }
+    if (luaL_testudata(L, 2, kSignal))
+        return misuse(L, "b:read takes positions as data, not a signal",
+                      "to hear a buffer at a moving position use b:play(position)");
+    const auto* p = checkRealBuffer(L, 2);
+    const double n = static_cast<double>(p->size());
+    admitBuffer(L, 4 * n, 8 * n);
+    return produceBuffer(L, "read", [&] {
+        auto out = make(L, p->size(), p->rate);
+        for (std::size_t i = 0; i < p->size(); ++i)
+            out->values[i] = cubicAt(d->values, p->values[i] * d->rate);
         return out;
     });
 }
@@ -1689,6 +1904,7 @@ void bindBuffers(lua_State* L) {
     method(L, "interp", guarded<interp>);
     method(L, "stft", guarded<stft>);
     method(L, "istft", guarded<istft>);
+    method(L, "read", guarded<read>);
     method(L, "play", guarded<play>);
     // Stack: namespace, methods.
     luaL_newmetatable(L, kBufferType);
