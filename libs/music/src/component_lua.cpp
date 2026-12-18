@@ -12,6 +12,7 @@
 
 #include "buffer.h"
 #include "delay_pool.h"
+#include "module_export.h"
 #include "signal_delay.h"
 
 namespace supple::music::detail {
@@ -239,8 +240,17 @@ int declare(lua_State* L) {
 }
 }  // namespace
 
+int componentFunction(lua_State* L, int index) {
+    if (lua_tocfunction(L, index) != process) return -1;
+    if (!lua_getupvalue(L, index, 1)) return -1;
+    const int at = lua_isinteger(L, -1) ? static_cast<int>(lua_tointeger(L, -1)) : -1;
+    lua_pop(L, 1);
+    return at;
+}
+
 void bindComponents(lua_State* L) {
     lua_register(L, "component", declare);
     lua_register(L, "delay", signalDelay<admit>);
+    bindModuleExports(L);
 }
 }  // namespace supple::music::detail

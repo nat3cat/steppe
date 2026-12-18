@@ -9,6 +9,7 @@
 #include "music_library.h"
 #include "music_list.h"
 #include "music_mix.h"
+#include "music_module.h"
 #include "music_publish.h"
 #include "music_rack_destination.h"
 #include "music_request.h"
@@ -1137,6 +1138,7 @@ void collectOwners(Owners& owners) {
 }  // namespace
 
 void registerMusicCommands(cmd::Registry& registry) {
+    music_code::registerModuleExport(registry);
     const auto inputCache = music_code::makeInputCache();
     const auto voiceCache = music_code::makeVoiceCache();
     music_code::registerExamples(registry);

@@ -9,6 +9,7 @@
 #include "budget.h"
 #include "component.h"
 #include "delay_pool.h"
+#include "module_export.h"
 #include "operation.h"
 
 namespace supple::music::detail {
@@ -158,6 +159,9 @@ struct Plan {
     std::vector<KeyMap> maps;
     std::vector<Harmonics> spectra;
     std::vector<Component> components;  // distinct canonical texts, by first declaration
+    // module() declarations, in call order. They never change what plays
+    // (docs/specs/music-module-export.md).
+    std::vector<ExportRecord> exports;
     std::vector<std::shared_ptr<const BufferData>> buffers;  // played by Op::Play
     std::map<std::string, int> instruments;
     std::vector<int> eventVoice;

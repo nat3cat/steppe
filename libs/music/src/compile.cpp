@@ -614,7 +614,7 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
                          "try curve(0, base(0))");
     }
     if (score.events.empty() && score.curve.empty() &&
-        !(c.allowInstrumentOnly && !score.instruments.empty()) &&
+        !(c.allowInstrumentOnly && (!score.instruments.empty() || !b.plan.exports.empty())) &&
         !(c.inspectOnly && score.report.size()))
         return Error("music.empty", "the score schedules no events", "/source",
                      "call play(signal,0,'C4',1), emit(signal,0,1) or note(0,'C4',1)");
