@@ -68,7 +68,9 @@ The commit refuses a file that is missing or no longer matches its hash,
 frame count, rate or channel count (`rack.capture_media`), and a project
 whose rate has changed (`rack.capture_stale`). Because it stores the file
 reference, undo, redo and branch replay re-attach the same file and never
-render again. Undo keeps the file.
+render again. Undo keeps the file. A synchronous capture inside a batch or
+script joins its transaction, and the file is removed if that transaction
+rolls back (a later step fails, or its commit does).
 
 The item is music input as it stands: `rangeOf` (music_input.cpp) reads
 source frames `0 .. frames − 1` of a hashed mono recording at the project

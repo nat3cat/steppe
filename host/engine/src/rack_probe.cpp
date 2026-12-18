@@ -104,13 +104,16 @@ auto signalCommitSchema() {
 // (music::kMaterialFrames), which also bounds the render's memory.
 constexpr std::int64_t kSignalFrames = music::kMaterialFrames;
 
-// A capture's file until it is attached: a dropped capture (cancelled, stale, failed) removes
-// what it wrote, a published one keeps it for undo and redo.
+// A capture's file until it is attached: a dropped capture (cancelled, stale, failed, or
+// rolled back with the batch or script it joined) removes what it wrote, a committed one keeps
+// it for undo and redo.
 struct SignalFile {
     std::filesystem::path pending, published;
     bool kept = false;
     ~SignalFile() {
-        if (kept) return;
+        if (!kept) drop();
+    }
+    void drop() {
         std::error_code ec;
         if (!published.empty()) std::filesystem::remove(published, ec);
         if (!pending.empty()) {
@@ -638,7 +641,7 @@ Result<json::Value> captureSignal(const CaptureArgs& a, Context& ctx, const mode
         return result;
     };
     // On the main thread: the file into the media folder, then one undoable edit.
-    auto publish = [mediaDir, &dispatcher = ctx.service<cmd::Dispatcher>(),
+    auto publish = [&e, mediaDir, &dispatcher = ctx.service<cmd::Dispatcher>(),
                     origin = ctx.origin()](SignalResult result) -> Result<json::Value> {
         std::error_code ec;
         const auto output = mediaDir / result.file->pending.filename();
@@ -654,7 +657,10 @@ Result<json::Value> captureSignal(const CaptureArgs& a, Context& ctx, const mode
             return dispatcher.execute(
                 {"rack.capture.signal.commit", signalCommitSchema().encode(result.commit), origin});
         });
-        if (done) result.file->kept = true;
+        if (!done) return done;
+        result.file->kept = true;
+        // Joined an outer batch or script: the file goes if that does not commit.
+        if (e.inTransaction()) e.onRollback([file = result.file] { file->drop(); });
         return done;
     };
     if (!a.async) {

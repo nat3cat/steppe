@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <vector>
 
 #include "../../../tests/file_platform.h"
 #include "engine_fixture.h"
@@ -96,7 +97,90 @@ bool noPending(EngineApp& app) {
     return !std::filesystem::exists(pending, ec) || std::filesystem::is_empty(pending, ec);
 }
 
+// The WAV files anywhere in the media folder.
+std::size_t wavCount(EngineApp& app) {
+    std::size_t wavs = 0;
+    std::error_code ec;
+    if (std::filesystem::exists(app.mediaDir(), ec))
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(app.mediaDir(), ec))
+            wavs += entry.path().extension() == ".wav";
+    return wavs;
+}
+
 }  // namespace
+
+TEST_CASE("rack.capture port: inside a batch or script the file lives and dies with its commit") {
+    const char* capture = R"({"command":"rack.capture","args":{"rack":"rk_1","port":"mo_2.pitch",
+        "track":"tr_2","beats":2,"notes":"voice v; 1: C4:h r:h"}})";
+    SUBCASE("a later step fails: the batch rolls back and the file goes") {
+        Fixture f;
+        f.rack();
+        const auto version = f.app->head().version;
+        auto failed = f.ask("batch", std::string(R"({"steps":[)") + capture +
+                                         R"(,{"command":"track.set","args":{"track":"tr_9"}}]})");
+        REQUIRE_FALSE(failed);
+        CHECK(failed.error().code == "batch.step_failed");
+        CHECK(failed.error().path == "/steps/1");
+        CHECK(f.app->head().version == version);
+        CHECK(f.app->head().items.empty());
+        CHECK(wavCount(*f.app) == 0);
+        CHECK(noPending(*f.app));
+    }
+    SUBCASE("a script's q.batch fails after it: the batch rolls back and the file goes") {
+        Fixture f;
+        f.app->attachCommands(*f.bus);
+        f.rack();
+        auto failed = f.call(
+            "script.run",
+            json::Value::object({{"code",
+                                  "q.batch('capture', function()\n"
+                                  "  q.rack.capture{rack='rk_1', port='mo_2.pitch', track='tr_2', "
+                                  "beats=2, notes='voice v; 1: C4:h r:h'}\n"
+                                  "  error('stop')\nend)"}}));
+        REQUIRE_FALSE(failed);
+        CHECK(failed.error().message.find("stop") != std::string::npos);
+        CHECK(f.app->head().items.empty());
+        CHECK(wavCount(*f.app) == 0);
+        CHECK(noPending(*f.app));
+    }
+    SUBCASE("the batch commits: one undo step, and undo and redo keep the file") {
+        Fixture f;
+        f.rack();
+        auto done = f.run("batch", std::string(R"({"steps":[)") + capture +
+                                       R"(,{"command":"track.set","args":{"track":"tr_2",
+                                       "name":"Captured"}}]})");
+        auto r = done["results"].at(0);
+        const auto path = f.file(f.media(r));
+        CHECK(std::filesystem::exists(path));
+        CHECK(wavCount(*f.app) == 1);
+        f.run("history.undo");
+        CHECK(f.app->head().items.empty());
+        CHECK(std::filesystem::exists(path));
+        f.run("history.redo");
+        CHECK(f.app->head().items.size() == 1);
+        CHECK(std::filesystem::exists(path));
+        CHECK(noPending(*f.app));
+    }
+    SUBCASE("onRollback: a savepoint restore runs what came after it, a commit drops the rest") {
+        Fixture f;
+        std::vector<int> ran;
+        auto id = requireValue(f.app->beginTransaction(origin, "test"));
+        f.app->onRollback([&] { ran.push_back(1); });
+        auto restore = requireValue(f.app->invocationSavepoint());
+        f.app->onRollback([&] { ran.push_back(2); });
+        f.app->onRollback([&] { ran.push_back(3); });
+        REQUIRE(restore());
+        CHECK(ran == std::vector<int>{3, 2});
+        REQUIRE(f.app->commitTransaction(id));
+        CHECK(ran == std::vector<int>{3, 2});
+        id = requireValue(f.app->beginTransaction(origin, "test"));
+        f.app->onRollback([&] { ran.push_back(4); });
+        REQUIRE(f.app->rollbackTransaction(id));
+        CHECK(ran == std::vector<int>{3, 2, 4});
+        f.app->onRollback([&] { ran.push_back(5); });  // no transaction: ignored
+        CHECK(ran == std::vector<int>{3, 2, 4});
+    }
+}
 
 TEST_CASE("rack.capture port: an audio output becomes a project-rate float item, frame for frame") {
     Fixture f;

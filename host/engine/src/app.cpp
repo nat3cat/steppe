@@ -355,6 +355,7 @@ Result<std::uint64_t> EngineApp::beginTransaction(const cmd::Origin& origin,
             "commit or roll back the open transaction before beginning another transaction");
     txn_ = std::make_unique<model::EditTxn>(head(), versions_->nextVersion());
     autoWriteRollback_ = autoWrite_;
+    rollbackWork_.clear();
     record_ = model::TxnRecord{std::string(label), originText(origin), {}, {}};
     // Scoped by origin, so two clients' gestures never merge into one step.
     if (!origin.gesture.empty()) record_.coalesceKey = record_.origin + "|" + origin.gesture;
@@ -376,6 +377,14 @@ Status EngineApp::commitTransaction(std::uint64_t id) {
             if (!committed && before) writer = std::move(*before);
         }
     } writing{autoWrite_, std::exchange(autoWriteRollback_, std::nullopt)};
+    // onRollback's work runs on any return before the commit, and is dropped after it.
+    struct WorkRollback {
+        std::vector<std::function<void()>> work;
+        bool committed = false;
+        ~WorkRollback() {
+            if (!committed) runRollback(work, 0);
+        }
+    } undoing{std::exchange(rollbackWork_, {})};
     std::unique_ptr<model::EditTxn> t = std::move(txn_);
     // launch.commit's mark counts only if this commits (review round 168
     // re-check R3): any return before that drops it.
@@ -383,7 +392,7 @@ Status EngineApp::commitTransaction(std::uint64_t id) {
     mainWake_.notify();  // resume work deferred by this transaction
     auto changes = t->changes();
     if (changes.empty() && !t->projectChanged() && t->created().empty()) {
-        writing.committed = true;
+        writing.committed = undoing.committed = true;
         return okStatus();  // nothing to record
     }
     auto created = t->created();
@@ -393,7 +402,7 @@ Status EngineApp::commitTransaction(std::uint64_t id) {
     auto v = versions_->commit(std::move(*s), std::move(record_), std::move(changes),
                                std::move(created), clockMs());
     if (!v) return std::move(v).error();
-    writing.committed = true;
+    writing.committed = undoing.committed = true;
     if (commitMark) applyCommitMark(*commitMark, *v);
     auto ev = json::Value::object({{"version", *v}, {"branch", versions_->branch()}});
     emit("session.changed", std::move(ev));
@@ -407,9 +416,22 @@ Status EngineApp::rollbackTransaction(std::uint64_t id) {
         pendingCommit_.reset();  // its launch.commit did not happen
         if (autoWriteRollback_) autoWrite_ = std::move(*autoWriteRollback_);
         autoWriteRollback_.reset();
+        runRollback(rollbackWork_, 0);
         mainWake_.notify();
     }
     return okStatus();
+}
+
+void EngineApp::onRollback(std::function<void()> undo) {
+    if (txn_ && undo) rollbackWork_.push_back(std::move(undo));
+}
+
+void EngineApp::runRollback(std::vector<std::function<void()>>& work, std::size_t keep) {
+    while (work.size() > keep) {
+        auto undo = std::move(work.back());
+        work.pop_back();
+        undo();
+    }
 }
 
 Result<std::function<Status()>> EngineApp::invocationSavepoint() {
@@ -417,12 +439,13 @@ Result<std::function<Status()>> EngineApp::invocationSavepoint() {
     auto scriptEvents = scripts_ ? scripts_->eventSavepoint() : std::function<void()>{};
     return std::function<Status()>([this, saved = *txn_, count = record_.invocations.size(),
                                     writing = autoWrite_, eventCount = events_.size(),
-                                    mark = pendingCommit_,
+                                    mark = pendingCommit_, undoCount = rollbackWork_.size(),
                                     scriptEvents = std::move(scriptEvents)]() mutable {
         *txn_ = std::move(saved);
         // Invocations and events append. Keep all earlier JSON in place.
         record_.invocations.resize(count);
-        pendingCommit_ = mark;  // a launch.commit undone with its step
+        pendingCommit_ = mark;                  // a launch.commit undone with its step
+        runRollback(rollbackWork_, undoCount);  // and what the step did outside the model
         autoWrite_ = std::move(writing);
         if (events_.size() > eventCount) events_.resize(eventCount);
         if (scriptEvents) scriptEvents();

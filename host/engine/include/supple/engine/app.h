@@ -420,6 +420,12 @@ class EngineApp : public cmd::Host {
     model::Session view() const;  // the open transaction's preview, else the head
     model::EditTxn& txn();        // the open transaction (edit commands only)
     bool inTransaction() const { return txn_ != nullptr; }
+    // Work that undoes what a command in the open transaction did outside the model (a
+    // file it wrote): run, newest first, when the transaction rolls back, its commit fails
+    // or an invocation savepoint restores to before it; dropped once it commits. A command
+    // that joined an outer batch or script cannot know that outcome itself. Ignored with
+    // no transaction open.
+    void onRollback(std::function<void()> undo);
     // Adds a step to the open transaction's history record. context.write uses it to
     // record the key.set, chord.set and remove steps it resolved to instead of its text
     // (a merge replays those, so branches that write different bars merge).
@@ -1225,6 +1231,8 @@ class EngineApp : public cmd::Host {
         bool kept = false;  // on keptCapture_, else on the engine's
     };
     std::optional<CommitMark> pendingCommit_;
+    std::vector<std::function<void()>> rollbackWork_;  // onRollback's, for the open transaction
+    static void runRollback(std::vector<std::function<void()>>& work, std::size_t keep);
     std::map<std::uint64_t, std::shared_ptr<const model::Session>> commitPins_;
     void applyCommitMark(const CommitMark& mark, std::uint64_t version);
     void pruneCommitPins();  // keeps the pins a capture's committedIn names
