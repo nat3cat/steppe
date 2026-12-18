@@ -51,6 +51,9 @@ struct Request {
     std::int64_t auditionFrames = 0;
     std::uint64_t auditionTicket = 0;
     model::MusicRecipe recipe;
+    // The limits this request compiles and renders under: the spec's, or for
+    // a write or revision of an item without one, the saved recipe's.
+    music::Profile profile = music::Profile::Interactive;
     std::map<std::string, double> controls, defaults;
     std::map<std::string, double> adjustments;
     void rememberControls(model::MusicRecipe& result, const music::Score& score) const;

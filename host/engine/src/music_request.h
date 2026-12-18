@@ -44,8 +44,8 @@ struct TrackArgs {
     std::optional<std::string> track;
     bool newTrack = false;
 };
-// music.check and music.preview only. Absent is interactive, the profile
-// every other operation always uses.
+// music.check, music.preview and music.write (ADR-0154). Absent is
+// interactive, except that a write to an item keeps its take's saved profile.
 struct ProfileArgs {
     std::optional<music::Profile> profile;
 };
@@ -80,7 +80,7 @@ struct PreviewArgs : CodeArgs,
     std::optional<StageSwap> swap;
     std::optional<bool> includeAudio;
 };
-struct WriteArgs : CodeArgs, VoiceArgs, MidiArgs, ItemArgs, TrackArgs {
+struct WriteArgs : CodeArgs, VoiceArgs, MidiArgs, ItemArgs, TrackArgs, ProfileArgs {
     static constexpr auto kOperation = Operation::Write;
     std::optional<std::string> name;
     // A rack's Notes module (mo_N), or a rack (rk_N) with one Notes module,
@@ -174,10 +174,15 @@ struct ScoreSpec {
     std::optional<std::map<std::string, double>> controls;
     bool recall = false;
     bool play = false;  // music.preview on the running device
-    // Background or Extended only for a check or dry preview job. It changes
-    // which scores are accepted, never their sound. Writes, revisions and
-    // drawings keep Interactive, so a take always replays.
+    bool job = false;   // a background job, which a larger profile needs
+    // Background or Extended only for a job: a check, a dry preview or an
+    // audio or MIDI write (ADR-0154). It changes which scores are accepted,
+    // never their sound. A write records it in the recipe. `profileGiven` is
+    // whether the caller named one; otherwise a write or revision of an item
+    // keeps the saved profile (Request::profile has the one that applies).
+    // Drawings, traces and instruments keep Interactive.
     music::Profile profile = music::Profile::Interactive;
+    bool profileGiven = false;
 
     bool drawing() const {
         return std::holds_alternative<LaneTarget>(destination) ||

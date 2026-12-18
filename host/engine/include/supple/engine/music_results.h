@@ -215,6 +215,11 @@ struct Check : Summary {
     // is false, the error an interactive write would return.
     std::optional<std::string> profile;
     std::optional<Blocked> refusal;
+    // With profile: whether a write job under that profile renders the score
+    // (ADR-0154), that profile's render work limit and, when it does not, why.
+    std::optional<bool> profileRenderable;
+    std::optional<std::int64_t> profileRenderBudget;
+    std::optional<Blocked> profileRefusal;
     std::vector<VoiceCost> voiceCosts;
 };
 

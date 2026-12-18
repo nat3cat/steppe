@@ -456,6 +456,63 @@ play(sine(pitch) * decay(ring), 0, "A4", 1))lua";
 }
 
 TEST_CASE_FIXTURE(MusicRig,
+                  "music history: a larger-profile take replays in a merge with its profile") {
+    const auto wait = [&](const json::Value& job) {
+        auto done = run("job.wait", job);
+        REQUIRE_MESSAGE(done["status"] == "done", json::writeCompact(done));
+        return done["result"];
+    };
+    createBranch("agent/long");
+    const auto track = addTrack("Drone");
+    // 3,000,000 loop steps: past Interactive's 2 million Lua instructions.
+    auto busy = wait(
+        run("music.write",
+            json::Value::object(
+                {{"track", track},
+                 {"source",
+                  "local n=0 for i=1,3000000 do n=n+i end play(sine(pitch)*decay(.2),0,'A4',1)"},
+                 {"length", 4},
+                 {"position", 0},
+                 {"job", true},
+                 {"profile", "background"}})));
+    // 260 s at 120 BPM and 48 kHz: past the 12,000,000 frames of an interactive take.
+    auto longer = wait(
+        run("music.write", json::Value::object({{"track", track},
+                                                {"source", "play(sine(pitch)*decay(.2),0,'A4',1)"},
+                                                {"length", 520},
+                                                {"position", 8},
+                                                {"job", true},
+                                                {"profile", "extended"}})));
+    const std::string busyTake = busy["take"].asString(), longTake = longer["take"].asString();
+    CHECK(recipe(busyTake).profile == "background");
+    CHECK(recipe(longTake).profile == "extended");
+    REQUIRE(take(longTake).source);
+    CHECK(app->head().media.find(*take(longTake).source)->frames == 12480000);
+    const auto busyFacts = facts(busy["item"].asString());
+    const auto busyRecipe = recipe(busyTake);
+
+    switchBranch("main");
+    // Main's own take holds the branch's first IDs, so the replay renumbers them.
+    write(addTrack("Lead"), kNote, "Phrase");
+    const auto merged = replayMerge("agent/long");
+    const auto newBusy = mapped(merged, busyTake), newLong = mapped(merged, longTake);
+    REQUIRE(newLong != longTake);
+    CHECK(recipe(newBusy) == busyRecipe);
+    CHECK(recipe(newBusy).profile == "background");
+    CHECK(recipe(newLong).profile == "extended");
+    checkAudio(newLong);
+    auto got = run("music.get",
+                   json::Value::object({{"item", mapped(merged, longer["item"].asString())}}));
+    CHECK(got["recipe"]["profile"] == "extended");
+    CHECK_FALSE(got["modified"].asBool());
+    run("history.undo");
+    run("history.redo");
+    checkAudio(newLong);
+    switchBranch("agent/long");
+    CHECK(facts(busy["item"].asString()) == busyFacts);
+}
+
+TEST_CASE_FIXTURE(MusicRig,
                   "music history: a new take merges with a move or detached earlier take") {
     write(addTrack("Bell"), kBell);
     const auto secondTrack = addTrack("Other");

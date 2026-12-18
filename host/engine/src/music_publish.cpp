@@ -84,9 +84,18 @@ std::string filename(const model::MusicRecipe& recipe) {
     return "music-" + recipe.outputHash.substr(7) + ".wav";
 }
 
+// The longest generated take a recipe's profile allows, at any rate. A
+// profile this build does not know gets the interactive cap (ADR-0154).
+std::int64_t maxTakeFrames(const model::MusicRecipe& recipe) {
+    const auto profile = music::profileNamed(recipe.profile);
+    return music::budgetFor(profile.value_or(music::Profile::Interactive)).frames;
+}
+
 // Content-addressed names make regeneration idempotent. No publication may
 // replace a file, including one still used by a branch or an undo step.
-Status checkAudio(EngineApp& host, const model::MediaSource& media, const std::string& hash) {
+// Recordings keep the 12,000,000-frame cap; a generated take may have more.
+Status checkAudio(EngineApp& host, const model::MediaSource& media, const std::string& hash,
+                  std::int64_t maxFrames = music::kMaxFrames) {
     if (!hash.starts_with("sha256:") || hash.size() != 71) return invalid();
     const std::string name = "music-" + hash.substr(7) + ".wav";
     // A headless session without scratch storage records an absolute media
@@ -98,11 +107,12 @@ Status checkAudio(EngineApp& host, const model::MediaSource& media, const std::s
     if ((saved.is_absolute() ? saved.filename() != name : media.path != name) ||
         media.hash != hash || media.format != "wav" || media.channels < 1 || media.channels > 2 ||
         media.sampleRate < 8000 || media.sampleRate > 384000 || media.frames < 1 ||
-        media.frames > 12000000)
+        media.frames > maxFrames)
         return invalid();
     SUPPLE_TRY(detail::recoveryFileInside(folder, file));
     std::error_code ec;
-    if (fs::file_size(file, ec) > 12000000 * 8 + 4096 || ec) return invalid();
+    if (fs::file_size(file, ec) > static_cast<std::uintmax_t>(maxFrames) * 8 + 4096 || ec)
+        return invalid();
     auto info = audio::inspect(file);
     if (!info || info->container != audio::Container::Wav || info->truncated ||
         info->sampleRate != media.sampleRate || info->channels != media.channels ||
@@ -120,7 +130,8 @@ Result<json::Value> attach(const Commit& result, cmd::Context& ctx) {
     if (result.audio) {
         if (result.audio->channels != 2 || result.audio->sampleRate != s.project->sampleRate)
             return invalid();
-        SUPPLE_TRY(checkAudio(host, *result.audio, result.recipe.outputHash));
+        SUPPLE_TRY(checkAudio(host, *result.audio, result.recipe.outputHash,
+                              maxTakeFrames(result.recipe)));
     }
     auto& txn = host.txn();
     if (result.material) {

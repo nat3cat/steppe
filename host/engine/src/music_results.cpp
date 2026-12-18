@@ -366,6 +366,12 @@ Schema<Check> buildCheck() {
     add(b, "profile", &Check::profile, "A background or extended check's profile.");
     maybe(b, "refusal", &Check::refusal, blockedSchema(),
           "With profile, why an interactive write refuses an unrenderable score.");
+    add(b, "profile_renderable", &Check::profileRenderable,
+        "With profile, whether a write job under that profile renders the score.");
+    add(b, "profile_render_budget", &Check::profileRenderBudget,
+        "With profile, the work that profile allows a render.");
+    maybe(b, "profile_refusal", &Check::profileRefusal, blockedSchema(),
+          "With profile, why a write under it refuses an unrenderable score.");
     auto cost = schema::object<VoiceCost>("music_voice_cost");
     add(cost, "instrument", &VoiceCost::instrument, "Voice.");
     add(cost, "line", &VoiceCost::line, "Source line.");

@@ -44,11 +44,11 @@ inline constexpr std::uint64_t kInstructionLimit = 2000000;
 inline constexpr std::size_t kHeapBytes = 8 * 1024 * 1024;
 
 // Execution profiles (docs/specs/music-code.md, "Execution profiles").
-// Interactive is the default and the only profile for writes, revisions,
-// stage edits, traces, instruments and live voices, so a written take always
-// replays under the limits it was written with. Background and Extended are
-// opt-in for a cancellable background music.check or music.preview: they
-// change whether a score is accepted, never the samples of one that is.
+// Interactive is the default and the only profile for drawings, stage edits,
+// traces, instruments and live voices. Background and Extended are opt-in for
+// a cancellable background music.check, music.preview or music.write: they
+// change whether a score is accepted, never the samples of one that is. A take
+// records its profile and regenerates under it (ADR-0154).
 enum class Profile { Interactive, Background, Extended };
 
 struct Budget {

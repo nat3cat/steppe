@@ -258,8 +258,12 @@ TEST_CASE("music: a check or preview job can opt into a larger profile, writes c
               R"json({"source":"play(sine(pitch)*decay(.2),0,'A4',1)","length":520,"job":true,)json"
               R"json("profile":"extended"})json"));
     REQUIRE(checked["status"] == "done");
-    // The check still reports what a write could render.
+    // The check still reports what an interactive write could render.
     CHECK(checked["result"]["renderable"] == false);
+    // ...and that a write job under its profile renders it (ADR-0154).
+    CHECK(checked["result"]["profile_renderable"] == true);
+    CHECK(checked["result"]["profile_render_budget"].asInt() == 64000000000LL);
+    CHECK_FALSE(checked["result"].find("profile_refusal"));
     // ...and why, under the profile it echoes.
     CHECK(checked["result"]["profile"] == "extended");
     CHECK(checked["result"]["refusal"]["code"] == "music.length");
@@ -278,6 +282,8 @@ TEST_CASE("music: a check or preview job can opt into a larger profile, writes c
     REQUIRE(heavy["status"] == "done");
     CHECK(heavy["result"]["renderable"] == false);
     CHECK(heavy["result"]["profile"] == "background");
+    CHECK(heavy["result"]["profile_renderable"] == true);
+    CHECK(heavy["result"]["profile_render_budget"].asInt() == 16000000000LL);
     auto& lua = heavy["result"]["refusal"];
     CHECK(lua["code"] == "music.limit");
     CHECK_FALSE(lua["message"].asString().empty());
@@ -323,10 +329,12 @@ TEST_CASE("music: a check or preview job can opt into a larger profile, writes c
     REQUIRE(analysis["status"] == "done");
     CHECK(analysis["result"]["renderable"] == false);
     CHECK(analysis["result"]["refusal"]["code"] == "music.empty");
+    CHECK(analysis["result"]["profile_renderable"] == false);
+    CHECK(analysis["result"]["profile_refusal"]["code"] == "music.empty");
+    CHECK_FALSE(quick.find("profile_renderable"));
 
-    // A larger profile needs a job, does not apply to a mix preview or a lane
-    // (always mixed, and written by music.automate under Interactive), and is
-    // not an argument of a write.
+    // A larger profile needs a job, and does not apply to a mix preview or a
+    // lane (always mixed, and written by music.automate under Interactive).
     CHECK(requireError(r.call("music.preview",
                               R"json({"source":"emit(sine(220),0,1)","profile":"extended"})json"))
               .code == "music.profile");
@@ -340,15 +348,132 @@ TEST_CASE("music: a check or preview job can opt into a larger profile, writes c
                                   R"json({"env":"en_1","source":"curve(0,0)","length":4,)json"
                                   R"json("profile":"background","job":true})json"))
                   .code == "music.profile");
-    CHECK_FALSE(r.call("music.write",
-                       R"json({"track":"tr_1","source":"emit(sine(220),0,1)","job":true,)json"
-                       R"json("profile":"extended"})json")
-                    .ok());
+    CHECK(requireError(r.call("music.write",
+                              R"json({"track":"tr_1","source":"emit(sine(220),0,1)",)json"
+                              R"json("profile":"extended"})json"))
+              .code == "music.profile");
+    CHECK(requireError(r.call("music.automate",
+                              R"json({"env":"en_1","source":"curve(0,0)","length":4,)json"
+                              R"json("profile":"background","job":true})json"))
+              .code == "command.invalid_args");
     const auto invalid = requireError(
         r.call("music.check", R"json({"source":"emit(sine(220),0,1)","profile":"fast"})json"));
     CHECK(invalid.code == "command.invalid_args");
     REQUIRE_FALSE(invalid.details.empty());
     CHECK(invalid.details.front().code == "schema.enum");
+}
+
+TEST_CASE("music: a write job records a larger profile, and the item regenerates under it") {
+    Rig r;
+    const auto wait = [&](const Value& job) {
+        auto done = r.run("job.wait", json::writeCompact(job));
+        REQUIRE_MESSAGE(done["status"] == "done", json::writeCompact(done));
+        return done["result"];
+    };
+    // More Lua than Interactive allows.
+    constexpr auto kBusy =
+        R"json("source":"local n=0 for i=1,3000000 do n=n+i end play(sine(pitch)*decay(.2),0,'A4',1)")json";
+    const auto busy = [&](std::string_view extra) {
+        return "{" + std::string(kBusy) + std::string(extra) + "}";
+    };
+    // An interactive write is unchanged: it refuses the score, and records no profile.
+    CHECK(requireError(r.call("music.write", busy(R"(,"track":"tr_1")"))).code == "music.limit");
+    auto plain = r.run("music.write",
+                       R"json({"track":"tr_1","position":8,"source":"emit(sine(220),0,1)"})json");
+    auto plainGot = r.run("music.get", R"json({"item":")json" + plain["item"].asString() + "\"}");
+    CHECK_FALSE(plainGot["recipe"].find("profile"));
+
+    auto first =
+        wait(r.run("music.write", busy(R"(,"track":"tr_1","job":true,"profile":"background")")));
+    const auto item = first["item"].asString();
+    const auto ref = R"json({"item":")json" + item + "\"";
+    auto got = r.run("music.get", ref + "}");
+    CHECK(got["recipe"]["profile"] == "background");
+    const auto hash = got["recipe_hash"].asString();
+    auto listed = r.run("music.list");
+    bool found = false;
+    for (auto& row : listed["scores"].asArray())
+        if (row["item"] == item) {
+            found = true;
+            CHECK(row["profile"] == "background");
+        } else
+            CHECK_FALSE(row.find("profile"));
+    CHECK(found);
+
+    // A check of the item without a profile stays interactive; with one it describes a write job.
+    CHECK(requireError(r.call("music.check", ref + "}")).code == "music.limit");
+    auto checked = wait(r.run("music.check", ref + R"(,"job":true,"profile":"background"})"));
+    CHECK(checked["renderable"] == false);
+    CHECK(checked["profile_renderable"] == true);
+
+    // Regenerating keeps the saved profile, which needs a job.
+    auto sync = requireError(r.call("music.write", ref + R"(,"seed":3})"));
+    CHECK(sync.code == "music.profile");
+    CHECK(sync.path == "/args/item");
+    CHECK(sync.message.find("background") != std::string::npos);
+    CHECK_FALSE(sync.hint.empty());
+    auto second = wait(r.run("music.write", ref + R"(,"seed":3,"job":true})"));
+    CHECK(second["item"] == item);
+    CHECK(second["take"] != first["take"]);
+    got = r.run("music.get", ref + "}");
+    CHECK(got["recipe"]["profile"] == "background");
+    CHECK(got["recipe"]["seed"] == 3);
+    // Naming interactive writes under its limits instead, which refuse this score.
+    CHECK(requireError(r.call("music.write", ref + R"(,"profile":"interactive"})")).code ==
+          "music.limit");
+    // An extended write of the item records the new profile.
+    wait(r.run("music.write", ref + R"(,"job":true,"profile":"extended"})"));
+    CHECK(r.run("music.get", ref + "}")["recipe"]["profile"] == "extended");
+
+    // A stale guard covers the profile too: the hash read before has changed.
+    CHECK(
+        requireError(r.call("music.write", ref + R"(,"job":true,"expect_hash":")" + hash + R"("})"))
+            .code == "music.stale");
+
+    // music.revise keeps each score's profile and needs a job for a larger one.
+    got = r.run("music.get", ref + "}");
+    const auto revise = [&](std::string_view extra) {
+        return R"json({"scores":[{"item":")json" + item + R"json(","expect_hash":")json" +
+               got["recipe_hash"].asString() +
+               R"json("}],"patch":[{"old":"decay(.2)","new":"decay(.3)"}])json" +
+               std::string(extra) + "}";
+    };
+    auto refused = r.run("music.revise", revise(""));
+    CHECK(refused["ready"] == false);
+    Value row = refused["scores"].at(0);
+    CHECK(row["error"]["code"] == "music.profile");
+    CHECK(row["error"]["path"] == "/scores/0/item");
+    auto dry = wait(r.run("music.revise", revise(R"(,"job":true)")));
+    CHECK(dry["ready"] == true);
+    row = dry["scores"].at(0);
+    CHECK(row["profile"] == "extended");
+    auto revised = wait(r.run("music.revise", revise(R"(,"job":true,"dry_run":false)")));
+    CHECK(revised["written"] == 1);
+    got = r.run("music.get", ref + "}");
+    CHECK(got["recipe"]["profile"] == "extended");
+    CHECK(got["recipe"]["source"].asString().find("decay(.3)") != std::string::npos);
+    row = revised["scores"].at(0);
+    CHECK(got["recipe_hash"] == row["recipe_hash"]);
+}
+
+TEST_CASE("music: a take saved under a profile this build does not know still plays") {
+    Rig r;
+    auto written = r.run("music.write", kBell);
+    const auto item = written["item"].asString(), take = written["take"].asString();
+    // As a later build might write it.
+    auto open = requireValue(r.app->beginTransaction(origin, "Later build"));
+    r.app->txn().modify<model::Take>(*model::Id::parse(take),
+                                     [](model::Take& t) { t.music->profile = "overnight"; });
+    REQUIRE(r.app->commitTransaction(open));
+    const auto ref = R"json({"item":")json" + item + "\"";
+    CHECK(r.run("music.get", ref + "}")["recipe"]["profile"] == "overnight");
+    auto refused = requireError(r.call("music.write", ref + R"(,"job":true})"));
+    CHECK(refused.code == "music.profile");
+    CHECK(refused.path == "/args/item");
+    // Naming a profile this build knows regenerates it.
+    auto again = r.run("music.write", ref + R"(,"profile":"interactive"})");
+    CHECK(r.run("music.get", ref + "}")["recipe"].find("profile") == nullptr);
+    CHECK(again["take"] != take);
 }
 
 TEST_CASE("music: jobs on different tracks survive a fader move and one another") {

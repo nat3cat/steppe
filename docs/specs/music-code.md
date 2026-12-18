@@ -614,15 +614,19 @@ seed render bit for bit the same audio under every profile that accepts it.
 | Parallel note scratch | output size, at least 64 MiB | that, at most 256 MiB | that, at most 256 MiB |
 
 Interactive is every limit as it was before profiles existed. It is the only
-profile for synchronous calls, `music.write`, `music.revise`, stage and word
-edits, `music.trace`, `music.instrument`, voice files, installed instruments
-and live voices. A written take therefore always replays and revises under the
-limits it was written with, whether or not the later call is a job, and a
-check's `renderable` and `render_budget` keep describing what a write can
-render.
+profile for synchronous calls, stage and word edits, `music.trace`,
+`music.instrument`, `music.automate`, voice files, installed instruments and
+live voices. A check's `renderable` and `render_budget` keep describing what
+an interactive write can render.
 
-Background and Extended apply only to a `music.check` or `music.preview` that
-sets `job: true` and `profile`. Without `job` the call fails with
+A `music.write` job can also take `profile`. The take records it, and a later
+write or `music.revise` of that take regenerates under it. A larger-profile
+check reports `profile_renderable` for such a write. See
+[music-profiles](music-profiles.md) (ADR-0154).
+
+Background and Extended apply only to a `music.check`, `music.preview` or
+`music.write` that sets `job: true` and `profile`, or to a write or revision of
+a take saved under one. Without `job` the call fails with
 `music.profile`, as do lane checks, lane previews and `mix` previews. A larger-profile
 check also evaluates the score within Interactive limits to report
 `renderable` accurately for an audio write. Its result echoes `profile`

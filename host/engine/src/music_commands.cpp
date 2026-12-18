@@ -84,7 +84,11 @@ std::string choices() {
             "or lane. Choose at most one of them, with event or key. loop needs play. "
             "include_audio goes with neither play nor job. ";
     if constexpr (kHas<A, mc::MidiArgs>) out += "code_lanes needs edits=keep. ";
-    if constexpr (kHas<A, mc::ProfileArgs>)
+    if constexpr (std::is_same_v<A, mc::WriteArgs>)
+        out +=
+            "A background or extended profile needs job. item keeps the profile its take was "
+            "written under unless profile is given. ";
+    else if constexpr (kHas<A, mc::ProfileArgs>)
         out += std::is_same_v<A, mc::PreviewArgs>
                    ? "A background or extended profile needs job, and no mix or lane. "
                    : "A background or extended profile needs job and no lane. ";
@@ -391,10 +395,15 @@ schema::Schema<A> argsSchema(const Owners* owners = nullptr) {
             schema::enumeration<music::Profile>({{music::Profile::Interactive, "interactive"},
                                                  {music::Profile::Background, "background"},
                                                  {music::Profile::Extended, "extended"}})
-                .doc("Limits for a job (default interactive). background allows about "
-                     "100x the Lua, 20x the render work and 4x the buffer memory. "
-                     "extended also allows items up to 300 s. Writes always use "
-                     "interactive."));
+                .doc(operation == Operation::Write
+                         ? "Limits for a job (default interactive, or for item the take's saved "
+                           "profile). background allows about 100x the Lua, 20x the render work "
+                           "and 4x the buffer memory. extended also allows items up to 300 s. "
+                           "The take records it and regenerates under it."
+                         : "Limits for a job (default interactive). background allows about "
+                           "100x the Lua, 20x the render work and 4x the buffer memory. "
+                           "extended also allows items up to 300 s. A write job can use the "
+                           "same profile."));
     builder.field("job", own<A>(&Code::job)).defaultValue(false);
     if (owners) {
         const auto mine = argsSchema<A>().jsonSchema();
@@ -717,21 +726,23 @@ Result<Output> run(Request& work, const mc::InstrumentArgs& args, const ScoreSpe
     return std::move(c->output);
 }
 
-// Why an interactive write or render refuses a score that Interactive
-// evaluates but cannot render: its length, its render work, or no notes.
-// The messages match the ones a write or preview returns.
-Error interactiveRefusal(const music::Score& score) {
-    if (score.frames < 1 || score.frames > music::kMaxFrames)
-        return Error(
-            "music.length",
-            "a performance needs 1.." + std::to_string(music::kMaxFrames) + " audio frames",
-            "/length",
-            score.midi ? "write the MIDI take, or shorten the item to preview its sound"
-                       : "split long performances into shorter items");
-    if (score.work > music::kWorkLimit) {
+// Why a write or render under `profile` refuses a score that the profile
+// evaluates but cannot render: its length, its render work, its render
+// memory, or no notes. The messages match the ones a write or preview returns.
+std::optional<Error> renderRefusal(const music::Program& program, music::Profile profile) {
+    const auto& score = program.score();
+    const auto& limits = music::budgetFor(profile);
+    const auto frames = limits.maxFrames(score.sampleRate);
+    if (score.frames < 1 || score.frames > frames)
+        return Error("music.length",
+                     "a performance needs 1.." + std::to_string(frames) + " audio frames",
+                     "/length",
+                     score.midi ? "write the MIDI take, or shorten the item to preview its sound"
+                                : "split long performances into shorter items");
+    if (score.work > limits.renderWork) {
         auto error = Error("music.limit",
                            "score needs " + std::to_string(score.work) + " node samples (limit " +
-                               std::to_string(music::kWorkLimit) + ")",
+                               std::to_string(limits.renderWork) + ")",
                            "/source",
                            "compare voice_costs, then shorten notes, releases or oneshot lengths, "
                            "or simplify the busiest voices");
@@ -746,8 +757,20 @@ Error interactiveRefusal(const music::Score& score) {
         }
         return error;
     }
-    return Error("music.empty", "the score schedules no events", "/source",
-                 "call play(signal,0,'C4',1), emit(signal,0,1) or note(0,'C4',1)");
+    if (limits.renderBytes) {
+        const auto memory = music::renderMemory(program);
+        if (memory > limits.renderBytes)
+            return Error("music.limit",
+                         "the render needs " + std::to_string(memory / music::kMiB) +
+                             " MiB (limit " + std::to_string(limits.renderBytes / music::kMiB) +
+                             " MiB in the " + std::string(music::profileName(profile)) +
+                             " profile)",
+                         "/length", "shorten the item or lower the project sample rate");
+    }
+    if (score.events.empty() && !score.midi)
+        return Error("music.empty", "the score schedules no events", "/source",
+                     "call play(signal,0,'C4',1), emit(signal,0,1) or note(0,'C4',1)");
+    return std::nullopt;
 }
 
 Result<Output> run(Request& work, const mc::CheckArgs& args, const ScoreSpec& spec,
@@ -781,20 +804,30 @@ Result<Output> run(Request& work, const mc::CheckArgs& args, const ScoreSpec& sp
     if (!score.instrumentMaterial.empty()) report.instrumentMaterial = score.instrumentMaterial;
     if (!score.instrumentKeys.empty()) report.instrumentKeys = score.instrumentKeys;
     report.nodeSamples = static_cast<std::int64_t>(score.work);
-    // Always the Interactive limits that a write uses, whatever profile this
-    // check ran under, including the Lua and buffer limits it evaluated with.
+    // Always the limits of an interactive write, whatever profile this check
+    // ran under; profile_renderable describes a write job under its profile.
     report.renderBudget = static_cast<std::int64_t>(music::kWorkLimit);
     report.renderable = !refusal && score.work <= music::kWorkLimit &&
                         score.frames <= music::kMaxFrames && (!score.events.empty() || score.midi);
     // An interactive check's reply is unchanged: its own errors say why.
     if (spec.profile != music::Profile::Interactive) {
+        const auto blocked = [](const Error& why) {
+            return mr::Blocked{why.code, why.message, why.hint,
+                               why.loc ? std::optional<int>(why.loc->line) : std::nullopt};
+        };
         report.profile = std::string(music::profileName(spec.profile));
         if (!report.renderable) {
-            const auto why = refusal ? *refusal : interactiveRefusal(score);
-            report.refusal =
-                mr::Blocked{why.code, why.message, why.hint,
-                            why.loc ? std::optional<int>(why.loc->line) : std::nullopt};
+            const auto why =
+                refusal ? refusal : renderRefusal(c->program, music::Profile::Interactive);
+            report.refusal = blocked(
+                why.value_or(Error("music.empty", "the score schedules no events", "/source")));
         }
+        // What a write job under this profile would do (ADR-0154).
+        const auto mine = renderRefusal(c->program, spec.profile);
+        report.profileRenderable = !mine;
+        report.profileRenderBudget =
+            static_cast<std::int64_t>(music::budgetFor(spec.profile).renderWork);
+        if (mine) report.profileRefusal = blocked(*mine);
     }
     for (const auto& cost : score.costs) {
         if (report.voiceCosts.size() == 32) break;
@@ -1203,8 +1236,10 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "another take. "
                 "Earlier takes and their FX stay available. One undo step. Audio uses a stereo "
                 "float WAV. note() creates editable MIDI and needs a track instrument for "
-                "playback, or give rack: the notes go on the channel its Notes module plays, "
-                "else on a new channel routed into it in the same undo step (result rack).";
+                "playback, or give rack to write for its Notes module. If needed this creates "
+                "a routed channel in the same undo step. A job may set profile background or "
+                "extended for larger scores. Check profile_renderable first. The take records "
+                "its profile and a later write of the item keeps it.";
             command.examples = {
                 {"Play a bell on a channel",
                  j(R"json({"track":"tr_1","source":"play(sine(pitch)*decay(.15),0,'D5',1)"})json"),
