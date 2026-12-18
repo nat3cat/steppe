@@ -267,4 +267,27 @@ TEST_CASE("music rack instruments: refuse an unclear or missing rack before inst
     CHECK_FALSE(fs::exists(k.app->scriptDir()));
     if (!fs::exists(kPlayer)) refuse(k.install(), "music.player", "/target");
 }
+TEST_CASE("music rack instruments: pressure and a per-note inlet reach Script Player together") {
+    if (!hasPlayer()) return;
+    Studio k;
+    k.rack();
+    auto made = k.run("music.instrument", k.install(R"lua(
+local level = inlet("Level", 0, 1, 0)
+instrument("Bell", sine(pitch) * pressure * level * decay(.1))
+)lua"));
+    REQUIRE(made["ports"]["inputs"]["pressure"] == "mo_2.pressure");
+    k.run("module.set", Value::object({{"module", made["module"]},
+                                       {"params", Value::object({{"per_voice", true}})}}));
+    k.wire(made);
+    k.run(
+        "cable.add",
+        Value::object({{"from", "mo_3.velocity"}, {"to", made["knobs"]["Level"]}, {"amount", .5}}));
+    CHECK(k.probe(made)["peak"].asDouble() == 0);
+    k.run("cable.add",
+          Value::object({{"from", "mo_3.velocity"}, {"to", made["ports"]["inputs"]["pressure"]}}));
+    auto heard = k.probe(made);
+    INFO(json::writeCompact(heard));
+    CHECK(heard["peak"].asDouble() > .01);
+}
+
 }  // namespace
