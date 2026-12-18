@@ -55,7 +55,7 @@ model::RackCapture link(const rack::Catalog& catalog, const model::Session& s, c
 // window. `except` as for link().
 model::RackCaptureFingerprint fingerprint(const rack::Catalog& catalog, const model::Session& s,
                                           const model::RackCapture& link,
-                                          std::optional<model::Id> except);
+                                          std::optional<model::Id> except, bool* sibling = nullptr);
 
 // The Spec a midi link renders.
 Spec specOf(const model::RackCapture& link);

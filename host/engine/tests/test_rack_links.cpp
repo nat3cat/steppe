@@ -195,6 +195,7 @@ TEST_CASE("rack capture link: the fingerprints name what changed, and unrelated 
         CHECK(row["stale"].asBool() == !out.empty());
         return out;
     };
+    f.run("module.set", R"({"module":"mo_2","label":"Keys","x":120,"y":240})");
     // Unrelated: a fader, a new track, the item moved, another item elsewhere.
     f.run("track.set", R"({"track": "tr_2", "volume_db": -6})");
     f.run("track.add");
@@ -374,6 +375,20 @@ TEST_CASE("rack capture link: a take on the track its rack hears never hears its
     f.run("rack.capture.refresh", R"({"item": "it_1"})");
     CHECK(f.notesOf(take).sequence == before);
     CHECK(f.links()[0]["status"].asString() == "current");
+}
+
+TEST_CASE("rack capture link: another copy on the input track is reported before refresh") {
+    Fixture f;
+    f.rack();
+    f.capture("tr_1", 0);
+    f.run("item.duplicate", R"({"item":"it_1"})");
+    f.run("item.set", R"({"item":"it_2","position":1})");
+    auto links = f.links();
+    REQUIRE(links.size() == 2);
+    CHECK(links[0].find("warning"));
+    CHECK(links[1].find("warning"));
+    f.run("item.set", R"({"item":"it_2","mute":true})");
+    CHECK_FALSE(f.links()[0].find("warning"));
 }
 
 TEST_CASE("rack capture link: save and reopen keep the link and its fingerprints") {
@@ -847,4 +862,27 @@ TEST_CASE("rack capture link: the listing names the take's consumers, MIDI and a
           json::writeCompact(json::Value::object({{"item", notes["item"]}})));
     CHECK(via(f.links(R"({"track": "tr_1"})")[0], "music_part")[0]["status"].asString() ==
           "changed");
+}
+
+TEST_CASE("rack capture link: merge remaps ports and replays a refresh across id collisions") {
+    Fixture f;
+    f.rack();
+    f.run("branch.create", R"({"name":"print"})");
+    f.run("module.add", R"({"rack":"rk_1","type":"notes"})");
+    auto capture = f.run(
+        "rack.capture",
+        R"({"rack":"rk_1","pitch":"mo_3.pitch","gate":"mo_3.gate","beats":4,"notes":"voice v; 1: C4:q E4:q r:h","track":"tr_2","link":true})");
+    requireValue(f.call("rack.capture.refresh", json::Value::object({{"take", capture["take"]}})));
+    f.run("branch.switch", R"({"name":"main"})");
+    f.run("module.add", R"({"rack":"rk_1","type":"vca"})");
+    f.capture("tr_2", 12);
+    f.run("branch.merge", R"({"from":"print"})");
+    auto rows = f.links();
+    REQUIRE(rows.size() == 2);
+    const auto take = id(rows[0]["take"]);
+    const auto& link = *f.app->head().takes.find(take)->rackCapture;
+    CHECK(link.ports.at("pitch") == "mo_4.pitch");
+    CHECK(link.ports.at("gate") == "mo_4.gate");
+    requireValue(f.call("rack.capture.refresh", json::Value::object({{"take", take.str()}})));
+    CHECK(f.pitches(take) == std::set<int>{60, 64});
 }

@@ -1976,7 +1976,7 @@ bool RackWindow::pollCapture() {
                                        : "The rack or the channel changed while capturing; "
                                          "capture again"));
         else if (code == "rack.capture_edited")
-            report(Error(code, "The notes were edited while refreshing; they were kept"));
+            report(Error(code, "The take changed during refresh. Your edits were kept."));
         else
             report(Error(code, e ? str(*e, "message") : "The capture failed", "",
                          e ? str(*e, "hint") : std::string()));
@@ -2099,6 +2099,7 @@ LinkRow linkRow(const model::Session& s, const json::Value& link) {
     } else {
         row.detail = status;
     }
+    if (link.find("warning")) row.detail += " (another copy plays into rack)";
     return row;
 }
 }  // namespace
@@ -2125,7 +2126,7 @@ void RackWindow::linksMenu(model::Id rack, ui::Point at) {
     if (items.empty()) items.push_back({"No linked captures of this rack", "", {}, false});
     if (edited) {
         items.push_back({"", "", {}, true, true});
-        items.push_back({"Edited takes keep their notes", "", {}, false});
+        items.push_back({"Edited takes stay unchanged", "", {}, false});
     }
     root().openPopup(
         ui::makeMenu("rack.capture.links", std::move(items), [this] { root().closePopup(); }),
@@ -2146,7 +2147,7 @@ void RackWindow::refreshLink(const std::string& take, const std::string& stateHa
                          "The capture changed since it was listed; open Linked captures "
                          "again"));
         else if (code == "rack.capture_edited")
-            report(Error(code, "The notes were edited by hand; the refresh kept them"));
+            report(Error(code, "The take was edited. Your edits were kept."));
         else
             report(views::modulationRefusal(app_.head(), "rack.capture.refresh", r.error()));
         return;

@@ -330,6 +330,7 @@ json::Value remapWalk(const json::Value& v, const json::Value* schema, Defs defs
         if (const json::Value* p = schema->find("pattern");
             p && p->isString() &&
             (p->asString() == kCableEndPattern ||
+             p->asString() == "^mo_[0-9]+\\.[a-z][a-z0-9_]*$" ||
              p->asString() == "^(mo|fx)_[0-9]+\\.[a-z][a-z0-9_]*$")) {
             const std::string& text = v.asString();
             const auto dot = text.find('.');

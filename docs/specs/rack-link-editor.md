@@ -41,7 +41,7 @@ MIDI. Its right-hand detail and whether it can be picked:
 | `unsupported` | `not supported` | not offered |
 
 With no links the menu holds one disabled row, "No linked captures of this
-rack". When any row is edited, a disabled "Edited takes keep their notes"
+rack". When any row is edited, a disabled "Edited takes stay unchanged"
 ends the menu. To overwrite hand edits the musician uses the command
 (`discard_edits: true`) or captures again; to drop the link,
 `rack.capture.detach`. Neither is offered here.
@@ -55,8 +55,7 @@ state_hash>, async: true}`. `discard_edits` is never sent.
   the take, so a take edited, a rack changed, or a tempo moved after the menu
   opened refuses the refresh (`rack.capture_stale`) before anything renders.
   The status bar reads "The capture changed since it was listed; open Linked
-  captures again". `rack.capture_edited` reads "The notes were edited by
-  hand; the refresh kept them". Other errors are shown as the engine gives
+  captures again". `rack.capture_edited` reads "The take was edited. Your edits were kept.". Other errors are shown as the engine gives
   them.
 - Accepted, it is a job like a capture: the status bar reads "Refreshing
   capture… 40 %" with **Stop** (`job.cancel`, nothing is replaced: "Refresh
@@ -67,7 +66,7 @@ state_hash>, async: true}`. `discard_edits` is never sent.
   settings, gains a new source and reads `current`; one undo step.
 - If the state changed while it rendered, the engine's commit refuses it:
   "The rack or what it plays changed while refreshing; refresh again", or
-  "The notes were edited while refreshing; they were kept".
+  "The take changed during refresh. Your edits were kept.".
 
 ## Audio and CV links
 

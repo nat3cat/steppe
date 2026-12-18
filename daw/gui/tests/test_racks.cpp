@@ -2535,7 +2535,7 @@ TEST_CASE("rack window: linked captures are listed and refreshed from the captur
         REQUIRE(rows.size() == 3);
         CHECK(rows[0].shortcut == "edited by hand");
         CHECK_FALSE(rows[0].enabled);
-        CHECK(rows[2].label == "Edited takes keep their notes");
+        CHECK(rows[2].label == "Edited takes stay unchanged");
         CHECK_FALSE(f.pick("rack.capture.links", rowLabel));
         close();
     }

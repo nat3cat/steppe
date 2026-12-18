@@ -1047,6 +1047,12 @@ fingerprint is `sha256:` of the compact JSON of `[id, object]` rows:
 | `timing` | tempo points, meters, the sample rate, the master playrate and its envelope with its items |
 | `inputs` | items on the tracks the rack's Notes modules play that overlap the window, with their active take (without its link) and that take's notes; routes into the rack's In modules, and MIDI routes into those tracks |
 
+Module layout, labels, controller learn assignments, rack names and take
+names do not enter the fingerprints. The listing adds a `warning` when an
+unmuted linked copy with the same rack and output hash overlaps the window
+on a Notes input track. Refresh reports it in `warnings` too. Mute that
+copy to keep it out of the render.
+
 The take's own item is never one of its inputs, and a refresh renders with
 that item muted, so a take printed onto a track its rack hears does not hear
 itself. Audio and MIDI upstream of a route are not fingerprinted.
@@ -1091,6 +1097,11 @@ read earlier, no longer matches). `async: true` behaves as `rack.capture`'s:
 fails with `rack.capture_stale` when the state hash changed meanwhile (or
 `rack.capture_edited` when the notes were edited meanwhile), and a changed
 project or branch fails it too.
+
+Branch replay remaps the module IDs in the link's ports and restores the
+recorded output. It checks the target and media but skips the live render's
+state hash, which includes IDs that may have changed. The restored link
+can consequently report stale until the next explicit refresh.
 
 `rack.capture.detach` drops the link and keeps the notes; one undo step.
 Copying a linked item (duplicate, paste) keeps the link when the rack exists

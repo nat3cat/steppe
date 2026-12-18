@@ -49,18 +49,22 @@ std::string digest(const json::Value& rows) {
 }  // namespace
 
 model::RackCaptureFingerprint fingerprint(const rack::Catalog& catalog, const model::Session& s,
-                                          const model::RackCapture& link,
-                                          std::optional<Id> except) {
+                                          const model::RackCapture& link, std::optional<Id> except,
+                                          bool* sibling) {
     const Id rack = link.rack;
     std::set<Id> modules, fx, envelopes, notesTracks;
     std::set<std::string> types;
     json::Value graph = json::Value::array(), automation = json::Value::array(),
                 timing = json::Value::array(), inputs = json::Value::array();
-    if (const auto* r = s.racks.find(rack)) row(graph, rack, *r);
+    if (const auto* r = s.racks.find(rack)) row(graph, rack, model::Rack{r->track, {}});
     for (const auto& m : s.modules) {
         if (m.value->rack != rack) continue;
         modules.insert(m.id);
-        row(graph, m.id, *m.value);
+        auto module = *m.value;
+        module.x = module.y = 0;
+        module.label.clear();
+        module.learn.clear();
+        row(graph, m.id, module);
         // A library edit can change the sound without touching any project object.
         // Carry the source digest once per type, independent of its installation path.
         if (types.insert(m.value->type).second) {
@@ -68,7 +72,7 @@ model::RackCaptureFingerprint fingerprint(const rack::Catalog& catalog, const mo
             if (entry && !entry->type->source().empty())
                 graph.push_back(music_code::sha256Text(entry->type->source()));
         }
-        if (m.value->type == model::kNotesModule)
+        if (m.value->type == model::kNotesModule && !m.value->sourceOff)
             notesTracks.insert(m.value->source.value_or(s.racks.find(rack)->track));
     }
     for (const auto& f : s.fx)
@@ -112,7 +116,11 @@ model::RackCaptureFingerprint fingerprint(const rack::Catalog& catalog, const mo
         if (!i.value->activeTake) continue;
         const auto* take = s.takes.find(*i.value->activeTake);
         if (!take) continue;
+        if (sibling && !i.value->mute && take->rackCapture && take->rackCapture->rack == rack &&
+            take->rackCapture->outputHash == link.outputHash)
+            *sibling = true;
         auto heard = *take;
+        heard.name.clear();
         heard.rackCapture.reset();  // a link's own bookkeeping plays nothing
         row(inputs, *i.value->activeTake, heard);
         if (take->source)
@@ -207,7 +215,12 @@ using json::Value;
 using model::Id;
 
 // A linked take and what it says now.
+constexpr char kSiblingWarning[] =
+    "Another linked copy plays into this rack during capture. Mute it before refreshing to exclude "
+    "it.";
+
 struct Reading {
+    bool sibling = false;
     Id take;
     std::optional<Id> item, clip;
     const model::RackCapture* link = nullptr;
@@ -254,7 +267,7 @@ Reading read(EngineApp& e, const model::Session& s, const model::TakeOwners& own
                 break;
             }
     }
-    r.now = rack_capture::fingerprint(*e.modules(), s, *r.link, r.item);
+    r.now = rack_capture::fingerprint(*e.modules(), s, *r.link, r.item, &r.sibling);
     const auto& was = r.link->fingerprint;
     if (r.now.rack != was.rack) r.changed.push_back("rack");
     if (r.now.automation != was.automation) r.changed.push_back("automation");
@@ -364,6 +377,7 @@ Value describe(const model::Session& s, const Reading& r, music_code::PartHashes
     for (const auto& c : r.changed) out["changed"].push_back(c);
     if (r.missing) out["missing"] = r.missingWhy;
     out["state_hash"] = r.stateHash;
+    if (r.sibling) out["warning"] = kSiblingWarning;
     out["consumers"] = consumers(s, r, parts);
     return out;
 }
@@ -633,7 +647,9 @@ void registerRackLinks(cmd::Registry& registry) {
             if (!take || !take->rackCapture) return stale();
             auto r = refreshable(e, s, a.take, a.discarded);
             if (!r) return r.error();
-            if (r->stateHash != a.expect) return stale();
+            // A branch replay restores the recorded output. Its ids may have been
+            // remapped, so the original render-time state hash cannot match.
+            if (!e.replaying() && r->stateHash != a.expect) return stale();
             const bool audio = a.link.kind == "audio";
             if (audio != (r->link->kind == "audio") || audio != a.media.has_value() ||
                 audio == a.source.has_value() || a.link.kind != r->link->kind)
@@ -674,8 +690,9 @@ void registerRackLinks(cmd::Registry& registry) {
             }
             if (r->item) out["item"] = r->item->str();
             if (a.discarded) out["discarded_edits"] = true;
-            if (!a.warnings.empty()) {
+            if (r->sibling || !a.warnings.empty()) {
                 out["warnings"] = Value::array();
+                if (r->sibling) out["warnings"].push_back(kSiblingWarning);
                 for (const auto& w : a.warnings) out["warnings"].push_back(w);
             }
             return out;
