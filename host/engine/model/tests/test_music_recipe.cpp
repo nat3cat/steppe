@@ -189,6 +189,10 @@ const std::vector<BadRecipe>& badRecipes() {
         {"tempo without origin", "/tempo/0/beat", [](auto& r) { r.tempo = {{2, 120, false}}; }},
         {"tempo at same beat", "/tempo/1/beat",
          [](auto& r) { r.tempo = {{0, 120, true}, {0, 95, false}}; }},
+        {"empty profile", "/profile", [](auto& r) { r.profile.clear(); }},
+        {"capital profile", "/profile", [](auto& r) { r.profile = "Background"; }},
+        {"spaced profile", "/profile", [](auto& r) { r.profile = "back ground"; }},
+        {"long profile", "/profile", [](auto& r) { r.profile.assign(33, 'x'); }},
         {"negative seed", "/seed", [](auto& r) { r.seed = -1; }},
         {"no length", "/length", [](auto& r) { r.length = 0; }},
         {"long length", "/length", [](auto& r) { r.length = 4096.5; }},
@@ -277,7 +281,7 @@ const std::vector<BadRecipe>& badRecipes() {
 TEST_CASE("music recipe: an object without one writes no member, and a 2.24 file opens unchanged") {
     const Rig r = rig();
     const std::string bytes = serializeProject(r.s);
-    CHECK(bytes.find("\"supple.project/2.27\"") != std::string::npos);
+    CHECK(bytes.find("\"supple.project/2.28\"") != std::string::npos);
     CHECK(bytes.find("\"music\"") == std::string::npos);
     auto doc = json::parse(bytes).value();
     doc["schema"] = "supple.project/2.24";
@@ -429,6 +433,44 @@ TEST_CASE("music recipe: a file refuses a recipe against the rules, at its membe
     CHECK(errorAt(requireError(open(wrong)), at + "/seed"));
     CHECK(errorAt(requireError(open("return 1")), at));
     CHECK(open(toJson(recipe())));
+}
+
+TEST_CASE("music recipe: a profile saves only when it is not interactive (2.28)") {
+    // Interactive, as every earlier recipe was written, adds no member: the
+    // encoding of an older recipe, and so its recipe_hash, does not change.
+    CHECK_FALSE(toJson(recipe()).find("profile"));
+    auto sparse = toJson(recipe());
+    CHECK(requireValue(schemaOf<MusicRecipe>().decode(sparse)).profile == "interactive");
+    sparse["profile"] = "interactive";
+    CHECK(requireValue(schemaOf<MusicRecipe>().decode(sparse)) == recipe());
+    const Rig r = rig();
+    // A known larger profile, and one a later build may add, which is kept as written.
+    for (const char* name : {"background", "extended", "overnight-2"}) {
+        CAPTURE(name);
+        MusicRecipe profiled = recipe();
+        profiled.profile = name;
+        CHECK(toJson(profiled)["profile"] == name);
+        Session s = r.s;
+        for (Id owner : {r.midiTake, r.audioTake, r.autoItem})
+            s = requireValue(withMusic(s, owner, profiled));
+        const std::string bytes = serializeProject(s);
+        CHECK(bytes.find("\"supple.project/2.28\"") != std::string::npos);
+        std::vector<schema::Warning> warnings;
+        const Session again = requireValue(parseProject(bytes, &warnings));
+        CHECK(warnings.empty());
+        CHECK(again.takes.find(r.audioTake)->music == profiled);
+        CHECK(again.autoItems.find(r.autoItem)->music == profiled);
+        CHECK(serializeProject(again) == bytes);
+    }
+    // A 2.27 file has no profile and opens unchanged.
+    const Session plain = requireValue(withMusic(r.s, r.audioTake, recipe()));
+    auto doc = projectToJson(plain);
+    doc["schema"] = "supple.project/2.27";
+    std::vector<schema::Warning> warnings;
+    const Session old = requireValue(projectFromJson(doc, &warnings));
+    CHECK(warnings.empty());
+    CHECK(old.takes.find(r.audioTake)->music->profile == "interactive");
+    CHECK(serializeProject(old) == serializeProject(plain));
 }
 
 TEST_CASE("music recipe: editing the notes keeps the recipe and its hash") {

@@ -23,6 +23,15 @@ bool validHash(std::string_view hash) {
                        [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
 }
 
+// Only the form: a name this build does not know is kept (ADR-0154).
+bool validProfile(std::string_view name) {
+    if (name.empty() || name.size() > kMaxMusicProfile || name[0] < 'a' || name[0] > 'z')
+        return false;
+    return std::all_of(name.begin(), name.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+    });
+}
+
 void checkText(std::string_view text, std::size_t most, const std::string& path,
                const std::string& what, const MusicFault& fault) {
     if (text.empty() || text.size() > most)
@@ -185,6 +194,9 @@ void checkMusicRecipe(const MusicRecipe& recipe, const MusicFault& fault) {
             fault("/input/frames", "invalid input length", "use a range of 1 to 12000000 frames");
     }
     if (recipe.part) checkPart(*recipe.part, fault);
+    if (!validProfile(recipe.profile))
+        fault("/profile", "the profile must be 1 to 32 lower-case letters, digits, - or _",
+              "use interactive, background or extended");
     if (!validHash(recipe.outputHash))
         fault("/output_hash", "the output hash must be sha256: and 64 lower-case hex digits",
               "write the rendered output's SHA-256 as sha256:<hex>");

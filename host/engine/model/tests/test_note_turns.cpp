@@ -253,9 +253,9 @@ TEST_CASE("note turns: the six plain fields order notes before their turns do") 
 
 TEST_CASE("note turns: plain notes keep their form, and a 2.25 file opens unchanged") {
     const Rig r = rig();
-    CHECK(kProjectSchema == "supple.project/2.27");
+    CHECK(kProjectSchema == "supple.project/2.28");
     const std::string bytes = serializeProject(r.s);
-    CHECK(bytes.find("\"supple.project/2.27\"") != std::string::npos);
+    CHECK(bytes.find("\"supple.project/2.28\"") != std::string::npos);
     const auto written = sequenceJson(r.s, r.midi);
     CHECK_FALSE(written.find("knobs"));
     CHECK(written == parsed(R"({"ppq": 960, "length": 3840,

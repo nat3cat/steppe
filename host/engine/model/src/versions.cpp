@@ -570,7 +570,8 @@ std::uint64_t objectBytes(const T& v) {
     }
     if constexpr (requires { v.music; })
         if (v.music) {
-            bytes += v.music->language.size() + v.music->source.size() + v.music->outputHash.size();
+            bytes += v.music->language.size() + v.music->source.size() +
+                     v.music->outputHash.size() + v.music->profile.size();
             bytes += sizeof(TempoPointObj) * v.music->tempo.size();
             if (v.music->input) bytes += v.music->input->hash.size();
             if (v.music->part) bytes += sequenceHeapBytes(v.music->part->sequence);
