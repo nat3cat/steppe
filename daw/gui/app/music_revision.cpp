@@ -37,10 +37,15 @@ void MusicEditor::instrumentAction() {
                       });
 }
 
+bool MusicEditor::placed(model::Id fx) const {
+    const auto& s = app_.head();
+    return model::trackOfFx(s, fx) || model::moduleOfFx(s, fx);
+}
+
 bool MusicEditor::matches(const Instrument& target) const {
     const auto& s = app_.head();
     const auto* entry = s.fx.entry(target.fx);
-    if (!entry || !model::trackOfFx(s, target.fx)) return false;
+    if (!entry || !placed(target.fx)) return false;
     const auto& current = entry->value;
     if (current == target.base) return true;
     // Setting an untouched knob to its default or unfreezing can write
@@ -65,8 +70,8 @@ Status MusicEditor::fromInstrument(model::Id fx) {
 Status MusicEditor::readInstrument(model::Id fx) {
     const auto& song = app_.head();
     const auto* entry = song.fx.entry(fx);
-    if (!entry || !model::trackOfFx(song, fx))
-        return Error("gui.music", "Choose a generated instrument on a track.");
+    if (!entry || !placed(fx))
+        return Error("gui.music", "Choose a generated instrument on a track or in a rack.");
     if (publishing()) return show();
     SUPPLE_TRY(prepareOpening());
     stop();
@@ -82,7 +87,8 @@ Status MusicEditor::readInstrument(model::Id fx) {
         fail(cmd::encodeError(started.error(), cmd::ErrorFormat::Rpc), Action::OpenFx);
         return {};
     }
-    status("Opening the voice on the track…");
+    status(model::moduleOfFx(song, fx) ? "Opening the voice in the rack…"
+                                       : "Opening the voice on the track…");
     return {};
 }
 
@@ -103,7 +109,9 @@ void MusicEditor::openedInstrument(const Job& job, const music_results::Check& r
         if (!w_.code || publishing()) return;
         if (opening.project != app_.projectGeneration() ||
             opening.branch != app_.versions().branch() || !matches(*opening.target))
-            return status("The instrument changed. Open it again from the FX window.");
+            return status(model::moduleOfFx(app_.head(), opening.target->fx)
+                              ? "The instrument changed. Open it again from its rack module."
+                              : "The instrument changed. Open it again from the FX window.");
         Draft next;
         next.branch = opening.branch;
         next.project = opening.project;
@@ -170,7 +178,9 @@ void MusicEditor::revised(const Job& job, const Value& result) {
         newer    ? "Voice updated. Your newer edits are still in the draft."
         : !whole ? "Voice updated. Save the whole score with Library to keep the draft."
         : result.find("changed")->asBool()
-            ? "Voice updated on this track. Project Undo restores the previous sound."
+            ? (model::moduleOfFx(app_.head(), target.fx)
+                   ? "Voice updated in the rack. Project Undo restores the previous sound."
+                   : "Voice updated on this track. Project Undo restores the previous sound.")
             : "This track already has that sound.";
     if (const auto* warnings = result.find("warnings"); warnings && warnings->size())
         info += "    " + warnings->at(0).asString();

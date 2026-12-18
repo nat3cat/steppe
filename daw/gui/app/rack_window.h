@@ -48,6 +48,9 @@ class RackWindow {
     // Out with the Mod Out and the modules cabled into the route's input
     // selected and in view. An error when the route is gone.
     Status showModulationSource(model::Id route);
+    // Opens on `module`'s rack with the module selected and in view (an
+    // instrument the music editor just added). An error when it is gone.
+    Status showModule(model::Id module);
     void close() { panel_.close(); }
     bool isOpen() const { return space_ != nullptr; }
     void sync();  // reload when the session changed while open
@@ -62,6 +65,9 @@ class RackWindow {
     std::optional<model::Id> rack() const { return rack_; }
     // Opens a plug-in's editor window (the app's PluginWindows).
     std::function<Status(model::Id fx)> openEditor;
+    // Opens a Plugin module's generated voice in the music editor (its
+    // module menu's "Edit in music code"), given the module's fx.
+    std::function<Status(model::Id fx)> editVoice;
     // Enable a plug-in this run has disabled (plugin.override normal), given one of its fx.
     std::function<void(model::Id fx)> enableFx;
     // Space pressed and released in the space: the transport, as elsewhere.

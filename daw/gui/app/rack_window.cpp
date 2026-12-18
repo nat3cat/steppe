@@ -15,6 +15,7 @@
 #include "mod_source.h"
 #include "plugin_browser.h"
 #include "supple/engine/midi_control.h"
+#include "supple/engine/music.h"
 #include "supple/rack/host_modules.h"
 #include "supple/ui/list.h"
 #include "supple/ui/popup.h"
@@ -900,6 +901,18 @@ Status RackWindow::showModulationSource(model::Id route) {
     if (!space_) return Error("rack.window", "the rack window could not open", "", "");
     space_->select(view->modules);
     space_->revealWhenLaidOut(view->modules);
+    return {};
+}
+
+Status RackWindow::showModule(model::Id module) {
+    const auto* m = app_.head().modules.find(module);
+    if (!m)
+        return Error("rack.window", module.str() + " is not a module", "",
+                     "Pick a module that exists: rack.get lists a rack's modules.");
+    open(m->rack);
+    if (!space_) return Error("rack.window", "the rack window could not open", "", "");
+    space_->select({module});
+    space_->revealWhenLaidOut({module});
     return {};
 }
 
@@ -2120,6 +2133,15 @@ void RackWindow::moduleMenu(model::Id module, ui::Point at) {
         items.push_back({"Open editor", "", [this, fx = *m->fx] {
                              if (auto r = openEditor(fx); !r) report(r.error());
                          }});
+    // A voice generated from music code: its source, inspection and words
+    // in the music editor, as the FX window's Code button opens them.
+    if (inst && mark != FxAttention::Mark::Failed && editVoice &&
+        engine::isMusicInstrument(inst->plugin))
+        items.push_back({"Edit in music code", "",
+                         [this, fx = *m->fx] {
+                             if (auto r = editVoice(fx); !r) report(r.error());
+                         },
+                         !several});
     items.push_back({"Rename…", "", [this, module] { rename(module); }, !several});
     items.push_back(
         {"Bypass", "",

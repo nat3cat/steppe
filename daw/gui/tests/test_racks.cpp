@@ -20,6 +20,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <tuple>
 
 #include "app_actions.h"
@@ -858,6 +859,62 @@ TEST_CASE("rack window: a plugin module shows the plug-in's name and a click ope
     f.click(at);
     CHECK(opened == std::vector<model::Id>{*rm->fx});
     f.snapshot("rack-plugin.png");
+}
+
+// music.instrument with target "rack" (docs/specs/music-rack-editor.md):
+// the generated voice is a Plugin module whose menu opens it as code.
+TEST_CASE("rack window: a generated voice's module opens it in music code") {
+    const auto player = std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap";
+    if (!std::filesystem::exists(player)) return;
+    Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH, player});
+    if (!f.ok) return;
+    Patch p(f);
+    auto made = f.exec(
+        "music.instrument",
+        R"j({"source":"instrument('Glass',sine(pitch)*decay(.3)*velocity)","instrument":"Glass",)j"
+        R"("target":"rack","rack":")" +
+            p.rack + R"("})");
+    CHECK(made["rack"].asString() == p.rack);
+    const auto voice = *model::Id::parse(made["module"].asString());
+    const auto fx = *model::Id::parse(made["fx"].asString());
+    const auto* held = f.app->head().modules.find(voice);
+    REQUIRE(held);
+    CHECK(held->type == model::kPluginModule);
+    CHECK(held->fx == fx);
+    CHECK(made["plugin"].asString() == f.app->head().fx.find(fx)->plugin.id);
+    const auto sine = *model::Id::parse(f.addPlugin(p.rack, "com.suppleaudio.test.sine", 440, 300));
+    std::vector<model::Id> edited;
+    f.racks->editVoice = [&](model::Id which) -> Status {
+        edited.push_back(which);
+        return {};
+    };
+    REQUIRE(f.racks->showModule(voice));
+    f.frame();
+    CHECK(f.racks->rack() == model::Id::parse(p.rack));
+    CHECK(f.racks->space()->selection() == std::set<model::Id>{voice});
+    auto offers = [&](model::Id module) {
+        const auto* popup = f.moduleMenu(module);
+        REQUIRE(popup);
+        auto items = ui::menuItems(*popup);
+        const bool found = std::any_of(items.begin(), items.end(), [](const auto& i) {
+            return i.label == "Edit in music code";
+        });
+        f.r().closePopups();
+        f.frame();
+        return found;
+    };
+    CHECK_FALSE(offers(sine));  // an ordinary plug-in has no score
+    CHECK(offers(voice));
+    REQUIRE(f.moduleMenu(voice));
+    REQUIRE(f.pick("rack.module.menu", "Edit in music code"));
+    CHECK(edited == std::vector<model::Id>{fx});
+    // Without the music editor (no hook) the entry is not offered.
+    f.racks->editVoice = nullptr;
+    CHECK_FALSE(offers(voice));
+    // A module removed meanwhile is an error, not a stale selection.
+    f.exec("module.remove", R"({"module":")" + voice.str() + R"("})");
+    f.frame();
+    CHECK_FALSE(f.racks->showModule(voice));
 }
 
 TEST_CASE("rack window: enable a disabled plug-in or restart a failed one") {

@@ -542,6 +542,9 @@ int frontendMain(int argc, char** argv) {
     };
     racks.openEditor = [&](model::Id fx) { return pluginWindows.toggle(fx); };
     musicEditor.openEditor = [&](model::Id fx) { return pluginWindows.open(fx); };
+    // A voice installed in a rack, and a rack's generated voice opened as code.
+    musicEditor.showModule = [&](model::Id module) { return racks.showModule(module); };
+    racks.editVoice = [&](model::Id fx) { return musicEditor.fromInstrument(fx); };
     racks.spaceTap = [&] { (void)appActions.run("transport.toggle"); };
     racks.favouritesFile = gui::Favourites::defaultFile(product::kSlug);
     gui::Mixer mixer(root, appActions, dispatcher, **app, meterFeed);

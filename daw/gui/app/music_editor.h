@@ -58,6 +58,9 @@ class MusicEditor {
     std::optional<std::chrono::steady_clock::time_point> nextDeadline() const;
     std::string draftKey() const;
     std::function<Status(model::Id fx)> openEditor;
+    // Shows a rack module (the rack window, the module selected and in
+    // view): an instrument just installed in a rack.
+    std::function<Status(model::Id module)> showModule;
     // A nonempty name asks to save. FileActions guards delivery on the UI thread.
     using InstrumentPath = std::function<void(std::string)>;
     std::function<void(std::string name, InstrumentPath)> chooseInstrument;
@@ -91,7 +94,8 @@ class MusicEditor {
         OpenFile,
         SaveFile,
         OpenFx,
-        Revise
+        Revise,
+        Rack
     };
     struct Request {
         Action action = Action::Check;
@@ -102,6 +106,7 @@ class MusicEditor {
         bool followStrike = false, tuning = false;
         int eventLine = 0;
         std::string path = {};
+        std::optional<model::Id> rack = {};  // Action::Rack: the rack it joins
         bool locate = false;
         std::optional<Opening> opening = {};
         std::optional<std::string> noteWord = {};  // absent means as written, empty means plain
@@ -203,6 +208,10 @@ class MusicEditor {
     void heardWord(const Job& job, const music_results::WordEdit& edit, std::string& info);
     void useWord();
     void live();
+    // Make playable's rack choice: each rack, then music.instrument with
+    // target "rack" installs the voice as a new Plugin module there.
+    void rackMenu();
+    void installedInRack(const Value& result);
     void showProgram();
     enum class VoiceDialog { Open, Save, Locate, NewDraft };
     Status prepareOpening();
@@ -211,6 +220,8 @@ class MusicEditor {
     void chooseVoiceFile(VoiceDialog dialog);
     void instrumentAction();
     bool matches(const Instrument& target) const;
+    // Where an instrument plays: a track's chain or a rack's Plugin module.
+    bool placed(model::Id fx) const;
     Status readInstrument(model::Id fx);
     void openedInstrument(const Job& job, const music_results::Check& result);
     void revised(const Job& job, const Value& result);

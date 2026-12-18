@@ -750,9 +750,14 @@ void MusicEditor::refresh() {
         conflict_ ? "Target"
                   : "Bar " + std::to_string(position.bar) + "." + std::to_string(position.beat) +
                         (position.fraction > .0001 ? "+" + number(position.fraction, 2) : ""));
+    const auto module = draft_.instrument && !conflict_
+                            ? model::moduleOfFx(app_.head(), draft_.instrument->fx)
+                            : std::nullopt;
     const auto target = gesture && !conflict_ ? laneName(*draft_.env)
                         : track ? (track->name.empty() ? draft_.track->str() : track->name)
-                                : "New track";
+                        : module
+                            ? model::rackLabel(app_.head(), app_.head().modules.find(*module)->rack)
+                            : "New track";
     w_.target->setText(conflict_ ? "Changed" : target + (draft_.pinned() ? "" : "…"));
     w_.target->hint.name = conflict_ ? "Choose Draft to keep the code or reload" : target;
     enable(*w_.target, ready && !draft_.pinned());
@@ -1318,8 +1323,42 @@ void MusicEditor::live() {
            entry(
                "New track with piano-roll notes", [this] { request({Action::Phrase}); },
                check_.events > 0),
+           entry(
+               "Add to rack…", [this] { rackMenu(); }, !app_.head().racks.empty()),
            entry("Save instrument to library", [this] { request({Action::Library}); }),
            entry("Save instrument file…", [this] { saveVoiceFile(); }, !!chooseInstrument)});
+}
+
+void MusicEditor::rackMenu() {
+    if (!w_.live) return;
+    const auto& s = app_.head();
+    std::vector<ui::MenuItem> items;
+    for (const auto& entryOf : s.racks) {
+        const auto id = entryOf.id;
+        items.push_back(entry(model::rackLabel(s, id), [this, id] {
+            Request install{Action::Rack};
+            install.rack = id;
+            request(std::move(install));
+        }));
+    }
+    if (items.empty()) return status("Add a rack first: Racks, then + on a channel.");
+    popup(*w_.live, std::move(items));
+}
+
+void MusicEditor::installedInRack(const Value& result) {
+    const auto& s = app_.head();
+    const auto rack = model::Id::parse(str(result, "rack"));
+    const auto module = model::Id::parse(str(result, "module"));
+    std::string info =
+        "Added " + voice_ + " to " +
+        (rack && s.racks.contains(*rack) ? model::rackLabel(s, *rack) : std::string("the rack")) +
+        " as a Plugin module.";
+    if (const auto* warnings = result.find("warnings"); warnings && warnings->isArray())
+        for (const auto& warning : warnings->asArray())
+            if (warning.isString()) info += "    " + warning.asString();
+    if (showModule && w_.code && module && s.modules.contains(*module))
+        if (auto shown = showModule(*module); !shown) info += "    " + shown.error().message;
+    status(info);
 }
 
 void MusicEditor::costs() {
@@ -1701,6 +1740,9 @@ void MusicEditor::run(Request r) {
             else if (r.action == Action::SaveFile) {
                 args["target"] = "file";
                 args["path"] = r.path;
+            } else if (r.action == Action::Rack) {
+                args["target"] = "rack";
+                args["rack"] = r.rack ? r.rack->str() : std::string();
             } else
                 args["target"] = r.action == Action::Library ? "library" : "track";
             args["instrument"] = voice_;
@@ -1983,6 +2025,9 @@ void MusicEditor::completed(const Job& job, const Value& result) {
                             : "Item created. Write again to add another take.");
             break;
         }
+        case Action::Rack:
+            installedInRack(result);
+            break;
         default: {
             std::string info = job.request.action == Action::Library
                                    ? "Saved " + voice_ + " to the instrument library."
