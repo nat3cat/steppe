@@ -2,11 +2,15 @@
 // Copyright (c) 2026 Supple Audio
 // project.media.collect (docs/specs/project-media-collect.md): the explicit
 // step project.collect points to for recordings outside the project folder.
-// A check reads the active branch head and writes nothing. An approved write
-// copies the listed files into the media folder the way an import does
-// (copyIntoFolder: never replaces, reuses the same bytes), then relinks the
+// A check reads the active branch head and writes nothing. It names each copy
+// portably (no character or device name Windows refuses, unique ignoring
+// case), and an approved write puts each copy at exactly that name
+// (copyIntoFolderAs: never replaces, reuses the same bytes), then relinks the
 // sources in one replayable, undoable edit. The original files, other
 // branches and earlier versions are left as they are.
+#include <algorithm>
+#include <array>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <set>
@@ -101,6 +105,44 @@ std::string folderUnsafe(const fs::path& root, const std::string& setting) {
     return {};
 }
 
+// ASCII case folded: two names that a case-insensitive volume (macOS,
+// Windows) takes for one file fold alike, so a plan is the same everywhere.
+std::string folded(std::string name) {
+    for (auto& c : name)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return name;
+}
+
+// The source's own name made valid on every platform the project may move
+// to: control characters and <>:"/\|?* become '_', trailing dots and spaces
+// go, and a Windows device name (CON, NUL, COM1…) gets a leading '_'.
+std::pair<std::string, std::string> portableParts(const fs::path& file) {
+    auto clean = [](std::string text) {
+        for (auto& c : text)
+            if (static_cast<unsigned char>(c) < 0x20 || std::strchr("<>:\"/\\|?*", c)) c = '_';
+        return text;
+    };
+    auto trim = [](std::string& text) {
+        while (!text.empty() && (text.back() == '.' || text.back() == ' ')) text.pop_back();
+    };
+    std::string stem = clean(file.stem().string()), ext = clean(file.extension().string());
+    trim(ext);
+    if (ext.size() == 1) ext.clear();
+    trim(stem);
+    if (stem.empty()) stem = "media";
+    static constexpr std::array<const char*, 22> kDevices = {
+        "con",  "prn",  "aux",  "nul",  "com1", "com2", "com3", "com4", "com5", "com6", "com7",
+        "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"};
+    std::string first = folded(stem.substr(0, stem.find('.')));
+    while (!first.empty() && first.back() == ' ') first.pop_back();
+    for (const char* device : kDevices)
+        if (first == device) {
+            stem = "_" + stem;
+            break;
+        }
+    return {stem, ext};
+}
+
 Value names(const std::set<std::string>& values) {
     Value out = Value::array();
     for (const auto& v : values) out.push_back(v);
@@ -115,23 +157,29 @@ struct Plan {
     Value report;
     Commit commit;
     fs::path media;
-    std::vector<std::pair<fs::path, std::string>> copies;  // file, planned name (in order)
+    std::vector<std::pair<fs::path, std::string>> copies;  // file, approved name (in order)
     std::optional<Error> blocked;
 };
 
-// Every source of one session, by the file it resolves to.
+// Every source of one session, by the file it resolves to and whether it is
+// spelled from a root. A rooted spelling ("/a/b.wav", "C:/a/b.wav",
+// "C:b.wav") does not travel with the project even when it names a file
+// inside it, so it is a row of its own, apart from relative spellings of the
+// same file, which do travel.
 struct Use {
     std::set<std::string> spellings, hashes, branches;
     std::vector<std::pair<Id, std::string>> sources;  // id, its path as written
 };
-std::map<fs::path, Use> uses(const model::Session& song, const fs::path& media,
-                             const std::string& branch) {
-    std::map<fs::path, Use> out;
+using Key = std::pair<fs::path, bool>;  // the file, rooted
+std::map<Key, Use> uses(const model::Session& song, const fs::path& media,
+                        const std::string& branch) {
+    std::map<Key, Use> out;
     for (const auto& row : song.media) {
         const auto& source = *row.value;
         const fs::path named(source.path);
-        const auto file = (named.is_absolute() ? named : media / named).lexically_normal();
-        auto& use = out[file];
+        const bool rooted = named.has_root_path();
+        const auto file = (rooted ? named : media / named).lexically_normal();
+        auto& use = out[{file, rooted}];
         use.spellings.insert(source.path);
         if (!source.hash.empty()) use.hashes.insert(source.hash);
         use.branches.insert(branch);
@@ -141,13 +189,14 @@ std::map<fs::path, Use> uses(const model::Session& song, const fs::path& media,
 }
 
 // present, missing, not_file or external: where the file stands, read
-// without opening it.
-std::string where(const fs::path& root, const fs::path& file) {
+// without opening it. A rooted spelling is external wherever it leads.
+std::string where(const fs::path& root, const Key& key) {
+    const auto& [file, rooted] = key;
     std::error_code ec;
     const auto status = fs::symlink_status(file, ec);
     if (status.type() == fs::file_type::not_found) return "missing";
     if (ec || status.type() != fs::file_type::regular) return "not_file";
-    return detail::resolvedInside(root, file) ? "present" : "external";
+    return !rooted && detail::resolvedInside(root, file) ? "present" : "external";
 }
 
 std::string hintFor(const std::string& status) {
@@ -179,8 +228,38 @@ Result<Plan> check(EngineApp& host, const std::function<bool()>& cancel = {}) {
     const auto& versions = host.versions();
     const std::string branch = versions.branch();
     const auto heads = versions.heads();
-    std::map<fs::path, std::string> files;       // every file the plan relied on: identity or ""
-    std::map<std::string, std::string> claimed;  // new copy name: its hash
+    std::map<fs::path, std::string> files;  // every file the plan relied on: identity or ""
+
+    // The media folder's names, read once, by folded name. Each entry is
+    // read (identity, then bytes) at most once, however many copies look at
+    // its name.
+    struct Entry {
+        std::string name;
+        bool read = false;
+        std::optional<std::string> identity, hash;
+    };
+    std::map<std::string, std::vector<Entry>> entries;
+    {
+        std::error_code ec;
+        if (fs::exists(fs::symlink_status(plan.media, ec))) {
+            for (auto it = fs::directory_iterator(plan.media, ec); !ec && it != fs::end(it);
+                 it.increment(ec)) {
+                const auto name = it->path().filename().string();
+                entries[folded(name)].push_back(Entry{name, false, {}, {}});
+            }
+            if (ec)
+                return mediaError("cannot list the media folder " + plan.media.string(),
+                                  "/project/media_dir",
+                                  "make it a readable folder, then check again");
+        }
+        for (auto& [key, list] : entries)
+            std::sort(list.begin(), list.end(),
+                      [](const Entry& a, const Entry& b) { return a.name < b.name; });
+    }
+    struct Claim {
+        std::string name, hash;
+    };
+    std::map<std::string, Claim> claimed;  // folded name of a planned copy
     Value rows = Value::array(), remaining = Value::array();
     std::size_t copies = 0, relinks = 0;
     auto remain = [&](const std::string& path, const std::set<std::string>& branches,
@@ -192,42 +271,62 @@ Result<Plan> check(EngineApp& host, const std::function<bool()>& cancel = {}) {
                                            {"hint", hintFor(status)}}));
     };
 
-    // The copy name copyIntoFolder will choose, foreseen: the first free
-    // name, or one already holding the same bytes. Every name looked at is
-    // part of the guard.
+    // The copy's name: the source's portable name, then "-2", "-3"…, the
+    // first that no entry or planned copy takes ignoring case, or one whose
+    // file (under its own spelling) already holds the same bytes. Every
+    // name looked at is part of the guard.
     auto destination = [&](const fs::path& file,
                            const std::string& hash) -> Result<std::pair<std::string, bool>> {
-        const std::string stem = file.stem().string(), ext = file.extension().string();
+        const auto [stem, ext] = portableParts(file);
         for (int n = 1; n < 10000; ++n) {
             const std::string name = n == 1 ? stem + ext : stem + "-" + std::to_string(n) + ext;
-            if (auto it = claimed.find(name); it != claimed.end()) {
-                if (it->second == hash) return std::pair{name, true};
+            const auto key = folded(name);
+            if (auto it = claimed.find(key); it != claimed.end()) {
+                if (it->second.hash == hash) return std::pair{it->second.name, true};
                 continue;
             }
-            const fs::path target = plan.media / name;
-            auto id = entryIdentity(target);
-            if (!id)
-                return mediaError(
-                    "the media folder holds a link, a folder or an unreadable "
-                    "entry named " +
-                        name,
-                    {}, "move it aside, then check again");
-            files[target] = *id;
-            if (id->empty()) {
-                claimed.emplace(name, hash);
+            auto found = entries.find(key);
+            if (found == entries.end()) {
+                files[plan.media / name] = {};
+                claimed.emplace(key, Claim{name, hash});
                 return std::pair{name, false};
             }
-            auto bytes = sha256File(target, cancel);
-            if (!bytes)
-                return mediaError("cannot read " + target.string(), {},
-                                  "make it readable or move it aside, then check again");
-            if (*bytes == hash) return std::pair{name, true};
+            for (auto& entry : found->second) {
+                const fs::path target = plan.media / entry.name;
+                if (!entry.read) {
+                    entry.read = true;
+                    entry.identity = entryIdentity(target);
+                    if (entry.identity && !entry.identity->empty()) {
+                        auto bytes = sha256File(target, cancel);
+                        if (bytes)
+                            entry.hash = *bytes;
+                        else if (cancel && cancel())
+                            return Error("job.cancelled", "media collection cancelled", {},
+                                         "check again");
+                    }
+                }
+                if (!entry.identity || entry.identity->empty())
+                    return mediaError(
+                        "the media folder holds a link, a folder or an unreadable "
+                        "entry named " +
+                            entry.name,
+                        {}, "move it aside, then check again");
+                files[target] = *entry.identity;
+                if (!entry.hash)
+                    return mediaError("cannot read " + target.string(), {},
+                                      "make it readable or move it aside, then check again");
+                if (*entry.hash == hash) {
+                    claimed.emplace(key, Claim{entry.name, hash});
+                    return std::pair{entry.name, true};
+                }
+            }
         }
         return mediaError("too many files named like " + file.filename().string(), {},
                           "rename some files in the media folder, then check again");
     };
 
-    for (const auto& [file, use] : uses(song, plan.media, branch)) {
+    for (const auto& [key, use] : uses(song, plan.media, branch)) {
+        const auto& file = key.first;
         if (cancel && cancel())
             return Error("job.cancelled", "media collection cancelled", {}, "check again");
         const auto at = "/rows/" + std::to_string(rows.asArray().size());
@@ -236,7 +335,8 @@ Result<Plan> check(EngineApp& host, const std::function<bool()>& cancel = {}) {
         for (const auto& [id, spelled] : use.sources) sources.push_back(id.str());
         Value row = Value::object({{"path", path}, {"file", file.string()}, {"sources", sources}});
         if (use.hashes.size() == 1) row["hash"] = *use.hashes.begin();
-        std::string state = where(root, file);
+        if (key.second) row["rooted"] = true;
+        std::string state = where(root, key);
         auto collect = [&]() -> Status {
             auto identity = entryIdentity(file);
             if (!identity || identity->empty()) {
@@ -290,19 +390,19 @@ Result<Plan> check(EngineApp& host, const std::function<bool()>& cancel = {}) {
 
     // Other branch heads keep their own sources: what they name outside the
     // folder stays a dependency until collected on that branch.
-    std::map<fs::path, Use> elsewhere;
+    std::map<Key, Use> elsewhere;
     for (const auto& name : versions.branches()) {
         if (name == branch) continue;
         const auto head = versions.head(name);
         if (!head) continue;
-        for (auto& [file, use] : uses(*head, plan.media, name)) {
-            auto& into = elsewhere[file];
+        for (auto& [key, use] : uses(*head, plan.media, name)) {
+            auto& into = elsewhere[key];
             into.spellings.insert(use.spellings.begin(), use.spellings.end());
             into.branches.insert(use.branches.begin(), use.branches.end());
         }
     }
-    for (const auto& [file, use] : elsewhere) {
-        const auto state = where(root, file);
+    for (const auto& [key, use] : elsewhere) {
+        const auto state = where(root, key);
         if (state != "present") remain(*use.spellings.begin(), use.branches, state);
     }
 
@@ -354,8 +454,9 @@ Result<Value> collect(const Options& options, Context& ctx) {
     if (auto why = folderUnsafe(host.projectDir(), host.head().project->mediaDir); !why.empty())
         return staleError();
 
-    // Copies first, through the import path. A copy that lands under another
-    // name than the check foresaw means the folder changed under it.
+    // Copies first, each at exactly the approved name. A name another entry
+    // has taken since (other bytes, another case) means the folder changed
+    // under the plan.
     std::vector<fs::path> created;
     auto discard = [&] {
         std::error_code ec;
@@ -364,14 +465,14 @@ Result<Value> collect(const Options& options, Context& ctx) {
     std::int64_t made = 0, reused = 0;
     for (const auto& [file, planned] : plan->copies) {
         bool fresh = false;
-        auto name = detail::copyIntoFolder(file, plan->media, &fresh);
-        if (fresh && name) created.push_back(plan->media / *name);
-        if (!name || *name != planned) {
+        auto copied = detail::copyIntoFolderAs(file, plan->media, planned, &fresh);
+        if (fresh) created.push_back(plan->media / planned);
+        if (!copied) {
             discard();
-            if (!name) return name.error();
-            return staleError();
+            if (copied.error().code == "media.conflict") return staleError();
+            return copied.error();
         }
-        if (!detail::resolvedInside(host.projectDir(), plan->media / *name)) {
+        if (!detail::resolvedInside(host.projectDir(), plan->media / planned)) {
             discard();
             return staleError();
         }

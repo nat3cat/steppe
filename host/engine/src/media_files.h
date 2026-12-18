@@ -23,6 +23,15 @@ namespace supple::engine::detail {
 Result<std::string> copyIntoFolder(const std::filesystem::path& file,
                                    const std::filesystem::path& dir, bool* created = nullptr);
 
+// Copies `file` into `dir` as exactly `name`, never replacing. An entry
+// already there under exactly that spelling is reused when it is an ordinary
+// file with the same bytes (or `file` itself). Anything else the filesystem
+// takes for `name` (other bytes, a link, a folder, another case on a
+// case-insensitive volume) is media.conflict, and nothing is written.
+// `created` (optional) is set when a new file was written.
+Status copyIntoFolderAs(const std::filesystem::path& file, const std::filesystem::path& dir,
+                        const std::string& name, bool* created = nullptr);
+
 // Every file under `from` to the same place under `to` (an absent `from`
 // copies nothing). A file already there with the same bytes is kept; one
 // with other bytes is an error, and nothing is overwritten. A destination

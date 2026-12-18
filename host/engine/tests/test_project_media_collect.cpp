@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "engine_fixture.h"
+#include "media_files.h"
 
 namespace {
 using namespace supple;
@@ -301,4 +302,137 @@ TEST_CASE("project media collect: unsafe destinations and stale relinks are refu
         requireValue(commit(link));
         CHECK(pathOf(s.app->head(), id) == "take.wav");
     }
+}
+
+TEST_CASE("project media collect: a rooted spelling inside the project is relinked apart") {
+    Studio s;
+    Folder outside;
+    const auto folder = s.root.path / "project";
+    s.run("project.save", Value::object({{"path", (folder / "song.json").string()}}));
+    const auto media = s.app->mediaDir();
+    fs::create_directories(media);
+    fs::create_directories(folder / "stems");
+    REQUIRE(writeFileAtomic(media / "inside.wav", "inside bytes"));
+    REQUIRE(writeFileAtomic(folder / "stems" / "stem.wav", "stem bytes"));
+    const auto inside = (media / "inside.wav").string();
+    const auto stem = (folder / "stems" / "stem.wav").string();
+    const auto insideHash = requireValue(sha256File(inside));
+    // The same file, once relative (travels) and once rooted (does not).
+    const auto relativeId = addMedia(s, "inside.wav", insideHash);
+    const auto rootedId = addMedia(s, inside, insideHash);
+    const auto stemId = addMedia(s, stem, {});
+
+    auto plan = check(s, folder, outside.path);
+    INFO(json::writeCompact(plan));
+    CHECK(status(plan, "inside.wav") == "present");
+    CHECK(status(plan, inside) == "collect");
+    CHECK(*row(plan, inside)->find("rooted") == true);
+    // The file itself holds the bytes: reused, never copied onto itself.
+    CHECK(*row(plan, inside)->find("to") == "inside.wav");
+    CHECK(*row(plan, inside)->find("reuse") == true);
+    CHECK(status(plan, stem) == "collect");
+    CHECK(*row(plan, stem)->find("to") == "stem.wav");
+    CHECK(plan["create"]["copies"] == 1);
+    CHECK(plan["create"]["relinks"] == 2);
+    CHECK(plan["ready"] == true);
+    CHECK(plan["portable_media"] == true);
+
+    auto made = s.run("project.media.collect", approve(plan));
+    CHECK(made["written"]["copies"] == 1);
+    CHECK(made["written"]["reused"] == 1);
+    CHECK(made["written"]["relinked"] == 2);
+    const auto& song = s.app->head();
+    CHECK(pathOf(song, relativeId) == "inside.wav");
+    CHECK(pathOf(song, rootedId) == "inside.wav");
+    CHECK(pathOf(song, stemId) == "stem.wav");
+    CHECK(requireValue(readTextFile(media / "inside.wav", 64)) == "inside bytes");
+    CHECK(requireValue(readTextFile(media / "stem.wav", 64)) == "stem bytes");
+    CHECK(fs::exists(folder / "stems" / "stem.wav"));
+    auto again = check(s, folder, outside.path);
+    CHECK(again["create"]["relinks"] == 0);
+    CHECK(again["portable_media"] == true);
+}
+
+TEST_CASE("project media collect: copy names are portable and unique ignoring case") {
+    Studio s;
+    Folder outside;
+    const auto folder = s.root.path / "project";
+    s.run("project.save", Value::object({{"path", (folder / "song.json").string()}}));
+    const auto media = s.app->mediaDir();
+    fs::create_directories(media);
+    for (const char* dir : {"a", "b", "c", "d"}) fs::create_directories(outside.path / dir);
+    // Names a case-insensitive volume takes for one file, with other bytes.
+    REQUIRE(writeFileAtomic(outside.path / "a" / "Take.wav", "first take"));
+    REQUIRE(writeFileAtomic(outside.path / "b" / "take.wav", "second take"));
+    REQUIRE(writeFileAtomic(outside.path / "c" / "TAKE.wav", "first take"));
+    // In the folder already, another case of the source's name.
+    REQUIRE(writeFileAtomic(media / "VOCAL.wav", "older vocal"));
+    REQUIRE(writeFileAtomic(outside.path / "d" / "vocal.wav", "new vocal"));
+    REQUIRE(writeFileAtomic(outside.path / "d" / "Song.wav", "song bytes"));
+    REQUIRE(writeFileAtomic(media / "song.wav", "song bytes"));
+    const auto a = (outside.path / "a" / "Take.wav").string();
+    const auto b = (outside.path / "b" / "take.wav").string();
+    const auto c = (outside.path / "c" / "TAKE.wav").string();
+    const auto vocal = (outside.path / "d" / "vocal.wav").string();
+    const auto song = (outside.path / "d" / "Song.wav").string();
+    for (const auto& path : {a, b, c, vocal, song}) addMedia(s, path, {});
+#if !defined(_WIN32)
+    // Names Windows refuses.
+    REQUIRE(writeFileAtomic(outside.path / "d" / "mix: final?.wav", "mix bytes"));
+    REQUIRE(writeFileAtomic(outside.path / "d" / "con.wav", "device bytes"));
+    const auto mix = (outside.path / "d" / "mix: final?.wav").string();
+    const auto device = (outside.path / "d" / "con.wav").string();
+    addMedia(s, mix, {});
+    addMedia(s, device, {});
+#endif
+
+    auto plan = check(s, folder, outside.path);
+    INFO(json::writeCompact(plan));
+    CHECK(*row(plan, a)->find("to") == "Take.wav");
+    CHECK(*row(plan, b)->find("to") == "take-2.wav");
+    CHECK(*row(plan, c)->find("to") == "Take.wav");  // the same bytes as a's copy
+    CHECK(*row(plan, c)->find("reuse") == true);
+    CHECK(*row(plan, vocal)->find("to") == "vocal-2.wav");
+    // An entry with the bytes is reused under its own spelling.
+    CHECK(*row(plan, song)->find("to") == "song.wav");
+    CHECK(*row(plan, song)->find("reuse") == true);
+#if !defined(_WIN32)
+    CHECK(*row(plan, mix)->find("to") == "mix_ final_.wav");
+    CHECK(*row(plan, device)->find("to") == "_con.wav");
+    CHECK(plan["create"]["copies"] == 5);
+#else
+    CHECK(plan["create"]["copies"] == 3);
+#endif
+
+    auto made = s.run("project.media.collect", approve(plan));
+    INFO(json::writeCompact(made));
+    CHECK(made["written"]["copies"] == plan["create"]["copies"]);
+    CHECK(requireValue(readTextFile(media / "Take.wav", 64)) == "first take");
+    CHECK(requireValue(readTextFile(media / "take-2.wav", 64)) == "second take");
+    CHECK(requireValue(readTextFile(media / "vocal-2.wav", 64)) == "new vocal");
+    CHECK(requireValue(readTextFile(media / "VOCAL.wav", 64)) == "older vocal");
+    auto again = check(s, folder, outside.path);
+    CHECK(again["create"]["relinks"] == 0);
+}
+
+TEST_CASE("project media collect: a copy goes to exactly its approved name") {
+    Folder dir, outside;
+    REQUIRE(writeFileAtomic(outside.path / "take.wav", "take bytes"));
+    const auto take = outside.path / "take.wav";
+    bool created = false;
+    REQUIRE(detail::copyIntoFolderAs(take, dir.path, "take-3.wav", &created));
+    CHECK(created);
+    CHECK(requireValue(readTextFile(dir.path / "take-3.wav", 64)) == "take bytes");
+    // The same bytes there already, or the file itself: reused, nothing written.
+    REQUIRE(detail::copyIntoFolderAs(take, dir.path, "take-3.wav", &created));
+    CHECK(!created);
+    REQUIRE(detail::copyIntoFolderAs(dir.path / "take-3.wav", dir.path, "take-3.wav", &created));
+    CHECK(!created);
+    // Other bytes at the name: refused, never replaced.
+    REQUIRE(writeFileAtomic(dir.path / "other.wav", "other bytes"));
+    auto refused = detail::copyIntoFolderAs(take, dir.path, "other.wav", &created);
+    REQUIRE(!refused);
+    CHECK(refused.error().code == "media.conflict");
+    CHECK(!created);
+    CHECK(requireValue(readTextFile(dir.path / "other.wav", 64)) == "other bytes");
 }

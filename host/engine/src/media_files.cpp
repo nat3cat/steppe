@@ -175,6 +175,47 @@ Result<std::string> copyIntoFolder(const fs::path& file, const fs::path& dir, bo
     return copyError(file, dir, "too many files with this name");
 }
 
+Status copyIntoFolderAs(const fs::path& file, const fs::path& dir, const std::string& name,
+                        bool* created) {
+    std::error_code ec;
+    if (created) *created = false;
+    if (!fs::is_regular_file(file, ec))
+        return Error("media.missing", file.string() + " is missing", {},
+                     "restore the file, or remove the items that use it");
+    fs::create_directories(dir, ec);
+    if (ec) return copyError(file, dir, ec.message());
+    const fs::path target = dir / name;
+    const auto conflict = [&] {
+        return Error("media.conflict",
+                     target.string() + " is taken by another entry; nothing was replaced", {},
+                     "check the media again");
+    };
+    // What is there must be an ordinary file spelled exactly `name` (not a
+    // case variant a case-insensitive volume resolves to) with the bytes.
+    const auto reuse = [&]() -> Status {
+        std::error_code e;
+        if (fs::symlink_status(target, e).type() != fs::file_type::regular || e) return conflict();
+        bool exact = false;
+        for (auto it = fs::directory_iterator(dir, e); !e && it != fs::end(it); it.increment(e))
+            if (it->path().filename().string() == name) {
+                exact = true;
+                break;
+            }
+        if (e || !exact) return conflict();
+        if (!fs::equivalent(file, target, e) && !sameBytes(file, target)) return conflict();
+        SUPPLE_TRY(syncFile(target));
+        SUPPLE_TRY(syncParentDirectories(target));
+        return {};
+    };
+    if (fs::symlink_status(target, ec).type() != fs::file_type::not_found) return reuse();
+    bool raced = false;
+    if (auto copied = copyNew(file, target, &raced, created); !copied) {
+        if (raced) return reuse();
+        return std::move(copied).error();
+    }
+    return {};
+}
+
 Status copyFolder(const fs::path& from, const fs::path& to, std::vector<fs::path>* created) {
     std::error_code ec;
     if (!fs::is_directory(from, ec)) return {};
