@@ -26,6 +26,11 @@ its cables' first channel for the whole plug-in. Saved patches carry no
   `true` is written. `rack.get` lists it in the module's `params`.
 - A rack preset keeps it (a preset's plugin module `params`); an unknown
   key loads with a `rack.preset_knob` warning.
+- In the GUI, a Plugin module whose plug-in plays notes (or a generated
+  Music voice) has **Per-voice expression** in its right-click menu, after
+  Edit in music code: checked while `per_voice` is on, a pick toggles it with
+  one `module.set {module, params: {per_voice: bool}}` (one undo step).
+  Disabled while several modules are selected; an effect does not offer it.
 - A knob edit on a running rack reaches the module without a recompile.
   Notes already sounding keep the addressing they started with; the next
   strike uses the new mode.
@@ -108,3 +113,7 @@ reaches the voice by key and by note; a poly cable into a per-note
 parameter gives two voices different amounts per voice and the same one
 otherwise; renders match across block sizes; the stage keeps the module's
 note ids; the commands accept, write canonically and refuse as above.
+`daw/gui/tests/test_racks.cpp` ("an instrument module's menu switches
+per-voice expression"): the row is offered on a generated voice beside
+Edit in music code and not on an effect, shows its checked state, toggles
+in one undo step and undoes, and switching off leaves no key.

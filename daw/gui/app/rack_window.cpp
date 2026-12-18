@@ -2142,6 +2142,19 @@ void RackWindow::moduleMenu(model::Id module, ui::Point at) {
                              if (auto r = editVoice(fx); !r) report(r.error());
                          },
                          !several});
+    // An instrument's per_voice switch (music-rack-voices.md): each held note
+    // follows its own pitch, pressure and knob cables. One module.set, one undo step.
+    // A generated voice is one, whether or not the scan lists its plug-in.
+    const auto* shown = space_->scene().module(module);
+    if (inst && ((shown && shown->instrument) || engine::isMusicInstrument(inst->plugin))) {
+        const json::Value* pv = m->params.isObject() ? m->params.find("per_voice") : nullptr;
+        const bool on = pv && pv->isBool() && pv->asBool();
+        items.push_back({"Per-voice expression", "",
+                         [setOn, module, on] {
+                             setOn(module, "params", json::Value::object({{"per_voice", !on}}));
+                         },
+                         !several, false, on});
+    }
     items.push_back({"Rename…", "", [this, module] { rename(module); }, !several});
     items.push_back(
         {"Bypass", "",

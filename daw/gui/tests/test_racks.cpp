@@ -917,6 +917,79 @@ TEST_CASE("rack window: a generated voice's module opens it in music code") {
     CHECK_FALSE(f.racks->showModule(voice));
 }
 
+// An instrument's Plugin module switches per_voice from its menu
+// (docs/specs/music-rack-voices.md): checked when on, one undo step a pick,
+// next to Edit in music code for a generated voice; not on an effect.
+TEST_CASE("rack window: an instrument module's menu switches per-voice expression") {
+    const auto player = std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap";
+    if (!std::filesystem::exists(player)) return;
+    Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH, player});
+    if (!f.ok) return;
+    Patch p(f);
+    auto made = f.exec(
+        "music.instrument",
+        R"j({"source":"instrument('Glass',sine(pitch)*decay(.3)*velocity)","instrument":"Glass",)j"
+        R"("target":"rack","rack":")" +
+            p.rack + R"("})");
+    const auto voice = *model::Id::parse(made["module"].asString());
+    const auto gain = *model::Id::parse(f.addPlugin(p.rack, "com.suppleaudio.test.gain", 440, 300));
+    f.racks->editVoice = [](model::Id) -> Status { return {}; };
+    REQUIRE(f.racks->showModule(voice));
+    f.frame();
+    const std::string label = "Per-voice expression";
+    // The menu's row for the switch, if offered; also whether Edit in music code is.
+    struct Row {
+        bool offered = false, checked = false, edit = false;
+    };
+    auto row = [&](model::Id module) {
+        Row out;
+        const auto* popup = f.moduleMenu(module);
+        REQUIRE(popup);
+        for (const auto& i : ui::menuItems(*popup)) {
+            if (i.label == label) out = {true, i.checked, out.edit};
+            if (i.label == "Edit in music code") out.edit = true;
+        }
+        f.r().closePopups();
+        f.frame();
+        return out;
+    };
+    auto perVoice = [&] {
+        const auto* m = f.app->head().modules.find(voice);
+        REQUIRE(m);
+        const json::Value* v = m->params.isObject() ? m->params.find("per_voice") : nullptr;
+        return v && v->isBool() && v->asBool();
+    };
+    CHECK_FALSE(row(gain).offered);  // an effect has no voices
+    auto off = row(voice);
+    CHECK(off.offered);
+    CHECK_FALSE(off.checked);
+    CHECK(off.edit);
+    CHECK_FALSE(perVoice());
+
+    const auto steps = f.steps();
+    REQUIRE(f.moduleMenu(voice));
+    REQUIRE(f.pick("rack.module.menu", label));
+    CHECK(perVoice());
+    CHECK(f.steps() == steps + 1);  // one undo step
+    auto on = row(voice);
+    CHECK(on.checked);
+    CHECK(on.edit);  // Edit in music code stays
+
+    REQUIRE(f.exec("history.undo", "{}").isObject());
+    f.frame();
+    CHECK_FALSE(perVoice());
+    CHECK_FALSE(row(voice).checked);
+
+    // Picked again it switches on, then off: canonical, no key left behind.
+    REQUIRE(f.moduleMenu(voice));
+    REQUIRE(f.pick("rack.module.menu", label));
+    CHECK(perVoice());
+    REQUIRE(f.moduleMenu(voice));
+    REQUIRE(f.pick("rack.module.menu", label));
+    CHECK_FALSE(perVoice());
+    CHECK(f.app->head().modules.find(voice)->params.find("per_voice") == nullptr);
+}
+
 TEST_CASE("rack window: enable a disabled plug-in or restart a failed one") {
     using Mark = gui::FxAttention::Mark;
     engine::FxFailures reports;
