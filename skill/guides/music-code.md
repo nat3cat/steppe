@@ -62,7 +62,7 @@ Signatures, defaults and ranges are in the [reference](music-code-reference.md).
 - **Voice inputs (signals):** `t`, `pitch`, `velocity`, `offset`, `pressure`. **Score numbers:** `beats`, `sample_rate`, `seed`, `pi`, `tau`.
 - **Controls:** `control(name, init, min, max)` returns a score number; `knob(name, init, min, max)` returns a signal.
 - **Sources:** `sine`, `saw`, `triangle`, `square`, `noise`, `drift`, `harmonics`, `formant`, `resonate`, `sample` (with `input`).
-- **Short echoes and tuned strings.** `delay(x, seconds [, feedback [, maxSeconds]])` returns the echo alone. Try `x + .4 * delay(x, .12, .5)`. A moving tap stops at .05 seconds unless you set the last argument. Allow at most .25 seconds per line and about .34 seconds total per voice, counting both stereo sides. Feedback stops at ±.999. See [delay examples](music-code-components.md).
+- **Echoes and tuned strings.** Mix the wet sound back in with `x + .4 * delay(x, .5, {feedback=.45, max=1})`. A moving tap stops at .05 seconds unless you supply a maximum. Allow 2 seconds per line and 8 seconds per voice including both stereo sides. See [delay examples](music-code-components.md).
 - **Envelopes and motion:** `attack`, `decay`, `adsr`, `oneshot`, `travel`, `wrap`, `by_key`.
 - **Filters and stereo:** `lowpass`, `highpass`, `bandpass`, `stereo`, `channels`, `pan`.
 - **Signal math:** `+ - * / ^`, unary `-`, `sin`, `cos`, `tanh`, `exp`, `abs`, `min`, `max`.
@@ -254,9 +254,10 @@ More in [Mixer lanes](music-code-lanes.md).
 
 A program has 64 KiB of source, 8 MiB of Lua memory (4096 bytes per string), 2,000,000 Lua instructions, 32,768 signal nodes, 1,024 nodes per voice, 32 named instruments, 64 controls, 16,384 events and 800,000,000 node-samples of rendering. An item is up to 4096 beats. A playable instrument fits in 192 nodes. The full table is in the [reference](music-code-reference.md#limits).
 
-Those are the interactive limits, which every write uses. To check or hear a bigger score first, run `music.check` or `music.preview` with `job: true` and `profile: "background"` (100x the Lua, 20x the rendering, 512 MiB of buffers) or `profile: "extended"` (also items up to 300 s at up to 192 kHz). Use these profiles for scores without lanes or mix. A check’s `renderable` still tells you whether an interactive audio write fits. If it is false, read the larger check’s `refusal` for the reason and a hint. `music.busy` means other large jobs hold the shared memory: retry when they finish.
+Those are the interactive limits. For a bigger score, run `music.check`, a dry `music.preview` or `music.write` with `job: true` and `profile: "background"` (100× the Lua instructions, 20× the render work, 512 MiB of buffers) or `profile: "extended"` (up to 300 s through 192 kHz). Follow the job with `job.wait`. Use these profiles for scores without lanes or mix.
 
-To keep a longer piece as audio, use `music.preview` with `job: true`, `profile: "extended"` and `preview: false`. Follow the job with `job.wait`. Copy the project-rate WAV at the result’s `path` out of the auditions folder to a permanent location. Pass that copy’s path as `audio_file` to `item.add` with a track and position. Save the Lua separately. The imported item contains audio only, so edit and render the source again to change the score.
+- Read `profile_renderable` and `profile_refusal` for a write under the chosen profile. The shorter fields `renderable` and `refusal` describe an interactive write. Retry `music.busy` after other large jobs finish.
+- A written take keeps its Lua and profile. Use `job: true` to rewrite the item or revise it with `music.revise`. Checks and previews still need the explicit profile. To return to interactive limits, rewrite with `profile: "interactive"`.
 
 ## Common mistakes
 
@@ -289,3 +290,4 @@ The task guides refer to these complete scores and instruments.
 - [Afterimage](../../docs/demos/afterimage/afterimage.lua) layers 336 strikes from captured buffers. Use 96 beats at 96 BPM and 44.1 or 48 kHz.
 - [Threadwood](../../docs/demos/threadwood/threadwood.lua) uses five delay lines for a playable plucked string with sympathetic resonance. Use 32 beats at 72 BPM.
 - [Rainbell](../../docs/demos/rainbell/rainbell.lua): a bell written as one `component`.
+- Ripple Loom connects a [rack sequencer](../../docs/demos/ripple-loom/wheel.cpp) to a [reed with a Light inlet](../../docs/demos/ripple-loom/reed.lua). Its [answer](../../docs/demos/ripple-loom/answer.lua) needs the captured MIDI item as `part` and the muted Light recording as `input`. Use 16 beats at 108 BPM.

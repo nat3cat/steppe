@@ -173,7 +173,8 @@ TEST_CASE("the agent skill ships beside the binary") {
           "house-on-the-water/water-piano.lua", "house-on-the-water/water-piano.instrument",
           "show-of-hands/ovation.instrument", "nobody-moves/hush.instrument",
           "nobody-moves/hush.lua", "nobody-moves/pressure.lua", "rainbell/rainbell.lua",
-          "afterimage/afterimage.lua", "threadwood/threadwood.lua"})
+          "afterimage/afterimage.lua", "threadwood/threadwood.lua", "ripple-loom/wheel.cpp",
+          "ripple-loom/reed.lua", "ripple-loom/answer.lua"})
         CHECK(fs::is_regular_file(*skill / "examples" / name));
 }
 
