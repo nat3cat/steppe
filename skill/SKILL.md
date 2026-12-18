@@ -61,6 +61,7 @@ Use the relevant guide when writing code or notation in Steppe. Each covers deta
   - `guides/music-code-midi.md`: pedals and controllers, answering a MIDI part, keeping a player's edits.
   - `guides/music-code-lanes.md`: drawings on mixer lanes (`music.automate`).
   - `guides/music-code-instruments.md`: playable and portable instruments, editing a voice on a track, `music.library`.
+  - `guides/music-code-racks.md` covers installing a voice in a rack, playing it, capturing notes and CV, and sharing the project.
   - `guides/music-code-inspect.md`: listen inside one strike with `music.trace`, find expensive voices.
   - `guides/music-code-components.md`: a small stateful processor for a playable voice with `component [[...]]` (a straight-line C++ subset, not general C++).
   - `guides/music-buffers.md`: arrays computed once, offline (a voice that plays a buffer cannot go live).

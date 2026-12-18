@@ -14,6 +14,7 @@ This core guide is enough to write, hear and keep a score. Load a task guide whe
 | Pedals and controllers, answering a MIDI part, keeping a player's edits | [MIDI performances](music-code-midi.md) |
 | Draw on a volume, pan or width lane | [Mixer lanes](music-code-lanes.md) |
 | Make a playable instrument, share it, edit it on a track, use the library | [Instruments](music-code-instruments.md) |
+| Play a rack voice, send notes to a patch, record gestures and share the song | [Music and racks](music-code-racks.md) |
 | Hear inside one strike, find an event or an expensive voice | [Inspect a note](music-code-inspect.md) |
 | A per-sample processor with its own state (`component`) | [Small processors](music-code-components.md) |
 | Arrays computed once, offline (`buffer`) | [Music buffers](music-buffers.md) |
