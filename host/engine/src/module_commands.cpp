@@ -107,6 +107,26 @@ std::size_t modulesPlaying(const model::Session& s, const std::string& id) {
 // in the catalog racks use (a broken version leaves the last good one there).
 }  // namespace
 
+Status detail::checkModuleId(const rack::Catalog& catalog, const std::string& name,
+                             const std::string& id, const char* path) {
+    for (const auto* entry :
+         {catalog.find(id, rack::Origin::Host), catalog.find(id, rack::Origin::Stock)})
+        if (entry)
+            return Error("module.id_taken",
+                         "the built-in module " + entry->type->info().name + " has the id " + id +
+                             "; not saved",
+                         path,
+                         "give ModuleInfo.id your own id (\"com.<you>.<name>\"); module.fork "
+                         "copies a built-in module under a new id");
+    if (const auto* entry = catalog.find(id, rack::Origin::Library);
+        entry && detail::moduleName(*entry->type) != name)
+        return Error("module.id_taken",
+                     "the library's " + detail::moduleName(*entry->type) + " already has the id " +
+                         id + "; not saved",
+                     path, "give ModuleInfo.id a value no other library module has");
+    return {};
+}
+
 Result<json::Value> saveLibraryModule(EngineApp& e, const std::string& name,
                                       const std::string& source, const char* path) {
     SUPPLE_TRY(detail::validModuleName(name, "/name"));
@@ -118,24 +138,7 @@ Result<json::Value> saveLibraryModule(EngineApp& e, const std::string& name,
     detail::CompiledModule compiled = detail::compileModule(source, rack::Origin::Library, file);
     const rack::Catalog& catalog = *e.modules();
     const auto before = libraryType(catalog, name);
-    if (compiled.type) {
-        const std::string& id = compiled.type->id();
-        for (const auto* entry :
-             {catalog.find(id, rack::Origin::Host), catalog.find(id, rack::Origin::Stock)})
-            if (entry)
-                return Error("module.id_taken",
-                             "the built-in module " + entry->type->info().name + " has the id " +
-                                 id + "; not saved",
-                             path,
-                             "give ModuleInfo.id your own id (\"com.<you>.<name>\"); module.fork "
-                             "copies a built-in module under a new id");
-        if (const auto* entry = catalog.find(id, rack::Origin::Library);
-            entry && detail::moduleName(*entry->type) != name)
-            return Error("module.id_taken",
-                         "the library's " + detail::moduleName(*entry->type) +
-                             " already has the id " + id + "; not saved",
-                         path, "give ModuleInfo.id a value no other library module has");
-    }
+    if (compiled.type) SUPPLE_TRY(detail::checkModuleId(catalog, name, compiled.type->id(), path));
     SUPPLE_TRY(writeFileAtomic(file, source));
     auto out =
         json::Value::object({{"name", name},

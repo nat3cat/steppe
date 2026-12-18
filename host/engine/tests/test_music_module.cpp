@@ -295,7 +295,15 @@ TEST_CASE("music.module places, checks and refuses") {
     CHECK(e.code == "music.module");
     REQUIRE(e.loc);
     CHECK(e.loc->line == 9);
-    // A stock id cannot be taken.
+    for (const auto* call : {"local x = part()", "local x = buffer.input(0)"}) {
+        e = requireError(f.install(kClayExport + "\n" + call));
+        CHECK(e.code == "music.module");
+        CHECK(e.hint.find("standalone") != std::string::npos);
+    }
+    // A stock id cannot be taken, even in a dry run.
+    e = requireError(f.install(
+        kClayExport, json::Value::object({{"id", "com.suppleaudio.rack.vca"}, {"dry_run", true}})));
+    CHECK(e.code == "module.id_taken");
     e = requireError(f.install(kClayExport, json::Value::object({{"id", "com.suppleaudio.rack.vca"},
                                                                  {"name", "clay-vca"}})));
     CHECK(e.code == "module.id_taken");

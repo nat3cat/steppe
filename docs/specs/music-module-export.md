@@ -30,6 +30,10 @@ installs `Clay` in the module library under the name `clay` with the id
 `<vendor id>.music-module.clay`; `module.add {"rack": ..., "type": <id>}`
 places it like any other module.
 
+The export runs as a standalone program at 48 kHz. If a score reads a
+recording or MIDI part, extract its component and module declarations into
+a separate program. A dry run checks for ID conflicts before installation.
+
 ## The declaration
 
 ```

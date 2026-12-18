@@ -95,7 +95,16 @@ Result<json::Value> install(const ModuleArgs& a, Context& ctx) {
     context.allowInstrumentOnly = true;
     context.inspectOnly = true;
     auto program = music::compile(text, context);
-    if (!program) return std::move(program).error();
+    if (!program) {
+        auto error = std::move(program).error();
+        if (error.code == "music.input" || error.code == "music.part") {
+            error.code = music::kModuleExportCode;
+            error.hint =
+                "export the component and module declaration in a standalone program "
+                "without an input recording or MIDI part";
+        }
+        return error;
+    }
     music::RackModuleOptions options;
     if (a.id) options.id = *a.id;
     auto made = music::rackModule(*program, a.exported.value_or(""), options);
@@ -121,6 +130,7 @@ Result<json::Value> install(const ModuleArgs& a, Context& ctx) {
 
     json::Value out;
     if (a.dryRun) {
+        SUPPLE_TRY(detail::checkModuleId(*e.modules(), *name, made->id, "/id"));
         out = json::Value::object({{"name", *name},
                                    {"path", detail::modulePath(e.moduleDir(), *name).string()},
                                    {"ok", true},
@@ -158,8 +168,9 @@ void registerModuleExport(cmd::Registry& registry) {
         "Install a music program's module() export as a custom rack module.");
     c.tags = {"music", "rack", "modular"};
     c.description =
-        "source (a music program) or library (a saved one's name). The program runs as "
-        "music.check runs it; a module('Name', component, {inputs = {x = 'audio', heat = 'cv'}, "
+        "source (a music program) or library (a saved one's name). Use a standalone program "
+        "without a recording or MIDI part. A module('Name', component, {inputs = {x = 'audio', "
+        "heat = 'cv'}, "
         "output = 'audio'}) declaration in it only marks an export, and only this command "
         "installs one. export picks a declaration by name (needed when there are several). The "
         "component becomes a poly module: one port per process() input and one output, each up "
