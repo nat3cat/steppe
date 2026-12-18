@@ -63,14 +63,15 @@ local stringTone = delay(pluck, 1 / pitch, .96, .04)
 play(.15 * (pluck + stringTone) * adsr(.001, .1, .8, .2), 0, 57, 2)
 ```
 
-### Two argument orders
+### Name the feedback and maximum
 
-`delay` is spelled two ways, and the third argument differs:
+In Lua prefer `delay(pluck, 1 / pitch, {max=.04, feedback=.96})`.
+The positional forms put the maximum in different places.
 
 | Where | Call | Third | Fourth |
 | --- | --- | --- | --- |
 | Score Lua | `delay(signal, seconds [, feedback [, maxSeconds]])` | feedback, default 0 | longest delay, optional |
-| Inside `component [[...]]` | `delay(signal, seconds, maxSeconds, feedback)` | longest delay, a literal number, required | feedback, required |
+| Inside `component [[...]]` | `delay(signal, seconds, maxSeconds [, feedback])` | longest delay, a literal number, required | feedback, default 0 |
 
 So the Lua line above is `delay(pluck, 1 / hz, .04, .96)` inside a C++
 body. Both forms return only the delayed (wet) sound, so mix the dry
@@ -87,8 +88,8 @@ then move under it every sample. In Lua:
   pass `maxSeconds`: `delay(x, 1 / pitch, .96)` covers pitches down to
   20 Hz. For a lower string or a slow sweep, name it:
   `delay(x, .01 + .005 * sine(.3), .3, .02)`.
-- `maxSeconds` is a number in (0, 0.25]. A number `seconds` above it, or
-  above 0.25 without it, is refused with `music.arguments`.
+- `maxSeconds` is a number in (0, 2]. A number `seconds` above it, or
+  above 2 without it, is refused with `music.arguments`.
 
 While playing, a length longer than the maximum reads at the maximum,
 a length under one sample (0, negative or not finite) reads one sample
@@ -98,14 +99,14 @@ back, and feedback is clamped to ±0.999 so every loop decays.
 
 A stereo operand runs one line per side. A voice's delay memory is
 shared by everything in it: every delay call, every use of a component
-that delays, and each stereo side add their maximum to one total. Keep
-that total under about 0.34 s (64 lines at most). Each call may be up to
-0.25 s, but two of them are too many:
+that delays, and each stereo side add their maximum to one total. Allow
+up to 8 seconds across 64 lines, and up to 2 seconds per line.
+This stereo echo reserves two seconds total. Try changing the delay
+to `seconds(.75)` to hear dotted eighths at the project tempo.
 
 ```lua
-local x = stereo(saw(220), saw(330))
-emit(delay(x, .15, .3), 0, 1)                          -- 2 sides * .15 s: fits
--- emit(delay(saw(220), .2) + delay(saw(330), .2), 1, 1)  -- .4 s: music.limit
+local x = stereo(saw(220), saw(330)) * decay(.08)
+emit(x + .5 * delay(x, .5, {max=1, feedback=.35}), 0, 4)
 ```
 
 The refusal is `music.limit`, path `/source`, on the line of the delay
@@ -113,8 +114,10 @@ that tips the voice over. Lower `maxSeconds`, or delay once and reuse the
 result. Distinct maxima are also limited: each is its own built-in
 component, so round them up to a few shared values like 0.01 or 0.05.
 
-A processor can use eight delay calls, each holding up to .25 s, under
-the same per-voice total. The
+A processor can use eight delay calls. When run directly over buffers it
+has up to 16 seconds in all. For a playable instrument, the memory cost
+also depends on the number of voices. Reduce `voices` for a long delay.
+The
 [Threadwood example](music-code.md#example-files) uses five short lines
 for the pluck, the string and three open strings.
 

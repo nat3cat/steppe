@@ -68,7 +68,7 @@ number     := decimal digits with optional "." and exponent (no suffix, no hex)
   is its own lane, however alike its arguments, numbered 0, 1, ... in
   order of occurrence; `Component::delays` holds each lane's `maxSeconds`
   in that order. `maxSeconds` is a plain number literal above 0 and at
-  most 0.25 (no sign, name or expression); `seconds` is any expression,
+  most 2 (no sign, name or expression); `seconds` is any expression,
   read every sample. Feedback can go through a state field:
   `y = in + 0.5 * delay(y, t, 0.1);` delays the field's value from before
   this sample, so each trip round the loop adds one sample.
@@ -96,7 +96,7 @@ preprocessor lines, other types (`float`, `int`, `auto`, `bool`), other
 methods, non-const locals, writes to inputs or locals, statements after
 `return`, unknown names and functions, wrong argument counts, number
 suffixes, hex and out-of-range literals, a `delay` whose third argument is
-not a literal in (0, 0.25], a `delay` with fewer than 3 or more than 4
+not a literal in (0, 2], a `delay` with fewer than 3 or more than 4
 arguments, a ninth `delay` call, and any text after the
 closing `};`.
 
@@ -111,7 +111,7 @@ closing `};`.
 | Nesting | 32 levels of parentheses, calls and signs (`kMaxDepth`), in the original and the canonical text |
 | Name length | 63 bytes (`kMaxName`) |
 | Delay calls | 0–8 (`kMaxDelays`), one lane each; each is one instruction of the 128 |
-| Delay length | `maxSeconds` in (0, 0.25] (`kMaxDelaySeconds`) per lane |
+| Delay length | `maxSeconds` in (0, 2] (`kMaxDelaySeconds`) per lane |
 
 The parser is a single bounded recursive-descent pass; it recurses only
 through nesting, which `kMaxDepth` bounds. There is no syntax tree to walk
@@ -407,7 +407,7 @@ struct Component {
     static constexpr int kInputBase, kStateBase, kRate, kTempBase, kRegisters;
 
     static constexpr int kMaxDelays = 8;
-    static constexpr double kMaxDelaySeconds = 0.25;
+    static constexpr double kMaxDelaySeconds = 2.0;
     static constexpr double kMaxFeedback = 0.999;
 
     enum class Fn : std::uint8_t { Const, Add, Sub, Mul, Div, Neg, Sin, ..., Mtof, Ftom, Delay };
