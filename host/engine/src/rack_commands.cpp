@@ -219,6 +219,32 @@ std::string formatKnobNumber(double v) {
 
 // The params a command gives, checked against the type, merged over `base`
 // and written canonically: only values that differ from the defaults.
+// A plugin module's own setting (music-rack-voices.md): per_voice, a switch;
+// its other knobs are its plug-in's. Canonical: the default is dropped.
+Result<json::Value> pluginModuleParams(const json::Value& base, const json::Value& given,
+                                       const std::string& path, const std::string& fx) {
+    if (!given.isObject())
+        return Error("rack.param", "params is an object of knob values", path,
+                     "e.g. {\"per_voice\": true}");
+    const std::string key(detail::kPerVoiceKey);
+    const json::Value* was = base.isObject() ? base.find(key) : nullptr;
+    bool on = was && was->isBool() && was->asBool();
+    for (const auto& m : given.asObject()) {
+        const std::string at = json::pointerJoin(path, m.key);
+        if (m.key != key)
+            return Error("rack.param",
+                         "a plugin module's knobs are its plug-in's; its own is " + key, at,
+                         "use fx.set or fx.preset.load on " + (fx.empty() ? "its fx" : fx) +
+                             ", or give per_voice");
+        if (!m.value.isBool())
+            return Error("rack.param", key + " is a switch", at, "give true or false");
+        on = m.value.asBool();
+    }
+    json::Value out = json::Value::object();
+    if (on) out[key] = true;
+    return out;
+}
+
 Result<json::Value> mergeParams(const rack::ModuleType& t, const json::Value& base,
                                 const json::Value& given, const std::string& path) {
     if (!given.isObject())
@@ -1174,9 +1200,10 @@ void registerModuleAddCommand(cmd::Registry& registry) {
         "track whose MIDI it plays; default the rack's channel) and device (a live MIDI "
         "input it always plays; \"\" any). plugin (instead of type): a plug-in id "
         "(plugin.list) for a plugin module, which shows the plug-in's name and opens its "
-        "editor; its ports are in_l, in_r, out_l, out_r and, for instruments, pitch, gate "
-        "and velocity. preset: a factory preset (module.describe), params on top. Returns "
-        "its size and keys.";
+        "editor; its ports are in_l, in_r, out_l, out_r and, for instruments, pitch, gate, "
+        "velocity and pressure; its one knob of its own is params.per_voice (each voice its "
+        "own note: pitch glides, pressure and cables per voice). preset: a factory preset "
+        "(module.describe), params on top. Returns its size and keys.";
     c.args = schema::object<ModuleAdd>("module_add_args")
                  .field("rack", &ModuleAdd::rack, idOf("rk", "Rack"))
                  .field("type", &ModuleAdd::type)
@@ -1200,7 +1227,7 @@ void registerModuleAddCommand(cmd::Registry& registry) {
          j(R"({"rack": "rk_1", "plugin": "com.suppleaudio.test.sine"})"),
          j(R"({"module": "mo_4", "type": "com.suppleaudio.rack.plugin",
                          "x": "<any>", "y": "<any>", "width": "<any>", "height": "<any>",
-                         "inputs": ["in_l", "in_r", "pitch", "gate", "velocity"],
+                         "inputs": ["in_l", "in_r", "pitch", "gate", "velocity", "pressure"],
                          "outputs": ["out_l", "out_r"], "knobs": [], "fx": "fx_1",
                          "plugin": "Test Sine"})"),
          "song_with_rack"}};
@@ -1262,7 +1289,11 @@ void registerModuleAddCommand(cmd::Registry& registry) {
         }
         m.device = a.device;
         if (a.label) m.label = *a.label;
-        if (a.params || a.preset) {
+        if (a.plugin && a.params && !a.preset) {
+            auto own = pluginModuleParams(json::Value::object(), *a.params, "/params", {});
+            if (!own) return std::move(own).error();
+            m.params = std::move(*own);
+        } else if (a.params || a.preset) {
             if (!type)
                 return Error("rack.param", "a plugin module's knobs are its plug-in's",
                              a.params ? "/params" : "/preset",
@@ -1366,7 +1397,11 @@ void registerModuleSetCommand(cmd::Registry& registry) {
         auto id = moduleId(s, a.module);
         if (!id) return std::move(id).error();
         model::RackModule m = *s.modules.find(*id);
-        if (a.params || a.preset) {
+        if (m.fx && a.params && !a.preset) {
+            auto own = pluginModuleParams(m.params, *a.params, "/params", m.fx->str());
+            if (!own) return std::move(own).error();
+            m.params = std::move(*own);
+        } else if (a.params || a.preset) {
             const char* path = a.params ? "/params" : "/preset";
             const auto type = m.fx ? nullptr : typeOfModule(e, m);
             if (!type)
@@ -2260,6 +2295,17 @@ void registerRackPresetCommands(cmd::Registry& registry) {
                     if (!ready) return std::move(ready).error();
                     plugins[k] = std::move(ready->front());
                     m.version = "1.0.0";
+                    if (const auto* params = o.find("params")) {
+                        auto own = pluginModuleParams(json::Value::object(), *params,
+                                                      at + "/params", {});
+                        if (own)
+                            m.params = std::move(*own);
+                        else
+                            warn("rack.preset_knob",
+                                 "module " + std::to_string(k) + ": " + own.error().message +
+                                     "; left at its default",
+                                 at + "/params");
+                    }
                 } else if (const auto* params = o.find("params")) {
                     // Knob by knob: one the type no longer has is left out.
                     json::Value merged = json::Value::object();
@@ -3244,8 +3290,8 @@ void registerRackPatchCommand(cmd::Registry& registry) {
             if (const auto* fx = added->find("fx")) fxOf[n] = fx->asString();
             ids[n] = made[n].str();
         }
-        static const std::set<std::string> pluginPorts = {"in_l",     "in_r",  "pitch", "gate",
-                                                          "velocity", "out_l", "out_r"};
+        static const std::set<std::string> pluginPorts = {
+            "in_l", "in_r", "pitch", "gate", "velocity", "pressure", "out_l", "out_r"};
         auto endText = [&](const End& end, bool to) {
             if (auto it = made.find(end.name); it != made.end()) {
                 if (to && fxOf.count(end.name) && !pluginPorts.count(end.key))

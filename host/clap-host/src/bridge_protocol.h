@@ -70,10 +70,12 @@ inline constexpr std::uint32_t kMagic = 0x31474253;  // "SBG1"
 // 28/29: NoteNames queries CLAP_EXT_NOTE_NAME over the control plane.
 // 29/30: a ParamMod with a note id is per voice. An older bridge would
 // apply the amount to every voice in the instrument.
+// 30/31: Event::Kind::NoteExpression (a voice's tuning, pressure ...). An
+// older bridge would drop it.
 #if defined(_WIN32)
-inline constexpr std::uint32_t kVersion = 30;  // Windows runs one ahead: native control handles
+inline constexpr std::uint32_t kVersion = 31;  // Windows runs one ahead: native control handles
 #else
-inline constexpr std::uint32_t kVersion = 29;
+inline constexpr std::uint32_t kVersion = 30;
 #endif
 inline constexpr int kControlFd = 3;  // the bridge's end of the socketpair
 inline constexpr std::uint32_t kMaxChannels = 16;

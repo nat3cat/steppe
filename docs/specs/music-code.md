@@ -207,6 +207,11 @@ active-event queries and the reference render cost. A reference
 preview reports `reference_controllers:["sustain"]`. Use `mix:true`
 to hear the track's actual controller response.
 
+Played from a rack's Plugin module with `per_voice`, a generated
+instrument hears continuous pitch (CLAP tuning), pressure and per-voice
+cables into its knobs from the patch: see
+[music-rack-voices.md](music-rack-voices.md).
+
 For MIDI, `music.check`, `music.preview` and `music.write` give the
 total `midi_controls` and a `midi_lanes` list. Each lane gives its
 `id`, `events` and `owner` (`code`, `played` or `cleared`). With

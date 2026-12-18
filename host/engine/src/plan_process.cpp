@@ -507,6 +507,27 @@ void prepareNoteIds(Stage& st) SUPPLE_RT {
     for (std::size_t i = 0; i < st.blockEvents.size(); ++i) {
         auto event = st.blockEvents[i];
         const auto source = event.noteId;
+        if (st.ownNoteIds) {
+            // A plugin module's notes keep its ids; it has no turns, and its
+            // expressions and amounts name the ids it gave.
+            if (event.kind == host::Event::Kind::NoteOn) {
+                if (!validNoteOnAddress(event.port, event.channel, event.key, event.noteId) ||
+                    !std::isfinite(event.velocity))
+                    continue;
+                event.velocity = std::clamp(event.velocity, 0.0, 1.0);
+            } else if (event.kind == host::Event::Kind::NoteOff ||
+                       event.kind == host::Event::Kind::NoteChoke) {
+                if (!validNoteEndAddress(event.port, event.channel, event.key, event.noteId))
+                    continue;
+                event.velocity = event.kind == host::Event::Kind::NoteChoke ||
+                                         !std::isfinite(event.velocity)
+                                     ? 0.0
+                                     : std::clamp(event.velocity, 0.0, 1.0);
+            }
+            st.blockEvents[kept] = event;
+            st.sourceIds[kept++] = -1;
+            continue;
+        }
         if (event.kind == host::Event::Kind::NoteOn) {
             const bool bus = source >= kBusNoteBase && busRead < st.turns.bus.size();
             const auto strike = bus ? st.turns.bus[busRead++] : source;

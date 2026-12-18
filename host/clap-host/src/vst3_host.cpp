@@ -1194,7 +1194,9 @@ Instance::ProcessResult Vst3Instance::process(const ProcessBlock& block,
             }
         }
         const auto time = std::min(event.time, block.frames ? block.frames - 1 : 0u);
-        if (event.kind == Event::Kind::ParamMod) continue;  // VST3 has no modulation
+        // VST3 has no modulation; its note expressions are not offered.
+        if (event.kind == Event::Kind::ParamMod || event.kind == Event::Kind::NoteExpression)
+            continue;
         if (event.kind == Event::Kind::Param) {
             addNormalized(event.paramId, event.value, time);
             continue;

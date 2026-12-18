@@ -53,6 +53,9 @@ std::shared_ptr<const rack::ModuleType> pluginModuleType() {
         port("gate", "Gate", Signal::Gate, false, "A note per voice while high.");
         port("velocity", "Velocity", Signal::Unipolar, false,
              "Each voice's velocity at its gate's rise, 0 to 1.", 0.8);
+        // music-rack-voices.md: each voice's finger pressure, 0 to 1.
+        port("pressure", "Pressure", Signal::Unipolar, false,
+             "Each voice's pressure while its gate is high, 0 to 1.");
         port("out_l", "Out L", Signal::Audio, true, "The plug-in's left output.");
         port("out_r", "Out R", Signal::Audio, true, "Its right output.");
         // Hidden: cables into the plug-in's parameters ride these (rack.md §6).
@@ -69,6 +72,23 @@ std::shared_ptr<const rack::ModuleType> pluginModuleType() {
             p.hidden = true;
             p.automatable = false;
             p.description = "A cable into the plug-in's parameters.";
+            params.push_back(std::move(p));
+        }
+        // Hidden and off by default: a saved patch plays as it did. On, each
+        // voice is its own CLAP note (music-rack-voices.md).
+        {
+            sd::ParamModel p;
+            p.key = p.member = std::string(detail::kPerVoiceKey);
+            p.id = static_cast<std::uint32_t>(detail::kPluginMods + 1);
+            p.name = "Per voice";
+            p.kind = sd::ParamModel::Kind::Toggle;
+            p.min = 0;
+            p.max = 1;
+            p.def = 0;
+            p.hidden = true;
+            p.automatable = false;
+            p.description =
+                "Each voice its own note: pitch glides, pressure and cables per voice.";
             params.push_back(std::move(p));
         }
         return rack::ModuleType::host(std::move(info), std::move(params), std::move(ports));
@@ -687,6 +707,7 @@ Status compileRack(Plan& p, Node& n, const Session& s, Id rackId, InstancePool& 
                 st.bypass = fx->bypass || fx->offline;
                 st.wet = fx->wet / 100.0;
                 st.autoBypassOnSilence = fx->autoBypassOnSilence;
+                st.ownNoteIds = true;  // the module numbers its notes
                 st.os = fx->oversampling == 2 || fx->oversampling == 4 || fx->oversampling == 8
                             ? fx->oversampling
                             : 1;
@@ -746,7 +767,12 @@ Status compileRack(Plan& p, Node& n, const Session& s, Id rackId, InstancePool& 
                 continue;
             }
             const int slot = b.modCount++;
-            b.mods[static_cast<std::size_t>(slot)] = {slot, target->param, target->scale};
+            bool perNote = false;
+            for (const host::ParamInfo& info : st.instance->params())
+                if (info.id == target->param)
+                    perNote = st.instance->info().format != "vst3" &&
+                              (info.flags & CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID) != 0;
+            b.mods[static_cast<std::size_t>(slot)] = {slot, target->param, target->scale, perNote};
             rack::Patch::Cable cable;
             cable.from = from->second;
             cable.output = output;
@@ -836,6 +862,11 @@ void prepareRack(Plan& p, Node& n, const Session& s) {
         st.inputLatency = n.timelineShift;
         std::size_t need = 4 * static_cast<std::size_t>(rack::kChannels) * rack::kGrid + 1 +
                            2 * static_cast<std::size_t>(kPluginMods);
+        // Per voice (music-rack-voices.md): every voice's tuning, pressure and
+        // amounts at a grid point and again at as many note-ons, and the
+        // room sendVoice keeps for notes. Past that they wait for the grid.
+        need += 2 * static_cast<std::size_t>(rack::kChannels) * (2 + kPluginMods) +
+                2 * static_cast<std::size_t>(rack::kChannels) + 1;
         for (ParamLane& ln : st.lanes) {
             ln.curve.shift(n.timelineShift);
             need += rack::kGrid / kAutomationStep + 2 + ln.curve.points.size();
@@ -1270,8 +1301,19 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
         heardResets_ = resets;
     }
     // Notes: a voice's gate rising plays its pitch; falling (below 0.25) ends it.
+    // Per voice (music-rack-voices.md), each note has its own id and hears its
+    // tuning, pressure and per-note amounts: at each grid point first, for
+    // the notes then sounding, then at each note-on, from that frame.
     st.blockEvents.clear();
+    const bool onGrid = ((ctx.position % rack::kGrid) + rack::kGrid) % rack::kGrid == 0;
+    const script::Input& pressure = in.inputMember(5);
+    const bool perVoice = in.param(kPerVoiceParam) >= 0.5;
     const int voices = std::min(gate.channels(), rack::kChannels);
+    if (onGrid)
+        for (int c = 0; c < voices; ++c) {
+            Voice& v = voices_[static_cast<std::size_t>(c)];
+            if (v.key >= 0 && !v.pending) sendVoice(v, c, 0, 0, perVoice, in, pitch, pressure, st);
+        }
     for (int c = 0; c < voices; ++c) {
         Voice& v = voices_[static_cast<std::size_t>(c)];
         for (int i = 0; i < ctx.frames; ++i) {
@@ -1286,10 +1328,15 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
                 off.kind = host::Event::Kind::NoteOff;
                 off.time = static_cast<std::uint32_t>(i);
                 off.key = static_cast<std::int16_t>(v.key);
+                off.noteId = v.noteId;
                 off.velocity = 0;
                 st.blockEvents.push_back(off);
                 v.key = -1;
             }
+            // A new note starts neutral: no tuning, pressure or amounts.
+            v.noteId = -1;
+            v.tuning = v.pressure = 0;
+            v.amountCount = 0;
             if (v.high) {
                 const double pVal = pitch[c][i];
                 const double vVal = velocity[c][i];
@@ -1300,8 +1347,14 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
                 on.time = static_cast<std::uint32_t>(i);
                 on.key = static_cast<std::int16_t>(std::lround(clampedPitch));
                 on.velocity = std::isfinite(vVal) ? std::clamp(vVal, 0.0, 1.0) : 0.8;
+                if (perVoice) {
+                    on.noteId = nextNoteId_;
+                    nextNoteId_ = (nextNoteId_ + 1) % kPluginNoteIds;
+                }
                 st.blockEvents.push_back(on);
                 v.key = on.key;
+                v.noteId = on.noteId;
+                sendVoice(v, c, on.time, i, perVoice, in, pitch, pressure, st);
             }
         }
     }
@@ -1313,20 +1366,24 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
         host::Event off;
         off.kind = host::Event::Kind::NoteOff;
         off.key = static_cast<std::int16_t>(v.key);
+        off.noteId = v.noteId;
         off.velocity = 0;
         st.blockEvents.push_back(off);
         v.key = -1;
+        v.noteId = -1;
         v.pending = false;
     }
     // Modulation: each parameter's cables summed at each point of the rack's
     // grid (where a call starts on one: the same frames whatever the host's
     // block size), as CLAP param_mod; a parameter whose cables went goes back
     // to 0.
-    const bool onGrid = ((ctx.position % rack::kGrid) + rack::kGrid) % rack::kGrid == 0;
+    // Per voice, a parameter each voice takes for itself is not sent for
+    // the plug-in as well.
     std::array<Sent, kPluginMods> now{};
     int count = 0;
     for (int k = 0; onGrid && k < binding->modCount; ++k) {
         const PluginMod& m = binding->mods[static_cast<std::size_t>(k)];
+        if (perVoice && m.perNote) continue;
         const double amount = in.paramMember(m.slot).at(0, 0) * m.scale;
         int j = 0;
         while (j < count && now[static_cast<std::size_t>(j)].param != m.param) ++j;
@@ -1378,10 +1435,91 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
     // is sent again (and still ended once its cables go).
     if (quarantined())
         forget();
-    else if (!st.processed && !st.blockEvents.empty())
-        for (int k = 0; k < sentCount_; ++k)
-            sent_[static_cast<std::size_t>(k)].amount = std::numeric_limits<double>::quiet_NaN();
+    else if (!st.processed && !st.blockEvents.empty()) {
+        constexpr double unsent = std::numeric_limits<double>::quiet_NaN();
+        for (int k = 0; k < sentCount_; ++k) sent_[static_cast<std::size_t>(k)].amount = unsent;
+        for (Voice& v : voices_) {
+            v.tuning = v.pressure = unsent;
+            for (int k = 0; k < v.amountCount; ++k)
+                v.amounts[static_cast<std::size_t>(k)].amount = unsent;
+        }
+    }
     writeOutput();
+}
+
+void PluginModule::sendVoice(Voice& v, int c, std::uint32_t time, int frame, bool perVoice,
+                             const rack::Instance& in, const script::Input& pitch,
+                             const script::Input& pressure, Stage& st) SUPPLE_RT {
+    // Room kept for every voice's note-off and note-on: an expression or an
+    // amount never crowds out a note.
+    const std::size_t room = 2 * static_cast<std::size_t>(rack::kChannels) + 1;
+    auto push = [&](host::Event::Kind kind, std::uint32_t id, double value) {
+        if (st.blockEvents.size() + room > st.blockEvents.capacity()) return false;
+        host::Event e;
+        e.kind = kind;
+        e.time = time;
+        e.port = 0;
+        e.channel = 0;
+        e.key = static_cast<std::int16_t>(v.key);
+        e.noteId = perVoice ? v.noteId : -1;
+        e.paramId = id;
+        e.value = value;
+        st.blockEvents.push_back(e);
+        return true;
+    };
+    using Kind = host::Event::Kind;
+    if (pressure.connected()) {
+        const double x = pressure[c][frame];
+        const double want = std::isfinite(x) ? std::clamp(x, 0.0, 1.0) : 0.0;
+        if (want != v.pressure && push(Kind::NoteExpression, CLAP_NOTE_EXPRESSION_PRESSURE, want))
+            v.pressure = want;
+    }
+    if (!perVoice || v.noteId < 0) return;
+    // The pitch past the key it struck, in semitones (CLAP's tuning range).
+    const double p = pitch[c][frame];
+    const double tuning =
+        std::isfinite(p) ? std::clamp(60.0 + 12.0 * p - v.key, -120.0, 120.0) : 0.0;
+    if (tuning != v.tuning && push(Kind::NoteExpression, CLAP_NOTE_EXPRESSION_TUNING, tuning))
+        v.tuning = tuning;
+    if (!binding) return;
+    // Each per-note parameter: the sum of its cables' channel c.
+    std::array<Voice::Amount, kPluginMods> now{};
+    int count = 0;
+    for (int k = 0; k < binding->modCount; ++k) {
+        const PluginMod& m = binding->mods[static_cast<std::size_t>(k)];
+        if (!m.perNote) continue;
+        const double amount = in.paramMember(m.slot).at(frame, c) * m.scale;
+        int j = 0;
+        while (j < count && now[static_cast<std::size_t>(j)].param != m.param) ++j;
+        if (j == count) now[static_cast<std::size_t>(count++)] = {m.param, 0.0};
+        now[static_cast<std::size_t>(j)].amount += std::isfinite(amount) ? amount : 0.0;
+    }
+    // A parameter whose cables went goes back to 0 for this voice.
+    for (int k = 0; k < v.amountCount;) {
+        const Voice::Amount& old = v.amounts[static_cast<std::size_t>(k)];
+        bool kept = false;
+        for (int j = 0; j < count; ++j) kept |= now[static_cast<std::size_t>(j)].param == old.param;
+        if (kept || !push(Kind::ParamMod, old.param, 0.0)) {
+            ++k;
+            continue;
+        }
+        v.amounts[static_cast<std::size_t>(k)] =
+            v.amounts[static_cast<std::size_t>(--v.amountCount)];
+    }
+    for (int j = 0; j < count; ++j) {
+        const Voice::Amount& want = now[static_cast<std::size_t>(j)];
+        int k = 0;
+        while (k < v.amountCount && v.amounts[static_cast<std::size_t>(k)].param != want.param)
+            ++k;
+        // A new note starts at 0: nothing to send for a 0.
+        const double heard =
+            k < v.amountCount ? v.amounts[static_cast<std::size_t>(k)].amount : 0.0;
+        if (heard == want.amount) continue;
+        if (k == v.amountCount && v.amountCount == kPluginMods) continue;
+        if (!push(Kind::ParamMod, want.param, want.amount)) continue;
+        if (k == v.amountCount) ++v.amountCount;
+        v.amounts[static_cast<std::size_t>(k)] = want;
+    }
 }
 
 }  // namespace supple::engine::detail

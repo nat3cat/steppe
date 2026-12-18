@@ -87,7 +87,7 @@ set(_engine_test_sources
   tests/test_plan_dump.cpp tests/test_turn_playback.cpp tests/test_turn_routes.cpp tests/test_music_travel.cpp tests/test_midi_turns.cpp tests/test_midi_words.cpp tests/test_midi_word_routes.cpp tests/test_midi_preview.cpp tests/test_playrate.cpp tests/test_mix_edits.cpp tests/test_patch_edits.cpp
   tests/test_pdc.cpp tests/test_page_faults.cpp tests/test_idle_hold.cpp tests/test_workers.cpp
   tests/test_live_workers.cpp tests/test_meters.cpp tests/test_learn.cpp tests/test_dsp.cpp
-  tests/test_bridge_engine.cpp tests/test_offline_bridge.cpp tests/test_render.cpp tests/test_render_audition.cpp tests/test_racks.cpp
+  tests/test_bridge_engine.cpp tests/test_offline_bridge.cpp tests/test_render.cpp tests/test_render_audition.cpp tests/test_racks.cpp tests/test_rack_voices.cpp
   tests/test_modulation_engine.cpp tests/test_rack_clip.cpp tests/test_rack_levels.cpp
   tests/test_module_library.cpp tests/test_rack_recipes.cpp tests/test_rack_patches.cpp
   tests/test_rack_patches_play.cpp tests/test_sync.cpp tests/test_crash_commands.cpp

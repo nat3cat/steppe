@@ -1733,6 +1733,162 @@ const clap_plugin_t* make(const clap_host_t* host, const clap_plugin_descriptor_
     return &self->plugin;
 }
 
+// --- voice sine (music-rack-voices.md) --------------------------------------------
+// The sine fixture with each voice's own CLAP note expressions and one
+// parameter modulatable per note id: a voice sounds key + its tuning
+// (semitones), at 0.25 * velocity * (1 + its pressure) * (1 + Level's
+// global modulation + its own amount). Level (id 3, -1..1) has no value of
+// its own: only modulation moves it.
+const clap_plugin_descriptor_t* voiceSineDescriptor() {
+    static const char* features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT,
+                                     CLAP_PLUGIN_FEATURE_SYNTHESIZER, nullptr};
+    static const clap_plugin_descriptor_t d = {CLAP_VERSION_INIT,
+                                               "com.suppleaudio.test.voice-sine",
+                                               "Test Voice Sine",
+                                               "Supple Audio",
+                                               "",
+                                               "",
+                                               "",
+                                               "0.1.0",
+                                               "Sine fixture with note expressions",
+                                               features};
+    return &d;
+}
+struct VoiceSineVoice {
+    bool on = false;
+    int key = 0, channel = 0;
+    int32_t noteId = -1;
+    double phase = 0, velocity = 0, tuning = 0, pressure = 0, amount = 0;
+};
+struct VoiceSine {
+    clap_plugin_t plugin{};
+    const clap_host_t* host = nullptr;
+    double sampleRate = 48000;
+    double level = 0;  // Level's global modulation
+    VoiceSineVoice voices[8];
+};
+VoiceSine* VS(const clap_plugin_t* p) { return static_cast<VoiceSine*>(p->plugin_data); }
+constexpr clap_id kVoiceSineLevel = 3;
+uint32_t CLAP_ABI voiceSineParamCount(const clap_plugin_t*) { return 1; }
+bool CLAP_ABI voiceSineParamInfo(const clap_plugin_t*, uint32_t index, clap_param_info_t* info) {
+    if (index != 0) return false;
+    std::memset(info, 0, sizeof(*info));
+    info->id = kVoiceSineLevel;
+    info->flags = CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_MODULATABLE |
+                  CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID;
+    std::snprintf(info->name, sizeof(info->name), "Level");
+    info->min_value = -1;
+    info->max_value = 1;
+    info->default_value = 0;
+    return true;
+}
+bool CLAP_ABI voiceSineParamValue(const clap_plugin_t*, clap_id id, double* out) {
+    if (id != kVoiceSineLevel) return false;
+    *out = 0;
+    return true;
+}
+bool CLAP_ABI voiceSineValueToText(const clap_plugin_t*, clap_id, double v, char* out,
+                                   uint32_t size) {
+    std::snprintf(out, size, "%g", v);
+    return true;
+}
+bool CLAP_ABI voiceSineTextToValue(const clap_plugin_t*, clap_id, const char* text, double* out) {
+    *out = std::atof(text);
+    return true;
+}
+void CLAP_ABI voiceSineFlush(const clap_plugin_t*, const clap_input_events_t*,
+                             const clap_output_events_t*) {}
+const clap_plugin_params_t kVoiceSineParams = {voiceSineParamCount, voiceSineParamInfo,
+                                               voiceSineParamValue, voiceSineValueToText,
+                                               voiceSineTextToValue, voiceSineFlush};
+const void* CLAP_ABI voiceSineExt(const clap_plugin_t*, const char* id) {
+    if (!std::strcmp(id, CLAP_EXT_STATE)) return &kSineState;
+    if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &kSinePorts;
+    if (!std::strcmp(id, CLAP_EXT_NOTE_PORTS)) return &kSineNotes;
+    if (!std::strcmp(id, CLAP_EXT_PARAMS)) return &kVoiceSineParams;
+    return nullptr;
+}
+bool CLAP_ABI voiceSineActivate(const clap_plugin_t* pl, double sr, uint32_t, uint32_t) {
+    VS(pl)->sampleRate = sr;
+    VS(pl)->level = 0;
+    for (auto& v : VS(pl)->voices) v = {};
+    return true;
+}
+// CLAP's addressing: -1 matches any.
+bool voiceSineMatches(const VoiceSineVoice& v, int32_t noteId, int16_t channel, int16_t key) {
+    return v.on && (noteId == -1 || v.noteId == noteId) &&
+           (channel == -1 || v.channel == channel) && (key == -1 || v.key == key);
+}
+clap_process_status CLAP_ABI voiceSineProcess(const clap_plugin_t* pl, const clap_process_t* p) {
+    auto* s = VS(pl);
+    const uint32_t n = p->frames_count;
+    const uint32_t nev = p->in_events->size(p->in_events);
+    uint32_t ev = 0;
+    float* L = p->audio_outputs[0].data32[0];
+    float* R = p->audio_outputs[0].data32[1];
+    for (uint32_t i = 0; i < n; ++i) {
+        while (ev < nev) {
+            const auto* h = p->in_events->get(p->in_events, ev);
+            if (h->time > i) break;
+            ++ev;
+            if (h->space_id != CLAP_CORE_EVENT_SPACE_ID) continue;
+            if (h->type == CLAP_EVENT_NOTE_ON) {
+                const auto* ne = reinterpret_cast<const clap_event_note_t*>(h);
+                for (auto& v : s->voices) {
+                    if (v.on) continue;
+                    v = {};  // a new note starts neutral
+                    v.on = true;
+                    v.key = ne->key;
+                    v.channel = ne->channel;
+                    v.noteId = ne->note_id;
+                    v.velocity = ne->velocity;
+                    break;
+                }
+            } else if (h->type == CLAP_EVENT_NOTE_OFF || h->type == CLAP_EVENT_NOTE_CHOKE) {
+                const auto* ne = reinterpret_cast<const clap_event_note_t*>(h);
+                for (auto& v : s->voices) {
+                    if (!voiceSineMatches(v, ne->note_id, ne->channel, ne->key)) continue;
+                    v.on = false;
+                    clap_event_note_t end{};
+                    end.header = {sizeof(end), i, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_END,
+                                  0};
+                    end.note_id = v.noteId;
+                    end.port_index = 0;
+                    end.key = static_cast<int16_t>(v.key);
+                    end.channel = static_cast<int16_t>(v.channel);
+                    p->out_events->try_push(p->out_events, &end.header);
+                }
+            } else if (h->type == CLAP_EVENT_NOTE_EXPRESSION) {
+                const auto* x = reinterpret_cast<const clap_event_note_expression_t*>(h);
+                for (auto& v : s->voices) {
+                    if (!voiceSineMatches(v, x->note_id, x->channel, x->key)) continue;
+                    if (x->expression_id == CLAP_NOTE_EXPRESSION_TUNING) v.tuning = x->value;
+                    if (x->expression_id == CLAP_NOTE_EXPRESSION_PRESSURE) v.pressure = x->value;
+                }
+            } else if (h->type == CLAP_EVENT_PARAM_MOD) {
+                const auto* m = reinterpret_cast<const clap_event_param_mod_t*>(h);
+                if (m->param_id != kVoiceSineLevel) continue;
+                if (m->note_id == -1 && m->key == -1 && m->channel == -1 && m->port_index == -1) {
+                    s->level = m->amount;
+                    continue;
+                }
+                for (auto& v : s->voices)
+                    if (voiceSineMatches(v, m->note_id, m->channel, m->key)) v.amount = m->amount;
+            }
+        }
+        double y = 0;
+        for (auto& v : s->voices) {
+            if (!v.on) continue;
+            y += 0.25 * v.velocity * (1 + v.pressure) * (1 + s->level + v.amount) *
+                 std::sin(2.0 * M_PI * v.phase);
+            v.phase += 440.0 * std::pow(2.0, (v.key + v.tuning - 69) / 12.0) / s->sampleRate;
+            v.phase -= std::floor(v.phase);
+        }
+        L[i] = R[i] = static_cast<float>(y);
+    }
+    return CLAP_PROCESS_CONTINUE;
+}
+
 // --- note echo (plug-in note and MIDI output, ADR-0068) ----------------------------
 // A note effect with one input and one output note port and no audio ports
 // (its block outputs are cleared). Each input note below key 100 comes out a
@@ -2084,7 +2240,7 @@ clap_process_status CLAP_ABI monoProcess(const clap_plugin_t* pl, const clap_pro
 }
 
 uint32_t CLAP_ABI factoryCount(const clap_plugin_factory_t*) {
-    return 24 + static_cast<uint32_t>(std::size(kMonoLayouts));
+    return 25 + static_cast<uint32_t>(std::size(kMonoLayouts));
 }
 const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t*, uint32_t i) {
     return i == 0                                        ? gainDescriptor()
@@ -2112,6 +2268,7 @@ const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t
            : i == 22                                     ? namingGainDescriptor(false)
            : i == 23                                     ? tremoloDescriptor()
            : i >= 24 && i < 24 + std::size(kMonoLayouts) ? monoDescriptor(i - 24)
+           : i == 24 + std::size(kMonoLayouts)           ? voiceSineDescriptor()
                                                          : nullptr;
 }
 const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const clap_host_t* host,
@@ -2213,6 +2370,14 @@ const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const 
             make<Gain>(host, malformedSchemaDescriptor(), gainActivate, gainProcess, gainExt);
         G(plugin)->malformedSchema = true;
         return plugin;
+    }
+    if (!std::strcmp(id, voiceSineDescriptor()->id)) {
+        const clap_plugin_t* p = make<VoiceSine>(host, voiceSineDescriptor(), voiceSineActivate,
+                                                 voiceSineProcess, voiceSineExt);
+        const_cast<clap_plugin_t*>(p)->reset = [](const clap_plugin_t* pl) {
+            for (auto& v : VS(pl)->voices) v = {};
+        };
+        return p;
     }
     if (!std::strcmp(id, sineDescriptor()->id)) {
         const clap_plugin_t* p =

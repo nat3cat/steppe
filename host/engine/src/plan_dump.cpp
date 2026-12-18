@@ -233,13 +233,15 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   keyChannels, key, inPin, outPin, keyPins, pinned, chanDelay,
                                   pinBuf, auxOutPin, auxOut, auxOutPtr, auxWritten, blockEvents,
                                   voices, pendingVoices, noteSources, noteSourceIndex, turns,
-                                  sourceIds, nextNoteId, releases, voiceDropped, modDeferred,
+                                  sourceIds, nextNoteId, ownNoteIds, releases, voiceDropped,
+                                  modDeferred,
                                   outStorage, outEvents, blocks, openGesture, openGestures,
                                   pdcIgnore, parallel, group, groupEnd, before, align, groupIn,
                                   groupOut, os, osFilters, osIn, osOut, osKey, osPad] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
+    d.put(a, "ownNoteIds", st.ownNoteIds);
     d.put(a, "busPart", st.busPart);
     d.put(a, "busMerge", st.busMerge);
     d.put(a, "midiOnly", st.midiOnly);
@@ -473,7 +475,8 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
         for (int m = 0; m < b.modCount; ++m) {
             const auto& mod = b.mods[static_cast<std::size_t>(m)];
             d.put(at(ba, "mod", static_cast<std::size_t>(m)), "target",
-                  std::array<double, 3>{double(mod.slot), double(mod.param), mod.scale});
+                  std::array<double, 4>{double(mod.slot), double(mod.param), mod.scale,
+                                        mod.perNote ? 1.0 : 0.0});
         }
     }
     for (std::size_t i = 0; i < r.curves.size(); ++i)

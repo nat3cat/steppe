@@ -1341,7 +1341,9 @@ void RemoteInstance::carry(std::span<const Event> events) SUPPLE_RT {
         // of per-voice amounts in the next group.
         std::size_t end = i + 1;
         if (e.kind == Event::Kind::NoteOn && e.noteId >= 0) {
-            while (end < events.size() && events[end].kind == Event::Kind::ParamMod &&
+            while (end < events.size() &&
+                   (events[end].kind == Event::Kind::ParamMod ||
+                    events[end].kind == Event::Kind::NoteExpression) &&
                    events[end].noteId == e.noteId && events[end].time == e.time)
                 ++end;
         }

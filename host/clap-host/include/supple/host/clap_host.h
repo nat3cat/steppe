@@ -146,8 +146,21 @@ struct ParamInfo {
 // parameter in its CLAP value units (a VST3 plug-in ignores it).
 // noteId -1 is global. A nonnegative noteId addresses a single voice.
 // The other note fields are ignored, including the default key 60.
+// NoteExpression: CLAP note_expression for the voices its note address
+// (port, channel, key, noteId; -1 wildcards) names: `paramId` carries the
+// CLAP expression id (CLAP_NOTE_EXPRESSION_VOLUME .. _PRESSURE) and `value`
+// its value in CLAP's units (tuning in semitones, pressure 0..1). A MIDI-only
+// CLAP note port and a VST3 plug-in take none.
 struct Event {
-    enum class Kind : std::uint8_t { NoteOn, NoteOff, NoteChoke, Param, Midi, ParamMod };
+    enum class Kind : std::uint8_t {
+        NoteOn,
+        NoteOff,
+        NoteChoke,
+        Param,
+        Midi,
+        ParamMod,
+        NoteExpression
+    };
     Kind kind = Kind::NoteOn;
     std::uint32_t time = 0;  // sample offset within the block
     // notes

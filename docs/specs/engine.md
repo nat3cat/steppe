@@ -3582,6 +3582,11 @@ for `ParamMod`. Pass it to CLAP as `note_id`, with port, channel and
 key all `-1`. An ID of `-1` applies to the whole parameter. A running
 note ID targets just that voice. The version check prevents an old
 bridge from applying a note’s modulation globally (ADR-0133).
+Protocol 30 (31 on Windows) adds `Event::Kind::NoteExpression`: CLAP
+`note_expression` with the event's note address and `paramId` as the
+expression id; a MIDI-only note port and VST3 take none
+([music-rack-voices.md](music-rack-voices.md)). A strike's carried group
+keeps its expressions with its per-voice amounts.
 
 **Default isolation (ADR-0081).** An fx's `isolation` names its process;
 `inherit` is resolved when its instance is made

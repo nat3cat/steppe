@@ -1465,9 +1465,9 @@ TEST_CASE("bridge protocol v6 retains nested structured error details") {
     REQUIRE(decoded.details[0].details.size() == 1);
     CHECK(decoded.details[0].details[0].code == "leaf");
 #if defined(_WIN32)
-    CHECK(bridge::kVersion == 30);
+    CHECK(bridge::kVersion == 31);
 #else
-    CHECK(bridge::kVersion == 29);
+    CHECK(bridge::kVersion == 30);
 #endif
 }
 

@@ -192,6 +192,7 @@ union ClapEvent {
     clap_event_param_value_t param;
     clap_event_param_mod_t mod;
     clap_event_midi_t midi;
+    clap_event_note_expression_t expression;
 };
 
 struct LogLine {
@@ -1645,6 +1646,25 @@ Instance::ProcessResult Instance::processBackend(const ProcessBlock& b,
                 ce.mod.channel = -1;
                 ce.mod.key = -1;
                 ce.mod.amount = e.value;
+                break;
+            }
+            case Event::Kind::NoteExpression: {
+                // A MIDI-only note port has no note expressions; nor does an
+                // id outside CLAP's, or a value that is not a number.
+                if (h.preferMidiNotes ||
+                    e.paramId > static_cast<std::uint32_t>(CLAP_NOTE_EXPRESSION_PRESSURE) ||
+                    !std::isfinite(e.value))
+                    break;
+                ClapEvent& ce = h.events[h.eventCount++];
+                ce.expression = {};
+                ce.expression.header = {sizeof(clap_event_note_expression_t), t,
+                                        CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_EXPRESSION, 0};
+                ce.expression.expression_id = static_cast<clap_note_expression>(e.paramId);
+                ce.expression.note_id = e.noteId;
+                ce.expression.port_index = e.port;
+                ce.expression.channel = e.channel;
+                ce.expression.key = e.key;
+                ce.expression.value = e.value;
                 break;
             }
             case Event::Kind::NoteOn:

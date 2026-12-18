@@ -988,9 +988,9 @@ TEST_CASE(
     "a Create reply carries the instance's place in the bridge's table, and no less or more") {
     // Protocol 26 on POSIX, 27 on Windows, gave the reply its tail; the number is now one higher.
 #if defined(_WIN32)
-    CHECK(bridge::kVersion == 30);
+    CHECK(bridge::kVersion == 31);
 #else
-    CHECK(bridge::kVersion == 29);
+    CHECK(bridge::kVersion == 30);
 #endif
     bridge::Writer w;
     w.u32(3);  // the instance id
