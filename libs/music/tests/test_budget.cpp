@@ -260,7 +260,7 @@ TEST_CASE("music profiles: a render can keep its share for publication, counted 
     {
         auto other = requireValue(
             music::detail::Reservation::take(music::kProfilePoolBytes - 1024, "another job"));
-        const auto busy = requireError(music::render(program, {}, kOutput, hold));
+        const auto busy = requireError(music::render(program, {}, 4 * memory, hold));
         CHECK(busy.code == "music.busy");
         CHECK(busy.message.find("rendering and publishing") != std::string::npos);
         CHECK(hold.bytes() == 0);
