@@ -134,6 +134,7 @@ struct Live {
     std::vector<midi::Knob> displaced;    // knob identities lost in a revision
     std::optional<Export> file;
     std::optional<model::MidiSource> phrase;
+    std::string rack;  // target rack: the rk_N that receives the plugin module
     json::Value params = json::Value::object();
     std::vector<std::string> warnings;
 };
@@ -149,6 +150,14 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
                          const std::string& target, bool copyNotes, double length);
 Result<json::Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
                                 const Request& work, Live&& live);
+// target rack (music_rack.cpp). checkRack runs before the script is
+// installed; installRack adds the plugin module in one undo step.
+Status checkRack(const model::Session& song, const std::string& rack);
+Status installRack(cmd::Dispatcher& bus, const cmd::Origin& origin, const Live& live,
+                   json::Value& result);
+// The cable ends a rack plugin module exposes for a music instrument.
+json::Value rackPorts(const json::Value& module);
+json::Value rackKnobs(const music::Instrument& voice, const std::string& fx);
 Result<json::Value> commit(cmd::Dispatcher& bus, const cmd::Origin& origin, const Commit& result);
 
 Status mapSource(Request& work, const model::Item& item, const model::Take& take);

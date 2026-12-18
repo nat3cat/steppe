@@ -89,7 +89,10 @@ WASAPI/ASIO/WinMM, Win32).
   [Porcelain](docs/demos/porcelain/) pairs a MIDI performance and a recording
   in two takes on the same 64 notes. Both sessions reopen, regenerate and
   render under test in a second engine with an empty library. Named voices
-  become Script Player instruments with keyboard and piano-roll control.
+  become Script Player instruments with keyboard and piano-roll control,
+  on a new channel or as a plugin module in a rack
+  ([spec](docs/specs/music-rack-instrument.md); the rack window has no
+  install action yet).
   The app includes the player in its private runtime (ADR-0144).
   A portable `.instrument` file holds one independent voice, its knob
   settings and any recording it reads. Drop one on the main window or

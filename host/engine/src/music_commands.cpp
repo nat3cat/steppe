@@ -88,7 +88,7 @@ std::string choices() {
     if constexpr (std::is_same_v<A, mc::InstrumentArgs>)
         out +=
             "target fx needs fx and fx_hash and no item. path goes with target file, "
-            "copy_notes with target track. ";
+            "copy_notes with target track, rack and instrument with target rack. ";
     out.pop_back();
     return out;
 }
@@ -207,9 +207,11 @@ schema::Schema<A> argsSchema(const Owners* owners = nullptr) {
                           "The voice name. Omit for a single named instrument."));
         builder
             .field("target", &A::target,
-                   schema::string().pattern("^(source|library|track|file|fx)$",
-                                            "source, library, track, file or fx"))
+                   schema::string().pattern("^(source|library|track|file|fx|rack)$",
+                                            "source, library, track, file, fx or rack"))
             .defaultValue("source");
+        builder.field("rack", &A::rack,
+                      idArg("rk", "With target rack, the rack that receives the instrument"));
         builder.field(
             "path", &A::path,
             schema::string().minLength(1).doc(
@@ -676,8 +678,10 @@ Result<Output> run(Request& work, const mc::InstrumentArgs& args, const ScoreSpe
     auto live = music_code::prepareLive(program, args.instrument.value_or(""), args.target,
                                         args.copyNotes, recipe.length);
     if (!live) return live.error();
+    if (args.rack) live->rack = *args.rack;
     if (args.target == "fx") SUPPLE_TRY(music_code::prepareRevision(work, program.score(), *live));
-    if (args.target == "track" || args.target == "library" || args.target == "fx") {
+    if (args.target == "track" || args.target == "library" || args.target == "fx" ||
+        args.target == "rack") {
         auto code = music::voiceSource(program, live->instrument.name);
         auto origin = code ? music_code::prepareOrigin(work.scriptDir, live->instrument,
                                                        std::move(*code), cancelled)
@@ -1154,7 +1158,9 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.description +=
                 "target source (default) returns checked DSP text. library installs a distinct "
                 "script without replacing edits. track also adds a new channel with this "
-                "instrument. fx revises that channel in one undo step. Pass fx and fx_hash from "
+                "instrument. rack adds a plugin module playing the named instrument to rack, "
+                "returning its ports and the cable ends of its knobs, in one undo step. "
+                "fx revises that channel or rack module in one undo step. Pass fx and fx_hash from "
                 "music.check. Patch its current voice or give source with the desired settings. "
                 "Connected parameters must keep their name, key and range. "
                 "copy_notes adds editable MIDI on a new track, folding gain "

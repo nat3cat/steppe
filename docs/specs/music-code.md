@@ -715,7 +715,7 @@ setting a control to its current default returns it to following the code.
 | `music.preview` | Score alone, one dry `event`, an instrument `key` or the proposed change in the arrangement. By default a synchronous call returns an inline audio descriptor for MCP and a 48 kHz MP3 in `renders/auditions`. `preview:false` selects project-rate float WAV. `play:true` uses a prepared in-memory audition on the running device, optionally in a loop. A subsequent audition or Stop supersedes a pending one. |
 | `music.write` | New item on a channel, new channel with an item, or new active take on an existing item. Each write is one undo step. Earlier takes, including hand edits, remain available. |
 | `music.automate` | Draw a new item over an `env` or regenerate an `automation_item`. The lane and the points are described below. |
-| `music.instrument` | Checked DSP source, a portable instrument file, a library installation, a new channel running Script Player or a revision of a track instrument. `copy_notes:true` on a new channel copies just the notes of the named voice to independent MIDI. |
+| `music.instrument` | Checked DSP source, a portable instrument file, a library installation, a new channel running Script Player, a plugin module in a rack ([rack instruments](music-rack-instrument.md)) or a revision of a track or rack instrument. `copy_notes:true` on a new channel copies just the notes of the named voice to independent MIDI. |
 | `music.collect` | Check and gather the original generated instruments used by a project. |
 | `music.bring` | Verify and install the instruments for all branches without changing the project. |
 
@@ -1413,7 +1413,10 @@ A drawing requires project media, so use the take's saved input there.
 
 `music.instrument` with `target:"fx"` requires `fx` and `fx_hash`
 from a recent `music.check`. The effect must be an editable generated
-instrument on the main chain of an unfrozen track. An item or
+instrument on the main chain of an unfrozen track, or a rack plugin
+module's whose home is not frozen; there cables into its parameters are
+connections too and the result names `rack` and `module` in place of
+`track` ([rack instruments](music-rack-instrument.md)). An item or
 `copy_notes:true` is invalid. A patch changes the independent source
 with the player's current knob and keyboard settings. A full `source`
 supplies its own defaults. An explicit `input` replaces the recording.

@@ -289,6 +289,15 @@ Result<ScoreSpec> validate(const InstrumentArgs& a) {
     if (a.copyNotes && a.target != "track")
         return Error("music.target", "copy_notes needs a new track", "/target",
                      "set target to track");
+    // A rack instrument is one named voice in one existing rack.
+    if ((a.target == "rack") != a.rack.has_value())
+        return Error("music.target", "a rack and target=rack go together",
+                     a.rack ? "/rack" : "/target",
+                     a.rack ? "set target to rack, or omit rack"
+                            : "give the rack (rack.list) that receives the instrument");
+    if (a.target == "rack" && !a.instrument)
+        return Error("music.target", "a rack instrument needs its voice name", "/instrument",
+                     "name the instrument(...) voice to install in the rack");
     return s;
 }
 

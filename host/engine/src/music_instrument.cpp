@@ -60,7 +60,7 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
         live.material = std::move(*wav);
         live.materialHash = sha256Hex(live.material);
     }
-    if ((target == "library" || target == "track" || target == "fx") &&
+    if ((target == "library" || target == "track" || target == "fx" || target == "rack") &&
         ((live.material.size() + 2) / 3) * 4 > (64u << 20))
         live.warnings.push_back(
             "This recording is too long for a portable instrument file. Trim it before sharing.");
@@ -217,6 +217,7 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
     }
     if (live.target == "fx")
         SUPPLE_TRY(checkRevision(host.view(), work.installed->fx, live.compatible, live.displaced));
+    if (live.target == "rack") SUPPLE_TRY(checkRack(host.view(), live.rack));
     const auto path = host.scriptDir() / voice.script / (voice.script + ".cpp");
     std::error_code ec;
     fs::create_directories(host.scriptDir(), ec);
@@ -256,6 +257,10 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
                      "add Script Player to the plug-in search path, rescan and try again");
     if (live.target == "fx") {
         SUPPLE_TRY(reviseInstrument(host, bus, origin, work, live, out));
+        return out;
+    }
+    if (live.target == "rack") {
+        SUPPLE_TRY(installRack(bus, origin, live, out));
         return out;
     }
     return bus.transact("Make playable instrument", origin, [&]() -> Result<Value> {

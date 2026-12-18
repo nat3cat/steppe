@@ -94,10 +94,15 @@ Status checkRevision(const model::Session& song, Id fx, const std::vector<std::s
                      const std::vector<midi::Knob>& displaced) {
     const auto* effect = song.fx.find(fx);
     const auto track = model::trackOfFx(song, fx);
-    if (!effect || !track)
-        return Error("music.target", "this instrument is not on a track's main chain", "/fx",
-                     "choose a track instrument, or make a new track with target=track");
+    // A rack's plugin module owns its FX outside any chain (rack.md §2.2).
+    const auto module = track ? std::nullopt : model::moduleOfFx(song, fx);
+    if (!effect || (!track && !module))
+        return Error("music.target", "this instrument is not on a track's main chain or in a rack",
+                     "/fx",
+                     "choose a track or rack instrument, or install one with target=track or "
+                     "target=rack");
     if (auto owner = model::frozenOwner(song, fx)) return model::frozenError(song, *owner, "/fx");
+    if (auto home = model::frozenRackHome(song, fx)) return model::frozenError(song, *home, "/fx");
     const auto check = [&](const std::string& key, const std::string& usedBy) -> Status {
         if (std::find(compatible.begin(), compatible.end(), key) != compatible.end()) return {};
         return Error("music.connected", usedBy + " still uses the parameter '" + key + "'", "/fx",
@@ -110,7 +115,9 @@ Status checkRevision(const model::Session& song, Id fx, const std::vector<std::s
         if (m.value->target.object == fx)
             SUPPLE_TRY(check(m.value->target.param, "Modulation " + m.id.str()));
     for (const auto& learn : effect->learn) SUPPLE_TRY(check(learn.param, "MIDI learn"));
-    if (!displaced.empty()) {
+    for (const auto& c : song.cables)
+        if (c.value->to.object == fx) SUPPLE_TRY(check(c.value->to.key, "Cable " + c.id.str()));
+    if (track && !displaced.empty()) {
         auto used = detail::channelTurns(song, *track);
         for (const auto& knob : displaced)
             if (used.contains(knob))
@@ -177,7 +184,12 @@ Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin
     if (!now || basis(*now) != change.basisHash) return staleInstrument();
     SUPPLE_TRY(checkRevision(song, fx, change.compatible, change.displaced));
     result["fx"] = fx.str();
-    result["track"] = model::trackOfFx(song, fx)->str();
+    if (const auto track = model::trackOfFx(song, fx)) {
+        result["track"] = track->str();
+    } else if (const auto module = model::moduleOfFx(song, fx)) {
+        result["module"] = module->str();
+        result["rack"] = song.modules.find(*module)->rack.str();
+    }
     result["previous_fx_hash"] = original.hash;
     // The single instrument cannot store an example phrase, a helper
     // outside the graph or a comment. A UI must keep that draft available.

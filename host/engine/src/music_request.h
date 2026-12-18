@@ -87,6 +87,7 @@ struct WriteArgs : CodeArgs, VoiceArgs, MidiArgs, ItemArgs, TrackArgs {
 struct InstrumentArgs : CodeArgs, VoiceArgs, ItemArgs {
     static constexpr auto kOperation = Operation::Instrument;
     std::optional<std::string> instrument, path;
+    std::optional<std::string> rack;  // target rack: the rack that receives a plugin module
     std::string target = "source";
     bool copyNotes = false;
 };
