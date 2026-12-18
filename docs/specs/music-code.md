@@ -14,6 +14,11 @@ ADR-0150), [music capture](music-capture.md) (`buffer.render`, one note
 rendered into buffers) and [music components](music-components.md) (small
 C++ processors, ADR-0152).
 
+[Music inlets](music-inlets.md) describe the control spelling shared by
+[rack voices](music-rack-instrument.md) and ordinary instruments.
+[Module exports](music-module-export.md) turn a checked processor into a
+rack module. An export is a declaration. Only `music.module` installs it.
+
 ## From source to a performance
 
 `music::compile` reads a UTF-8 program and a `Context`. The context supplies

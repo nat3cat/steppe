@@ -28,6 +28,33 @@ notes and moves across the stereo field with its control voltage.
 In the editor use **Make playable → Add to rack**. Right-click the Plugin
 module and choose **Edit in music code** to return to the voice.
 
+## Turn a processor into a module
+
+In Ripple Loom the Reed program uses the same wave shaper twice. Inside
+the instrument it rounds a sawtooth. In the rack it shapes a slow control.
+Declare the export alongside the component in the score.
+
+```lua
+local bend = component [[
+struct Bend : Processor {
+    double process(double x) { return tanh(1.6 * x) * .9; }
+};]]
+module("Bend", bend, {inputs={x="cv"}, output="cv"})
+play(bend(saw(pitch)) * decay(.2) * .2, 0, "D4", 1)
+```
+
+The input names match the component's parameters. Each of the 16 channels
+has its own state. Use `audio` for a sound processor. The other port kinds
+are `cv`, `pitch`, `gate`, `unipolar` and `phase`.
+
+Run `music.module` with the source, `export:"Bend"` and `dry_run:true`.
+Inspect the generated source and ID. To install, repeat with `dry_run:false`.
+Installing over an existing ID replaces that library module and reloads
+patches using it. Choose a fresh `id` to keep both. Use the returned `id`
+as `type` in `module.add`, then cable the new module using the keys in
+`ports.inputs` and `ports.output`. Checking or playing the score alone
+leaves the module library unchanged.
+
 ## Send a written part into the rack
 
 Use a [MIDI score](music-code-midi.md) with `music.write`. Put the Notes

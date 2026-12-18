@@ -23,6 +23,14 @@ def make(engine, path):
             raise AssertionError(wheel)
         source = (HERE / "reed.lua").read_text()
         wheel_id = run("module.add", rack=rack["rack"], type="local.ripple.shuttles")["module"]
+        checked = run("music.module", source=source, dry_run=True)
+        if checked["installed"]:
+            raise AssertionError(checked)
+        bend = run("music.module", source=source)
+        shape = run("module.add", rack=rack["rack"], type=bend["id"])["module"]
+        bend_in = shape + "." + bend["ports"]["inputs"][0]["key"]
+        light = shape + "." + bend["ports"]["output"]["key"]
+        run("cable.add", **{"from": wheel_id + ".light", "to": bend_in})
         voice = run("music.instrument", source=source, instrument="Reed",
                     target="rack", rack=rack["rack"])
         ports = voice["ports"]
@@ -31,7 +39,7 @@ def make(engine, path):
         for side in "lr":
             run("cable.add", **{"from": ports["outputs"]["out_" + side],
                                 "to": rack["out"] + "." + side})
-        run("cable.add", **{"from": wheel_id + ".light", "to": voice["knobs"]["Light"],
+        run("cable.add", **{"from": light, "to": voice["knobs"]["Light"],
                             "amount": .45})
         events = run("rack.capture", rack=rack["rack"], pitch=wheel_id + ".pitch",
                      gate=wheel_id + ".gate", velocity=wheel_id + ".touch", beats=16,
@@ -41,7 +49,7 @@ def make(engine, path):
         # Keep control voltage out of the monitor mix.
         control = run("track.add", name="Light (control voltage)")["track"]
         run("track.set", track=control, mute=True)
-        curve = run("rack.capture", rack=rack["rack"], port=wheel_id + ".light",
+        curve = run("rack.capture", rack=rack["rack"], port=light,
                     beats=16, track=control)
         answer = (HERE / "answer.lua").read_text()
         run("music.write", name="Weft", length=16, position=0, source=answer,
