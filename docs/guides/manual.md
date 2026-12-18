@@ -2182,6 +2182,16 @@ change the sound. **Update voice** keeps the module in place. Disconnect
 a knob before renaming it. [Ripple Loom](../demos/ripple-loom/) shows
 how to use the same gestures for a live voice and a written answer.
 
+For a glide, right-click the instrument module and enable **Per-voice
+expression**. A held note follows the pitch cable. Connect the **Pressure**
+input to play each note with its own touch, even when two notes share
+the same key. The switch takes effect on new strikes.
+
+To write a MIDI draft for a patch, choose the rack’s Notes module in
+Music’s target menu. Choose its channel to add a part there, or pick
+**on a new track** to route a separate part to the same module. **Write
+notes** creates an editable MIDI item.
+
 Middle-drag or hold Space and drag to pan; the wheel scrolls up and down,
 Ctrl+wheel (Cmd+wheel on macOS) zooms at the pointer (10 to 400 %), and
 Shift+wheel or a sideways wheel scrolls across. Home shows everything, Shift+Home zooms to the selected
