@@ -916,6 +916,11 @@ to give all five notes that sound. Change one pitch or drag a duration. Undo rem
 the test phrase in one step. You can also write a note yourself with
 `play(voice, 0, "A2", 2)` and press Preview.
 
+For a larger audio score choose **Draft… → Background** or **Extended**.
+Extended allows up to five minutes through 192 kHz. Use a dry preview
+with either larger budget. Writing saves the choice with the take, so
+you can reopen it and change the music later.
+
 Opening the file this way starts a new draft. To keep the destination,
 length and MIDI part of a score you're working on, use **Library… →
 Open instrument…** inside Music. You can undo that change in the draft.
@@ -2155,6 +2160,16 @@ input. While that is all it holds, the space says **Add a module, or start
 from a patch**: click either to open the browser on its modules or its
 patches. Every rack's Out is also listed in each channel's input menu, so
 any channel can take any rack's sound.
+
+To play a Music Code instrument here, open the voice in Music, choose
+**Make playable… → Add to rack…** and pick this rack. The new module
+starts with no cables. Connect **Pitch**, **Gate** and **Velocity** from
+a Notes module, then wire the player's left and right outputs to **Out**.
+Try a slow modulation cable into one of the voice’s knobs. Right-click
+the module and choose **Edit in music code** to inspect a strike or
+change the sound. **Update voice** keeps the module in place. Disconnect
+a knob before renaming it. [Ripple Loom](../demos/ripple-loom/) shows
+how to use the same gestures for a live voice and a written answer.
 
 Middle-drag or hold Space and drag to pan; the wheel scrolls up and down,
 Ctrl+wheel (Cmd+wheel on macOS) zooms at the pointer (10 to 400 %), and

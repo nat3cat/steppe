@@ -88,17 +88,8 @@ The project stores only the plugin module and its FX patch (schema
 unchanged). Reopening restores the same ids, label, patch and sound; the
 voice is found again through the installed script and its `voice.lua`.
 
-## GUI integration (not built)
+## GUI integration
 
-- The rack window can offer "Add Music Code instrument…" and run
-  `music.instrument {target:"rack", rack, instrument, source|item|fx|voice_file}`
-  as a job, then select `module` and offer `ports` and `knobs` as cable ends.
-- The music editor's install request (`daw/gui/app/music_editor.cpp`, the
-  `music.instrument` branch of the action switch) needs a rack action that
-  sets `target:"rack"` and `rack`, and never `copy_notes`.
-- Revising from the editor: `MusicEditor::matches`
-  (`daw/gui/app/music_revision.cpp`) accepts only `model::trackOfFx`; a rack
-  instrument also needs `model::moduleOfFx`. `ui.music.instrument` with the
-  module's `fx` as its value already opens the voice.
-- The instrument browser (`ui.music.instruments`) can offer "into this rack"
-  next to "new track" with the same request.
+The [rack instrument editor](music-rack-editor.md) installs from the Music
+window, selects the new module and opens a rack voice for inspection and
+revision from its context menu.

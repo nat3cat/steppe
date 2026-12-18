@@ -22,15 +22,17 @@ def make(engine, path):
         if not wheel["ok"]:
             raise AssertionError(wheel)
         source = (HERE / "reed.lua").read_text()
-        player = run("music.instrument", source=source, instrument="Reed", target="library")
-        wheel = run("module.add", rack=rack["rack"], type="local.ripple.shuttles")
-        voice = run("module.add", rack=rack["rack"], plugin=player["plugin"])
-        wheel_id, reed_id = wheel["module"], voice["module"]
+        wheel_id = run("module.add", rack=rack["rack"], type="local.ripple.shuttles")["module"]
+        voice = run("music.instrument", source=source, instrument="Reed",
+                    target="rack", rack=rack["rack"])
+        ports = voice["ports"]
         for src, dst in [("pitch", "pitch"), ("gate", "gate"), ("touch", "velocity")]:
-            run("cable.add", **{"from": wheel_id + "." + src, "to": reed_id + "." + dst})
+            run("cable.add", **{"from": f"{wheel_id}.{src}", "to": ports["inputs"][dst]})
         for side in "lr":
-            run("cable.add", **{"from": reed_id + ".out_" + side, "to": rack["out"] + "." + side})
-        run("cable.add", **{"from": wheel_id + ".light", "to": voice["fx"] + ".light", "amount": .45})
+            run("cable.add", **{"from": ports["outputs"]["out_" + side],
+                                "to": rack["out"] + "." + side})
+        run("cable.add", **{"from": wheel_id + ".light", "to": voice["knobs"]["Light"],
+                            "amount": .45})
         events = run("rack.capture", rack=rack["rack"], pitch=wheel_id + ".pitch",
                      gate=wheel_id + ".gate", velocity=wheel_id + ".touch", beats=16,
                      track=run("track.add", name="Pattern")["track"])
