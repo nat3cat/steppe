@@ -41,7 +41,7 @@ def make(engine, path):
                                 "to": rack["out"] + "." + side})
         run("cable.add", **{"from": light, "to": voice["knobs"]["Light"],
                             "amount": .45})
-        events = run("rack.capture", rack=rack["rack"], pitch=wheel_id + ".pitch",
+        events = run("rack.capture", link=True, rack=rack["rack"], pitch=wheel_id + ".pitch",
                      gate=wheel_id + ".gate", velocity=wheel_id + ".touch", beats=16,
                      track=run("track.add", name="Pattern")["track"])
         if events["notes"] != 34:
@@ -49,11 +49,12 @@ def make(engine, path):
         # Keep control voltage out of the monitor mix.
         control = run("track.add", name="Light (control voltage)")["track"]
         run("track.set", track=control, mute=True)
-        curve = run("rack.capture", rack=rack["rack"], port=light,
+        curve = run("rack.capture", link=True, rack=rack["rack"], port=light,
                     beats=16, track=control)
         answer = (HERE / "answer.lua").read_text()
         run("music.write", name="Weft", length=16, position=0, source=answer,
             track=run("track.add", name="Weft")["track"], part=events["item"], input=curve["item"])
+        check_links(run)
         before = mix(run, path.parent / "Ripple Loom.wav")
         run("project.save")
         plan = run("project.collect")
@@ -63,8 +64,19 @@ def make(engine, path):
     with session(engine, path, create=False) as run:
         plan = run("music.bring")
         run("music.bring", dry_run=False, expect_hash=plan["plan_hash"])
+        check_links(run)
         if mix(run) != before:
             raise AssertionError("The collected project sounds different")
+
+
+def check_links(run):
+    links = run("rack.capture.links")["links"]
+    if len(links) != 2 or any(link["status"] != "current" for link in links):
+        raise AssertionError(links)
+    readers = {(reader["via"], reader["status"]) for link in links
+               for reader in link["consumers"] if reader["via"].startswith("music_")}
+    if readers != {("music_part", "current"), ("music_input", "current")}:
+        raise AssertionError(readers)
 
 
 def mix(run, copy_to=None):

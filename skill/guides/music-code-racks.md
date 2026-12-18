@@ -78,8 +78,8 @@ module and track IDs. Put the voltage recording on its own **muted** track
 before capturing so a control signal stays out of the speakers.
 
 ```jsonl
-{"command":"rack.capture","args":{"rack":"rk_1","pitch":"mo_3.pitch","gate":"mo_3.gate","velocity":"mo_3.touch","beats":16,"track":"tr_2"}}
-{"command":"rack.capture","args":{"rack":"rk_1","port":"mo_3.light","beats":16,"track":"tr_3"}}
+{"command":"rack.capture","args":{"rack":"rk_1","pitch":"mo_3.pitch","gate":"mo_3.gate","velocity":"mo_3.touch","beats":16,"link":true,"track":"tr_2"}}
+{"command":"rack.capture","args":{"rack":"rk_1","port":"mo_3.light","beats":16,"link":true,"track":"tr_3"}}
 ```
 
 Use the first returned item as `part` and the second as `input` on
@@ -88,6 +88,22 @@ Use the first returned item as `part` and the second as `input` on
 `1 + math.floor(seconds(n.beat) * sample_rate)` for each note `n`.
 This reads a recording, so changing a cable during playback leaves the
 answer intact.
+
+### Refresh a performance
+
+With `link:true`, keep the printed take until you choose to update it.
+Run `rack.capture.links` with the rack ID. For a stale take, review
+`changed` and pass its `take` and `state_hash` to `rack.capture.refresh`
+as `take` and `expect_hash`. Inspect the result before revising the
+answer. If the take is edited, keep it and capture a new performance
+separately, or use `rack.capture.detach` to keep it as an independent take.
+A link watches the routes into the rack. Changes to audio upstream of those
+routes may require a refresh even when the status says current.
+
+Use `music.list` to check the answer's input and part. Regenerate with
+`music.revise`, requesting `refresh_part` or `refresh_input` for the
+sources you reviewed. Pass their current_hash values as `expect_part_hash`
+or `expect_input_hash` on the target. Keep hand edits where supported.
 
 ## Take the song to another studio
 
@@ -101,4 +117,6 @@ or missing recordings. Save again after any edits.
 Run a fresh `project.collect`, inspect it and approve with that command's
 own hash. Send the whole folder. At the destination, open the project,
 check `music.bring`, then approve its plan to install generated voices.
+For custom DSP scripts, review the collected source under the media
+folder's `scripts` directory and install it with `dsp.write`.
 Resolve any missing plug-ins and compare a render before relying on the copy.

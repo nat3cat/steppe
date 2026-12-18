@@ -22,7 +22,10 @@ empty studio and checks that the rendered WAV is byte-identical.
    installs it with `music.module`. Its output sweeps the cutoff via a cable
    to the instrument's named inlet.
 2. Two calls to `rack.capture` print the 34 notes and the continuous
-   Light signal separately. Leave the Light track muted. This slow
+   Light signal separately. Both stay linked to the rack. After a patch
+   edit, open **Linked captures…** to see which takes need a refresh.
+   The builder checks that both list Weft as a current consumer on reopen.
+   Leave the Light track muted. This slow
    control voltage is data and should stay out of the speakers.
 3. [Weft](answer.lua) reads the first item with `part()` and the second
    with `buffer.input(0)`. It looks up Light at each strike and pans the
