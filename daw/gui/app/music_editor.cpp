@@ -97,6 +97,36 @@ ui::MenuItem entry(std::string text, std::function<void()> callback, bool enable
     result.enabled = enabled;
     return result;
 }
+
+// The channel whose items a Notes module plays without a new track, as
+// music.write {rack} picks it: its source, else its rack's home. None for
+// source "none" or a source or home that is not a channel (a routed track).
+std::optional<model::Id> notesChannel(const model::Session& s, const model::RackModule& m) {
+    const auto channel = [&s](model::Id id) -> std::optional<model::Id> {
+        const auto* track = s.tracks.find(id);
+        if (!track || track->type != model::StripType::Channel) return std::nullopt;
+        return id;
+    };
+    if (m.sourceOff) return std::nullopt;
+    if (m.source) return channel(*m.source);
+    const auto* rack = s.racks.find(m.rack);
+    return rack ? channel(rack->track) : std::nullopt;
+}
+
+// A Notes module as a musician knows it: its rack's tab label, and, when
+// the rack holds several, the module's own label or its place among them.
+std::string notesName(const model::Session& s, model::Id module) {
+    const auto& m = *s.modules.find(module);
+    auto name = model::rackLabel(s, m.rack);
+    int count = 0, index = 0;
+    for (const auto& e : s.modules)
+        if (e.value->rack == m.rack && e.value->type == model::kNotesModule) {
+            ++count;
+            if (e.id == module) index = count;
+        }
+    if (count > 1) name += " · " + (m.label.empty() ? "Notes " + std::to_string(index) : m.label);
+    return name;
+}
 }  // namespace
 
 namespace {
@@ -316,6 +346,7 @@ void MusicEditor::load(Draft draft, bool keepFile) {
     locate_.reset();
     lanes_.forget();
     cover_ = false;
+    rackNotes_.reset();
     lane_.reset();
     drawings_ = {};
     if (draft_.env && app_.projectGeneration() == draft_.project) {
@@ -762,13 +793,26 @@ void MusicEditor::refresh() {
     const auto module = draft_.instrument && !conflict_
                             ? model::moduleOfFx(app_.head(), draft_.instrument->fx)
                             : std::nullopt;
+    const auto* notes = gesture ? nullptr : rackNotes();
+    const bool rackGone = !gesture && rackNotes_ && !notes && !conflict_;
     const auto target = gesture && !conflict_ ? laneName(*draft_.env)
                         : track ? (track->name.empty() ? draft_.track->str() : track->name)
                         : module
                             ? model::rackLabel(app_.head(), app_.head().modules.find(*module)->rack)
-                            : "New track";
+                        : notes    ? notesName(app_.head(), rackNotes_->module) + " rack"
+                        : rackGone ? std::string("Rack removed")
+                                   : "New track";
     w_.target->setText(conflict_ ? "Changed" : target + (draft_.pinned() ? "" : "…"));
     w_.target->hint.name = conflict_ ? "Choose Draft to keep the code or reload" : target;
+    if (notes && !conflict_) {
+        const auto channel =
+            rackNotes_->newTrack ? std::nullopt : notesChannel(app_.head(), *notes);
+        w_.target->hint.name = "Notes for the " + target + ", " +
+                               (channel ? "on " + model::trackLabel(app_.head(), *channel)
+                                        : std::string("on a new track routed to it"));
+    } else if (rackGone) {
+        w_.target->hint.name = "The rack's Notes module is gone. Choose where the notes go.";
+    }
     enable(*w_.target, ready && !draft_.pinned());
     sourceLabels(ready);
     const bool analysis =
@@ -882,13 +926,21 @@ void MusicEditor::refresh() {
                           : analysis ? "Open the full score report (Ctrl+Enter)"
                                      : "Preview the full score on outputs 1 and 2  (Ctrl+Enter)");
     w_.preview->setTextColor(playing ? "playing" : "");
+    // A rack plays notes, so a score that renders audio cannot go there.
+    const bool rackAudio = notes && checked_ && check_.kind == "audio";
     w_.write->setText(busy             ? "Working…"
                       : revising       ? "Update voice"
                       : draft_.drawing ? "Update points"
                       : gesture        ? "Draw item"
                       : draft_.item    ? "New take"
+                      : rackNotes_     ? "Write notes"
                                        : "Create item");
-    enable(*w_.write, ready && !analysis && !draft_.source.empty() && writable &&
+    w_.write->hint.name =
+        rackAudio  ? "A rack plays notes. Write notes with note(), or choose a channel for audio."
+        : rackGone ? "Choose where the notes go first."
+                   : "";
+    enable(*w_.write, ready && !analysis && !draft_.source.empty() && writable && !rackGone &&
+                          !rackAudio &&
                           (revising ? !voice_.empty() && draft_.source == checkedSource_
                                     : !onlyKeys && (!gesture || checked_)));
     enable(*w_.loop, ready && !analysis && !onlyKeys);
@@ -1164,18 +1216,56 @@ void MusicEditor::destination() {
     auto choose = [this](std::optional<model::Id> id) {
         if (draft_.item || !valid() || publishing()) return;
         draft_.track = id;
+        rackNotes_.reset();
         refresh();
     };
     items.push_back(entry("New track", [choose] { choose({}); }));
-    items.back().checked = !draft_.track;
-    for (const auto& t : app_.head().tracks) {
+    items.back().checked = !draft_.track && !rackNotes_;
+    const auto& s = app_.head();
+    for (const auto& t : s.tracks) {
         if (t.value->type != model::StripType::Channel) continue;
         items.push_back(entry(
             t.value->name.empty() ? t.id.str() : t.value->name, [choose, id = t.id] { choose(id); },
             !t.value->freeze));
-        items.back().checked = draft_.track == t.id;
+        items.back().checked = !rackNotes_ && draft_.track == t.id;
+    }
+    // Each rack's Notes module: on the channel it already plays, or on a
+    // new track routed into it. The rack itself never changes.
+    bool rule = false;
+    for (const auto& m : s.modules) {
+        if (m.value->type != model::kNotesModule) continue;
+        if (!std::exchange(rule, true)) {
+            ui::MenuItem separator;
+            separator.separator = true;
+            items.push_back(std::move(separator));
+        }
+        auto pick = [this, id = m.id](bool newTrack) {
+            if (draft_.item || draft_.env || !valid() || publishing()) return;
+            const auto* module = app_.head().modules.find(id);
+            if (!module || module->type != model::kNotesModule)
+                return status("That rack's Notes module was removed. Choose another destination.");
+            draft_.track.reset();
+            rackNotes_ = RackNotes{id, newTrack};
+            refresh();
+        };
+        const auto name = notesName(s, m.id) + " rack";
+        const bool chosen = rackNotes_ && rackNotes_->module == m.id;
+        if (const auto channel = notesChannel(s, *m.value)) {
+            items.push_back(entry(
+                name + ", on " + model::trackLabel(s, *channel), [pick] { pick(false); },
+                !s.tracks.find(*channel)->freeze));
+            items.back().checked = chosen && !rackNotes_->newTrack;
+        }
+        items.push_back(entry(name + ", on a new track", [pick] { pick(true); }));
+        items.back().checked = chosen && rackNotes_->newTrack;
     }
     popup(*w_.target, std::move(items));
+}
+
+const model::RackModule* MusicEditor::rackNotes() const {
+    if (!rackNotes_ || conflict_ || draft_.pinned() || draft_.env) return nullptr;
+    const auto* module = app_.head().modules.find(rackNotes_->module);
+    return module && module->type == model::kNotesModule ? module : nullptr;
 }
 
 void MusicEditor::examples() {
@@ -1197,6 +1287,7 @@ void MusicEditor::fresh() {
     draft_.dirty = false;
     panel_.close();
     draft_ = {};
+    rackNotes_.reset();
 }
 
 void MusicEditor::menu() {
@@ -1667,6 +1758,8 @@ void MusicEditor::request(Request r) {
     if (draft_.instrument && checked_ && voice_.empty() && check_.instruments.size() > 1 &&
         (r.action == Action::Revise || (r.action == Action::Preview && !check_.events)))
         return refresh();
+    if (r.action == Action::Write && !draft_.env && rackNotes_ && !rackNotes())
+        return status("The rack's Notes module is gone. Choose where the notes go.");
     if (r.action == Action::Write)
         if (auto refused = music_draft::profileRefusal(draft_)) {
             alert_ = *refused;
@@ -1780,7 +1873,19 @@ void MusicEditor::run(Request r) {
             if (auto profile = music_draft::profileArgument(draft_, *use))
                 args["profile"] = std::move(*profile);
     }
-    if (!draft_.env && !draft_.item && (r.action == Action::Write || mix)) {
+    const auto* notes = draft_.env || draft_.item ? nullptr : rackNotes();
+    if (notes && r.action == Action::Write) {
+        args["rack"] = rackNotes_->module.str();
+        if (rackNotes_->newTrack) args["new_track"] = true;
+    } else if (notes && mix) {
+        // The mix hears the rack only on the channel it already plays.
+        const auto channel =
+            rackNotes_->newTrack ? std::nullopt : notesChannel(app_.head(), *notes);
+        if (channel)
+            args["track"] = channel->str();
+        else
+            args["new_track"] = true;
+    } else if (!draft_.env && !draft_.item && (r.action == Action::Write || mix)) {
         if (draft_.track)
             args["track"] = draft_.track->str();
         else
@@ -1824,7 +1929,9 @@ void MusicEditor::run(Request r) {
             if (draft_.drawing) args["expect_hash"] = draft_.recipeHash;
             if (draft_.env && cover_ && !draft_.drawing) args["cover"] = true;
             if (!draft_.pinned() && !draft_.name.empty()) args["name"] = draft_.name;
-            status_ = draft_.env ? "Drawing points…" : "Writing a performance…";
+            status_ = draft_.env ? "Drawing points…"
+                      : notes    ? "Writing notes for the rack…"
+                                 : "Writing a performance…";
             break;
         default:
             command = "music.instrument";
@@ -1892,6 +1999,15 @@ void MusicEditor::fail(const Value& error, Action action) {
         alert_ = text + "    Other large scores are running. Try again shortly.";
     else if (code == "music.profile" && !draft_.env && !draft_.instrument)
         alert_ = text + "    Choose limits in Draft….";
+    else if (action == Action::Write && code == "music.stale" &&
+             str(error, "path").find("/rack") != std::string::npos)
+        alert_ =
+            "The rack's Notes module was rewired while writing, so nothing was written.    "
+            "Write again to follow its current settings.";
+    else if (action == Action::Write && code == "music.rack")
+        alert_ = text +
+                 "    A rack plays notes: write them with note() or a MIDI part, or choose "
+                 "a channel for audio.";
     if (draft_.keepEdits && str(error, "code").starts_with("music.edits"))
         alert_ = text + "    Turn off Keep piano-roll edits to try the code alone.";
     status(alert_);
@@ -2115,6 +2231,7 @@ void MusicEditor::completed(const Job& job, const Value& result) {
             const bool revised = !jobs_.current(job);
             if (revised) music_draft::keepNewer(draft_, *next);
             draft_ = std::move(*next);
+            rackNotes_.reset();
             cover_ = false;
             if (gesture) drawings_ = app_.head().autoItems;
             if (gesture || !draft_.midiHash.empty()) {
@@ -2138,7 +2255,24 @@ void MusicEditor::completed(const Job& job, const Value& result) {
                 status(
                     "New take active with your piano-roll edits. The previous take is still "
                     "available.");
-            else if (str(result, "kind") == "midi" && !item)
+            else if (const auto* rack = result.find("rack"); rack && rack->isObject()) {
+                const auto& now = app_.head();
+                const auto rackId = model::Id::parse(str(*rack, "rack"));
+                const auto module = model::Id::parse(str(*rack, "module"));
+                const auto on = model::Id::parse(str(result, "track"));
+                const auto name = module && now.modules.contains(*module)
+                                      ? notesName(now, *module) + " rack"
+                                  : rackId && now.racks.contains(*rackId)
+                                      ? model::rackLabel(now, *rackId) + " rack"
+                                      : std::string("rack");
+                const auto channel =
+                    on && now.tracks.contains(*on) ? model::trackLabel(now, *on) : "its channel";
+                status(str(*rack, "wiring") == "route"
+                           ? "Notes written on " + channel + ", a new track routed to the " + name +
+                                 ". Write again to add another take."
+                           : "Notes written on " + channel + " for the " + name +
+                                 ". Write again to add another take.");
+            } else if (str(result, "kind") == "midi" && !item)
                 status("MIDI item created. Add a track instrument to play the notes.");
             else
                 status(item ? "New take active. The previous take is still available."

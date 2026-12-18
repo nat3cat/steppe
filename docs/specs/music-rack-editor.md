@@ -1,10 +1,13 @@
 # Music code voices in racks
 
 The music editor (gui.md §4.7a) can install the current Music Code
-instrument in an existing rack, and a rack's Plugin module that holds a
-generated voice opens back in the editor with its inspection and words.
-This spec covers the GUI. The engine side is `music.instrument` with
-`target: "rack"` ([music-code.md](music-code.md), [rack.md](rack.md) §5).
+instrument in an existing rack, a rack's Plugin module that holds a
+generated voice opens back in the editor with its inspection and words,
+and a new score's notes can be written for a rack's Notes module. This
+spec covers the GUI. The engine side is `music.instrument` with
+`target: "rack"` ([music-code.md](music-code.md), [rack.md](rack.md) §5)
+and `music.write` with `rack`
+([music-rack-destination.md](music-rack-destination.md)).
 
 ## 1. Installing in a rack
 
@@ -78,7 +81,66 @@ FX window's **Code** button.
   opening that fx again fails with *Choose a generated instrument on a
   track or in a rack.*
 
-## 3. What the engine must provide
+## 3. Writing notes for a rack
+
+The target button of a new draft (not an item, drawing or instrument)
+lists the project's channels, then, after a rule, each Notes module
+(`model::kNotesModule`) in id order. A module is named by its rack's tab
+label (`model::rackLabel`). A rack with several Notes modules adds
+` · ` and the module's label, else `Notes N` by its place among them.
+Each module offers up to two rows:
+
+| Row | Shown when | Sends |
+|---|---|---|
+| `<rack> rack, on <channel>` | the module plays a channel: its `source`, else its rack's home, and not `source: "none"`. Disabled for a frozen channel | `rack: "mo_N"` |
+| `<rack> rack, on a new track` | always | `rack: "mo_N", new_track: true` |
+
+The channel is worked out as `music.write` does, so the row says where
+the notes will go. Choosing a row clears the draft's track; choosing a
+channel or **New track** clears the rack. The choice belongs to the
+draft: opening, starting or moving a draft clears it, and it is never a
+pin, so the button stays enabled.
+
+While a rack is chosen:
+
+- The button reads `<rack> rack…`. Its hint says `Notes for the <rack>
+  rack, on <channel>` or `…, on a new track routed to it`, from the
+  module's current settings.
+- The write button reads **Write notes** and sends the draft's usual
+  `music.write` arguments (`MusicEditor::arguments`, keeping profile,
+  name, position and length) with `rack` in place of `track` or
+  `new_track`. The status line says *Writing notes for the rack…*.
+- **In mix** previews on the module's channel (`track`), so the rack is
+  heard. With no channel, or for **on a new track**, it sends
+  `new_track: true` and the rack is not heard.
+- A score whose check is `audio` cannot be written: **Write notes** is
+  disabled with the hint *A rack plays notes. Write notes with note(), or
+  choose a channel for audio.* A `music.rack` refusal from the engine
+  appends the same advice to its message.
+- If the module is removed, or its id no longer names a Notes module, the
+  draft is not retargeted. The button reads **Rack removed…**, stays
+  enabled for a new choice, and **Write notes** is disabled.
+
+On success the draft becomes the written item's, exactly as after any
+new-item write: the target shows its channel, the button **New take**,
+and later writes are ordinary revisions with `item` (and
+`expect_midi_hash`/`edits: "keep"` as usual). The rack choice is
+cleared. The status line reads:
+
+- `Notes written on <channel> for the <rack> rack. Write again to add
+  another take.` for `wiring` `source` or `home`;
+- `Notes written on <channel>, a new track routed to the <rack> rack.
+  Write again to add another take.` for `route`.
+
+The write is the engine's single undo step. A `music.stale` refusal whose
+path names `/rack` (the module was rewired, removed or its rack moved
+home while the job ran) leaves the song alone and says *The rack's Notes
+module was rewired while writing, so nothing was written. Write again to
+follow its current settings.* The draft keeps its rack choice, so writing
+again resolves the module's settings afresh. Other stale checks (`/item`,
+`/fx`, take and project changes) are unchanged.
+
+## 4. What the engine must provide
 
 The GUI needs these from the backend:
 
@@ -96,16 +158,25 @@ The GUI needs these from the backend:
    captures such an fx.
 6. A stale fx guard is refused with `music.stale` and a path containing
    `/fx`, as for track instruments, so the editor drops its cached base.
+7. `music.write` with `rack` (and optional `new_track`) as in
+   music-rack-destination.md, returning `track` and a `rack` object with
+   `rack`, `module` and `wiring`. A rack that changed during a job is
+   refused with `music.stale` at `/rack`.
 
-## 4. Limits
+## 5. Limits
 
 - The piano roll's words (`midi_editor_words.cpp`) still look for music
   instruments in track chains only. Notes played into a rack voice by a
   Notes module do not offer words there.
 - Racks are listed but cannot be created from this menu. **Add to rack…**
   stays disabled until the rack window has made one.
+- The target menu lists Notes modules only. A rack id with exactly one
+  Notes module (`rack: "rk_N"`) is for agents; the editor always sends the
+  module.
+- An **In mix** preview with **on a new track**, or for a module with no
+  channel, does not pass through the rack.
 
-## 5. Tests
+## 6. Tests
 
 - `gui-app.tests`, `test_music_editor.cpp`:
   - *Make playable adds the voice to a chosen rack*: the entry is disabled
@@ -118,4 +189,19 @@ The GUI needs these from the backend:
   `editVoice` with the module's fx, and `showModule` selects the module or
   fails for one removed.
 
-All three need the Script Player plug-in and the backend's `target: "rack"`.
+- `gui-app.tests`, `test_music_editor.cpp`, with a rack homed on a
+  channel and an added Notes module (no plug-in needed):
+  - *a new draft writes notes on the channel a rack's Notes module plays*:
+    menu rows, target label and hint, **Write notes**, status, the item on
+    the channel, no module, route or track added, then a revision as a new
+    take.
+  - *a Notes module that plays no channel gets a new routed track*: only
+    the new-track row, one track, one route and one undo step, the module
+    left with `source: "none"`.
+  - *a rack destination refuses audio, a removed module and a rewiring*:
+    an audio score disables the write; a rewiring during a held job writes
+    nothing and the next write routes; a removed module shows **Rack
+    removed…** until another destination is chosen.
+
+The first three need the Script Player plug-in and the backend's
+`target: "rack"`.

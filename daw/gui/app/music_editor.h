@@ -170,6 +170,14 @@ class MusicEditor {
     void markPlayhead(const music_results::Check& report);
     void popup(ui::Node& anchor, std::vector<ui::MenuItem> items);
     void destination();
+    // A new draft's notes for a rack's Notes module (music-rack-destination.md):
+    // music.write {rack} on the channel it plays, or on a new routed track.
+    struct RackNotes {
+        model::Id module;
+        bool newTrack = false;
+    };
+    // The chosen module while it is still a Notes module in this draft's song.
+    const model::RackModule* rackNotes() const;
     enum class Material { Recording, Part };
     void midiMenu();
     void midiSelect();
@@ -298,6 +306,8 @@ class MusicEditor {
     std::string alert_;
     bool checkAlert_ = false, pendingControls_ = false;
     bool emptyWrite_ = false;
+    // Set only on an unpinned, non-lane draft; load() and a write clear it.
+    std::optional<RackNotes> rackNotes_;
     Request audition_, strike_{Action::Preview}, tuning_{Action::Preview};
     struct WordEdit {
         std::uint64_t check;
