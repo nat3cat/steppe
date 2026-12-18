@@ -17,9 +17,9 @@
 
 #include "app_rig.h"
 #include "engine_fixture.h"
-#include "playback_fixture.h"
 #include "plan.h"
 #include "plan_internal.h"
+#include "playback_fixture.h"
 #include "rack_runtime.h"
 
 using namespace supple;
@@ -162,8 +162,8 @@ model::Session withPerVoice(const model::Session& s, bool perVoice) {
     for (const auto& entry : s.modules)
         if (entry.value->type == model::kPluginModule)
             edit.modify<model::RackModule>(entry.id, [&](model::RackModule& m) {
-                m.params = perVoice ? json::Value::object({{"per_voice", true}})
-                                    : json::Value::object();
+                m.params = json::Value::object();
+                if (perVoice) m.params["per_voice"] = true;
             });
     return requireValue(edit.commit());
 }
@@ -174,7 +174,8 @@ std::vector<float> playSwitched(const model::Session& first, const model::Sessio
                                 std::int64_t at, std::int64_t total) {
     constexpr std::int64_t kBlock = 128;
     auto [pool, media, backend, engine] = engine_fixture::ManualRig(
-        {}, {.sampleRate = 48000, .blockSize = kBlock}, {.captureFrames = total + 4096});
+        {.anticipative = false, .workers = 0}, {.sampleRate = 48000, .blockSize = kBlock},
+        {.captureFrames = total + 4096});
     REQUIRE(engine.load(first));
     REQUIRE(engine.awaitPlan());
     engine.play();
