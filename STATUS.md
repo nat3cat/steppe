@@ -73,6 +73,9 @@ WASAPI/ASIO/WinMM, Win32).
   A new take can keep piano-roll edits and overdubs and return individual
   controller lanes to the code. The reference voice follows sustain. Check
   the result in the mix and resolve any conflicting notes before writing.
+  `music.write {rack}` writes notes for a rack's Notes module, on the
+  channel it plays or a new channel routed into it in one undo step, so a
+  rack preset plays as an instrument ([spec](docs/specs/music-rack-destination.md)).
   Right-click a note or call `music.trace` to follow a strike from its
   source to the output. Click the time ruler to see a few cycles at
   the same instant on every row. **Wires** follows a signal to its

@@ -10,6 +10,7 @@
 #include "music_list.h"
 #include "music_mix.h"
 #include "music_publish.h"
+#include "music_rack_destination.h"
 #include "music_request.h"
 #include "music_trace.h"
 #include "preview_file.h"
@@ -60,7 +61,9 @@ std::string choices() {
             "Choose at most one of item, track, new_track, env and automation_item. track and "
             "new_track need mix. A lane is always mixed. ";
     if constexpr (std::is_same_v<A, mc::WriteArgs>)
-        out += "Choose one of item for another take, track for a new item, or new_track. ";
+        out +=
+            "Choose one of item for another take, track for a new item, new_track, or rack for "
+            "notes a rack's Notes module plays (with new_track: on a new routed channel). ";
     if constexpr (std::is_same_v<A, mc::AutomateArgs>)
         out += "Choose env for a new drawing or automation_item to regenerate one. ";
     if constexpr (kHas<A, mc::LaneArgs>) {
@@ -231,8 +234,15 @@ schema::Schema<A> argsSchema(const Owners* owners = nullptr) {
         builder.field("track", own<A>(&mc::TrackArgs::track),
                       idArg("tr", "a channel for a new performance"));
     }
-    if constexpr (operation == Operation::Write)
+    if constexpr (operation == Operation::Write) {
         builder.field("name", &A::name, schema::string().maxLength(256));
+        builder.field(
+            "rack", &A::rack,
+            schema::string()
+                .pattern("^(rk|mo)_[0-9]+$", "a rack or Notes module id")
+                .doc("Notes for this Notes module (mo_N), or a rack (rk_N) with one: on its "
+                     "source channel, its rack's channel, or a new channel routed into it."));
+    }
     builder.field("position", own<A>(&Code::position),
                   schema::number().min(0).doc("Start in quarter beats."));
     builder.field("bar", own<A>(&Code::bar),
@@ -663,6 +673,7 @@ Result<Output> run(Request& work, const mc::WriteArgs&, const ScoreSpec& spec,
                    const Cancelled& cancelled = {}) {
     auto c = compiled(work, spec, Operation::Write, cancelled);
     if (!c) return c.error();
+    SUPPLE_TRY(music_code::rackPlaysNotes(work, c->program.score()));
     auto performance = music_code::stageTake(work, c->program, cancelled);
     if (!performance) return performance.error();
     c->output.performance = std::move(*performance);
@@ -1192,7 +1203,8 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "another take. "
                 "Earlier takes and their FX stay available. One undo step. Audio uses a stereo "
                 "float WAV. note() creates editable MIDI and needs a track instrument for "
-                "playback.";
+                "playback, or give rack: the notes go on the channel its Notes module plays, "
+                "else on a new channel routed into it in the same undo step (result rack).";
             command.examples = {
                 {"Play a bell on a channel",
                  j(R"json({"track":"tr_1","source":"play(sine(pitch)*decay(.15),0,'D5',1)"})json"),

@@ -188,3 +188,20 @@ When `can_keep_edits` is false, the original sequence is unavailable.
 That can happen after rewriting a trimmed part from the beginning.
 The source library saves the program alone. Save the project to keep
 the performance.
+
+## Play a rack
+
+A rack patch with a Notes module is an instrument too. Load one, such as
+the factory **Init Voice** or a preset of your own, and name the rack
+instead of a track:
+
+```json
+{"rack": "rk_2", "source": "note(0, 48, 1, 90) note(1, 55, 1, 80)", "length": 4}
+```
+
+The notes go where the Notes module already listens: its source
+channel, else the rack's own channel. When it listens to none, or with
+`new_track:true`, the write makes a channel and routes it into the
+module in the same undo step. The result's `rack.wiring` says which.
+Name the module (`mo_N`) when the rack has more than one. Revise the
+item afterwards with `item` as usual; the rack is left alone.

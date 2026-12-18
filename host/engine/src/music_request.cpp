@@ -7,6 +7,7 @@
 #include "music_automation.h"
 #include "music_library.h"
 #include "music_mix.h"
+#include "music_rack_destination.h"
 #include "supple/model/follow.h"
 #include "transients.h"
 
@@ -115,7 +116,7 @@ Status listen(ScoreSpec& s, const PreviewArgs& a, bool drawing) {
 
 // The destination members a command accepts; absent ones stay empty.
 struct Places {
-    std::optional<std::string> item, track, env, automation, name;
+    std::optional<std::string> item, track, env, automation, name, rack;
     bool newTrack = false, cover = false;
 };
 
@@ -136,6 +137,11 @@ Status destination(ScoreSpec& s, Operation op, const Places& p, const CodeArgs& 
     if (p.automation && (a.length || a.position || a.bar || p.name))
         return Error("music.destination", "the automation item owns its name, start and length",
                      "/automation_item", "move or rename the drawing with autoitem.set");
+    if (p.rack && (p.track || p.item))
+        return Error("music.destination", "a rack chooses its own channel",
+                     p.item ? "/item" : "/track",
+                     "give rack alone, with new_track true for a new routed channel, or revise "
+                     "the item it wrote with item");
     if (p.newTrack && (p.track || p.item))
         return Error("music.destination", "new_track needs no other destination", "/new_track",
                      "choose new_track, track or item");
@@ -145,7 +151,7 @@ Status destination(ScoreSpec& s, Operation op, const Places& p, const CodeArgs& 
     if (!p.item && !p.automation && a.position && a.bar)
         return Error("music.position", "two starts supplied", "/position", "give position or bar");
     const bool placing = op == Operation::Write || (s.mix && !drawing);
-    if (!p.item && !drawing && placing && !p.newTrack && !p.track)
+    if (!p.item && !drawing && placing && !p.newTrack && !p.track && !p.rack)
         return Error("music.destination", "a new item needs a channel", "/track",
                      "give an existing channel id from track.list");
     if (p.automation)
@@ -154,6 +160,8 @@ Status destination(ScoreSpec& s, Operation op, const Places& p, const CodeArgs& 
         s.destination = LaneTarget{*p.env};
     else if (p.item)
         s.destination = ItemTarget{*p.item};
+    else if (p.rack)
+        s.destination = RackTarget{*p.rack, p.newTrack};
     else if (p.newTrack)
         s.destination = NewTrackTarget{};
     else if (p.track)
@@ -262,9 +270,10 @@ Result<ScoreSpec> validate(const WriteArgs& a) {
     auto s = common(a);
     SUPPLE_TRY(midi(s, a));
     SUPPLE_TRY(voice(s, a, false, a.library.has_value()));
-    SUPPLE_TRY(
-        destination(s, Operation::Write,
-                    {.item = a.item, .track = a.track, .name = a.name, .newTrack = a.newTrack}, a));
+    SUPPLE_TRY(destination(
+        s, Operation::Write,
+        {.item = a.item, .track = a.track, .name = a.name, .rack = a.rack, .newTrack = a.newTrack},
+        a));
     SUPPLE_TRY(code(s, a));
     return s;
 }
@@ -429,6 +438,7 @@ Result<Request> request(EngineApp& host, const ScoreSpec& a, Operation op) {
             if (!id) return id.error();
             work.track = *id;
         }
+        if (const auto* rack = a.rack()) SUPPLE_TRY(bindRack(work, rack->rack, rack->newTrack));
     }
     if (prior) {
         work.recipeHash = recipeHash(*prior);
@@ -457,7 +467,8 @@ Result<Request> request(EngineApp& host, const ScoreSpec& a, Operation op) {
         }
     }
     SUPPLE_TRY(bindPart(work, a.part, usePartStart, usePartLength));
-    if (placing && !newTrack) SUPPLE_TRY(destination(s, *work.track, work.item, work.previous));
+    if (placing && !work.newTrack)
+        SUPPLE_TRY(destination(s, *work.track, work.item, work.previous));
     SUPPLE_TRY(model::checkedBeat(s, work.position, "/position"));
     SUPPLE_TRY(model::checkedBeat(s, work.position + work.recipe.length, "/length"));
     const double visibleLength = work.item    ? model::itemLengthBeats(s, *s.items.find(*work.item))

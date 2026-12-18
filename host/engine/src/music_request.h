@@ -83,6 +83,9 @@ struct PreviewArgs : CodeArgs,
 struct WriteArgs : CodeArgs, VoiceArgs, MidiArgs, ItemArgs, TrackArgs {
     static constexpr auto kOperation = Operation::Write;
     std::optional<std::string> name;
+    // A rack's Notes module (mo_N), or a rack (rk_N) with one Notes module,
+    // that plays the written notes. See music-rack-destination.md.
+    std::optional<std::string> rack;
 };
 struct InstrumentArgs : CodeArgs, VoiceArgs, ItemArgs {
     static constexpr auto kOperation = Operation::Instrument;
@@ -123,6 +126,10 @@ struct TrackTarget {  // a new item on an existing channel
     std::string track;
 };
 struct NewTrackTarget {};
+struct RackTarget {         // notes for a rack's Notes module
+    std::string rack;       // rk_N or mo_N
+    bool newTrack = false;  // always a new channel routed into the module
+};
 struct LaneTarget {  // a new drawing on an envelope
     std::string env;
 };
@@ -130,7 +137,7 @@ struct DrawingTarget {  // regenerate an automation item
     std::string automation;
 };
 using Destination = std::variant<std::monostate, ItemTarget, TrackTarget, NewTrackTarget,
-                                 LaneTarget, DrawingTarget>;
+                                 LaneTarget, DrawingTarget, RackTarget>;
 
 struct EventStrike {
     int event;                        // 1-based, from music.check
@@ -178,6 +185,7 @@ struct ScoreSpec {
     }
     const ItemTarget* item() const { return std::get_if<ItemTarget>(&destination); }
     const DrawingTarget* automation() const { return std::get_if<DrawingTarget>(&destination); }
+    const RackTarget* rack() const { return std::get_if<RackTarget>(&destination); }
     const EventStrike* event() const {
         return strike ? std::get_if<EventStrike>(&*strike) : nullptr;
     }

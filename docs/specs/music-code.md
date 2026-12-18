@@ -42,7 +42,8 @@ uses the per-note send amount to feed the shared echo and room. Release and
 effects are bounded by the specified length. There is no normalization.
 `renderEvent` uses a zero-based event index and preserves the strike's random
 stream and release while omitting the shared effects. A MIDI preview uses a
-reference sound. Written MIDI plays through the destination track.
+reference sound. Written MIDI plays through the destination track, or
+through a rack's Notes module ([music for a rack](music-rack-destination.md)).
 
 A named voice can be compiled separately by `music::instrument`. This emits
 a standalone DSP script and a map from knob names to parameter keys. Only
@@ -713,7 +714,7 @@ setting a control to its current default returns it to following the code.
 | `music.check` | Timing, controls, instrument sizes, the 32 most expensive voice groups and the render budget. `outline:true` includes the first 1024 events in program order. `at` traces a beat in the visible item through its source mapping and returns a count and up to 64 active events. For audio and MIDI, `source_beat` locates the written phrase. The beat is −1 outside the source. For an existing audio take, follow the audible take's trim, warp, rate and loop through the actual media length, then use the recorded tempo map to recover that beat. Report `source_frame` and active events for the corresponding beat in the newly checked program. A change to harmony or code can change which events it contains. Both event IDs and source lines start at 1. |
 | `music.trace` | Measure one dry event or key by source operation. See [Inside one note](#inside-one-note). |
 | `music.preview` | Score alone, one dry `event`, an instrument `key` or the proposed change in the arrangement. By default a synchronous call returns an inline audio descriptor for MCP and a 48 kHz MP3 in `renders/auditions`. `preview:false` selects project-rate float WAV. `play:true` uses a prepared in-memory audition on the running device, optionally in a loop. A subsequent audition or Stop supersedes a pending one. |
-| `music.write` | New item on a channel, new channel with an item, or new active take on an existing item. Each write is one undo step. Earlier takes, including hand edits, remain available. |
+| `music.write` | New item on a channel, new channel with an item, new active take on an existing item, or MIDI for a rack's Notes module (`rack`, see [music for a rack](music-rack-destination.md)). Each write is one undo step. Earlier takes, including hand edits, remain available. |
 | `music.automate` | Draw a new item over an `env` or regenerate an `automation_item`. The lane and the points are described below. |
 | `music.instrument` | Checked DSP source, a portable instrument file, a library installation, a new channel running Script Player, a plugin module in a rack ([rack instruments](music-rack-instrument.md)) or a revision of a track or rack instrument. `copy_notes:true` on a new channel copies just the notes of the named voice to independent MIDI. |
 | `music.collect` | Check and gather the original generated instruments used by a project. |
@@ -751,7 +752,8 @@ validated request with each choice held as one value:
   voice never combines with `library` or a lane.
 - destination: `item`, `track`, `new_track`, `env` or `automation_item`.
   An item or drawing owns its start and length. Write needs one of the
-  first three; preview accepts `track` and `new_track` only with `mix`.
+  first three, or `rack` (with or without `new_track`); preview accepts
+  `track` and `new_track` only with `mix`.
 - strike: `event` or `key` with its touch. `word` goes with either.
 - listening, preview only: at most one of `tap`, `without` and `swap`,
   each inside one dry strike.

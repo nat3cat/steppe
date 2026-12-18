@@ -18,6 +18,15 @@ struct Lane {
     bool covers = false, cover = false;
     std::optional<Error> blocked;
 };
+// The Notes module a write plays through, as resolved on the snapshot.
+// Source and Home write on an existing channel; Route makes a new channel
+// and a MIDI route from it into the module in the same undo step.
+struct RackFeed {
+    enum class Wiring { Source, Home, Route };
+    Id rack, module;
+    Wiring wiring = Wiring::Home;
+    model::RackModule seen;  // the module as resolved, compared at publication
+};
 struct Request {
     model::Session snapshot;
     RenderTarget target;
@@ -35,6 +44,7 @@ struct Request {
     std::shared_ptr<Mix> mix;
     std::optional<model::Take> playback;
     bool newTrack = false;
+    std::optional<RackFeed> rack;
     std::string name;
     double position = 0;
     double deviceRate = 0;

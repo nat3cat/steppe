@@ -5,6 +5,7 @@
 #include "music_publish.h"
 #include "media_files.h"
 #include "music_hash.h"
+#include "music_rack_destination.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/model/schemas.h"
@@ -408,6 +409,7 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
                             const Request& work, Commit result, std::span<const std::uint8_t> bytes,
                             PendingMedia* group) {
     SUPPLE_TRY(current(host, work));
+    SUPPLE_TRY(rackCurrent(host.view(), work));
     if (!work.newTrack)
         SUPPLE_TRY(destination(host.view(), result.track, result.item, result.previous));
     const bool sampling = work.recording != nullptr;
@@ -467,17 +469,30 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
             return made;
         });
     };
+    std::optional<Id> route;
     auto create = [&]() -> Result<json::Value> {
         auto track =
             bus.execute({"track.add", json::Value::object({{"name", result.name}}), origin});
         if (!track) return track.error();
         result.track = *Id::parse((*track)["track"].asString());
+        if (work.rack) {
+            auto wired = wireRack(bus, origin, *work.rack, result.track);
+            if (!wired) return wired.error();
+            route = *wired;
+        }
         auto added = record();
         if (added) (*added)["track"] = result.track.str();
         return added;
     };
-    auto published = work.newTrack ? bus.transact("Create music track", origin, create) : record();
+    auto published = work.newTrack
+                         ? bus.transact(work.rack ? "Write notes for rack" : "Create music track",
+                                        origin, create)
+                         : record();
     if (published) local.files.clear();
+    if (published && work.rack) {
+        (*published)["track"] = result.track.str();
+        (*published)["rack"] = describeRack(*work.rack, route);
+    }
     return published;
 }
 
