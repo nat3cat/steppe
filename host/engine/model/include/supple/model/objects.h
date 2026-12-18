@@ -410,6 +410,32 @@ struct MusicRecipe {
     bool operator==(const MusicRecipe&) const = default;
 };
 
+// A take a `rack.capture {link: true}` printed and keeps linked to its rack (schema 2.29,
+// ADR-0156, rack.md §7.4): what renders it again, the hash of the notes it last wrote (edits by
+// hand differ from it) and the fingerprints of what it heard. Never rendered on its own: only an
+// explicit refresh replaces the take's notes. The rack may be gone; the link then reads missing.
+struct RackCaptureFingerprint {
+    // "sha256:<hex>" each, of the canonical JSON of: the rack, its modules, their plug-ins and
+    // the cables leaving them; the automation of those; tempo, meters, sample rate and
+    // master playrate; the MIDI the Notes modules play in the window and the routes into the
+    // rack's In modules.
+    std::string rack, automation, timing, inputs;
+    bool operator==(const RackCaptureFingerprint&) const = default;
+};
+struct RackCapture {
+    // What the listener turns into the take: "midi" (pitch, gate and velocity ports to
+    // notes). A kind this build does not know is kept and reads unsupported.
+    std::string kind = "midi";
+    Id rack{Kind::Rack, 0};
+    std::map<std::string, std::string> ports;  // role ("pitch", "gate", ...) -> "mo_N.key"
+    double fromBeat = 0, beats = 16;
+    std::optional<double> quantize;
+    std::optional<std::string> notes;  // notation the rack's Notes modules also play
+    std::string outputHash;            // midiHash of the notes it last wrote
+    RackCaptureFingerprint fingerprint;
+    bool operator==(const RackCapture&) const = default;
+};
+
 struct Take {
     std::string name;
     std::optional<Id> source;  // md_* or mi_*; empty = an empty take
@@ -435,7 +461,8 @@ struct Take {
     std::optional<double> contextPeriod;
     double contextPhase = 0.0;
     ClipFollow follow = ClipFollow::None;
-    std::optional<MusicRecipe> music;  // any take may hold one, a clip's included
+    std::optional<MusicRecipe> music;        // any take may hold one, a clip's included
+    std::optional<RackCapture> rackCapture;  // 2.29: never with `music`
 };
 
 struct MediaSource {

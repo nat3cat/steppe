@@ -623,7 +623,7 @@ TEST_CASE("every edit command a saved branch may replay has been audited") {
         "music.detach",  // attach verified audio, MIDI or points, or drop the recipe. No Lua.
         // reads only files in the media folder; writes none (its action made the copies)
         "project.media.collect.commit", "project.set", "rack.add", "rack.arrange",
-        "rack.capture.commit",
+        "rack.capture.commit", "rack.capture.detach", "rack.capture.refresh.commit",
         // attaches the WAV its action wrote (checked by hash); renders nothing
         "rack.capture.signal.commit", "rack.paste", "rack.patch", "rack.preset.load", "rack.remove",
         "rack.set", "record.commit", "region.add", "region.remove", "region.set",

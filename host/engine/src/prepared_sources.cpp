@@ -45,6 +45,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         auto take = t;
         take.transients.reset();
         take.music.reset();
+        take.rackCapture.reset();  // a link (ADR-0156) is provenance only
         take.chain.clear();
         take.takeMarkers.clear();
         take.name.clear();
@@ -81,6 +82,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         auto take = *t;
         take.transients.reset();
         take.music.reset();
+        take.rackCapture.reset();  // a link (ADR-0156) is provenance only
         take.chain.clear();
         take.takeMarkers.clear();
         take.name.clear();

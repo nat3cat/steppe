@@ -1084,6 +1084,53 @@ const Schema<MusicRecipe>& schemaOf<MusicRecipe>() {
     return s;
 }
 
+// A take's rack capture link (2.29, ADR-0156). Written in full, like a music recipe: it records
+// what was rendered, so it reads the same should a default change.
+template <>
+const Schema<RackCapture>& schemaOf<RackCapture>() {
+    static const Schema<RackCapture> s = [] {
+        const auto hash = [] {
+            return str().pattern("^sha256:[0-9a-f]{64}$", "sha256:<64 lower-case hex digits>");
+        };
+        auto print = schema::object<RackCaptureFingerprint>("rack_capture_fingerprint")
+                         .field("rack", &RackCaptureFingerprint::rack, hash())
+                         .field("automation", &RackCaptureFingerprint::automation, hash())
+                         .field("timing", &RackCaptureFingerprint::timing, hash())
+                         .field("inputs", &RackCaptureFingerprint::inputs, hash())
+                         .build();
+        ObjectBuilder<RackCapture> b = schema::object<RackCapture>("rack_capture");
+        b.field("kind", &RackCapture::kind,
+                str().pattern("^[a-z][a-z0-9_]{0,31}$", "a capture kind such as midi"));
+        b.field("rack", &RackCapture::rack, idSchema());
+        b.field("ports", &RackCapture::ports,
+                schema::mapOf(str().pattern("^mo_[0-9]+\\.[a-z][a-z0-9_]*$", "an output port")));
+        b.field("from_beat", &RackCapture::fromBeat, num().min(0));
+        b.field("beats", &RackCapture::beats, num().range(0.25, 1024));
+        b.field("quantize", &RackCapture::quantize, num().range(1.0 / 64, 4));
+        b.field("notes", &RackCapture::notes, str().minLength(1).maxLength(1 << 20));
+        b.field("output_hash", &RackCapture::outputHash, hash());
+        b.field("fingerprint", &RackCapture::fingerprint, print);
+        b.check([](const RackCapture& link, schema::CheckCtx& ctx) {
+            if (link.rack.kind != Kind::Rack)
+                ctx.error("take.rack_capture", "rack is not a rk_ id", "use the rack's id");
+            if (link.ports.size() > 8)
+                ctx.error("take.rack_capture", "more than 8 ports",
+                          "keep the ports the capture reads");
+            for (const auto& [role, port] : link.ports)
+                if (role.empty() || role.size() > 32 ||
+                    role.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") != std::string::npos)
+                    ctx.error("take.rack_capture", "port role \"" + role + "\" is not a name",
+                              "use lower-case roles such as pitch and gate");
+            if (link.kind == "midi" &&
+                (!link.ports.contains("pitch") || !link.ports.contains("gate")))
+                ctx.error("take.rack_capture", "a midi capture reads a pitch and a gate port",
+                          "set ports.pitch and ports.gate");
+        });
+        return b.build();
+    }();
+    return s;
+}
+
 template <>
 const Schema<Take>& schemaOf<Take>() {
     static const Schema<Take> s = [] {
@@ -1155,7 +1202,8 @@ const Schema<Take>& schemaOf<Take>() {
         dflt(b, d.contextPhase);
         b.field("follow", &Take::follow, followSchema("take.follow_reset", "take"));
         dflt(b, d.follow);
-        b.field("music", &Take::music, schemaOf<MusicRecipe>());  // 2.25
+        b.field("music", &Take::music, schemaOf<MusicRecipe>());               // 2.25
+        b.field("rack_capture", &Take::rackCapture, schemaOf<RackCapture>());  // 2.29
         return b.build();
     }();
     return s;
@@ -1972,7 +2020,7 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
         auto migrated = migrateProject1(std::move(doc), warnings);
         if (!migrated) return std::move(migrated).error();
         doc = std::move(*migrated);
-    } else if (version->minor > 28 && warnings)  // 2.14: branches; 2.15: autosaved_through;
+    } else if (version->minor > 29 && warnings)  // 2.14: branches; 2.15: autosaved_through;
                                                  // 2.16: modulation; 2.17: context;
                                                  // 2.18: scenes, clips; 2.19: clip take FX
                                                  // envelopes in clip time; 2.20: clip context;
@@ -1985,6 +2033,7 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
                                                  // 2.26: optional MIDI knob turns
                                                  // 2.27: origin of a recorded input
                                                  // 2.28: a music recipe's profile
+                                                 // 2.29: a take's rack capture link
         warnings->push_back(
             {"project.newer_minor", "loading a newer project minor version", "/schema"});
     // Before 2.10 a Notes module heard only its source track's own MIDI, never

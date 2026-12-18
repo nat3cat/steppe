@@ -455,6 +455,13 @@ struct Checker {
                          "source " + t.source->str() + " does not exist");
             }
             music(t.music, "takes", e.id);
+            // A rack capture link (ADR-0156) names the take's notes: never beside a score, and
+            // a midi capture's take holds MIDI.
+            if (t.rackCapture && t.music)
+                fail(at("takes", e.id, "rack_capture"), "a take holds a score or a rack capture");
+            if (t.rackCapture && t.rackCapture->kind == "midi" &&
+                (!t.source || t.source->kind != Kind::Midi))
+                fail(at("takes", e.id, "rack_capture"), "a midi rack capture needs a MIDI source");
         }
     }
 

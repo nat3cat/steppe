@@ -145,6 +145,14 @@ struct Clipboard {
             if (!next) return next.error();
             tk.source = *next;
         }
+        // A rack capture link (ADR-0156) follows its rack into this history, or is dropped: a
+        // copy never renders some other rack that happens to share the id.
+        if (tk.rackCapture) {
+            if (const auto rack = origin(tk.rackCapture->rack); rack && now.racks.contains(*rack))
+                tk.rackCapture->rack = *rack;
+            else
+                tk.rackCapture.reset();
+        }
         return recipe(tk.music);
     }
 

@@ -1810,6 +1810,14 @@ need a new capture; destination fader moves and distant item edits are allowed.
 Notes source MIDI and incoming routes are snapshots from launch. The rack window
 captures the same way.
 
+Add `link: true` to keep the printed take linked to its rack.
+`rack.capture.links` then shows whether the rack, its automation, the tempo or
+the notes it hears have changed (`stale`) or the notes were edited by hand
+(`edited`). Nothing updates by itself. `rack.capture.refresh {item}` renders
+the take again in one undo step. It will not overwrite hand edits unless you
+pass `discard_edits: true`. `rack.capture.detach {item}` keeps the notes and
+forgets the rack.
+
 Rack plug-in latency is compensated against the song, including oversampling.
 The rack's longest routed audio or Note Out path sets its clock; shorter
 routes receive padding. Parallel paths summed inside the rack keep their

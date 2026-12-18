@@ -237,7 +237,14 @@ it is allowed.
 `resample`), `gain` dB, `pan` %, `phase_invert`, `channel_mode`
 (`normal|reverse_stereo|mono_mix|left|right|...`), `stretch_markers`
 (array of `{source_pos, item_pos, slope?}` objects, seconds), `take_markers` (array of
-`{pos, name?, color?}` objects), `chain` (take FX), envelopes via §1.9.
+`{pos, name?, color?}` objects), `chain` (take FX), envelopes via §1.9,
+`music` ("Take music recipes") and `rack_capture` (schema 2.29, ADR-0156): the
+link a `rack.capture {link: true}` keeps, `{kind, rack, ports: {role: "mo_N.key"},
+from_beat, beats, quantize?, notes?, output_hash, fingerprint: {rack, automation,
+timing, inputs}}`, written in full ([rack](rack.md) §7.4). A take holds a `music`
+recipe or a `rack_capture`, never both; a `midi` link's take holds MIDI. A kind
+this build does not know is kept. The link is provenance: it never plays, and
+nothing renders it but `rack.capture.refresh`.
 
 ### 1.5.1 Comping
 
@@ -1029,7 +1036,7 @@ routes: sd_1 tr_2 → tr_6 ch 1/2→3/4 pre-fader −6 dB (sidechain)
 markers: mk_1 "Verse" bar 1 · regions: rg_1 "Chorus" bars 9–17
 ```
 
-## 5. Project file (`supple.project/2.28`)
+## 5. Project file (`supple.project/2.29`)
 
 ### 5.1 Shape
 
@@ -1063,8 +1070,11 @@ recordings keep their original ranges without a source hint.
 Schema 2.28 stores a non-interactive music recipe's `profile` (ADR-0154).
 An absent profile means interactive. Unknown names survive a save. Their
 audio still plays, and regeneration needs a supported profile.
+Schema 2.29 adds
+a take's `rack_capture` link (ADR-0156, §1.5); nothing older holds one, so
+nothing migrates.
 
-The loader accepts 1.x and 2.x documents and saves the current schema (2.28,
+The loader accepts 1.x and 2.x documents and saves the current schema (2.29,
 §5). Migration allocates child channel IDs in track-ID order, inserts each
 child first, and moves the source items and record/input FX there while
 keeping user inserts on the buss. Hardware/MIDI record routes follow the new

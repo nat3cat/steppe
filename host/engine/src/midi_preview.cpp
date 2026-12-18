@@ -205,6 +205,7 @@ Result<Work> prepare(EngineApp& app, const Args& a) {
     local.modify<model::Take>(picked.take, [&](auto& t) {
         t.source = source;
         t.music.reset();
+        t.rackCapture.reset();
     });
     local.modify<model::Track>(track, [](auto& t) { t.mute = false; });
     for (const auto& item : s.items) {

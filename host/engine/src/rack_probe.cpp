@@ -14,6 +14,7 @@
 #include <set>
 
 #include "command_validation.h"
+#include "rack_capture.h"
 #include "rack_runtime.h"
 #include "song_clock.h"
 #include "supple/audio/audio_file.h"
@@ -47,13 +48,7 @@ struct CaptureArgs {
     std::optional<std::string> pitch, gate, port;
     std::optional<std::string> velocity, notes, name;
     std::optional<double> beats, fromBeat, at, quantize;
-    bool async = false;
-};
-
-struct CaptureResult {
-    midi::Sequence sequence;
-    std::int64_t voices = 0;
-    json::Value warnings = json::Value::array();
+    bool async = false, link = false;
 };
 
 // Store rendered notes in the edit log so branch replay never renders them again.
@@ -64,6 +59,9 @@ struct CaptureCommitArgs {
     double at = 0, beats = 0;
     std::int64_t voices = 0;
     std::vector<std::string> warnings;
+    // With link: true (ADR-0156), what the take keeps to render again. Its output_hash is
+    // the source's, its fingerprints the snapshot's.
+    std::optional<model::RackCapture> link;
 };
 auto captureCommitSchema() {
     return schema::object<CaptureCommitArgs>("rack_capture_commit_args")
@@ -74,6 +72,7 @@ auto captureCommitSchema() {
         .field("beats", &CaptureCommitArgs::beats, schema::number().range(.25, 1024))
         .field("voices", &CaptureCommitArgs::voices, schema::integer().range(0, 16))
         .field("warnings", &CaptureCommitArgs::warnings)
+        .field("link", &CaptureCommitArgs::link, model::schemaOf<model::RackCapture>())
         .build();
 }
 
@@ -832,6 +831,142 @@ void registerRackProbe(cmd::Registry& registry) {
     registry.add(std::move(c));
 }
 
+namespace rack_capture {
+
+Result<Render> prepare(EngineApp& e, const model::Session& s, const Spec& spec, bool snapshot,
+                       OfflineSettings& settings) {
+    const Id rack = spec.rack;
+    if (!s.racks.contains(rack))
+        return Error("rack.unknown", "no rack " + rack.str(), "/rack", "rack.list");
+    const double fromBeat = spec.fromBeat, beats = spec.beats;
+    const double start = s.timeMap->secondsAt(fromBeat);
+    const double seconds = s.timeMap->secondsAt(fromBeat + beats) - start;
+    if (seconds > 600)
+        return Error("rack.capture",
+                     "the capture lasts " + std::to_string(static_cast<int>(seconds)) + " seconds",
+                     "/beats", "capture at most 600 seconds at a time");
+    // A copy with the listener cabled in.
+    model::EditTxn copyTxn(s, s.version + 1);
+    auto pitch = outputEnd(e, s, rack, spec.pitch, "/pitch", "rack.port");
+    if (!pitch) return std::move(pitch).error();
+    auto gate = outputEnd(e, s, rack, spec.gate, "/gate", "rack.port");
+    if (!gate) return std::move(gate).error();
+    model::RackModule listener;
+    listener.rack = rack;
+    listener.type = std::string(detail::kCaptureModule);
+    listener.version = "1.0.0";
+    listener.params = json::Value::object();
+    listener.params["use_velocity"] = spec.velocity ? 1.0 : 0.0;
+    const Id id = copyTxn.create(listener);
+    copyTxn.create(model::Cable{pitch->first, {id, "pitch"}, std::nullopt, ""});
+    copyTxn.create(model::Cable{gate->first, {id, "gate"}, std::nullopt, ""});
+    if (spec.velocity) {
+        auto velocity = outputEnd(e, s, rack, *spec.velocity, "/velocity", "rack.port");
+        if (!velocity) return std::move(velocity).error();
+        copyTxn.create(model::Cable{velocity->first, {id, "velocity"}, std::nullopt, ""});
+    }
+    if (spec.notes) SUPPLE_TRY(addNotes(copyTxn, s, rack, *spec.notes, fromBeat));
+    if (spec.silence && s.items.contains(*spec.silence))
+        copyTxn.modify<model::Item>(*spec.silence, [](model::Item& item) { item.mute = true; });
+    auto copy = copyTxn.commit();
+    if (!copy) return std::move(copy).error();
+    InstancePool::Resolver resolver;
+    if (!snapshot)
+        resolver = [&e](const model::PluginRef& ref) { return e.findPlugin(ref.id); };
+    else {
+        std::vector<host::PluginInfo> catalogue;
+        if (!copy->fx.empty()) {
+            auto plugins = e.plugins();
+            if (!plugins) return plugins.error();
+            catalogue.assign(plugins->begin(), plugins->end());
+        }
+        resolver = [catalogue = std::move(catalogue)](const model::PluginRef& ref) {
+            return EngineApp::findPlugin(catalogue, ref.id);
+        };
+    }
+    auto catalog = std::make_shared<rack::Catalog>(*e.modules());
+    catalog->add(detail::captureModuleType());
+    settings.startSeconds = start;
+    settings.endSeconds = start + seconds;
+    settings.projectDir = e.projectDir();
+    settings.modules = std::move(catalog);
+    return Render([copy = std::move(*copy), resolver = std::move(resolver),
+                   identity = e.options().identity, overrides = e.loadOverrides(), id, spec,
+                   start](const OfflineSettings& renderSettings) -> Result<Notes> {
+        const double fromBeat = spec.fromBeat, beats = spec.beats;
+        InstancePool pool(resolver, identity);
+        pool.setOverrides(overrides);
+        // The listener's frames are running frames: under a master playrate they are not
+        // song time, so the render says what song position each block plays.
+        OfflineSettings withClock = renderSettings;
+        std::vector<std::pair<std::int64_t, double>> clock;
+        withClock.songClock = &clock;
+        auto rendered = renderOffline(copy, pool, withClock);
+        if (!rendered) return std::move(rendered).error();
+        const rack::Instance* in = pool.racks().find(id);
+        const auto* capture = in ? dynamic_cast<const detail::CaptureModule*>(in->host()) : nullptr;
+        if (!capture) return Error("rack.capture", "the listener did not run", "/rack", "");
+        // Events to notes, in beats from the capture's start.
+        const double rate = copy.project->sampleRate;
+        midi::Sequence seq;
+        const double ppq = seq.ppq;
+        auto beatOf = [&](std::int64_t frame) {
+            return copy.timeMap->beatAt(
+                       songSecondsAt(clock, static_cast<double>(frame), start, rate)) -
+                   fromBeat;
+        };
+        auto snap = [&](double beat) {
+            return spec.quantize ? std::round(beat / *spec.quantize) * *spec.quantize : beat;
+        };
+        struct Open {
+            bool on = false;
+            double beat = 0;
+            int pitch = 60, velocity = 96;
+        };
+        std::array<Open, detail::kCaptureVoices> open{};
+        std::set<int> voices;
+        auto close = [&](Open& o, double endBeat) {
+            o.on = false;
+            const double from = std::max(0.0, snap(o.beat));
+            double until = std::min(beats, snap(endBeat));
+            if (spec.quantize) until = std::max(until, from + *spec.quantize);
+            if (from >= beats || until <= from) return;
+            until = std::min(until, beats);
+            midi::Note n;
+            n.start = std::llround(from * ppq);
+            n.length = std::max<std::int64_t>(1, std::llround(until * ppq) - n.start);
+            n.pitch = static_cast<std::uint8_t>(o.pitch);
+            n.velocity = static_cast<std::uint8_t>(o.velocity);
+            seq.notes.push_back(n);
+        };
+        for (const auto& ev : capture->events) {
+            Open& o = open[static_cast<std::size_t>(ev.voice)];
+            const double beat = beatOf(ev.frame);
+            if (o.on) close(o, beat);
+            if (!ev.on) continue;
+            o.on = true;
+            o.beat = beat;
+            o.pitch = rack::host::noteKey(ev.pitch);
+            o.velocity = rack::host::noteVelocity(ev.velocity, ev.hasVelocity);
+            voices.insert(ev.voice);
+        }
+        for (Open& o : open)
+            if (o.on) close(o, beats);
+        seq.length = std::llround(beats * ppq);
+        seq.canonicalize();
+        Notes result;
+        result.sequence = std::move(seq);
+        result.voices = static_cast<std::int64_t>(voices.size());
+        if (capture->full)
+            result.warnings.push_back("more than " + std::to_string(detail::kCaptureEvents) +
+                                      " gate changes: the later ones are left out");
+        for (const auto& warning : rendered->warnings) result.warnings.push_back(warning);
+        return result;
+    });
+}
+
+}  // namespace rack_capture
+
 // rack.capture (rack.md §7.3): a rack's notes, printed as a MIDI item.
 void registerRackCapture(cmd::Registry& registry) {
     {
@@ -855,6 +990,7 @@ void registerRackCapture(cmd::Registry& registry) {
             model::Take take;
             take.name = a.name;
             take.source = mi;
+            take.rackCapture = a.link;
             const Id tk = t.create(std::move(take));
             model::Item item;
             item.track = a.track;
@@ -870,6 +1006,7 @@ void registerRackCapture(cmd::Registry& registry) {
                  {"length", a.beats},
                  {"notes", static_cast<std::int64_t>(a.source.sequence.notes.size())},
                  {"voices", a.voices}});
+            if (a.link) out["linked"] = true;
             if (!a.warnings.empty()) {
                 out["warnings"] = json::Value::array();
                 for (const auto& warning : a.warnings) out["warnings"].push_back(warning);
@@ -959,10 +1096,16 @@ void registerRackCapture(cmd::Registry& registry) {
         "cancellation leaves the project unchanged, and completion adds one undo step. A changed "
         "rack graph or automation, destination type/frozen state or overlapping items, timing, "
         "or project fails with rack.capture_stale; submit again. Destination fader moves and "
-        "unrelated item edits are allowed. Notes MIDI and incoming In routes are snapshotted.";
+        "unrelated item edits are allowed. Notes MIDI and incoming In routes are snapshotted. "
+        "link:true keeps the take linked to the rack: rack.capture.links says when the rack or "
+        "what it hears changed (stale) or the notes were edited, rack.capture.refresh renders "
+        "it again in one undo step, and rack.capture.detach keeps the notes and drops the link.";
     c.tags = {"rack", "modular", "midi"};
     c.args = schema::object<CaptureArgs>("rack_capture_args")
                  .field("async", &CaptureArgs::async)
+                 .defaultValue(false)
+                 .field("link", &CaptureArgs::link,
+                        schema::boolean().doc("Keep the take linked to the rack (ADR-0156)."))
                  .defaultValue(false)
                  .field("rack", &CaptureArgs::rack,
                         schema::string().pattern("^rk_[0-9]+$", "Rack id").doc("Rack id"))
@@ -1034,144 +1177,42 @@ void registerRackCapture(cmd::Registry& registry) {
         const double fromBeat = a.fromBeat.value_or(0.0), at = a.at.value_or(fromBeat);
         const double beats = a.beats.value_or(16.0);
         SUPPLE_TRY(model::checkedBeat(s, at + beats, "/beats"));
-        const double start = s.timeMap->secondsAt(fromBeat);
-        const double seconds = s.timeMap->secondsAt(fromBeat + beats) - start;
-        if (seconds > 600)
-            return Error(
-                "rack.capture",
-                "the capture lasts " + std::to_string(static_cast<int>(seconds)) + " seconds",
-                "/beats", "capture at most 600 seconds at a time");
-        if (a.port) return captureSignal(a, ctx, s, *rack, *track, fromBeat, at, beats);
-        // A copy with the listener cabled in.
-        model::EditTxn copyTxn(s, s.version + 1);
-        auto pitch = outputEnd(e, s, *rack, *a.pitch, "/pitch", "rack.port");
-        if (!pitch) return std::move(pitch).error();
-        auto gate = outputEnd(e, s, *rack, *a.gate, "/gate", "rack.port");
-        if (!gate) return std::move(gate).error();
-        model::RackModule listener;
-        listener.rack = *rack;
-        listener.type = std::string(detail::kCaptureModule);
-        listener.version = "1.0.0";
-        listener.params = json::Value::object();
-        listener.params["use_velocity"] = a.velocity ? 1.0 : 0.0;
-        const Id id = copyTxn.create(listener);
-        copyTxn.create(model::Cable{pitch->first, {id, "pitch"}, std::nullopt, ""});
-        copyTxn.create(model::Cable{gate->first, {id, "gate"}, std::nullopt, ""});
-        if (a.velocity) {
-            auto velocity = outputEnd(e, s, *rack, *a.velocity, "/velocity", "rack.port");
-            if (!velocity) return std::move(velocity).error();
-            copyTxn.create(model::Cable{velocity->first, {id, "velocity"}, std::nullopt, ""});
+        if (a.port) {
+            const double start = s.timeMap->secondsAt(fromBeat);
+            const double seconds = s.timeMap->secondsAt(fromBeat + beats) - start;
+            if (seconds > 600)
+                return Error(
+                    "rack.capture",
+                    "the capture lasts " + std::to_string(static_cast<int>(seconds)) + " seconds",
+                    "/beats", "capture at most 600 seconds at a time");
+            return captureSignal(a, ctx, s, *rack, *track, fromBeat, at, beats);
         }
-        if (a.notes) SUPPLE_TRY(addNotes(copyTxn, s, *rack, *a.notes, fromBeat));
-        auto copy = copyTxn.commit();
-        if (!copy) return std::move(copy).error();
-        InstancePool::Resolver resolver;
-        if (!a.async)
-            resolver = [&e](const model::PluginRef& ref) { return e.findPlugin(ref.id); };
-        else {
-            std::vector<host::PluginInfo> catalogue;
-            if (!copy->fx.empty()) {
-                auto plugins = e.plugins();
-                if (!plugins) return plugins.error();
-                catalogue.assign(plugins->begin(), plugins->end());
-            }
-            resolver = [catalogue = std::move(catalogue)](const model::PluginRef& ref) {
-                return EngineApp::findPlugin(catalogue, ref.id);
-            };
-        }
-        auto catalog = std::make_shared<rack::Catalog>(*e.modules());
-        catalog->add(detail::captureModuleType());
+        rack_capture::Spec spec;
+        spec.rack = *rack;
+        spec.pitch = *a.pitch;
+        spec.gate = *a.gate;
+        spec.velocity = a.velocity;
+        spec.notes = a.notes;
+        spec.fromBeat = fromBeat;
+        spec.beats = beats;
+        spec.quantize = a.quantize;
         OfflineSettings settings;
-        settings.startSeconds = start;
-        settings.endSeconds = start + seconds;
-        settings.projectDir = e.projectDir();
-        settings.modules = std::move(catalog);
-        auto render = [copy = std::move(*copy), resolver = std::move(resolver),
-                       identity = e.options().identity, overrides = e.loadOverrides(), id, a, start,
-                       fromBeat,
-                       beats](const OfflineSettings& renderSettings) -> Result<CaptureResult> {
-            InstancePool pool(resolver, identity);
-            pool.setOverrides(overrides);
-            // The listener's frames are running frames: under a master playrate they are not
-            // song time, so the render says what song position each block plays.
-            OfflineSettings withClock = renderSettings;
-            std::vector<std::pair<std::int64_t, double>> clock;
-            withClock.songClock = &clock;
-            auto rendered = renderOffline(copy, pool, withClock);
-            if (!rendered) return std::move(rendered).error();
-            const rack::Instance* in = pool.racks().find(id);
-            const auto* capture =
-                in ? dynamic_cast<const detail::CaptureModule*>(in->host()) : nullptr;
-            if (!capture) return Error("rack.capture", "the listener did not run", "/rack", "");
-            // Events to notes, in beats from the capture's start.
-            const double rate = copy.project->sampleRate;
-            midi::Sequence seq;
-            const double ppq = seq.ppq;
-            auto beatOf = [&](std::int64_t frame) {
-                return copy.timeMap->beatAt(
-                           songSecondsAt(clock, static_cast<double>(frame), start, rate)) -
-                       fromBeat;
-            };
-            auto snap = [&](double beat) {
-                return a.quantize ? std::round(beat / *a.quantize) * *a.quantize : beat;
-            };
-            struct Open {
-                bool on = false;
-                double beat = 0;
-                int pitch = 60, velocity = 96;
-            };
-            std::array<Open, detail::kCaptureVoices> open{};
-            std::set<int> voices;
-            auto close = [&](Open& o, double endBeat) {
-                o.on = false;
-                const double from = std::max(0.0, snap(o.beat));
-                double until = std::min(beats, snap(endBeat));
-                if (a.quantize) until = std::max(until, from + *a.quantize);
-                if (from >= beats || until <= from) return;
-                until = std::min(until, beats);
-                midi::Note n;
-                n.start = std::llround(from * ppq);
-                n.length = std::max<std::int64_t>(1, std::llround(until * ppq) - n.start);
-                n.pitch = static_cast<std::uint8_t>(o.pitch);
-                n.velocity = static_cast<std::uint8_t>(o.velocity);
-                seq.notes.push_back(n);
-            };
-            for (const auto& ev : capture->events) {
-                Open& o = open[static_cast<std::size_t>(ev.voice)];
-                const double beat = beatOf(ev.frame);
-                if (o.on) close(o, beat);
-                if (!ev.on) continue;
-                o.on = true;
-                o.beat = beat;
-                o.pitch = rack::host::noteKey(ev.pitch);
-                o.velocity = rack::host::noteVelocity(ev.velocity, ev.hasVelocity);
-                voices.insert(ev.voice);
-            }
-            for (Open& o : open)
-                if (o.on) close(o, beats);
-            seq.length = std::llround(beats * ppq);
-            seq.canonicalize();
-            CaptureResult result;
-            result.sequence = std::move(seq);
-            result.voices = static_cast<std::int64_t>(voices.size());
-            if (capture->full)
-                result.warnings.push_back("more than " + std::to_string(detail::kCaptureEvents) +
-                                          " gate changes: the later ones are left out");
-            for (const auto& warning : rendered->warnings) result.warnings.push_back(warning);
-            return result;
-        };
-        auto publish = [s, a, rack = *rack, track = *track, at, beats,
+        auto prepared = rack_capture::prepare(e, s, spec, a.async, settings);
+        if (!prepared) return prepared.error();
+        auto render = std::move(*prepared);
+        auto publish = [s, a, spec, rack = *rack, track = *track, at, beats,
                         &dispatcher = ctx.service<cmd::Dispatcher>(),
-                        origin = ctx.origin()](CaptureResult result) -> Result<json::Value> {
+                        origin = ctx.origin()](rack_capture::Notes result) -> Result<json::Value> {
             CaptureCommitArgs args;
             args.track = track;
+            // A link is fingerprinted against the snapshot the notes were rendered from.
+            if (a.link) args.link = rack_capture::link(s, spec, result.sequence, std::nullopt);
             args.source.sequence = std::move(result.sequence);
             args.name = a.name.value_or(model::rackLabel(s, rack));
             args.at = at;
             args.beats = beats;
             args.voices = result.voices;
-            for (const auto& warning : result.warnings.asArray())
-                args.warnings.push_back(warning.asString());
+            args.warnings = std::move(result.warnings);
             return dispatcher.transact("rack.capture", origin, [&]() {
                 return dispatcher.execute(
                     {"rack.capture.commit", captureCommitSchema().encode(args), origin});

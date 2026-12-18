@@ -78,7 +78,7 @@ Patch patch() {
 TEST_CASE("racks: a patch saves, reopens and serializes the same") {
     Patch p = patch();
     const std::string bytes = serializeProject(p.s);
-    CHECK(bytes.find("\"supple.project/2.28\"") != std::string::npos);
+    CHECK(bytes.find("\"supple.project/2.29\"") != std::string::npos);
     CHECK(bytes.find("\"mo_2.saw\"") != std::string::npos);
     auto loaded = parseProject(bytes);
     REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().message));
@@ -237,7 +237,7 @@ TEST_CASE("racks: a rack send to a buss saves, reopens and follows its home (ADR
     // The Out stays its channel's input: that route is not a rack send.
     CHECK_FALSE(rackSendHome(s, *s.routes.find(*s.tracks.find(p.channel)->record.input)));
     const std::string bytes = serializeProject(s);
-    CHECK(bytes.find("\"supple.project/2.28\"") != std::string::npos);
+    CHECK(bytes.find("\"supple.project/2.29\"") != std::string::npos);
     auto loaded = requireValue(parseProject(bytes));
     CHECK(serializeProject(loaded) == bytes);
     const Route* reopened = loaded.routes.find(id);
@@ -333,7 +333,7 @@ TEST_CASE("MIDI sends: channel endpoints, Notes source off and old projects roun
     t.modify<RackModule>(p.notes, [](auto& m) { m.sourceOff = true; });
     auto s = requireValue(t.commit());
     const auto bytes = serializeProject(s);
-    CHECK(bytes.find("supple.project/2.28") != std::string::npos);
+    CHECK(bytes.find("supple.project/2.29") != std::string::npos);
     auto reopened = requireValue(parseProject(bytes));
     CHECK(reopened.modules.find(p.notes)->sourceOff);
     CHECK(reopened.routes.find(send)->midi->toChannel == 5);
@@ -659,4 +659,121 @@ TEST_CASE("track inputs: old files warn when multiple rack Outs are unrouted") {
             CHECK(serializeProject(reopened) == saved);
         }
     }
+}
+
+namespace {
+
+// A channel item whose take a rack capture printed and keeps linked (ADR-0156).
+struct Linked {
+    Session s;
+    Id item, take, source;
+};
+
+RackCapture captureLink(Id rack) {
+    RackCapture link;
+    link.rack = rack;
+    link.ports = {{"pitch", "mo_1.pitch"}, {"gate", "mo_1.gate"}, {"velocity", "mo_1.velocity"}};
+    link.fromBeat = 4;
+    link.beats = 2;
+    link.quantize = 0.25;
+    link.notes = "voice v; 1: C4:q E4:q";
+    link.outputHash = "sha256:" + std::string(64, 'a');
+    link.fingerprint = {"sha256:" + std::string(64, 'b'), "sha256:" + std::string(64, 'c'),
+                        "sha256:" + std::string(64, 'd'), "sha256:" + std::string(64, 'e')};
+    return link;
+}
+
+Linked linked(Patch& p) {
+    Linked l;
+    EditTxn t(p.s, p.s.version + 1);
+    MidiSource notes;
+    notes.sequence.length = 1920;
+    notes.sequence.notes = {{0, 960, 0, 60, 96, 0}};
+    l.source = t.create(notes);
+    Take take;
+    take.source = l.source;
+    take.rackCapture = captureLink(p.rack);
+    l.take = t.create(take);
+    Item item;
+    item.track = p.other;
+    item.position = 8;
+    item.length = 2;
+    item.takes = {l.take};
+    item.activeTake = l.take;
+    l.item = t.create(item);
+    auto s = t.commit();
+    REQUIRE_MESSAGE(s, (s ? "" : s.error().message));
+    l.s = *s;
+    return l;
+}
+
+}  // namespace
+
+TEST_CASE("rack capture link: a linked take saves, reopens and serializes the same") {
+    Patch p = patch();
+    const Linked l = linked(p);
+    const std::string bytes = serializeProject(l.s);
+    CHECK(bytes.find("\"rack_capture\"") != std::string::npos);
+    auto loaded = parseProject(bytes);
+    REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().message));
+    CHECK(serializeProject(*loaded) == bytes);
+    const Take* take = loaded->takes.find(l.take);
+    REQUIRE(take);
+    REQUIRE(take->rackCapture);
+    CHECK(*take->rackCapture == captureLink(p.rack));
+    // Written in full: every member, the kind and range included, reads back the same.
+    const auto doc = toJson(*take->rackCapture);
+    for (const char* member : {"kind", "rack", "ports", "from_beat", "beats", "quantize", "notes",
+                               "output_hash", "fingerprint"})
+        CHECK_MESSAGE(doc.find(member), member);
+    // A take without one writes no member, and a project of the previous minor opens.
+    CHECK(serializeProject(p.s).find("\"rack_capture\"") == std::string::npos);
+    auto old = json::parse(serializeProject(p.s)).value();
+    old["schema"] = "supple.project/2.27";
+    std::vector<schema::Warning> warnings;
+    REQUIRE(projectFromJson(old, &warnings));
+    CHECK(warnings.empty());
+}
+
+TEST_CASE("rack capture link: a kind this build does not know is kept") {
+    Patch p = patch();
+    Linked l = linked(p);
+    auto doc = json::parse(serializeProject(l.s)).value();
+    auto& link = doc["takes"][l.take.str()]["rack_capture"];
+    link["kind"] = "audio";
+    link["ports"] = json::parse(R"({"audio": "mo_2.saw"})").value();
+    auto loaded = projectFromJson(doc);
+    REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().message));
+    CHECK(loaded->takes.find(l.take)->rackCapture->kind == "audio");
+    CHECK(loaded->takes.find(l.take)->rackCapture->ports.at("audio") == "mo_2.saw");
+}
+
+TEST_CASE("rack capture link: a malformed link or one beside a score is refused") {
+    Patch p = patch();
+    Linked l = linked(p);
+    const auto doc = json::parse(serializeProject(l.s)).value();
+    auto refused = [&](auto change) {
+        auto bad = doc;
+        change(bad["takes"][l.take.str()]["rack_capture"]);
+        return !projectFromJson(bad);
+    };
+    CHECK(refused([](json::Value& v) { v.asObject().erase("ports"); }));
+    CHECK(refused([](json::Value& v) { v["ports"].asObject().erase("gate"); }));
+    CHECK(refused([](json::Value& v) { v["ports"]["pitch"] = "tr_1"; }));
+    CHECK(refused([](json::Value& v) { v["ports"]["Pitch"] = "mo_1.pitch"; }));
+    CHECK(refused([](json::Value& v) { v["rack"] = "tr_1"; }));
+    CHECK(refused([](json::Value& v) { v["beats"] = 0.0; }));
+    CHECK(refused([](json::Value& v) { v["output_hash"] = "sha256:00"; }));
+    CHECK(refused([](json::Value& v) { v["fingerprint"].asObject().erase("inputs"); }));
+    // A take holds a score or a rack capture, never both.
+    EditTxn t(l.s, l.s.version + 1);
+    t.modify<Take>(l.take, [](Take& take) {
+        MusicRecipe recipe;
+        recipe.source = "emit(play(60), 0, 1)";
+        recipe.outputHash = "sha256:" + std::string(64, 'f');
+        take.music = recipe;
+    });
+    auto both = t.commit();
+    REQUIRE_FALSE(both);
+    CHECK(both.error().message.find("rack capture") != std::string::npos);
 }

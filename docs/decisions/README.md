@@ -174,3 +174,4 @@ current state.
 | [0153](0153-music-voice-fingerprint.md) | Name a music voice apart from the script that plays it | Accepted |
 | [0154](0154-music-profile-writes.md) | Preserve the execution profile of an editable music take | Accepted |
 | [0155](0155-scratch-buffer-reset.md) | Let generated delay memory skip the reset clear | Accepted |
+| [0156](0156-linked-rack-captures.md) | Keep a rack capture linked to its rack, refreshed only on request | Accepted |

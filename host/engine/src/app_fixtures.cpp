@@ -206,13 +206,20 @@ struct Gain : Effect {
     if (fixture == "song") return;
     if (fixture == "song_with_rack" || fixture == "song_with_rack_preset" ||
         fixture == "song_with_rack_learn" || fixture == "song_with_rack_clip" ||
-        fixture == "song_with_note_out" || fixture == "song_with_rack_buss") {
+        fixture == "song_with_note_out" || fixture == "song_with_rack_buss" ||
+        fixture == "song_with_rack_link") {
         // + rk_1 on tr_1: mo_1 Out (tr_1's input), mo_2 Notes, mo_3 VCA; cb_1 mo_3.out -> mo_1.l
         run("rack.add", R"({"track": "tr_1"})");
         run("module.add", R"({"rack": "rk_1", "type": "notes", "x": 40, "y": 40})");
         run("module.add", R"({"rack": "rk_1", "type": "vca", "x": 300, "y": 40})");
         run("cable.add", R"({"from": "mo_3.out", "to": "mo_1.l"})");
         if (fixture == "song_with_rack") return;
+        if (fixture == "song_with_rack_link") {  // + it_1 on tr_1, rk_1's notes, linked
+            run("rack.capture",
+                R"({"rack": "rk_1", "pitch": "mo_2.pitch", "gate": "mo_2.gate", "track": "tr_1",
+                    "beats": 2, "at": 8, "notes": "voice v; 1: C4:q E4:q r:h", "link": true})");
+            return;
+        }
         if (fixture == "song_with_rack_buss") {  // + tr_2 "Verb", a buss (ADR-0075)
             run("track.add", R"({"name":"Verb","type":"buss"})");
             return;

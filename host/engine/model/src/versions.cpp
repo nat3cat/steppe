@@ -577,6 +577,13 @@ std::uint64_t objectBytes(const T& v) {
             if (v.music->part) bytes += sequenceHeapBytes(v.music->part->sequence);
             for (const auto& c : v.music->controls) bytes += sizeof(c) + c.name.size();
         }
+    if constexpr (requires { v.rackCapture; })
+        if (v.rackCapture) {
+            const auto& link = *v.rackCapture;
+            bytes += sizeof(link) + link.kind.size() + link.outputHash.size() +
+                     (link.notes ? link.notes->size() : 0) + 4 * 71;
+            for (const auto& [role, port] : link.ports) bytes += 64 + role.size() + port.size();
+        }
     if constexpr (requires { v.patch; })
         if (v.patch) bytes += jsonBytes(*v.patch);
     return bytes;

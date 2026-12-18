@@ -47,6 +47,7 @@ void registerRackLevelCommands(cmd::Registry& registry);
 void registerModuleCommands(cmd::Registry& registry);
 void registerMidiPortCommands(cmd::Registry& registry);
 void registerRackProbe(cmd::Registry& registry);
+void registerRackLinks(cmd::Registry& registry);
 void registerProjectCommands(cmd::Registry& registry);
 void registerTempoCommands(cmd::Registry& registry);
 void registerTrackCommands(cmd::Registry& registry);
@@ -180,6 +181,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerModuleCommands(registry);
     registerMidiPortCommands(registry);
     registerRackProbe(registry);
+    registerRackLinks(registry);
     lua::registerScriptCommands(registry);
     registerProjectCommands(registry);
     registerTempoCommands(registry);

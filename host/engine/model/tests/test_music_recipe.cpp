@@ -281,7 +281,7 @@ const std::vector<BadRecipe>& badRecipes() {
 TEST_CASE("music recipe: an object without one writes no member, and a 2.24 file opens unchanged") {
     const Rig r = rig();
     const std::string bytes = serializeProject(r.s);
-    CHECK(bytes.find("\"supple.project/2.28\"") != std::string::npos);
+    CHECK(bytes.find("\"supple.project/2.29\"") != std::string::npos);
     CHECK(bytes.find("\"music\"") == std::string::npos);
     auto doc = json::parse(bytes).value();
     doc["schema"] = "supple.project/2.24";
@@ -490,7 +490,7 @@ TEST_CASE("music base: a MIDI source without one writes no member, and opens wit
     CHECK(bytes.find("\"music_base\"") == std::string::npos);
     CHECK_FALSE(toJson(MidiSource{}).find("music_base"));
     for (const char* version : {"supple.project/2.24", "supple.project/2.25", "supple.project/2.26",
-                                "supple.project/2.27"}) {
+                                "supple.project/2.29"}) {
         CAPTURE(version);
         auto doc = json::parse(bytes).value();
         doc["schema"] = version;
