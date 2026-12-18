@@ -35,7 +35,7 @@ Generated from the command registry. Read this index, then the file of the group
 | [`music`](music.md) ([result fields](music.results.md)) | 17 | Lua scores, playable instruments, MIDI, audio and automation. |
 | [`plugin`](plugin.md) | 5 | Find plug-ins by feature and inspect controls before adding one. |
 | [`project`](project.md) | 15 | The project: new, open, save, recover, templates and its settings. |
-| [`rack`](rack.md) | 15 | Modular racks on channels: add, arrange, patch, levels, presets. |
+| [`rack`](rack.md) | 18 | Modular racks on channels: add, arrange, patch, levels, presets. |
 | [`record`](record.md) | 2 | How a recording pass over an item is kept (take or items). |
 | [`region`](region.md) | 4 | Named regions in beats: add, list, set, remove. |
 | [`registry`](registry.md) | 3 | The command registry: list, describe and group the commands. |

@@ -1999,6 +1999,7 @@ q = nil
 
 ---@class Steppe.rack_capture_args
 ---@field async? boolean (default: false)
+---@field link? boolean Keep the take linked to the rack (ADR-0156). (default: false)
 ---@field rack string Rack id
 ---@field pitch? string an output port
 ---@field gate? string an output port
@@ -2019,6 +2020,31 @@ q = nil
 ---@field at number
 ---@field beats number
 ---@field voices integer
+---@field warnings string[]
+---@field link? table
+
+---@class Steppe.rack_capture_detach_args
+---@field item? string The item whose active take is linked.
+---@field take? string The linked take.
+
+---@class Steppe.rack_capture_links_args
+---@field rack? string Only the takes linked to this rack (gone or not).
+---@field track? string Only items on this track.
+
+---@class Steppe.rack_capture_refresh_args
+---@field item? string The item whose active take is linked.
+---@field take? string The linked take.
+---@field discard_edits? boolean Replace notes edited by hand. (default: false)
+---@field expect_hash? string A state_hash from rack.capture.links.
+---@field async? boolean (default: false)
+
+---@class Steppe.rack_capture_refresh_commit_args
+---@field take string
+---@field source table
+---@field link table
+---@field expect string state_hash
+---@field voices integer
+---@field discarded boolean
 ---@field warnings string[]
 
 ---@class Steppe.rack_capture_signal_commit_args
@@ -3430,6 +3456,12 @@ q = nil
 
 ---@class Steppe.rack.capture
 ---@field commit fun(args: Steppe.rack_capture_commit_args): table Attach a rack capture's rendered MIDI notes.
+---@field detach fun(args?: Steppe.rack_capture_detach_args): table Keep a linked take's notes and drop its rack capture link.
+---@field links fun(args?: Steppe.rack_capture_links_args): table List takes linked to a rack capture: stale, edited or current.
+---@field refresh fun(args?: Steppe.rack_capture_refresh_args): table Render a linked rack capture again and replace its take's notes.
+
+---@class Steppe.rack.capture.refresh
+---@field commit fun(args: Steppe.rack_capture_refresh_commit_args): table Replace a linked take's notes with a refresh's render.
 
 ---@class Steppe.rack.capture.signal
 ---@field commit fun(args: Steppe.rack_capture_signal_commit_args): table Attach a rack capture's rendered port samples as an audio item.

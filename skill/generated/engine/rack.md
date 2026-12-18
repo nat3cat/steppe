@@ -142,7 +142,7 @@ Result:
 
 Record a rack's notes as a MIDI item, or a port's samples as an audio item.
 
-Renders the project offline from from_beat (default 0) for beats (default 16, at most 1024) and writes the notes that the pitch and gate outputs ("mo_N.<output>", poly: a note per voice) play as a MIDI item on track at at (default from_beat): a gate's rise starts a note at the pitch then (round(60 + 12 x pitch)), its fall ends it. velocity: an output (0..1) read at each rise; default 96. quantize: a grid in beats (0.25 = sixteenths) for starts and lengths. Or port (instead of pitch and gate): any output, audio or CV, recorded sample for sample at the project rate, as heard at unity playrate (a poly cable's voices summed) into a mono 32-bit float WAV and an audio item placed on the sample grid, ready for music input and buffer.input; at most 12000000 frames. notes: notation the rack's Notes modules play, as rack.probe takes it. The rack is not changed; edit the notes with midi.edit, or play them through any instrument. async:true returns {job}; rendering uses a snapshot, cancellation leaves the project unchanged, and completion adds one undo step. A changed rack graph or automation, destination type/frozen state or overlapping items, timing, or project fails with rack.capture_stale; submit again. Destination fader moves and unrelated item edits are allowed. Notes MIDI and incoming In routes are snapshotted.
+Renders the project offline from from_beat (default 0) for beats (default 16, at most 1024) and writes the notes that the pitch and gate outputs ("mo_N.<output>", poly: a note per voice) play as a MIDI item on track at at (default from_beat): a gate's rise starts a note at the pitch then (round(60 + 12 x pitch)), its fall ends it. velocity: an output (0..1) read at each rise; default 96. quantize: a grid in beats (0.25 = sixteenths) for starts and lengths. Or port (instead of pitch and gate): any output, audio or CV, recorded sample for sample at the project rate, as heard at unity playrate (a poly cable's voices summed) into a mono 32-bit float WAV and an audio item placed on the sample grid, ready for music input and buffer.input; at most 12000000 frames. notes: notation the rack's Notes modules play, as rack.probe takes it. The rack is not changed; edit the notes with midi.edit, or play them through any instrument. async:true returns {job}; rendering uses a snapshot, cancellation leaves the project unchanged, and completion adds one undo step. A changed rack graph or automation, destination type/frozen state or overlapping items, timing, or project fails with rack.capture_stale; submit again. Destination fader moves and unrelated item edits are allowed. Notes MIDI and incoming In routes are snapshotted. link:true keeps the take linked to the rack: rack.capture.links says when the rack or what it hears changed (stale) or the notes were edited, rack.capture.refresh renders it again in one undo step, and rack.capture.detach keeps the notes and drops the link.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -151,6 +151,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `async` | boolean |  |  | false |  |
+| `link` | boolean |  |  | false | Keep the take linked to the rack (ADR-0156). |
 | `rack` | string |  |  |  | Rack id |
 | `pitch` | string |  |  |  | an output port |
 | `gate` | string |  |  |  | an output port |
@@ -241,6 +242,167 @@ Result:
   "channels": 1,
   "peak": 1.0
 }
+
+```
+
+## `rack.capture.detach@1`
+
+Keep a linked take's notes and drop its rack capture link.
+
+Drops the rack capture link of the item's active take (or take): the notes stay as they are, the take no longer reads stale or edited, and refresh no longer applies. One undo step.
+
+Kind: `edit`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `item` | string |  |  |  | The item whose active take is linked. |
+| `take` | string |  |  |  | The linked take. |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `rack.capture_missing`: the take has no rack capture link Hint: rack.capture.links lists them
+
+### Examples
+
+**Keep the notes, forget the rack** (`song_with_rack_link`)
+
+```json
+{
+  "item": "it_1"
+}
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
+## `rack.capture.links@1`
+
+List takes linked to a rack capture: stale, edited or current.
+
+Lists the takes rack.capture {link:true} wrote that still keep the link, in arrangement order, then clip takes. status: current; stale when the rack (modules, plug-ins, cables), their automation, the timing map or master playrate, or what the rack hears in the window (its Notes tracks' items and routes into it) changed since the capture (changed names which); edited when the notes are not the ones it wrote; missing when the rack or a port is gone. Nothing renders. state_hash guards rack.capture.refresh.
+
+Kind: `query`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `rack` | string |  |  |  | Only the takes linked to this rack (gone or not). |
+| `track` | string |  |  |  | Only items on this track. |
+
+### Result
+
+```json
+{}
+
+```
+
+### Examples
+
+**List the takes a rack's captures wrote** (`song_with_rack_link`)
+
+```json
+{
+  "rack": "rk_1"
+}
+
+```
+
+Result:
+
+```json
+{
+  "links": [
+    {
+      "take": "tk_1",
+      "item": "it_1",
+      "track": "tr_1",
+      "position": 8.0,
+      "active": true,
+      "name": "<any>",
+      "rack": "rk_1",
+      "kind": "midi",
+      "ports": {
+        "pitch": "mo_2.pitch",
+        "gate": "mo_2.gate"
+      },
+      "from_beat": 0.0,
+      "beats": 2.0,
+      "notes": "voice v; 1: C4:q E4:q r:h",
+      "status": "current",
+      "stale": false,
+      "edited": false,
+      "changed": [],
+      "state_hash": "<any>"
+    }
+  ]
+}
+
+```
+
+## `rack.capture.refresh@1`
+
+Render a linked rack capture again and replace its take's notes.
+
+Renders the take's rack capture again with the arguments it was captured with (the item's active take, or take) and replaces its notes in one undo step; the item keeps its place and length, and the take keeps its link, now current. Refused with rack.capture_edited when the notes were edited since (discard_edits:true replaces them; rack.capture.detach keeps them), rack.capture_broken when the rack or a port is gone, and rack.capture_stale when expect_hash (a state_hash from rack.capture.links) no longer matches or the state changes before an async render completes. The take's own item never plays into the render. Nothing refreshes by itself. async:true returns {job}, as rack.capture does.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `item` | string |  |  |  | The item whose active take is linked. |
+| `take` | string |  |  |  | The linked take. |
+| `discard_edits` | boolean |  |  | false | Replace notes edited by hand. |
+| `expect_hash` | string |  |  |  | A state_hash from rack.capture.links. |
+| `async` | boolean |  |  | false |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `rack.capture_missing`: the take has no rack capture link Hint: rack.capture.links lists them
+- `rack.capture_edited`: the notes were edited since the capture Hint: rack.capture.detach keeps them; discard_edits:true replaces them
+- `rack.capture_broken`: the rack or a port of the link is gone Hint: rack.capture.detach keeps the notes
+- `rack.capture_unsupported`: a capture kind this build cannot render Hint: rack.capture.detach
+- `rack.capture_stale`: the link's state changed Hint: read the links again
+
+### Examples
+
+**Render a linked capture again** (`song_with_rack_link`)
+
+```json
+{
+  "item": "it_1",
+  "discard_edits": false
+}
+
+```
+
+Result:
+
+```json
+"<any>"
 
 ```
 
