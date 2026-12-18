@@ -454,7 +454,7 @@ TEST_CASE("music recipe: a profile saves only when it is not interactive (2.28)"
         for (Id owner : {r.midiTake, r.audioTake, r.autoItem})
             s = requireValue(withMusic(s, owner, profiled));
         const std::string bytes = serializeProject(s);
-        CHECK(bytes.find("\"supple.project/2.28\"") != std::string::npos);
+        CHECK(bytes.find("\"supple.project/2.29\"") != std::string::npos);
         std::vector<schema::Warning> warnings;
         const Session again = requireValue(parseProject(bytes, &warnings));
         CHECK(warnings.empty());
@@ -489,8 +489,9 @@ TEST_CASE("music base: a MIDI source without one writes no member, and opens wit
     const std::string bytes = serializeProject(r.s);
     CHECK(bytes.find("\"music_base\"") == std::string::npos);
     CHECK_FALSE(toJson(MidiSource{}).find("music_base"));
-    for (const char* version : {"supple.project/2.24", "supple.project/2.25", "supple.project/2.26",
-                                "supple.project/2.29"}) {
+    for (const char* version :
+         {"supple.project/2.24", "supple.project/2.25", "supple.project/2.26",
+          "supple.project/2.27", "supple.project/2.28", "supple.project/2.29"}) {
         CAPTURE(version);
         auto doc = json::parse(bytes).value();
         doc["schema"] = version;
