@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 //
-// `delay(signal, seconds [, feedback [, maxSeconds]])` in music code
+// `delay(signal, seconds [, feedback [, maxSeconds]])` and
+// `delay(signal, seconds, {feedback = g, max = m})` in music code
 // (docs/specs/music-delay.md). It is not a new operation: each call lowers
 // to one built-in component, `struct Delay`, whose text is generated here
 // from a single number (the checked maximum) and checked once per program
@@ -25,12 +26,15 @@
 #include "buffer.h"
 #include "compiler.h"
 #include "component.h"
+#include "delay_pool.h"
 
 namespace supple::music::detail {
 
 // The maximum when the call gives none and `seconds` is not a positive
 // number: 50 ms, a slapback or a short comb.
 inline constexpr double kSignalDelayDefaultMax = 0.05;
+static_assert(Component::kMaxDelaySeconds == kDelayLineSeconds,
+              "a delay call's maximum and a delay stage's are one limit");
 
 // The number as the component parser's canonical text spells it: shortest
 // round trip in general format, always with a '.', 'e' or 'E'.
@@ -73,12 +77,12 @@ inline Result<double> signalDelayMax(std::optional<double> seconds,
         if (!std::isfinite(m) || !(m > 0.0) || m > most)
             return Error("music.arguments",
                          "delay's maxSeconds must be above 0 and at most " + signalDelayReal(most),
-                         "/source", "pass the longest delay in seconds, like 0.1, up to 0.25");
+                         "/source", "pass the longest delay in seconds, like 0.1, up to 2");
         if (seconds && *seconds > m)
             return Error("music.arguments",
                          "delay of " + signalDelayReal(*seconds) +
                              " s is longer than its maxSeconds " + signalDelayReal(m),
-                         "/source", "raise maxSeconds to at least the delay, up to 0.25");
+                         "/source", "raise maxSeconds to at least the delay, up to 2");
         return m;
     }
     if (seconds) {
@@ -86,13 +90,15 @@ inline Result<double> signalDelayMax(std::optional<double> seconds,
             return Error("music.arguments",
                          "delay of " + signalDelayReal(*seconds) + " s is longer than " +
                              signalDelayReal(most) + " s",
-                         "/source", "keep delays at 0.25 s or less");
+                         "/source", "keep delays at 2 s or less");
         if (*seconds > 0.0) return *seconds;
     }
     return kSignalDelayDefaultMax;
 }
 
-// The Lua function `delay`. `Admit` checks and records component text the
+// The Lua function `delay`. Its third argument may instead be a table of
+// named options, {feedback = g, max = m}, the same values as the positional
+// feedback and maxSeconds (either may be left out). `Admit` checks and records component text the
 // way `component [[...]]` does (component_lua.cpp's admit), returning the
 // index in Plan::components or -1 with Builder::sourceError set. Equal
 // maxima share one component, checked once per program.
@@ -100,6 +106,9 @@ template <int (*Admit)(Builder&, std::string_view, int)>
 int signalDelay(lua_State* L) {
     arity(L, 2, 4,
           "use delay(signal, seconds [, feedback [, maxSeconds]]), e.g. delay(x, 0.01, 0.5)");
+    // {feedback = g, max = m} becomes positional feedback and maxSeconds.
+    options(L, 3, {"feedback", "max"},
+            "delay's options are feedback and max, e.g. delay(x, 0.5, {feedback = 0.4, max = 1})");
     for (int k = 1; k <= std::min(lua_gettop(L), 3); ++k)
         if (toBuffer(L, k)) {
             builder(L).errorHint =
@@ -110,7 +119,7 @@ int signalDelay(lua_State* L) {
     if (lua_type(L, 2) == LUA_TNUMBER) seconds = lua_tonumber(L, 2);
     if (lua_gettop(L) >= 4 && !lua_isnil(L, 4)) {
         if (lua_type(L, 4) != LUA_TNUMBER)
-            return argumentError(L, 4, "maxSeconds is a number of seconds, like 0.1");
+            return argumentError(L, 4, "maxSeconds is a number of seconds, like 0.1, up to 2");
         most = lua_tonumber(L, 4);
     }
     auto& b = builder(L);
@@ -122,7 +131,7 @@ int signalDelay(lua_State* L) {
         if (b.sourceError && b.sourceError->code == "music.limit")
             b.sourceError->hint =
                 "give delays fewer distinct maxSeconds: round each up to one of a few shared "
-                "values, e.g. 0.01 or 0.05; one voice holds about 0.34 s of delay in all";
+                "values, e.g. 0.05, 0.5 or 2; one voice holds 8 s of delay in all";
         lua_pushliteral(L, "music source error");
         return lua_error(L);
     }

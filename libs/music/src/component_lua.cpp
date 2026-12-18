@@ -147,9 +147,10 @@ int processBuffers(lua_State* L) {
     }
     const std::size_t frames = in.shape->size();
     // Its delays get the lanes a voice of this component alone would, checked
-    // before anything is allocated for them.
+    // before anything is allocated for them. Nothing else shares them, so
+    // all its lines may be long (kDelayBufferSeconds), not only a voice's 8 s.
     if (!c.delays.empty())
-        if (auto ok = checkDelayLayout(c.delays); !ok)
+        if (auto ok = checkDelayLayout(c.delays, DelayUse::Buffer); !ok)
             return bufferError(L, ok.error().code.c_str(), c.name + ": " + ok.error().message,
                                ok.error().hint.c_str());
     const double rate = in.shape->rate;

@@ -692,11 +692,11 @@ class Parser {
         const auto limitAt = tok_.loc;
         if (tok_.kind != Tok::Number)
             fail(limitAt, "delay's maxSeconds must be a number literal",
-                 "write the longest delay in seconds, like 0.1, up to 0.25");
+                 "write the longest delay in seconds, like 0.1, up to 2");
         const double most = tok_.value;
         if (!(most > 0.0) || most > Component::kMaxDelaySeconds)
-            fail(limitAt, "delay's maxSeconds must be above 0 and at most 0.25",
-                 "write the longest delay in seconds, like 0.1, up to 0.25");
+            fail(limitAt, "delay's maxSeconds must be above 0 and at most 2",
+                 "write the longest delay in seconds, like 0.1, up to 2");
         advance();
         std::optional<Value> feedback;
         if (isPunct(",")) {

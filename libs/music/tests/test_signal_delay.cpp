@@ -111,7 +111,7 @@ void expectOnly(const std::vector<double>& got,
 }  // namespace
 
 TEST_CASE("signal delay: the generated text is canonical and holds only the maximum") {
-    for (double most : {0.05, 0.25, 0.1 + 0.2 - 0.25, 1e-05, 0.0001, 0.001, 0.125}) {
+    for (double most : {0.05, 0.25, 0.1 + 0.2 - 0.25, 1e-05, 0.0001, 0.001, 0.125, 1.5, 2.0}) {
         CAPTURE(most);
         const auto text = signalDelayText(most);
         const auto c = delayComponent(most);
@@ -130,7 +130,10 @@ TEST_CASE("signal delay: the generated text is canonical and holds only the maxi
           "    }\n"
           "};\n");
     // A component that delays by the largest allowed span still fits a voice.
-    CHECK(music::detail::checkDelayLayout(delayComponent(0.25).delays).ok());
+    CHECK(music::detail::checkDelayLayout(delayComponent(2.0).delays).ok());
+    // Texts the first release wrote (maxima up to 0.25) are unchanged.
+    CHECK(signalDelayText(0.25).find("delay(signal, seconds, 0.25, feedback)") !=
+          std::string::npos);
 }
 
 TEST_CASE("signal delay: the maximum is given, inferred from a constant, or 50 ms") {
@@ -139,6 +142,9 @@ TEST_CASE("signal delay: the maximum is given, inferred from a constant, or 50 m
     };
     CHECK(value(0.01, std::nullopt) == 0.01);
     CHECK(value(0.25, std::nullopt) == 0.25);
+    CHECK(value(2.0, std::nullopt) == 2.0);
+    CHECK(value(std::nullopt, 2.0) == 2.0);
+    CHECK(value(1.5, 2.0) == 2.0);
     CHECK(value(std::nullopt, std::nullopt) == 0.05);
     CHECK(value(0.0, std::nullopt) == 0.05);
     CHECK(value(-1.0, std::nullopt) == 0.05);
@@ -149,17 +155,17 @@ TEST_CASE("signal delay: the maximum is given, inferred from a constant, or 50 m
 
     const double inf = std::numeric_limits<double>::infinity();
     const double nan = std::numeric_limits<double>::quiet_NaN();
-    for (double bad : {0.0, -0.0, -0.1, 0.2500001, 0.3, 1e300, inf, -inf, nan}) {
+    for (double bad : {0.0, -0.0, -0.1, 2.0000001, 2.5, 1e300, inf, -inf, nan}) {
         CAPTURE(bad);
         const auto error = requireError(signalDelayMax(0.01, bad));
         CHECK(error.code == "music.arguments");
-        CHECK(error.message.find("maxSeconds must be above 0 and at most 0.25") !=
+        CHECK(error.message.find("maxSeconds must be above 0 and at most 2.0") !=
               std::string::npos);
         CHECK_FALSE(error.hint.empty());
     }
     CHECK(requireError(signalDelayMax(0.1, 0.05)).message.find("longer than its maxSeconds") !=
           std::string::npos);
-    CHECK(requireError(signalDelayMax(0.3, std::nullopt)).message.find("longer than 0.25") !=
+    CHECK(requireError(signalDelayMax(2.5, std::nullopt)).message.find("longer than 2.0") !=
           std::string::npos);
     CHECK(requireError(signalDelayMax(inf, std::nullopt)).code == "music.arguments");
     CHECK(requireError(signalDelayMax(nan, std::nullopt)).code == "music.arguments");
@@ -269,10 +275,14 @@ TEST_CASE("signal delay: stereo operands run one delay per side") {
 
 TEST_CASE("signal delay: bad maxima and operands are refused at the call") {
     Rig rig;
-    for (const std::string call : {"delay(saw(220), .01, 0, 0)", "delay(saw(220), .01, 0, -.1)",
-                                   "delay(saw(220), .01, 0, .3)", "delay(saw(220), .01, 0, 1/0)",
-                                   "delay(saw(220), .01, 0, 0/0)", "delay(saw(220), .1, 0, .05)",
-                                   "delay(saw(220), .3)", "delay(saw(220), 1/0)"}) {
+    for (const std::string call :
+         {"delay(saw(220), .01, 0, 0)", "delay(saw(220), .01, 0, -.1)",
+          "delay(saw(220), .01, 0, 2.5)", "delay(saw(220), .01, 0, 1/0)",
+          "delay(saw(220), .01, 0, 0/0)", "delay(saw(220), .1, 0, .05)", "delay(saw(220), 2.5)",
+          "delay(saw(220), 1/0)", "delay(saw(220), .01, {max = 2.5})",
+          "delay(saw(220), .1, {max = .05})", "delay(saw(220), .01, {max = 'long'})",
+          "delay(saw(220), .01, {feedback = 'x'})", "delay(saw(220), .01, {maximum = 1})",
+          "delay(saw(220), .01, {max = 1}, 1)", "delay(saw(220), .01, .5, {max = 1})"}) {
         const auto error = refused(rig, "local x = 1\nemit(" + call + ", 0, 1)");
         CAPTURE(call);
         CHECK(error.code == "music.arguments");
@@ -310,9 +320,9 @@ TEST_CASE("signal delay: equal maxima share one component, distinct ones are lim
     const auto error = refused(rig, distinct + "emit(d1, 0, 1)");
     CHECK(error.code == "music.limit");
     CHECK(error.hint.find("maxSeconds") != std::string::npos);
-    // The hint offers shared values a voice can hold, never 0.25 for all.
+    // The hint offers shared values a voice can hold and its 8 s in all.
     CHECK(error.hint.find("0.25") == std::string::npos);
-    CHECK(error.hint.find("0.34 s") != std::string::npos);
+    CHECK(error.hint.find("8 s") != std::string::npos);
     CHECK(error.path == "/source");
     REQUIRE(error.loc);
     CHECK(error.loc->line == 17);
@@ -320,30 +330,42 @@ TEST_CASE("signal delay: equal maxima share one component, distinct ones are lim
 
 TEST_CASE("signal delay: a voice's delays add up, per call and per stereo side") {
     Rig rig;
-    // Two lines of 0.15 s fit one voice (2 * 57601 samples at 384 kHz).
-    CHECK(rig.compile("emit(delay(saw(220), .15) + delay(saw(330), .15), 0, 1)").ok());
-    CHECK(rig.compile("emit(delay(stereo(saw(220), saw(330)), .15), 0, 1)").ok());
+    // Four lines of 2 s fit one voice (8 s, 3072000 samples at 384 kHz).
+    CHECK(rig.compile("emit(delay(saw(220), 2) + delay(saw(330), 2) + delay(saw(440), 2) + "
+                      "delay(saw(550), 2), 0, 1)")
+              .ok());
+    CHECK(rig.compile("emit(delay(stereo(saw(220), saw(330)), 2) + "
+                      "delay(stereo(saw(221), saw(331)), 2), 0, 1)")
+              .ok());
     const auto refusedAt = [&](const std::string& source, int at) {
         const auto error = refused(rig, source);
         CHECK(error.code == "music.limit");
         CHECK(error.path == "/source");
-        CHECK(error.message.find("samples per voice") != std::string::npos);
+        CHECK(error.message.find("at most 8.0 s fit") != std::string::npos);
         CHECK(error.hint.find("stereo side") != std::string::npos);
-        CHECK(error.hint.find("0.34 s") != std::string::npos);
+        CHECK(error.hint.find("8 s or less") != std::string::npos);
         REQUIRE(error.loc);
         CHECK(error.loc->line == at);
     };
-    // Each call is within 0.25 s; their sum is not. The refusal names the
+    // Each call is within 2 s; their sum is not. The refusal names the
     // delay that tips the voice over, not the first or the emit.
-    refusedAt("local a = delay(saw(220), .2)\nlocal b = delay(saw(330), .2)\n\nemit(a + b, 0, 1)",
-              2);
-    // A stereo operand runs one line per side: two lanes of 0.2 s.
-    refusedAt("local x = stereo(saw(220), saw(330))\nemit(delay(x, .2), 0, 1)", 2);
+    refusedAt(
+        "local a = delay(saw(220), 2) + delay(saw(221), 2)\n"
+        "local b = delay(saw(330), 2) + delay(saw(330), 1.5)\n"
+        "local c = delay(saw(440), .6)\n\nemit(a + b + c, 0, 1)",
+        3);
+    // A stereo operand runs one line per side: four lanes of 2 s, then one more.
+    refusedAt(
+        "local x = stereo(saw(220), saw(330))\nlocal y = delay(x, 2) + delay(x, 1.9, {max = 2})\n"
+        "emit(y + delay(x, .5), 0, 1)",
+        3);
     // A voice built by instrument() is refused the same way.
     refusedAt(
-        "local a = delay(saw(pitch), .25)\nlocal b = a + delay(saw(pitch), .1)\n"
-        "instrument('Too long', b, {gain = .3})",
-        2);
+        "local a = delay(saw(pitch), 2, {max = 2})\nlocal b = a + delay(saw(pitch), 1.9) + "
+        "delay(saw(pitch), 1.95, {max = 2}) + delay(saw(pitch), 1.99, {max = 2})\n"
+        "local c = b + delay(saw(pitch), .2)\n"
+        "instrument('Too long', c, {gain = .3})",
+        3);
     // Too many lanes: 65 calls of one shared maximum.
     std::string many = "local x = saw(220)\nlocal s = 0\n";
     for (int i = 0; i < 65; ++i)

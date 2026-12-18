@@ -962,8 +962,20 @@ std::size_t renderMemory(const Program& program) {
         echo = std::min(static_cast<std::size_t>(std::round(p.score.sampleRate * p.echoTime)),
                         static_cast<std::size_t>(std::max<std::int64_t>(p.score.frames, 0))) *
                sizeof(std::array<double, 2>);
+    // Each player (the caller and every helper) holds one note's delay
+    // memory, at most the largest voice's: up to 8 s of lines at the score's
+    // rate, so it is counted rather than assumed small.
+    std::size_t delays = 0;
+    for (const auto& voice : p.voices) {
+        const auto layout = delayLayout(p, voice);
+        if (!layout.empty())
+            delays = std::max(
+                delays, static_cast<std::size_t>(delayScratchBytes(layout, p.score.sampleRate)));
+    }
     // Assume the parallel path: whether helpers are free is not known yet.
-    return outputBytes(p) + echo + (canParallelize(p) ? scratchBudget(p) : 0);
+    const bool parallel = canParallelize(p);
+    return outputBytes(p) + echo + (parallel ? scratchBudget(p) : 0) +
+           delays * (parallel ? kMaxHelpers + 1 : 1);
 }
 
 Profile profileOf(const Program& program) { return program.plan_->profile; }

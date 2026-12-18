@@ -928,10 +928,11 @@ TEST_CASE("component: delay's arguments and limits are checked") {
     std::string nine;
     for (int i = 0; i < 9; ++i) nine += "delay(in, 0.01, 0.1) + ";
     const Case cases[] = {
-        {wrap("return delay(in, 0.1, 0);"), "above 0 and at most 0.25"},
-        {wrap("return delay(in, 0.1, 0.0);"), "above 0 and at most 0.25"},
-        {wrap("return delay(in, 0.1, 0.3);"), "above 0 and at most 0.25"},
-        {wrap("return delay(in, 0.1, 1e300);"), "above 0 and at most 0.25"},
+        {wrap("return delay(in, 0.1, 0);"), "above 0 and at most 2"},
+        {wrap("return delay(in, 0.1, 0.0);"), "above 0 and at most 2"},
+        {wrap("return delay(in, 0.1, 2.0000001);"), "above 0 and at most 2"},
+        {wrap("return delay(in, 0.1, 2.5);"), "above 0 and at most 2"},
+        {wrap("return delay(in, 0.1, 1e300);"), "above 0 and at most 2"},
         {wrap("return delay(in, 0.1, -0.1);"), "number literal"},
         {wrap("return delay(in, 0.1, in);"), "number literal"},
         {wrap("return delay(in, 0.1, 0.1 + 0.1);"), "expected ')'"},
@@ -953,6 +954,13 @@ TEST_CASE("component: delay's arguments and limits are checked") {
     for (int i = 0; i < 8; ++i) eight += "delay(in, 0.01, 0.25) + ";
     CHECK(parse(wrap("return " + eight + "in;")).delays.size() == 8);
     CHECK(parse(wrap("return delay(in, 0.1, 2.5e-1);")).delays[0] == 0.25);
+    // Up to 2 s per line, all eight at once in one component.
+    std::string longest;
+    for (int i = 0; i < 8; ++i) longest += "delay(in, 1.5, 2.0) + ";
+    const auto c = parse(wrap("return " + longest + "in;"));
+    CHECK(c.delays == std::vector<double>(8, 2.0));
+    CHECK(c.canonical.find("delay(in, 1.5, 2.0)") != std::string::npos);
+    CHECK(parse(c.canonical) == c);
 }
 
 TEST_CASE("component: delay counts against the instruction budget") {

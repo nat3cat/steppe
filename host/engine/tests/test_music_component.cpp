@@ -911,39 +911,144 @@ TEST_CASE("music component: delay maximums and voice layouts out of bounds are r
         auto made = k.keys(source);
         k.mute(made["track"], true);
     };
-    // A literal maximum of at most a quarter second, in a component and in Lua.
-    refused(clicked(echoing("Long", "delay(in, 0.1, 0.3)"), "Long(c)"), "music.component");
-    refused(clicked(echoing("Long", "delay(in, 0.1, 0.2500001)"), "Long(c)"), "music.component");
-    refused(clicked("", "delay(c, .1, 0, .3)"), "music.arguments");
+    // A literal maximum of at most two seconds, in a component and in Lua.
+    refused(clicked(echoing("Long", "delay(in, 0.1, 2.5)"), "Long(c)"), "music.component");
+    refused(clicked(echoing("Long", "delay(in, 0.1, 2.0000001)"), "Long(c)"), "music.component");
+    refused(clicked("", "delay(c, .1, 0, 2.5)"), "music.arguments");
+    refused(clicked("", "delay(c, .1, {max = 2.5})"), "music.arguments");
     CHECK(k.definitions() == 0);
-    accepted(clicked(echoing("Edge", "delay(in, 0.1, 0.25)"), "Edge(c)"));
-    accepted(clicked("", "delay(c, .1, 0, .25)"));
+    accepted(clicked(echoing("Edge", "delay(in, 0.1, 2.0)"), "Edge(c)"));
+    accepted(clicked("", "delay(c, .1, 0, 2)"));
 
-    // One voice's lines together hold at most 131072 samples at 384 kHz (64 MiB
-    // for 64 voices), about .341 s in all: any mix of maximums past .342 s is
-    // refused, whichever language declares them.
+    // One voice's lines together hold at most 8 s (3072000 samples at 384
+    // kHz): any mix of maximums past it is refused, whichever language
+    // declares them.
     const auto before = k.definitions();
-    refused(clicked(echoing("Pair", "delay(in, 0.1, 0.2) + delay(in, 0.1, 0.15)"), "Pair(c)"));
-    refused(clicked(echoing("Tail", "delay(in, 0.1, 0.1)"), "Tail(delay(c, .1, 0, .25))"));
-    refused(clicked("", "delay(c, .1, 0, .2) + delay(c, .09, 0, .2)"));
-    refused(clicked(echoing("Pair", "delay(in, 0.1, 0.09) + delay(in, 0.1, 0.09)"),
-                    "Pair(c) + delay(c, .08, 0, .09) + delay(c, .07, 0, .09)"));
+    refused(clicked(echoing("Four",
+                            "delay(in, 0.1, 2.0) + delay(in, 0.1, 2.0) + "
+                            "delay(in, 0.1, 2.0) + delay(in, 0.1, 2.0)"),
+                    "Four(c) + delay(c, .0005, 0, .001)"));
+    refused(clicked("",
+                    "delay(c, .1, 0, 2) + delay(c, .09, 0, 2) + delay(c, .08, 0, 2) + "
+                    "delay(c, .07, 0, 2) + delay(c, .06, 0, .5)"));
     CHECK(k.definitions() == before);
-    // .34 s in all still fits, split across both languages.
-    accepted(clicked(echoing("Fits", "delay(in, 0.1, 0.17)"), "Fits(delay(c, .1, 0, .17))"));
-    accepted(clicked(echoing("Pair", "delay(in, 0.1, 0.25) + delay(in, 0.05, 0.09)"), "Pair(c)"));
+    // 8 s in all still fits, split across both languages.
+    accepted(clicked(echoing("Pair", "delay(in, 0.1, 2.0) + delay(in, 0.05, 2.0)"),
+                     "Pair(delay(c, .1, 0, 2)) + delay(c, .2, {max = 2})"));
     // The bound is per voice: two voices may each come close to it.
     auto two = k.call("music.preview",
                       Value::object({{"source", kClick + "local c=click(velocity)\n"
-                                                         "local a=instrument('A',delay(c,.1,0,.25)"
+                                                         "local a=instrument('A',delay(c,.1,0,2)"
                                                          "*oneshot(.2),{gain=1})\n"
-                                                         "local b=instrument('B',delay(c,.2,0,.25)"
+                                                         "local b=instrument('B',delay(c,.2,0,2)"
                                                          "*oneshot(.2),{gain=1})\n"
                                                          "play(a,0,69,.1) play(b,0,69,.1)\n"},
                                      {"length", 2},
                                      {"preview", false},
                                      {"include_audio", false}}));
     CHECK(two.ok());
+}
+
+// The installed MusicVoice script of this studio that holds `needle`.
+std::string installedScript(Studio& k, std::string_view needle) {
+    std::string found;
+    for (const auto& entry : fs::recursive_directory_iterator(k.app->scriptDir()))
+        if (entry.is_regular_file() && entry.path().extension() == ".cpp") {
+            auto text = requireValue(readTextFile(entry.path()));
+            if (text.find(needle) != std::string::npos) found = std::move(text);
+        }
+    return found;
+}
+
+TEST_CASE("music component: long delay lines play live as in the score, from a per-voice pool") {
+    if (!fs::exists(kPlayer)) return;
+    // 3.5 s of maxima: past the first release's pool, so the instrument gets
+    // one buffer per voice for its 8 voices. The echoes themselves are short
+    // enough to hear inside the one-shot.
+    const std::string body = "delay(c, .05, .5, 2) + delay(c, .07, {max = 1.5})";
+    const auto source = clicked("", body, {0, .5, 1, 1.5}, {45, 69, 57, 69});
+    for (int rate : {48000, 96000}) {
+        CAPTURE(rate);
+        const auto second = static_cast<std::size_t>(rate);
+        Studio k(rate);
+        const auto hit = dryHit(k);
+        auto made = k.keys(source);
+        const auto script = installedScript(k, "struct DelayPool");
+        REQUIRE_FALSE(script.empty());
+        CHECK(script.find("Array<Buffer<double>, 8> memory;") != std::string::npos);
+        CHECK(script.find(".voices = 8};") != std::string::npos);
+        CHECK(squeezed(script).find("integer(\"Voices\",1,8,8)") != std::string::npos);
+        const auto played = k.mix("long");
+        REQUIRE(played[0].size() == second);
+
+        const auto length = static_cast<std::size_t>(.15 * rate);
+        const auto expected = plus(echoes(.05 * rate, .5, length), echoes(.07 * rate, 0, length));
+        CHECK(heardError(played, hit, expected) < 1e-6);
+        const auto quarter = second / 4;
+        for (std::size_t strike = 1; strike < 4; ++strike) {
+            CAPTURE(strike);
+            CHECK(furthest(played, strike * quarter, played, quarter) < 1e-6);
+        }
+        CHECK(furthest(played, 0, k.score(source), second) < 1e-5);
+
+        // A real Script Player instance in the callback plays the same.
+        DummyBackend backend{{.mode = DummyBackend::Mode::Manual, .captureFrames = 3 * 96000}};
+        REQUIRE(k.app->startEngine(backend,
+                                   {.sampleRate = static_cast<double>(rate), .blockSize = 128},
+                                   {.anticipative = false}));
+        k.run("transport.play");
+        backend.run(static_cast<std::int64_t>(second / 128 + 100));
+        const auto latency = k.app->engine()->outputLatency();
+        k.app->stopEngine();
+        CHECK(furthest(backend.capture().channels, latency, played, second) == 0);
+        k.mute(made["track"], true);
+    }
+}
+
+TEST_CASE("music component: a voice within the first release's delay bound keeps its pool") {
+    if (!fs::exists(kPlayer)) return;
+    Studio k;
+    k.keys(clicked("", "delay(c, .1, 0, .25) + delay(c, .05, 0, .09)"));
+    const auto script = installedScript(k, "struct DelayPool");
+    REQUIRE_FALSE(script.empty());
+    CHECK(script.find("Buffer<double> memory;") != std::string::npos);
+    CHECK(script.find("Array<Buffer<double>") == std::string::npos);
+    CHECK(script.find(".voices = 64};") != std::string::npos);
+}
+
+TEST_CASE("music component: a per-voice delay pool past the runtime's memory is refused, not dry") {
+    if (!fs::exists(kPlayer)) return;
+    // 8 s of lines for 64 voices at 384 kHz ask for about 1.57 GB: Script
+    // Player refuses the prepare and reports it rather than playing dry.
+    constexpr int kRate = 384000;
+    Studio k(kRate);
+    const std::string source =
+        kClick +
+        "local c=click(velocity)\n"
+        "local v=instrument('Velvet',(delay(c,.01,0,2)+delay(c,.02,0,2)+delay(c,.03,0,2)+"
+        "delay(c,.04,0,2))*oneshot(.2),{gain=1,voices=64})\n"
+        "play(v,0,69,.1,{velocity=1,gain=1})\n";
+    auto made = k.call("music.instrument", Value::object({{"source", source},
+                                                          {"target", "track"},
+                                                          {"instrument", "Velvet"},
+                                                          {"length", 2},
+                                                          {"copy_notes", true}}));
+    REQUIRE(made.ok());
+    const auto script = installedScript(k, "struct DelayPool");
+    CHECK(script.find("Array<Buffer<double>, 64> memory;") != std::string::npos);
+    DummyBackend backend{{.mode = DummyBackend::Mode::Manual, .captureFrames = kRate}};
+    REQUIRE(k.app->startEngine(backend, {.sampleRate = kRate, .blockSize = 128},
+                               {.anticipative = false}));
+    k.run("transport.play");
+    backend.run(64);
+    auto described = k.run("fx.describe", Value::object({{"fx", (*made)["fx"]}}));
+    k.app->stopEngine();
+    INFO(json::writeCompact(described));
+    bool memory = false;
+    for (const auto& p : described["problems"].asArray())
+        memory = memory || p.find("code")->asString() == "script.runtime.memory";
+    CHECK(memory);
+    CHECK(loudest(backend.capture().channels, 0, backend.capture().channels[0].size()) == 0);
 }
 
 TEST_CASE("music component: a delaying instrument file plays the same in another studio") {

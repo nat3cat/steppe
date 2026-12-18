@@ -27,10 +27,10 @@ struct Component {
     static constexpr int kMaxInstructions = 128;
     static constexpr int kMaxDepth = 32;  // nested parentheses, calls and signs
     static constexpr std::size_t kMaxName = 63;
-    static constexpr double kTiny = 1e-30;            // smaller state settles to zero
-    static constexpr int kMaxDelays = 8;              // delay() calls, one lane each
-    static constexpr double kMaxDelaySeconds = 0.25;  // largest maxSeconds literal
-    static constexpr double kMaxFeedback = 0.999;     // delay feedback is clamped to ±this
+    static constexpr double kTiny = 1e-30;           // smaller state settles to zero
+    static constexpr int kMaxDelays = 8;             // delay() calls, one lane each
+    static constexpr double kMaxDelaySeconds = 2.0;  // largest maxSeconds literal
+    static constexpr double kMaxFeedback = 0.999;    // delay feedback is clamped to ±this
 
     // Register file of one step. Each instruction writes its own register.
     static constexpr int kInputBase = 0;

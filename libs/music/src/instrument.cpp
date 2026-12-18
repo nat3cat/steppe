@@ -385,8 +385,10 @@ struct Writer {
         return {};
     }
 
-    // `pool` is delayPoolSource()'s text, or empty for a voice without delays.
-    string script(const Voice& voice, const Instrument& instrument, const string& pool) {
+    // `pool` is delayPoolSource()'s or delayLargePoolSource()'s text, or empty
+    // for a voice without delays. `slots` is the voice-limit knob's maximum:
+    // 64, or the large pool's slot count.
+    string script(const Voice& voice, const Instrument& instrument, const string& pool, int slots) {
         const auto& keyboard = instrument.keyboard;
         // Script Player requires distinct display names as well as distinct
         // keys. Preserve the musician's labels and the built-in patch keys.
@@ -455,7 +457,7 @@ struct Writer {
         // voice before the patch can dismiss a key outside its map.
         const auto voiceLimit = to_string(keyboard.voices);
         return params + R"dsp(    Param voiceLimit = integer()dsp" + label("Voices") +
-               R"dsp(, 1, 64, )dsp" + voiceLimit +
+               R"dsp(, 1, )dsp" + to_string(slots) + ", " + voiceLimit +
                R"dsp().help("Maximum simultaneous notes.");
     Param outputGain = continuous()dsp" +
                label("Output gain") + R"dsp(, 0, 1, )dsp" + real(keyboard.gain) + R"dsp()
@@ -794,21 +796,27 @@ string canonicalVoice(const Plan& plan, const Voice& voice, const Instrument& ou
 
 Result<Instrument> generate(const Plan& plan, const Voice& voice, std::string_view name,
                             int generator) {
-    // A voice that delays a signal gets one pool of delay memory, laid out
-    // per component use in node order. Refuse a layout the pool cannot hold
-    // before writing any text: there is no dry fallback.
-    const auto layout = delayLayout(plan, voice);
-    string pool;
-    if (!layout.empty()) {
-        if (auto ok = checkDelayLayout(layout); !ok) return Error(ok.error()).at("/source");
-        auto text = delayPoolSource(layout);
-        if (!text) return Error(text.error()).at("/source");
-        pool = std::move(*text);
-    }
     Instrument out;
     out.name = name;
     out.generator = generator;
     out.keyboard = plan.score.keyboards.at(out.name);
+    // A voice that delays a signal gets one pool of delay memory, laid out
+    // per component use in node order. Refuse a layout the pool cannot hold
+    // before writing any text: there is no dry fallback. A layout the first
+    // release admitted keeps its classic pool for 64 voices, byte for byte;
+    // a larger one gets a slot per voice the instrument plays at once, and
+    // the instrument then plays no more voices than that.
+    const auto layout = delayLayout(plan, voice);
+    string pool;
+    int slots = kDelayVoices;
+    if (!layout.empty()) {
+        if (auto ok = checkDelayLayout(layout); !ok) return Error(ok.error()).at("/source");
+        const bool classic = delayLayoutClassic(layout);
+        if (!classic) slots = std::clamp(out.keyboard.voices, 1, kDelayVoices);
+        auto text = classic ? delayPoolSource(layout) : delayLargePoolSource(layout, slots);
+        if (!text) return Error(text.error()).at("/source");
+        pool = std::move(*text);
+    }
     if (const auto keys = plan.score.instrumentKeys.find(out.name);
         keys != plan.score.instrumentKeys.end())
         out.mappedKeys = keys->second;
@@ -833,7 +841,8 @@ Result<Instrument> generate(const Plan& plan, const Voice& voice, std::string_vi
 struct MusicVoice : Instrument {
     static constexpr Info info = {.name = )dsp" +
                        literal(name) + ", .id = \"";
-    auto back = "\", .voices = 64};\n\n" + writer.script(voice, out, pool);
+    auto back =
+        "\", .voices = " + to_string(slots) + "};\n\n" + writer.script(voice, out, pool, slots);
     // One ID owns one editable voice.lua. Keep different vocabularies
     // distinct, without sending a single word of Lua into the DSP.
     if (const auto words = wordTable(plan.score, name); !words.empty())

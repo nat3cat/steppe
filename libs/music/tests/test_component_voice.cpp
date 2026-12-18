@@ -287,6 +287,47 @@ TEST_CASE("music component: the live script holds only generated names and reset
     CHECK(requireValue(music::instrument(rig.program(changed))).id != live.id);
 }
 
+TEST_CASE(
+    "music component delay: the live pool keeps classic voices and sizes long ones per voice") {
+    Rig rig;
+    const auto live = [&](const std::string& body, const std::string& options = "") {
+        return requireValue(music::instrument(
+            rig.program("local v = instrument('Echo', (" + body + ") * .3" + options + ")\n")));
+    };
+    // Within the first release's bound: one buffer for 64 voices, as before.
+    const auto classic = live("delay(saw(pitch), .1, .3, .25) + delay(saw(pitch), .05, 0, .09)");
+    CHECK(classic.source.find("        Buffer<double> memory;\n") != std::string::npos);
+    CHECK(classic.source.find("Array<Buffer<double>") == std::string::npos);
+    CHECK(classic.source.find(".voices = 64};") != std::string::npos);
+    CHECK(classic.source.find("\"Voices\", 1, 64, 8)") != std::string::npos);
+    CHECK(classic.source.find(*music::detail::delayPoolSource({0.25, 0.09})) != std::string::npos);
+
+    // Past it: one buffer per voice the instrument plays, and no more voices.
+    const auto large = live("delay(saw(pitch), .1, .3, 2) + delay(saw(pitch), .5, {max = 1.5})");
+    CHECK(large.source.find(*music::detail::delayLargePoolSource({2.0, 1.5}, 8)) !=
+          std::string::npos);
+    CHECK(large.source.find(".voices = 8};") != std::string::npos);
+    CHECK(large.source.find("\"Voices\", 1, 8, 8)") != std::string::npos);
+    CHECK(large.source.find("    void prepare() { delays.prepare(sampleRate()); }\n") !=
+          std::string::npos);
+    CHECK(large.source.find("        delays.start(v);\n") != std::string::npos);
+    const auto wide = live("delay(saw(pitch), .1, .3, 2) + delay(saw(pitch), .5, {max = 1.5})",
+                           ", {voices = 24}");
+    CHECK(wide.source.find("Array<Buffer<double>, 24> memory;") != std::string::npos);
+    CHECK(wide.source.find(".voices = 24};") != std::string::npos);
+    CHECK(wide.source.find("\"Voices\", 1, 24, 24)") != std::string::npos);
+    CHECK(wide.id != large.id);
+    // The full 8 s, 64 voices: generated; the runtime decides by rate.
+    const auto most = live(
+        "delay(saw(pitch), .1, 0, 2) + delay(saw(pitch), .2, 0, 2) + "
+        "delay(saw(pitch), .3, 0, 2) + delay(saw(pitch), .4, 0, 2)",
+        ", {voices = 64}");
+    CHECK(most.source.find("Array<Buffer<double>, 64> memory;") != std::string::npos);
+    // The same program builds the same text.
+    CHECK(live("delay(saw(pitch), .1, .3, 2) + delay(saw(pitch), .5, {max = 1.5})").source ==
+          large.source);
+}
+
 TEST_CASE("music component: a voice without one keeps its instrument ID") {
     Rig rig;
     const std::string plain = "local v = instrument('Plain', lowpass(saw(pitch), 900) * .3)\n";
@@ -673,21 +714,29 @@ TEST_CASE("music component delay: a voice's layout is the node-ordered concatena
 TEST_CASE("music component delay: invalid layouts are refused before any memory") {
     Rig rig;
     DataRig data;
-    // Two lanes of 0.25 s need 192002 samples at 384 kHz; 131072 fit.
-    const auto pair = data.error(kLong + "buffer.render(long(saw(220)) + long(saw(330)), 0.1)");
+    // Four lines of 2 s: a voice's 8 s in one use.
+    const std::string four =
+        "local four = component [[struct Four : Processor { double process(double in) { return "
+        "delay(in, 0.1, 2.0) + delay(in, 0.2, 2.0) + delay(in, 0.3, 2.0) + "
+        "delay(in, 0.4, 2.0); } };]]\n";
+    // Two uses need 16 s, counted as 6144000 samples at 384 kHz; 8 s fit.
+    const auto pair = data.error(four + "buffer.render(four(saw(220)) + four(saw(330)), 0.1)");
     CHECK(pair.code == "music.limit");
-    CHECK(pair.message.find("192002") != std::string::npos);
+    CHECK(pair.message.find("hold 16.0 s together") != std::string::npos);
     CHECK_FALSE(pair.hint.empty());
     CHECK(music::detail::liveBufferBytes() == 0);
-    // One lane fits.
-    CHECK(data.program(kLong + "report('n', #buffer.render(long(saw(220)), 0.1))")
+    // One use fits, and so does the first release's largest pair.
+    CHECK(data.program(four + "report('n', #buffer.render(four(saw(220)), 0.1))")
+              .score()
+              .events.empty());
+    CHECK(data.program(kLong + "report('n', #buffer.render(long(saw(220)) + long(saw(330)), 0.1))")
               .score()
               .events.empty());
 
     // A scored voice is refused at compilation, before anything plays.
-    const auto e = refused(rig, kLong + "emit(long(saw(220)) + long(saw(330)), 0, 1)");
+    const auto e = refused(rig, four + "emit(four(saw(220)) + four(saw(330)), 0, 1)");
     CHECK(e.code == "music.limit");
-    CHECK(e.message.find("192002") != std::string::npos);
+    CHECK(e.message.find("hold 16.0 s together") != std::string::npos);
 
     // More than 64 stages, however short.
     const std::string eight =
@@ -702,14 +751,40 @@ TEST_CASE("music component delay: invalid layouts are refused before any memory"
     CHECK(stages.message.find("72 delay stages") != std::string::npos);
     CHECK(music::detail::liveBufferBytes() == 0);
 
-    // Over buffers, a component's own lanes must fit one voice.
-    const auto twice = data.error(
-        "local two = component [[struct Two : Processor { double process(double in) { return "
-        "delay(in, 0.1, 0.25) + delay(in, 0.1, 0.25); } };]]\n"
-        "report('n', #two(buffer.ones(16)))");
-    CHECK(twice.code == "music.limit");
-    CHECK(twice.message.find("Two: ") != std::string::npos);
+    // Over buffers a component's own lanes may hold all its 16 s: nothing
+    // else shares them. In a voice the same component is refused.
+    const std::string sixteen =
+        "local all = component [[struct All : Processor { double process(double in) { return "
+        "delay(in, 2, 2.0) + delay(in, 1, 2.0) + delay(in, 0.5, 2.0) + delay(in, 0.25, 2.0) + "
+        "delay(in, 1.5, 2.0) + delay(in, 0.75, 2.0) + delay(in, 0.1, 2.0) + "
+        "delay(in, 0.2, 2.0); } };]]\n";
+    const auto over = data.program(sixteen +
+                                   "local x = buffer.zeros(96000):with_rate(4000)\n"
+                                   "local y = all(x)\nreport('n', #y, y:abs():max())");
+    CHECK(reported(over, "n") == std::vector<double>{96000, 0});
     CHECK(music::detail::liveBufferBytes() == 0);
+    const auto voiced = data.error(sixteen + "buffer.render(all(saw(220)), 0.01)");
+    CHECK(voiced.code == "music.limit");
+    CHECK(voiced.message.find("hold 16.0 s together") != std::string::npos);
+}
+
+TEST_CASE("music component delay: a two-second line rings exactly, over buffers and in a voice") {
+    DataRig rig;
+    // 1.5 s back with feedback 0.5, at 4 kHz: echoes at 6000, 12000, ...
+    const auto program = rig.program(R"(
+        local echo = component [[struct Echo : Processor { double process(double in) {
+            return delay(in, 1.5, 2.0, 0.5); } };]]
+        local x = buffer.array({1}):with_rate(4000):pad(0, 19999)
+        local y = echo(x)
+        report("at", y:sub(6001, 6001):max(), y:sub(12001, 12001):max(),
+               y:sub(18001, 18001):max(), y:abs():sum())
+        -- delay() itself takes the same 2 s and the named options.
+        local z = buffer.render(delay(saw(220), 1.5, {feedback = 0.5, max = 2}), 1.6)
+        local w = buffer.render(delay(saw(220), 1.5, 0.5, 2), 1.6)
+        report("same", (z - w):abs():max(), z:abs():max() > 0.1 and 1 or 0)
+    )");
+    CHECK(reported(program, "at") == std::vector<double>{1.0, 0.5, 0.25, 1.75});
+    CHECK(reported(program, "same") == std::vector<double>{0, 1});
 }
 
 TEST_CASE("music component delay: work and memory charge each delay") {
