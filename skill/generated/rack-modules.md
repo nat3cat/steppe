@@ -152,6 +152,7 @@ A plug-in in the patch: audio through it, notes from pitch and gate cables.
   - `pitch` pitch: Each voice's note, in octaves from C4: a gate's rise plays it.
   - `gate` gate: A note per voice while high.
   - `velocity` unipolar (unpatched 0.8): Each voice's velocity at its gate's rise, 0 to 1.
+  - `pressure` unipolar: Each voice's pressure while its gate is high, 0 to 1.
 - Out:
   - `out_l` audio: The plug-in's left output.
   - `out_r` audio: Its right output.

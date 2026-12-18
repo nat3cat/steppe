@@ -1543,7 +1543,7 @@ q = nil
 ---@field include_source? boolean Return the complete program after any patch. (default: false)
 ---@field outline? boolean List the first 1024 strikes and first 1024 MIDI controls separately, or sample the underlying automation lane at 257 beats. (default: false)
 ---@field at? number Trace notes or inspect a curve at this item-relative beat.
----@field profile? "interactive"|"background"|"extended" Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. Writes always use interactive.
+---@field profile? "interactive"|"background"|"extended" Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. A write job can use the same profile.
 ---@field job? boolean (default: false)
 
 ---@class Steppe.music_collect_args
@@ -1598,6 +1598,7 @@ q = nil
 ---@field input? string Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument.
 ---@field instrument? string The voice name. Omit for a single named instrument.
 ---@field target? string (default: "source")
+---@field rack? string With target rack, the rack that receives the instrument id, e.g. "rk_1".
 ---@field path? string With target=file, create this new absolute .instrument path. A sampling voice includes the complete selected recording interval.
 ---@field copy_notes? boolean With target track, copy the voice's notes and per-strike knob turns to the piano roll. (default: false)
 ---@field position? number Start in quarter beats.
@@ -1645,6 +1646,15 @@ q = nil
 ---@field first? integer Row to start at, counting from 1. Pass next to continue. (default: 1)
 ---@field limit? integer (default: 32)
 
+---@class Steppe.music_module_args
+---@field source? string
+---@field library? string A saved music program's name.
+---@field export? string The module() declaration's name; optional with one export.
+---@field name? string Library name: lower case, digits, '_' or '-'.
+---@field id? string ModuleInfo.id, a reverse-DNS name.
+---@field dry_run? boolean (default: false)
+---@field include_source? boolean (default: false)
+
 ---@class Steppe.music_preview_args
 ---@field source? string Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)
 ---@field patch? table[] Non-overlapping changes to the original program. Preserve compatible control settings.
@@ -1689,7 +1699,7 @@ q = nil
 ---@field include_audio? boolean
 ---@field loop? boolean Repeat an in-memory audition until stopped or replaced. (default: false)
 ---@field play? boolean Audition in memory on the running device. No file or inline data. (default: false)
----@field profile? "interactive"|"background"|"extended" Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. Writes always use interactive.
+---@field profile? "interactive"|"background"|"extended" Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. A write job can use the same profile.
 ---@field job? boolean (default: false)
 
 ---@class Steppe.music_revise_args
@@ -1759,12 +1769,14 @@ q = nil
 ---@field new_track? boolean Use a new channel for this performance. (default: false)
 ---@field track? string a channel for a new performance id, e.g. "tr_1".
 ---@field name? string
+---@field rack? string Notes for this Notes module (mo_N), or a rack (rk_N) with one: on its source channel, its rack's channel, or a new channel routed into it.
 ---@field position? number Start in quarter beats.
 ---@field bar? integer Start bar, from 1.
 ---@field length? number Quarter beats including tails, default 4.
 ---@field seed? integer Default 1.
 ---@field controls? table<string, number> Values by control name.
 ---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
+---@field profile? "interactive"|"background"|"extended" Limits for a job (default interactive, or for item the take's saved profile). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. The take records it and regenerates under it.
 ---@field job? boolean (default: false)
 
 ---@class Steppe.plugin_describe_args
@@ -1824,6 +1836,12 @@ q = nil
 ---@field job? string the background scan (wait: false)
 ---@field warnings? table[]
 
+---@class Steppe.project_collect_args
+---@field dry_run? boolean Check without writing. Set false with expect_hash to collect exactly the approved plan. (default: true)
+---@field expect_hash? string The plan_hash from a successful check of this project.
+---@field include_recordings? boolean Permit copying complete bound recordings into new instrument files. (default: false)
+---@field job? boolean Run file, voice and media checks in a cancellable job. (default: false)
+
 ---@class Steppe.project_get_result
 ---@field name string
 ---@field path string
@@ -1839,6 +1857,13 @@ q = nil
 ---@field autosave_available boolean
 ---@field recoverable_sessions integer Unsaved projects earlier runs left behind (project.recoverable lists them)
 ---@field warnings? table[]
+
+---@class Steppe.project_media_collect_args
+---@field dry_run? boolean Check without writing. Set false with expect_hash to copy and relink exactly the approved plan. (default: true)
+---@field expect_hash? string The plan_hash from a successful check of this project.
+
+---@class Steppe.project_media_collect_commit_args
+---@field links table[]
 
 ---@class Steppe.project_new_args
 ---@field name? string
@@ -1975,8 +2000,9 @@ q = nil
 ---@class Steppe.rack_capture_args
 ---@field async? boolean (default: false)
 ---@field rack string Rack id
----@field pitch string an output port
----@field gate string an output port
+---@field pitch? string an output port
+---@field gate? string an output port
+---@field port? string an output port
 ---@field velocity? string an output port
 ---@field track string Track id
 ---@field beats? number
@@ -1993,6 +2019,15 @@ q = nil
 ---@field at number
 ---@field beats number
 ---@field voices integer
+---@field warnings string[]
+
+---@class Steppe.rack_capture_signal_commit_args
+---@field track string
+---@field media table
+---@field name string
+---@field signal string
+---@field at number
+---@field peak number
 ---@field warnings string[]
 
 ---@class Steppe.rack_get_args
@@ -3327,6 +3362,7 @@ q = nil
 ---@field get fun(args?: Steppe.music_get_args): table Read the source of a take or automation item without running it.
 ---@field instrument fun(args?: Steppe.music_instrument_args): table Turn one named voice into a playable, polyphonic DSP instrument.
 ---@field list fun(args?: Steppe.music_list_args): table Find scores on active takes and automation items without running them.
+---@field module fun(args?: Steppe.music_module_args): table Install a music program's module() export as a custom rack module.
 ---@field preview fun(args?: Steppe.music_preview_args): table Hear a Lua music score before editing, with inline audio.
 ---@field revise fun(args: Steppe.music_revise_args): table Check a change across scores or apply it in one undo step.
 ---@field trace fun(args?: Steppe.music_trace_args): table Inspect the sound path, source lines and levels inside one note.
@@ -3354,6 +3390,7 @@ q = nil
 ---@field scan fun(args?: Steppe.plugin_scan_args): Steppe.plugin_scan_result Rescan configured plugin paths and return the available plugins.
 
 ---@class Steppe.project
+---@field collect fun(args?: Steppe.project_collect_args): table Check and gather what the project needs to open in another studio.
 ---@field get fun(): Steppe.project_get_result Show the project: name, rate, tempo, meter, file, version and branch.
 ---@field new fun(args?: Steppe.project_new_args): Steppe.project_new_result Start a new, empty project (replaces the current one and its history).
 ---@field open fun(args?: Steppe.project_open_args): Steppe.project_open_result Open a project file and its branches (replaces the current project).
@@ -3362,6 +3399,12 @@ q = nil
 ---@field recoverable fun(): Steppe.project_recoverable_result List recordings and unsaved projects a crash left behind.
 ---@field save fun(args?: Steppe.project_save_args): Steppe.project_save_result Save the project (canonical JSON) to its file or a new path.
 ---@field set fun(args?: Steppe.project_set_args): Steppe.project_set_result Set project name, notes, console summing, pan law, timebase or timecode.
+
+---@class Steppe.project.media
+---@field collect fun(args?: Steppe.project_media_collect_args): table Copy recordings outside the project into it and relink them, with undo.
+
+---@class Steppe.project.media.collect
+---@field commit fun(args: Steppe.project_media_collect_commit_args): table Relink sources to their copies in the project's media folder.
 
 ---@class Steppe.project.recoverable
 ---@field delete fun(args: Steppe.project_recoverable_delete_args): Steppe.project_recoverable_delete_result Delete an unsaved project a crash left behind, with its recordings.
@@ -3375,7 +3418,7 @@ q = nil
 ---@class Steppe.rack
 ---@field add fun(args?: Steppe.rack_add_args): table Add a modular rack on a channel, its Out the input.
 ---@field arrange fun(args: Steppe.rack_arrange_args): table Lay out a rack's modules by signal flow.
----@field capture fun(args: Steppe.rack_capture_args): table Record a rack's pitch and gate as notes in a MIDI item on a track.
+---@field capture fun(args: Steppe.rack_capture_args): table Record a rack's notes as a MIDI item, or a port's samples as an audio item.
 ---@field get fun(args: Steppe.rack_get_args): table A rack's modules with their changed knobs, cables, Outs and problems.
 ---@field levels fun(args: Steppe.rack_levels_args): table Read every module output's linear peak, without subscribing to telemetry.
 ---@field list fun(): table List racks: home channels, module counts, Outs.
@@ -3387,6 +3430,9 @@ q = nil
 
 ---@class Steppe.rack.capture
 ---@field commit fun(args: Steppe.rack_capture_commit_args): table Attach a rack capture's rendered MIDI notes.
+
+---@class Steppe.rack.capture.signal
+---@field commit fun(args: Steppe.rack_capture_signal_commit_args): table Attach a rack capture's rendered port samples as an audio item.
 
 ---@class Steppe.rack.preset
 ---@field delete fun(args: Steppe.rack_preset_delete_args): table Delete a saved rack preset.

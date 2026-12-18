@@ -43,7 +43,7 @@ WASAPI/ASIO/WinMM, Win32).
   `plugins/`, `modules/`, and plugin-linked libraries are MIT, enforced by
   `license-check`.
 - **Session, history & branching** (`docs/specs/session-model.md`, ADR-0008,
-  ADR-0076, ADR-0110). Immutable versioned model (`supple.project/2.27`,
+  ADR-0076, ADR-0110). Immutable versioned model (`supple.project/2.28`,
   migrating 1.x+), copy-on-write session drafts, sparse saved history,
   per-branch undo, diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches, and crash recovery of
@@ -104,6 +104,12 @@ WASAPI/ASIO/WinMM, Win32).
   checks what travels, including whole recordings. `music.collect` carries
   original instruments with the project. `music.bring` installs them for
   all branches, including frozen players, without editing the song.
+  `project.collect` checks a whole project across branch heads (instruments,
+  rack module sources, DSP scripts, media, other plug-ins), writes only the
+  approved copies and lists whatever cannot travel in the folder.
+  `project.media.collect` copies the current branch's recordings from outside the
+  folder into its media folder and relinks them in one undoable step. The originals
+  and other branches are not changed.
   Open a generated instrument
   with its current settings through **Code…** in the FX window or MCP.
   Revise that instance in place with undo, preserving the track's MIDI,
@@ -126,10 +132,10 @@ WASAPI/ASIO/WinMM, Win32).
   with `harmonics` on any key. The portable voice keeps the weights.
   Read each harmonic in `music.trace` and try new levels on the whole
   note. A checked patch can change several written weights together.
-  A `music.check` or `music.preview` job can choose the `background` or
+  A `music.check`, `music.preview` or `music.write` job can choose the `background` or
   `extended` profile for larger Lua, render and buffer budgets and, with
-  `extended`, items of up to 300 s at up to 192 kHz. Writes and revisions
-  keep the interactive limits. Whole-score renders add notes in parallel in
+  `extended`, items of up to 300 s at up to 192 kHz. Revisions keep the saved
+  profile (ADR-0154). Whole-score renders add notes in parallel in
   score order, bit for bit the single-thread result.
   [Numerical buffers](skill/guides/music-buffers.md) let scores build
   waveforms, edit spectra, convolve and resample recordings. Capture a
@@ -141,6 +147,11 @@ WASAPI/ASIO/WinMM, Win32).
   `component [[...]]` declares a small per-sample processor in a
   straight-line C++ subset ([spec](docs/specs/music-components.md)) and
   uses it like any signal in a voice, with fresh state on every strike.
+  `music.module` installs a checked processor as a polyphonic rack module.
+  [Ripple Loom](docs/demos/ripple-loom/) plays a voice directly in a rack,
+  then answers its captured MIDI and CV with a score. The editor also writes
+  MIDI to a rack’s Notes module. [Grains](docs/demos/grains/) exercises
+  cubic reads and streamed mixing and spectral synthesis against NumPy.
   [Threadwood](docs/demos/threadwood/) uses fractional delays for a plucked
   string and three open strings that ring in sympathy. The same
   [delay lines](docs/specs/music-delay.md) work in Lua signal expressions,
@@ -223,7 +234,10 @@ WASAPI/ASIO/WinMM, Win32).
   ADR-0064, ADR-0096). Per-track and standalone racks with stock DSP, MIDI,
   utility, and hosted CLAP/VST3 modules, rack window, and modulation from rack
   signals, LFOs, envelopes, or sidechains to strip, send, take FX, clip FX,
-  and plug-in parameters.
+  and plug-in parameters. A Plugin module with `per_voice` plays each voice
+  as its own CLAP note: pitch glides, pressure and per-note cables
+  (`docs/specs/music-rack-voices.md`); its pressure inlet works by key
+  without it.
 - **Sync, recording & hardware MIDI** (`docs/specs/sync.md`, ADR-0069 to
   ADR-0073, ADR-0080, ADR-0082, ADR-0111). Project timecode, MIDI clock/SPP,
   MTC, and LTC chase I/O, hardware MIDI routing grid, and MIDI learn.
@@ -249,6 +263,8 @@ WASAPI/ASIO/WinMM, Win32).
   cymbal engine and a remappable 35-articulation `CLAP_EXT_NOTE_NAME` MIDI map
   exposed as live `note_names`. Compiler-analyzed audio reset routines restore
   mutable state and zero empty delay buffers without storing empty payloads.
+  Generated per-slot music delay memory is not cleared on reset (lane ages
+  hide it, ADR-0155); the classic music pool still clears up to 64 MiB.
   Built-in C++20-subset DSP JIT provides crossfaded hot reload, `dsp_test`,
   `dsp_preview` (EGL/Metal/WGL), and `dsp_export` (CLAP binary or standalone
   C++ source for CLAP, VST3, and AU, reusing unchanged framework objects
@@ -277,8 +293,9 @@ WASAPI/ASIO/WinMM, Win32).
   instrument includes its recording and must fit in 64 MiB. A component
   has no branches, loops or arrays, and a program may declare at most 16
   distinct components from 256 KiB of checked text. One delay can hold
-  up to 0.25 s. The per-voice pool holds about 0.34 s across all lanes,
-  including the two sides of a stereo pair.
+  up to 2 s. A voice has 8 s across all lanes including stereo pairs.
+  A component processing a buffer may use 16 s. Large live pools scale
+  with the voice count and rate, subject to Script Player’s 1 GiB cap.
 
 - **Paste and merge.** Replaying a versioned paste needs the retained
   clipboard version and its recorded bindings. If the version expired or

@@ -140,9 +140,9 @@ Result:
 
 ## `rack.capture@1`
 
-Record a rack's pitch and gate as notes in a MIDI item on a track.
+Record a rack's notes as a MIDI item, or a port's samples as an audio item.
 
-Renders the project offline from from_beat (default 0) for beats (default 16, at most 1024) and writes the notes that the pitch and gate outputs ("mo_N.<output>", poly: a note per voice) play as a MIDI item on track at at (default from_beat): a gate's rise starts a note at the pitch then (round(60 + 12 x pitch)), its fall ends it. velocity: an output (0..1) read at each rise; default 96. quantize: a grid in beats (0.25 = sixteenths) for starts and lengths. notes: notation the rack's Notes modules play, as rack.probe takes it. The rack is not changed; edit the notes with midi.edit, or play them through any instrument. async:true returns {job}; rendering uses a snapshot, cancellation leaves the project unchanged, and completion adds one undo step. A changed rack graph or automation, destination type/frozen state or overlapping items, timing, or project fails with rack.capture_stale; submit again. Destination fader moves and unrelated item edits are allowed. Notes MIDI and incoming In routes are snapshotted.
+Renders the project offline from from_beat (default 0) for beats (default 16, at most 1024) and writes the notes that the pitch and gate outputs ("mo_N.<output>", poly: a note per voice) play as a MIDI item on track at at (default from_beat): a gate's rise starts a note at the pitch then (round(60 + 12 x pitch)), its fall ends it. velocity: an output (0..1) read at each rise; default 96. quantize: a grid in beats (0.25 = sixteenths) for starts and lengths. Or port (instead of pitch and gate): any output, audio or CV, recorded sample for sample at the project rate, as heard at unity playrate (a poly cable's voices summed) into a mono 32-bit float WAV and an audio item placed on the sample grid, ready for music input and buffer.input; at most 12000000 frames. notes: notation the rack's Notes modules play, as rack.probe takes it. The rack is not changed; edit the notes with midi.edit, or play them through any instrument. async:true returns {job}; rendering uses a snapshot, cancellation leaves the project unchanged, and completion adds one undo step. A changed rack graph or automation, destination type/frozen state or overlapping items, timing, or project fails with rack.capture_stale; submit again. Destination fader moves and unrelated item edits are allowed. Notes MIDI and incoming In routes are snapshotted.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -154,6 +154,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `rack` | string |  |  |  | Rack id |
 | `pitch` | string |  |  |  | an output port |
 | `gate` | string |  |  |  | an output port |
+| `port` | string |  |  |  | an output port |
 | `velocity` | string |  |  |  | an output port |
 | `track` | string |  |  |  | Track id |
 | `beats` | number |  | 0.25..1024.0 |  |  |
@@ -175,6 +176,10 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `rack.unknown`: no such rack Hint: rack.list
 - `rack.port`: not an output of a module in the rack Hint: rack.get lists them
 - `rack.capture`: the render is too long Hint: capture at most 600 seconds
+- `rack.capture_ports`: neither port nor pitch and gate, or both Hint: give port alone, or pitch and gate
+- `rack.capture_size`: a port capture over 12000000 frames Hint: capture fewer beats, in several parts
+- `rack.capture_signal`: the port carried a non-finite value Hint: repair the patch feeding the port
+- `rack.capture_media`: the capture's file could not be written or has changed Hint: check the media folder, or capture again
 - `rack.capture_stale`: capture target changed during rendering Hint: submit rack.capture again for the current rack, track and position
 
 ### Examples
@@ -204,6 +209,37 @@ Result:
   "length": 4.0,
   "notes": 3,
   "voices": 3
+}
+
+```
+
+**Record the rack's Out signal as an audio item for buffer.input** (`song_with_rack_preset`)
+
+```json
+{
+  "rack": "rk_1",
+  "port": "mo_2.gate",
+  "track": "tr_2",
+  "beats": 4,
+  "notes": "voice v; 1: C4:h r:h"
+}
+
+```
+
+Result:
+
+```json
+{
+  "item": "<any>",
+  "take": "<any>",
+  "source": "<any>",
+  "position": 0.0,
+  "length": "<any>",
+  "signal": "gate",
+  "frames": "<any>",
+  "sample_rate": "<any>",
+  "channels": 1,
+  "peak": 1.0
 }
 
 ```

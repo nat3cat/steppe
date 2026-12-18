@@ -161,12 +161,12 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `include_source` | boolean |  |  | false | Return the complete program after any patch. |
 | `outline` | boolean |  |  | false | List the first 1024 strikes and first 1024 MIDI controls separately, or sample the underlying automation lane at 257 beats. |
 | `at` | number |  | 0.0.. |  | Trace notes or inspect a curve at this item-relative beat. |
-| `profile` | string |  |  |  | Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. Writes always use interactive. One of: interactive, background, extended. |
+| `profile` | string |  |  |  | Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. A write job can use the same profile. One of: interactive, background, extended. |
 | `job` | boolean |  |  | false |  |
 
 ### Result
 
-The result schema is 38 KB, so this lists each of its 2 shapes' top-level fields. Every nested field: [`music.check@1` in `music.results.md`](music.results.md#musiccheck1). The exact JSON Schema: `registry.describe {command: "music.check@1"}` or `registry --markdown`.
+The result schema is 39 KB, so this lists each of its 2 shapes' top-level fields. Every nested field: [`music.check@1` in `music.results.md`](music.results.md#musiccheck1). The exact JSON Schema: `registry.describe {command: "music.check@1"}` or `registry --markdown`.
 
 Shape 1 of 2: **`music_check`** (object). Synchronous result. With job true the reply is {job}; job.get returns this.
 
@@ -225,6 +225,9 @@ Shape 1 of 2: **`music_check`** (object). Synchronous result. With job true the 
 | `renderable` | boolean | yes | Fits the interactive limits for audio rendering. |
 | `profile` | string |  | A background or extended check's profile. |
 | `refusal` | object |  | With profile, why an interactive write refuses an unrenderable score. |
+| `profile_renderable` | boolean |  | With profile, whether a write job under that profile renders the score. |
+| `profile_render_budget` | integer |  | With profile, the work that profile allows a render. |
+| `profile_refusal` | object |  | With profile, why a write under it refuses an unrenderable score. |
 | `voice_costs` | array of object | yes | Most expensive voices first, at most 32. |
 
 Shape 2 of 2: **`music_job`** (object). With job true. Follow it with job.get for the result.
@@ -456,7 +459,7 @@ Result:
 
 Turn one named voice into a playable, polyphonic DSP instrument.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. target source (default) returns checked DSP text. library installs a distinct script without replacing edits. track also adds a new channel with this instrument. fx revises that channel in one undo step. Pass fx and fx_hash from music.check. Patch its current voice or give source with the desired settings. Connected parameters must keep their name, key and range. copy_notes adds editable MIDI on a new track, folding gain into velocity. Each note keeps its knob turns. The channel and notes undo together. The library script stays. Only connected knobs become parameters. The player keeps by_key maps, formant, harmonics, resonate, travel, wrap and stereo signals. A formant band costs 16 nodes per channel. A harmonic series costs 2 plus half its length rounded up. cycle captures weights in the voice. Only sample needs the original recording. Nonzero sample offsets cannot be copied as MIDI. Echo, room and event pans stay in the original score. Track creation requires Script Player. A voice reading sample() reports requires_material. Installation saves the selected interval beside the script and returns its local path in properties.material. A new track stores sample_input in the patch. Pass it as input to borrow the recording independently. file creates a portable instrument at path, including the selected recording when sampled, with no library or project edit. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. target source (default) returns checked DSP text. library installs a distinct script without replacing edits. track also adds a new channel with this instrument. rack adds a plugin module playing the named instrument to rack, returning its ports and the cable ends of its knobs, in one undo step. fx revises that channel or rack module in one undo step. Pass fx and fx_hash from music.check. Patch its current voice or give source with the desired settings. Connected parameters must keep their name, key and range. copy_notes adds editable MIDI on a new track, folding gain into velocity. Each note keeps its knob turns. The channel and notes undo together. The library script stays. Only connected knobs become parameters. The player keeps by_key maps, formant, harmonics, resonate, travel, wrap and stereo signals. A formant band costs 16 nodes per channel. A harmonic series costs 2 plus half its length rounded up. cycle captures weights in the voice. Only sample needs the original recording. Nonzero sample offsets cannot be copied as MIDI. Echo, room and event pans stay in the original score. Track creation requires Script Player. A voice reading sample() reports requires_material. Installation saves the selected interval beside the script and returns its local path in properties.material. A new track stores sample_input in the patch. Pass it as input to borrow the recording independently. file creates a portable instrument at path, including the selected recording when sampled, with no library or project edit. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -483,7 +486,8 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `expect_input_hash` | string |  |  |  | input.range_hash from music.check to guard the selected samples |
 | `input` | string |  |  |  | Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument. |
 | `instrument` | string |  |  |  | The voice name. Omit for a single named instrument. |
-| `target` | string |  |  | "source" | Matches `^(source\|library\|track\|file\|fx)$`. |
+| `target` | string |  |  | "source" | Matches `^(source\|library\|track\|file\|fx\|rack)$`. |
+| `rack` | string |  |  |  | With target rack, the rack that receives the instrument id, e.g. "rk_1". |
 | `path` | string |  |  |  | With target=file, create this new absolute .instrument path. A sampling voice includes the complete selected recording interval. |
 | `copy_notes` | boolean |  |  | false | With target track, copy the voice's notes and per-strike knob turns to the piano roll. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
@@ -707,6 +711,68 @@ Result:
 
 ```
 
+## `music.module@1`
+
+Install a music program's module() export as a custom rack module.
+
+source (a music program) or library (a saved one's name). Use a standalone program without a recording or MIDI part. A module('Name', component, {inputs = {x = 'audio', heat = 'cv'}, output = 'audio'}) declaration in it only marks an export, and only this command installs one. export picks a declaration by name (needed when there are several). The component becomes a poly module: one port per process() input and one output, each up to 16 channels, each channel with its own state. It is written into the module library as module.write does (name: its library name, default the export's in lower case, or the name it was installed under before; id: default <vendor>.music-module.<name>), so module.add takes its id and racks playing it are rebuilt. Installing again replaces the module with the same id. dry_run checks and compiles it and returns its source, saving nothing.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `source` | string |  |  |  |  |
+| `library` | string |  |  |  | A saved music program's name. |
+| `export` | string |  |  |  | The module() declaration's name; optional with one export. |
+| `name` | string |  |  |  | Library name: lower case, digits, '_' or '-'. |
+| `id` | string |  |  |  | ModuleInfo.id, a reverse-DNS name. |
+| `dry_run` | boolean |  |  | false |  |
+| `include_source` | boolean |  |  | false |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `music.module`: no such export, a refused declaration, a bad id or a taken name Hint: the message names what to change
+- `module.id_taken`: a built-in or another library module has the id Hint: give id your own reverse-DNS name
+- `module.name`: not a library name Hint: lower case, digits, '_' or '-'
+
+### Examples
+
+**Install a saturator component as a rack module** (`empty`)
+
+```json
+{
+  "source": "local clay = component [[\nstruct Clay : Processor {\n    double y = 0;\n    double process(double x, double heat) {\n        y += 0.1 * (tanh((1 + 4 * heat) * x) - y);\n        return y;\n    }\n};]]\nmodule('Clay', clay, {inputs = {x = 'audio', heat = 'cv'}, output = 'audio'})\n"
+}
+
+```
+
+Result:
+
+```json
+{
+  "name": "clay",
+  "path": "<any>",
+  "ok": true,
+  "diagnostics": [],
+  "type": "<any>",
+  "reloaded": 0,
+  "export": "Clay",
+  "id": "<any>",
+  "ports": "<any>",
+  "installed": true
+}
+
+```
+
 ## `music.preview@1`
 
 Hear a Lua music score before editing, with inline audio.
@@ -769,7 +835,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `include_audio` | boolean |  |  |  |  |
 | `loop` | boolean |  |  | false | Repeat an in-memory audition until stopped or replaced. |
 | `play` | boolean |  |  | false | Audition in memory on the running device. No file or inline data. |
-| `profile` | string |  |  |  | Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. Writes always use interactive. One of: interactive, background, extended. |
+| `profile` | string |  |  |  | Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. A write job can use the same profile. One of: interactive, background, extended. |
 | `job` | boolean |  |  | false |  |
 
 ### Result
@@ -894,7 +960,7 @@ Result:
 
 Check a change across scores or apply it in one undo step.
 
-Pass explicit scores and guards from music.list. Give patch, controls, refresh_part or refresh_input. By default check all rows and inspect ready, before, after and any error in scores. With dry_run=false render and attach every take and drawing together. A stale score, change of output kind, lost adjusted control or MIDI conflict stops the whole edit. MIDI always keeps the player's edits. Earlier takes remain available. For large edits use job=true. A write counts scores still reading an earlier version of a revised item in pending_answers. No automatic updates or links are created.
+Pass explicit scores and guards from music.list. Give patch, controls, refresh_part or refresh_input. By default check all rows and inspect ready, before, after and any error in scores. With dry_run=false render and attach every take and drawing together. A stale score, change of output kind, lost adjusted control or MIDI conflict stops the whole edit. MIDI always keeps the player's edits. Earlier takes remain available. For large edits use job=true. Each score keeps the profile its take was written under. A background or extended score needs job=true. A write counts scores still reading an earlier version of a revised item in pending_answers. No automatic updates or links are created.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -1105,7 +1171,7 @@ Result:
 
 Generate an audio or MIDI item, or another take on a music item.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. Give track for a new item, new_track true to make its channel too, or item for another take. Earlier takes and their FX stay available. One undo step. Audio uses a stereo float WAV. note() creates editable MIDI and needs a track instrument for playback. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. For a generated MIDI item, edits=keep carries the player's notes and entire changed controller lanes. midi_lanes shows the owner of each lane. Return individual lanes to the program with code_lanes. A conflict stops the operation. The default, leave, keeps edits on the earlier take. Pass its midi_hash as expect_midi_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. Give track for a new item, new_track true to make its channel too, or item for another take. Earlier takes and their FX stay available. One undo step. Audio uses a stereo float WAV. note() creates editable MIDI and needs a track instrument for playback, or give rack to write for its Notes module. If needed this creates a routed channel in the same undo step. A job may set profile background or extended for larger scores. Check profile_renderable first. The take records its profile and a later write of the item keeps it. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. For a generated MIDI item, edits=keep carries the player's notes and entire changed controller lanes. midi_lanes shows the owner of each lane. Return individual lanes to the program with code_lanes. A conflict stops the operation. The default, leave, keeps edits on the earlier take. Pass its midi_hash as expect_midi_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -1137,12 +1203,14 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `new_track` | boolean |  |  | false | Use a new channel for this performance. |
 | `track` | string |  |  |  | a channel for a new performance id, e.g. "tr_1". |
 | `name` | string |  |  |  |  |
+| `rack` | string |  |  |  | Notes for this Notes module (mo_N), or a rack (rk_N) with one: on its source channel, its rack's channel, or a new channel routed into it. |
 | `position` | number |  | 0.0.. |  | Start in quarter beats. |
 | `bar` | integer |  | 1.0.. |  | Start bar, from 1. |
 | `length` | number |  | ..4096.0 |  | Quarter beats including tails, default 4. |
 | `seed` | integer |  | 0.0.. |  | Default 1. |
 | `controls` | object |  |  |  | Values by control name. |
 | `recall` | boolean |  |  | false | Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. |
+| `profile` | string |  |  |  | Limits for a job (default interactive, or for item the take's saved profile). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. The take records it and regenerates under it. One of: interactive, background, extended. |
 | `job` | boolean |  |  | false |  |
 
 ### Result

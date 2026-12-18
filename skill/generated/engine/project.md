@@ -8,6 +8,46 @@ Successful replies may include `warnings`: command warnings followed by bus diag
 
 In an argument table, a member of an object argument is listed under it as `argument.member` (`argument[].member` for a list of objects).
 
+## `project.collect@1`
+
+Check and gather what the project needs to open in another studio.
+
+Check every branch head: generated instruments, rack module sources, DSP scripts, media and other plug-ins. Inspect ready, portable and unresolved. With dry_run=false and expect_hash from plan_hash, write only the listed copies into the project folder. Set include_recordings=true for new instrument recordings.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `dry_run` | boolean |  |  | true | Check without writing. Set false with expect_hash to collect exactly the approved plan. |
+| `expect_hash` | string |  |  |  | The plan_hash from a successful check of this project. |
+| `include_recordings` | boolean |  |  | false | Permit copying complete bound recordings into new instrument files. |
+| `job` | boolean |  |  | false | Run file, voice and media checks in a cancellable job. |
+
+### Result
+
+```json
+{}
+
+```
+
+### Examples
+
+**Check what the project needs in another studio** (`saved`)
+
+```json
+{}
+
+```
+
+Result:
+
+```json
+"<any>"
+
+```
+
 ## `project.get@1`
 
 Show the project: name, rate, tempo, meter, file, version and branch.
@@ -141,6 +181,49 @@ Result:
   "autosave_available": false,
   "recoverable_sessions": 0
 }
+
+```
+
+## `project.media.collect@1`
+
+Copy recordings outside the project into it and relink them, with undo.
+
+Check the active branch's media sources. Inspect rows, ready and remaining. With dry_run=false and expect_hash from plan_hash, copy each external file whose bytes match its recorded hash into the media folder (never replacing a file) and relink its sources in one undoable edit. Originals and other branches are left unchanged.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `dry_run` | boolean |  |  | true | Check without writing. Set false with expect_hash to copy and relink exactly the approved plan. |
+| `expect_hash` | string |  |  |  | The plan_hash from a successful check of this project. |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `project.media`: unsaved project, unsafe media folder or unchecked write Hint: save the project, then check its media
+- `project.stale`: the branch, its recordings or the media folder changed Hint: check again before collecting
+
+### Examples
+
+**Check which recordings live outside the project** (`saved`)
+
+```json
+{}
+
+```
+
+Result:
+
+```json
+"<any>"
 
 ```
 

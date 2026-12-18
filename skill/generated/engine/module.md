@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Add a module to a rack: a type with knob values.
 
-type: an id or a short name ("vca", "notes"; module.list). x, y: its top-left corner in the rack (default: right of the others). params: knob values by key in the knob's units (a choice by its key, a switch as a bool). Notes: source (the track whose MIDI it plays; default the rack's channel) and device (a live MIDI input it always plays; "" any). plugin (instead of type): a plug-in id (plugin.list) for a plugin module, which shows the plug-in's name and opens its editor; its ports are in_l, in_r, out_l, out_r and, for instruments, pitch, gate and velocity. preset: a factory preset (module.describe), params on top. Returns its size and keys.
+type: an id or a short name ("vca", "notes"; module.list). x, y: its top-left corner in the rack (default: right of the others). params: knob values by key in the knob's units (a choice by its key, a switch as a bool). Notes: source (the track whose MIDI it plays; default the rack's channel) and device (a live MIDI input it always plays; "" any). plugin (instead of type): a plug-in id (plugin.list) for a plugin module, which shows the plug-in's name and opens its editor; its ports are in_l, in_r, out_l, out_r and, for instruments, pitch, gate, velocity and pressure; its one knob of its own is params.per_voice (each voice its own note: pitch glides, pressure and cables per voice). preset: a factory preset (module.describe), params on top. Returns its size and keys.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -97,7 +97,7 @@ Result:
   "y": "<any>",
   "width": "<any>",
   "height": "<any>",
-  "inputs": ["in_l", "in_r", "pitch", "gate", "velocity"],
+  "inputs": ["in_l", "in_r", "pitch", "gate", "velocity", "pressure"],
   "outputs": ["out_l", "out_r"],
   "knobs": [],
   "fx": "fx_1",
