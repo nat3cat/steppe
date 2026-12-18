@@ -2185,7 +2185,7 @@ how to use the same gestures for a live voice and a written answer.
 For a glide, right-click the instrument module and enable **Per-voice
 expression**. A held note follows the pitch cable. Connect the **Pressure**
 input to play each note with its own touch, even when two notes share
-the same key. The switch takes effect on new strikes.
+the same key. The switch takes effect once all keys are up and the next control update runs.
 
 To write a MIDI draft for a patch, choose the rack’s Notes module in
 Music’s target menu. Choose its channel to add a part there, or pick
