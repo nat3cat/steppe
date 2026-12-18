@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// project.media.collect (docs/specs/project-media-collect.md): recordings outside the
+// project folder are copied into its media folder and relinked on the active branch, in
+// one undoable edit, only from an approved check. Originals, other branches and earlier
+// versions keep naming what they named; whatever is still outside is listed.
+#include <doctest/doctest.h>
+#include <supple/base/files.h>
+#include <supple/base/sha256.h>
+#include <supple/test/result.h>
+
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <source_location>
+#include <string>
+#include <utility>
+
+#include "engine_fixture.h"
+
+namespace {
+using namespace supple;
+using namespace supple::engine;
+using namespace engine_fixture;
+using Value = json::Value;
+namespace fs = std::filesystem;
+
+const cmd::Origin kOrigin{cmd::Origin::Type::Test, "media-collect", ""};
+
+struct Folder {
+    fs::path path = test::uniqueTempDir("supple-media-collect-");
+    Folder() { fs::create_directories(path); }
+    ~Folder() {
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
+    Folder(const Folder&) = delete;
+    Folder& operator=(const Folder&) = delete;
+};
+
+std::map<std::string, std::string> contents(const fs::path& root) {
+    std::map<std::string, std::string> out;
+    if (!fs::exists(root)) return out;
+    for (const auto& file : fs::recursive_directory_iterator(root))
+        if (file.is_regular_file() && file.path().filename() != "session.lock")
+            out[file.path().lexically_relative(root).generic_string()] =
+                requireValue(sha256File(file.path()));
+    return out;
+}
+
+struct Studio {
+    Folder root;
+    EngineRegistry registry;
+    std::unique_ptr<EngineApp> app;
+    std::unique_ptr<cmd::Dispatcher> bus;
+    Studio() {
+        AppOptions options;
+        options.workdir = root.path / "work";
+        options.scratchDir = root.path / "unsaved";
+        options.chainDir = root.path / "chains";
+        options.presetDir = root.path / "presets";
+        options.templateDir = root.path / "track-templates";
+        options.projectTemplateDir = root.path / "templates";
+        app = createApp(std::move(options), model::Project::linear());
+        bus = std::make_unique<cmd::Dispatcher>(registry, *app);
+    }
+    Result<Value> call(const std::string& name, Value args = Value::object()) {
+        return bus->execute({name, std::move(args), kOrigin});
+    }
+    Value run(const std::string& name, Value args = Value::object(),
+              std::source_location at = std::source_location::current()) {
+        INFO(name);
+        return requireValue(call(name, std::move(args)), at);
+    }
+    std::uint64_t version() const { return app->head().version; }
+};
+
+model::Id addMedia(Studio& s, std::string path, std::string hash) {
+    auto tx = requireValue(s.app->beginTransaction(kOrigin, "Media for collection"));
+    model::MediaSource source;
+    source.path = std::move(path);
+    source.hash = std::move(hash);
+    source.format = "wav";
+    source.sampleRate = 48000;
+    source.channels = 1;
+    source.frames = 4;
+    const auto id = s.app->txn().create(source);
+    REQUIRE(s.app->commitTransaction(tx));
+    return id;
+}
+
+std::string pathOf(const model::Session& song, model::Id id) {
+    const auto* source = song.media.find(id);
+    REQUIRE(source);
+    return source->path;
+}
+
+// A check changes nothing: not the song, the project folder or the originals.
+Value check(Studio& s, const fs::path& folder, const fs::path& outside,
+            std::source_location at = std::source_location::current()) {
+    const auto version = s.version();
+    const auto project = contents(folder), originals = contents(outside);
+    auto plan = s.run("project.media.collect", Value::object(), at);
+    INFO(json::writeCompact(plan));
+    REQUIRE(plan.find("plan_hash"));
+    CHECK(plan["plan_hash"].asString().starts_with("sha256:"));
+    CHECK(plan["scope"] == "active_branch");
+    CHECK(s.version() == version);
+    CHECK(contents(folder) == project);
+    CHECK(contents(outside) == originals);
+    return plan;
+}
+Value approve(const Value& plan) {
+    return Value::object({{"dry_run", false}, {"expect_hash", *plan.find("plan_hash")}});
+}
+const Value* row(const Value& plan, const std::string& path) {
+    for (const auto& r : plan.find("rows")->asArray())
+        if (*r.find("path") == path) return &r;
+    return nullptr;
+}
+std::string status(const Value& plan, const std::string& path) {
+    const auto* r = row(plan, path);
+    return r ? r->find("status")->asString() : "absent";
+}
+bool remains(const Value& plan, const std::string& path, const std::string& status) {
+    for (const auto& u : plan.find("remaining")->asArray())
+        if (*u.find("key") == path && *u.find("status") == status) return true;
+    return false;
+}
+}  // namespace
+
+TEST_CASE("project media collect: an approved plan copies and relinks the active branch") {
+    Studio s;
+    Folder outside;
+    const auto folder = s.root.path / "project";
+
+    auto unsaved = requireError(s.call("project.media.collect"));
+    CHECK(unsaved.code == "project.media");
+    CHECK(unsaved.path == "/args/project");
+
+    s.run("project.save", Value::object({{"path", (folder / "song.json").string()}}));
+    const auto media = s.app->mediaDir();
+    fs::create_directories(media);
+    // In the folder already: a file named like an outside one, with other bytes.
+    REQUIRE(writeFileAtomic(media / "vocal.wav", "older vocal"));
+    REQUIRE(writeFileAtomic(media / "inside.wav", "inside bytes"));
+    REQUIRE(writeFileAtomic(outside.path / "vocal.wav", "vocal take"));
+    REQUIRE(writeFileAtomic(outside.path / "legacy.wav", "legacy take"));
+    REQUIRE(writeFileAtomic(outside.path / "edited.wav", "edited since"));
+    REQUIRE(writeFileAtomic(outside.path / "branch.wav", "branch take"));
+    const auto vocal = (outside.path / "vocal.wav").string();
+    const auto legacy = (outside.path / "legacy.wav").string();
+    const auto edited = (outside.path / "edited.wav").string();
+    const auto gone = (outside.path / "gone.wav").string();
+    const auto other = (outside.path / "branch.wav").string();
+    const auto vocalHash = requireValue(sha256File(vocal));
+
+    const auto vocalId = addMedia(s, vocal, vocalHash);
+    const auto legacyId = addMedia(s, legacy, {});  // saved before digests existed
+    addMedia(s, edited, requireValue(sha256File(vocal)));
+    addMedia(s, gone, {});
+    addMedia(s, "inside.wav", requireValue(sha256File(media / "inside.wav")));
+    s.run("branch.create", Value::object({{"name", "alt"}}));
+    const auto otherId = addMedia(s, other, {});
+    s.run("branch.switch", Value::object({{"name", "main"}}));
+
+    auto plan = check(s, folder, outside.path);
+    INFO(json::writeCompact(plan));
+    CHECK(plan["operation"] == "project.media.collect");
+    CHECK(plan["branch"] == "main");
+    CHECK(plan["ready"] == true);
+    CHECK(plan["portable_media"] == false);
+    CHECK(status(plan, vocal) == "collect");
+    CHECK(status(plan, legacy) == "collect");
+    CHECK(status(plan, edited) == "changed");
+    CHECK(status(plan, gone) == "missing");
+    CHECK(status(plan, "inside.wav") == "present");
+    CHECK(status(plan, other) == "absent");  // not the active branch's
+    // The name the import path would choose: vocal.wav holds other bytes.
+    CHECK(*row(plan, vocal)->find("to") == "vocal-2.wav");
+    CHECK(*row(plan, vocal)->find("reuse") == false);
+    CHECK(*row(plan, legacy)->find("fills_hash") == true);
+    CHECK(plan["create"]["copies"] == 2);
+    CHECK(plan["create"]["relinks"] == 2);
+    // Everything still outside after the write is listed, with its branches.
+    CHECK(remains(plan, edited, "changed"));
+    CHECK(remains(plan, gone, "missing"));
+    CHECK(remains(plan, other, "external"));
+    // The alternate branch inherited this source before main relinked it.
+    REQUIRE(remains(plan, vocal, "external"));
+    for (const auto& entry : plan["remaining"].asArray()) {
+        if (*entry.find("key") != vocal) continue;
+        const auto& branches = entry.find("branches")->asArray();
+        REQUIRE(branches.size() == 1);
+        CHECK(branches.front() == "alt");
+    }
+
+    // A write needs the hash of this very check.
+    auto blind = requireError(s.call("project.media.collect", Value::object({{"dry_run", false}})));
+    CHECK(blind.code == "project.media");
+    CHECK(blind.path == "/args/expect_hash");
+    auto wrong = approve(plan);
+    wrong["expect_hash"] = "sha256:" + std::string(64, '0');
+    CHECK(requireError(s.call("project.media.collect", wrong)).code == "project.stale");
+    // An original touched since the check (same bytes, new identity) is stale too.
+    REQUIRE(writeFileAtomic(outside.path / "legacy.wav", "legacy take"));
+    CHECK(requireError(s.call("project.media.collect", approve(plan))).code == "project.stale");
+    CHECK(!fs::exists(media / "vocal-2.wav"));
+    CHECK(!fs::exists(media / "legacy.wav"));
+
+    plan = check(s, folder, outside.path);
+    const auto before = s.version();
+    const auto originals = contents(outside.path);
+    auto made = s.run("project.media.collect", approve(plan));
+    INFO(json::writeCompact(made));
+    CHECK(made["written"]["copies"] == 2);
+    CHECK(made["written"]["relinked"] == 2);
+    CHECK(made["version"].asInt() > static_cast<std::int64_t>(before));
+    CHECK(contents(outside.path) == originals);  // originals untouched
+    CHECK(requireValue(sha256File(media / "vocal-2.wav")) == vocalHash);
+    CHECK(requireValue(readTextFile(media / "vocal.wav", 64)) == "older vocal");
+    CHECK(requireValue(readTextFile(media / "legacy.wav", 64)) == "legacy take");
+    const auto& song = s.app->head();
+    CHECK(pathOf(song, vocalId) == "vocal-2.wav");
+    CHECK(pathOf(song, legacyId) == "legacy.wav");
+    CHECK(song.media.find(legacyId)->hash == requireValue(sha256File(legacy)));
+    // The other branch keeps its own source.
+    CHECK(pathOf(*s.app->versions().head("alt"), otherId) == other);
+
+    // project.collect now finds them in the folder.
+    auto collect = s.run("project.collect");
+    for (const auto& r : collect["media"]["rows"].asArray())
+        if (*r.find("path") == "vocal-2.wav" || *r.find("path") == "legacy.wav")
+            CHECK(*r.find("status") == "present");
+
+    // A second check has nothing left to copy on this branch.
+    auto again = check(s, folder, outside.path);
+    CHECK(again["create"]["relinks"] == 0);
+    CHECK(remains(again, other, "external"));
+
+    // One undo step: the sources name the originals again; the copies stay.
+    s.run("history.undo");
+    CHECK(s.version() == before);
+    CHECK(pathOf(s.app->head(), vocalId) == vocal);
+    CHECK(fs::exists(media / "vocal-2.wav"));
+    // Checked again, the copies already there are reused, not duplicated.
+    auto redo = check(s, folder, outside.path);
+    CHECK(*row(redo, vocal)->find("to") == "vocal-2.wav");
+    CHECK(*row(redo, vocal)->find("reuse") == true);
+    CHECK(redo["create"]["copies"] == 0);
+    auto relinked = s.run("project.media.collect", approve(redo));
+    CHECK(relinked["written"]["copies"] == 0);
+    CHECK(relinked["written"]["reused"] == 2);
+    CHECK(pathOf(s.app->head(), vocalId) == "vocal-2.wav");
+}
+
+TEST_CASE("project media collect: unsafe destinations and stale relinks are refused") {
+    Studio s;
+    Folder outside;
+    const auto folder = s.root.path / "project";
+    s.run("project.save", Value::object({{"path", (folder / "song.json").string()}}));
+    const auto media = s.app->mediaDir();
+    fs::create_directories(media);
+    REQUIRE(writeFileAtomic(outside.path / "take.wav", "take bytes"));
+    const auto take = (outside.path / "take.wav").string();
+    const auto hash = requireValue(sha256File(take));
+    const auto id = addMedia(s, take, hash);
+
+    SUBCASE("a link where the copy would go blocks the row") {
+        std::error_code ec;
+        fs::create_symlink(outside.path / "take.wav", media / "take.wav", ec);
+        if (ec) return;  // no symlinks here (an unprivileged Windows account)
+        auto plan = check(s, folder, outside.path);
+        CHECK(status(plan, take) == "blocked");
+        CHECK(plan["ready"] == false);
+        CHECK(remains(plan, take, "blocked"));
+        auto refused = requireError(s.call("project.media.collect", approve(plan)));
+        CHECK(refused.code == "project.media");
+        CHECK(refused.path == "/args/rows/0");
+        CHECK(pathOf(s.app->head(), id) == take);
+    }
+    SUBCASE("the relink checks the source and the copy itself") {
+        REQUIRE(writeFileAtomic(media / "take.wav", "take bytes"));
+        auto link = Value::object(
+            {{"source", id.str()}, {"from", take}, {"to", "take.wav"}, {"hash", hash}});
+        auto commit = [&](Value l) {
+            Value links = Value::array();
+            links.push_back(std::move(l));
+            return s.call("project.media.collect.commit", Value::object({{"links", links}}));
+        };
+        auto moved = link;
+        moved["from"] = "elsewhere.wav";
+        CHECK(requireError(commit(moved)).code == "project.media_stale");
+        auto escape = link;
+        escape["to"] = "../take.wav";
+        CHECK(requireError(commit(escape)).code == "project.media");
+        auto other = link;
+        other["hash"] = "sha256:" + std::string(64, '1');
+        CHECK(requireError(commit(other)).code == "project.media_stale");
+        CHECK(pathOf(s.app->head(), id) == take);
+        requireValue(commit(link));
+        CHECK(pathOf(s.app->head(), id) == "take.wav");
+    }
+}
