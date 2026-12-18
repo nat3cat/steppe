@@ -363,6 +363,10 @@ position can be a mono signal and is clamped to −1 through 1. An event's
 own pan applies a second balance after the instrument. Only placement
 inside the instrument travels to Script Player.
 
+An [inlet](music-inlets.md) declares a named signal control for a rack cable.
+`inlet("Light", 0, 1, .45)` and `knob("Light", .45, 0, 1)` yield the same
+voice, parameter and initial sound. Extracting the voice uses the knob spelling.
+
 `instrument(name, signal [, settings])` sets how the voice responds to
 the keyboard. `gain` ranges from 0 to 1 and defaults to 0.25. `voices`
 is an integer from 1 to 64. A voice that reads `velocity` also accepts
