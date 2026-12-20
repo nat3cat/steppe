@@ -3,16 +3,10 @@
 # Copyright (c) 2026 Supple Audio
 """Builds the application icon (assets/icon/) from the geometry below.
 
-The mark is steppe grass bent by the wind on a flat horizon, under a pale
-moon. The blades grow taller from left to right, so the grass is also a level
-meter, and the last, tallest blade is clay: its red zone.
-
-Writes app.svg (the master, on Apple's icon grid, for app.icns), app-square.svg
-(nearly full-bleed, for the Windows and Linux PNGs and app.ico) and
-app-small.svg (fewer, broader blades and no moon for 32 px and below
-everywhere), then the PNGs, app.ico and app.icns. Python
-standard library only; rasterizes with resvg (or rsvg-convert). The output is
-deterministic: rerun it after changing the geometry and commit the results.
+Four blades lean into the wind and rise with the levels on the master meter.
+The three variants share one silhouette, with wider gaps at very small sizes.
+Standard library only. Rasterize with resvg or rsvg-convert, then commit the
+SVGs, PNGs and desktop icon bundles together.
 
     python3 tools/icon/build.py [--out assets/icon]
 """
@@ -26,14 +20,7 @@ import tempfile
 from pathlib import Path
 
 SIZE = 1024
-# Colours from the stock plugin theme (plugins/suite/glue/include/supple/suite/
-# script_theme.h): walnut, the raised surface, parchment, clay and sage.
-WALNUT = "#251D17"  # plugin ground
-RAISED = "#3E3229"  # plugin raised surface
-LINE_LIT = "#6A584A"  # between the plugin lineLit and textFaint: the rim and the horizon
-CLAY = "#D97757"  # plugin accent: the meter's red zone
-MOON = "#E6DCCB"  # a parchment tone
-SAGE_TONES = ["#6F7B52", "#8A9866", "#A3B27C", "#BFCB9A"]  # darker .. lighter than sage (accent2)
+BLADES = 4
 
 
 def squircle(cx=512.0, cy=512.0, half=412.0, n=5.0, steps=240):
@@ -47,40 +34,46 @@ def squircle(cx=512.0, cy=512.0, half=412.0, n=5.0, steps=240):
     return "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in pts) + " Z"
 
 
-def blade(x, base, height, width, bend, fill):
-    """One blade of grass: wide at the root, pointed, bowed by the wind."""
-    tip = (x + bend, base - height)
-    c1 = (x - width * 0.5 + bend * 0.15, base - height * 0.55)
-    c2 = (x + width * 0.5 + bend * 0.55, base - height * 0.5)
-    return (f'<path d="M{x - width / 2:.1f},{base:.1f} Q{c1[0]:.1f},{c1[1]:.1f} {tip[0]:.1f},{tip[1]:.1f} '
-            f'Q{c2[0]:.1f},{c2[1]:.1f} {x + width / 2:.1f},{base:.1f} Z" fill="{fill}"/>')
+def mark(small):
+    """Same silhouette as Icon::Mark in the DAW, optically centred on the tile."""
+    for i in range(BLADES):
+        if small:
+            # Pixel-aligned roots at 16 px.
+            x, base = 128 + 192 * i, 768
+            h, w, slant, cut = 240 + 120 * i, 128, 96, 86
+        else:
+            x, base = 140 + 166 * i, 771
+            h, w, slant, cut = 242 + 120 * i, 116, 108, 106
+        tip = base - h
+        path = f"M{x} {base} h{w} L{x + w + slant} {tip} L{x + slant - 10} {tip + cut} Z"
+        yield f'<path d="{path}" fill="url(#blades)"/>'
+        if not small:
+            # A narrow facet along the leading edge of each blade.
+            edge = (f"M{x + w + slant} {tip} L{x + slant - 10} {tip + cut} "
+                    f"L{x + w + slant - 3} {tip + 16} Z")
+            yield f'<path d="{edge}" fill="#fff" fill-opacity=".48"/>'
 
 
-def icon(blades, width, low, high, left, right, base, horizon, moon, rim, half=412.0, scale=1.0):
-    """`half` sizes the tile; `scale` grows the mark about the tile's centre;
-    `moon` is (x, y, r) or None."""
-    body = [f'<rect x="40" y="{base:.0f}" width="944" height="{horizon:.0f}" fill="{LINE_LIT}"/>']
-    if moon:
-        body.insert(0, f'<circle cx="{moon[0]:.0f}" cy="{moon[1]:.0f}" r="{moon[2]:.0f}" fill="{MOON}"/>')
-    for i in range(blades):
-        t = i / (blades - 1)
-        height = low + (high - low) * t ** 1.3
-        tone = SAGE_TONES[round(t * (len(SAGE_TONES) - 1))]
-        body.append(blade(left + (right - left) * t, base + 1, height, width, height * 0.3,
-                          CLAY if i == blades - 1 else tone))
+def icon(half, scale=1.0, small=False):
     tile = squircle(half=half)
     return "\n".join([
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}" viewBox="0 0 {SIZE} {SIZE}">',
         "<defs>",
-        f'<linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{RAISED}"/>'
-        f'<stop offset="1" stop-color="{WALNUT}"/></linearGradient>',
-        f'<clipPath id="clip"><path d="{tile}"/></clipPath>',
+        '<radialGradient id="case" cx=".33" cy="0" r="1">',
+        '<stop stop-color="#364751"/><stop offset=".63" stop-color="#1B222C"/>',
+        '<stop offset="1" stop-color="#10151D"/></radialGradient>',
+        '<linearGradient id="edge" x2="0" y2="1">',
+        '<stop stop-color="#56646F"/><stop offset=".55" stop-color="#2A353F"/>',
+        '<stop offset="1" stop-color="#171C25"/></linearGradient>',
+        '<linearGradient id="blades" gradientUnits="userSpaceOnUse" x1="540" y1="184" x2="384" y2="886">',
+        '<stop stop-color="#C8FFDE"/><stop offset=".52" stop-color="#71F7D2"/>',
+        '<stop offset="1" stop-color="#27CBBC"/></linearGradient>',
         "</defs>",
-        f'<path d="{tile}" fill="url(#tile)"/>',
-        *([f'<path d="{tile}" fill="none" stroke="{LINE_LIT}" stroke-width="{rim}"/>'] if rim else []),
-        f'<g clip-path="url(#clip)"><g transform="translate(512 512) scale({scale:g}) translate(-512 -512)">',
-        *body,
-        "</g></g>",
+        f'<path d="{tile}" fill="url(#case)"/>',
+        *([] if small else [f'<path d="{tile}" fill="none" stroke="url(#edge)" stroke-width="8"/>']),
+        f'<g transform="translate(512 512) scale({scale:g}) translate(-512 -512)">',
+        *mark(small),
+        "</g>",
         "</svg>",
         "",
     ])
@@ -142,16 +135,11 @@ def main():
     out = parser.parse_args().out
     (out / "png").mkdir(parents=True, exist_ok=True)
     master, square, small = out / "app.svg", out / "app-square.svg", out / "app-small.svg"
-    grass = dict(blades=9, width=50, low=130, high=470, left=210, right=690, base=724, horizon=10,
-                 moon=(318, 318, 62))
-    # macOS: the tile on Apple's 824-of-1024 grid, so it sits right among other Dock icons.
-    master.write_text(icon(**grass, rim=5))
-    # Windows and Linux draw icons nearly to the edge; Apple's margin would make
-    # Steppe's look a size smaller than its neighbours.
-    square.write_text(icon(**grass, rim=6, half=484, scale=1.12))
-    # 32 px and below, every platform: fewer, broader blades, no moon, full canvas.
-    small.write_text(icon(blades=6, width=96, low=170, high=560, left=230, right=690, base=772,
-                          horizon=26, moon=None, rim=0, half=496, scale=1.14))
+    # macOS uses the 824-of-1024 grid. Linux and Windows use the full tile.
+    master.write_text(icon(half=412, scale=0.82))
+    square.write_text(icon(half=484))
+    small.write_text(icon(half=498, small=True))
+
     def render(svg, sizes):
         with tempfile.TemporaryDirectory() as tmp:
             out_pngs = {}
