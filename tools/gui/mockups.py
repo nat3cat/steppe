@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Take native offscreen screenshots of the four designs using dummy audio.
 
-  mockups.py --build build/dev --out DIR [--theme ochre] [--view mixer]
+  mockups.py --build build/dev --out DIR [--theme ochre] [--view mixer] [--transport bottom]
   mockups.py --build build/dev --out DIR --view playback --size 1600x1080
 
 The engine's MCP server builds Nocturne.json with original percussion, a
 synth bus, automation, sends, a mix print and four scenes. The rack and music
 editor also use Instruments.json. Sessions and their UI files are rewritten
-under DIR/session. Each capture is DIR/<theme>-<view>.png. Floating windows
+under DIR/session. The transport uses a private DIR/profile and defaults
+to the top. Each capture is DIR/<theme>-<view>.png. Floating windows
 also write their own <theme>-<view>.<window>.png beside the main window.
 """
 
@@ -279,7 +280,15 @@ def build_session(engine, plugin_dir, workdir, instruments):
             "voice-item": ids.get("voice-item", ""), "bass-track": ids["bass"]["track"]}
 
 
-def snapshot(app, plugin_dir, project, theme, view, ids, out, size):
+def snapshot(app, plugin_dir, project, theme, view, ids, out, size, transport):
+    # Isolate the presentation settings from the developer's live profile.
+    home = out / "profile"
+    config = home / "Library/Application Support" if sys.platform == "darwin" else home / "config"
+    settings = config / slug() / "appearance.json"
+    settings.parent.mkdir(exist_ok=True, parents=True)
+    settings.write_text(json.dumps({"schema": "supple.appearance/2.1",
+                                    "design": theme, "transport": transport}, sort_keys=True) + "\n")
+    env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(config), APPDATA=str(config))
     actions, selected = VIEWS[view]
     ui = {"panels": {"mixer": False, "history": False},
           "selection": {"tracks": [ids["bass-track"]], "items": [ids[selected]]},
@@ -289,7 +298,7 @@ def snapshot(app, plugin_dir, project, theme, view, ids, out, size):
         # At 1600x1080 the first six tracks fit above the meters. Start at
         # the Verse region so the shaker and room print are sounding too.
         ui["arrange"]["row_height"] = 64
-        ui["mixer"] = {"height": 441 if theme in ("ion", "ochre") else 451}
+        ui["mixer"] = {"height": 451}
     project.with_suffix(".ui.json").write_text(json.dumps(ui, indent=2) + "\n")
     png = out / f"{theme}-{view}.png"
     frames = "132" if view == "playback" else "12"
@@ -301,7 +310,7 @@ def snapshot(app, plugin_dir, project, theme, view, ids, out, size):
         for key, value in ids.items():
             a = a.replace("{%s}" % key, value)
         argv += ["--action", a]
-    subprocess.run(argv, check=True, timeout=180)
+    subprocess.run(argv, check=True, timeout=180, env=env)
     return png
 
 
@@ -311,6 +320,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--theme", action="append", choices=("slate", "linen", "ion", "ochre"))
     parser.add_argument("--view", action="append", choices=sorted(VIEWS))
+    parser.add_argument("--transport", choices=("top", "bottom"), default="top")
     parser.add_argument("--size", default="1600x1000")
     args = parser.parse_args()
     build = args.build.resolve()
@@ -326,7 +336,8 @@ def main():
     for theme in args.theme or ["slate", "linen", "ion", "ochre"]:
         for view in views:
             project = "Instruments.json" if view in extra else "Nocturne.json"
-            print(snapshot(app, plugin_dir, session / project, theme, view, ids, out, args.size))
+            print(snapshot(app, plugin_dir, session / project, theme, view, ids, out, args.size,
+                           args.transport))
 
 
 if __name__ == "__main__":
