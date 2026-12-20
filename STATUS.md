@@ -444,9 +444,9 @@ WASAPI/ASIO/WinMM, Win32).
 ## Open items & potential next steps
 
 - **Performance & audio.** Add pipelined bridge mode for live-monitored tracks.
-- **GUI polish.** Verify the redesigned workspace in native macOS and
-  Windows CI and check stacking and mixed DPI on Hyprland, Cocoa and
-  Windows. Some error and status messages still use engine wording.
+- **GUI polish.** Check stacking and mixed DPI across physical monitors on
+  Hyprland, Cocoa and Windows. Some error and status messages still use
+  engine wording.
 - **Media & scripting.** Add a disk-backed media cache (currently
   memory-backed), plus a Lua script library path and hot reload.
 - **Platform & release.** Verify the new player install, MIDI playback and
