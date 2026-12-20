@@ -27,7 +27,7 @@ three octaves up.
 Set the project to 92 BPM in 4/4. Paste `rainbell.lua` into an
 **18-beat** music draft and press **Preview**. Or send the source to
 `music.check`, then `music.preview`, as shown in
-[the first minute](../../../skill/guides/music-code.md#the-first-minute).
+[Music Code](../../../skill/guides/music-code.md#checking-hearing-and-writing).
 
 Listen for three things.
 

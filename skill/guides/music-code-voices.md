@@ -1,13 +1,11 @@
 # Shape a voice
 
-Read the [core guide](music-code.md) first. It has the units, the examples and the common mistakes. This guide builds expressive voices: vowels, per-note slides, named words, ringing strings, per-key pressure and mapped kits.
+This guide builds expressive voices: vowels, per-note slides, named words, ringing strings, per-key pressure and mapped kits.
 
 ## Make a vowel
 
-A voiced syllable has a pitch and several strong regions in the spectrum
-called formants. Keep the pitch still and move the regions to change the
-vowel. Tap this voice for a short "oo". Hold a louder note and listen for
-the second band climbing over the first.
+The pitch signal and filter centre frequencies can vary independently.
+In this example the second band moves during the event.
 
 ```lua
 local open = velocity * min(1, t/0.32)
@@ -80,7 +78,7 @@ to the player's setting. Read the notes again after an edit. Identical
 unisons can merge, changing their indices. The turn stays with the note
 even if you move it to a track that cannot play it.
 
-[The four-bar Glasshouse lead](music-code.md#example-files)
+[The four-bar Glasshouse lead](music-code-examples.md#example-files)
 turns **Scoop**, **Vowel** and **Word** together, keeping a single
 playable instrument for all fourteen syllables.
 
@@ -232,11 +230,11 @@ there. On a voice with a knob, a player can also route ordinary channel
 pressure to the knob in the plug-in. Its source is `aftertouch`.
 
 In *Nobody Moves*, seven notes last the whole piece. Check the voice
-[Hush](music-code.md#example-files) with
-`voice_file` or read [its source](music-code.md#example-files).
+[Hush](music-code-examples.md#example-files) with
+`voice_file` or read [its source](music-code-examples.md#example-files).
 The difference between two filters on `pressure` makes a quick
 push sound different from a slow one. Install it on a new track and
-write [the seven curves](music-code.md#example-files)
+write [the seven curves](music-code-examples.md#example-files)
 with `music.write`, `length:116`. Try `midi.preview` on note index 4
 for F4 and then on all seven for the whole phrase. To hear only the
 turn in the middle, send the following to `midi.preview` with your item ID.

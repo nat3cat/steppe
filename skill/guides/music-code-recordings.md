@@ -1,12 +1,11 @@
 # Recordings
 
-Read the [core guide](music-code.md) first. It has the units, the examples and the common mistakes. This guide reads a recording (**Material**, `input`): sampling, measuring, ringing strings, imprinting a cycle and grain clouds. Ringing modes are introduced in [Bend a string while it rings](music-code-voices.md#bend-a-string-while-it-rings).
+This guide reads a recording (**Material**, `input`): sampling, measuring, ringing strings, imprinting a cycle and grain clouds. Ringing modes are introduced in [Bend a string while it rings](music-code-voices.md#bend-a-string-while-it-rings).
 
 ## Write from a recording
 
 The editor calls this **Material**. For MCP pass `input:"it_1"` to
 `music.check`, `music.preview`, `music.write` or `music.instrument`.
-Try the scores **Turning tape** and **Follow the hits** from `music.examples`.
 
 - `input_seconds`, `input_frames`, `input_channels` and `input_rate`
   describe one mono or stereo recording, up to 12 million frames. All
@@ -27,7 +26,7 @@ Try the scores **Turning tape** and **Follow the hits** from `music.examples`.
   its own jump. Tune by ear. Two reads can cancel if the vibrations
   are out of phase. For a pitched loop, fit an even number of
   vibrations in `length`. Use `saw` for a sawtooth tone.
-  See [The Skater](music-code.md#example-files)
+  See [The Skater](music-code-examples.md#example-files)
   for a sliding loop that holds its pitch.
 - Use `t` for a fixed speed and `travel(rate)` when a hand can change
   it. A rate of zero holds the current position. Negative rates move
@@ -155,7 +154,7 @@ on the instrument to hear how the even harmonics fill it out. Each call
 to `harmonics` keeps the weights it saw. That is why editing `h` in the
 loop leaves `full` unchanged.
 
-Try [Ovation](music-code.md#example-files) without a
+Try [Ovation](music-code-examples.md#example-files) without a
 recording. It carries three readings of one clap. On A3 (`key:57`),
 compare `word:"mark"` with `word:"away"` at the same touch. Turn **Palm**
 to move between the second and third readings.
@@ -202,7 +201,7 @@ formula or open its exported instrument with those weights written out.
 
 Build a grain voice once outside the scheduling loop and read `offset` so
 hundreds of grains share one compiled graph. Start from the grain voice in
-[Play a recording](music-code.md#play-a-recording) and supply an `input`
+[Play a recording](music-code-examples.md#play-a-recording) and supply an `input`
 recording when checking or previewing a sampler cloud.
 
 Each grain pays `(end - start) * nodes` against the 800,000,000 `node_samples`

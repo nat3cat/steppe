@@ -12,7 +12,7 @@ Cocoa/OpenGL, plus Metal for stock plug-in editors and headless DSP preview),
 and **Windows** (x86_64, Windows 10 1903+, UTF-8 process code page,
 WASAPI/ASIO/WinMM, Win32).
 
-- The creative MCP discovery changes have targeted local Linux coverage.
+- The creative MCP discovery and skill changes have targeted local Linux coverage.
   Native Linux, macOS and Windows CI are pending for these changes.
 - The music-code branch passed native CI on
   [Linux](https://github.com/nat3cat/steppe/actions/runs/50044198021/job/154273962729)
@@ -197,7 +197,8 @@ WASAPI/ASIO/WinMM, Win32).
   `include_audio` attachments, `render.audition`, and bar or marker time maps.
   The 50 default engine tools include Music Code, modular patching and DSP
   checks. `session_describe` identifies racks and editable scores. The optional
-  skill suggests creative starting points and links the language guides.
+  skill maps session objects and signal paths to focused language references.
+  Complete Music Code scores and portable examples have a separate index.
   Agents can find plug-ins by feature and try a patch on a temporary
   instance with `plugin.describe` before adding it to the project.
 - **Engine, mixing & real-time execution** (`docs/specs/engine.md`, ADR-0019,

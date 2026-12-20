@@ -99,7 +99,7 @@ def main():
         skill = data / "skill"
         assert (skill / "SKILL.md").is_file()
         example = "../examples/house-on-the-water/water-piano.instrument"
-        assert example in (skill / "guides/music-code.md").read_text(encoding="utf-8")
+        assert example in (skill / "guides/music-code-examples.md").read_text(encoding="utf-8")
         water = in_song("music.check", voice_file=str((skill / "guides" / example).resolve()))
         assert water["instruments"] == ["Water Piano"], water
         assert (data / "fonts/Inter-Regular.ttf").is_file()

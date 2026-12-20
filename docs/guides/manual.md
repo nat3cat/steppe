@@ -2987,7 +2987,8 @@ queue** pins a render to the project as it is now; **Queue** runs them all.
 Steppe is built to be driven by an AI agent as well as by hand. `steppe-mcp`
 serves the running app's commands as MCP tools over stdio. What an agent
 does lands in the same undo history as your own edits. The optional skill
-suggests musical starting points and links to the language guides.
+explains how sessions, time coordinates, signal paths and Steppe's
+languages work. Full Music Code examples are available separately.
 
 The default engine catalogue has 50 tools. Even with the timeline empty,
 `session_describe` can show a modular patch and its routing. `rack_list`,
@@ -3087,7 +3088,7 @@ The installed MCP adapter and skill are here:
 | Linux | `~/.local/bin/steppe-mcp` (installed) or `bin/steppe-mcp` in the extracted tree | `share/steppe/skill` in the tree |
 | macOS | `/Applications/Steppe.app/Contents/MacOS/steppe-mcp` | `Steppe.app/Contents/Resources/skill` |
 | Windows | `%LOCALAPPDATA%\Programs\Steppe\steppe-mcp.exe` | `skill` in the installation folder |
-| Build tree | `build/<preset>/mcp/steppe-mcp` | `skill/` in the repository |
+| Build tree | `build/<preset>/mcp/steppe-mcp` | `build/<preset>/skill/` |
 
 Register the adapter by its absolute path, and link the skill into the
 agent's skills folder. For a build tree, from the repository root in a

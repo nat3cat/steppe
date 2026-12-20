@@ -1,39 +1,24 @@
 # Draw a gesture on a mixer lane
 
-Read the [core guide](music-code.md) first. It has the units, the examples and the common mistakes. This guide checks, auditions and keeps a drawing on a volume, pan or width lane.
+The binding for a new drawing is `env`, `position` and `length`.
+`env.list` identifies the target. For an existing drawing the
+`automation_item` ID supplies all three. The editor exposes this as
+**Draw with music code…** on a compatible lane.
 
-## Draw a gesture
+| Operation | Behavior |
+|---|---|
+| `music.check` | Reports points and any `blocked` reason. `at` reads a beat relative to the drawing start. `at.base` and `at.scaled` compare the underlying and generated values. |
+| `music.preview` | Lane previews include the mix. Omit `at`. |
+| `music.automate` | Writes the automation item. `cover:true` can mask a varying underlying envelope. Deleting the drawing reveals the original curve. |
 
-In the editor, right-click a volume, pan or width lane and choose **Draw
-with music code…**. **Breathe** makes a single dip. **Pendulum** moves
-from side to side. **Make room** follows the level of a recording chosen
-in **Material**. Click a point in the preview to see its source line.
+`expect_hash` takes the `recipe_hash` from `music.get`. Editing the points
+by hand sets `modified:true` and protects them from regeneration.
+`music.detach` keeps the points and removes the program. Pooled items
+need to be unpooled for regeneration.
 
-Give a sustained chord space to breathe. Choose its channel's volume
-envelope from `env.list`. To make a lane at the current fader level,
-send `env.add` the track, `param:"volume"` and a point at beat zero with
-the fader value in dB. The complete example for an existing lane is in
-[Draw on a mixer lane](music-code.md#draw-on-a-mixer-lane).
+[Example with an existing envelope](music-code-examples.md#draw-on-a-mixer-lane)
 
-1. Run `music.check` with `env`, `position`, `length` and that `source`.
-   Read `points` and any `blocked` reason. Try `at:1` for the first
-   beat after the start. Inspect `at.base` and `at.scaled` to compare
-   the original envelope and your drawing.
-2. Run `music.preview` with the same target, source and length. Omit `at`.
-   Lane previews always play the mix. To dip under a recording instead,
-   choose **Make room** from `music.examples` → `gestures`, give its
-   item as `input` and align the drawing with that item's start.
-3. Give those arguments to `music.automate` to keep the drawing as an
-   automation item. If the original curve varies, inspect it first.
-   Pass `cover:true` only when you intend to mask it. Deleting the
-   automation item brings back the original curve.
-4. Use `automation_item` with the returned ID in place of `env`, position
-   and length to check, audition or revise the gesture. Give `music.automate`
-   the `recipe_hash` from `music.get` as `expect_hash` to protect another
-   author's changes since you read the drawing. After you edit the
-   points by hand, `music.get` reports `modified:true`. You can borrow
-   the code for another gesture or use `music.detach` to keep just the
-   points. Pooled items must be unpooled before regeneration.
+## Coordinates
 
 Use `curve(beat, value [, shape [, tension]])` in increasing beat order,
 including the endpoint if you want. The shape leads to the next point.

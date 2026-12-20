@@ -2,7 +2,7 @@
 
 Steppe notation is plain text that compiles to MIDI. Numbered bars must add up
 exactly to the meter; the compiler reports any mismatch with the voice, bar,
-and beat count. Full tables and compiled examples: `generated/notation-reference.md`.
+and beat count. [Full tables and compiled examples](../generated/notation-reference.md)
 
 ## Document structure
 

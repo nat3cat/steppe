@@ -1,12 +1,11 @@
 # Phrases and feel
 
-Read the [core guide](music-code.md) first. It has the units, the examples and the common mistakes. This guide reads piano-roll notation into Lua notes and shapes their timing and touch. The notation itself is in the [notation guide](notation.md).
+This guide reads piano-roll notation into Lua notes and shapes their timing and touch. The notation itself is in the [notation guide](notation.md).
 
 ## A bar you can play two ways
 
-Open **Little round** in the editor. One written line gives both hands
-their notes. Change **Answer after** and listen to where the hands agree.
-Or write your own bar with the [piano roll's notation](notation.md).
+`phrase` parses [notation](notation.md) into a list of note records.
+Each `play` call can apply different timing, pitch and gain to the same list.
 
 ```lua
 local line = phrase("1: f D4:q A4:e C5:e mf B4:q r:*")
@@ -64,11 +63,8 @@ if the contents themselves include two closing brackets.
   the MIDI editor. Split a long part into sections before it reaches
   the 4 KiB Lua string limit.
 
-In [The Stolen Eighth](music-code.md#example-files), the little
-whistle takes the last eighth note from each of six bars, then sings them
-back as a tune. Set the project to 7/8 at 126 BPM from bar 1, paste the
-code into a **56 beat** draft and press **Preview**. Change the last
-note of bar 4 and hear what happens to the reply.
+[The Stolen Eighth](music-code-examples.md#example-files) is a full example
+in 7/8. Its 56 quarter beats span 16 bars.
 
 ## Give two lines the same lilt
 

@@ -1,29 +1,27 @@
 # Play and record a rack from Music Code
 
-Start with [Ripple Loom](music-code.md#example-files) for a working example.
-One wheel plays a reed in real time. A second voice answers the wheel's
-notes and moves across the stereo field with its control voltage.
+A score can supply a playable voice, write MIDI to a rack or read a
+captured performance. [Rack signal flow](racks.md) describes the live
+connections. [Ripple Loom](music-code-examples.md#example-files) contains
+source files for each direction.
 
 ## Play a voice live
 
-1. Choose a rack or create one with `rack.add`. Keep its `rack` and `out` IDs.
-2. Give the voice a control, for example `local light = inlet("Light", 0, 1, .45)`.
-   Use it in the sound passed to `instrument("Reed", ...)`. The order is
-   name, minimum, maximum, default. The corresponding knob is
-   `knob("Light", .45, 0, 1)`. Both generate the same instrument.
-3. Run `music.instrument` with the source, `instrument:"Reed"`,
-   `target:"rack"` and the rack ID in `rack`. The new Plugin module
-   starts unwired. Save the returned `fx` and `module` IDs.
-4. Use `cable.add` with `from` and `to`. Send the sequencer's pitch,
-   gate and velocity outputs to the returned `ports.inputs.pitch`,
-   `ports.inputs.gate` and `ports.inputs.velocity`. Send
-   `ports.outputs.out_l` and `ports.outputs.out_r` to the Out module's
-   `.l` and `.r` inputs. Send a control signal to `knobs.Light` with
-   `amount:.45`. Use these returned addresses even if the voice name changes.
-5. Check the result with `rack.probe`. For an edit, read
-   `music.check {fx, include_source:true}` and supply its `fx_hash`, the
-   same `fx`, the new source and `target:"fx"` to `music.instrument`.
-   Keep cabled controls or deliberately disconnect them first.
+`music.instrument` with `target:"rack"`, a `rack` ID and a named
+`instrument` creates an unwired Plugin module. The result contains
+two IDs and the cable endpoints.
+
+| Result | Meaning |
+|---|---|
+| `module` | The rack node, including its `per_voice` switch |
+| `fx` | The player instance that holds the voice |
+| `ports.inputs` | Pitch, gate, velocity and pressure addresses |
+| `ports.outputs` | Audio outputs `out_l` and `out_r` |
+| `knobs` | Cable targets by control name. `inlet("Light", 0, 1, .45)` and `knob("Light", .45, 0, 1)` produce the same control. |
+
+`music.check` with `fx` and `include_source:true` returns the voice and
+`fx_hash`. A revision uses the same `fx` and hash with `target:"fx"`.
+Cabled controls must remain compatible while connected.
 
 In the editor use **Make playable → Add to rack**. Right-click the Plugin
 module and choose **Edit in music code** to return to the voice.

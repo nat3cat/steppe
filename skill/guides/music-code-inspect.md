@@ -1,47 +1,35 @@
 # Inspect a note
 
-Read the [core guide](music-code.md) first. It has the units, the examples and the common mistakes. This guide finds a strike, listens inside it stage by stage and finds the voices that cost the most to render.
+`music.check` with `outline:true` identifies scheduled events.
+`music.trace` can inspect an `event` by number, or strike a fresh `key`
+on a named instrument. The latter has its own touch and randomness.
 
 ## Listen inside a note
 
-Suppose the third note sounds sharp at the front. You can hear what went
-into its filter, what came out, and the whole note with the filter bypassed.
-The change lasts for one preview. Your score stays intact.
+A trace describes `stages` from source to output. Each stage's `inputs`
+name the values it consumes, including filter cutoff in Hz and Q.
+`at_start:true` marks an input sampled at note onset, such as a
+resonator's strike.
 
-1. Find the strike with `music.check` and `outline:true`. Run `music.trace`
-   with the same item and `event:3`. For a fresh strike, substitute `key:60`
-   and the instrument name. A test key has its own touch and random sounds.
-2. Read `stages` from source to output. A filter's `inputs` give the signal,
-   cutoff in Hz and Q when present. Pass `seconds:0.025` to measure 25 ms
-   into the attack. Add `bins:64` to see how it changes across the note.
-   If a fast oscillator fills every bin, add `window_seconds:0.01` to
-   look at just 10 ms around that point. Each bin gives the minimum,
-   maximum and first sample. `window.first_frame` counts from note-on.
-   The levels and the stage IDs still cover the full performance.
-   For a moving cutoff, add `connections:true`. Read the `cutoff`
-   input's `source.knobs` to find which knobs can move it, then
-   pass `detail:true` and `first` set to `source.step` to see how.
-   A stereo filter can have a different `right_source`. Read the row's
-   `feeds` to find the next operation or a second use of this signal.
-   On a resonator, `strike` has `at_start:true` because the value that set
-   it ringing was sampled at the beginning of the note.
-3. Call `music.preview` with the same strike and `tap` set to a stage ID
-   with `listen:true`. Try the oscillator first, then the filter. Pitch and
-   envelopes are readings. You cannot send their numbers to the speakers.
-4. Compare with the complete dry note by dropping `tap`. Give `without` the
-   filter's ID if it has `bypass:true`. At an addition or subtraction, give
-   `without` an input's `mute` address to leave out just that part. Other
-   uses of the signal still play.
-5. For a different sound, look for `alternatives`. If the oscillator is a
-   saw, try the same event with `swap:{"stage":"<its id>","op":"triangle"}`
-   in `music.preview`. Listen to the whole strike. Read `stage_edit.events`
-   and `stage_edit.instruments` before you keep it. Six bars and a second
-   keyboard might share that one oscillator.
-6. Pass `stage_edit.patch` to `music.preview` on the same program with
-   the solo and swap removed. Check the whole phrase. To change a saved
-   score, pass the patch to `music.write` with the item and its
-   `expect_hash`. Use the exact source you traced. If the call creates
-   several different stages, change it in code and listen again.
+- `seconds` selects an instant from note-on. `bins` gives the first sample,
+  minimum and maximum for each interval. `window_seconds` narrows the view
+  around that instant. `window.first_frame` counts from note-on. Stage IDs
+  and overall levels still refer to the full performance.
+- `connections:true` exposes `source.knobs` and `source.step`. A detailed
+  page starting at that step shows how the signal was computed.
+  `right_source` can differ for stereo. `feeds` lists downstream uses.
+- In `music.preview`, `tap` takes a stage ID marked `listen:true`.
+  Pitch and envelope readings have no audio tap. Omitting `tap` plays
+  the dry event. `without` accepts a stage with `bypass:true` or the
+  `mute` address of an input to a sum or difference. Muting one input
+  leaves other uses of the signal intact.
+- `swap` auditions a listed alternative operation. A single operation
+  can feed several events and instruments. `stage_edit.events` and
+  `stage_edit.instruments` identify the affected uses. `stage_edit.patch`
+  applies to the exact source traced and can be previewed without a solo
+  or swap. A saved revision can use `music.write` with `item` and
+  `expect_hash`. A call generating several different stages may need
+  a source edit instead.
 
 The stages show raw levels. You hear them at the strike's level and pan,
 without room or echo. A loud tap or bypass can be turned down for listening.

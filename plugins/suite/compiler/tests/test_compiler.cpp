@@ -23,6 +23,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <latch>
 #include <limits>
@@ -1250,8 +1251,10 @@ TEST_CASE("every whole script in the guides compiles") {
     // A guide's ```cpp blocks that are scripts (they include the runtime):
     // what an agent copies first must be right.
     int scripts = 0;
-    for (const char* guide : {"dsp-language.md", "modules.md"}) {
-        std::ifstream in(std::string(SUPPLE_SKILL_GUIDES) + "/" + guide);
+    for (const auto& entry : std::filesystem::directory_iterator(SUPPLE_SKILL_GUIDES)) {
+        if (entry.path().extension() != ".md") continue;
+        const auto guide = entry.path().filename().string();
+        std::ifstream in(entry.path());
         REQUIRE_MESSAGE(in, guide);
         std::stringstream all;
         all << in.rdbuf();
@@ -1268,7 +1271,7 @@ TEST_CASE("every whole script in the guides compiles") {
             CHECK_MESSAGE(r.program != nullptr, scriptc::toText(r.diagnostics));
         }
     }
-    CHECK(scripts >= 3);
+    CHECK(scripts >= 6);
 }
 
 TEST_CASE("invalid constant division reports an error without executing it") {

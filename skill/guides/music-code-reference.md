@@ -1,6 +1,9 @@
 # Music code reference
 
-Read the [core guide](music-code.md) first. It has the units, the examples and the common mistakes. This page lists the score's built-in values and functions with their arguments, defaults and limits. Every signal function, its Lua call, the ports it keeps in the voice graph and their units are in the generated [signal reference](../generated/music-signals.md), built from the same table the compiler and `music.trace` use.
+[Execution and timing](music-code.md) · [Signal ports](../generated/music-signals.md) ·
+[Scheduling](#scheduling-and-effects) · [Pitch and time](#pitch-harmony-time-and-randomness) ·
+[Lua subset](#lua-functions) · [Execution profiles](#execution-profiles) ·
+[Limits](#limits) · [Common mistakes](#common-mistakes)
 
 ## Built-in values and controls
 
@@ -21,7 +24,7 @@ Declare each control name once outside loops (`min < max` and `min <= init <= ma
 
 The [signal reference](../generated/music-signals.md) lists every oscillator, envelope, filter, resonator and operator. Its **Lua call** column is what you write; its **graph ports** column is what stays in the voice graph and can move during a note. An argument with no port, such as the four of `adsr` or the weights of `harmonics`, is a fixed number read once when the voice is built.
 
-All frequency and cutoff arguments are in Hz and accept signals or finite numbers. Oscillators clamp frequency to `[-sample_rate/2, sample_rate/2]` (negative runs backward). Filter cutoffs clamp to `[0, sample_rate/2]`. Resonant filters accept signal-rate Q and clamp it to `0.1..80`. More Q makes a narrower peak. For a changing vowel try two bandpasses on a shared sawtooth and move their centre frequencies separately. `harmonics` plays a [harmonic series](music-code-recordings.md#hold-a-few-milliseconds-on-the-keyboard), a [component](music-code-components.md#write-a-small-processor) is your own per-sample processor, and `b:play(position)` reads a computed [buffer](music-buffers.md), offline only.
+All frequency and cutoff arguments are in Hz and accept signals or finite numbers. Oscillators clamp frequency to `[-sample_rate/2, sample_rate/2]` (negative runs backward). Filter cutoffs clamp to `[0, sample_rate/2]`. Resonant filters accept signal-rate Q and clamp it to `0.1..80`. `harmonics` plays a [harmonic series](music-code-recordings.md#hold-a-few-milliseconds-on-the-keyboard), a [component](music-code-components.md#write-a-small-processor) is your own per-sample processor, and `b:play(position)` reads a computed [buffer](music-buffers.md), offline only.
 
 A few signal helpers are not stages of their own:
 
@@ -114,6 +117,21 @@ end
 emit(hit, 3 + math.random(0, 1) / 2, .25)
 ```
 
+## Execution profiles
+
+The [limits below](#limits) apply to the interactive profile.
+With `job:true`, `music.check`, dry `music.preview` and `music.write`
+also support `background` (100× the Lua instructions, 20× the render work,
+512 MiB of buffers) and `extended` (up to 300 s through 192 kHz).
+These profiles exclude lanes and mix previews. `job.wait` follows a job.
+`music.busy` indicates contention with other large jobs.
+
+`profile_renderable` and `profile_refusal` refer to the selected profile.
+`renderable` and `refusal` refer to interactive limits. A written take keeps
+its profile for rewrites with `job:true` and for `music.revise`. Checks and
+previews require an explicit profile. Rewriting with `profile:"interactive"`
+restores the interactive limits.
+
 ## Limits
 
 | Resource | Limit |
@@ -135,6 +153,26 @@ emit(hit, 3 + math.random(0, 1) / 2, .25)
 | Events per item | 16,384 |
 | Item length | `(0, 4096]` beats. Rendering audio or auditioning MIDI also requires `1..12,000,000` frames |
 | Sample rate | `8,000..384,000` Hz |
+| Interactive render work | 800,000,000 node-samples |
+| Nodes in a playable voice | 192 |
 | Voice sample magnitude | Finite and `<= 1e6` before gain and pan |
 | Buffers | 128 MiB live, 600 million work units, 64 played buffers. See [music-buffers.md](music-buffers.md#limits) |
 | Playable instruments, rendering work, harmonic weights and components | See [signal limits](../generated/music-signals.md#limits) |
+
+## Common mistakes
+
+- **Using `knob()` where a Lua number is required.** Passing a `knob()` into `adsr()`, `echo()`, `room()`, beat positions, durations, loop bounds, or `math.*` fails. Use `control()` for score-time numbers and `knob()` inside signal expressions.
+- **Rebuilding noisy voices in a loop.** Build once before the loop and pass the handle to `play()` or `emit()`. Steppe can reuse repeated constructions at the graph limits. Each fresh `noise()` or `drift()` needs its own nodes.
+- **Wrapping a named instrument handle at the call site.** Calling `play(voice * 0.5, ...)` creates an unnamed expression and drops the instrument label from the event. Adjust level with the `gain` argument of `play()`.
+- **Calling `sin(440)` when you want an oscillator.** `sin(x)` is the sample-wise trigonometric function of radians, so `sin(440)` outputs a constant DC value. Use `sine(440)` for a 440 Hz oscillator, or `sin(tau * 440 * t)` for explicit phase math.
+- **Dividing by `t` at note start.** `t` is `0` on the first sample of every event, so `1 / t` produces a non-finite sample and aborts the render. Add a small positive offset such as `1 / (t + 0.001)`.
+- **Forgetting `nil` from `chord_at()` and `scale_at()`.** Both return `nil` when the project has no harmony or key marker at or before that beat. Provide a fallback such as `chord_at(0) or chord("Dm9")`.
+- **Mixing `note()` with `play()` or `emit()`.** One program outputs either MIDI or audio. Keep them in separate scripts.
+- **Passing floats to MIDI `velocity` or `channel`.** `note()` requires integer values (`1..127` and `1..16`). Wrap computed velocities with `math.floor()`.
+- **Scheduling past `beats` or too short to quantize.** `beat + duration` must stay `<= beats`, and very short durations can round to zero frames or zero ticks at 960 PPQ.
+- **Mixing an options table with positional values.** `play(v, 0, "C4", 1, .5, {pan = 1})` is an error. Put every optional value in the table, `{gain = .5, pan = 1}`. A bad value names its option, as in `bad option 'pan' to 'play'`.
+- **Expecting velocity to scale audio automatically.** Use `velocity` in a voice expression to control a partial or filter. Use `gain` to change the final level.
+- **Giving `decay()` too short a duration.** `decay()` cuts off at `beat + duration` unless extended by `adsr()` or `oneshot()`. Size `duration` to cover the decay tail within `beats`, or multiply by `oneshot()`.
+- **Calling `emit()` or an unmapped key on a sparse `by_key()` voice.** Without a `fallback`, `by_key()` limits the voice to its listed keys and `emit()` carries no key. Use `play()` with a mapped key from `instrument_keys`, or supply a `fallback` number.
+- **Using `offset` without reading it, or copying offset notes to MIDI.** Passing a nonzero `{offset=...}` requires a voice that references the `offset` signal, and `music.instrument` with `copy_notes:true` refuses nonzero offsets. Map fixed keyboard slices with `by_key()`, or export the voice without `copy_notes`.
+- **Nesting stereo pairs or passing stereo to `pan()` position.** `stereo()` requires two mono signals and `pan()` requires a mono position. Split an existing pair with `local left, right = channels(sig)` first.

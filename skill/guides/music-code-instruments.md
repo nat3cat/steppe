@@ -1,17 +1,23 @@
 # Instruments and the library
 
-Read the [core guide](music-code.md) first. It has the units, the examples and the common mistakes. This guide turns a voice into a playable instrument, takes instruments to another studio, edits the sound on a track and keeps reusable programs in the library.
+This guide turns a voice into a playable instrument, takes instruments to another studio, edits the sound on a track and keeps reusable programs in the library.
 
 ## From a sound to an instrument
 
-Write the [Lyrical bell](music-code.md#lyrical-bell), then try `music.instrument` with the returned `item`
-and `target:"source"`. The result includes a complete DSP script, plus
-parameter keys for the knobs the voice uses. If you named several voices,
-choose one with `instrument:"Glass Bell"`. Use `target:"library"` to
-install a copy in the script library. Use `target:"track", copy_notes:true`
-to create a Script Player track with a piano-roll part. The track needs
-Script Player on the plug-in search path. The new track and its notes are
-independent. Use `music.collect` when sharing the project.
+`music.instrument` accepts a program as `source` or an existing score's
+`item` ID. `instrument` selects a named voice when several are present.
+
+| Target | Result |
+|---|---|
+| `source` | Complete DSP script and the parameter keys of the connected knobs |
+| `library` | A copy installed in the script library |
+| `track` | A new Script Player track. `copy_notes:true` also transfers the part to editable MIDI. |
+| `rack` | A plugin module with [ports and cable endpoints](music-code-racks.md) |
+| `fx` | A revision of an existing generated instrument |
+| `file` | A portable instrument file |
+
+Track playback requires Script Player on the plugin search path. A copied
+part and the new instrument are independent of the score.
 
 A sampler reports `requires_material:true`. The library and track targets
 save its excerpt (up to 600 seconds) as a WAV beside the script.
@@ -39,7 +45,6 @@ including `master`, must fit in 0 to 1. If the two vary independently, the
 copy preserves the accents and uses the strongest articulation throughout.
 Check `warnings` for changes to very soft strikes and unisons as well as
 dynamics, tuning, pan or voice stealing. Identical MIDI notes merge.
-For a doubled line, layer the two sounds inside the instrument.
 When calling `env.add`, use the parameter key from `parameters`
 to write points in the knob's own units. For example, a knob named
 **Speed** with a range of −2 to 2 and key `speed` stops the tape at
@@ -49,28 +54,24 @@ the tape and 0 runs it backwards at twice the original speed.
 
 ### Take a song to another studio
 
-Keep the original instrument IDs so all the automation, knob settings,
-internal routes and turns on the notes reach the right player. The
-project must be saved. Use `job:true` for both steps with recordings.
-Read the completed result with `job.get`.
+Instrument IDs bind automation, settings, routes and note turns to a player.
+Collection and installation preserve those IDs. Both require `job:true`
+when recordings are involved. `job.get` returns the completed result.
 
-1. Run `music.collect` with no other arguments. Check `ready` and
-   `instruments`. The rows cover **all branch heads**, including alternate
-   takes. Show the musician `recordings` and `recording_seconds` for the
-   whole selection, then `new_recordings` and `new_recording_seconds` for
-   the files you would add. Each recording goes in full.
-2. After approval, repeat with `dry_run:false` and `expect_hash` set
-   to that result's `plan_hash`. Set `include_recordings:true` only
-   with permission to share every new recording. Declining leaves every
-   existing file in place. Review `other_files` in the instruments folder
-   and `media_files` outside it. Old recordings can remain in both.
-   A null count means the contents couldn't all be checked.
-   If `unsaved`, save the song. Send the project folder with its media.
-3. At the destination, open the song and check `music.bring`. Inspect the
-   instruments to install, including those on other branches. Apply with
-   `dry_run:false` and **that check's** `plan_hash` as `expect_hash`.
-   Installation needs Script Player. The song stays unchanged. A frozen
-   player can be installed before you unfreeze it.
+- `music.collect` needs a saved project. Its plan covers **all branch heads**
+  and alternate takes. `recordings` and `recording_seconds` count the full
+  selection. `new_recordings` and `new_recording_seconds` count additions.
+  `include_recordings:true` includes each new recording in full. This can include
+  unused portions of a recording. Existing recordings can remain inside the instruments
+  folder (`other_files`)
+  and outside it (`media_files`). A null count means incomplete inspection.
+  The project folder and media travel together. `unsaved` flags changes
+  that still need saving.
+- `music.bring` plans installation in the destination studio, including
+  instruments on other branches. Installation requires Script Player and
+  leaves the song unchanged. Frozen players can be installed before thawing.
+- Each operation defaults to a check. `dry_run:false` with `expect_hash`
+  set to that operation's `plan_hash` applies the checked plan.
 
 Check `other_plugins` at both ends. Look for `missing_plugins` and disabled
 players. When `catalogue_empty` is true, availability is unknown. A ready
@@ -100,32 +101,24 @@ first if you need to. The 64 MiB file limit allows about two minutes of
 comments behind. A table of pitches or sample starts can still reflect
 the performance.
 
-Try the [Water Piano](music-code.md#example-files)
-in a new project. The [original score](music-code.md#example-files)
-shows how the string, hammer and water fit together.
+`voice_file` takes the absolute path of a portable instrument.
+`music.check` with `include_source:true` returns its definition as
+`source` and a `voice_hash` that guards later uses of the file.
+`music.preview` can strike a `key` with a given `velocity` and `hold`.
+`music.instrument` with `target:"track"` installs a player.
 
-1. Run `music.check` with `voice_file` set to the absolute filename and
-   `include_source:true`. Save the returned `voice_hash` and pass it with
-   `voice_file` on the following calls.
-2. Try `music.preview` with `key:57`, `velocity:0.6` and `hold:1.2`.
-   Compare `controls:{"Ripple":0.1}` with `controls:{"Ripple":0.95}`.
-3. To play it yourself, call `music.instrument` with `target:"track"`.
-   To compose, append a new line containing `play(voice, 0, 57, 2)` to
-   the returned `source`. Send the combined text as `source` to
-   `music.write` with `new_track:true`. Keep `voice_file` for a sampler
-   so the engine can find the recording. You can replace it with a
-   different recording by giving `input`.
-4. Use the new `item` for later edits. Its take now has the program and
-   its own copy of any recording. You can put the instrument file away.
+The returned program binds the voice as `voice`. Appending a call such
+as `play(voice, 0, 57, 2)` schedules it in a score. A sampler still needs
+`voice_file` for its recording unless `input` supplies a replacement.
+After `music.write` the take has its own copy. The [portable example
+and source](music-code-examples.md#example-files) show both representations.
 
 ### Start with the sound on a track
 
-The player has turned **Ripple** down and made the keys more sensitive.
-Get the `fx` of that instance. Run `music.check` with
-`{"fx":"fx_1","include_source":true}`. Look for the new setting in
-`source` and the key response in `instrument_keyboard`. Pass the returned
-`fx_hash` with `fx` on each subsequent call. A change to the instrument
-then stops the operation so you can check again.
+`music.check` with `{"fx":"fx_1","include_source":true}` returns
+`source` with the player's current settings and the key response in
+`instrument_keyboard`. The returned `fx_hash` guards operations on
+that instance against intervening changes.
 
 To borrow just a sampler's recording, pass the returned `input.selector`
 as `input` with your own `source`. Omit `fx` and `fx_hash`. The sound

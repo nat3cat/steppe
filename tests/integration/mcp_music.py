@@ -15,21 +15,22 @@ from processes import stop
 
 # Each kind of example has its own Lua fence. The minimums are the current
 # totals across all guides, so a dropped chapter or a broken fence fails here.
-FENCES = {"score": ("```", 19), "gesture": ("~~~", 1),
+FENCES = {"score": ("```", 20), "gesture": ("~~~", 1),
           "material": ("~~~~", 4), "part": ("~~~~~", 1)}
 
 
 def guides():
-    """The core guide first, then the task guides in name order."""
+    """The first complete score supplies the audio fixture for later tests."""
     folder = Path(__file__).resolve().parents[2] / "skill/guides"
     core = folder / "music-code.md"
-    tasks = sorted(folder.glob("music-code-*.md"))
-    assert core.is_file() and tasks, f"music code guides missing from {folder}"
-    return [core] + tasks
+    collection = folder / "music-code-examples.md"
+    tasks = sorted(set(folder.glob("music-code-*.md")) - {collection})
+    assert core.is_file() and collection.is_file() and tasks, f"missing guides in {folder}"
+    return [collection, core] + tasks
 
 
 def examples(kind="score"):
-    """(where, source) for every Lua example of one kind, core guide first."""
+    """(where, source) for every Lua example of one kind, collection first."""
     fence, minimum = FENCES[kind]
     pattern = re.compile(rf"^{re.escape(fence)}lua\n(.*?)^{re.escape(fence)}$",
                          flags=re.MULTILINE | re.DOTALL)

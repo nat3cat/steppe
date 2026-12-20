@@ -7,7 +7,7 @@ if(NOT IS_ABSOLUTE "${dest}")
   message(FATAL_ERROR "Pass the skill staging directory with -Ddest=...")
 endif()
 file(COPY "${source}/skill/" DESTINATION "${dest}")
-set(guide "${dest}/guides/music-code.md")
+set(guide "${dest}/guides/music-code-examples.md")
 file(READ "${guide}" text)
 foreach(example IN ITEMS stolen-eighth.lua glasshouse/mouth.lua
                          house-on-the-water/skater.lua house-on-the-water/water-piano.lua

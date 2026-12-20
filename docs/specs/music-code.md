@@ -1,9 +1,10 @@
 # Music code
 
 [ADR-0121](../decisions/0121-music-code.md) sets the design. The
-[musician's guide](../../skill/guides/music-code.md) gives the units and
-complete examples, its [reference](../../skill/guides/music-code-reference.md)
-the function signatures, and its task guides the workflows. The
+[language guide](../../skill/guides/music-code.md) describes the execution
+model and units. The [reference](../../skill/guides/music-code-reference.md)
+lists signatures and limits. [Complete examples](../../skill/guides/music-code-examples.md)
+include scores, input bindings and portable instruments. The
 [command reference](../../skill/generated/engine/music.md) is generated from
 the registry. Both the editor and MCP use that registry. The Lua standard
 functions a program sees (sorted `pairs`, `print`, `tostring`, `table`,

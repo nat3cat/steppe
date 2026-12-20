@@ -1,10 +1,10 @@
-# Modules: the language
+# Custom rack modules
 
-A module is one DSP script whose struct derives from `Module`. The checked
-C++ subset, DSP objects, parameter factories, evaluation order, real-time
-rules and Canvas API are those of `guides/dsp-language.md` (ADR-0032).
-This guide gives the module's shape (ADR-0062); it replaces the plugin's
-identity, buses, voices and editor layout.
+A rack module is a single DSP script deriving from `Module`. A module
+uses the [C++ subset](dsp-compiler.md), [runtime objects](dsp-runtime.md),
+[parameter factories](dsp-parameters.md) and [Canvas API](dsp-editors.md)
+of DSP scripts. Its identity, ports, processing hooks and panel are specific
+to racks. [Rack signal flow](racks.md) covers wiring existing modules.
 
 The file compiles unchanged with the JIT or as C++ against
 `<supple/script.h>`. One module per file:

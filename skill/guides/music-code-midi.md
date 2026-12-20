@@ -1,6 +1,6 @@
 # MIDI performances
 
-Read the [core guide](music-code.md) first. It has the units, the examples and the common mistakes. This guide writes pedals and controller lanes, answers a played MIDI part and keeps a player's piano-roll edits when the program changes.
+This guide writes pedals and controller lanes, answers a played MIDI part and keeps a player's piano-roll edits when the program changes.
 
 ## Write a pedal and a swell
 
@@ -84,18 +84,10 @@ and `code_lanes:["ch1:poly66"]`.
 
 ## Answer a MIDI performance
 
-Select a MIDI item and choose **Answer with music code…**. In **After
-the pedal**, the player's keys make a soft knock and a whistle replies in
-the gaps. Put the pedal down during the first gap, then choose **MIDI
-part → Update from …** after writing. Listen for where the whistle enters.
-Turn **Player** down if the original track is already playing.
-
-Over MCP, pass `part:"it_1"` on a check, preview or write. To make a new
-instrument from the same notes, choose an audio item as **Material**
-(`input:"it_2"`) as well. Start from the **Bellows** score in
-[Answer a MIDI part](music-code.md#answer-a-midi-part). It plays a recording
-of a single pitched sound at its original speed on D4 and follows the
-pianist's touch.
+The editor's **Answer with music code…** binds the selected MIDI
+item as `part`. MCP accepts the item ID in `part` on check, preview
+or write. The optional `input` supplies a recording independently.
+[Example using both bindings](music-code-examples.md#answer-a-midi-part)
 
 - `part()` returns a fresh list like `phrase()`. `note(part())` writes
   the played notes as editable MIDI with their note-off velocities.
