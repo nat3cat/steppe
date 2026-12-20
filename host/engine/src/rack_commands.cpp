@@ -755,8 +755,12 @@ double defaultAmount(const sd::ParamModel& p) {
 
 // ---------------------------------------------------------------- rack.add
 void registerRackAddCommand(cmd::Registry& registry) {
-    auto c = rackCommand<RackAdd>("rack.add", Kind::Edit,
-                                  "Add a modular rack on a channel, its Out the input.");
+    auto c =
+        rackCommand<RackAdd>("rack.add", Kind::Edit, "Create a modular rack with an Out module.");
+    c.exposure = cmd::Exposure::McpTool;
+    c.mcpHint =
+        "Omit track to create a channel. On an existing channel this replaces its input. "
+        "Returns rack, track and out. Wire modules to out with rack.patch.";
     c.description =
         "A rack is a patching space homed on a channel (track, or a new channel named "
         "after name). It starts with an Out module, replacing the channel's previous "
@@ -968,6 +972,10 @@ void registerRackGetCommand(cmd::Registry& registry) {
     auto c = rackCommand<RackGet>(
         "rack.get", Kind::Query,
         "Inspect a rack graph. Trace signal paths upstream, downstream or in feedback.");
+    c.exposure = cmd::Exposure::McpTool;
+    c.mcpHint =
+        "Use detail graph for compact named modules and cable IDs, full for port keys. "
+        "Focus with module, direction, port and depth. For signal measurements see rack.probe.";
     c.description =
         "Brief lists modules, changed knobs, cables, output routes, latency and problems. "
         "Full adds port and knob keys and may probe cold plugins. Otherwise unknown latency is "

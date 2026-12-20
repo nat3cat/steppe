@@ -1066,7 +1066,7 @@
   {
     "name": "music_write",
     "title": "Compose and synthesize audio or MIDI items with Lua Music Code.",
-    "description": "Compose and synthesize audio or MIDI items with Lua Music Code. Give source, length in quarter beats (default 4) and track or new_track:true. Use item instead for another take. emit() produces audio. note() writes MIDI that needs an instrument or rack to sound. See music.examples, music.check and music.preview.",
+    "description": "Compose and synthesize audio or MIDI items with Lua Music Code. Give source, length in quarter beats (default 4) and track or new_track:true. Use item instead for another take. emit() produces audio. note() writes MIDI that needs an instrument or rack to sound. See music.examples, music.check and music.preview. Use music.instrument to turn a compatible named voice into a playable track or rack instrument.",
     "inputSchema": {
       "type": "object",
       "title": "music_args",
@@ -1354,6 +1354,75 @@
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "rack_add",
+    "title": "Create a modular rack with an Out module.",
+    "description": "Create a modular rack with an Out module. Omit track to create a channel. On an existing channel this replaces its input. Returns rack, track and out. Wire modules to out with rack.patch.",
+    "inputSchema": {
+      "type": "object",
+      "title": "rack_add_args",
+      "properties": {
+        "track": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "rack_get",
+    "title": "Inspect a rack graph. Trace signal paths upstream, downstream or in feedback.",
+    "description": "Inspect a rack graph. Trace signal paths upstream, downstream or in feedback. Use detail graph for compact named modules and cable IDs, full for port keys. Focus with module, direction, port and depth. For signal measurements see rack.probe.",
+    "inputSchema": {
+      "type": "object",
+      "title": "rack_get_args",
+      "properties": {
+        "rack": {
+          "type": "string",
+          "pattern": "^rk_[0-9]+$"
+        },
+        "detail": {
+          "type": "string",
+          "pattern": "^(brief|full|graph)$"
+        },
+        "module": {
+          "type": "string",
+          "pattern": "^mo_[0-9]+$"
+        },
+        "direction": {
+          "type": "string",
+          "pattern": "^(upstream|downstream|both|feedback)$",
+          "description": "Requires module. Choose upstream, downstream, both (default) or feedback."
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1.0,
+          "description": "Maximum cable hops from module. Omit for all. Excludes feedback mode."
+        },
+        "port": {
+          "type": "string",
+          "minLength": 1,
+          "description": "First hop only, by port or knob key (without @). Excludes feedback mode."
+        }
+      },
+      "required": ["rack"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
       "idempotentHint": false
     }
   },

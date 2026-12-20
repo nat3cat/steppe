@@ -560,12 +560,12 @@ unknown values fail startup with `mcp.registry` at `/commands` and a hint to
 update the running application and proxy to matching versions, rather than
 silently fetching every description. Older proxies can ignore the added field.
 
-The engine core is exactly these 47 commands, plus `describe`, `exec`, `query`:
+The engine core is exactly these 49 commands, plus `describe`, `exec`, `query`:
 
 ```
 project.get project.open project.save session.describe
 music.examples music.list music.write
-rack.list rack.patch rack.probe module.list dsp.check
+rack.add rack.list rack.get rack.patch rack.probe module.list dsp.check
 track.add track.set track.list track.remove
 item.add item.set item.remove midi.write midi.get
 fx.add fx.describe fx.patch.get fx.patch.merge fx.remove plugin.list

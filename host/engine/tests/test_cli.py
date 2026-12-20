@@ -53,7 +53,8 @@ class NumericArguments(unittest.TestCase):
 class McpTools(unittest.TestCase):
     CORE = set("""
         project.get project.open project.save session.describe
-        music.examples music.list music.write rack.list rack.patch rack.probe module.list dsp.check
+        music.examples music.list music.write
+        rack.add rack.list rack.get rack.patch rack.probe module.list dsp.check
         track.add track.set track.list track.remove
         item.add item.set item.remove midi.write midi.get
         fx.add fx.describe fx.patch.get fx.patch.merge fx.remove plugin.list
@@ -144,7 +145,11 @@ class McpTools(unittest.TestCase):
                 self.assertIn("generative racks", by_name["describe"]["description"])
                 self.assertIn("music.write", by_name["music_examples"]["description"])
                 self.assertIn("mo_1.l", by_name["rack_patch"]["description"])
-                for name in ("describe", "query"):
+                for command in ("music.preview", "music.instrument"):
+                    self.assertIn(command, by_name["music_write"]["description"])
+                self.assertIn("replaces", by_name["rack_add"]["description"])
+                self.assertFalse(by_name["rack_add"]["annotations"]["readOnlyHint"])
+                for name in ("describe", "query", "rack_get"):
                     self.assertTrue(by_name[name]["annotations"]["readOnlyHint"])
                 names = {t["name"] for t in tools}
                 self.assertEqual(len(names), len(tools))

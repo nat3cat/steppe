@@ -195,9 +195,9 @@ WASAPI/ASIO/WinMM, Win32).
   JSON-RPC socket, and MCP (live app or headless `steppe-engine`) with
   single-decode dispatch, bundled `skill/` guides, generated references,
   `include_audio` attachments, `render.audition`, and bar or marker time maps.
-  The 50 default engine tools include Music Code, modular patching and DSP
-  checks. `session_describe` identifies racks and editable scores. `rack.get`
-  has a compact graph view and traces wired paths and feedback groups. The optional
+  The 52 default engine tools include Music Code, modular patching and DSP
+  checks. `session_describe` identifies racks and editable scores. `rack_add`
+  creates a rack and `rack_get` traces wiring and feedback groups. The optional
   skill maps session objects and signal paths to focused language references.
   Complete Music Code scores and portable examples have a separate index.
   Agents can find plug-ins by feature and try a patch on a temporary

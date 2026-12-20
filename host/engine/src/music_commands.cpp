@@ -1238,7 +1238,8 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "Give source, length in quarter beats (default 4) and track or new_track:true. "
                 "Use item instead for another take. emit() produces audio. note() writes MIDI "
                 "that needs an instrument or rack to sound. See music.examples, music.check and "
-                "music.preview.";
+                "music.preview. Use music.instrument to turn a compatible named voice into a "
+                "playable track or rack instrument.";
             command.description +=
                 "Give track for a new item, new_track true to make its channel too, or item for "
                 "another take. "

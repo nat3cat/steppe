@@ -40,3 +40,11 @@ registry stays authoritative for schemas and examples. Tests pin membership
 and the size of the complete message, compare the proxy and generated tools,
 and exercise projects with racks and editable scores. These checks establish
 what a host receives. How a particular host ranks the tools remains open.
+
+### Rack creation and inspection (2026-12-20)
+
+The [current catalogue](../specs/command-bus.md) also exposes `rack.add`
+and `rack.get`, bringing Core to 49 dedicated commands and three generic
+tools. Agents can create the rack needed by `rack.patch` and trace signal
+paths through existing patches. The `music.write` hint points to
+`music.preview` and `music.instrument` so their larger schemas load on demand.

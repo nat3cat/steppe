@@ -10,11 +10,11 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 ## `rack.add@1`
 
-Add a modular rack on a channel, its Out the input.
+Create a modular rack with an Out module.
 
 A rack is a patching space homed on a channel (track, or a new channel named after name). It starts with an Out module, replacing the channel's previous audio, MIDI or rack input: what the patch sends to Out plays on the channel, before its inserts and console stage. The channel's MIDI items play into Notes modules. Add modules with module.add and connect them with cable.add.
 
-Kind: `edit`. Exposure: `mcp-exec`.
+Kind: `edit`. Exposure: `mcp-tool`.
 
 ### Arguments
 
@@ -420,7 +420,7 @@ Inspect a rack graph. Trace signal paths upstream, downstream or in feedback.
 
 Brief lists modules, changed knobs, cables, output routes, latency and problems. Full adds port and knob keys and may probe cold plugins. Otherwise unknown latency is null. Graph omits layout and keys modules by alias, with id for edits. Cables are keyed by ID as [from,to,amount?]. Ends use alias.key or alias.@key for plugin parameters. Aliases are local to this snapshot. The feedback array lists previous-frame cable IDs. In any view, module traces wired paths including modulation. The default (both) walks each direction separately. Feedback selects the module's whole loop group. focus.truncated reports cables omitted by depth. Output lists follow the selection. latency_samples covers the whole rack. For measured activity see rack.probe.
 
-Kind: `query`. Exposure: `mcp-exec`.
+Kind: `query`. Exposure: `mcp-tool`.
 
 ### Arguments
 

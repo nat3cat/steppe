@@ -51,6 +51,16 @@ def main():
                 overview = mcp.tool("session_describe", {})["structuredContent"]["text"]
                 assert "Music Code tk_" in overview, overview
                 assert mcp.tool("music_list", {})["structuredContent"]["total"] == 1
+                rack = mcp.tool("rack_add", {"name": "Test rack"})["structuredContent"]
+                mcp.tool("rack_patch", {
+                    "rack": rack["rack"], "modules": {"osc": {"type": "vco"}},
+                    "cables": [["osc.saw", rack["out"] + ".l"]]})
+                args = {"rack": rack["rack"], "detail": "graph", "module": rack["out"],
+                        "direction": "upstream", "port": "l"}
+                graph = mcp.tool("rack_get", args)["structuredContent"]
+                assert len(graph["modules"]) == 2 and len(graph["cables"]) == 1, graph
+                assert graph == mcp.tool("query", {
+                    "command": "rack.get", "args": args})["structuredContent"]
             else:
                 assert {"plugin_load", "render"} <= names, names
                 mcp.tool("plugin_load", {"plugin": target})

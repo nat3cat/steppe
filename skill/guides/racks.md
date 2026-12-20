@@ -12,11 +12,11 @@ cables by ID. Each cable is `[from,to,amount?]`. An end like `echo.@mix`
 refers to a plugin parameter on the module's `fx`. Aliases come from the
 current rack. Edits use the returned IDs.
 
-In any detail, `module` focuses the view. For example, this MCP query
-follows up to two cables back from a module's left input.
+In any detail, `module` focuses the view. These arguments to `rack_get`
+follow up to two cables back from a module's left input.
 
 ```json
-{"command":"rack.get","args":{"rack":"rk_1","detail":"graph","module":"mo_1","port":"l","direction":"upstream","depth":2}}
+{"rack":"rk_1","detail":"graph","module":"mo_1","port":"l","direction":"upstream","depth":2}
 ```
 
 `port` narrows only the first hop. `focus.truncated` means the depth limit

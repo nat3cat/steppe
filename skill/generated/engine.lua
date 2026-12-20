@@ -3450,7 +3450,7 @@ q = nil
 ---@field save fun(args: Steppe.project_template_save_args): Steppe.project_template_save_result Save the whole project as a named project template.
 
 ---@class Steppe.rack
----@field add fun(args?: Steppe.rack_add_args): table Add a modular rack on a channel, its Out the input.
+---@field add fun(args?: Steppe.rack_add_args): table Create a modular rack with an Out module.
 ---@field arrange fun(args: Steppe.rack_arrange_args): table Lay out a rack's modules by signal flow.
 ---@field capture fun(args: Steppe.rack_capture_args): table Record a rack's notes as a MIDI item, or a port's samples as an audio item.
 ---@field get fun(args: Steppe.rack_get_args): table Inspect a rack graph. Trace signal paths upstream, downstream or in feedback.

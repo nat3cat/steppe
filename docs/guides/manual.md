@@ -2990,15 +2990,18 @@ does lands in the same undo history as your own edits. The optional skill
 explains how sessions, time coordinates, signal paths and Steppe's
 languages work. Full Music Code examples are available separately.
 
-The default engine catalogue has 50 tools. Even with the timeline empty,
-`session_describe` can show a modular patch and its routing. `rack_list`,
-`module_list`, `rack_patch` and `rack_probe` let an agent explore, build and
-measure patches. Through `query`, `rack.get` offers a compact graph
-(`detail: "graph"`) and can trace wiring upstream or downstream from one
-module or port, or isolate a feedback loop. `music_examples` gives playable
-Lua scores, `music_write` makes editable items and `music_list` finds
-existing scores. `dsp_check` tests a custom instrument or effect without
-installing it.
+The default engine catalogue has 52 tools. Even with the timeline empty,
+`session_describe` can show a modular patch and its routing. `rack_list`
+and `module_list` find racks and available modules. `rack_add` creates a
+rack with an Out module. `rack_patch` adds modules and cables. `rack_get`
+offers a compact graph (`detail: "graph"`) and can trace wiring upstream or
+downstream from one module or port, or isolate a feedback loop. `rack_probe`
+measures signals.
+
+`music_examples` gives playable Lua scores, `music_write` makes editable items
+and `music_list` finds existing scores. The `music.instrument` command can
+turn a compatible named voice into a playable track or rack instrument.
+`dsp_check` tests a custom instrument or effect without installing it.
 
 The running GUI also exposes `gui_selection` for its selection.
 `describe` with no arguments lists the command groups, one line each.
