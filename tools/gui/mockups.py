@@ -1,24 +1,27 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Identity mockups (P5.16): the real GUI, rendered offscreen in each theme.
+"""Take native offscreen screenshots of the four designs using dummy audio.
 
-Builds a demo session over the engine's MCP server (tempo ramp, markers and a
-region, synth parts in a synth buss, a reverb return with sends, EQ and
-compressor on the bass, automation, a bounced audio item), saves it, then
-snapshots the app in several layouts per theme:
+  mockups.py --build build/dev --out DIR [--theme ochre] [--view mixer]
+  mockups.py --build build/dev --out DIR --view playback --size 1600x1080
 
-  mockups.py --build build/dev --out DIR [--theme dark|light|FILE ...] [--accent NAME ...]
-
-Writes DIR/<accent>-<theme>-<view>.png and DIR/session/demo.json. Opens no
-audio device.
+The engine's MCP server builds Nocturne.json with original percussion, a
+synth bus, automation, sends, a mix print and four scenes. The rack and music
+editor also use Instruments.json. Sessions and their UI files are rewritten
+under DIR/session. Each capture is DIR/<theme>-<view>.png. Floating windows
+also write their own <theme>-<view>.<window>.png beside the main window.
 """
 
 import argparse
 import json
+import math
 import os
+import random
 import re
+import struct
 import subprocess
 import sys
+import wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,11 +48,20 @@ ARP_LINE = ("voice arp; 1: A3:s C4:s E4:s A4:s E4:s C4:s A3:s E3:s A3:s C4:s E4:
 VIEWS = {
     "arrange": ([], "bass-item"),
     "mixer": (["ui.mixer"], "bass-item"),
+    "playback": (["ui.mixer", "ui.marker.next", "transport.toggle"], "bass-item"),
     "midi": (["ui.midi.edit"], "lead-item"),
     "fx": (['ui.fx.chain {"track": "{bass-track}"}'], "bass-item"),
     "history": (["ui.history"], "bass-item"),
+    "appearance": (["ui.theme"], "bass-item"),
+    "inspector": (["ui.inspector"], "bass-item"),
+    "browser": (["ui.browser"], "bass-item"),
+    "preferences": (["ui.preferences"], "bass-item"),
+    "launcher": (["ui.clips"], "bass-item"),
     "routing": (["ui.routing"], "bass-item"),
     "render": (["ui.render"], "bass-item"),
+    "music": (["ui.music.edit"], "voice-item"),
+    "rack": (["ui.rack"], "voice-item"),
+    "actions": (["ui.actions"], "bass-item"),
 }
 
 
@@ -113,7 +125,59 @@ def step(command, args, key=None):
     return s
 
 
-def build_session(engine, plugin_dir, workdir):
+def percussion(path, shaker):
+    """Two original mono loops at the session tempo. No sample pack required."""
+    rate, tempo = 24000, 92
+    frames = [0.0] * round(16 * 60 / tempo * rate)
+    rng = random.Random(109 if shaker else 23)
+    for tick in range(64):
+        at = round((tick + (0.12 if tick % 2 else 0)) / 4 * 60 / tempo * rate)
+        if shaker:
+            level = (0.28, 0.1, 0.73, 0.34)[tick % 4] * rng.uniform(0.6, 1.15)
+            decay, pitch = (0.095 if tick % 8 == 6 else 0.026), 0
+        elif tick % 16 in (0, 6, 10) or tick in (31, 59, 62):
+            level, decay, pitch = (0.98 if tick % 16 == 0 else 0.7), 0.105, 52
+        elif tick % 8 == 4:
+            level, decay, pitch = 0.65, 0.087, 182
+        else:
+            continue
+        for k in range(min(len(frames) - at, int(rate * decay * 7))):
+            t = k / rate
+            noise = rng.uniform(-1, 1)
+            if pitch == 52:
+                signal = math.sin(math.tau * (pitch * t + 2.8 * (1 - math.exp(-80 * t))))
+            elif pitch:
+                signal = noise * 0.8 + 0.35 * math.sin(math.tau * pitch * t)
+            else:
+                signal = noise * math.sin(math.tau * 6220 * t)
+            frames[at + k] += level * math.exp(-t / decay) * signal
+    with wave.open(str(path), "wb") as out:
+        out.setparams((1, 2, rate, 0, "NONE", ""))
+        out.writeframes(struct.pack(f"<{len(frames)}h",
+                                   *(round(max(-1, min(v, 1)) * 32767) for v in frames)))
+
+
+# A short playable score for the code editor and a second project for views
+# which would otherwise add two unused tracks to the arrangement.
+VOICE = """-- A soft mallet and a slowly fading overtone
+local body  = knob("Body", 0.72, 0, 1)
+local ring  = knob("Ring", 0.34, 0, 1)
+local tail  = knob("Decay", 0.52, 0.1, 2)
+
+local tone  = sine(pitch) * body
+local bell  = sine(pitch * 3.01) * decay(0.12) * ring
+local voice = (tone + bell) * decay(tail)
+
+local keys = instrument("Halos", voice * 0.34)
+
+-- Let the notes overlap at the turn
+local notes = { "E4", "G4", "B4", "D5", "G4", "B4", "A4" }
+for i, key in ipairs(notes) do
+    play(keys, (i - 1) * 0.5, key, 0.85)
+end"""
+
+
+def build_session(engine, plugin_dir, workdir, instruments):
     mcp = Mcp([str(engine), "--mcp", "--workdir", str(workdir), "--plugin-path", str(plugin_dir)])
     try:
         mcp.send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -121,8 +185,23 @@ def build_session(engine, plugin_dir, workdir):
         mcp.send("notifications/initialized", notify=True)
         mcp.call("tempo_set", {"points": [{"beat": 0, "bpm": 92}, {"beat": 48, "bpm": 92, "ramp": True},
                                           {"beat": 64, "bpm": 100}]})
-        steps = [
-            step("track.add", {"name": "Bass"}, "bass"),
+        steps = []
+        parts = {1: [], 5: [], 9: [], 13: []}
+        for key, name, color, pan, bars in (("kit", "Drum room", "orange", 0, (1, 5, 9, 13)),
+                                             ("air", "Shaker", "yellow", 18, (5, 9))):
+            path = workdir / (key + ".wav")
+            percussion(path, key == "air")
+            steps += [step("track.add", {"name": name}, key),
+                      step("track.set", {"track": "${%s.track}" % key, "color": color,
+                                         "volume_db": -6 if key == "kit" else -15, "pan": pan})]
+            for bar in bars:
+                label = "Backbeat" if key == "kit" else "Shaker"
+                item = f"{key}_item_{bar}"
+                parts[bar].append((key, item, label))
+                steps.append(step("item.add", {"track": "${%s.track}" % key, "bar": bar,
+                                               "audio_file": str(path), "name": label}, item))
+        steps += [
+            step("track.add", {"name": "Sub bass"}, "bass"),
             step("fx.add", {"track": "${bass.track}", "plugin": SYNTH, "patch": BASS}),
             step("fx.add", {"track": "${bass.track}", "plugin": "com.suppleaudio.yarrow"}),
             step("fx.add", {"track": "${bass.track}", "plugin": "com.suppleaudio.sundew"}),
@@ -130,31 +209,35 @@ def build_session(engine, plugin_dir, workdir):
         ]
         for name, patch in (("Pad", PAD), ("Lead", LEAD), ("Arp", ARP)):
             key = name.lower()
-            steps += [step("track.add", {"name": name, "parent": "${synths.track}"}, key),
+            steps += [step("track.add", {"name": {"Pad": "Silk pad", "Lead": "Lead", "Arp": "Glass arp"}[name],
+                                        "parent": "${synths.track}"}, key),
                       step("fx.add", {"track": "${%s.track}" % key,
                                       "plugin": SYNTH, "patch": patch})]
-        steps += [step("track.add", {"name": "Verb", "type": "buss"}, "verb"),
+        steps += [step("track.add", {"name": "Plate", "type": "buss"}, "verb"),
                   step("fx.add", {"track": "${verb.track}", "plugin": "com.suppleaudio.ghyll"}),
                   step("route.add", {"from": "${pad.track}", "to": "${verb.track}", "volume_db": -8}),
                   step("route.add", {"from": "${lead.track}", "to": "${verb.track}", "volume_db": -12})]
-        items = []
-        for key, line, bars in (("bass", BASS_LINE, (1, 5, 9, 13)), ("pad", PAD_CHORDS, (1, 5, 9, 13)),
-                                ("arp", ARP_LINE, (5, 9, 13)), ("lead", LEAD_LINE, (9, 13))):
+        for key, line, bars in (("bass", BASS_LINE, (1, 5, 13)), ("pad", PAD_CHORDS, (1, 5, 9, 13)),
+                                ("arp", ARP_LINE, (1, 9, 13)), ("lead", LEAD_LINE, (9, 13))):
             for bar in bars:
-                items.append(f"{key}-item-{bar}")
+                item = f"{key}_item_{bar}"
+                parts[bar].append((key, item, key.capitalize()))
                 steps.append(step("item.add", {"track": "${%s.track}" % key, "bar": bar,
                                                "notation": line, "name": key.capitalize()},
-                                  items[-1].replace("-", "_")))
+                                  item))
         for key, vol, pan in (("bass", -4, 0), ("pad", -14, -30), ("lead", -9, 20), ("arp", -16, 45),
                               ("synths", -2, 0), ("verb", -6, 0)):
             steps.append(step("track.set", {"track": "${%s.track}" % key, "volume_db": vol, "pan": pan}))
         for key, colour in (("bass", "red"), ("pad", "teal"), ("lead", "violet"), ("arp", "blue")):
             steps.append(step("track.set", {"track": "${%s.track}" % key, "color": colour}))
         steps += [
-            step("marker.add", {"pos": 0, "name": "Intro"}),
-            step("marker.add", {"pos": 16, "name": "Verse"}),
-            step("marker.add", {"pos": 32, "name": "Build"}),
-            step("region.add", {"start": 32, "end": 64, "name": "Chorus"}),
+            step("marker.add", {"pos": 24, "name": "Build"}),
+            step("marker.add", {"pos": 28, "name": "Fill"}),
+            step("marker.add", {"pos": 48, "name": "Lift"}),
+            step("region.add", {"start": 0, "end": 16, "name": "Intro", "color": "#50959e"}),
+            step("region.add", {"start": 16, "end": 32, "name": "Verse", "color": "#667cc4"}),
+            step("region.add", {"start": 32, "end": 48, "name": "Break", "color": "#bc769b"}),
+            step("region.add", {"start": 48, "end": 64, "name": "Chorus", "color": "#b98957"}),
             step("env.add", {"track": "${pad.track}", "param": "volume",
                              "points": [{"bar": 1, "value": "-30 dB"}, {"bar": 5, "value": "-14 dB"},
                                         {"bar": 9, "value": "-10 dB"}, {"bar": 13, "value": "-6 dB"},
@@ -165,35 +248,55 @@ def build_session(engine, plugin_dir, workdir):
         for s, r in zip(steps, result["results"]):
             if "as" in s:
                 ids[s["as"]] = r
-        bounce = mcp.call("render_mix", {"name": "bounce", "end_beat": 32, "tail_s": 0.5,
+        clips = []
+        for (bar, part), name in zip(parts.items(), ("Intro", "Verse", "Break", "Chorus")):
+            scene = f"scene_{bar}"
+            clips.append(step("scene.add", {"name": name}, scene))
+            for key, item, label in part:
+                clips.append(step("clip.add", {"track": ids[key]["track"], "scene": "${%s.id}" % scene,
+                                               "item": ids[item]["item"]}, item))
+                clips.append(step("clip.set", {"clip": "${%s.clip}" % item, "name": label}))
+        mcp.call("batch", {"label": "Make scenes", "steps": clips})
+        bounce = mcp.call("render_mix", {"name": "bounce", "end_beat": 32, "tail_s": 0,
                                         "normalize": {"mode": "peak", "target": -1}})
         mcp.call("batch", {"label": "Bounce", "steps": [
-            step("track.add", {"name": "Bounce", "index": 0}, "b"),
-            step("track.set", {"track": "${b.track}", "color": "grey"}),
-            step("item.add", {"track": "${b.track}", "bar": 1, "audio_file": bounce["path"],
-                              "name": "bounce"})]})
-        mcp.call("project_save", {"path": "demo.json"})
-        mcp.close()
+            step("track.add", {"name": "Resample", "index": 3}, "b"),
+            step("track.set", {"track": "${b.track}", "color": "green", "volume_db": -22}),
+            step("item.add", {"track": "${b.track}", "bar": 5, "audio_file": bounce["path"],
+                              "name": "Room print"})]})
+        mcp.call("project_save", {"path": "Nocturne.json"})
+        if instruments:
+            score = mcp.call("music_write", {"name": "Halos", "new_track": True,
+                                             "length": 4, "source": VOICE})
+            ids["voice-item"] = score["item"]
+            mcp.call("batch", {"label": "Build synth", "steps": [
+                step("rack.add", {"name": "Poly synth"}, "synth"),
+                step("rack.preset.load", {"rack": "${synth.rack}", "name": "Init Voice"})]})
+            mcp.call("project_save", {"path": "Instruments.json"})
     finally:
-        if mcp.process.poll() is None:
-            mcp.process.kill()
-            mcp.process.wait(timeout=5)
         mcp.close()
     return {"bass-item": ids["bass_item_1"]["item"], "lead-item": ids["lead_item_9"]["item"],
-            "bass-track": ids["bass"]["track"]}
+            "voice-item": ids.get("voice-item", ""), "bass-track": ids["bass"]["track"]}
 
 
-def snapshot(app, plugin_dir, project, theme, accent, view, ids, out, size):
+def snapshot(app, plugin_dir, project, theme, view, ids, out, size):
     actions, selected = VIEWS[view]
     ui = {"panels": {"mixer": False, "history": False},
           "selection": {"tracks": [ids["bass-track"]], "items": [ids[selected]]},
-          "arrange": {"start_seconds": 0, "pixels_per_second": 26, "scroll_y": 0, "row_height": 72}}
+          "arrange": {"start_seconds": 0, "pixels_per_second": 21 if view == "launcher" else 30,
+                      "scroll_y": 0, "row_height": 76, "clips": {"shown": False}}}
+    if view == "playback":
+        # At 1600x1080 the first six tracks fit above the meters. Start at
+        # the Verse region so the shaker and room print are sounding too.
+        ui["arrange"]["row_height"] = 64
+        ui["mixer"] = {"height": 441 if theme in ("ion", "ochre") else 451}
     project.with_suffix(".ui.json").write_text(json.dumps(ui, indent=2) + "\n")
-    tag = Path(theme).stem if theme not in ("dark", "light") else theme
-    png = out / f"{accent}-{tag}-{view}.png"
-    argv = [str(app), str(project), "--offscreen", "--size", size, "--frames", "12",
-            "--snapshot", str(png), "--no-socket", "--audio", "none", "--theme", theme,
-            "--accent", accent, "--plugin-path", str(plugin_dir)]
+    png = out / f"{theme}-{view}.png"
+    frames = "132" if view == "playback" else "12"
+    argv = [str(app), str(project), "--offscreen", "--size", size, "--frames", frames,
+            "--snapshot", str(png), "--no-socket", "--audio", "dummy", "--theme", theme,
+            "--workdir", str(project.parent),
+            "--plugin-path", str(plugin_dir)]
     for a in actions:
         for key, value in ids.items():
             a = a.replace("{%s}" % key, value)
@@ -206,8 +309,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--build", type=Path, default=Path("build/dev"))
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--theme", action="append")
-    parser.add_argument("--accent", action="append")
+    parser.add_argument("--theme", action="append", choices=("slate", "linen", "ion", "ochre"))
     parser.add_argument("--view", action="append", choices=sorted(VIEWS))
     parser.add_argument("--size", default="1600x1000")
     args = parser.parse_args()
@@ -216,13 +318,15 @@ def main():
     plugin_dir = build / "plugins" / "clap"
     session = out / "session"
     session.mkdir(parents=True, exist_ok=True)
-    ids = build_session(build / "host" / "engine" / f"{slug()}-engine", plugin_dir, session)
+    views = args.view or list(VIEWS)
+    extra = {"music", "rack"}
+    ids = build_session(build / "host" / "engine" / f"{slug()}-engine", plugin_dir, session,
+                        not extra.isdisjoint(views))
     app = build / "daw" / "gui" / slug()
-    for accent in args.accent or ["tangerine", "cobalt"]:
-        for theme in args.theme or ["dark", "light"]:
-            for view in args.view or list(VIEWS):
-                print(snapshot(app, plugin_dir, session / "demo.json", theme, accent, view, ids,
-                               out, args.size))
+    for theme in args.theme or ["slate", "linen", "ion", "ochre"]:
+        for view in views:
+            project = "Instruments.json" if view in extra else "Nocturne.json"
+            print(snapshot(app, plugin_dir, session / project, theme, view, ids, out, args.size))
 
 
 if __name__ == "__main__":

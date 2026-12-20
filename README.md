@@ -7,10 +7,12 @@ It ships with a modular rack, a clip launcher, a harmonic context track, a
 suite of twenty-four stock plugins whose parameters are described in physical
 units, and a built-in DSP scripting engine for creating new plugins on the fly.
 
-![Steppe with a sixteen-track session: the clip launcher with harmonic follow
-badges, the arrange view with key changes, chord row, and track-colored
-automation envelopes, the mixer with Airwindows console summing, VCAs, and stock
-plugins, and the history sidebar showing an agent's edits](docs/images/gui.png)
+![Steppe playing Nocturne in Slate, with six tracks visible above the mixer
+and the sub bass channel selected](docs/images/gui.png)
+
+Choose a workspace in **View > [Appearance…](docs/guides/manual.md#appearance)**.
+See this mix in [Slate](docs/images/gui.png), [Linen](docs/images/gui-linen.png),
+[Ion](docs/images/gui-ion.png) or [Ochre](docs/images/gui-ochre.png).
 
 When you need a plugin Steppe does not have, describe it to an agent: the agent
 writes a real-time-safe DSP script inside the running DAW, compiles it with the

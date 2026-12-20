@@ -46,15 +46,22 @@ steppe --help          # every command-line option
 Command names follow the product name. In a build tree, the app is
 `build/<preset>/daw/gui/steppe`.
 
-A new project is empty. To begin,
-drop audio or MIDI files onto the arrangement (each makes a track), or click
-**+ Track** at the top left, above the track list. The **Browser** (press **B**)
-lists plug-ins, saved FX chains and files to add.
+A new project opens on an empty timeline. Drop audio or MIDI files onto it
+to make a track for each file. The buttons in the centre let you **Add
+track**, **Import** files or **Open project**. **Add track** above the track
+list also offers a choice of track types. The **Browser** (press **B**) lists
+plug-ins, saved FX chains and files to add.
 
-Under **+ Track** are four toggles: **Mixer** and **Racks** show and hide
-the mixer and the rack window, **Chords** the chord row and **Clips** the
-clip launcher. Each is lit while what it shows is open, however you opened
-it (the View menu has the same entries).
+Use the four buttons above the track list to open the **Mixer**, **Racks**,
+**Chords** row or **Clips** launcher. They light up when open. On a short
+screen the mixer and MIDI editor share the space below the timeline. Choose
+**Editor** or **Mixer** to switch between them. When the timeline also needs
+that space, **Arrange** takes you back to it. Making the window taller brings
+the stacked views back.
+
+Click the mark at the upper left to [choose a design](#appearance). A narrow
+window puts the menus and toolbar actions that no longer fit under **…**.
+The status bar has shortcuts to the Inspector, Browser, History and zoom.
 
 The last of the transport buttons sets how the view follows the playhead.
 Click it to go round the three modes: by page (the default: when the playhead
@@ -380,25 +387,32 @@ name. Where an item fades in or out, the faded part is shaded and the fade's
 curve is drawn over it. A selected item is brighter and has an outline in the
 accent colour.
 
-### Light, dark and the accent colour
+### Appearance
 
-Steppe starts dark. **View > Switch light / dark** changes to the light
-theme, cream paper with dark ink, and back. **View > Accent color…** picks
-the colour of the playhead, the focus outline and selections from nine:
-tangerine (the default), lime, mint, cyan, cobalt, indigo, magenta, rose
-and silver. None of them is one of the track colours, so the playhead
-stays visible over items of any colour. Both choices apply at once and are
-remembered (in `appearance.json` with your other settings).
+Click the mark in the top left corner or choose **View > Appearance…**.
+Each preview shows a transport and three tracks. Click one, or use the arrow
+keys and press Enter. Escape leaves the current design in place.
+Select a name below to see the same mix in each design.
+
+| Design | What you see |
+|---|---|
+| [**Slate**](../images/gui.png) (default) | Graphite panels, mint transport keys and solid clips with high-contrast detail |
+| [**Linen**](../images/gui-linen.png) | Cream paper, blue highlights, serif headings and lightly tinted clips |
+| [**Ion**](../images/gui-ion.png) | Violet and lime, luminous notes and a transport below the work area |
+| [**Ochre**](../images/gui-ochre.png) | Walnut panels, copper controls, tape labels and a pair of moving needles on wide screens |
+
+The change also applies to your open FX, routing, rack and music editor
+windows. Steppe remembers the choice in your settings across projects.
+Older accent and palette settings are ignored. To try a design for one
+launch, use a command such as `steppe --theme ochre`.
 
 ### A track's buttons
 
-A track has the same buttons in the same order in the track list and on its
-mixer strip, each a small rounded box. The ring arms the track for
-recording; armed, its box is red. The speaker sets input monitoring: a faint
-outline when off, solid when on, green when automatic (you hear the input
-while the track is armed). **M** mutes it and **S** solos it. **Ø** inverts
-polarity and **mono** sums left and right. A button that is on is filled
-with its colour; one that is off is an outline.
+The ring arms the track for recording. The speaker sets input monitoring.
+A faint speaker is off, a solid one is on and green means automatic (you
+hear the input while the track is armed). **M** mutes the track and **S**
+solos it. **Ø** inverts polarity and the overlapping circles sum left and
+right to mono. An active state uses a filled key.
 
 Rest the pointer on a button and the status line under the arrangement says
 what it is called, and the keys that do the same when it has any: "Mute",
@@ -474,8 +488,9 @@ and the **History**. It stays closed until you ask for it:
   press Ctrl+Enter. With several tracks selected, a change goes to all of
   them.
 - **View > Browser**, or the **B** key, opens it on the Browser: the list of
-  your plug-ins, with the stock ones and your favourites first. Type to
-  search by name, maker or kind ("reverb"). Select one or more tracks, then
+  your plug-ins, with the stock ones and your favourites first. Choose
+  **All**, **Instruments**, **Effects** or **Favourites** and type to search
+  within that list by name, maker or kind ("reverb"). Select one or more tracks, then
   press Enter, double-click a plug-in or click **Add** to put it on them.
   **Add** lights up once a plug-in is chosen: click one, use the arrow
   keys, or search (the first one found is chosen).
@@ -2930,7 +2945,9 @@ to replace it. Presets and your default are kept in the data folder
   track to its own file, isolated (no master processing) or through the
   master, after the fader, before it or before the effects; *Skip silent
   stems* leaves out tracks that stay below −90 dBFS. **Regions** renders each
-  region, with *Handles* adding seconds before and after it.
+  region, with *Handles* adding seconds before and after it. In **Matrix…**,
+  choose which tracks and masters to export for each region. Move with the
+  arrow keys and toggle an output with Space or Enter.
 - **Version** renders the current mix, another branch's head or an earlier
   version from the history, for this render only. Every result names the
   branch and version it came from, and its menu offers *Branch from this
@@ -2980,7 +2997,9 @@ project's markers and regions as WAV cue points or AIFF markers.
 
 **After render**, *Add to project* puts the files on new tracks, and *Open
 folder when done* (a preference) shows them in the file manager. **Add to
-queue** pins a render to the project as it is now; **Queue** runs them all.
+queue** pins a render to the project as it is now. Open **Queue** to review
+the jobs and file count. Remove individual jobs, choose **Clear queue** or
+press **Render all** to run the list.
 
 ## Agents (MCP)
 
