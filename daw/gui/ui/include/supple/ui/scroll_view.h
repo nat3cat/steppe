@@ -62,6 +62,9 @@ class ScrollView : public Node {
     // Keep the end in view as content grows (a transcript), until the user
     // scrolls up.
     bool stickToEnd = false;
+    // When false, full-width canvases keep their horizontal alignment with
+    // adjacent rulers whenever all rows fit.
+    bool reserveScrollbar = true;
     float scroll() const { return scroll_; }
     float contentHeight() const { return contentHeight_; }
 

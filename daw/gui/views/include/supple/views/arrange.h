@@ -91,13 +91,13 @@ struct RulerStats {
 // tracks' visible height all read it from here, so a row can be added or
 // hidden (the context track's chord row) with nothing else to change.
 struct RulerRows {
-    static constexpr float kChordHeight = 18;  // the chord row, when shown
-    float beat = 22;                           // bars | beats; the loop range
+    static constexpr float kChordHeight = 22;  // the chord row, when shown
+    float beat = 26;                           // bars | beats; the loop range
     float time = 15;                           // m:ss.mmm; the punch range
-    float tempo = 20;                          // tempo and meter flags, key changes
-    float region = 15;                         // regions
+    float tempo = 24;                          // tempo and meter flags, key changes
+    float region = 17;                         // regions
     float chord = 0;                           // chords (ADR-0095): kChordHeight when shown, else 0
-    float marker = 16;                         // markers
+    float marker = 18;                         // markers
     float tempoTop() const { return beat + time; }
     float regionTop() const { return beat + time + tempo; }
     float chordTop() const { return regionTop() + region; }

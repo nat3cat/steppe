@@ -7,6 +7,7 @@
 #include <functional>
 #include <string>
 
+#include "supple/ui/design.h"
 #include "supple/ui/node.h"
 
 namespace supple::ui {
@@ -35,6 +36,31 @@ class Label : public Node {
     std::string size_, color_, mark_, markColor_;
 };
 
+// Consistent section titles on docks, sheets and secondary windows. Text
+// retains the normal label semantics and can be changed by the owner.
+class Heading : public Label {
+  public:
+    Heading(std::string id, Icon icon, std::string text);
+    Size measure(const Canvas&, Size) override;
+    void paint(Canvas&) override;
+
+  private:
+    Icon icon_;
+};
+
+// A dock's command row. Optional controls can give way at narrow widths.
+// Only register children whose visibility follows the bar's width alone.
+class PanelBar : public Node {
+  public:
+    explicit PanelBar(std::string id, float height = 40);
+    void showFrom(Node& child, float width);
+    void arrange(const Canvas&, const Rect&) override;
+    void paint(Canvas&) override;
+
+  private:
+    std::vector<std::pair<Node*, float>> optional_;
+};
+
 class Button : public Node {
   public:
     Button(std::string id, std::string text, std::function<void()> onClick = {});
@@ -49,6 +75,12 @@ class Button : public Node {
     // box appears under the pointer. For the secondary buttons that repeat
     // on every track row and mixer strip (gui.md §7).
     bool quiet = false;
+    // Explicitly assigned by the owner. The text is retained as the control's
+    // accessible name when the glyph is shown alone.
+    Icon icon = Icon::None;
+    bool iconOnly = false, primary = false;
+    // A compact command with an explicit, accessible name and hover hint.
+    Button& symbol(Icon glyph, bool subtle = true);
     // A quiet button whose text is in full ink at rest, to say that what it
     // opens is not empty (a track's "fx" with plug-ins in its chain).
     void setEmphasis(bool on);
@@ -78,6 +110,63 @@ class Button : public Node {
     std::string text_;
     bool pressed_ = false, emphasis_ = false;
     std::string textColor_, mark_, markColor_, narrowText_;
+};
+
+// Commands in a narrow window may give up their captions, keeping the
+// action, hint and keyboard target. Each registered button must have an icon.
+class CommandRow : public Node {
+  public:
+    explicit CommandRow(std::string id, float height = 32);
+    void compact(Button& b);
+    void arrange(const Canvas& c, const Rect& r) override;
+
+  private:
+    std::vector<Button*> compact_;
+};
+
+// A value that opens a menu or a related dialog. The existing callback still
+// owns the entries and their checked state. The whole row is clickable.
+class ChoiceButton : public Button {
+  public:
+    using Button::Button;
+    void paint(Canvas&) override;
+    Size measure(const Canvas&, Size) override;
+    Icon indicator = Icon::Down;
+};
+
+// A binary preference. The accessible value stays with the explicit label
+// and the position of the thumb conveys the same state without colour.
+class SwitchButton : public Button {
+  public:
+    using Button::Button;
+    void paint(Canvas&) override;
+    Size measure(const Canvas&, Size) override;
+    void setState(bool on);
+
+  private:
+    bool on_ = false;
+};
+
+// Action tabs can switch pages while preserving keyboard activation and
+// the automation-facing labels of ordinary buttons.
+class TabButton : public Button {
+  public:
+    TabButton(std::string id, Icon symbol, std::string text, std::function<void()> click,
+              std::function<bool()> selected);
+    void paint(Canvas&) override;
+
+  private:
+    std::function<bool()> selected_;
+};
+
+// A section divider with a caption, sized to fill one row of a form.
+class Section : public Label {
+  public:
+    Section(std::string id, std::string text, Icon icon = Icon::None);
+    void paint(Canvas&) override;
+
+  private:
+    Icon icon_;
 };
 
 }  // namespace supple::ui

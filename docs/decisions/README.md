@@ -176,3 +176,4 @@ current state.
 | [0155](0155-scratch-buffer-reset.md) | Let generated delay memory skip the reset clear | Accepted |
 | [0156](0156-linked-rack-captures.md) | Keep a rack capture linked to its rack, refreshed only on request | Accepted |
 | [0157](0157-creative-mcp-discovery.md) | Make creative tools discoverable in Core | Accepted |
+| [0158](0158-appearance.md) | Switch the whole workspace between four designs | Accepted |

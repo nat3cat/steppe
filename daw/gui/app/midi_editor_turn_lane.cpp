@@ -295,11 +295,11 @@ void placeTurnHandles(const std::vector<RollNote>& before, std::vector<RollNote>
 void drawLanePicker(ui::Canvas& c, ui::Point p, std::string_view label) {
     const auto& t = c.theme();
     const auto ink = t.color("ink");
-    c.fillRound({p.x + 2, p.y - 8, kKeysWidth - 5, 16}, 3, t.color("well"));
-    c.strokeRound({p.x + 2, p.y - 8, kKeysWidth - 5, 16}, 3, t.color("rule"));
-    c.text({p.x + 5, p.y - 8, 27, 16}, label, ui::Font::Ui, t.type("caption"), ink);
-    c.line({p.x + 32, p.y - 1}, {p.x + 35, p.y + 2}, ink, 1.4f);
-    c.line({p.x + 35, p.y + 2}, {p.x + 38, p.y - 1}, ink, 1.4f);
+    const ui::Rect key{p.x + 4, p.y - 8, kKeysWidth - 8, 16};
+    c.fillRound(key, t.radius("s"), t.color("key"));
+    c.strokeRound(key.inset(.5f), t.radius("s"), t.color("key-edge"));
+    c.text({key.x + 6, key.y, key.w - 18, key.h}, label, ui::Font::UiBold, t.type("caption"), ink);
+    ui::drawIcon(c, ui::Icon::Down, {key.right() - 17, key.y, 15, key.h}, t.color("ink-quiet"), 13);
 }
 TurnLane::TurnLane(RollState& state, MidiEditor& editor, ui::Node*& roll)
     : Node("midi.turn"), s_(state), editor_(editor), roll_(roll) {
@@ -413,11 +413,11 @@ void TurnLane::paint(ui::Canvas& c) {
     const auto ink = t.color("ink");
     const auto size = t.type("caption");
     const auto& lane = *s_.turn;
-    c.fillRect(b, t.color("panel"));
-    c.fillRect({b.x, b.y, b.w, 1}, t.color("rule"));
+    paintLane(c, b, s_, {});
+    c.fillRect({a.x, b.y + 1, a.w, kCaption}, t.color("panel"));
     drawLanePicker(c, {b.x, b.y + kCaption * .5f}, "Turn");
     const auto line = std::min(a.w, a.w * .38f + 36);
-    c.text({a.x, b.y, line, kCaption}, lane.knob.name, ui::Font::UiBold, size, ink);
+    c.text({a.x + 5, b.y + 1, line - 5, kCaption}, lane.knob.name, ui::Font::UiBold, size, ink);
     std::string caption;
     if (s_.drag == RollState::Drag::Turn && anchor_ < s_.notes.size())
         caption = readout(anchor_);
@@ -452,7 +452,8 @@ void TurnLane::paint(ui::Canvas& c) {
         if (p.y != zero) {
             c.fillRect({p.x - 1, std::min(zero, p.y), 2, std::abs(p.y - zero)}, mark);
         }
-        const float w = selected ? 7.f : 6.f;
+        const float w = selected ? 8.f : 6.f;
+        if (selected) c.fillCircle(p, 5.5f, t.color("lane"));
         const ui::Rect point{p.x - .5f * w, p.y - .5f * w, w, w};
         if (p.y == zero && !selected)
             c.strokeRound(point, w * .5f, quiet);

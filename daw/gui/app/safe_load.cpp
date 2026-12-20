@@ -9,6 +9,7 @@
 #include "supple/diagnostics/reports.h"
 #include "supple/product.h"
 #include "supple/ui/canvas.h"
+#include "supple/ui/dialog.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
@@ -27,20 +28,6 @@ bool flagAt(const json::Value& v, const char* key) {
     return x && x->isBool() && x->asBool();
 }
 
-// Wrapped text that measures at the width it is given: a parent measures its children at its own
-// full width, so a block that must wrap at the form's inner width says so itself.
-class FixedWidthText : public ui::TextBlock {
-  public:
-    FixedWidthText(std::string id, std::string text, ui::Font font, std::string size,
-                   std::string color, float width)
-        : TextBlock(std::move(id), std::move(text), font, std::move(size), std::move(color)) {
-        layout.width = ui::SizeRule::fixed(width);
-    }
-    ui::Size measure(const ui::Canvas& canvas, ui::Size available) override {
-        return TextBlock::measure(canvas, {layout.width.value, available.h});
-    }
-};
-
 // One of the choices, in a radio list: a 12-unit ring at the left, filled for the chosen one, a
 // bold label and under it one quiet line. A click or Space chooses it, Up and Down move the choice,
 // Enter goes on with it.
@@ -56,20 +43,25 @@ class RadioRow : public ui::Node {
           confirm_(std::move(confirm)) {
         interactive = true;
         focusable = true;
-        layout.height = ui::SizeRule::fixed(40);
+        layout.height = ui::SizeRule::fixed(53);
     }
     bool selected = false;
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
         const ui::Rect b = bounds();
-        if (focused()) c.strokeRound({b.x, b.y, b.w, b.h}, t.radius("s"), t.color("focus"));
-        const ui::Point centre{b.x + 14, b.y + 12};
-        c.strokeCircle(centre, 6, t.color(selected ? "ink" : "ink-faint"), 1.2f);
-        if (selected) c.fillCircle(centre, 3.4f, t.color("ink"));
+        const auto signal = t.color("accent");
+        c.fillRound(b, t.radius("m"),
+                    t.color(selected    ? "selection"
+                            : hovered() ? "hover"
+                                        : "field"));
+        c.strokeRound(b, t.radius("m"), focused() ? t.color("focus") : t.color("rule"));
+        const ui::Point centre{b.x + 20, b.y + b.h / 2};
+        c.strokeCircle(centre, 7, t.color(selected ? "accent" : "ink-faint"), 1.5f);
+        if (selected) c.fillCircle(centre, 4, signal);
         const float small = t.type("small"), caption = t.type("caption");
-        c.text({b.x + 32, b.y + 4, b.w - 36, small * 1.4f}, label_, ui::Font::UiBold, small,
+        c.text({b.x + 40, b.y + 10, b.w - 48, small * 1.4f}, label_, ui::Font::UiBold, small,
                t.color("ink"));
-        c.text({b.x + 32, b.y + 4 + small * 1.4f, b.w - 36, caption * 1.4f}, what_, ui::Font::Ui,
+        c.text({b.x + 40, b.y + 10 + small * 1.4f, b.w - 48, caption * 1.4f}, what_, ui::Font::Ui,
                caption, t.color("ink-quiet"));
     }
     bool onPointer(const ui::PointerEvent& e) override {
@@ -127,18 +119,15 @@ void openSafeLoadDialog(ui::Root& root, const LoadQuestion& q,
         std::size_t chosen = 0;
     };
     auto state = std::make_shared<State>();
-    constexpr float kWidth = 520, kInner = kWidth - 32;
-    auto form = std::make_unique<ui::Node>("safeload");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(kWidth);
-    form->layout.height = ui::SizeRule::content();
-    form->layout.padding = ui::Insets::all(16);
-    form->layout.gap = 8;
+    auto form = std::make_unique<ui::Dialog>("safeload", ui::Icon::Warning, "Plug-in recovery", 578,
+                                             "safeload.heading");
+    auto& body = form->body();
+    body.layout.gap = 9;
     const std::string app(product::kName);
     // The title: a long plug-in name may take a second line.
-    form->emplace<FixedWidthText>("safeload.title",
-                                  q.name + " was running when " + app + " closed unexpectedly",
-                                  ui::Font::UiBold, "body", "ink", kInner);
+    body.emplace<ui::TextBlock>("safeload.title",
+                                q.name + " was running when " + app + " closed unexpectedly",
+                                ui::Font::UiBold, "body", "ink");
     // The question in ink; what to keep in mind sits under the answers, quiet.
     std::string sentence, caveat;
     if (q.stock) {
@@ -156,8 +145,7 @@ void openSafeLoadDialog(ui::Root& root, const LoadQuestion& q,
                      : "A report cannot prove the plug-in was the cause.";
         if (!q.bridgeable) caveat += " A separate process is not available for it here.";
     }
-    form->emplace<FixedWidthText>("safeload.sentence", sentence, ui::Font::Ui, "small", "ink",
-                                  kInner);
+    body.emplace<ui::TextBlock>("safeload.sentence", sentence, ui::Font::Ui, "small", "ink");
     auto finish = [state, &root, done] {
         if (state->decided) return;
         state->decided = true;
@@ -183,7 +171,7 @@ void openSafeLoadDialog(ui::Root& root, const LoadQuestion& q,
     auto add = [&](const char* id, LoadChoice choice, const char* label, const std::string& what) {
         const std::size_t index = state->rows.size();
         state->choices.push_back(choice);
-        state->rows.push_back(&form->emplace<RadioRow>(
+        state->rows.push_back(&body.emplace<RadioRow>(
             id, label, what, [choose, index] { choose(index); }, step, finish));
     };
     // The recommended one is chosen at open: a separate process where there can be one, else
@@ -196,29 +184,27 @@ void openSafeLoadDialog(ui::Root& root, const LoadQuestion& q,
     add("safeload.normal", LoadChoice::Normal, "Load it normally",
         "As before. " + app + " may close again if it is at fault");
     choose(0);
-    form->emplace<FixedWidthText>("safeload.caveat", caveat, ui::Font::Ui, "caption", "ink-quiet",
-                                  kInner);
-    auto& buttons = form->emplace<ui::Node>("safeload.buttons");
-    buttons.layout.dir = ui::Layout::Dir::Row;
-    buttons.layout.height = ui::SizeRule::fixed(28);
-    buttons.layout.gap = 8;
-    buttons.layout.align = ui::Layout::Align::Center;
+    body.emplace<ui::TextBlock>("safeload.caveat", caveat, ui::Font::Ui, "caption", "ink-quiet");
+    auto& buttons = form->actions();
     if (q.rememberable()) {
         const std::string what =
             q.version.empty() ? "this build of " + q.name : q.name + " " + q.version;
         state->remember = &buttons.emplace<ui::Checkbox>("safeload.remember",
                                                          "Remember my choice for " + what, false);
         state->remember->outline = "ink-faint";
+        state->remember->layout.width = ui::SizeRule::fraction();
     }
     auto& space = buttons.emplace<ui::Node>("safeload.space");
-    space.layout.width = ui::SizeRule::fraction();
+    space.layout.width = state->remember ? ui::SizeRule::fixed(0) : ui::SizeRule::fraction();
     // Cancel closes the popup, and the popup's close handler is what cancels.
     auto& cancel =
         buttons.emplace<ui::Button>("safeload.cancel", "Cancel", [&root] { root.closePopups(); });
     cancel.quiet = true;
     cancel.layout.width = ui::SizeRule::fixed(84);
     auto& go = buttons.emplace<ui::Button>("safeload.continue", "Continue", finish);
-    go.layout.width = ui::SizeRule::fixed(96);
+    go.primary = true;
+    go.icon = ui::Icon::Next;
+    go.layout.width = ui::SizeRule::fixed(106);
     RadioRow* first = state->rows.front();
     root.openPopup(std::move(form), {}, ui::Placement::Center, [state, cancelled] {
         if (!state->decided && cancelled) {

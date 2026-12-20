@@ -177,10 +177,9 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         pointer(ui::PointerEvent::Type::Up, p, clicks, mods, button);
     }
     void rightClick(ui::Point p) { click(p, 1, 0, 3); }
-    // Clicks row `index` of the open menu `menu` (rows are 26 units).
+    // Clicks row `index` of the open menu `menu`.
     void menuRow(const ui::Node* menu, int index) {
-        const ui::Point at{menu->bounds().x + 40,
-                           menu->bounds().y + static_cast<float>(index) * 26 + 13};
+        const ui::Point at = ui::menuRowCentre(*menu, static_cast<std::size_t>(index));
         pointer(ui::PointerEvent::Type::Move, at);
         click(at);
     }
@@ -202,7 +201,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
 
 }  // namespace
 
-TEST_CASE("mixer: a master looks like the others; \"fx\" and \"+\" head the plug-in list") {
+TEST_CASE("mixer: a master stands apart; FX and + head the plug-in list") {
     Fixture f;
     if (!f.ok) return;
     const auto a = f.addTrack("channel", "A");
@@ -210,7 +209,7 @@ TEST_CASE("mixer: a master looks like the others; \"fx\" and \"+\" head the plug
     f.refresh();
     const auto& sa = f.strip(a);
     const auto& sm = f.strip(master);
-    // The same colour just inside the left edge below the stripe, on both.
+    // The master's raised surface differs even below the stripe.
     auto pixel = [&](const ui::Rect& r) {
         const gui::Image image = f.root->readBack();
         const float ratio = f.window->pixelRatio();
@@ -223,14 +222,15 @@ TEST_CASE("mixer: a master looks like the others; \"fx\" and \"+\" head the plug
         return std::vector<std::uint8_t>(image.rgba.begin() + static_cast<std::ptrdiff_t>(at),
                                          image.rgba.begin() + static_cast<std::ptrdiff_t>(at) + 4);
     };
-    CHECK(pixel(sm.node->bounds()) == pixel(sa.node->bounds()));
+    CHECK(pixel(sm.node->bounds()) != pixel(sa.node->bounds()));
+    CHECK(near(sm.node->bounds().w, sa.node->bounds().w));
     // The name has the strip's width; under it, small, "fx" at the left and
     // "+" at the right head the plug-in list.
     const ui::Rect strip = sa.node->bounds(), fx = sa.fx->bounds(), plus = sa.addFx->bounds();
-    CHECK(sa.fx->valueText() == "fx");
+    CHECK(sa.fx->valueText() == "FX");
     CHECK(sa.addFx->valueText() == "+");
     CHECK(fx.w <= 34);
-    CHECK(fx.h <= 16);
+    CHECK(near(fx.h, 20));
     CHECK(plus.right() >= strip.right() - 8);
     CHECK(fx.right() <= plus.x);
     CHECK(fx.x <= strip.x + 8);
@@ -240,7 +240,7 @@ TEST_CASE("mixer: a master looks like the others; \"fx\" and \"+\" head the plug
     // No plug-in count beside "fx", however long the chain.
     f.addFx(a, "Hickory");
     f.refresh();
-    CHECK(f.strip(a).fx->valueText() == "fx");
+    CHECK(f.strip(a).fx->valueText() == "FX");
 }
 
 TEST_CASE(
@@ -284,21 +284,21 @@ TEST_CASE("mixer: a strip is one grid: routing, stereo, pan, the state row, then
     f.refresh();
     auto box = [&](const std::string& id) { return f.node(id)->bounds(); };
     // The rows under the plug-ins, top to bottom, a gap apart: routing (in
-    // and out), stereo (polarity, mono), the pan, the state row, the fader.
+    // and out), stereo (polarity, pan, mono), the state row, the fader.
     CHECK_FALSE(f.node("mixer.sends." + a)->visible);
     const std::vector<ui::Rect> rows = {f.strip(a).chain->bounds(), box("mixer.io." + a),
-                                        box("mixer.util." + a),     f.strip(a).pan->bounds(),
-                                        box("mixer.state." + a),    box("mixer.faderrow." + a)};
+                                        box("mixer.util." + a), box("mixer.state." + a),
+                                        box("mixer.faderrow." + a)};
     for (std::size_t i = 1; i < rows.size(); ++i)
         CHECK_MESSAGE(near(rows[i].y - rows[i - 1].bottom(), 4), i);
     // Every button is one height, and each row spans the strip's columns.
     const float left = rows[1].x, right = rows[1].right();
     for (const char* id : {"mixer.input.", "mixer.out.", "mixer.polarity.", "mixer.mono.",
                            "mixer.mute.", "mixer.solo.", "mixer.arm.", "mixer.monitor."})
-        CHECK_MESSAGE(near(box(id + a).h, 16), id);
+        CHECK_MESSAGE(near(box(id + a).h, 20), id);
     CHECK(near(box("mixer.input." + a).x, left));
     CHECK(near(box("mixer.out." + a).right(), right));
-    // Stereo: two halves.
+    // Pan between the two utilities, including room to change its depth.
     CHECK(near(box("mixer.polarity." + a).x, left));
     CHECK(near(box("mixer.mono." + a).right(), right));
     CHECK(near(box("mixer.polarity." + a).w, box("mixer.mono." + a).w));
@@ -321,8 +321,11 @@ TEST_CASE("mixer: a strip is one grid: routing, stereo, pan, the state row, then
         f.click({cells[0].x + 1, cells[0].y + 1});
         f.refresh();
     }
-    // The four cells are two halves split again: the grid is one.
-    CHECK(near(cells[1].right(), box("mixer.polarity." + a).right()));
+    const auto pan = f.strip(a).pan->bounds();
+    CHECK(pan.x > box("mixer.polarity." + a).right());
+    CHECK(pan.right() < box("mixer.mono." + a).x);
+    CHECK(near(pan.x + pan.w / 2, (left + right) / 2));
+    CHECK(near(pan.h, rows[2].h));
     // A cell is a control's place. A buss has no arm, monitor or input and a
     // master no monitor or input: their cells stay empty, and mute and solo
     // are where they are on a channel.
@@ -346,7 +349,7 @@ TEST_CASE("mixer: a strip is one grid: routing, stereo, pan, the state row, then
     CHECK(near(f.strip(master).chain->bounds().h, f.strip(a).chain->bounds().h));
     CHECK(near(f.strip(bus).fader->bounds().y, f.strip(a).fader->bounds().y));
     CHECK(f.node("mixer.sends." + b)->visible);
-    CHECK(near(f.strip(a).chain->bounds().h - f.strip(b).chain->bounds().h, 14 + 4));
+    CHECK(near(f.strip(a).chain->bounds().h - f.strip(b).chain->bounds().h, 18 + 4));
     // The type is a mark before the name, not a colour: none on a channel.
     CHECK_FALSE(f.root->find("mixer.type." + a));
     CHECK(f.node("mixer.type." + bus)->valueText() == "buss");
@@ -594,7 +597,7 @@ TEST_CASE("mixer: dragging the top edge resizes only the chain section; double-c
     const float standard = panel->bounds().h;
     CHECK(near(standard, gui::Mixer::defaultHeight()));
     // About five plug-ins: the chain section is five rows tall.
-    CHECK(near(f.strip(a).chain->bounds().h, 5 * 18 + 4 * 2));
+    CHECK(near(f.strip(a).chain->bounds().h, 5 * 20 + 4 * 2));
     const ui::Rect fader = f.strip(a).fader->bounds();
     const float meter = f.strip(a).meter->bounds().h;
     const float chain = f.strip(a).chain->bounds().h;
@@ -609,7 +612,7 @@ TEST_CASE("mixer: dragging the top edge resizes only the chain section; double-c
     CHECK(near(f.strip(a).meter->bounds().h, meter));
     // Down is shorter, to a floor of two plug-ins; up stops short of the arrange view.
     f.drag({700, f.node("mixer.grip")->bounds().y + 2}, {700, 899});
-    CHECK(near(panel->bounds().h, gui::Mixer::defaultHeight() - 3 * 20));
+    CHECK(near(panel->bounds().h, gui::Mixer::defaultHeight() - 3 * 22));
     const float top = f.node("mixer.grip")->bounds().y + 2;
     f.drag({700, top}, {700, -500});
     CHECK(panel->bounds().h <= 900 - 120);
@@ -636,7 +639,7 @@ TEST_CASE("mixer: dragging the top edge resizes only the chain section; double-c
     f.mixer->loadLayout(saved);
     CHECK(near(f.mixer->height(), 470));
     f.mixer->setHeight(10);
-    CHECK(f.mixer->height() >= gui::Mixer::defaultHeight() - 4 * 20);
+    CHECK(f.mixer->height() >= gui::Mixer::defaultHeight() - 4 * 22);
 }
 
 TEST_CASE("mixer: a click on a plug-in still opens it; a drag within the chain reorders it") {
@@ -878,7 +881,7 @@ TEST_CASE(
     CHECK(f.node("mixer.fx." + p1)->valueText().ends_with(" (bypassed)"));
     CHECK(f.node("mixer.fx." + p2)->valueText().ends_with(" (offline)"));
     CHECK_FALSE(is(barPixel(f, "mixer.fx." + p1), theme.color("meter-hot")));
-    CHECK(f.node("mixer.fxadd." + a)->valueText() == "fx");
+    CHECK(f.node("mixer.fxadd." + a)->valueText() == "FX");
     CHECK(dynamic_cast<ui::Button*>(f.node("mixer.fxadd." + a))->textColor().empty());
 
     SUBCASE("disabled wins over bypassed and over offline; the bar is amber") {
@@ -888,14 +891,14 @@ TEST_CASE(
             CHECK(f.node("mixer.fx." + id)->valueText().ends_with(" (disabled)"));
             CHECK(is(barPixel(f, "mixer.fx." + id), theme.color("meter-hot")));
         }
-        // The slot keeps its place and its 18-unit height.
+        // The slot keeps its place and its 20-unit height.
         CHECK(static_cast<double>(f.node("mixer.fx." + p3)->bounds().h) ==
               doctest::Approx(beforeH));
         CHECK(static_cast<double>(f.node("mixer.fx." + p3)->bounds().x) ==
               doctest::Approx(beforeX));
         CHECK(static_cast<double>(f.node("mixer.fx." + p3)->bounds().w) ==
               doctest::Approx(beforeW));
-        CHECK(beforeH == doctest::Approx(18.0));
+        CHECK(beforeH == doctest::Approx(20.0));
         f.snapshot("mixer-slot-states-disabled.png");
     }
     SUBCASE(
@@ -972,7 +975,7 @@ TEST_CASE("mixer: a plug-in's right-click menu duplicates it after itself or del
     const auto p2 = f.addFx(a, "Hickory");
     f.exec("fx.set", R"({"fx":")" + p1 + R"(","label":"First"})");
     f.refresh();
-    // Menu rows are 26 px: Rename…, Duplicate, Delete.
+    // The commands are Rename…, Duplicate and Delete.
     auto choose = [&](const std::string& fx, int row) {
         const ui::Point at = f.centre(f.node("mixer.fx." + fx));
         f.rightClick(at);
@@ -1748,7 +1751,7 @@ TEST_CASE("mixer: sends scroll past two; a click opens the matrix, Delete or Alt
     f.refresh();
     // Two rows in view and a bar; the wheel brings the third in.
     ui::Node* list = f.node("mixer.sends." + a);
-    CHECK(near(list->bounds().h, 28));
+    CHECK(near(list->bounds().h, 36));
     CHECK(f.node("mixer.sends." + a + ".bar")->visible);
     CHECK(f.node("mixer.send." + sends[2])->bounds().y >= list->bounds().bottom() - 0.5f);
     f.pointer(ui::PointerEvent::Type::Move, f.centre(f.node("mixer.send." + sends[1])));
@@ -1853,7 +1856,8 @@ TEST_CASE("preferences: remembered plug-in choices are listed, forgotten one by 
     REQUIRE(f.root->find("prefs.remembered"));
     CHECK(f.node("prefs.remembered.head.title")->valueText() == "Plug-in choices");
     CHECK(f.node("prefs.remembered.count")->valueText() == "3 choices");
-    CHECK(f.root->find("prefs.remembered.head.rule"));
+    // Section draws its own divider, so the heading, line and count fit on one row.
+    CHECK(dynamic_cast<ui::Section*>(f.node("prefs.remembered.head.title")));
     CHECK(f.node("prefs.remembered.row.0.name")->valueText() == "Canary Verb  Acme \u00b7 1.2.0");
     CHECK(f.node("prefs.remembered.row.0.choice")->valueText() == "In a separate process");
     CHECK(f.node("prefs.remembered.row.1.name")->valueText() == "Unknown plug-in");
@@ -3109,7 +3113,10 @@ TEST_CASE("audio device: the dialog saves each choice and restarts the engine wi
     REQUIRE_FALSE(refused);
     CHECK(refused.error().path == "/audio/block");
     CHECK(gui::Preferences::load(file)->audio.block == 64);
+    // Applying the new device rebuilt the form. Hit its laid-out Close key.
+    f.root->frame(false);
     REQUIRE(f.root->click("audio.close"));
+    CHECK_FALSE(f.root->popupOpen());
 }
 
 TEST_CASE("audit3: hiding a mixer ends its captured fader gesture") {
@@ -4106,7 +4113,7 @@ TEST_CASE("mixer: a modulated plug-in's slot and its strip's fx carry the modula
                                   .asString();
     f.refresh();
     CHECK(f.strip(keys).fx->mark() == views::kModMark);
-    CHECK(f.strip(keys).fx->valueText() == "fx");
+    CHECK(f.strip(keys).fx->valueText() == "FX");
     CHECK(f.node("mixer.fx." + moved)->valueText() == "Hickory (modulated)");
     CHECK(f.node("mixer.fx." + plain)->valueText() == "Hickory");
     f.snapshot("mixer-modulated-slot.png");

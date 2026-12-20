@@ -22,6 +22,8 @@ int Canvas::face(Font f) const {
             return fonts_.mono;
         case Font::MonoBold:
             return fonts_.monoBold;
+        case Font::Serif:
+            return fonts_.serif;
     }
     return fonts_.ui;
 }
@@ -37,6 +39,23 @@ void Canvas::fillRound(const Rect& r, float radius, Color c) {
     nvgBeginPath(vg_);
     nvgRoundedRect(vg_, r.x, r.y, r.w, r.h, radius);
     nvgFillColor(vg_, nvg(c));
+    nvgFill(vg_);
+}
+
+void Canvas::gradient(const Rect& r, float radius, Color top, Color bottom) {
+    if (r.empty()) return;
+    nvgBeginPath(vg_);
+    nvgRoundedRect(vg_, r.x, r.y, r.w, r.h, radius);
+    nvgFillPaint(vg_, nvgLinearGradient(vg_, r.x, r.y, r.x, r.bottom(), nvg(top), nvg(bottom)));
+    nvgFill(vg_);
+}
+
+void Canvas::shadow(const Rect& r, float radius, float spread, Color tint) {
+    if (r.empty()) return;
+    nvgBeginPath(vg_);
+    nvgRect(vg_, r.x - spread, r.y - spread, r.w + 2 * spread, r.h + 2 * spread);
+    nvgFillPaint(vg_, nvgBoxGradient(vg_, r.x, r.y, r.w, r.h, radius, spread, nvg(tint),
+                                     nvg(tint.withAlpha(0))));
     nvgFill(vg_);
 }
 
@@ -115,6 +134,7 @@ void Canvas::strokeArc(Point centre, float radius, float a0, float a1, Color c, 
 }
 
 float Canvas::textWidth(std::string_view s, Font font, float size) const {
+    if (s.empty()) return 0;
     nvgFontFaceId(vg_, face(font));
     nvgFontSize(vg_, size);
     return nvgTextBounds(vg_, 0, 0, s.data(), s.data() + s.size(), nullptr);
@@ -160,6 +180,7 @@ std::vector<std::pair<std::size_t, float>> Canvas::carets(std::string_view s, Fo
 }
 
 void Canvas::text(const Rect& box, std::string_view s, Font font, float size, Color c, int align) {
+    if (box.empty() || s.empty()) return;
     nvgFontFaceId(vg_, face(font));
     nvgFontSize(vg_, size);
     nvgFillColor(vg_, nvg(c));

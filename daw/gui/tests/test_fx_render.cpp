@@ -351,6 +351,43 @@ TEST_CASE("FX and render hidden subpanels release focus; popup close releases it
     CHECK(f.uiRoot().focused() == nullptr);
 }
 
+TEST_CASE("render settings and footer controls fit from a narrow window to two columns") {
+    Fixture f;
+    if (!f.ok) return;
+    f.exec("track.add", R"({"name":"First"})");
+    f.exec("item.add", R"({"track":"tr_1","bar":1,"notation":"voice v; 1: C4:q r:*"})");
+    f.render->open();
+    using Source = gui::RenderDialog::Source;
+    for (auto source : {Source::Master, Source::Stems, Source::Regions}) {
+        f.render->setSource(source);
+        for (int w : {480, 640, 1190, 1440}) {
+            CAPTURE(w);
+            f.window->setSize(w, w < 640 ? 400 : 720);
+            f.frame();
+            auto* page = f.root->find("render");
+            REQUIRE(page);
+            const auto edges = page->bounds();
+            auto check = [&](auto&& self, const ui::Node& parent) -> void {
+                if (!parent.visible) return;
+                for (const auto& child : parent.children()) {
+                    if (!child->visible) continue;
+                    if (child->interactive && parent.layout.dir == ui::Layout::Dir::Row) {
+                        const auto b = child->bounds();
+                        CAPTURE(child->id());
+                        CHECK(b.x >= edges.x);
+                        CHECK(b.right() <= edges.right() + 0.5f);
+                        CHECK(b.w >= 16);
+                    }
+                    self(self, *child);
+                }
+            };
+            check(check, *page);
+            CHECK(f.root->find("render.run")->bounds().bottom() <= edges.bottom());
+            CHECK(f.root->find("render.scroll")->bounds().h >= 100);
+        }
+    }
+}
+
 TEST_CASE("the render dialog says renders leave out the clips playing now") {
     Fixture f;
     if (!f.ok) return;
@@ -2860,6 +2897,7 @@ TEST_CASE("golden image: the FX chain") {
     f.click("fx.add");
     f.type("Yarrow");
     f.key("Return");
+    CHECK(f.fxStatus() == "Added Yarrow");
     f.click("fx.offline." + f.fx->chain()[0].str());
     f.frame();
     f.golden("fx-chain-dark.png");
@@ -3124,6 +3162,45 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
     f.root->frame(false);
     CHECK(shown == 2);
     CHECK(f.fx->sideBrowser().shown().front() == last);
+}
+
+TEST_CASE("the short Browser sidebar preserves a full result in all four catalogues") {
+    Fixture f;
+    if (!f.ok) return;
+    gui::PluginDrag drag(*f.root, *f.dispatcher);
+    gui::SideBrowser browser(*f.root, *f.app, *f.dispatcher, f.ui, *f.fx, drag);
+    gui::SidePanel side(*f.root);
+    side.addTab("browser", "Browser", browser.build(), [&](bool on) { browser.setVisible(on); });
+    auto frame = std::make_unique<ui::Node>("window");
+    frame->layout.dir = ui::Layout::Dir::Row;
+    frame->add(side.build());
+    f.root->setContent(std::move(frame));
+    side.setWidth(240);
+    side.show("browser");
+    // The space left between the transport and status bars at 480x400.
+    f.window->setSize(480, 264);
+    for (std::string kind : {"plugins", "files", "media", "chains"}) {
+        CAPTURE(kind);
+        browser.show(kind);
+        f.frame();
+        auto* list = dynamic_cast<ui::List*>(f.root->find("side.browser." + kind + ".results"));
+        REQUIRE(list);
+        REQUIRE(list->visibleInTree());
+        CHECK(list->bounds().h >= list->rowHeight);
+        CHECK(list->bounds().bottom() <= f.root->find("side")->bounds().bottom());
+    }
+    // After expanding to the default width the two plug-in kinds have room for names again.
+    side.setWidth(340);
+    browser.show("plugins");
+    f.window->setSize(960, 768);
+    f.frame();
+    for (const std::string part : {"instruments", "effects"}) {
+        const auto* tab =
+            dynamic_cast<ui::TabButton*>(f.root->find("side.browser.plugins.filter." + part));
+        REQUIRE(tab);
+        CHECK_FALSE(tab->iconOnly);
+    }
+    f.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
 TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by Add or by a drag") {
@@ -3642,6 +3719,10 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     REQUIRE(add);
     CHECK(browser.mediaCount() == 0);
     CHECK_FALSE(add->enabled);
+    const auto* empty = f.root->find("side.browser.media.empty");
+    REQUIRE(empty);
+    CHECK(empty->visibleInTree());
+    CHECK_FALSE(empty->bounds().empty());
     f.snapshot("side-browser-media-empty.png");
 
     // The project takes in audio: the page in view lists it at the loop's
@@ -3650,6 +3731,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     (void)import(bass, 32);
     CHECK(browser.mediaCount() == 0);
     pass();
+    CHECK_FALSE(empty->visibleInTree());
     CHECK(names() ==
           std::vector<std::string>{"Bass.wav|WAV \u00b7 1:05", "kick.wav|WAV \u00b7 0:12"});
     REQUIRE(f.app->head().media.size() == 2);
@@ -4417,7 +4499,7 @@ TEST_CASE(
         REQUIRE(f.click("fx.pins." + fx.str()));
         ui::Node* menu = f.uiRoot().find("fx.pins.menu");
         REQUIRE(menu);
-        const ui::Point p{menu->bounds().x + 30, menu->bounds().y + row * 26.0f + 13};
+        const ui::Point p = ui::menuRowCentre(*menu, static_cast<std::size_t>(row));
         f.uiRoot().pointer({ui::PointerEvent::Type::Move, p});
         f.uiRoot().pointer({ui::PointerEvent::Type::Down, p, 1});
         f.uiRoot().pointer({ui::PointerEvent::Type::Up, p, 1});
@@ -4458,7 +4540,7 @@ TEST_CASE("the FX chain's MIDI out chooses replace or merge for a plug-in that s
             if (item.checked) checked.push_back(item.label);
         CHECK(checked.size() == 1);
         f.snapshot("fx-midi-out.png");
-        const ui::Point p{menu->bounds().x + 30, menu->bounds().y + row * 26.0f + 13};
+        const ui::Point p = ui::menuRowCentre(*menu, static_cast<std::size_t>(row));
         f.uiRoot().pointer({ui::PointerEvent::Type::Move, p});
         f.uiRoot().pointer({ui::PointerEvent::Type::Down, p, 1});
         f.uiRoot().pointer({ui::PointerEvent::Type::Up, p, 1});
@@ -4477,7 +4559,7 @@ TEST_CASE("the FX chain's MIDI out chooses replace or merge for a plug-in that s
         ui::Node* menu = f.uiRoot().find("fx.chainmidi.menu");
         REQUIRE(menu);
         f.snapshot("fx-chain-midi.png");
-        const ui::Point p{menu->bounds().x + 30, menu->bounds().y + row * 26.0f + 13};
+        const ui::Point p = ui::menuRowCentre(*menu, static_cast<std::size_t>(row));
         f.uiRoot().pointer({ui::PointerEvent::Type::Move, p});
         f.uiRoot().pointer({ui::PointerEvent::Type::Down, p, 1});
         f.uiRoot().pointer({ui::PointerEvent::Type::Up, p, 1});
@@ -4624,6 +4706,7 @@ TEST_CASE("the render dialog: FLAC, a second file, and the render queue") {
     f.frame();
     REQUIRE(f.uiRoot().find("render.queue.list"));
     CHECK(f.uiRoot().find("render.queue.list")->valueText().find("q-01.flac") != std::string::npos);
+    f.snapshot("render-queue.png");
     f.click("render.queue.run");
     f.finishRender();
     f.dispatcher->flushJobEvents();  // finished renders leave the queue on the model thread
@@ -4945,10 +5028,10 @@ TEST_CASE("an effect's presets menu loads factory presets and saves and deletes 
     REQUIRE(factoryCount > 0);
     // Rows: "Factory", its presets, ["Saved", the user's,] a rule, "Save preset…".
     auto row = [&](std::size_t i, float x = 30) {
-        auto* menu = f.uiRoot().find("fx.preset.menu");
+        auto* menu = dynamic_cast<ui::List*>(f.uiRoot().find("fx.preset.menu"));
         REQUIRE(menu);
-        const auto& b = menu->bounds();
-        return ui::Point{x < 0 ? b.right() + x : b.x + x, b.y + 26 * static_cast<float>(i) + 13};
+        const auto b = menu->rowBounds(i);
+        return ui::Point{x < 0 ? b.right() + x : b.x + x, b.y + b.h / 2};
     };
     auto press = [&](ui::Point at, int button = 1) {
         f.frame();
@@ -5206,6 +5289,42 @@ TEST_CASE("FX project replacement closes overlays and clears pending prompts") {
     CHECK_FALSE(applied);
 }
 
+TEST_CASE("plugin browser: category, favourites and search compose without changing the track") {
+    Fixture f;
+    if (!f.ok || !f.stockPlugins()) return;
+    const auto track = f.addTrack("Pads");
+    REQUIRE(f.fx->open(track));
+    REQUIRE(f.click("fx.add"));
+    auto& catalog = f.fx->browser();
+    auto& root = f.uiRoot();
+    const auto all = catalog.rowCount();
+    REQUIRE(f.click("browser.filter.instruments"));
+    const auto instruments = catalog.rowCount();
+    CHECK(instruments > 0);
+    CHECK(instruments < all);
+    CHECK(root.focused() == root.find("browser.search"));
+    f.snapshot("browser-instruments.png");
+    REQUIRE(f.click("browser.filter.effects"));
+    CHECK(catalog.rowCount() + instruments == all);
+    f.type("Hickory");
+    REQUIRE(catalog.rowCount() == 1);
+    REQUIRE(f.click("browser.fav"));
+    REQUIRE(f.click("browser.filter.favourites"));
+    CHECK(catalog.rowCount() == 1);
+    REQUIRE(f.click("browser.filter.instruments"));
+    CHECK(catalog.rowCount() == 0);
+    CHECK_FALSE(root.find("browser.add")->enabled);
+    CHECK_FALSE(root.find("browser.fav")->enabled);
+    f.snapshot("browser-no-matches.png");
+    root.key(SDLK_RETURN, 0);
+    CHECK(catalog.isOpen());
+    REQUIRE(f.click("browser.filter.all"));
+    CHECK(catalog.rowCount() == 1);
+    CHECK(f.fx->chain().empty());
+    root.key(SDLK_RETURN, 0);
+    CHECK(f.fx->chain().size() == 1);
+}
+
 TEST_CASE("simultaneous plugin browsers preserve each other's favourite toggles") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
@@ -5285,6 +5404,113 @@ TEST_CASE("file URLs: POSIX, drive and UNC paths, with reserved characters encod
     CHECK(gui::fileUrl("/r\xC3\xA9sum\xC3\xA9") == "file:///r%C3%A9sum%C3%A9");
 }
 
+TEST_CASE(
+    "render matrix: either axis can exceed the window and the keyboard reaches every output") {
+    Fixture f;
+    if (!f.ok) return;
+    for (int i = 1; i <= 24; ++i) {
+        const auto name = "Part " + std::to_string(i);
+        f.addTrack(name.c_str());
+        REQUIRE(
+            f.run("region.add", f.args({{"start", i * 2.}, {"end", i * 2. + 1.}, {"name", name}})));
+    }
+    f.render->open();
+    f.render->setSource(gui::RenderDialog::Source::Regions);
+    f.render->openMatrix();
+    f.frame();
+    auto& root = f.uiRoot();
+    auto* grid = root.find("render.matrix.grid");
+    REQUIRE(grid);
+    CHECK(root.focused() == grid);
+    REQUIRE(root.find("render.matrix.project.tr_1"));
+    CHECK_FALSE(root.find("render.matrix.rg_24.tr_24"));
+    root.key(SDLK_SPACE, 0);
+    root.key(SDLK_END, 0);
+    root.key(SDLK_LEFT, 0);
+    for (int i = 0; i < 3; ++i) root.key(SDLK_PAGEDOWN, 0);
+    root.key(SDLK_RETURN, 0);
+    f.frame();
+    auto* last = root.find("render.matrix.rg_24.tr_24");
+    REQUIRE(last);
+    CHECK(last->bounds().right() <= grid->bounds().right());
+    CHECK(last->bounds().bottom() <= grid->bounds().bottom());
+    CHECK(last->valueText() == "on");
+    CHECK_FALSE(root.find("render.matrix.project.tr_1"));
+    f.snapshot("render-matrix-large.png");
+    auto args = f.render->renderArguments();
+    REQUIRE(args.find("matrix"));
+    CHECK(args["matrix"]["project"].asArray().at(0) == "tr_1");
+    CHECK(args["matrix"]["rg_24"].asArray().at(0) == "tr_24");
+    root.key(SDLK_HOME, 0);
+    for (int i = 0; i < 3; ++i) root.key(SDLK_PAGEUP, 0);
+    f.frame();
+    REQUIRE(root.find("render.matrix.project.tr_1"));
+    CHECK(root.find("render.matrix.project.tr_1")->valueText() == "on");
+    REQUIRE(f.click("render.matrix.project.tr_1"));
+    CHECK_FALSE(f.render->renderArguments()["matrix"].find("project"));
+    root.key(SDLK_ESCAPE, 0);
+    f.frame();
+    CHECK_FALSE(root.find("render.matrix.grid"));
+    CHECK(f.render->isOpen());
+}
+
+TEST_CASE("render sheets: remove a single queued render and leave its neighbour intact") {
+    Fixture f;
+    if (!f.ok) return;
+    gui::test::linkGeneratedMedia(f.app->mediaDir());
+    REQUIRE(gui::generateSession(*f.dispatcher, f.app->mediaDir(), 1));
+    f.render->open();
+    REQUIRE(f.click("render.preset.save"));
+    f.type("My mix");
+    f.snapshot("render-save-preset.png");
+    REQUIRE(f.click("render.preset.cancel"));
+    REQUIRE(f.click("render.queue"));
+    CHECK_FALSE(f.uiRoot().find("render.queue.run")->enabled);
+    f.snapshot("render-queue-empty.png");
+    REQUIRE(f.click("render.queue.close"));
+    f.render->setField("render.end", "2");
+    f.render->setField("render.pattern", "first");
+    REQUIRE(f.click("render.queue.add"));
+    f.render->setField("render.pattern", "second");
+    REQUIRE(f.click("render.queue.add"));
+    REQUIRE(f.app->renderQueue().size() == 2);
+    auto first = f.app->renderQueue()[0].id;
+    auto second = f.app->renderQueue()[1].id;
+    REQUIRE(f.click("render.queue"));
+    REQUIRE(f.click("render.queue." + first + ".remove"));
+    REQUIRE(f.app->renderQueue().size() == 1);
+    CHECK(f.app->renderQueue()[0].id == second);
+    CHECK(f.uiRoot().find("render.queue.list")->valueText().find("second.wav") !=
+          std::string::npos);
+    REQUIRE(f.click("render.queue.clear"));
+    CHECK(f.app->renderQueue().empty());
+    CHECK_FALSE(f.uiRoot().find("render.queue.panel"));
+}
+
+TEST_CASE("render sheets: file conflicts focus Cancel and Enter leaves the file alone") {
+    Fixture f;
+    if (!f.ok) return;
+    gui::test::linkGeneratedMedia(f.app->mediaDir());
+    REQUIRE(gui::generateSession(*f.dispatcher, f.app->mediaDir(), 1));
+    f.render->open();
+    f.render->setField("render.end", "2");
+    f.render->setField("render.pattern", "already-here");
+    f.render->run();
+    f.finishRender();
+    auto* choice = dynamic_cast<ui::Dropdown*>(f.uiRoot().find("render.if_exists"));
+    REQUIRE(choice);
+    choice->choose("ask");
+    f.render->run();
+    f.frame();
+    auto& root = f.uiRoot();
+    REQUIRE(root.find("render.exists.cancel"));
+    CHECK(root.focused() == root.find("render.exists.cancel"));
+    f.snapshot("render-exists.png");
+    root.key(SDLK_RETURN, 0);
+    CHECK_FALSE(root.find("render.exists.cancel"));
+    CHECK(f.render->job().empty());
+}
+
 TEST_CASE("render dialog: regions checklist, the matrix grid and the chain rate reach the render") {
     Fixture f;
     if (!f.ok) return;
@@ -5307,6 +5533,7 @@ TEST_CASE("render dialog: regions checklist, the matrix grid and the chain rate 
     f.render->openMatrix();
     f.frame();
     REQUIRE(f.click("render.matrix.rg_1.tr_1"));
+    f.snapshot("render-matrix.png");
     args = f.render->renderArguments();
     REQUIRE(args.find("matrix"));
     CHECK(args["matrix"]["rg_1"].asArray()[0] == "tr_1");

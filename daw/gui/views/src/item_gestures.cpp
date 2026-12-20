@@ -294,7 +294,7 @@ class Ghost : public ui::Node {
             const double end = startBeat(s, it) + beatDelta + lengthBeats(s, it) + lenDelta;
             const float x0 = v.xAt(s.timeMap->secondsAt(start)),
                         x1 = v.xAt(s.timeMap->secondsAt(end));
-            return ui::Rect{x0, r.y + 1, std::max(2.0f, x1 - x0), r.h - 2};
+            return Lanes::clipFace(Lanes::itemFrame(r, x0, std::max(x0 + 2, x1)));
         };
         // The selection: each selected item is lit (a wash of its own colour
         // over its body) and outlined in the focus colour, with a hairline of
@@ -306,9 +306,12 @@ class Ghost : public ui::Node {
                     const model::Track* track = s.tracks.find(it->track);
                     const ui::Color own = Lanes::itemColor(
                         t, *it, track, track ? track->type : model::StripType::Channel);
-                    c.fillRect(*r, own.withAlpha(0.22f));
-                    c.strokeRect(*r, t.color("focus"), 2);
-                    if (r->w > 8 && r->h > 8) c.strokeRect(r->inset(2), t.color("ground"), 1);
+                    const float corner = t.radius("clip");
+                    c.fillRound(*r, corner, own.withAlpha(0.07f));
+                    c.strokeRound(*r, corner,
+                                  t.color(t.design() == ui::Design::Slate ? "white" : "focus"), 2);
+                    if (r->w > 8 && r->h > 8)
+                        c.strokeRound(r->inset(2), std::max(0.f, corner - 2), t.color("ground"), 1);
                 }
         // Selected automation points (filled), unless a drag draws them moved.
         if (st.drag != ItemGestures::Drag::EnvPoint)
@@ -329,7 +332,7 @@ class Ghost : public ui::Node {
                             x1 = v.xAt(s.timeMap->secondsAt(cg->end));
                 const ui::Rect ghost{x0, r.y + 1, std::max(2.0f, x1 - x0), r.h - 2};
                 c.fillRect(ghost, t.color("focus").withAlpha(0.25f));
-                c.strokeRect(ghost, t.color("focus"), 1.5f);
+                c.strokeRound(ghost, t.radius("clip"), t.color("focus"), 1.5f);
             }
         // A launcher scene in hand over the lanes: a drop marker at the bar it
         // lands on, the span it covers, and each clip's copy on its track.
@@ -343,7 +346,7 @@ class Ghost : public ui::Node {
                     const ui::Rect r = v.rowRect(*row);
                     const ui::Rect ghost{x0, r.y + 1, std::max(2.0f, x1 - x0), r.h - 2};
                     c.fillRect(ghost, t.color("focus").withAlpha(0.25f));
-                    c.strokeRect(ghost, t.color("focus"), 1.5f);
+                    c.strokeRound(ghost, t.radius("clip"), t.color("focus"), 1.5f);
                 }
             c.fillRect({x0 - 1, lanes.y, 2, lanes.h}, t.color("focus"));
         }
@@ -1433,6 +1436,7 @@ void ItemGestures::addEditItems(std::vector<ui::MenuItem>& items, const MenuPlac
                    std::function<Status()> act) {
         ui::MenuItem m;
         m.label = std::move(label);
+        m.icon = ui::actionIcon(action);
         if (keysFor) m.shortcut = keysFor(action);
         m.enabled = enabled;
         m.run = [this, act = std::move(act)] {
@@ -1592,6 +1596,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
               {"Render with FX as a new take", "take", false}}) {
             ui::MenuItem m;
             m.label = label;
+            m.icon = ui::Icon::Export;
             m.enabled = !render.empty();
             m.run = [this, render, itemId, take, heard = *item->activeTake,
                      modeName = std::string(mode), drop = dropFx] {

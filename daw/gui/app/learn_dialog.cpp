@@ -8,6 +8,7 @@
 
 #include "supple/engine/midi_control.h"
 #include "supple/model/schemas.h"
+#include "supple/ui/dialog.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
 #include "supple/ui/widgets.h"
@@ -19,10 +20,14 @@ constexpr model::ControlMode kModes[] = {
     model::ControlMode::Absolute, model::ControlMode::Relative1, model::ControlMode::Relative2,
     model::ControlMode::Relative3, model::ControlMode::Toggle};
 
-class LearnPanel : public ui::Node {
+class LearnPanel : public ui::Dialog {
   public:
     LearnPanel(ui::Root& root, AppActions& actions, engine::EngineApp& app, LearnRequest request)
-        : Node("learn"), root_(root), actions_(actions), app_(app), request_(std::move(request)) {
+        : Dialog("learn", ui::Icon::Midi, "MIDI learn: " + request.title, 562),
+          root_(root),
+          actions_(actions),
+          app_(app),
+          request_(std::move(request)) {
         if (request_.current) {
             choice_ = *request_.current;
             heard_ = true;
@@ -30,26 +35,25 @@ class LearnPanel : public ui::Node {
         } else {
             choice_.mode = request_.mode;
         }
-        layout.dir = ui::Layout::Dir::Column;
-        layout.width = ui::SizeRule::fixed(520);
-        layout.height = ui::SizeRule::content();
-        layout.padding = ui::Insets::all(14);
-        layout.gap = 8;
-        emplace<ui::Label>("learn.title", "MIDI learn: " + request_.title, ui::Font::UiBold,
-                           "body");
-        emplace<ui::Label>("learn.prompt", "Move the MIDI controller you wish to assign.",
-                           ui::Font::Ui, "small");
-        emplace<ui::Label>("learn.note",
-                           app_.engine() ? "Every MIDI input the audio engine has open is heard."
-                                         : "The audio engine is not running: start it to hear "
-                                           "controllers.",
-                           ui::Font::Ui, "caption", "ink-quiet");
-        control_ = &row("learn.control", "Control")
-                        .emplace<ui::Label>("learn.control.value", "", ui::Font::Ui, "small");
+        addClose([this] { root_.closePopup(); });
+        body().layout.gap = 6;
+        body().emplace<ui::Label>("learn.prompt", "Move the MIDI controller you wish to assign.",
+                                  ui::Font::Ui, "small");
+        body().emplace<ui::Label>("learn.note",
+                                  app_.engine()
+                                      ? "Every MIDI input the audio engine has open is heard."
+                                      : "The audio engine is not running: start it to hear "
+                                        "controllers.",
+                                  ui::Font::Ui, "caption", "ink-quiet");
+        body().emplace<ui::Section>("learn.input", "Controller", ui::Icon::Cable);
+        control_ =
+            &row("learn.control", "Control")
+                 .emplace<ui::Label>("learn.control.value", "", ui::Font::Mono, "small", "accent");
         control_->layout.width = ui::SizeRule::fraction();
-        warning_ = &emplace<ui::TextBlock>("learn.warning", "", ui::Font::Ui, "small", "ink");
+        warning_ =
+            &body().emplace<ui::TextBlock>("learn.warning", "", ui::Font::Ui, "small", "ink");
         warning_->visible = false;
-        mode_ = &row("learn.mode", "CC mode").emplace<ui::Button>("learn.mode.set", "");
+        mode_ = &row("learn.mode", "CC mode").emplace<ui::ChoiceButton>("learn.mode.set", "");
         mode_->layout.width = ui::SizeRule::fraction();
         mode_->onClick = [this] { openModes(); };
         device_ = &row("learn.device", "MIDI input").emplace<ui::Button>("learn.device.set", "");
@@ -58,6 +62,8 @@ class LearnPanel : public ui::Node {
             anyDevice_ = !anyDevice_;
             refresh();
         };
+        if (request_.conditions || request_.takeover)
+            body().emplace<ui::Section>("learn.behaviour", "Behaviour", ui::Icon::Settings);
         if (request_.conditions) {
             option("learn.selected", "Enable only when its track is selected",
                    &LearnChoice::whenSelected);
@@ -68,16 +74,18 @@ class LearnPanel : public ui::Node {
         }
         if (request_.takeover)
             option("learn.soft", "Soft takeover (absolute mode only)", &LearnChoice::softTakeover);
-        auto& buttons = emplace<ui::Node>("learn.buttons");
-        buttons.layout.dir = ui::Layout::Dir::Row;
-        buttons.layout.height = ui::SizeRule::fixed(28);
-        buttons.layout.gap = 8;
-        ok_ = &buttons.emplace<ui::Button>("learn.ok", "OK", [this] { finish(true); });
-        buttons.emplace<ui::Button>("learn.cancel", "Cancel", [this] { root_.closePopup(); });
+        auto& buttons = ui::Dialog::actions();
         auto& remove = buttons.emplace<ui::Button>("learn.remove", "Remove", [this] {
             if (request_.current) finish(false);
         });
         remove.enabled = request_.current.has_value();
+        remove.icon = ui::Icon::Trash;
+        remove.quiet = true;
+        buttons.emplace<ui::Node>("learn.space");
+        buttons.emplace<ui::Button>("learn.cancel", "Cancel", [this] { root_.closePopup(); });
+        ok_ = &buttons.emplace<ui::Button>("learn.ok", "Assign", [this] { finish(true); });
+        ok_->primary = true;
+        ok_->icon = ui::Icon::Check;
         owner_ = actions_.beginLearn(
             [this](const std::vector<engine::EngineApp::ControlEvent>& events) { heard(events); },
             [root = &root_, panel = this] {
@@ -92,7 +100,7 @@ class LearnPanel : public ui::Node {
 
   private:
     ui::Node& row(const std::string& id, const std::string& label) {
-        auto& r = emplace<ui::Node>(id);
+        auto& r = body().emplace<ui::Node>(id);
         r.layout.dir = ui::Layout::Dir::Row;
         r.layout.height = ui::SizeRule::fixed(26);
         r.layout.gap = 8;
@@ -102,13 +110,13 @@ class LearnPanel : public ui::Node {
         return r;
     }
     void option(const std::string& id, const std::string& label, bool LearnChoice::* field) {
-        auto& r = emplace<ui::Node>(id);
+        auto& r = body().emplace<ui::Node>(id);
         r.layout.dir = ui::Layout::Dir::Row;
         r.layout.height = ui::SizeRule::fixed(24);
         r.layout.gap = 8;
         r.layout.align = ui::Layout::Align::Center;
-        auto* button = &r.emplace<ui::Button>(id + ".set", "");
-        button->layout.width = ui::SizeRule::fixed(46);
+        auto* button = &r.emplace<ui::SwitchButton>(id + ".set", "");
+        button->layout.width = ui::SizeRule::fixed(78);
         r.emplace<ui::Label>(id + ".label", label, ui::Font::Ui, "small").layout.width =
             ui::SizeRule::fraction();
         button->onClick = [this, field] {
@@ -162,7 +170,7 @@ class LearnPanel : public ui::Node {
                           : "Absolute (a CC chooses others)");
         mode_->enabled = cc;
         device_->setText(anyDevice_ || device.empty() ? "Any MIDI input" : "Only " + device);
-        for (const auto& [button, field] : options_) button->setText(choice_.*field ? "On" : "Off");
+        for (const auto& [button, field] : options_) button->setState(choice_.*field);
         ok_->enabled = heard_;
         // A button sends one or two values; a knob or fader sends many.
         const bool knob = heard_ && values_.size() > 2 &&
@@ -205,7 +213,7 @@ class LearnPanel : public ui::Node {
     ui::Label* control_ = nullptr;
     ui::TextBlock* warning_ = nullptr;
     ui::Button *mode_ = nullptr, *device_ = nullptr, *ok_ = nullptr;
-    std::vector<std::pair<ui::Button*, bool LearnChoice::*>> options_;
+    std::vector<std::pair<ui::SwitchButton*, bool LearnChoice::*>> options_;
 };
 
 }  // namespace

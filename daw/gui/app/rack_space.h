@@ -146,10 +146,9 @@ class RackSpace : public ui::Node {
 
     const std::set<model::Id>& selection() const { return selection_; }
     void select(std::set<model::Id> ids);
-    // An empty-state line shown in the middle ("" for none: a blank space).
+    // Optional subtitle below the patch cable in an empty workspace.
     void setEmptyText(std::string text);
-    // An empty rack's invitation, under its own Outs and Ins: "Add a module,
-    // or start from a patch", both links (Hooks::start).
+    // Module and patch shortcuts, also shown below a rack's own Outs and Ins.
     void setStartHint(bool on);
     bool startHint() const { return startHint_; }
     // Tests: where a link is (window), once painted.

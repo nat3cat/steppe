@@ -25,12 +25,14 @@
 #include "supple/ui/forms.h"
 #include "supple/ui/list.h"
 #include "supple/ui/popup.h"
+#include "supple/ui/scroll_view.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
 #include "supple/views/control_names.h"
 #include "supple/views/envelope_lane.h"
 #include "supple/views/modulation_words.h"
 #include "supple/views/track_layout.h"
+#include "workspace.h"
 
 namespace supple::gui {
 namespace {
@@ -62,22 +64,17 @@ std::string_view consoleName(model::ConsoleAlgorithm a) {
     }
     return "Console 9";
 }
-constexpr float kStripW = 92;
-// The strip's chain section is the only one that follows the panel's height;
-// the rest (name, sends, in/out, polarity/mono, pan, the state row, fader,
-// values, gaps, padding) is fixed.
-constexpr float kSlotH = 18, kSlotGap = 2;
-constexpr float kGripH = 5, kHeaderH = 30;
-constexpr float kFaderH = 133;  // the fader and meter row
-// A strip is a grid of four columns (gui.md §4.4): a row is four cells, two
-// halves or one full width, every button kCellH high.
-constexpr float kCellH = 16, kCellGap = 3;
-constexpr float kColourBar = 3;  // the track's colour, across the strip's top
-constexpr float kFxRowH = 14;    // "fx" and "+", over the plug-ins
-// The fixed rows of a strip with no sends, their gaps and the padding (each
-// send adds kSendH): the same for every type, so every chain is as tall.
-constexpr float kStripChrome = 152;
-constexpr float kSendH = 14;
+// Let a small set of strips share the available width. Once a mix
+// grows dense, the channel bank scrolls and the masters stay fixed.
+constexpr float kStripW = 108, kStripMax = 158, kStripGap = 2;
+constexpr float kSlotH = 20, kSlotGap = 2;
+constexpr float kGripH = 5, kHeaderH = 40, kFaderH = 146;
+constexpr float kCellH = 20, kCellGap = 3;
+constexpr float kColourBar = 3, kNameH = 22, kFxRowH = 20, kPositionH = 38, kReadoutH = 20;
+constexpr float kRowGap = 4, kFooter = 6;
+constexpr float kStripChrome =
+    kColourBar + kNameH + kFxRowH + 2 * kCellH + kPositionH + kReadoutH + 8 * kRowGap + kFooter;
+constexpr float kSendH = 18;
 constexpr float kDragThreshold = 4;
 
 // fx.move's index (among the chain without the plug-in) for dropping the
@@ -211,10 +208,10 @@ class FxSlot : public DragButton {
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
         const ui::Rect b = bounds();
-        const ui::Color face = !enabled    ? t.color("panel")
-                               : pressed() ? t.color("selection")
-                               : hovered() ? t.color("raised")
-                                           : t.color("panel");
+        const auto face = t.color(!enabled    ? "lane"
+                                  : pressed() ? "selection"
+                                  : hovered() ? "hover"
+                                              : "key");
         c.fillRound(b, t.radius("s"), face);
         if (state == State::Offline && !focused()) {
             // Dashes, three units on and three off, along each edge.
@@ -233,6 +230,13 @@ class FxSlot : public DragButton {
             c.strokeRound(b, t.radius("s"), focused() ? t.color("focus") : t.color("rule"));
         }
         const bool needsYou = state == State::Disabled || state == State::Failed;
+        const ui::Point lamp{b.x + 10, b.y + b.h / 2};
+        if (needsYou)
+            ui::drawIcon(c, ui::Icon::Warning, {b.x + 4, b.y, 13, b.h}, t.color("meter-hot"), 12);
+        else if (enabled && state == State::On)
+            c.fillCircle(lamp, 2.6f, t.color("meter"));
+        else
+            c.strokeCircle(lamp, 2.5f, t.color("ink-faint"));
         if (needsYou) {
             const float inset = std::max(2.0f, t.radius("s"));
             c.fillRect({b.x + 1, b.y + inset, 2.0f, b.h - 2 * inset},
@@ -240,23 +244,23 @@ class FxSlot : public DragButton {
         }
         const std::string name = Button::valueText();
         const float size = t.type("small");
-        ui::Rect room = b;
+        ui::Rect room{b.x + 18, b.y, b.w - 22, b.h};
         if (modulated) {
             const std::string mark(views::kModMark);
             const float w = c.textWidth(mark, ui::Font::UiBold, size);
             c.text({b.right() - 5 - w, b.y, w + 1, b.h}, mark, ui::Font::UiBold, size,
                    t.color(enabled && modulationOn ? "signal-cv" : "ink-faint"),
                    ui::kLeft | ui::kMiddle);
-            room = {b.x + 2, b.y, b.w - w - 9, b.h};  // the name centred left of the mark
+            room.w = std::max(0.f, room.w - w - 4);
         }
         c.text(room, name, ui::Font::UiBold, size,
                t.color(needsYou                        ? "ink-quiet"
                        : enabled && state == State::On ? "ink"
                                                        : "ink-faint"),
-               ui::kCenter | ui::kMiddle);
+               ui::kLeft | ui::kMiddle);
         if (state == State::Bypassed) {
             const float w = std::min(room.w - 4, c.textWidth(name, ui::Font::UiBold, size));
-            const float mid = room.x + room.w / 2, y = std::round(b.y + b.h / 2) + 0.5f;
+            const float mid = room.x + w / 2, y = std::round(b.y + b.h / 2) + 0.5f;
             c.line({mid - w / 2, y}, {mid + w / 2, y}, t.color("ink-quiet"));
         }
     }
@@ -283,7 +287,7 @@ class NameEdit : public ui::Node {
         : Node("mixer.nameedit." + tid), commit_(std::move(commit)) {
         interactive = true;
         layout.width = ui::SizeRule::fraction();
-        label_ = &emplace<ui::Label>("mixer.name." + tid, name, ui::Font::UiBold, "caption");
+        label_ = &emplace<ui::Label>("mixer.name." + tid, name, ui::Font::UiBold, "small");
         label_->align = ui::kLeft | ui::kMiddle;
         field_ = &emplace<ui::TextField>("mixer.rename." + tid, name);
         field_->visible = false;
@@ -397,10 +401,13 @@ class MeterScale : public ui::Node {
         const ui::Theme& t = c.theme();
         const ui::Rect b = bounds();
         const float top = b.y + ui::Meter::kClipLight, lane = b.h - ui::Meter::kClipLight;
+        float nextLabel = top;
         for (float db : marks()) {
             const float y = std::round(top + (1 - ui::Meter::position(db)) * lane);
             const bool zero = db == 0;
             c.fillRect({b.right() - kTick, y, kTick, 1}, t.color(zero ? "ink-quiet" : "ink-faint"));
+            if (y < nextLabel) continue;
+            nextLabel = y + 13;
             c.text({b.x, y - 6, b.w - kTick - 2, 12}, std::to_string(static_cast<int>(-db)),
                    ui::Font::Mono, t.type("caption"), t.color(zero ? "ink-quiet" : "ink-faint"),
                    ui::kRight | ui::kMiddle);
@@ -427,7 +434,8 @@ class PeakReadout : public ui::Node {
     }
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
-        c.text(bounds(), valueText(), ui::Font::Mono, t.type("caption"),
+        const auto peak = valueText();
+        c.text(bounds(), peak.empty() ? "—" : peak, ui::Font::Mono, t.type("caption"),
                t.color(meter_->maxPeakDb() > 0 ? "meter-clip" : "ink-quiet"),
                ui::kCenter | ui::kMiddle);
     }
@@ -509,6 +517,20 @@ class FxList : public ui::Node {
             y += kSlotH + kSlotGap;
         }
     }
+    void paint(ui::Canvas& c) override {
+        const auto& t = c.theme();
+        const auto b = bounds();
+        // Show available insert positions without adding any virtual
+        // controls. A double-click anywhere in this well still adds an FX.
+        const float start =
+            b.y + static_cast<float>(racks_.size() + slots_.size()) * (kSlotH + kSlotGap) - scroll_;
+        for (float y = start; y + kSlotH <= b.bottom() + 0.1f; y += kSlotH + kSlotGap) {
+            const ui::Rect slot{b.x, y, b.w, kSlotH};
+            c.fillRound(slot, t.radius("s"), t.color("ground").withAlpha(0.46f));
+            if (t.design() == ui::Design::Linen)
+                c.fillRect({slot.x, slot.bottom() - 1, slot.w, 1}, t.color("rule").withAlpha(.55f));
+        }
+    }
     std::function<void()> onDoubleClick;  // on the list's empty part: add a plug-in
     bool onPointer(const ui::PointerEvent& e) override {
         if (e.type == ui::PointerEvent::Type::Down && e.button == 1 && e.clicks >= 2 &&
@@ -566,7 +588,11 @@ class SendRow : public ui::Button {
     }
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
-        c.text(bounds(), valueText(), ui::Font::Ui, t.type("caption"), ink(t),
+        const auto b = bounds();
+        const auto tint = t.color(muted_ ? "ink-faint" : "midi-send");
+        c.fillRound(b.inset(1), t.radius("s"),
+                    tint.withAlpha(pressed() || hovered() ? 0.24f : 0.11f));
+        c.text({b.x + 6, b.y, b.w - 12, b.h}, valueText(), ui::Font::Ui, t.type("caption"), ink(t),
                ui::kLeft | ui::kMiddle);
     }
 
@@ -637,20 +663,19 @@ class SendList : public ui::Node {
 class StripGroup : public ui::Node {
   public:
     explicit StripGroup(std::string id, bool clip) : Node(std::move(id)) { clipsChildren = clip; }
-    float scroll = 0;
-    float content() const {
-        float w = 0;
-        for (const auto& c : children())
-            if (c->visible) w += kStripW + 4;
-        return w;
+    float scroll = 0, width = kStripW;
+    int count() const {
+        return static_cast<int>(std::count_if(children().begin(), children().end(),
+                                              [](const auto& child) { return child->visible; }));
     }
+    float content() const { return static_cast<float>(count()) * (width + kStripGap); }
     void arrange(const ui::Canvas& canvas, const ui::Rect& b) override {
         setBounds(b);
         float x = b.x - scroll;
         for (const auto& c : children()) {
             if (!c->visible) continue;
-            c->arrange(canvas, {x, b.y, kStripW, b.h});
-            x += kStripW + 4;
+            c->arrange(canvas, {x, b.y, width, b.h});
+            x += width + kStripGap;
         }
     }
 };
@@ -659,8 +684,11 @@ class StripGroup : public ui::Node {
 // stay pinned to the right edge.
 class StripRow : public ui::Node {
   public:
-    StripRow() : Node("mixer.strips") {
+    explicit StripRow(ui::ScrollView& viewport) : Node("mixer.strips"), viewport_(viewport) {
         interactive = true;
+        // Below the normal dock minimum, shrink the fader first, then
+        // scroll the bank as a unit. Keep both masters and channels aligned.
+        layout.minHeight = 258;
         layout.height = ui::SizeRule::fraction();
         scrolled_ = &emplace<StripGroup>("mixer.scrolled", true);
         pinned_ = &emplace<StripGroup>("mixer.pinned", false);
@@ -685,6 +713,9 @@ class StripRow : public ui::Node {
     }
     void arrange(const ui::Canvas& canvas, const ui::Rect& b) override {
         setBounds(b);
+        const float n = static_cast<float>(std::max(1, scrolled_->count() + pinned_->count()));
+        const float width = std::clamp(std::floor(b.w / n) - kStripGap, kStripW, kStripMax);
+        scrolled_->width = pinned_->width = width;
         const float pinnedW = std::min(b.w, pinned_->content());
         const float areaW = b.w - pinnedW;
         const float content = scrolled_->content();
@@ -695,13 +726,30 @@ class StripRow : public ui::Node {
         bar_->visible = barH > 0;
         bar_->arrange(canvas, {b.x, b.bottom() - barH, areaW, barH});
         scrolled_->arrange(canvas, {b.x, b.y, areaW, b.h - barH});
-        pinned_->arrange(canvas, {b.right() - pinnedW, b.y, pinnedW, b.h});
+        pinned_->arrange(canvas, {b.right() - pinnedW, b.y, pinnedW, b.h - barH});
     }
-    void paint(ui::Canvas& c) override { c.fillRect(bounds(), c.theme().color("ground")); }
+    void paint(ui::Canvas& c) override {
+        const auto& t = c.theme();
+        c.fillRect(bounds(), t.color("ground"));
+        const ui::Rect bank = scrolled_->bounds();
+        const float free = bank.w - scrolled_->content();
+        if (free >= 122 && bank.h >= 100) {
+            const float x = bank.right() - free / 2, y = bank.y + bank.h / 2;
+            ui::drawIcon(c, ui::Icon::Plus, {x - 12, y - 30, 24, 24}, t.color("ink-faint"), 21);
+            c.text({x - free / 2, y, free, 16}, "Double-click to", ui::Font::Ui, t.type("caption"),
+                   t.color("ink-faint"), ui::kCenter | ui::kMiddle);
+            c.text({x - free / 2, y + 15, free, 16}, "add a channel", ui::Font::Ui,
+                   t.type("caption"), t.color("ink-faint"), ui::kCenter | ui::kMiddle);
+        }
+    }
     // The part of the row that scrolls (the masters at its right do not),
     // and a scroll by `dx` units: true when the strips moved.
-    ui::Rect scrolledArea() const { return scrolled_->bounds(); }
-    ui::Rect pinnedArea() const { return pinned_->bounds(); }
+    ui::Rect scrolledArea() const { return scrolled_->bounds().intersect(viewport_.bounds()); }
+    ui::Rect pinnedArea() const { return pinned_->bounds().intersect(viewport_.bounds()); }
+    ui::Rect visibleStrip(const ui::Node& strip) const {
+        return strip.bounds().intersect(strip.parent() == pinned_ ? pinnedArea() : scrolledArea());
+    }
+    ui::Rect visibleArea() const { return bounds().intersect(viewport_.bounds()); }
     bool scrollBy(float dx) {
         const float limit = std::max(0.0f, scrolled_->content() - scrolled_->bounds().w);
         const float next = std::clamp(scrolled_->scroll + dx, 0.0f, limit);
@@ -725,6 +773,7 @@ class StripRow : public ui::Node {
             return true;
         }
         if (e.type != ui::PointerEvent::Type::Wheel) return false;
+        if (e.wheelY && viewport_.bounds().h < bounds().h) return false;
         scrolled_->scroll = std::max(0.0f, scrolled_->scroll - (e.wheelY + e.wheelX) * 60);
         relayout();
         invalidate();
@@ -743,6 +792,7 @@ class StripRow : public ui::Node {
                 if (c->visible && c->bounds().intersect(g->bounds()).contains(p)) return true;
         return false;
     }
+    ui::ScrollView& viewport_;
     StripGroup* scrolled_ = nullptr;
     StripGroup* pinned_ = nullptr;
     ui::ScrollBar* bar_ = nullptr;
@@ -761,6 +811,28 @@ class ColorStripe : public ui::Node {
 
   private:
     std::string colour_;
+};
+
+class ChannelNumber : public ui::Node {
+  public:
+    ChannelNumber(model::Id track, std::string color,
+                  const std::function<std::size_t(model::Id)>& lookup)
+        : Node("mixer.number." + track.str()),
+          track_(track),
+          color_(std::move(color)),
+          lookup_(lookup) {
+        layout.width = ui::SizeRule::fixed(23);
+        layout.height = ui::SizeRule::fixed(18);
+    }
+    void paint(ui::Canvas& c) override {
+        const auto tint = c.theme().trackColor(color_).value_or(c.theme().color("channel"));
+        ui::drawTrackNumber(c, bounds(), lookup_(track_), tint);
+    }
+
+  private:
+    model::Id track_;
+    std::string color_;
+    std::function<std::size_t(model::Id)> lookup_;
 };
 
 // A frozen channel's mark: a snowflake before the strip's name, as in the
@@ -817,9 +889,13 @@ class StripFrame : public ui::Node {
         : Node(std::move(id)), menu_(std::move(menu)) {
         interactive = true;
         layout.dir = ui::Layout::Dir::Column;
-        layout.padding = ui::Insets{5, 0, 5, 5};
-        layout.gap = 4;
+        layout.padding = ui::Insets{7, 0, 7, kFooter};
+        layout.gap = kRowGap;
     }
+    bool master = false;
+    std::string color;
+    ui::Node* controls = nullptr;
+    ui::Node* values = nullptr;
     DragTracker drag;  // notify unset: this strip cannot be dragged
     // The track selection the TCP shares (gui.md §4.2): a press on the strip's
     // empty part selects (Ctrl toggles, Shift extends); a right-click keeps a
@@ -827,6 +903,14 @@ class StripFrame : public ui::Node {
     std::function<void(unsigned mods)> select;
     std::function<bool()> selected;
     void arrange(const ui::Canvas& canvas, const ui::Rect& r) override {
+        // In a full-height tab on a small display keep the readouts and at
+        // least one insert visible. Scale the travel of the gain controls.
+        if (controls) {
+            const float space = r.h - kStripChrome;
+            layout.gap = space < 100 ? 2.f : kRowGap;
+            controls->layout.height =
+                ui::SizeRule::fixed(std::clamp(space - chainRows(1), 44.f, kFaderH));
+        }
         Node::arrange(canvas, r);
         // The colour bar runs the strip's whole width, over the padding.
         if (!children().empty()) {
@@ -836,13 +920,29 @@ class StripFrame : public ui::Node {
     }
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
-        c.fillRect(bounds(), t.color("panel"));
-        if (selected && selected()) {  // highlighted and outlined, as in the TCP
-            c.fillRect(bounds(), t.color("selection").withAlpha(0.55f));
-            c.strokeRect({bounds().x + 0.5f, bounds().y + 0.5f, bounds().w - 1, bounds().h - 1},
-                         t.color("focus"), 1.0f);
+        const ui::Rect b = bounds();
+        const bool picked = selected && selected();
+        const auto base = t.color(master ? "raised" : "panel");
+        const auto tint = t.trackColor(color).value_or(t.color(master ? "accent" : "key-edge"));
+        const auto face = picked ? base.toward(t.color("selection"), 0.67f) : base;
+        c.fillRect(b, face);
+        c.fillRect({b.x, b.y, b.w, kNameH + kColourBar + 2 * kRowGap}, face.toward(tint, 0.16f));
+        if (controls) {
+            const float y = controls->bounds().y - 2;
+            c.fillRect({b.x, y, b.w, b.bottom() - y}, face.toward(t.color("ground"), 0.22f));
+            c.fillRect({b.x + 5, y, b.w - 10, 1}, t.color("rule").withAlpha(0.65f));
         }
-        c.fillRect({bounds().right() - 1, bounds().y, 1, bounds().h}, t.color("rule"));
+        if (values) {
+            const auto readout = values->bounds();
+            c.fillRound(readout, t.radius("s"), t.color("field"));
+            c.fillRect({std::floor(readout.x + readout.w / 2), readout.y + 4, 1, readout.h - 8},
+                       t.color("rule"));
+        }
+        if (picked) {
+            c.fillRect({b.x, b.y + kColourBar, 2, b.h - kColourBar}, t.color("accent"));
+            c.fillRect({b.x, b.bottom() - 2, b.w, 2}, t.color("accent"));
+        }
+        if (master) c.fillRect({b.x, b.y, 1, b.h}, t.color("accent").withAlpha(0.55f));
     }
     bool onPointer(const ui::PointerEvent& e) override {
         if (e.type == ui::PointerEvent::Type::Down && e.button == 3) {
@@ -1028,18 +1128,14 @@ std::unique_ptr<ui::Node> Mixer::build() {
     panel->layout.dir = ui::Layout::Dir::Column;
     shown_ = height_;
     panel->layout.height = ui::SizeRule::fixed(shown_);
+    panel->layout.minHeight = panelHeight(kMinSlots);
     panel->visible = false;
     auto& grip = panel->emplace<PanelGrip>("mixer.grip", kGripH);
-    grip.height = [this] { return shown_; };
+    grip.height = [this] { return panel_->bounds().h; };
     grip.resize = [this](float h) { setHeight(std::min(h, maxHeight())); };
     grip.reset = [this] { setHeight(defaultHeight()); };
-    auto& header = panel->emplace<ui::Node>("mixer.header");
-    header.layout.dir = ui::Layout::Dir::Row;
-    header.layout.height = ui::SizeRule::fixed(kHeaderH);
-    header.layout.padding = ui::Insets{4, 8, 4, 8};
-    header.layout.gap = 8;
-    header.layout.align = ui::Layout::Align::Center;
-    header.emplace<ui::Label>("mixer.title", "Mixer", ui::Font::UiBold, "small");
+    auto& header = panel->emplace<ui::PanelBar>("mixer.header", kHeaderH);
+    header.showFrom(header.emplace<ui::Heading>("mixer.title", ui::Icon::Mixer, "Mixer"), 398);
     // The project's console summing (ADR-0106): the encode every strip ends
     // with and the decode every buss and master starts with, each a menu of
     // the eight algorithms.
@@ -1049,11 +1145,14 @@ std::unique_ptr<ui::Node> Mixer::build() {
         consoles.push_back({consoleId(a), std::string(consoleName(a))});
     }
     const auto console = [&](const char* id, const char* caption, const char* field) {
-        header.emplace<ui::Label>(std::string(id) + ".label", caption, ui::Font::Ui, "caption",
-                                  "ink-quiet");
+        header.showFrom(header.emplace<ui::Label>(std::string(id) + ".label", caption, ui::Font::Ui,
+                                                  "caption", "ink-quiet"),
+                        484);
         auto& pick = header.emplace<ui::Dropdown>(id, consoles,
                                                   consoleId(model::ConsoleAlgorithm::Console9));
-        pick.layout.height = ui::SizeRule::fixed(22);
+        pick.layout.height = ui::SizeRule::fixed(26);
+        pick.layout.width = ui::SizeRule::fixed(118);
+        pick.hint = {std::string("Console ") + caption, {}};
         pick.onChange = [this, field](const std::string& value) { setConsole(field, value); };
         return &pick;
     };
@@ -1061,9 +1160,21 @@ std::unique_ptr<ui::Node> Mixer::build() {
     consoleDecode_ = console("mixer.console.decode", "Decode", "console_decode");
     auto& note = header.emplace<ui::Label>("mixer.console.note", "Airwindows console summing",
                                            ui::Font::Ui, "caption", "ink-faint");
-    note.layout.width = ui::SizeRule::fraction();
-    header.emplace<ui::Button>("mixer.close", "Close", [this] { setVisible(false); });
-    auto row = std::make_unique<StripRow>();
+    header.showFrom(note, 724);
+    header.emplace<ui::Node>("mixer.header.spring").layout.width = ui::SizeRule::fraction();
+    auto& add =
+        header.emplace<ui::Button>("mixer.add", "Add channel", [this] { addStrip("channel"); });
+    add.icon = ui::Icon::Plus;
+    add.quiet = true;
+    header.showFrom(add, 610);
+    auto& close = header.emplace<ui::Button>("mixer.close", "Close", [this] { setVisible(false); });
+    close.quiet = close.iconOnly = true;
+    close.icon = ui::Icon::Close;
+    close.hint = {"Close mixer", "ui.mixer"};
+    auto& viewport = panel->emplace<ui::ScrollView>("mixer.viewport");
+    viewport.reserveScrollbar = false;
+    viewport.stickToEnd = true;
+    auto row = std::make_unique<StripRow>(viewport);
     row->onDoubleClick = [this] { addStrip("channel"); };
     // A right-click on the empty space: the TCP's "+ track" menu.
     row->onContextMenu = [this](ui::Point p) {
@@ -1078,7 +1189,7 @@ std::unique_ptr<ui::Node> Mixer::build() {
             ui::makeMenu("mixer.addmenu", std::move(items), [this] { root_.closePopup(); }),
             {p.x, p.y, 1, 1});
     };
-    row_ = &panel->add(std::move(row));
+    row_ = &viewport.content().add(std::move(row));
     return panel;
 }
 
@@ -1120,6 +1231,7 @@ void Mixer::setVisible(bool visible) {
     if (!panel_ || panel_->visible == visible) return;
     panel_->visible = visible;
     if (visible) {
+        revealDock(*panel_);
         follow();
     } else {
         root_.releaseWithin(panel_);
@@ -1212,15 +1324,19 @@ void Mixer::rebuild(bool keepLists) {
             trackMenu_.open(id, {p.x, p.y, 1, 1}, {});
         });
         st.node = frame.get();
+        frame->master = t.type == model::StripType::Master;
+        frame->color = t.color;
         // The track's colour across the top, then the header: the type's mark
         // (a buss or a master), a frozen track's snowflake and the name, which
         // has the strip's width to itself (a double-click renames it).
         frame->emplace<ColorStripe>("mixer.color." + tid, t.color);
         auto& nameRow = frame->emplace<ui::Node>("mixer.namerow." + tid);
         nameRow.layout.dir = ui::Layout::Dir::Row;
-        nameRow.layout.height = ui::SizeRule::fixed(16);
+        nameRow.layout.height = ui::SizeRule::fixed(kNameH);
         nameRow.layout.align = ui::Layout::Align::Center;
-        nameRow.layout.gap = 2;
+        nameRow.layout.gap = 4;
+        if (trackNumber && t.type == model::StripType::Channel)
+            nameRow.emplace<ChannelNumber>(id, t.color, trackNumber);
         if (t.type != model::StripType::Channel)
             nameRow.emplace<TypeMark>("mixer.type." + tid, t.type == model::StripType::Buss
                                                                ? ui::TrackGlyph::Buss
@@ -1238,18 +1354,20 @@ void Mixer::rebuild(bool keepLists) {
         fxRow.layout.height = ui::SizeRule::fixed(kFxRowH);
         fxRow.layout.align = ui::Layout::Align::Center;
         fxRow.layout.gap = 4;
-        st.fx = &fxRow.emplace<ui::Button>("mixer.fxadd." + tid, "fx", [this, tid] {
+        st.fx = &fxRow.emplace<ui::Button>("mixer.fxadd." + tid, "FX", [this, tid] {
             auto args = json::Value::object({{"track", tid}});
             run("ui.fx.chain", std::move(args));
         });
-        st.fx->layout.width = ui::SizeRule::fixed(22);
+        st.fx->layout.width = ui::SizeRule::fixed(34);
         st.fx->layout.height = ui::SizeRule::fixed(kFxRowH);
         fxRow.emplace<RuleLine>("mixer.fxrule." + tid);
         st.addFx = &fxRow.emplace<ui::Button>("mixer.addfx." + tid, "+", [this, tid] {
             auto args = json::Value::object({{"track", tid}});
             run("ui.fx.add", std::move(args));
         });
-        st.addFx->layout.width = ui::SizeRule::fixed(16);
+        st.addFx->icon = ui::Icon::Plus;
+        st.addFx->iconOnly = true;
+        st.addFx->layout.width = ui::SizeRule::fixed(22);
         st.addFx->layout.height = ui::SizeRule::fixed(kFxRowH);
         // As in the TCP: text alone at rest, "fx" in full ink over a chain.
         st.fx->quiet = st.addFx->quiet = true;
@@ -1453,22 +1571,31 @@ void Mixer::rebuild(bool keepLists) {
             st.out = static_cast<ui::Button*>(&io.add(std::move(out)));
         }
         st.out->layout.height = ui::SizeRule::fixed(kCellH);
-        // Polarity and mono (ADR-0022), two halves: they act after the chain
-        // and before the pan, so they sit on it.
+        if (st.input) st.input->quiet = true;
+        st.out->quiet = true;
+        if (!st.input) st.out->icon = ui::Icon::Routing;
+        // The pan shares the centre of the stereo row with utility switches
+        // on either side. Dual pan and width each get their own dial.
         auto& util = frame->emplace<ui::Node>("mixer.util." + tid);
         util.layout.dir = ui::Layout::Dir::Row;
-        util.layout.height = ui::SizeRule::fixed(kCellH);
-        util.layout.gap = kCellGap;
+        util.layout.height = ui::SizeRule::fixed(kPositionH);
+        util.layout.gap = 1;
+        util.layout.align = ui::Layout::Align::Center;
         st.polarity = &util.emplace<ui::Toggle>(
             "mixer.polarity." + tid, "\u00d8", "polarity",
             [this, tid](bool on) { (void)set(tid, "phase_invert", json::Value(on)); });
+        st.pan = &util.emplace<ui::PanControl>("mixer.pan." + tid);
+        st.pan->rotary = true;
+        st.pan->layout.height = ui::SizeRule::fixed(kPositionH);
         st.mono = &util.emplace<ui::Toggle>(
             "mixer.mono." + tid, "mono", "mono",
             [this, tid](bool on) { (void)set(tid, "mono", json::Value(on)); });
-        st.polarity->layout.width = st.mono->layout.width = ui::SizeRule::fraction();
+        st.polarity->layout.width = st.mono->layout.width = ui::SizeRule::fixed(22);
+        st.polarity->icon = ui::Icon::Polarity;
+        st.mono->icon = ui::Icon::Mono;
+        st.polarity->quiet = st.mono->quiet = true;
         st.polarity->layout.height = st.mono->layout.height = ui::SizeRule::fixed(kCellH);
         st.polarity->cell = st.mono->cell = true;
-        st.pan = &frame->emplace<ui::PanControl>("mixer.pan." + tid);
         // Each bar sets what the strip's pan mode gives it (ADR-0066).
         auto panBar = [this, tid, id, control = st.pan](int part) {
             return [this, tid, id, control, part](double value, ui::Gesture g) {
@@ -1541,6 +1668,7 @@ void Mixer::rebuild(bool keepLists) {
             cell->layout.height = ui::SizeRule::fixed(kCellH);
         }
         auto& faderRow = frame->emplace<ui::Node>("mixer.faderrow." + tid);
+        frame->controls = &faderRow;
         faderRow.layout.dir = ui::Layout::Dir::Row;
         faderRow.layout.height = ui::SizeRule::fixed(kFaderH);
         // The fader, then the meter with its scale: the scale's ticks end
@@ -1548,9 +1676,10 @@ void Mixer::rebuild(bool keepLists) {
         auto& spacer = faderRow.emplace<ui::Node>("mixer.spacer." + tid);
         spacer.layout.width = ui::SizeRule::fraction();
         st.fader = &faderRow.emplace<ui::Fader>("mixer.fader." + tid);
+        st.fader->layout.width = ui::SizeRule::fixed(36);
         faderRow.emplace<MeterScale>("mixer.scale." + tid);
         st.meter = &faderRow.emplace<ui::Meter>("mixer.meter." + tid);
-        st.meter->layout.width = ui::SizeRule::fixed(16);
+        st.meter->layout.width = ui::SizeRule::fixed(22);
         st.meter->setMarks(MeterScale::marks());
         auto& spacer2 = faderRow.emplace<ui::Node>("mixer.spacer2." + tid);
         spacer2.layout.width = ui::SizeRule::fraction();
@@ -1560,9 +1689,10 @@ void Mixer::rebuild(bool keepLists) {
         // Under the fader its value; under the meter the highest peak shown.
         auto& values = frame->emplace<ui::Node>("mixer.values." + tid);
         values.layout.dir = ui::Layout::Dir::Row;
-        values.layout.height = ui::SizeRule::fixed(14);
+        frame->values = &values;
+        values.layout.height = ui::SizeRule::fixed(kReadoutH);
         st.value = &values.emplace<ui::Label>("mixer.value." + tid, ui::Fader::dbText(t.volumeDb),
-                                              ui::Font::Mono, "caption", "ink-quiet");
+                                              ui::Font::MonoBold, "small", "ink");
         st.fader->onChange = [this, tid, control = st.fader, label = st.value](double db,
                                                                                ui::Gesture g) {
             if (g == ui::Gesture::End) edited_.insert(tid);
@@ -1662,6 +1792,7 @@ void Mixer::rebuild(bool keepLists) {
             cell->layout.height = ui::SizeRule::fixed(kCellH);
         }
         st.fader = &frame->emplace<ui::Fader>("mixer.vca.fader." + tid);
+        frame->controls = st.fader;
         members.hint = {"The group's tracks", {}};
         env.hint = views::names::kEnvelopes;
         st.mute->hint = views::names::kMute;
@@ -1711,8 +1842,7 @@ const char* Mixer::learnableAt(const std::string& track, ui::Point p) const {
 // masters or past the row's edge is not there).
 const Mixer::Strip* Mixer::stripAt(ui::Point p) const {
     for (const Strip& st : strips_) {
-        const ui::Rect clip = st.node->parent() ? st.node->parent()->bounds() : st.node->bounds();
-        if (st.node->bounds().intersect(clip).contains(p)) return &st;
+        if (static_cast<const StripRow*>(row_)->visibleStrip(*st.node).contains(p)) return &st;
     }
     return nullptr;
 }
@@ -1722,9 +1852,7 @@ std::optional<TrackTarget> Mixer::trackTargetAt(ui::Point p) const {
     const Strip* strip = stripAt(p);
     const auto id = strip ? model::Id::parse(strip->track) : std::nullopt;
     if (!id || !app_.head().tracks.find(*id)) return std::nullopt;
-    const ui::Rect clip =
-        strip->node->parent() ? strip->node->parent()->bounds() : strip->node->bounds();
-    return TrackTarget{*id, strip->node->bounds().intersect(clip)};
+    return TrackTarget{*id, static_cast<const StripRow*>(row_)->visibleStrip(*strip->node)};
 }
 
 void Mixer::dragStrip(const std::string& track, DragPhase phase, ui::Point p) {
@@ -1801,7 +1929,7 @@ void Mixer::dragSend(const std::string& track, DragPhase phase, ui::Point p) {
         !model::sendsTo(app_.head(), *from, *to)) {
         d.drop = DragView::Drop::Copy;
         d.target = over->track;
-        d.marker = over->node->bounds().intersect(over->node->parent()->bounds());
+        d.marker = static_cast<const StripRow*>(row_)->visibleStrip(*over->node);
     }
     if (phase == DragPhase::End) return endDrag(true);
     showDragCursor();
@@ -1828,14 +1956,14 @@ void Mixer::resolveStripDrop() {
         group.push_back(&st);
         ids.push_back(st.id);
         if (st.track == d.track)
-            d.source = st.node->bounds().intersect(st.node->parent()->bounds());
+            d.source = static_cast<const StripRow*>(row_)->visibleStrip(*st.node);
     }
-    const ui::Rect row = row_->bounds();
+    const ui::Rect row = static_cast<const StripRow*>(row_)->visibleArea();
     if (group.empty() || !row.contains(d.pos)) return;
     // Over a strip of another kind, or well past this kind's strips: nowhere.
     if (const Strip* over = stripAt(d.pos); over && over->type != group[0]->type) return;
     const ui::Rect first = group.front()->node->bounds(), last = group.back()->node->bounds();
-    if (d.pos.x < first.x - kStripW / 2 || d.pos.x > last.right() + kStripW / 2) return;
+    if (d.pos.x < first.x - first.w / 2 || d.pos.x > last.right() + last.w / 2) return;
     std::size_t gap = 0;
     for (const Strip* st : group)
         if (st->node->bounds().x + st->node->bounds().w / 2 < d.pos.x) ++gap;
@@ -1899,7 +2027,7 @@ void Mixer::resolveFxDrop() {
     if (over != home) {
         d.drop = DragView::Drop::Copy;
         d.target = over->track;
-        d.marker = over->node->bounds().intersect(over->node->parent()->bounds());
+        d.marker = static_cast<const StripRow*>(row_)->visibleStrip(*over->node);
         return;
     }
     const auto& slots = homeList->slots();

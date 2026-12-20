@@ -20,6 +20,7 @@
 #include "supple/engine/app.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/root.h"
+#include "supple/ui/widgets.h"
 
 namespace supple::gui {
 
@@ -125,10 +126,10 @@ class PreferencesDialog {
     ui::Button* threads_ = nullptr;
     ui::Button* hybrid_ = nullptr;
     ui::Label* threadsNote_ = nullptr;
-    ui::Button* memory_ = nullptr;
+    ui::SwitchButton* memory_ = nullptr;
     std::array<ui::Label*, 4> memoryNote_{};
-    ui::Button* latency_ = nullptr;
-    ui::Button* imports_ = nullptr;
+    ui::SwitchButton* latency_ = nullptr;
+    ui::SwitchButton* imports_ = nullptr;
     ui::Button* stack_ = nullptr;
     ui::Button* isolation_ = nullptr;
     ui::Button* audio_ = nullptr;

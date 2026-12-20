@@ -178,8 +178,13 @@ Size ScrollView::measure(const Canvas& c, Size available) {
 
 void ScrollView::arrange(const Canvas& c, const Rect& r) {
     setBounds(r);
-    const float width = r.w - ScrollBar::kThickness;
+    float width = std::max(0.f, r.w - (reserveScrollbar ? ScrollBar::kThickness : 0.f));
     contentHeight_ = content_->measure(c, {width, r.h}).h;
+    bar_->visible = reserveScrollbar || contentHeight_ > r.h;
+    if (!reserveScrollbar && bar_->visible) {
+        width = std::max(0.f, r.w - ScrollBar::kThickness);
+        contentHeight_ = content_->measure(c, {width, r.h}).h;
+    }
     const float max = std::max(0.0f, contentHeight_ - r.h);
     if (stickToEnd && atEnd_) scroll_ = max;  // follow growing content
     scroll_ = std::clamp(scroll_, 0.0f, max);

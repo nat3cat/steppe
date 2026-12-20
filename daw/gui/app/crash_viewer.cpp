@@ -20,7 +20,7 @@ namespace supple::gui {
 namespace fs = std::filesystem;
 namespace {
 const char* const kIntro = "Kept on this computer only. Nothing in a report is ever sent anywhere.";
-constexpr float kListWidth = 240, kRowHeight = 40, kSectionLines = 40;
+constexpr float kListWidth = 240, kRowHeight = 50, kSectionLines = 40;
 
 // A list row: when, then what. Unread is the date in bold ink with a dot; seen is the date quiet.
 class ReportRow : public ui::Node {
@@ -47,12 +47,14 @@ class ReportRow : public ui::Node {
             c.fillRound(b, t.radius("s"), t.color("raised"));
         if (focused()) c.strokeRound(b, t.radius("s"), t.color("focus"));
         const float small = t.type("small"), caption = t.type("caption");
-        const float top = b.y + 4;
-        if (unseen_) c.fillCircle({b.x + 10, top + small * 0.7f}, 3.0f, t.color("accent"));
-        c.text({b.x + 20, top, b.w - 28, small * 1.4f}, when_,
+        const float top = b.y + 9;
+        ui::drawIcon(c, ui::Icon::File, {b.x + 8, b.y, 18, b.h},
+                     t.color(selected ? "accent" : "ink-quiet"), 16);
+        if (unseen_) c.fillCircle({b.right() - 12, b.y + b.h / 2}, 3, t.color("accent"));
+        c.text({b.x + 34, top, b.w - 56, small * 1.4f}, when_,
                unseen_ ? ui::Font::UiBold : ui::Font::Ui, small,
                t.color(unseen_ ? "ink" : "ink-quiet"));
-        c.text({b.x + 20, top + small * 1.4f, b.w - 28, caption * 1.4f}, what_, ui::Font::Ui,
+        c.text({b.x + 34, top + small * 1.4f, b.w - 56, caption * 1.4f}, what_, ui::Font::Ui,
                caption, t.color("ink-quiet"));
     }
     bool onPointer(const ui::PointerEvent& e) override {
@@ -119,9 +121,11 @@ class SectionHeading : public ui::Node {
         if (focused()) c.strokeRound(b, t.radius("s"), t.color("focus"));
         const float small = t.type("small");
         const float titleWidth = c.textWidth(title_, ui::Font::UiBold, small);
-        c.text({b.x, b.y, titleWidth + 2, b.h - 1}, title_, ui::Font::UiBold, small,
+        ui::drawIcon(c, open ? ui::Icon::Down : ui::Icon::Next, {b.x, b.y, 16, b.h},
+                     t.color(open ? "accent" : "ink-quiet"), 15);
+        c.text({b.x + 21, b.y, titleWidth + 2, b.h - 1}, title_, ui::Font::UiBold, small,
                t.color("ink"));
-        c.text({b.x + titleWidth, b.y, 60, b.h - 1}, count_, ui::Font::Ui, small,
+        c.text({b.x + 21 + titleWidth, b.y, 60, b.h - 1}, count_, ui::Font::Ui, small,
                t.color("ink-quiet"));
         c.text({b.right() - 60, b.y, 56, b.h - 1}, open ? "Hide" : "Show", ui::Font::UiBold, small,
                t.color("ink-quiet"), ui::kRight | ui::kMiddle);
@@ -353,8 +357,7 @@ void CrashViewer::open(const std::string& incident) {
     form->layout.dir = ui::Layout::Dir::Column;
     form->layout.width = ui::SizeRule::fixed(width);
     form->layout.height = ui::SizeRule::content();
-    form->layout.padding = ui::Insets::all(12);
-    form->layout.gap = 16;
+    form->layout.gap = 9;
     popup_ = form.get();
     bodyHeight_ = height;
     popupWidth_ = width;
@@ -377,31 +380,36 @@ void CrashViewer::rebuild() {
     if (!popup_) return;
     popup_->clear();
     rows_.clear();
-    auto& header = row(*popup_, "crash.viewer.header");
-    header.emplace<ui::Label>("crash.viewer.title", "Crash reports", ui::Font::UiBold, "body")
+    auto& header = popup_->emplace<ui::PanelBar>("crash.viewer.header", 46);
+    header.layout.padding = ui::Insets::xy(14, 7);
+    header.emplace<ui::Heading>("crash.viewer.title", ui::Icon::Warning, "Crash reports")
         .layout.width = ui::SizeRule::fraction();
-    header.emplace<ui::Button>("crash.viewer.close", "Close", [this] { root_.closePopup(); });
+    header.emplace<ui::Button>("crash.viewer.close", "Close", [this] { root_.closePopup(); })
+        .symbol(ui::Icon::Close);
     // The line that says where reports stay is also where a message about an action shows.
     auto& line = row(*popup_, "crash.viewer.line");
+    line.layout.padding = ui::Insets::xy(16, 0);
     auto& message =
         line.emplace<ui::Label>("crash.viewer.status", kIntro, ui::Font::Ui, "small", "ink-quiet");
     message.layout.width = ui::SizeRule::fraction();
-    line.emplace<ui::Button>("crash.viewer.folder", "Open folder",
-                             [this] {
-                                 if (openFolder && !directory_.empty()) openFolder(directory_);
-                             })
-        .quiet = true;
+    auto& folder = line.emplace<ui::Button>("crash.viewer.folder", "Open folder", [this] {
+        if (openFolder && !directory_.empty()) openFolder(directory_);
+    });
+    folder.quiet = true;
+    folder.icon = ui::Icon::Folder;
     auto& all = line.emplace<ui::Button>(
         "crash.viewer.delete_all",
         deleteAllArmed_ ? "Click again to delete all " + std::to_string(entries_.size())
                         : "Delete all…",
         [this] { armDelete(true); });
     all.quiet = true;
+    all.icon = ui::Icon::Trash;
     all.visible = !entries_.empty();
     auto& body = popup_->emplace<ui::Node>("crash.viewer.body");
     body.layout.dir = ui::Layout::Dir::Row;
     body.layout.height = ui::SizeRule::content();
     body.layout.gap = 16;
+    body.layout.padding = {12, 0, 12, 14};
     if (entries_.empty()) {
         body.emplace<ui::TextBlock>(
             "crash.viewer.empty",
@@ -497,13 +505,16 @@ void CrashViewer::showPage(const Entry& entry) {
                                "ink-quiet");
     // What can be done with it: the copy is the boxed action, the others are quiet, and Delete is
     // at the far end.
-    auto& actions = row(content, "crash.viewer.actions");
-    actions.emplace<ui::Button>("crash.viewer.copy", "Copy summary", [this] {
+    auto& actions = content.emplace<ui::CommandRow>("crash.viewer.actions");
+    auto& copyButton = actions.emplace<ui::Button>("crash.viewer.copy", "Copy summary", [this] {
         if (copyText) copyText(page_.text());
         status("Copied to the clipboard.");
     });
     auto& save =
         actions.emplace<ui::Button>("crash.viewer.save", "Save a copy…", [this] { saveCopy(); });
+    copyButton.icon = ui::Icon::Copy;
+    copyButton.primary = true;
+    save.icon = ui::Icon::Save;
     save.quiet = true;
     save.visible = !entry.unreported;
     auto& seen = actions.emplace<ui::Button>("crash.viewer.seen", "Mark as seen", [this] {
@@ -516,6 +527,10 @@ void CrashViewer::showPage(const Entry& entry) {
         rebuild();
         status(result ? "Marked as seen." : "Could not mark it as seen: " + result.error().message);
     });
+    seen.icon = ui::Icon::Check;
+    actions.compact(seen);
+    actions.compact(save);
+    actions.compact(copyButton);
     seen.quiet = true;
     seen.visible = !entry.seen;
     actions.emplace<ui::Node>("crash.viewer.actions.fill").layout.width = ui::SizeRule::fraction();

@@ -74,14 +74,18 @@ void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
     page.visible = writing_;
     editor.visible = !writing_;
     page.layout.dir = Dir::Column;
-    page.layout.padding = ui::Insets::all(16);
-    page.layout.gap = 8;
-    auto& header = row(page, "music.scores.header", 32);
-    w_.title = &header.emplace<ui::Label>("music.scores.title", "Scores", ui::Font::UiBold);
+    auto& header = page.emplace<ui::PanelBar>("music.scores.header", 50);
+    header.layout.padding = ui::Insets::xy(15, 8);
+    auto& body = page.emplace<ui::Node>("music.scores.body");
+    body.layout.dir = Dir::Column;
+    body.layout.padding = ui::Insets::xy(16, 10);
+    body.layout.gap = 6;
+    w_.title = &header.emplace<ui::Heading>("music.scores.title", ui::Icon::Notes, "Scores");
     w_.title->layout.width = SizeRule::fraction();
     w_.search =
         &header.emplace<ui::TextField>("music.scores.search", "", "Find a score, track or section");
-    w_.search->layout.width = SizeRule::fixed(246);
+    w_.search->search = true;
+    w_.search->layout.width = SizeRule::fixed(250);
     w_.search->onChange = [this](const auto&) { filter(); };
     w_.search->onSubmit = [this](const auto&) { open(); };
     w_.search->onOtherKey = [this](const auto& e) {
@@ -104,10 +108,13 @@ void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
         },
         86);
     w_.back = &button(header, "music.scores.back", "Back to draft", [this] { back(); }, 118);
-    w_.summary = &label(page, "music.scores.summary", "");
+    w_.back->icon = ui::Icon::Previous;
+    w_.refresh->symbol(ui::Icon::Refresh);
+    w_.refresh->layout.width = SizeRule::fixed(32);
+    w_.summary = &label(body, "music.scores.summary", "");
     w_.summary->layout.height = SizeRule::fixed(22);
 
-    auto& list = page.emplace<CheckedList>("music.scores.list", 48);
+    auto& list = body.emplace<CheckedList>("music.scores.list", 48);
     w_.list = &list;
     list.layout.height = SizeRule::fraction();
     list.paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool selected) {
@@ -119,11 +126,11 @@ void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
         if (changing()) return toggle(i);
         open();
     };
-    w_.detail = &label(page, "music.scores.detail", "", true);
+    w_.detail = &label(body, "music.scores.detail", "", true);
     w_.detail->layout.height = SizeRule::fixed(22);
-    w_.notice = &label(page, "music.scores.notice", "");
+    w_.notice = &label(body, "music.scores.notice", "");
     w_.notice->layout.height = SizeRule::fixed(21);
-    auto& actions = row(page, "music.scores.actions", 32);
+    auto& actions = page.emplace<ui::PanelBar>("music.scores.actions", 50);
     w_.clear = &button(
         actions, "music.scores.clear", "Clear selection",
         [this] {
@@ -155,9 +162,12 @@ void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
         },
         162);
     w_.edit = &button(actions, "music.scores.edit", "Open score", [this] { open(); }, 130);
-    w_.edit->setTextColor("accent");
+    w_.edit->icon = ui::Icon::Code;
+    w_.edit->primary = true;
+    w_.undo->icon = ui::Icon::Undo;
     w_.write = &button(actions, "music.scores.write", "Update", [this] { write(); }, 171);
-    w_.write->setTextColor("accent");
+    w_.write->primary = true;
+    w_.write->icon = ui::Icon::Check;
     if (writing_) {
         if (const auto* controls = checked_.find("controls"))
             w_.amount->setText(number(controls->find(name_)->asDouble()));
@@ -522,7 +532,15 @@ void MusicScores::paint(ui::Canvas& c, std::size_t i, const ui::Rect& r, bool ch
         c.text({r.x + x, r.y + line, w, 20}, value, bold ? ui::Font::UiBold : ui::Font::Ui,
                theme.type(bold ? "body" : "small"), color);
     };
-    const float start = changing() ? 42 : 10;
+    const float start = changing() ? 43 : 50;
+    if (!changing()) {
+        const bool midi = s.kind == "midi", env = s.kind == "automation";
+        const auto glyph = env ? ui::Icon::Automation : midi ? ui::Icon::Midi : ui::Icon::Audio;
+        const auto tint = theme.color(env ? "track-orange" : midi ? "track-teal" : "track-blue");
+        const ui::Rect tile{r.x + 10, r.y + 8, 32, 32};
+        c.fillRound(tile, theme.radius("s"), tint.withAlpha(0.14f));
+        ui::drawIcon(c, glyph, tile, tint, 18);
+    }
     const float title = start + 70, owner = title + (r.w - title) * .34f,
                 info = owner + (r.w - title) * .31f;
     if (!chosen) c.line({r.x, r.bottom() - .5f}, {r.right(), r.bottom() - .5f}, rule);

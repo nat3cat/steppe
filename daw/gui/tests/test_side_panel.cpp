@@ -1122,7 +1122,7 @@ TEST_CASE("inspector: a track's name, colour, volume and pan; several tracks as 
     swatch(model::kTrackColors.size());
     CHECK(track(bass).color.empty());
     CHECK(f.text("inspector.track.color") == "none");
-    CHECK_FALSE(f.inView("inspector.swatch"));  // the header's bar goes with the colour
+    CHECK(f.inView("inspector.swatch"));  // the type tile also identifies an uncoloured track
     f.type("inspector.track.volume_db", "-6 dB");
     CHECK(track(bass).volumeDb == -6);
     f.type("inspector.track.pan", "-30");

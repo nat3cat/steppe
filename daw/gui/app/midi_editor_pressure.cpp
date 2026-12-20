@@ -123,19 +123,21 @@ void PressureLane::paint(ui::Canvas& c) {
     const auto ink = theme.color("ink"), faint = theme.color("ink-quiet");
     const auto accent = theme.color("accent"), rule = theme.color("rule");
     const auto size = theme.type("caption");
-    c.fillRect(b, theme.color("panel"));
-    c.fillRect({b.x, b.y, b.w, 1}, rule);
-    c.text({b.x + 5, b.y, 103, kHeading}, "Finger pressure", ui::Font::UiBold, size, ink);
+    paintLane(c, b, s_, {});
+    c.fillRect({b.x, b.y + 1, b.w, kHeading + 1}, theme.color("panel"));
+    ui::drawIcon(c, ui::Icon::Automation, {b.x + 6, b.y + 1, 16, kHeading}, accent, 15);
+    c.text({b.x + 26, b.y + 1, 96, kHeading}, "Finger pressure", ui::Font::UiBold, size, ink);
     const auto message =
         drawing_ ? (erasing_ ? std::string("Erase") : std::to_string(value_) + " / 127") + "    " +
                        caption_
                  : caption_;
-    c.text({b.x + 110, b.y, std::max(0.f, b.w - 169), kHeading}, message, ui::Font::Ui, size,
+    c.text({b.x + 128, b.y + 1, std::max(0.f, b.w - 186), kHeading}, message, ui::Font::Ui, size,
            faint);
     if (!note_) return;
-    c.text({b.x + 4, a.y, kKeysWidth - 6, a.h / 2}, key_, ui::Font::UiBold, size, ink);
-    c.text({b.x + 4, a.y + a.h / 2, kKeysWidth - 6, a.h / 2}, "Ch " + std::to_string(channel_),
-           ui::Font::Ui, size, faint);
+    c.text({b.x, a.y, kKeysWidth, a.h / 2}, key_, ui::Font::MonoBold, size, accent,
+           ui::kCenter | ui::kMiddle);
+    c.text({b.x, a.y + a.h / 2, kKeysWidth, a.h / 2}, "Ch " + std::to_string(channel_),
+           ui::Font::Ui, size, faint, ui::kCenter | ui::kMiddle);
     if (length_ < 2) return;
     const Geometry g{s_, roll_ ? roll_->bounds() : a};
     const auto x = [&](Tick tick) { return g.xOf(beat(tick)); };
@@ -143,7 +145,6 @@ void PressureLane::paint(ui::Canvas& c) {
     c.save();
     c.clip({a.x, a.y - 3, a.w, a.h + 6});
     c.fillRect({a.x, a.bottom(), a.w, 1}, rule);
-    for (double bar : s_.barLines) c.fillRect({g.xOf(bar - s_.itemPosition), a.y, 1, a.h}, rule);
     const float start = x(0), end = std::max(start + 3, x(length_));
     c.fillRect({start, a.y, end - start, a.h}, accent.withAlpha(.09f));
     c.fillRect({start, y(64), end - start, 1}, accent.withAlpha(.17f));

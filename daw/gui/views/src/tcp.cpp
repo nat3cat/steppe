@@ -160,7 +160,8 @@ class TcpPanel::Row : public ui::Node {
     bool channel_ = true;
     bool master_ = false;  // a master's lane (ADR-0057): name, arm and lane mute only
     bool renaming_ = false;
-    ui::Rect nameRect_{};
+    ui::Rect nameRect_{}, numberRect_{};
+    ui::Label* level_ = nullptr;
     bool frozen_ = false;  // a snowflake precedes the name
     ui::Label* name_ = nullptr;
     ui::TextField* rename_ = nullptr;
@@ -191,7 +192,7 @@ TcpPanel::Row::Row(TcpPanel& panel, std::size_t slot)
     const std::string id = this->id();
     interactive = true;
     clipsChildren = true;
-    name_ = &emplace<ui::Label>(id + ".name", "", ui::Font::UiBold, "small", "ink");
+    name_ = &emplace<ui::Label>(id + ".name", "", ui::Font::UiBold, "body", "ink");
     name_->align = ui::kLeft | ui::kMiddle;
     rename_ = &emplace<ui::TextField>(id + ".rename", "");
     rename_->visible = false;
@@ -256,6 +257,9 @@ TcpPanel::Row::Row(TcpPanel& panel, std::size_t slot)
         setTrack(std::move(args), {});
     });
     mute_->cell = solo_->cell = polarity_->cell = mono_->cell = true;
+    polarity_->icon = ui::Icon::Polarity;
+    mono_->icon = ui::Icon::Mono;
+    mono_->quiet = polarity_->quiet = true;
     arm_ = &emplace<ui::ArmButton>(id + ".arm", [this, setTrack](bool on) {
         json::Value args = trackArg(*track_);
         args["armed"] = on;
@@ -341,6 +345,9 @@ TcpPanel::Row::Row(TcpPanel& panel, std::size_t slot)
               g);
     };
     // The wheel scrolls the track list, never a strip's level or pan.
+    level_ = &emplace<ui::Label>(id + ".level", "", ui::Font::Mono, "caption", "ink-quiet");
+    level_->align = ui::kRight | ui::kMiddle;
+    level_->layout.width = ui::SizeRule::fraction();
     fader_->wheel = false;
     pan_->wheel = false;
     meter_ = &emplace<ui::Meter>(id + ".meter", true);
@@ -361,7 +368,13 @@ TcpPanel::Row::Row(TcpPanel& panel, std::size_t slot)
     out_ = &emplace<OutButton>(panel_, id + ".out", [this] { return track_; });
     // Secondary buttons are text alone until the pointer is on them; the
     // input stays a boxed field, since it shows a value.
-    fx_->quiet = addFx_->quiet = true;  // "env" and "out" are boxed, as "out" is in the mixer
+    fx_->quiet = addFx_->quiet = true;
+    fx_->setText("FX");
+    addFx_->icon = ui::Icon::Plus;
+    addFx_->iconOnly = true;
+    out_->icon = ui::Icon::Routing;
+    env_->icon = ui::Icon::Automation;
+    input_->icon = ui::Icon::Audio;
     // What the status line calls each while the pointer rests on it.
     mute_->hint = names::kMute;
     laneMute_->hint = names::kLaneMute;
@@ -424,6 +437,7 @@ void TcpPanel::Row::refresh(const model::Session& session) {
     fx_->setTextColor(
         panel_.cb_.fxNeedsAttention && panel_.cb_.fxNeedsAttention(*track_) ? "meter-hot" : "");
     fader_->setValue(tr->volumeDb);
+    level_->setText(ui::Fader::dbText(tr->volumeDb));
     // A master's pan is a balance; a channel's or buss's follows its mode.
     const bool master = tr->type == model::StripType::Master;
     const auto split = master || tr->panMode == model::PanMode::Pan ? ui::PanControl::Split::None
@@ -505,31 +519,32 @@ ui::Node* TcpPanel::Row::control(std::string_view what) const {
 void TcpPanel::Row::arrange(const ui::Canvas& canvas, const ui::Rect& r) {
     using G = TcpRowGeometry;
     setBounds(r);
-    const float x = r.x, right = r.right();
-    const float indent = 14.0f * static_cast<float>(depth_);
-    // The meter stands at the row's right edge; the controls end a gap
-    // before it.
-    const float edge = right - G::kMeterWidth - 7;
-    // The name line's four cells: arm, monitor, mute, solo. A cell is a
-    // control's place: a buss has no arm or monitor and their cells stay
-    // empty, so M and S are in one column down the whole panel.
-    const float cells = edge - 4 * G::kCellWidth - 3 * G::kCellGap;
+    const G g(r.h);
+    const bool narrow = r.w < 260;
+    const float right = r.right();
+    const float edge = right - G::kMeterWidth - 9;
+    const float left = r.x + (narrow ? 8 : G::kLeft);
+    const float cellW = narrow ? 21 : G::kCellWidth;
+    const float cells = edge - 4 * cellW - 3 * G::kCellGap;
     auto cell = [&](int column) {
-        return ui::Rect{cells + static_cast<float>(column) * (G::kCellWidth + G::kCellGap),
-                        r.y + G::kStateTop, G::kCellWidth, G::kCellHeight};
+        return ui::Rect{cells + static_cast<float>(column) * (cellW + G::kCellGap), r.y + g.top,
+                        cellW, g.cell};
     };
-    const float mark = (master_ || !channel_ ? G::kMark : 0.0f) + (frozen_ ? G::kMark : 0.0f);
-    nameRect_ = {x + G::kLeft + indent + mark, r.y + G::kNameTop,
-                 std::max(20.0f, cells - 6 - (x + G::kLeft + indent + mark)), G::kNameHeight};
+    const float indent = std::min(narrow ? 15.f : 32.f, 14.f * static_cast<float>(depth_));
+    const float mark = (channel_ ? 0.f : G::kMark) + (frozen_ ? G::kMark : 0.f);
+    numberRect_ = {left, r.y + g.top, narrow ? 20.f : 25.f, g.cell};
+    const float start = numberRect_.right() + 6 + indent + mark;
+    const float end = channel_ || master_ ? cells - 5 : cell(2).x - 6;
+    nameRect_ = {start, r.y + g.top, std::max(0.f, end - start), g.cell};
     name_->arrange(canvas, nameRect_);
-    rename_->arrange(canvas, {nameRect_.x, nameRect_.y + 1, nameRect_.w, 17});
+    rename_->arrange(canvas, nameRect_);
     laneMute_->visible = master_;
     mute_->visible = solo_->visible = !master_;
     arm_->visible = channel_ || master_;
     monitor_->visible = channel_;
     if (master_) {  // a master's lane (ADR-0057): its name, the lane's mute and arm
-        for (ui::Node* n : std::initializer_list<ui::Node*>{input_, env_, out_, fader_, pan_,
-                                                            polarity_, mono_, meter_, fx_, addFx_})
+        for (ui::Node* n : std::initializer_list<ui::Node*>{
+                 input_, env_, out_, fader_, pan_, polarity_, mono_, meter_, fx_, addFx_, level_})
             n->visible = false;
         arm_->arrange(canvas, cell(0));
         laneMute_->arrange(canvas, cell(2));
@@ -543,34 +558,35 @@ void TcpPanel::Row::arrange(const ui::Canvas& canvas, const ui::Rect& r) {
     mute_->arrange(canvas, cell(2));
     solo_->arrange(canvas, cell(3));
 
-    // The mix line, in signal order: polarity and mono, the fader, the pan.
     const bool mix = r.h >= G::kMixHeight;
     fader_->visible = pan_->visible = polarity_->visible = mono_->visible = mix;
+    level_->visible = mix && !narrow;
     if (mix) {
-        const float y = r.y + G::kMixTop;
-        polarity_->arrange(canvas, {x + G::kLeft, y, G::kCellWidth, G::kCellHeight});
-        mono_->arrange(canvas, {x + G::kLeft + G::kCellWidth + G::kCellGap, y, 34, G::kCellHeight});
-        const float faderX = x + G::kLeft + G::kCellWidth + G::kCellGap + 34 + 6;
-        pan_->arrange(canvas, {edge - 42, y, 42, G::kCellHeight});
-        fader_->arrange(canvas, {faderX, y, std::max(30.0f, edge - 42 - 8 - faderX), 14});
+        const float y = r.y + g.mix;
+        const float monoX = left + 22;
+        polarity_->arrange(canvas, {left, y, 22, g.cell});
+        mono_->arrange(canvas, {monoX, y, 22, g.cell});
+        const float faderX = monoX + 28;
+        const float panX = edge - (narrow ? 38 : 46);
+        pan_->arrange(canvas, {panX, y, edge - panX, g.cell});
+        if (level_->visible) level_->arrange(canvas, {panX - 46, y, 37, g.cell});
+        fader_->arrange(canvas,
+                        {faderX, y, std::max(24.f, panX - faderX - (narrow ? 9 : 48)), g.cell});
     }
-    // The connections line, left to right as the signal goes: the input,
-    // the plug-ins ("fx" and "+"), the automation ("env") and the output.
     const bool links = r.h >= G::kFullHeight;
     input_->visible = links && channel_;
     fx_->visible = addFx_->visible = env_->visible = out_->visible = links;
     if (links) {
-        const float y = r.y + G::kLinkTop;
-        const float outX = edge - 28, envX = outX - 30, addX = envX - 18, fxX = addX - 24;
-        out_->arrange(canvas, {outX, y, 28, G::kCellHeight});
-        env_->arrange(canvas, {envX, y, 28, G::kCellHeight});
-        addFx_->arrange(canvas, {addX, y, 16, G::kCellHeight});
-        fx_->arrange(canvas, {fxX, y, 22, G::kCellHeight});
-        // The input names the device's ports; it takes the room up to "fx",
-        // and the picker's menu shows them whole.
-        if (input_->visible)
-            input_->arrange(canvas, {x + G::kLeft, y, std::max(12.0f, fxX - 6 - (x + G::kLeft)),
-                                     G::kCellHeight});
+        const float y = r.y + g.links;
+        const float routeWidth = narrow ? 30 : 49;
+        const float outX = edge - routeWidth, envX = outX - 4 - routeWidth;
+        const float addX = envX - 28, fxX = addX - 32;
+        out_->iconOnly = env_->iconOnly = narrow;
+        out_->arrange(canvas, {outX, y, routeWidth, g.cell});
+        env_->arrange(canvas, {envX, y, routeWidth, g.cell});
+        addFx_->arrange(canvas, {addX, y, 23, g.cell});
+        fx_->arrange(canvas, {fxX, y, 32, g.cell});
+        if (input_->visible) input_->arrange(canvas, {left, y, fxX - left - 5, g.cell});
     }
 }
 
@@ -580,35 +596,45 @@ void TcpPanel::Row::paint(ui::Canvas& c) {
     const model::Track* tr = panel_.session_.tracks.find(*track_);
     if (!tr) return;
     const ui::Rect r = bounds();
-    c.fillRect(r, t.color("panel"));
-    // Selection (§4.2): the row is highlighted under its marks, and outlined
-    // over them (below).
     const bool selected = panel_.cb_.selected && panel_.cb_.selected(*track_);
-    if (selected) c.fillRect(r, t.color("selection").withAlpha(0.55f));
-    c.fillRect({r.x, r.bottom() - 1, r.w, 1}, t.color("rule").withAlpha(0.5f));
-    // The track's colour (organizing): a stripe down the row's left edge.
-    if (const auto colour = t.trackColor(tr->color)) c.fillRect({r.x, r.y, 4, r.h - 1}, *colour);
-    // Parentage: a bar down the left of a child's row.
+    const bool paper = t.design() == ui::Design::Linen;
+    const bool ion = t.design() == ui::Design::Ion;
+    const auto tint = t.trackColor(tr->color).value_or(t.color(channel_  ? "channel"
+                                                               : master_ ? "master"
+                                                                         : "buss"));
+    const auto base = t.color(channel_ ? "panel" : "deck");
+    const auto face = selected ? t.color("selection").toward(tint, 0.12f) : base;
+    c.fillRect(r, face);
+    c.fillRect({r.x, r.bottom() - 1, r.w, 1}, t.color("rule"));
+    c.fillRect({r.right() - 1, r.y, 1, r.h - 1}, t.color("rail"));
+    const auto index = panel_.layout_.indexOf(*track_);
+    const auto number = index ? panel_.layout_.rows()[*index].number : 0;
+    if (ion)
+        c.fillRound({r.x + 1, r.y + 4, 3, r.h - 9}, 1.5f, tint);
+    else
+        c.fillRect({r.x, r.y, 4, r.h - 1}, tint);
+    ui::drawTrackNumber(c, numberRect_.inset(1), number, tint);
+    const float lead = nameRect_.x - (frozen_ ? TcpRowGeometry::kMark : 0) -
+                       (channel_ ? 0 : TcpRowGeometry::kMark);
     if (depth_ > 0) {
-        const float px = r.x + 8 + 14.0f * static_cast<float>(depth_ - 1);
-        c.fillRect({px, r.y, 1, r.h}, t.color("rule"));
-        c.fillRect({px, r.y + r.h / 2 - 3, 6, 1}, t.color("rule"));
+        const float x = numberRect_.right() + 4;
+        c.strokePath(
+            {{x, r.y}, {x, r.y + numberRect_.h / 2 + 3}, {lead - 4, r.y + numberRect_.h / 2 + 3}},
+            t.color("ink-faint"), 1, false);
     }
-    // The type's mark before the name (a buss or a master; a channel, the
-    // usual case, has none), then the track's groups as small colour tabs
-    // under the name's start.
-    const float lead = r.x + TcpRowGeometry::kLeft + 14.0f * static_cast<float>(depth_);
-    if (tr->type != model::StripType::Channel)
-        ui::drawTrackGlyph(
-            c, {lead, r.y + TcpRowGeometry::kNameTop, 10, TcpRowGeometry::kNameHeight},
-            tr->type == model::StripType::Buss ? ui::TrackGlyph::Buss : ui::TrackGlyph::Master,
-            t.color("ink-quiet"));
+    if (!channel_)
+        ui::drawTrackGlyph(c, {lead, nameRect_.y, 10, nameRect_.h},
+                           master_ ? ui::TrackGlyph::Master : ui::TrackGlyph::Buss,
+                           t.color("ink-quiet"));
+    if (fx_->visible && fx_->emphasis()) {
+        const auto fx = fx_->bounds();
+        c.fillRound(fx.inset(1), t.radius("s"), t.color("accent").withAlpha(paper ? 0.08f : 0.14f));
+    }
     float tabX = lead;
     for (auto id : model::trackGroups(panel_.session_, *track_)) {
         const auto& group = *panel_.session_.groups.find(id);
         const auto color = t.trackColor(group.color).value_or(t.color("focus"));
-        c.fillRect({tabX, r.y + TcpRowGeometry::kNameTop + TcpRowGeometry::kNameHeight - 1, 5, 2},
-                   color.withAlpha(group.active ? 1.f : .3f));
+        c.fillRect({tabX, nameRect_.bottom() - 1, 5, 2}, color.withAlpha(group.active ? 1.f : .3f));
         tabX += 7;
         if (tabX > lead + 21) break;
     }
@@ -619,7 +645,10 @@ void TcpPanel::Row::paint(ui::Canvas& c) {
     // The row being dragged to a new place.
     if (panel_.reorder_ && panel_.reorder_->moved && panel_.reorder_->track == track_)
         c.fillRect(r, t.color("focus").withAlpha(0.12f));
-    if (selected) c.strokeRect({r.x + 0.5f, r.y + 0.5f, r.w - 1, r.h - 1}, t.color("focus"), 1.0f);
+    if (selected) {
+        c.fillRect({r.x, r.y, 4, r.h - 1}, t.color("accent"));
+        c.fillRect({r.right() - 2, r.y, 2, r.h - 1}, t.color("accent"));
+    }
 }
 
 // The bottom edge sets the row's height.
@@ -1008,6 +1037,10 @@ class TcpPanel::EnvRow : public ui::Node {
         mode_->hint = {"Automation mode", {}};
         active_->hint = {"Envelope on or off", {}};
         hide_->hint = {"Hide the lane", {}};
+        hide_->quiet = hide_->iconOnly = true;
+        hide_->icon = ui::Icon::Close;
+        active_->icon = ui::Icon::Power;
+        mode_->quiet = true;
     }
     void bind(const model::EnvTarget& target, std::optional<model::Id> env, int depth,
               const model::Session& session) {
@@ -1058,32 +1091,42 @@ class TcpPanel::EnvRow : public ui::Node {
     }
     void arrange(const ui::Canvas& canvas, const ui::Rect& r) override {
         setBounds(r);
-        const float x = r.x + 26 + 14.0f * static_cast<float>(depth_ + 1);
+        const float left = r.x + 30 + std::min(16.f, 8.f * static_cast<float>(depth_));
         const float right = r.right() - 6;
-        // The cells' fixed columns: mod, mode, on, hide.
-        const float cells = kModW + 2 + kModeW + 2 + kActiveW + 2 + kHideW;
-        const bool twoLines = r.h >= 32;
-        const float titleY = twoLines ? r.y + std::max(1.0f, (r.h - 32) / 2 + 1)
-                                      : r.y + std::max(2.0f, (r.h - 16) / 2);
-        const float cellY = twoLines ? titleY + 16 : titleY + 1;
-        const float titleW = twoLines ? right - x : std::max(24.0f, right - x - cells - 4);
-        const float cx = twoLines ? x : right - cells;
+        // Modulation stays in the same column even without an envelope.
+        const float occupied = (mod_->visible ? 36 : 0) + 78 + 24;
+        const bool stack = r.h >= 40 && (mod_->visible || right - occupied - left < 105 ||
+                                         canvas.textWidth(title_parts_.headerText(), ui::Font::Ui,
+                                                          canvas.theme().type("small")) >
+                                             right - occupied - left - 7);
+        const float h = stack ? 19 : 22;
+        const float y = std::floor(stack ? r.y + (r.h - 38) / 2 : r.y + (r.h - h) / 2);
+        const float titleW = stack ? right - left - 24 : std::max(0.f, right - occupied - left - 6);
         title_->setText(fitTitle(canvas, titleW));
-        title_->arrange(canvas, {x, titleY, titleW, 16});
-        mod_->arrange(canvas, {cx, cellY, kModW, 14});
-        mode_->arrange(canvas, {cx + kModW + 2, cellY, kModeW, 14});
-        active_->arrange(canvas, {cx + kModW + kModeW + 4, cellY, kActiveW, 14});
-        hide_->arrange(canvas, {cx + kModW + kModeW + kActiveW + 6, cellY, kHideW, 14});
+        title_->arrange(canvas, {left, y, titleW, h});
+        float x = stack ? left : right - occupied;
+        const float actionY = stack ? y + h : y;
+        auto cell = [&](ui::Node* n, float w) {
+            if (!n->visible) return;
+            n->arrange(canvas, {x, actionY, w - 2, h});
+            x += w;
+        };
+        cell(mod_, 36);
+        cell(mode_, 52);
+        cell(active_, 26);
+        hide_->arrange(canvas, {right - 22, y, 22, h});
     }
     void paint(ui::Canvas& c) override {
-        const ui::Theme& t = c.theme();
-        c.fillRect(bounds(), t.color("ground").withAlpha(0.6f));
-        c.fillRect({bounds().x, bounds().bottom() - 1, bounds().w, 1},
-                   t.color("rule").withAlpha(0.4f));
+        const auto& t = c.theme();
+        const auto b = bounds();
+        c.fillRect(b, t.color("chrome"));
+        const auto label = title_->bounds();
+        ui::drawIcon(c, ui::Icon::Automation, {label.x - 22, label.y, 18, label.h},
+                     t.color("accent"), 17);
+        c.fillRect({b.x, b.bottom() - 1, b.w, 1}, t.color("rule"));
     }
 
   private:
-    static constexpr float kModW = 32, kModeW = 44, kActiveW = 22, kHideW = 34;
     // The header's words in `width`: the parameter whole when it fits, what
     // owns it elided first, then the parameter.
     std::string fitTitle(const ui::Canvas& c, float width) const {

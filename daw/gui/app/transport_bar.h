@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -23,6 +24,7 @@ namespace supple::ui {
 class Button;
 class Label;
 class Knob;
+class Meter;
 class Root;
 }  // namespace supple::ui
 
@@ -48,6 +50,7 @@ class TransportBar {
     TransportBar(engine::EngineApp& app, AppActions& actions, cmd::Dispatcher& dispatcher,
                  ui::Root& root);
     std::unique_ptr<ui::Node> build();
+    ui::Meter* masterMeter() const { return master_; }
     // Reads transport each pass. Counters have a 4 Hz deadline only during
     // playback/recording; stopped readouts refresh on model/input notifications.
     // The engine readout is read on the same rule and handed to onEngineReadout.
@@ -88,6 +91,10 @@ class TransportBar {
     ui::Button* meter_ = nullptr;
     ui::Label* position_ = nullptr;
     ui::Label* time_ = nullptr;
+    ui::Label* project_ = nullptr;
+    ui::Label* branch_ = nullptr;
+    std::filesystem::path displayedPath_;
+    ui::Meter* master_ = nullptr;
     ui::Knob* rate_ = nullptr;
     ui::Label* rateValue_ = nullptr;
     ui::Node* rateReadout_ = nullptr;

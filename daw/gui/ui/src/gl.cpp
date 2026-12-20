@@ -76,6 +76,10 @@ layout(location = 0) in vec4 rect;    // x, y, w, h (design units)
 layout(location = 1) in vec4 color;
 layout(location = 2) in vec4 border;
 layout(location = 3) in vec4 area;    // the part of rect inside the clip
+layout(location = 4) in vec2 shape;   // radius and header height
+layout(location = 5) in vec4 band;
+flat out vec2 vShape;
+flat out vec4 vBand;
 out vec4 vColor;
 out vec4 vBorder;
 flat out vec4 vPixelRect;  // top-left and size in framebuffer pixels
@@ -84,6 +88,8 @@ void main() {
     vec2 p = area.xy + corner * area.zw;
     vColor = color;
     vBorder = border;
+    vShape = shape * ratio;
+    vBand = band;
     vPixelRect = rect * ratio;
     gl_Position = vec4(p * transform.xy + transform.zw, 0.0, 1.0);
 }
@@ -93,6 +99,8 @@ constexpr std::string_view kRectFragment = R"(#version 330 core
 in vec4 vColor;
 in vec4 vBorder;
 flat in vec4 vPixelRect;
+flat in vec2 vShape;
+flat in vec4 vBand;
 layout(origin_upper_left) in vec4 gl_FragCoord;
 out vec4 fragColor;
 void main() {
@@ -100,10 +108,21 @@ void main() {
     // border threshold (notably on Apple's software renderer).
     vec2 vLocal = gl_FragCoord.xy - vPixelRect.xy;
     vec2 vSize = vPixelRect.zw;
+    vec4 fill = vLocal.y < vShape.y ? vBand : vColor;
+    if (vShape.x > 0.0 && min(vSize.x,vSize.y) >= 3.0) {
+        // Signed distance in pixels. Clip, border and band are evaluated
+        // together, so a title never fills in a corner or creates a seam.
+        float radius = min(vShape.x, min(vSize.x,vSize.y) * 0.5);
+        vec2 d = vec2(radius) - min(vLocal, vSize - vLocal);
+        float dist = min(max(d.x,d.y),0.0) + length(max(d,0.0)) - radius;
+        fragColor = vBorder.a > 0.0 ? mix(fill,vBorder,clamp(dist+1.5,0.0,1.0)) : fill;
+        fragColor.a *= clamp(0.5 - dist,0.0,1.0);
+        return;
+    }
     // A one-device-pixel border where the rect is big enough to carry one.
     bool edge = vBorder.a > 0.0 && vSize.x >= 5.0 && vSize.y >= 5.0 &&
                 (vLocal.x < 1.0 || vLocal.y < 1.0 || vLocal.x > vSize.x - 1.0 || vLocal.y > vSize.y - 1.0);
-    fragColor = edge ? vBorder : vColor;
+    fragColor = edge ? vBorder : fill;
 }
 )";
 
@@ -254,6 +273,14 @@ Result<RectRenderer> RectRenderer::create() {
     glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(Instance),
                           reinterpret_cast<void*>(offsetof(Instance, areaX)));
     glVertexAttribDivisor(3, 1);
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4, 2, GL_FLOAT, GL_FALSE, sizeof(Instance),
+                          reinterpret_cast<void*>(offsetof(Instance, radius)));
+    glVertexAttribDivisor(4, 1);
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Instance),
+                          reinterpret_cast<void*>(offsetof(Instance, band)));
+    glVertexAttribDivisor(5, 1);
     glBindVertexArray(0);
     return r;
 }

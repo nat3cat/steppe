@@ -38,13 +38,57 @@
 namespace supple::gui {
 namespace {
 
-// The bar beside the title, in the selected thing's colour.
+// A small identity tile for the thing being edited. Resolve the symbol
+// from its model type; an uncoloured track still has a recognisable tile.
 class Swatch : public ui::Node {
   public:
     using Node::Node;
     std::optional<ui::Color> color;
+    ui::Icon symbol = ui::Icon::Inspector;
+    ui::Design design = ui::Design::Slate;
+    void describe(const InspectorSubject& subject, const model::Session& s, ui::Design current) {
+        using Kind = InspectorSubject::Kind;
+        color = subject.color;
+        design = current;
+        symbol = ui::Icon::Inspector;
+        if (subject.kind == Kind::Tracks || subject.kind == Kind::Track) symbol = ui::Icon::Track;
+        if (subject.kind == Kind::Clip) symbol = ui::Icon::Launcher;
+        if (subject.kind == Kind::Items) symbol = ui::Icon::Arrange;
+        if (subject.kind == Kind::Item && !subject.ids.empty()) {
+            const auto* item = s.items.find(subject.ids.front());
+            const auto* take = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+            symbol = take && take->source && s.midi.find(*take->source) ? ui::Icon::Midi
+                                                                        : ui::Icon::Audio;
+        }
+    }
     void paint(ui::Canvas& c) override {
-        if (color) c.fillRound(bounds(), 2, *color);
+        const auto& t = c.theme();
+        const auto tint = color.value_or(t.color("accent"));
+        const auto style = ui::clipStyle(t, tint);
+        const auto b = bounds();
+        c.fillRound(b, t.radius("m"), style.face);
+        c.strokeRound(b, t.radius("m"), style.rim);
+        ui::drawIcon(c, symbol, b, style.content, 23);
+    }
+};
+
+// Repeated form sections carry a caption and a fine rule. The rule
+// shrinks first when the inspector is at its minimum width.
+class Section : public ui::Label {
+  public:
+    Section(std::string id, std::string name)
+        : Label(std::move(id), std::move(name), ui::Font::UiBold, "caption", "ink-quiet") {
+        layout.height = ui::SizeRule::fixed(24);
+        layout.width = ui::SizeRule::fraction();
+    }
+    void paint(ui::Canvas& c) override {
+        Label::paint(c);
+        auto b = bounds();
+        const float left =
+            b.x + c.textWidth(text(), ui::Font::UiBold, c.theme().type("caption")) + 10;
+        if (left < b.right())
+            c.fillRect({left, std::floor(b.y + b.h / 2), b.right() - left, 1},
+                       c.theme().color("rule"));
     }
 };
 
@@ -101,7 +145,9 @@ class ColorRow : public ui::Node {
     std::function<void(const std::string&)> pick;
     std::optional<std::string> current;  // "" is none; nothing is mixed
     static ui::Rect swatch(const ui::Rect& b, std::size_t i) {
-        return {b.x + static_cast<float>(i) * (kSize + kGap), b.y, kSize, kSize};
+        const float step = std::min(kSize + kGap, b.w / static_cast<float>(kCount));
+        const float size = std::min(kSize, std::max(1.f, step - 1));
+        return {b.x + static_cast<float>(i) * step, b.y + (b.h - size) / 2, size, size};
     }
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
@@ -109,14 +155,21 @@ class ColorRow : public ui::Node {
             const ui::Rect r = swatch(bounds(), i);
             const bool none = i == model::kTrackColors.size();
             const std::string name = none ? std::string() : std::string(model::kTrackColors[i]);
-            if (none)  // an empty square: no colour
-                c.strokeRound(r.inset(1), t.radius("s"), t.color("ink-faint"), 1);
-            else if (const auto colour = t.trackColor(name))
-                c.fillRound(r.inset(1), t.radius("s"), *colour);
-            if (current && *current == name) c.strokeRound(r, t.radius("s"), t.color("ink"), 2);
-            // The keyboard's place, while the row has the focus.
+            const float radius = std::min(r.w / 2, t.design() == ui::Design::Linen ? 1.f : r.w / 2);
+            auto colour = t.trackColor(name);
+            if (none) {
+                c.strokeRound(r.inset(1), radius, t.color("ink-faint"));
+                c.line({r.x + 3, r.bottom() - 3}, {r.right() - 3, r.y + 3}, t.color("ink-faint"));
+            } else if (colour)
+                c.fillRound(r.inset(1), radius, *colour);
+            if (current && *current == name) {
+                if (colour)
+                    ui::drawIcon(c, ui::Icon::Check, r, t.on(*colour), std::min(14.f, r.w));
+                else
+                    c.strokeRound(r, radius, t.color("ink"), 2);
+            }
             if (focused() && i == cursor_)
-                c.strokeRound(r.inset(-2), t.radius("s"), t.color("focus"), 1);
+                c.strokeRound(r.inset(-1), radius, t.color("focus"), 1.5f);
         }
     }
     bool onPointer(const ui::PointerEvent& e) override {
@@ -453,7 +506,7 @@ class ModLine : public ui::Button {
 ui::Node& formRow(ui::Node& parent, const std::string& key, const std::string& label) {
     auto& row = parent.emplace<ui::Node>("inspector.row." + key);
     row.layout.dir = ui::Layout::Dir::Row;
-    row.layout.height = ui::SizeRule::fixed(24);
+    row.layout.height = ui::SizeRule::fixed(29);
     row.layout.gap = 8;
     row.layout.align = ui::Layout::Align::Center;
     auto& name =
@@ -470,7 +523,7 @@ ui::TextField& Inspector::field(ui::Node& parent, const std::string& key,
     rows_[key] = &row;
     auto& f = row.emplace<ui::TextField>("inspector." + key);
     f.layout.width = ui::SizeRule::fraction();
-    f.layout.height = ui::SizeRule::fixed(22);
+    f.layout.height = ui::SizeRule::fixed(27);
     f.onSubmit = [this, key](const std::string& text) { commit(key, text); };
     f.onBlur = [this, key](const std::string& text) { commit(key, text); };
     f.onCancel = [this, key] { fields_[key].node->setText(fields_[key].shown); };
@@ -483,7 +536,8 @@ ui::Toggle& Inspector::state(ui::Node& parent, const std::string& key, const std
     auto& t = parent.emplace<ui::Toggle>("inspector." + key, label, color,
                                          [this, key](bool on) { set(key, on); });
     t.cell = true;
-    t.layout.width = ui::SizeRule::content();
+    t.layout.width = ui::SizeRule::fraction();
+    t.layout.height = ui::SizeRule::fixed(24);
     states_[key] = &t;
     return t;
 }
@@ -492,14 +546,16 @@ std::unique_ptr<ui::Node> Inspector::build() {
     auto panel = std::make_unique<ui::Node>("inspector");
     panel_ = panel.get();
     panel->layout.dir = ui::Layout::Dir::Column;
-    panel->layout.padding = ui::Insets::all(12);
-    panel->layout.gap = 8;
+    panel->layout.padding = {12, 14, 3, 8};
+    panel->layout.gap = 9;
     auto& header = panel->emplace<ui::Node>("inspector.header");
     header.layout.dir = ui::Layout::Dir::Row;
     header.layout.height = ui::SizeRule::content();
-    header.layout.gap = 8;
+    header.layout.gap = 12;
+    header.layout.align = ui::Layout::Align::Center;
+    header.layout.padding = {0, 0, 10, 4};
     auto& swatch = header.emplace<Swatch>("inspector.swatch");
-    swatch.layout.width = ui::SizeRule::fixed(6);
+    swatch.layout.width = swatch.layout.height = ui::SizeRule::fixed(42);
     swatch_ = &swatch;
     auto& text = header.emplace<ui::Node>("inspector.heading");
     text.layout.dir = ui::Layout::Dir::Column;
@@ -511,8 +567,13 @@ std::unique_ptr<ui::Node> Inspector::build() {
         &text.emplace<ui::TextBlock>("inspector.detail", "", ui::Font::Ui, "small", "ink-quiet");
     detail_->layout.height = ui::SizeRule::content();
 
+    auto& scroll = panel->emplace<ui::ScrollView>("inspector.fields");
+    fieldsScroll_ = &scroll;
+    auto& form = scroll.content();
+    form.layout.gap = 6;
+    form.layout.padding = ui::Insets{1, 2, 1, 6};
     // One item: its fields, each one item.set (session-model.md).
-    auto& box = panel->emplace<ui::Node>("inspector.item");
+    auto& box = form.emplace<ui::Node>("inspector.item");
     itemBox_ = &box;
     box.layout.dir = ui::Layout::Dir::Column;
     box.layout.height = ui::SizeRule::content();
@@ -521,6 +582,7 @@ std::unique_ptr<ui::Node> Inspector::build() {
     locked_ = &box.emplace<ui::TextBlock>("inspector.locked.note", "Locked. Turn Lock off to edit.",
                                           ui::Font::Ui, "small", "ink-quiet");
     locked_->layout.height = ui::SizeRule::content();
+    box.emplace<Section>("inspector.position.title", "Position");
     field(box, "name", "Name");
     field(box, "start", "Start");
     field(box, "length", "Length");
@@ -533,8 +595,9 @@ std::unique_ptr<ui::Node> Inspector::build() {
                                                       {"time", "Time"},
                                                       {"beats_position", "Beats, start only"}});
     timebase_->layout.width = ui::SizeRule::fraction();
-    timebase_->layout.height = ui::SizeRule::fixed(22);
+    timebase_->layout.height = ui::SizeRule::fixed(27);
     timebase_->onChange = [this](const std::string& value) { set("timebase", value); };
+    box.emplace<Section>("inspector.playback.title", "Playback");
     field(box, "gain_db", "Gain");
     field(box, "fade_in", "Fade in");
     field(box, "fade_out", "Fade out");
@@ -545,7 +608,7 @@ std::unique_ptr<ui::Node> Inspector::build() {
         "inspector.crossfade_shape",
         std::vector<ui::Choice>{{"cos", "Equal power"}, {"linear", "Linear"}});
     crossfadeShape_->layout.width = ui::SizeRule::fraction();
-    crossfadeShape_->layout.height = ui::SizeRule::fixed(22);
+    crossfadeShape_->layout.height = ui::SizeRule::fixed(27);
     crossfadeShape_->onChange = [this](const std::string& value) {
         setCrossfade(std::nullopt, value == "linear");
     };
@@ -570,11 +633,11 @@ std::unique_ptr<ui::Node> Inspector::build() {
         "inspector.follow",
         std::vector<ui::Choice>{{"none", "None"}, {"key", "Key"}, {"chords", "Chords"}});
     follow_->layout.width = ui::SizeRule::fraction();
-    follow_->layout.height = ui::SizeRule::fixed(22);
+    follow_->layout.height = ui::SizeRule::fixed(27);
     follow_->onChange = [this](const std::string& value) { setFollow(value); };
     bake_ = &followRow.emplace<ui::Button>("inspector.bake", "Bake", [this] { bake(); });
     bake_->layout.width = ui::SizeRule::content();
-    bake_->layout.height = ui::SizeRule::fixed(22);
+    bake_->layout.height = ui::SizeRule::fixed(27);
     followRow.visible = false;
     // The heard MIDI take's own key (ADR-0098 amended, gui.md §4.14): what its
     // notes were written in, while it has a context; read-only.
@@ -651,12 +714,13 @@ std::unique_ptr<ui::Node> Inspector::build() {
     buildModulation(box, itemMod_);
 
     // One launcher clip: each field one clip.set (ADR-0097).
-    auto& clipBox = panel->emplace<ui::Node>("inspector.clip");
+    auto& clipBox = form.emplace<ui::Node>("inspector.clip");
     clipBox_ = &clipBox;
     clipBox.layout.dir = ui::Layout::Dir::Column;
     clipBox.layout.height = ui::SizeRule::content();
     clipBox.layout.gap = 4;
     clipBox.visible = false;
+    clipBox.emplace<Section>("inspector.clip.section", "Clip");
     field(clipBox, "clip.name", "Name");
     auto& clipColour = formRow(clipBox, "clip.color", "Colour");
     auto& clipSwatches = clipColour.emplace<ColorRow>("inspector.clip.color");
@@ -675,7 +739,7 @@ std::unique_ptr<ui::Node> Inspector::build() {
         auto& shape = rows_[key]->emplace<ui::Dropdown>(std::string("inspector.") + key + "_shape",
                                                         fadeShapeChoices());
         shape.layout.width = ui::SizeRule::fraction();
-        shape.layout.height = ui::SizeRule::fixed(22);
+        shape.layout.height = ui::SizeRule::fixed(27);
         const std::string arg = std::string(key).substr(5) + "_shape";
         shape.onChange = [this, arg](const std::string& value) { set(arg, value); };
         (std::string(key) == "clip.fade_in" ? clipFadeInShape_ : clipFadeOutShape_) = &shape;
@@ -686,7 +750,7 @@ std::unique_ptr<ui::Node> Inspector::build() {
         rows_[key] = &row;
         auto& d = row.emplace<ui::Dropdown>("inspector." + key, std::move(choices));
         d.layout.width = ui::SizeRule::fraction();
-        d.layout.height = ui::SizeRule::fixed(22);
+        d.layout.height = ui::SizeRule::fixed(27);
         return &d;
     };
     clipMode_ = dropdown("clip.mode", "Plays", {{"loop", "Loop"}, {"once", "Once"}});
@@ -715,18 +779,20 @@ std::unique_ptr<ui::Node> Inspector::build() {
     buildModulation(clipBox, clipMod_);  // the active take's, as an item's
 
     // Tracks: each field one track.set on every selected track.
-    auto& tracks = panel->emplace<ui::Node>("inspector.track");
+    auto& tracks = form.emplace<ui::Node>("inspector.track");
     trackBox_ = &tracks;
     tracks.layout.dir = ui::Layout::Dir::Column;
     tracks.layout.height = ui::SizeRule::content();
     tracks.layout.gap = 4;
     tracks.visible = false;
+    tracks.emplace<Section>("inspector.track.section", "Track");
     field(tracks, "track.name", "Name");
     auto& colour = formRow(tracks, "track.color", "Colour");
     auto& swatches = colour.emplace<ColorRow>("inspector.track.color");
     swatches.layout.width = ui::SizeRule::fraction();
     swatches.pick = [this](const std::string& name) { set("color", name); };
     colors_ = &swatches;
+    tracks.emplace<Section>("inspector.track.levels", "Mix");
     field(tracks, "track.volume_db", "Volume");
     field(tracks, "track.pan", "Pan");
     // Modulation (ADR-0096): one track's modulated parameters, each a line to
@@ -1298,7 +1364,8 @@ void Inspector::sync() {
     if (app_.head().version == version_ && app_.projectGeneration() == generation_ &&
         selection_.selectedTracks == tracks_ && selection_.selectedItems == items_ &&
         selection_.tracksFocused == tracksFocused_ && selection_.selectedClips == clips_ &&
-        selection_.clipsFocused == clipsFocused_)
+        selection_.clipsFocused == clipsFocused_ &&
+        static_cast<Swatch*>(swatch_)->design == root_.theme().design())
         return;
     using Kind = InspectorSubject::Kind;
     InspectorSubject subject = inspectorSubject(app_.head(), selection_, root_.theme());
@@ -1321,8 +1388,8 @@ void Inspector::sync() {
     if (title_->text() != subject.title) title_->setText(subject.title);
     if (detail_->text() != subject.detail) detail_->setText(subject.detail);
     detail_->visible = !subject.detail.empty();
-    static_cast<Swatch*>(swatch_)->color = subject.color;
-    swatch_->visible = subject.color.has_value();
+    static_cast<Swatch*>(swatch_)->describe(subject, app_.head(), root_.theme().design());
+    if (another) fieldsScroll_->scrollTo(0);
     kind_ = subject.kind;
     ids_ = subject.ids;
     itemBox_->visible = kind_ == Kind::Item || kind_ == Kind::Items;

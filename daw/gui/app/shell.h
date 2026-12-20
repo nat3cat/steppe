@@ -28,6 +28,7 @@
 #include "supple/ui/geometry.h"
 #include "supple/ui/node.h"
 #include "supple/views/arrange.h"
+#include "workspace.h"
 
 namespace supple::ui {
 class Label;
@@ -96,7 +97,7 @@ class Shell {
     // The tree to hand to ui::Root::setContent (the shell keeps pointers into
     // it). Needs the root (the transport bar's forms are popups) and the
     // actions (its buttons run the same actions the keymap does).
-    std::unique_ptr<ui::Node> build(ui::Root& root, AppActions& actions);
+    std::unique_ptr<ui::Node> build(ui::Root& root, AppActions& actions, DockPanels panels = {});
     // The playhead lives on the root's overlay tree (§4.3): call after
     // setContent.
     void installOverlay(ui::Root& root);
@@ -195,7 +196,9 @@ class Shell {
     std::uint64_t noteGeneration_ = 0;                // the project it was set on
     std::uint64_t shownVersion_ = ~std::uint64_t{0};
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
-    ui::Label* counts_ = nullptr;
+    class StatusLine;
+    StatusLine* counts_ = nullptr;
+    ui::Node* empty_ = nullptr;
     peaks::PeakService& peaks_;
     views::ArrangeView* arrange_ = nullptr;
     std::unique_ptr<TransportBar> transport_;

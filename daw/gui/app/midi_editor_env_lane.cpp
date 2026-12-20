@@ -44,14 +44,18 @@ void EnvLane::paint(ui::Canvas& c) {
     const ui::Rect b = bounds();
     s_.lanesBanded.erase(key_);
     s_.lanesLive.erase(key_);
-    c.fillRect(b, t.color("panel"));
-    c.fillRect({b.x, b.y, b.w, 1}, t.color("rule"));
+    paintLane(c, b, s_, {});
+    c.fillRect({b.x + kKeysWidth, b.y + 1, b.w - kKeysWidth, kTitle + 2}, t.color("panel"));
     const RollEnvLane* l = lane();
     if (!l) return;
-    c.text(hideRect(), "hide", ui::Font::Ui, t.type("caption"), t.color("ink-faint"));
+    const auto hide = hideRect();
+    ui::drawIcon(c, ui::Icon::Close, {hide.x, hide.y, 16, hide.h}, t.color("ink-quiet"), 13);
+    c.text({hide.x + 17, hide.y, hide.w - 17, hide.h}, "Hide", ui::Font::Ui, t.type("caption"),
+           t.color("ink-quiet"));
     const ui::Rect a = area();
-    c.text({a.x + 4, b.y + 1, std::max(0.0f, a.w - 8), kTitle}, l->title, ui::Font::Ui,
-           t.type("caption"), t.color("ink-quiet"));
+    ui::drawIcon(c, ui::Icon::Automation, {a.x + 4, b.y + 2, 16, kTitle}, t.color("accent"), 14);
+    c.text({a.x + 26, b.y + 2, std::max(0.f, a.w - 30), kTitle}, l->title, ui::Font::UiBold,
+           t.type("caption"), t.color("ink"));
     const Geometry g{s_, roll_ ? roll_->bounds() : a};
     // The points as dragged (in the press's order, as moving_ names
     // them), and the curve through them in position order.
@@ -136,11 +140,11 @@ void EnvLane::paint(ui::Canvas& c) {
         const float x = g.xOf(pt.pos), y = yOf(pt.value);
         const bool held = dragging_ && i == index_;
         const bool picked = dragging_ ? moving_.contains(i) : s_.envSelected(env_, pt);
-        // Selected: the timeline's filled 8 px square in the focus colour.
-        if (held || picked)
-            c.fillRect({x - 4, y - 4, 8, 8}, t.color("focus"));
-        else
-            c.fillRect({x - 3, y - 3, 6, 6}, ink);
+        const bool active = held || picked;
+        const float radius = active ? 4.3f : 3.1f;
+        c.fillCircle({x, y}, radius + 1, t.color("lane"));
+        c.fillCircle({x, y}, radius, active ? t.color("focus") : ink);
+        if (!active) c.fillCircle({x, y}, 1.5f, t.color("lane"));
         if (held)
             c.text({x + 6, y - 14, 120, 12}, l->scale.text(pt.value), ui::Font::Ui,
                    t.type("caption"), t.color("ink"));

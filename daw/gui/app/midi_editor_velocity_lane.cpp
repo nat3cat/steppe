@@ -24,13 +24,8 @@ ui::Rect VelocityLane::area() const {  // aligned with the roll
 void VelocityLane::paint(ui::Canvas& c) {
     const ui::Theme& t = c.theme();
     const ui::Rect b = bounds();
-    c.fillRect(b, t.color("panel"));
-    c.fillRect({b.x, b.y, b.w, 1}, t.color("rule"));
-    if (!s_.knobs.empty())
-        drawLanePicker(c, {b.x, b.y + b.h * .5f}, "Vel");
-    else
-        c.text({b.x + 4, b.y, kKeysWidth - 6, b.h}, "Vel", ui::Font::Ui, t.type("caption"),
-               t.color("ink-quiet"));
+    paintLane(c, b, s_, s_.knobs.empty() ? "Velocity" : "");
+    if (!s_.knobs.empty()) drawLanePicker(c, {b.x, b.y + b.h * .5f}, "Vel");
     const ui::Rect a = area();
     const Geometry g{s_, roll_ ? roll_->bounds() : a};
     c.save();
@@ -42,8 +37,11 @@ void VelocityLane::paint(ui::Canvas& c) {
         const float h = a.h * static_cast<float>(n.velocity) / 127.0f;
         const bool sel = s_.selected.contains(i);
         const ui::Color col = velocityColor(t, s_, n.velocity, sel);
-        c.fillRect({x, a.bottom() - h, 2, h}, col);
-        c.fillRound({x - 2, a.bottom() - h - 2, 6, 4}, 1, col);
+        const float width =
+            std::min(8.f, std::max(2.f, static_cast<float>(s_.pixelsPerBeat * n.length) * .4f));
+        c.fillRound({x - width / 2, a.bottom() - h, width, h}, 1.5f, col.withAlpha(.48f));
+        c.fillRect({x - width / 2, a.bottom() - h, width, 2}, col);
+        if (sel) c.fillCircle({x, a.bottom() - h}, 3, t.color("focus"));
     }
     c.restore();
     Geometry{s_, a}.paintPassage(c);

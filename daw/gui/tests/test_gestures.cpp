@@ -174,12 +174,12 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         pointer(ui::PointerEvent::Type::Up, p, 1, 1, mods);
         sync();
     }
-    // Picks row `index` of an open menu (rows are 26 px; separators count as rows).
+    // Picks row `index` of an open menu (including separators).
     void menuRow(const std::string& id, int index) {
         root->frame(false);
         ui::Node* menu = root->find(id);
         REQUIRE(menu);
-        const ui::Point p{menu->bounds().x + 30, menu->bounds().y + 26.0f * index + 13};
+        const ui::Point p = ui::menuRowCentre(*menu, static_cast<std::size_t>(index));
         pointer(ui::PointerEvent::Type::Move, p);
         pointer(ui::PointerEvent::Type::Down, p);
         pointer(ui::PointerEvent::Type::Up, p);
@@ -1035,7 +1035,7 @@ TEST_CASE("TCP: a chain with a modulated plug-in marks its fx as the mixer does"
     f.sync();
     CHECK(fxButton()->mark() == views::kModMark);
     CHECK(fxButton()->markColor() == "signal-cv");
-    CHECK(fxButton()->valueText() == "fx");
+    CHECK(fxButton()->valueText() == "FX");
     // Every route off: dimmed; one on again: normal.
     const std::string route = f.app->head().modulations.begin()->id.str();
     REQUIRE(run("modulation.set", R"({"modulation":")" + route + R"(","enabled":false})"));
@@ -2888,6 +2888,8 @@ TEST_CASE("arrange gestures: the menus paste where they open; the menu bar's has
         f.pointer(ui::PointerEvent::Type::Up, p, 3);
         f.sync();
     };
+    // Fit a seventh track into the fixture, just as in a compact saved session.
+    f.view->trackLayout().setGlobalHeight(60);
     // Two MIDI items four bars apart on a new channel.
     auto exec = [&](const char* command, const char* args) {
         return requireValue(f.dispatcher->execute({command, json::parse(args).value(), kUi}));

@@ -454,7 +454,8 @@ Result<Fonts> loadFonts(NVGcontext* vg, const std::filesystem::path& dir) {
     for (auto [slot, name, file] : {std::tuple{&f.ui, "ui", "Inter-Regular.ttf"},
                                     std::tuple{&f.uiBold, "ui-bold", "Inter-SemiBold.ttf"},
                                     std::tuple{&f.mono, "mono", "PlexMono-Regular.ttf"},
-                                    std::tuple{&f.monoBold, "mono-bold", "PlexMono-Medium.ttf"}}) {
+                                    std::tuple{&f.monoBold, "mono-bold", "PlexMono-Medium.ttf"},
+                                    std::tuple{&f.serif, "serif", "Fraunces-SemiBold.ttf"}}) {
         auto id = load(name, file);
         if (!id) return std::move(id).error();
         *slot = *id;
@@ -465,6 +466,7 @@ Result<Fonts> loadFonts(NVGcontext* vg, const std::filesystem::path& dir) {
     // instead of leaving a gap.
     nvgAddFallbackFontId(vg, f.mono, f.ui);
     nvgAddFallbackFontId(vg, f.monoBold, f.uiBold);
+    nvgAddFallbackFontId(vg, f.serif, f.uiBold);
     return f;
 }
 

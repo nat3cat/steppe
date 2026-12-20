@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "transport_bar.h"
+#include "transport_deck.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <numbers>
 #include <string>
 #include <vector>
 
@@ -15,6 +15,7 @@
 #include "supple/time/timeline.h"
 #include "supple/ui/canvas.h"
 #include "supple/ui/controls.h"
+#include "supple/ui/dialog.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
 #include "supple/ui/text_field.h"
@@ -64,12 +65,7 @@ class TempoButton : public ui::Button {
         return ui::Button::onPointer(e);
     }
     void paint(ui::Canvas& c) override {
-        ui::Button::paint(c);
-        if (lit_.empty()) return;
-        const ui::Theme& t = c.theme();
-        const ui::Color tone = t.color(lit_);
-        c.fillRound(bounds(), t.radius("s"), tone.withAlpha(0.22f));
-        c.strokeRound(bounds(), t.radius("s"), tone.withAlpha(0.8f));
+        drawTempoField(c, bounds(), "BPM", valueText(), hovered(), pressed(), focused(), lit_);
     }
 
   private:
@@ -120,17 +116,28 @@ std::string counted(std::int64_t n, const char* one, const char* many) {
 
 std::string countText(int bars) { return bars > 0 ? "count " + std::to_string(bars) : "count"; }
 
-// An arc around `o` from a0 to a1 (clockwise) ending in an arrowhead.
-void arcArrow(ui::Canvas& c, ui::Point o, float r, float a0, float a1, ui::Color ink) {
-    c.strokeArc(o, r, a0, a1, ink, 1.5f);
-    const ui::Point p{o.x + r * std::cos(a1), o.y + r * std::sin(a1)};
-    const ui::Point along{-std::sin(a1), std::cos(a1)}, out{std::cos(a1), std::sin(a1)};
-    const float len = r * 0.7f, half = r * 0.45f;
-    c.fillPath({{p.x + along.x * len, p.y + along.y * len},
-                {p.x + out.x * half, p.y + out.y * half},
-                {p.x - out.x * half, p.y - out.y * half}},
-               ink);
-}
+class ProjectName final : public ui::Label {
+  public:
+    ProjectName() : Label("transport.project", "Untitled") { interactive = true; }
+    ui::Hint hintAt(ui::Point) const override { return {text(), {}}; }
+    void paint(ui::Canvas& c) override {
+        const auto& t = c.theme();
+        const bool paper = t.design() == ui::Design::Linen;
+        const auto face = ui::titleFace(t.design());
+        const float width = c.textWidth(text(), face, 19);
+        const float size =
+            paper ? std::clamp(19 * bounds().w / std::max(1.f, width), 14.f, 19.f) : t.type("body");
+        c.text(bounds(), text(), face, size, t.color("ink"));
+    }
+};
+
+class SignatureButton final : public ui::Button {
+  public:
+    using ui::Button::Button;
+    void paint(ui::Canvas& c) override {
+        drawTempoField(c, bounds(), "METER", valueText(), hovered(), pressed(), focused());
+    }
+};
 
 }  // namespace
 
@@ -182,102 +189,81 @@ class TransportButton : public ui::Button {
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
         const ui::Rect b = bounds();
-        c.fillRound(b, t.radius("s"),
-                    pressed()   ? t.color("selection")
-                    : hovered() ? t.color("raised")
-                                : t.color("panel"));
-        ui::Color ink = enabled ? t.color("ink") : t.color("ink-faint");
-        ui::Color outline = t.color("rule");
-        if (!lit_.empty()) {
-            ink = t.color(lit_);
-            c.fillRound(b, t.radius("s"), ink.withAlpha(0.2f));
-            outline = ink.withAlpha(0.7f);
+        const bool main = symbol_ == Symbol::Play || symbol_ == Symbol::Stop;
+        const bool rec = symbol_ == Symbol::Record || symbol_ == Symbol::CountingIn;
+        const bool ion = t.design() == ui::Design::Ion;
+        const bool paper = t.design() == ui::Design::Linen;
+        const bool active = !lit_.empty();
+        const auto tone = t.color(active ? lit_ : "accent");
+        ui::KeyState key{enabled, hovered(), pressed(), focused(), !main && !rec};
+        if (active || main) key.active = main && paper && !active ? t.color("ink") : tone;
+        auto face = b;
+        if (ion && (main || rec)) {
+            const float d = std::min(b.w, b.h) - 1;
+            face = {b.x + (b.w - d) / 2, b.y + (b.h - d) / 2, d, d};
         }
-        c.strokeRound(b, t.radius("s"), focused() ? t.color("focus") : outline);
-        // The symbol in an s×s square, left of centre when a count follows it.
-        const float s = std::min(b.w, b.h) - 10;
-        const float cx = std::round(b.x + b.w / 2 - (badge_.empty() ? 0 : 5));
-        const float cy = std::round(b.y + b.h / 2);
-        const float x = cx - s / 2, y = cy - s / 2;
-        auto at = [&](float u, float v) { return ui::Point{x + s * u, y + s * v}; };
-        const ui::Color red = t.color("armed");
-        constexpr float pi = std::numbers::pi_v<float>;
-        // The follow symbols, half as wide again: the view as a frame and the
-        // playhead as a line standing out of it.
-        const float fw = std::round(s * 1.5f), fx = cx - fw / 2;
-        auto wide = [&](float u, float v) { return ui::Point{fx + fw * u, y + s * v}; };
-        // On whole pixels, so 1-unit rules stay sharp at scale 1.
-        auto px = [](float v) { return std::round(v); };
-        auto frame = [&](float u0, float u1) {
-            const float l = px(fx + fw * u0), top = px(y + s * 0.2f);
-            c.strokeRect({l, top, px(fx + fw * u1) - l, px(y + s * 0.8f) - top}, ink, 1.0f);
-        };
-        auto rule = [&](float u0, float u1, float v) {
-            const float ry = px(y + s * v) + 0.5f;
-            c.line({px(fx + fw * u0), ry}, {px(fx + fw * u1), ry}, ink, 1.0f);
-        };
-        auto playhead = [&](float u) {
-            const float lx = px(fx + fw * u);
-            c.line({lx, y}, {lx, y + s}, ink, 2.0f);
-        };
+        ui::Color ink;
+        if (ion && (main || rec)) {
+            const auto accent = t.color(rec ? "armed" : "accent");
+            const ui::Point centre{b.x + b.w / 2, b.y + b.h / 2};
+            c.fillCircle(centre, face.h / 2,
+                         active ? accent : accent.withAlpha(hovered() ? 0.26f : 0.1f));
+            c.strokeCircle(centre, face.h / 2 - 1, focused() ? t.color("focus") : accent, 1.5f);
+            ink = active ? t.on(accent) : accent;
+        } else {
+            ink = ui::drawKey(c, face, key);
+            if (rec && !active) ink = t.color("armed");
+        }
+        ui::Icon glyph = ui::Icon::None;
         switch (symbol_) {
-            case Symbol::Start:  // |◀
-                c.fillRect({x + s * 0.1f, y + s * 0.1f, s * 0.16f, s * 0.8f}, ink);
-                c.fillPath({at(0.92f, 0.1f), at(0.92f, 0.9f), at(0.3f, 0.5f)}, ink);
+            case Symbol::Start:
+                glyph = ui::Icon::Start;
                 break;
-            case Symbol::Play:  // ▶
-                c.fillPath({at(0.18f, 0.06f), at(0.94f, 0.5f), at(0.18f, 0.94f)}, ink);
+            case Symbol::Play:
+                glyph = ui::Icon::Play;
                 break;
-            case Symbol::Stop:  // ■
-                c.fillRound({x + s * 0.12f, y + s * 0.12f, s * 0.76f, s * 0.76f}, 1.0f, ink);
+            case Symbol::Stop:
+                glyph = ui::Icon::Stop;
                 break;
-            case Symbol::Record:  // ●
-                c.fillCircle({cx, cy}, s * 0.42f, red);
+            case Symbol::Record:
+                glyph = ui::Icon::Record;
                 break;
-            case Symbol::CountingIn:  // ○, waiting for the count-in to end
-                c.strokeCircle({cx, cy}, s * 0.36f, red, 1.8f);
+            case Symbol::CountingIn:
+                c.strokeCircle({b.x + b.w / 2, b.y + b.h / 2}, 6, ink, 2);
                 break;
-            case Symbol::Loop:  // two arrows chasing round a circle
-                arcArrow(c, {cx, cy}, s * 0.4f, pi + 0.3f, 2 * pi - 0.75f, ink);
-                arcArrow(c, {cx, cy}, s * 0.4f, 0.3f, pi - 0.75f, ink);
+            case Symbol::Loop:
+                glyph = ui::Icon::Loop;
                 break;
-            case Symbol::Punch:  // [●]: record inside a range
-                c.strokePath({at(0.3f, 0.06f), at(0.06f, 0.06f), at(0.06f, 0.94f), at(0.3f, 0.94f)},
-                             ink, 1.5f, false);
-                c.strokePath({at(0.7f, 0.06f), at(0.94f, 0.06f), at(0.94f, 0.94f), at(0.7f, 0.94f)},
-                             ink, 1.5f, false);
-                c.fillCircle({cx, cy}, s * 0.2f, red);
+            case Symbol::Punch:
+                glyph = ui::Icon::Punch;
                 break;
-            case Symbol::Click:  // a metronome
-                c.strokePath(
-                    {at(0.14f, 0.94f), at(0.86f, 0.94f), at(0.62f, 0.06f), at(0.38f, 0.06f)}, ink,
-                    1.4f);
-                c.line(at(0.5f, 0.72f), at(0.82f, 0.18f), ink, 1.5f);
+            case Symbol::Click:
+                glyph = ui::Icon::Click;
                 break;
-            case Symbol::CountIn:  // →| : a run-up into the first bar
-                c.line(at(0.04f, 0.5f), at(0.56f, 0.5f), ink, 1.5f);
-                c.fillPath({at(0.46f, 0.24f), at(0.78f, 0.5f), at(0.46f, 0.76f)}, ink);
-                c.fillRect({x + s * 0.82f, y + s * 0.1f, s * 0.16f, s * 0.8f}, ink);
+            case Symbol::CountIn:
+                glyph = ui::Icon::Count;
                 break;
-            case Symbol::FollowPage:  // [ |]▸ : at the view's edge, the view jumps on
-                frame(0.0f, 0.62f);
-                playhead(0.5f);
-                c.fillPath({wide(0.74f, 0.28f), wide(1.0f, 0.5f), wide(0.74f, 0.72f)}, ink);
+            case Symbol::FollowPage:
+                glyph = ui::Icon::Follow;
                 break;
-            case Symbol::FollowOff:  // [  ] | : the playhead runs out of a view that stays
-                frame(0.0f, 0.58f);
-                playhead(0.9f);
+            case Symbol::FollowOff:
+            case Symbol::FollowSmooth: {
+                const float x = std::round(b.x + b.w / 2 - 9), y = std::round(b.y + b.h / 2 - 6);
+                const bool off = symbol_ == Symbol::FollowOff;
+                c.strokeRound({x, y, off ? 13.f : 18.f, 12}, 2, ink, 1.5f);
+                c.fillRect({x + (off ? 16 : 11), y - 2, 2, 16}, ink);
+                if (!off) {
+                    c.fillRect({x + 3, y + 4, 6, 1.5f}, ink);
+                    c.fillRect({x + 5, y + 7, 4, 1.5f}, ink);
+                }
                 break;
-            case Symbol::FollowSmooth:  // [=|] : the view moves along with the playhead
-                frame(0.0f, 1.0f);
-                playhead(0.62f);
-                rule(0.14f, 0.48f, 0.36f);
-                rule(0.26f, 0.48f, 0.57f);
-                break;
+            }
         }
+        const float spare = badge_.empty() ? 0.f : 9.f;
+        ui::drawIcon(c, glyph, {b.x, b.y, b.w - spare, b.h}, ink, main ? 21 : rec ? 20 : 18);
         if (!badge_.empty())
-            c.text({cx + s / 2 + 2, b.y, b.x + b.w - (cx + s / 2 + 2), b.h}, badge_,
-                   ui::Font::UiBold, t.type("small"), ink, ui::kLeft | ui::kMiddle);
+            c.text({b.right() - spare - 2, b.y, spare + 1, b.h}, badge_, ui::Font::MonoBold,
+                   t.type("small"), ink);
     }
 
   private:
@@ -319,18 +305,27 @@ TransportBar::TransportBar(engine::EngineApp& app, AppActions& actions, cmd::Dis
     : app_(app), actions_(actions), dispatcher_(dispatcher), root_(root) {}
 
 std::unique_ptr<ui::Node> TransportBar::build() {
-    auto bar = std::make_unique<ui::Node>("transport");
-    bar->layout.dir = ui::Layout::Dir::Row;
-    bar->layout.height = ui::SizeRule::fixed(44);
-    bar->layout.padding = ui::Insets::xy(12, 0);
-    bar->layout.gap = 6;
-    bar->layout.align = ui::Layout::Align::Center;  // buttons and readouts on one line
+    auto bar = std::make_unique<TransportDeck>();
+    auto actionKey = [&](const char* id, const char* label, const char* action,
+                         ui::Icon glyph) -> ui::Button* {
+        if (!actions_.registry().find(action)) return nullptr;
+        auto& b = bar->emplace<ui::Button>(id, label, [this, action] { actions_.invoke(action); });
+        b.hint = {{}, action};
+        b.icon = glyph;
+        b.iconOnly = b.quiet = true;
+        return &b;
+    };
+    bar->open = actionKey("transport.open", "Open project", "ui.file.open", ui::Icon::Folder);
+    project_ = bar->project = &bar->emplace<ProjectName>();
+    branch_ = bar->branch =
+        &bar->emplace<ui::Label>("transport.branch", "", ui::Font::Ui, "small", "ink-quiet");
+    project_->layout.width = branch_->layout.width = ui::SizeRule::fraction();
+    bar->save = actionKey("transport.save", "Save project", "ui.file.save", ui::Icon::Save);
     using Symbol = TransportButton::Symbol;
     auto symbolButton = [&](const char* id, Symbol symbol, const char* text,
-                            std::function<void()> click, float width = 30) {
+                            std::function<void()> click) {
         auto& b = bar->emplace<TransportButton>(id, symbol, text, std::move(click));
-        b.layout.width = ui::SizeRule::fixed(width);
-        b.layout.height = ui::SizeRule::fixed(24);
+        bar->keys.push_back(&b);
         return &b;
     };
     auto actionButton = [&](const char* id, Symbol symbol, const char* text, const char* action) {
@@ -359,50 +354,39 @@ std::unique_ptr<ui::Node> TransportBar::build() {
         sync();
     });
     // Count-in before recording: none, 1, 2 or 4 bars (transport.metronome).
-    count_ = symbolButton(
-        "transport.count", Symbol::CountIn, "count",
-        [this] {
-            const int now = app_.metronome().countInBars;
-            json::Value args = json::Value::object();
-            args["count_in_bars"] = static_cast<std::int64_t>(now == 0  ? 1
-                                                              : now < 2 ? 2
-                                                              : now < 4 ? 4
-                                                                        : 0);
-            auto r = dispatcher_.execute({"transport.metronome", std::move(args), kOrigin});
-            if (!r && actions_.onError) actions_.onError(r.error().message);
-            sync();
-        },
-        40);
+    count_ = symbolButton("transport.count", Symbol::CountIn, "count", [this] {
+        const int now = app_.metronome().countInBars;
+        json::Value args = json::Value::object();
+        args["count_in_bars"] = static_cast<std::int64_t>(now == 0  ? 1
+                                                          : now < 2 ? 2
+                                                          : now < 4 ? 4
+                                                                    : 0);
+        auto r = dispatcher_.execute({"transport.metronome", std::move(args), kOrigin});
+        if (!r && actions_.onError) actions_.onError(r.error().message);
+        sync();
+    });
     // How the view follows the playhead (by page, not at all, or smoothly),
     // and with it where the wheel zooms (the playhead, or the pointer when off).
     if (follow_)
-        followButton_ = symbolButton(
-            "transport.follow", Symbol::FollowPage, "follow page",
-            [this] {
-                auto r = actions_.run("ui.follow.cycle");
-                if (!r && actions_.onError) actions_.onError(r.error().message);
-                sync();
-            },
-            40);
+        followButton_ = symbolButton("transport.follow", Symbol::FollowPage, "follow page", [this] {
+            auto r = actions_.run("ui.follow.cycle");
+            if (!r && actions_.onError) actions_.onError(r.error().message);
+            sync();
+        });
     punch_->hint = {"Punch in and out", {}};
     click_->hint = {"Metronome", {}};
     count_->hint = {"Count-in before recording", {}};
     if (followButton_) followButton_->hint = {{}, "ui.follow.cycle"};
-    bar->emplace<ui::Node>("transport.gap").layout.width = ui::SizeRule::fixed(10);
-    position_ = &bar->emplace<ui::Label>("transport.position", "1.1.000", ui::Font::MonoBold,
-                                         "title", "ink");
-    time_ =
-        &bar->emplace<ui::Label>("transport.time", "0:00.000", ui::Font::Mono, "mono", "ink-quiet");
-    meter_ = &bar->emplace<ui::Button>("transport.meter", "4/4", [this] { openMeterForm(); });
-    meter_->layout.width = ui::SizeRule::fixed(48);
-    meter_->layout.height = ui::SizeRule::fixed(22);
+    position_ = bar->position =
+        &bar->emplace<Counter>("transport.position", "1.1.000", "BARS", true);
+    time_ = bar->time = &bar->emplace<Counter>("transport.time", "0:00.000", "TIME", false);
+    meter_ = bar->signature =
+        &bar->emplace<SignatureButton>("transport.meter", "4/4", [this] { openMeterForm(); });
     auto& tempo = bar->emplace<TempoButton>("transport.tempo", "120", [this] { openTempoForm(); });
     tempo.onMenu = [this] { openSyncMenu(); };
-    tempo_ = &tempo;
-    tempo_->layout.width = ui::SizeRule::fixed(74);
-    tempo_->layout.height = ui::SizeRule::fixed(22);
+    tempo_ = bar->tempo = &tempo;
     auto& rate = bar->emplace<RateMenuControl<ui::Knob>>("transport.rate");
-    rate_ = &rate;
+    rate_ = bar->rate = &rate;
     rate.onMenu = [this] { openRateMenu(); };
     rate.onChange = [this](double position, ui::Gesture g) {
         if (g == ui::Gesture::Begin) ++rateGesture_;
@@ -422,24 +406,32 @@ std::unique_ptr<ui::Node> TransportBar::build() {
         if (g == ui::Gesture::Set) sync();
     };
     auto& readout = bar->emplace<RateMenuControl<ui::Node>>("transport.rate.readout");
-    rateReadout_ = &readout;
+    rateReadout_ = bar->readout = &readout;
     readout.onMenu = [this] { openRateMenu(); };
     readout.layout.dir = ui::Layout::Dir::Column;
-    readout.layout.width = ui::SizeRule::fixed(54);
-    readout.layout.height = ui::SizeRule::fixed(28);
-    readout.emplace<ui::Label>("transport.rate.label", "Rate:", ui::Font::Ui, "caption",
+    readout.emplace<ui::Label>("transport.rate.label", "RATE", ui::Font::UiBold, "micro",
                                "ink-quiet");
     rateValue_ =
-        &readout.emplace<ui::Label>("transport.rate.value", "1.0", ui::Font::Mono, "caption");
+        &readout.emplace<ui::Label>("transport.rate.value", "1.0", ui::Font::MonoBold, "small");
+    rateValue_->layout.width = ui::SizeRule::fraction();
+    master_ = bar->master = &bar->emplace<ui::Meter>("transport.master", false);
+    master_->hint = {"Main master · Click to clear peak", {}};
+    master_->onPeak = [deck = bar.get()] { deck->invalidatePeak(); };
+    bar->render = actionKey("transport.render", "Render", "ui.render", ui::Icon::Export);
+    if (bar->render) bar->render->quiet = false;
     meter_->hint = {"Time signature", {}};
     tempo_->hint = {"Tempo", {}};
     rate.hint = readout.hint = {"Playrate", {}};
-    bar->emplace<ui::Node>("transport.spacer");  // takes the rest
     return bar;
 }
 
 void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
     const model::Session& s = app_.head();
+    if (project_ && app_.projectPath() != displayedPath_) {
+        displayedPath_ = app_.projectPath();
+        project_->setText(displayedPath_.empty() ? "Untitled" : displayedPath_.stem().string());
+    }
+    if (branch_) setIfChanged(branch_, app_.versions().branch());
     engine::TransportInfo info;
     if (auto r = app_.transport("get")) info = *r;
     if (position_) setIfChanged(position_, barsText(info.beat, *s.timeMap));
@@ -608,14 +600,22 @@ void TransportBar::openSyncMenu() {
 }
 
 void TransportBar::openTempoForm() {
-    auto form = std::make_unique<ui::Node>("tempo.form");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.padding = ui::Insets::all(12);
-    form->layout.gap = 8;
-    form->layout.width = ui::SizeRule::fixed(240);
-    form->emplace<ui::Label>("tempo.title", "Tempo (BPM)", ui::Font::UiBold, "title");
-    auto& field = form->emplace<ui::TextField>("tempo.field", bpmText(*app_.head().timeMap));
-    field.layout.height = ui::SizeRule::fixed(24);
+    auto form =
+        std::make_unique<ui::Dialog>("tempo.form", ui::Icon::Click, "Tempo", 368, "tempo.title");
+    auto& body = form->body();
+    body.emplace<ui::Label>("tempo.info", "At the start of the song", ui::Font::Ui, "small",
+                            "ink-quiet");
+    auto& row = body.emplace<ui::CommandRow>("tempo.buttons", 38);
+    auto& field = row.emplace<ui::TextField>("tempo.field", bpmText(*app_.head().timeMap));
+    field.layout.height = ui::SizeRule::fixed(34);
+    field.layout.width = ui::SizeRule::fraction();
+    row.emplace<ui::Label>("tempo.unit", "BPM", ui::Font::UiBold, "small", "ink-quiet")
+        .layout.width = ui::SizeRule::fixed(48);
+    auto& tap = row.emplace<TapTempoButton>("tempo.tap", field, root_);
+    tap.icon = ui::Icon::Click;
+    tap.layout.height = field.layout.height;
+    tap.layout.width = ui::SizeRule::fixed(104);
+    tap.hint.name = "Tap in time to set the tempo";
     auto apply = [this, &field] {
         const double bpm = std::atof(field.text().c_str());
         if (!(bpm >= 1.0 && bpm <= 1000.0)) {
@@ -640,26 +640,32 @@ void TransportBar::openTempoForm() {
             root_.closePopup();
     };
     field.onSubmit = [apply](const std::string&) { apply(); };
-    auto& row = form->emplace<ui::Node>("tempo.buttons");
-    row.layout.dir = ui::Layout::Dir::Row;
-    row.layout.height = ui::SizeRule::fixed(26);
-    row.layout.gap = 6;
-    row.emplace<TapTempoButton>("tempo.tap", field, root_);
-    row.emplace<ui::Button>("tempo.set", "Set", apply);
-    row.emplace<ui::Button>("tempo.cancel", "Cancel", [this] { root_.closePopup(); });
-    auto& content = root_.openPopup(std::move(form), {}, ui::Placement::Center);
-    if (ui::Node* f = content.find("tempo.field")) root_.focus(f);
+    form->confirm("tempo", [this] { root_.closePopup(); }, "tempo.set", "Set", apply);
+    root_.openPopup(std::move(form), {}, ui::Placement::Center);
+    root_.focus(&field);
+    field.selectAll();
 }
 
 void TransportBar::openMeterForm() {
-    auto form = std::make_unique<ui::Node>("meter.form");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.padding = ui::Insets::all(12);
-    form->layout.gap = 8;
-    form->layout.width = ui::SizeRule::fixed(240);
-    form->emplace<ui::Label>("meter.title", "Meter from bar 1 (N/D)", ui::Font::UiBold, "title");
-    auto& field = form->emplace<ui::TextField>("meter.field", meterText(*app_.head().timeMap));
-    field.layout.height = ui::SizeRule::fixed(24);
+    auto form = std::make_unique<ui::Dialog>("meter.form", ui::Icon::Count, "Time signature", 368,
+                                             "meter.title");
+    auto& body = form->body();
+    auto& row = body.emplace<ui::CommandRow>("meter.signature", 38);
+    row.emplace<ui::Label>("meter.from", "From bar 1", ui::Font::UiBold).layout.width =
+        ui::SizeRule::fraction();
+    auto& field = row.emplace<ui::TextField>("meter.field", meterText(*app_.head().timeMap), "N/D");
+    field.layout.width = ui::SizeRule::fixed(126);
+    field.layout.height = ui::SizeRule::fixed(34);
+    auto& presets = body.emplace<ui::CommandRow>("meter.presets");
+    for (const std::string value : {"3/4", "4/4", "5/4", "6/8", "12/8"}) {
+        auto& button =
+            presets.emplace<ui::Button>("meter.preset." + value, value, [this, &field, value] {
+                field.setText(value);
+                root_.focus(&field);
+                field.selectAll();
+            });
+        button.layout.width = ui::SizeRule::fraction();
+    }
     auto apply = [this, &field] {
         auto args = json::Value::object({{"bar", 1}, {"meter", field.text()}});
         auto r = dispatcher_.execute({"timesig.set", std::move(args), kOrigin});
@@ -669,14 +675,10 @@ void TransportBar::openMeterForm() {
             root_.closePopup();
     };
     field.onSubmit = [apply](const std::string&) { apply(); };
-    auto& row = form->emplace<ui::Node>("meter.buttons");
-    row.layout.dir = ui::Layout::Dir::Row;
-    row.layout.height = ui::SizeRule::fixed(26);
-    row.layout.gap = 6;
-    row.emplace<ui::Button>("meter.set", "Set", apply);
-    row.emplace<ui::Button>("meter.cancel", "Cancel", [this] { root_.closePopup(); });
-    auto& content = root_.openPopup(std::move(form), {}, ui::Placement::Center);
-    if (ui::Node* f = content.find("meter.field")) root_.focus(f);
+    form->confirm("meter", [this] { root_.closePopup(); }, "meter.set", "Set", apply);
+    root_.openPopup(std::move(form), {}, ui::Placement::Center);
+    root_.focus(&field);
+    field.selectAll();
 }
 
 }  // namespace supple::gui

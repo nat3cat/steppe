@@ -214,12 +214,14 @@ void HarmonicDrawing::paint(ui::Canvas& c) {
     const auto b = bounds(), r = plot();
     if (b.empty() || levels_.empty()) return;
     const auto& theme = c.theme();
-    const auto well = theme.color("well"), ink = theme.color("ink"),
+    const auto well = theme.color("field"), ink = theme.color("ink"),
                quiet = theme.color("ink-quiet"), accent = theme.color("accent"),
-               original = theme.color("track-teal");
+               original = theme.color("track-blue");
     c.save();
     c.clip(b);
-    c.fillRound(b, 5, well);
+    c.fillRound(b, theme.radius("s"), well);
+    c.fillRect({b.x + 1, b.y + 1, b.w - 2, 25}, theme.color("deck"));
+    c.fillRect({b.x + 1, b.y + 26, b.w - 2, 1}, theme.color("rule"));
     c.text({b.x + 12, b.y + 2, b.w - 142, 26}, valueText(), Font::UiBold, 12, ink);
     if (changed()) {
         c.fillRect({r.right() - 122, b.y + 13, 12, 2}, ink);

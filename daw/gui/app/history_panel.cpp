@@ -47,31 +47,29 @@ std::unique_ptr<ui::Node> HistoryPanel::build() {
     panel_ = panel.get();
     panel->layout.dir = ui::Layout::Dir::Column;
     if (!host) panel->layout.width = ui::SizeRule::fixed(360);
-    panel->layout.padding = ui::Insets::all(8);
+    panel->layout.padding = ui::Insets::all(12);
     panel->layout.gap = 6;
     panel->visible = false;
     auto row = [](ui::Node& parent, const std::string& id) -> ui::Node& {
         auto& r = parent.emplace<ui::Node>(id);
         r.layout.dir = ui::Layout::Dir::Row;
-        r.layout.height = ui::SizeRule::fixed(26);
+        r.layout.height = ui::SizeRule::fixed(30);
         r.layout.gap = 6;
         r.layout.align = ui::Layout::Align::Center;
         return r;
     };
     if (!host) {  // the side panel's tab bar names and closes it otherwise
         auto& header = row(*panel, "history.header");
-        auto& title =
-            header.emplace<ui::Label>("history.title", "History", ui::Font::UiBold, "body");
+        auto& title = header.emplace<ui::Heading>("history.title", ui::Icon::History, "History");
         title.layout.width = ui::SizeRule::fraction();
         header.emplace<ui::Button>("history.close", "Close", [this] { setVisible(false); });
     }
 
     // Branches.
     auto& branchRow = row(*panel, "history.branchrow");
-    branchLabel_ =
-        &branchRow.emplace<ui::Label>("history.branch", "main", ui::Font::UiBold, "small");
+    branchLabel_ = &branchRow.emplace<ui::Heading>("history.branch", ui::Icon::Branch, "main");
     branchLabel_->layout.width = ui::SizeRule::fraction();
-    branchRow.emplace<ui::Button>("history.merge", "Merge into main", [this] {
+    auto& merge = branchRow.emplace<ui::Button>("history.merge", "Merge into main", [this] {
         if (current_ == "main") {
             if (actions_.onError) actions_.onError("switch to a branch to merge it into main");
             return;
@@ -79,70 +77,90 @@ std::unique_ptr<ui::Node> HistoryPanel::build() {
         auto args = json::Value::object({{"from", current_}});
         if (exec("branch.merge", std::move(args))) (void)switchBranch("main");
     });
-    branchRow.emplace<ui::Button>("history.delete", "Delete", [this] {
+    auto& remove = branchRow.emplace<ui::Button>("history.delete", "Delete", [this] {
         if (!branchList_ || !branchList_->selected()) return;
         const std::string name = branches_[*branchList_->selected()];
         auto args = json::Value::object({{"name", name}});
         if (exec("branch.delete", std::move(args))) reloadHistory();
     });
+    remove.quiet = remove.iconOnly = true;
+    remove.icon = ui::Icon::Trash;
+    remove.hint = {"Delete selected branch", {}};
+    merge.quiet = merge.iconOnly = true;
+    merge.icon = ui::Icon::Routing;
+    merge.hint = {"Merge current branch into main", {}};
     branchList_ = &panel->emplace<ui::List>("history.branches");
-    branchList_->rowHeight = 22;
-    branchList_->layout.height = ui::SizeRule::fixed(22 * 3);
+    branchList_->rowHeight = 28;
+    branchList_->layout.height = ui::SizeRule::fixed(28 * 3);
     branchList_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool selected) {
         const ui::Theme& t = c.theme();
-        if (selected) c.fillRect(r, t.color("selection"));
         const bool current = branches_[i] == current_;
-        c.text({r.x + 8, r.y, r.w - 16, r.h}, (current ? "• " : "  ") + branches_[i],
+        if (current)
+            ui::drawIcon(c, ui::Icon::Check, {r.x + 6, r.y, 17, r.h}, t.color("accent"), 15);
+        else
+            c.fillCircle({r.x + 14, r.y + r.h / 2}, 2, t.color(selected ? "accent" : "ink-faint"));
+        c.text({r.x + 30, r.y, r.w - 40, r.h}, branches_[i],
                current ? ui::Font::UiBold : ui::Font::Ui, t.type("small"),
                t.color(branches_[i].rfind("agent/", 0) == 0 ? "agent" : "ink"));
     };
     branchList_->onActivate = [this](std::size_t i) { (void)switchBranch(branches_[i]); };
     auto& newRow = row(*panel, "history.newrow");
-    newBranch_ = &newRow.emplace<ui::TextField>("history.newname", "", "new branch name");
+    newBranch_ = &newRow.emplace<ui::TextField>("history.newname", "", "New branch name");
     newBranch_->layout.width = ui::SizeRule::fraction();
     newBranch_->onSubmit = [this](const std::string& name) { (void)createBranch(name); };
-    newRow.emplace<ui::Button>("history.create", "Branch",
-                               [this] { (void)createBranch(newBranch_->text()); });
+    auto& create = newRow.emplace<ui::Button>("history.create", "Branch",
+                                              [this] { (void)createBranch(newBranch_->text()); });
+    create.icon = ui::Icon::Plus;
 
     // Versions.
     auto& undoRow = row(*panel, "history.undorow");
-    auto& vtitle = undoRow.emplace<ui::Label>("history.versions.title", "Versions",
-                                              ui::Font::UiBold, "caption", "ink-quiet");
+    auto& vtitle =
+        undoRow.emplace<ui::Heading>("history.versions.title", ui::Icon::History, "Versions");
     vtitle.layout.width = ui::SizeRule::fraction();
-    undoRow.emplace<ui::Button>("history.undo", "Undo", [this] {
+    auto& undo = undoRow.emplace<ui::Button>("history.undo", "Undo", [this] {
         if (exec("history.undo", json::Value::object())) reloadHistory();
     });
-    undoRow.emplace<ui::Button>("history.redo", "Redo", [this] {
+    auto& redo = undoRow.emplace<ui::Button>("history.redo", "Redo", [this] {
         if (exec("history.redo", json::Value::object())) reloadHistory();
     });
+    undo.icon = ui::Icon::Undo;
+    redo.icon = ui::Icon::Redo;
+    undo.hint = {"Undo", "history.undo"};
+    redo.hint = {"Redo", "history.redo"};
+    undo.iconOnly = redo.iconOnly = true;
     versionList_ = &panel->emplace<ui::List>("history.versions");
-    versionList_->rowHeight = 22;
+    versionList_->rowHeight = 30;
     versionList_->layout.height = ui::SizeRule::fraction(1);
     versionList_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r,
                                     bool selected) {
         const ui::Theme& t = c.theme();
-        if (selected) c.fillRect(r, t.color("selection"));
         const Version& v = versions_[i];
         const bool agent = agentOrigin(v.origin);
-        if (i == 0) c.fillRect({r.x, r.y + 3, 3, r.h - 6}, t.color("focus"));
-        c.text({r.x + 8, r.y, r.w * 0.6f, r.h}, v.label.empty() ? "(edit)" : v.label, ui::Font::Ui,
-               t.type("small"), t.color("ink"));
+        const auto tint = t.color(i == 0 || selected ? "accent" : agent ? "agent" : "ink-faint");
+        const ui::Point dot{r.x + 13, r.y + r.h / 2};
+        if (i > 0) c.line({dot.x, r.y}, dot, t.color("rule"));
+        if (i + 1 < versions_.size()) c.line(dot, {dot.x, r.bottom()}, t.color("rule"));
+        c.fillCircle(dot, 4, t.color("panel"));
+        if (i == 0)
+            c.fillCircle(dot, 4, tint);
+        else
+            c.strokeCircle(dot, 3, tint, 1.5f);
+        c.text({r.x + 26, r.y, r.w * 0.6f - 30, r.h}, v.label.empty() ? "(edit)" : v.label,
+               i == 0 ? ui::Font::UiBold : ui::Font::Ui, t.type("small"), t.color("ink"));
         c.text({r.x + r.w * 0.6f, r.y, r.w * 0.4f - 6, r.h}, v.origin, ui::Font::Mono,
                t.type("caption"), t.color(agent ? "agent" : "ink-faint"), ui::kRight | ui::kMiddle);
     };
     versionList_->onActivate = [this](std::size_t i) { (void)jumpTo(i); };
 
     // Command log.
-    panel
-        ->emplace<ui::Label>("history.log.title", "Commands", ui::Font::UiBold, "caption",
-                             "ink-quiet")
-        .layout.height = ui::SizeRule::fixed(16);
+    panel->emplace<ui::Heading>("history.log.title", ui::Icon::Code, "Commands").layout.height =
+        ui::SizeRule::fixed(26);
     logList_ = &panel->emplace<ui::List>("history.log");
-    logList_->rowHeight = 20;
+    logList_->rowHeight = 26;
     logList_->layout.height = ui::SizeRule::fraction(1.4f);
     logList_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool selected) {
         const ui::Theme& t = c.theme();
-        if (selected) c.fillRect(r, t.color("selection"));
+        if (selected) c.fillRect({r.x + 2, r.y + 4, 2, r.h - 8}, t.color("accent"));
         const Entry& e = entries_[i];
         const bool agent = agentOrigin(e.origin);
         if (agent) c.fillRect({r.x, r.y + 2, 3, r.h - 4}, t.color("agent"));

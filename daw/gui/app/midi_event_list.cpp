@@ -122,6 +122,7 @@ class Columns : public ui::Node {
     // header says so at its right (gui.md §4.7).
     std::function<bool()> written;
     void paint(ui::Canvas& c) override {
+        ui::drawPanelBar(c, bounds());
         static constexpr const char* labels[] = {"Position",   "Type",        "Length",
                                                  "Pitch / CC", "Vel / value", "Channel"};
         for (std::size_t i = 0; i < kColumns; ++i)
@@ -158,14 +159,20 @@ std::unique_ptr<ui::Node> MidiEventList::build() {
     };
     rows.cancelEdit = [this] { cancel(); };
     rows.paintRow = [this](ui::Canvas& c, std::size_t row, const ui::Rect& r, bool) {
-        c.fillRect(r, c.theme().color(selected(row) ? "selection" : "ground"));
+        const auto& t = c.theme();
+        if (selected(row)) {
+            c.fillRound(r.inset(1), t.radius("s"), t.color("selection"));
+            c.fillRect({r.x + 1, r.y + 4, 2, r.h - 8}, t.color("accent"));
+        } else if (row % 2)
+            c.fillRect(r, t.color("panel").withAlpha(.40f));
         const auto text = rowText(row);
         // Keep header, pointer hit testing and painting on the same column grid.
         ui::Rect full = r;
         full.w = list_->bounds().w;
         for (std::size_t i = 0; i < kColumns; ++i)
-            c.text(cellRect(full, i), text[i], ui::Font::Mono, c.theme().type("caption"),
-                   c.theme().color("ink"));
+            c.text(cellRect(full, i), text[i], i == 1 ? ui::Font::UiBold : ui::Font::Mono,
+                   t.type("small"),
+                   t.color(i == 1 ? (rows_[row].cc ? "signal-cv" : "accent") : "ink"));
     };
     field_->onSubmit = [this](const std::string& text) { submit(text); };
     field_->onCancel = [this] {

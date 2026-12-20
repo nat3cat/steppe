@@ -81,6 +81,7 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
     if (!app.head().tracks.find(track)) return;
     std::vector<ui::MenuItem> items;
     ui::MenuItem m;
+    m.icon = ui::Icon::Edit;
     m.label = "Rename";
     m.run = [this, track, anchor, rename] {
         if (rename)
@@ -90,11 +91,13 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
     };
     items.push_back(std::move(m));
     m = {};
+    m.icon = ui::Icon::Theme;
     m.label = "Color…";
     m.run = [this, track, anchor] { (void)openColors(track, anchor); };
     items.push_back(std::move(m));
     if (app.head().tracks.find(track)->type == model::StripType::Channel) {
         m = {};
+        m.icon = ui::Icon::Clock;
         m.label = "Timebase…";
         m.run = [this, track, anchor] { openTimebase(track, anchor); };
         items.push_back(std::move(m));
@@ -102,6 +105,7 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
     if (const auto* t = app.head().tracks.find(track); t->type == model::StripType::Channel) {
         m = {};
         const bool frozen = t->freeze.has_value();
+        m.icon = ui::Icon::Freeze;
         m.label = frozen ? "Unfreeze" : "Freeze";
         m.run = [this, track, frozen] {
             auto args = json::Value::object({{"track", track.str()}});
@@ -111,10 +115,12 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
         items.push_back(std::move(m));
     }
     m = {};
+    m.icon = ui::Icon::Routing;
     m.label = "Channels…";
     m.run = [this, track, anchor] { openChannels(track, anchor); };
     items.push_back(std::move(m));
     m = {};
+    m.icon = ui::Icon::Group;
     m.label = "Groups…";
     m.run = [this, track, anchor] {
         auto selected = selection ? selection() : std::vector<std::string>{};
@@ -128,10 +134,13 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
         bool hasRack = false;
         for (const auto& e : app.head().racks) hasRack = hasRack || e.value->track == track;
         items.push_back({"", "", {}, true, true});
-        if (hasRack)
+        if (hasRack) {
             items.push_back({"Show rack", "", [this, track] { action("ui.rack.show", track); }});
+            items.back().icon = ui::Icon::Rack;
+        }
         items.push_back({hasRack ? "Add another rack" : "Add rack", "",
                          [this, track] { action("ui.rack.add", track); }});
+        items.back().icon = ui::Icon::Plus;
     }
     items.push_back({"", "", {}, true, true});  // separator
     // Duplicate and Delete: the whole selection when the track is part of it.
@@ -150,6 +159,7 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
     m = {};
     m.label =
         copied.size() > 1 ? "Duplicate " + std::to_string(copied.size()) + " tracks" : "Duplicate";
+    m.icon = ui::Icon::Copy;
     m.enabled = !copied.empty();  // masters are not duplicated
     m.run = [this, copied] {
         std::string note;
@@ -165,6 +175,7 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
     std::erase(doomed, model::kMaster.str());
     m = {};
     m.label = doomed.size() > 1 ? "Delete " + std::to_string(doomed.size()) + " tracks" : "Delete";
+    m.icon = ui::Icon::Trash;
     m.enabled = !doomed.empty();  // the main master stays
     m.run = [this, doomed] {
         // A route that went with them is named from the session before.

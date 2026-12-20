@@ -46,6 +46,7 @@
 #include "supple/peaks/peaks.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/popup.h"
+#include "supple/ui/scroll_view.h"
 #include "supple/ui/text_area.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
@@ -262,7 +263,7 @@ TEST_CASE("MIDI editor: the strip over the roll numbers the project's bars, spar
     const ui::Rect strip = f.root->find("midi.bars")->bounds();
     const ui::Rect roll = f.editor->roll()->bounds();
     CHECK(strip.bottom() <= roll.y);  // above the roll, as wide as the keys and the roll
-    CHECK(strip.h == doctest::Approx(16));
+    CHECK(strip.h == doctest::Approx(24));
     // At 80 units a beat from the item's start: its own bar and the next two
     // (one of 3/4), by their project numbers.
     f.editor->state().pixelsPerBeat = 80;
@@ -292,7 +293,7 @@ TEST_CASE("MIDI editor: a double-click on the strip's chords edits them with the
     f.exec("chord.set", R"({"at":4,"symbol":"Cmaj7"})");
     f.frame();
     const ui::Rect strip = f.root->find("midi.bars")->bounds();
-    const float row = strip.y + 16 + 9;  // the chord row, under the bar numbers
+    const float row = strip.y + 24 + 9;  // the chord row, under the bar numbers
     auto x = [&](double projectBeat) { return f.at(projectBeat - 4, 60).x; };
     auto chord = [&](double beat) { return views::chordSymbolAt(f.app->head(), beat); };
     auto type = [&](const char* text, int key) {
@@ -351,7 +352,7 @@ TEST_CASE("MIDI editor: the strip names the chords; rows outside the key's scale
     f.editor->state().scrollBeat = -0.25;
     f.editor->state().topPitch = 76;
     f.frame();
-    CHECK(f.root->find("midi.bars")->bounds().h == doctest::Approx(16));  // no chords yet
+    CHECK(f.root->find("midi.bars")->bounds().h == doctest::Approx(24));  // no chords yet
     // Whether a row is drawn on the dark ground at an item beat (between
     // grid lines, where no note is).
     auto dark = [&](double itemBeat, int pitch) {
@@ -382,7 +383,7 @@ TEST_CASE("MIDI editor: the strip names the chords; rows outside the key's scale
     f.exec("chord.set", R"({"at":6,"symbol":"E7"})");
     f.exec("chord.set", R"({"at":7,"symbol":""})");
     f.frame();
-    CHECK(f.root->find("midi.bars")->bounds().h == doctest::Approx(34));  // the chord row
+    CHECK(f.root->find("midi.bars")->bounds().h == doctest::Approx(42));  // the chord row
     CHECK(f.root->find("midi.bars")->bounds().bottom() <= f.editor->roll()->bounds().y);
     CHECK(f.editor->chordLabels() == std::vector<std::string>{"Ebmaj7", "E7"});
     CHECK_FALSE(dark(0.6, 70));  // Bb is in Eb major
@@ -397,7 +398,7 @@ TEST_CASE("MIDI editor: the strip names the chords; rows outside the key's scale
         f.exec("chord.remove", cmd);
     for (const char* cmd : {R"({"at":0})", R"({"at":6})"}) f.exec("key.remove", cmd);
     f.frame();
-    CHECK(f.root->find("midi.bars")->bounds().h == doctest::Approx(16));
+    CHECK(f.root->find("midi.bars")->bounds().h == doctest::Approx(24));
     CHECK(dark(0.6, 70));
     CHECK_FALSE(dark(0.6, 71));
 }
@@ -576,7 +577,8 @@ TEST_CASE("MIDI CC lane edits only its displayed channel in one undo step") {
 }
 
 TEST_CASE("MIDI editor: dragging the top border resizes the panel; double-click resets") {
-    Fixture f;
+    // Give the default height room to grow before the maximum is reached.
+    Fixture f({}, 1100, 700);
     if (!f.ok) return;
     REQUIRE(f.editor->open(f.item));
     f.frame();
@@ -638,6 +640,30 @@ TEST_CASE("MIDI editor: the panel height persists, and a too-large one is shown 
     CHECK(f.editor->height() > window);  // the preference stays for a larger window
 }
 
+TEST_CASE("MIDI editor: at minimum height lanes scroll while the ruler and roll stay in place") {
+    Fixture f({}, 580, 420);
+    if (!f.ok) return;
+    REQUIRE(f.editor->open(f.item));
+    f.editor->setHeight(gui::MidiEditor::kMinHeight);
+    f.frame();
+    auto* view = dynamic_cast<ui::ScrollView*>(f.root->find("midi.lanes.view"));
+    REQUIRE(view);
+    const auto grid = f.editor->roll()->bounds();
+    const auto lanes = view->bounds();
+    CHECK(grid.h > 30);
+    CHECK(lanes.h > 30);
+    CHECK(lanes.y >= grid.bottom());
+    CHECK(lanes.bottom() <= f.root->find("midi.editor")->bounds().bottom());
+    REQUIRE(view->contentHeight() > lanes.h);
+    f.wheel({lanes.x + 10, lanes.y + 5}, -3, 0);
+    CHECK(view->scroll() > 0);
+    CHECK(f.editor->roll()->bounds().y == grid.y);
+    CHECK(f.editor->roll()->bounds().h == grid.h);
+    f.editor->setHeight(300);
+    f.frame();
+    CHECK(view->scroll() == 0);
+    CHECK(view->content().bounds().w == view->bounds().w);
+}
 TEST_CASE("MIDI editor: Alt+wheel zooms the rows around the pointer's pitch") {
     Fixture f;
     if (!f.ok) return;
@@ -1367,16 +1393,16 @@ struct Routing {
         ui::PointerEvent click;
         click.type = ui::PointerEvent::Type::Down;
         click.button = 3;
-        click.pos = {b.x + 190 + static_cast<float>(col) * 22 + 11, b.y + 60};
+        click.pos = {matrix.cellCentre(0, col).x, b.y + 60};
         const bool heard = matrix.grid()->onPointer(click);
         root().frame(false);
         return heard;
     }
-    // Clicks row `index` (rows are 26 units) of the open menu `menu`.
+    // Clicks row `index` of the open menu `menu`.
     void menuRow(const char* menu, int index) {
         const ui::Node* m = root().find(menu);
         REQUIRE_MESSAGE(m, menu);
-        const ui::Point at{m->bounds().x + 30, m->bounds().y + static_cast<float>(index) * 26 + 13};
+        const ui::Point at = ui::menuRowCentre(*m, static_cast<std::size_t>(index));
         root().pointer({ui::PointerEvent::Type::Move, at});
         click(at);
         root().frame(false);
@@ -1656,9 +1682,7 @@ TEST_CASE(
     // Through the grid: a click selects, a double click sends.
     auto* grid = matrix.grid();
     REQUIRE(grid);
-    const ui::Point at{
-        grid->bounds().x + 190 + (static_cast<float>(routing.col(drums)) + 0.5f) * 22,
-        grid->bounds().y + 112 + (static_cast<float>(routing.row(keys)) + 0.5f) * 22};
+    const auto at = matrix.cellCentre(routing.row(keys), routing.col(drums));
     auto before = f.steps();
     routing.click(at);
     CHECK(f.steps() == before);
@@ -1863,12 +1887,12 @@ TEST_CASE("mixer: grouped strips, a fader drag is one undo step, toggles, pan, C
     CHECK(static_cast<double>(strips[0].node->bounds().x) ==
           doctest::Approx(static_cast<double>(row.x)));
     CHECK(static_cast<double>(strips[2].node->bounds().right()) ==
-          doctest::Approx(static_cast<double>(row.right() - 4)));
+          doctest::Approx(static_cast<double>(row.right() - 2)));
     CHECK(strips[2].node->bounds().x > strips[1].node->bounds().right() + 100);
     // "fx" on every strip: the plugin browser for an empty chain.
     auto* fxButton = f.root->find("mixer.fxadd." + strips[0].track);
     REQUIRE(fxButton);
-    CHECK(fxButton->valueText() == "fx");
+    CHECK(fxButton->valueText() == "FX");
     // The track's colour is a bar across the strip's top, over the name.
     f.exec("track.set", R"({"track":")" + strips[0].track + R"(","color":"teal"})");
     mixer.sync(f.now);
@@ -2305,7 +2329,7 @@ TEST_CASE("routing matrix clamps scrolling when channel rows are deleted") {
     const auto bounds = matrix.grid()->bounds();
     ui::PointerEvent wheel;
     wheel.type = ui::PointerEvent::Type::Wheel;
-    wheel.pos = {bounds.x + 201, bounds.y + 123};
+    wheel.pos = matrix.cellCentre(0, 0);
     wheel.wheelY = -100;
     wheel.wheelX = -100;
     matrix.grid()->onPointer(wheel);
@@ -2315,21 +2339,22 @@ TEST_CASE("routing matrix clamps scrolling when channel rows are deleted") {
     // Row zero and column zero return to their ordinary screen positions.
     ui::PointerEvent hover;
     hover.type = ui::PointerEvent::Type::Move;
-    hover.pos = {bounds.x + 201, bounds.y + 123};
+    hover.pos = matrix.cellCentre(0, 0);
+    CHECK(bounds.contains(hover.pos));
+    CHECK(hover.pos.x >= wheel.pos.x);
+    CHECK(hover.pos.y >= wheel.pos.y);
     matrix.grid()->onPointer(hover);
     auto* status = routing.root().find("routing.status");
     REQUIRE(status);
     CHECK(status->valueText().find(matrix.model().blocked(0, 0)) != std::string::npos);
     CHECK(status->valueText().find("not allowed") != std::string::npos);
-    // The pointer says so too, and only over a cell that cannot be connected
-    // (cells are 22 units).
+    // The pointer says so too, and only over a cell that cannot be connected.
     CHECK(matrix.grid()->cursorAt(hover.pos) == ui::Cursor::NotAllowed);
     std::size_t open = 0;
     while (open < matrix.model().destinations.size() && !matrix.model().blocked(0, open).empty())
         ++open;
     REQUIRE(open < matrix.model().destinations.size());
-    CHECK(matrix.grid()->cursorAt({hover.pos.x + 22 * static_cast<float>(open), hover.pos.y}) ==
-          ui::Cursor::Arrow);
+    CHECK(matrix.grid()->cursorAt(matrix.cellCentre(0, open)) == ui::Cursor::Arrow);
     CHECK(matrix.grid()->cursorAt({bounds.x + 20, bounds.y + 123}) ==
           ui::Cursor::Arrow);  // a label
 }
@@ -2801,11 +2826,9 @@ TEST_CASE("Hardware Audio: assignments replace inputs, edit masters and warn abo
     CHECK(matrix.model().sources[in].name.find("Mic left") != std::string::npos);
     CHECK(matrix.model().destinations[audioCol(matrix, "audio_out:1")].name.find("Monitor left") !=
           std::string::npos);
-    const auto gridBounds = matrix.grid()->bounds();
     ui::PointerEvent hover;
     hover.type = ui::PointerEvent::Type::Move;
-    hover.pos = {gridBounds.x + 190 + static_cast<float>(col) * 22 + 11,
-                 gridBounds.y + 112 + static_cast<float>(in) * 22 + 11};
+    hover.pos = matrix.cellCentre(in, col);
     routing.root().pointer(hover);
     CHECK(routing.root().find("routing.status")->valueText().find("replaces MIDI input Keyboard") !=
           std::string::npos);
@@ -2884,7 +2907,7 @@ TEST_CASE("Hardware Audio: per-signal and whole-tab split edit only representabl
     context.type = ui::PointerEvent::Type::Down;
     context.button = 3;
     const auto gridBounds = matrix.grid()->bounds();
-    context.pos = {gridBounds.x + 30, gridBounds.y + 112 + 11};
+    context.pos = {gridBounds.x + 30, matrix.cellCentre(0, 0).y};
     routing.root().pointer(context);
     REQUIRE(routing.root().find("routing.audio.signal"));
     context.type = ui::PointerEvent::Type::Up;
@@ -3085,11 +3108,9 @@ TEST_CASE("Hardware Audio: LTC resolves the unavailable default to output two") 
     REQUIRE(sends.size() == 1);
     CHECK(sends.front()->warning == "LTC replaces Master's audio on output 2");
     routing.root().frame(false);
-    const auto b = matrix.grid()->bounds();
     ui::PointerEvent hover;
     hover.type = ui::PointerEvent::Type::Move;
-    hover.pos = {b.x + 190 + static_cast<float>(col) * 22 + 11,
-                 b.y + 112 + static_cast<float>(audioRow(matrix, "tr_0")) * 22 + 11};
+    hover.pos = matrix.cellCentre(audioRow(matrix, "tr_0"), col);
     routing.root().pointer(hover);
     CHECK(routing.root()
               .find("routing.status")
@@ -3149,11 +3170,9 @@ TEST_CASE("Hardware Audio: joined mono cells identify mono and double-click rest
     matrix.setHardwareAudioMode();
     routing.open();
     auto hover = [&](std::size_t row, std::size_t col) {
-        const auto b = matrix.grid()->bounds();
         ui::PointerEvent e;
         e.type = ui::PointerEvent::Type::Move;
-        e.pos = {b.x + 190 + static_cast<float>(col) * 22 + 11,
-                 b.y + 112 + static_cast<float>(row) * 22 + 11};
+        e.pos = matrix.cellCentre(row, col);
         routing.root().pointer(e);
         return routing.root().find("routing.status")->valueText();
     };
@@ -3273,11 +3292,9 @@ TEST_CASE("Hardware Audio: lit multi-channel input cells preserve the complete r
     auto check = [&](const std::vector<int>& expected, const std::string& description) {
         const auto row = audioRow(matrix, "audio_in:1"), col = audioCol(matrix, channel);
         REQUIRE(matrix.model().sendsAt(row, col).size() == 1);
-        const auto b = matrix.grid()->bounds();
         ui::PointerEvent e;
         e.type = ui::PointerEvent::Type::Move;
-        e.pos = {b.x + 190 + static_cast<float>(col) * 22 + 11,
-                 b.y + 112 + static_cast<float>(row) * 22 + 11};
+        e.pos = matrix.cellCentre(row, col);
         routing.root().pointer(e);
         const auto hover = routing.root().find("routing.status")->valueText();
         CHECK(hover.find(description) != std::string::npos);
@@ -3735,7 +3752,7 @@ TEST_CASE("MIDI editor: a looped clip's chords and keys drag inside its loop") {
     f.frame();
     ui::Node* strip = f.root->find("midi.bars");
     REQUIRE(strip);
-    const float chordRow = strip->bounds().y + 16 + 9, keyRow = strip->bounds().y + 16 + 18 + 9;
+    const float chordRow = strip->bounds().y + 24 + 9, keyRow = strip->bounds().y + 24 + 18 + 9;
     const auto x = [&](double beat) { return f.at(beat, 60).x; };
     const auto points = [&] {
         std::vector<std::pair<double, std::string>> out;
@@ -4559,7 +4576,7 @@ TEST_CASE("MIDI editor: a clip's key and chords are edited in its roll") {
     CHECK(s.chords[0].text == "Gm7");
     // The chord row is there now: a double-click on the chord holds it.
     f.frame();
-    const float row = strip->bounds().y + 16 + 9;
+    const float row = strip->bounds().y + 24 + 9;
     f.click({f.at(4.1, 60).x, row}, 2);
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText() == "Gm7");
@@ -4621,10 +4638,10 @@ TEST_CASE("MIDI editor: a clip's chords and keys drag to another beat in its str
     ui::Node* strip = f.root->find("midi.bars");
     REQUIRE(strip);
     // The bar numbers, the chord row and the key row.
-    CHECK(strip->bounds().h == doctest::Approx(16 + 18 + 18));
+    CHECK(strip->bounds().h == doctest::Approx(24 + 18 + 18));
     REQUIRE(s.keyMarks.size() == 1);
     CHECK(s.keyMarks[0].text == "D dorian");
-    const float chordRow = strip->bounds().y + 16 + 9, keyRow = strip->bounds().y + 16 + 18 + 9;
+    const float chordRow = strip->bounds().y + 24 + 9, keyRow = strip->bounds().y + 24 + 18 + 9;
     const auto x = [&](double beat) { return f.at(beat, 60).x; };
     const auto points = [&] {
         std::vector<std::pair<double, std::string>> out;
@@ -4791,7 +4808,7 @@ TEST_CASE("MIDI editor: a launcher clip opens at beat 0 in its own key and chord
     CHECK_FALSE(s.keyAt(0.0));
     CHECK(s.chords.empty());
     CHECK_FALSE(f.editor->keyButton()->enabled);
-    CHECK(f.root->find("midi.bars")->bounds().h == doctest::Approx(16));  // no chord row
+    CHECK(f.root->find("midi.bars")->bounds().h == doctest::Approx(24));  // no chord row
     // With one: G minor, a chord change at its second bar; the project's keys
     // and chords play no part.
     f.exec("scene.add", R"({"name":"Chorus"})");
@@ -4815,7 +4832,7 @@ TEST_CASE("MIDI editor: a launcher clip opens at beat 0 in its own key and chord
     CHECK(s.chords[0].text == "Gm");
     CHECK(s.chords[1].beat == doctest::Approx(4));
     CHECK(s.chords[1].text == "Cm");
-    CHECK(f.root->find("midi.bars")->bounds().h > 16);  // the chord row
+    CHECK(f.root->find("midi.bars")->bounds().h > 24);  // the chord row
     CHECK(f.editor->keyButton()->enabled);
     CHECK(f.editor->keyText() == "G minor");
     // Edits go to the clip's own take.
@@ -5668,7 +5685,7 @@ TEST_CASE("a following take's strip: its own row takes edits, each one take.set 
     };
     // The sounding view: bar numbers, the song's chords, then the take's.
     const ui::Rect strip = f.root->find("midi.bars")->bounds();
-    const float takeRow = strip.y + 16 + 18 + 9;
+    const float takeRow = strip.y + 24 + 18 + 9;
     auto x = [&](double projectBeat) { return f.at(projectBeat - 4, 60).x; };
     // A drag of the take's F a beat on: it moves in the take's context beats.
     f.drag({x(6.05), takeRow}, {x(7.05), takeRow});

@@ -4,6 +4,7 @@
 #include <supple/model/groups.h>
 
 #include "crash_banner.h"
+#include "empty_arrangement.h"
 #include "mod_source.h"
 #include "pan_menu.h"
 #include "param_menu.h"
@@ -15,6 +16,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
@@ -36,6 +38,103 @@
 #include "transport_bar.h"
 
 namespace supple::gui {
+// Hints and failures take priority over the project totals when space is short.
+// Keep the complete text available to the node inspector at every width.
+class Shell::StatusLine : public ui::Label {
+  public:
+    StatusLine(const std::string& initial, AppActions& actions, views::ArrangeView& arrange)
+        : Label("status", initial) {
+        layout.width = ui::SizeRule::fraction();
+        layout.height = ui::SizeRule::fixed(30);
+        clipsChildren = true;
+        auto addKey = [&](const char* id, const char* caption, ui::Icon symbol,
+                          std::function<void()> run) {
+            auto& key = emplace<ui::Button>(std::string("status.") + id, caption, std::move(run));
+            key.hint = {{}, id};
+            key.icon = symbol;
+            key.quiet = true;
+        };
+        for (const auto& [id, caption] :
+             {std::pair{"ui.inspector", "Inspector"}, std::pair{"ui.browser", "Browser"},
+              std::pair{"ui.history", "History"}}) {
+            if (actions.registry().find(id))
+                addKey(id, caption, ui::actionIcon(id), [&actions, id] { actions.invoke(id); });
+        }
+        addKey("ui.arrange.zoom_out", "Zoom out", ui::Icon::ZoomOut,
+               [&arrange] { arrange.zoomStep(false); });
+        addKey("ui.arrange.zoom_in", "Zoom in", ui::Icon::ZoomIn,
+               [&arrange] { arrange.zoomStep(true); });
+    }
+    void show(const std::string& summary, const std::string& note) {
+        if (message_ != note) {
+            message_ = note;
+            invalidate();
+        }
+        setText(summary + (note.empty() || summary.empty() ? "" : " · ") + note);
+        summarySize_ = summary.size();
+    }
+    void arrange(const ui::Canvas& c, const ui::Rect& b) override {
+        setBounds(b);
+        float right = b.right() - 8;
+        for (auto it = children().rbegin(); it != children().rend(); ++it) {
+            auto& key = static_cast<ui::Button&>(**it);
+            const bool zoom = key.icon == ui::Icon::ZoomIn || key.icon == ui::Icon::ZoomOut;
+            key.iconOnly = zoom || b.w < 925;
+            const float w = key.iconOnly ? 28 : std::ceil(key.measure(c, {b.w, b.h}).w);
+            key.visible = right - w > b.x + 170;
+            if (key.visible) {
+                right -= w;
+                key.arrange(c, {right, b.y + 3, w, b.h - 6});
+            } else
+                key.arrange(c, {});
+            if (key.icon == ui::Icon::ZoomOut) right -= 12;
+        }
+        content_ = {b.x + 12, b.y, std::max(0.f, right - b.x - 22), b.h};
+    }
+    void paint(ui::Canvas& c) override {
+        const auto& t = c.theme();
+        const auto b = bounds();
+        c.fillRect(b, t.color("chrome"));
+        c.fillRect({b.x, b.y, b.w, 1}, t.color("rule"));
+        auto area = content_;
+        auto take = [&](float w) {
+            const ui::Rect out{area.x, area.y, std::min(w, area.w), area.h};
+            area.x += out.w;
+            area.w -= out.w;
+            return out;
+        };
+        const auto size = t.type("small");
+        const auto font = t.design() == ui::Design::Ion ? ui::Font::Mono : ui::Font::Ui;
+        const auto summary = std::string_view(text()).substr(0, summarySize_);
+        const float sw = c.textWidth(summary, font, size);
+        if (!summary.empty() &&
+            (message_.empty() || area.w > sw + c.textWidth(message_, ui::Font::Ui, size) + 68)) {
+            ui::drawIcon(c, ui::Icon::Track, take(16), t.color("ink-faint"), 15);
+            take(6);
+            c.text(take(sw + 2), summary, font, size, t.color("ink-quiet"));
+            if (!message_.empty()) {
+                take(12);
+                c.fillRect({take(1).x, b.y + 8, 1, b.h - 16}, t.color("rule"));
+                take(12);
+            }
+        }
+        if (!message_.empty()) {
+            ui::drawIcon(c, ui::Icon::Next, take(14), t.color("accent"), 14);
+            take(4);
+            c.text(area, message_, ui::Font::Ui, size, t.color("ink"));
+        }
+        if (children().size() > 2 && children()[children().size() - 3]->visible) {
+            const auto left = children()[children().size() - 2]->bounds().x;
+            c.fillRect({left - 6, b.y + 8, 1, b.h - 16}, t.color("rule"));
+        }
+    }
+
+  private:
+    ui::Rect content_;
+    std::string message_;
+    std::size_t summarySize_ = std::string::npos;
+};
+
 void Shell::recordingError(const json::Value& payload) {
     const auto* message = payload.find("message");
     if (!message || !message->isString()) message = payload.find("error");
@@ -86,7 +185,7 @@ void Shell::setStatus(const std::string& text) {
     noteAt_ = clock();
     noteGeneration_ = app_.projectGeneration();
     ++noteSerial_;
-    if (counts_) counts_->setText(editStatus_);
+    if (counts_) counts_->show({}, editStatus_);
 }
 namespace {
 
@@ -153,30 +252,32 @@ Shell::Shell(engine::EngineApp& app, cmd::Dispatcher& dispatcher, UiState& ui, s
     };
 }
 
-Shell::~Shell() = default;
+Shell::~Shell() {
+    if (transport_ && transport_->masterMeter()) meters_.detach(transport_->masterMeter());
+}
 
-std::unique_ptr<ui::Node> Shell::build(ui::Root& root, AppActions& actions) {
+std::unique_ptr<ui::Node> Shell::build(ui::Root& root, AppActions& actions, DockPanels panels) {
     root_ = &root;
     actions_ = &actions;
-    auto shell = std::make_unique<ui::Node>("shell");
-    shell->layout.dir = ui::Layout::Dir::Column;
+    if (transport_ && transport_->masterMeter()) meters_.detach(transport_->masterMeter());
     transport_ = std::make_unique<TransportBar>(app_, actions, dispatcher_, root);
     transport_->setFollow(
         [this] { return arrange_ ? arrange_->follow() : views::Follow::Page; });  // ui.follow.*
     transport_->onEngineReadout = [this](const EngineReadout& readout) {
         if (onEngineReadout) onEngineReadout(readout);
     };
-    shell->add(transport_->build());
+    auto deck = transport_->build();
+    meters_.attach(model::kMaster.str(), transport_->masterMeter());
     // Under the transport: the restart notice, when the last run ended unexpectedly.
     auto banner = std::make_unique<CrashBanner>(app_.diagnosticsDir());
     banner->setOnShowReport([this](const std::string& incident) {
         if (showCrashReport) showCrashReport(incident);
     });
-    shell->add(std::move(banner));
     // The playrate's menu leads here: open in its place.
     actions.addUi("ui.master.envelopes", "Master: envelopes",
                   [this] { openEnvelopeMenu(model::kMaster, transport_->rateAnchor()); });
-    auto& body = shell->emplace<ui::Node>("body");
+    auto arrangement = std::make_unique<ui::Node>("body");
+    auto& body = *arrangement;
     body.layout.dir = ui::Layout::Dir::Row;
     engine::EngineApp& app = app_;
     peaks::PeakService& peaks = peaks_;
@@ -202,6 +303,7 @@ std::unique_ptr<ui::Node> Shell::build(ui::Root& root, AppActions& actions) {
             return t;
         });
     arrange_->layout.width = ui::SizeRule::fraction();
+    empty_ = &arrange_->lanes().add(emptyArrangement(actions, [this] { addStrip("channel"); }));
     // How the view follows the playhead (gui.md §4.3); the transport bar's
     // follow button cycles the modes.
     using views::Follow;
@@ -353,12 +455,11 @@ std::unique_ptr<ui::Node> Shell::build(ui::Root& root, AppActions& actions) {
         const auto catalog = racks::catalog(app_);
         return catalog && racks::unipolarSource(s, *catalog, source);
     };
-    counts_ = &shell->emplace<ui::Label>("status", status_, ui::Font::Mono, "small", "ink-quiet");
-    counts_->layout.width = ui::SizeRule::fraction();
-    counts_->layout.height = ui::SizeRule::fixed(26);
-    counts_->layout.padding = ui::Insets::xy(12, 0);
+    auto status = std::make_unique<StatusLine>(status_, actions, *arrange_);
+    counts_ = status.get();
     shownVersion_ = ~std::uint64_t{0};
-    return shell;
+    return makeWorkspace(std::move(deck), std::move(banner), std::move(arrangement),
+                         std::move(panels), std::move(status));
 }
 
 std::string Shell::hoverName() const {
@@ -417,6 +518,7 @@ void Shell::sync(bool event) {
     const model::Session& s = app_.head();
     const bool replaced = app_.projectGeneration() != projectGeneration_;
     const bool moved = replaced || s.version != shownVersion_;
+    if (replaced && transport_ && transport_->masterMeter()) transport_->masterMeter()->reset();
     // A load override or a failed plug-in changes "fx" without a new project version.
     if (attention_.poll() && arrange_) arrange_->tcpPanel().refresh();
     if (ui_.selectedTracks != shownSelection_) {  // the mixer selects too
@@ -442,8 +544,14 @@ void Shell::sync(bool event) {
             changes = &previous->changes;
         shownVersion_ = s.version;
         projectGeneration_ = app_.projectGeneration();
-        counts_->setText(countsText(s));
         arrange_->show(s, changes, projectGeneration_);
+        const bool blank = arrange_->trackLayout().rowCount() == 0 && views::countTracks(s) == 0;
+        if (blank != empty_->visible) {
+            if (!blank && root_ && root_->focused() && root_->focused()->parent() == empty_)
+                root_->focus(nullptr);
+            empty_->visible = blank;
+            empty_->invalidate();
+        }
     }
     // A note is transient: it goes after kNoteLife, and with the project
     // it was said on (a note said while the next one opened stays).
@@ -461,7 +569,7 @@ void Shell::sync(bool event) {
                       : app_.preparingAudio()            ? std::string("Preparing audio…")
                       : !app_.preparationError().empty() ? app_.preparationError()
                                                          : editStatus_;
-    counts_->setText(countsText(s) + (note.empty() ? "" : " · " + note));
+    counts_->show(countsText(s), note);
     std::vector<model::Id> selected;
     for (const auto& text : ui_.selectedItems)
         if (auto id = model::Id::parse(text); id && s.items.find(*id)) selected.push_back(*id);

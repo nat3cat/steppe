@@ -23,10 +23,7 @@ ui::Rect CcLane::area() const {
 void CcLane::paint(ui::Canvas& c) {
     const ui::Theme& t = c.theme();
     const ui::Rect b = bounds();
-    c.fillRect(b, t.color("panel"));
-    c.fillRect({b.x, b.y, b.w, 1}, t.color("rule"));
-    c.text({b.x + 4, b.y, kKeysWidth - 6, b.h}, "CC " + std::to_string(s_.ccNumber), ui::Font::Ui,
-           t.type("caption"), t.color("ink-quiet"));
+    paintLane(c, b, s_, "CC " + std::to_string(s_.ccNumber));
     const ui::Rect a = area();
     const Geometry g{s_, roll_ ? roll_->bounds() : a};
     auto yOf = [&](int v) { return a.bottom() - a.h * static_cast<float>(v) / 127.0f; };
@@ -47,7 +44,8 @@ void CcLane::paint(ui::Canvas& c) {
         c.fillRect({x0, y, std::max(1.0f, x1 - x0), a.bottom() - y},
                    t.color("accent").withAlpha(0.25f));
         c.fillRect({x0, y - 1, std::max(1.0f, x1 - x0), 2}, t.color("accent"));
-        c.fillRound({x0 - 2, y - 3, 5, 5}, 2, t.color("focus"));
+        c.fillCircle({x0, y}, 3.4f, t.color("lane"));
+        c.strokeCircle({x0, y}, 2.75f, t.color("accent"), 1.6f);
     }
     if (s_.ccErasing)
         c.fillRect({g.xOf(s_.ccFrom), a.y, g.xOf(s_.ccTo) - g.xOf(s_.ccFrom), a.h},

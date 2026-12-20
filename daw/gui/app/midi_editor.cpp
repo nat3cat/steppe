@@ -12,6 +12,7 @@
 #include "supple/harmony/harmony.h"
 #include "supple/ui/shortcut.h"
 #include "take_follow.h"
+#include "workspace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -328,19 +329,14 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     panel_ = panel.get();
     panel->layout.dir = ui::Layout::Dir::Column;
     panel->layout.height = ui::SizeRule::fixed(height_);
+    panel->layout.minHeight = kMinHeight;
     panel->visible = false;
     auto& grip = panel->emplace<PanelGrip>("midi.grip", kGripHeight);
-    grip.height = [this] { return panel_->layout.height.value; };
+    grip.height = [this] { return panel_->bounds().h; };
     grip.resize = [this](float h) { setHeight(h); };
     grip.reset = [this] { setHeight(kDefaultHeight); };
-    auto& header = panel->emplace<ui::Node>("midi.header");
-    header.layout.dir = ui::Layout::Dir::Row;
-    header.layout.height = ui::SizeRule::fixed(32);
-    header.layout.padding = ui::Insets{4, 8, 4, 8};
-    header.layout.gap = 6;
-    header.layout.align = ui::Layout::Align::Center;
-    title_ = &header.emplace<ui::Label>("midi.title", "MIDI", ui::Font::UiBold, "small");
-    title_->layout.width = ui::SizeRule::fraction();
+    auto& header = panel->emplace<EditorCommands>();
+    title_ = &header.emplace<EditorTitle>(state_);
     scores_ = &header.emplace<ui::Button>("midi.scores", "Scores…", [this] {
         if (state_.clip || app_.projectGeneration() != projectGeneration_) return;
         if (const auto* action = actions_.registry().find("ui.music.update")) {
@@ -355,21 +351,30 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
                                {"1/32", 0.125},
                                {"1/8T", 1.0 / 3}}) {
         const double gv = grid;
-        midiOnly_.push_back(
-            &header.emplace<ui::Button>(std::string("midi.grid.") + label, label, [this, gv] {
+        auto& gridButton =
+            header.emplace<ui::Button>(std::string("midi.grid.") + label, label, [this, gv] {
                 state_.grid = gv;
                 state_.lastLength = gv;
                 refreshTitle();
                 if (roll_) roll_->invalidate();
-            }));
+            });
+        gridButton.quiet = true;
+        grids_.push_back(&gridButton);
+        midiOnly_.push_back(&gridButton);
     }
     // Snap stays for an audio clip: its lanes snap to a seconds grid.
-    header.emplace<ui::Button>("midi.snap", "Snap", [this] {
+    auto& snap = header.emplace<ui::Button>("midi.snap", "Snap", [this] {
         state_.snap = !state_.snap;
         refreshTitle();
     });
-    midiOnly_.push_back(
-        &header.emplace<ui::Button>("midi.quantize", "Quantize", [this] { quantize(); }));
+    snap_ = &snap;
+    snap.icon = ui::Icon::Magnet;
+    snap.hint = {"Snap to grid", {}};
+    auto& quantizeButton =
+        header.emplace<ui::Button>("midi.quantize", "Quantize", [this] { quantize(); });
+    quantizeButton.icon = ui::Icon::Grid;
+    quantizeButton.hint = {"Quantize", {}};
+    midiOnly_.push_back(&quantizeButton);
     // A following take (gui.md §4.7): Written shows the written pitches, the
     // sounding ones outlined; Pass picks which pass of a looped item whose
     // passes sound differently the roll shows. Each only while it applies.
@@ -401,14 +406,14 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     keyButton_->enabled = false;
     // One menu owns every lane under the roll (gui.md §4.7).
     lanesButton_ = &header.emplace<ui::Button>("midi.lanes", "Lanes", [this] { openLanesMenu(); });
-    midiOnly_.push_back(&header.emplace<ui::Button>("midi.notation.toggle", "Notation", [this] {
+    auto& notation = header.emplace<ui::Button>("midi.notation.toggle", "Notation", [this] {
         if (!notationPane_) return;
         notationPane_->visible = !notationPane_->visible;
         if (!notationPane_->visible) root_.releaseWithin(notationPane_);
         root_.relayout();
         root_.damageAll();
-    }));
-    midiOnly_.push_back(&header.emplace<ui::Button>("midi.list.toggle", "List", [this] {
+    });
+    auto& events = header.emplace<ui::Button>("midi.list.toggle", "List", [this] {
         if (!listPane_ || !rollPane_) return;
         listPane_->visible = !listPane_->visible;
         rollPane_->visible = !listPane_->visible;
@@ -417,10 +422,21 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
         if (!listPane_->visible) root_.focus(roll_);
         root_.relayout();
         root_.damageAll();
-    }));
-    header.emplace<ui::Button>("midi.close", "Close", [this] { close(); });
+    });
+    lanesButton_->icon = ui::Icon::Automation;
+    lanesButton_->hint = {"Edit lanes", {}};
+    midiOnly_.push_back(&notation);
+    midiOnly_.push_back(&events);
+    notation.icon = ui::Icon::Code;
+    notation.hint = {"Notation", {}};
+    events.icon = ui::Icon::Track;
+    events.hint = {"Event list", {}};
+    auto& dismiss = header.emplace<ui::Button>("midi.close", "Close", [this] { close(); });
+    dismiss.quiet = dismiss.iconOnly = true;
+    dismiss.icon = ui::Icon::Close;
+    dismiss.hint = {"Close editor", {}};
 
-    auto& body = panel->emplace<ui::Node>("midi.body");
+    auto& body = panel->emplace<EditorBody>();
     body.layout.dir = ui::Layout::Dir::Row;
     body.layout.height = ui::SizeRule::fraction();
     auto& left = body.emplace<ui::Node>("midi.left");
@@ -449,12 +465,13 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     keys_ = &keys;
     auto& roll = rollRow.emplace<Roll>(state_, *this);
     roll_ = &roll;
-    auto& vel = left.emplace<VelocityLane>(state_, *this, roll_);
+    auto& lanes = left.emplace<LaneView>(*bars_).content();
+    auto& vel = lanes.emplace<VelocityLane>(state_, *this, roll_);
     velocity_ = &vel;
-    auto& turn = left.emplace<TurnLane>(state_, *this, roll_);
+    auto& turn = lanes.emplace<TurnLane>(state_, *this, roll_);
     turnLane_ = &turn;
-    ccLane_ = &left.emplace<CcLane>(state_, *this, roll_);
-    pressureLane_ = &left.emplace<PressureLane>(state_, *this, roll_);
+    ccLane_ = &lanes.emplace<CcLane>(state_, *this, roll_);
+    pressureLane_ = &lanes.emplace<PressureLane>(state_, *this, roll_);
     pressureLane_->layout.dir = ui::Layout::Dir::Row;
     pressureLane_->layout.align = ui::Layout::Align::Start;
     pressureLane_->layout.padding = {2, 4, 0, 0};
@@ -464,7 +481,7 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     hear_->layout.width = ui::SizeRule::fixed(50);
     hear_->layout.height = ui::SizeRule::fixed(18);
     // A MIDI clip's take envelopes and take FX envelopes (gui.md §4.7).
-    envColumn_ = &left.emplace<ui::Node>("midi.envlanes");
+    envColumn_ = &lanes.emplace<ui::Node>("midi.envlanes");
     envColumn_->layout.dir = ui::Layout::Dir::Column;
     envColumn_->layout.height = ui::SizeRule::content();
     auto repaint = [this] {
@@ -489,13 +506,12 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     body.add(std::move(listPane));
 
     auto& pane = body.emplace<ui::Node>("midi.notation");
-    notationPane_ = &pane;
+    body.notation = notationPane_ = &pane;
     pane.layout.dir = ui::Layout::Dir::Column;
     pane.layout.width = ui::SizeRule::fixed(380);
-    pane.layout.padding = ui::Insets{4, 8, 6, 8};
-    pane.layout.gap = 4;
-    notationTitle_ = &pane.emplace<ui::Label>("midi.notation.title", "Notation", ui::Font::UiBold,
-                                              "caption", "ink-quiet");
+    pane.layout.padding = ui::Insets{12, 8, 10, 10};
+    pane.layout.gap = 7;
+    notationTitle_ = &pane.emplace<ui::Heading>("midi.notation.title", ui::Icon::Code, "Notation");
     auto& text = pane.emplace<ui::TextArea>("midi.notation.text");
     text_ = &text;
     text.layout.height = ui::SizeRule::fraction();
@@ -541,26 +557,15 @@ Status MidiEditor::open(const std::string& item) {
             hi = std::max(hi, p);
         }
     }
-    const double center = state_.notes.empty() ? 60 : (lo + hi) / 2.0;
-    // The roll's height as the panel will lay it out for this item: the
-    // panel's, less its grip, header, bar strip (which may have grown a
-    // chord or key row) and the lanes shown under the roll, all fixed. Its
-    // bounds may be stale or, on a first open, empty.
-    float rollH = (panel_ ? panel_->layout.height.value : height_) - kGripHeight - 32;
-    if (bars_) rollH -= bars_->layout.height.value;
-    for (const ui::Node* lane : {velocity_, turnLane_, ccLane_, pressureLane_})
-        if (lane && lane->visible) rollH -= lane->layout.height.value;
-    if (envColumn_)
-        for (const auto& lane : envColumn_->children()) rollH -= lane->layout.height.value;
-    const float rows = rollH > state_.rowHeight ? rollH / state_.rowHeight : 22;
-    state_.topPitch =
-        std::clamp(center + static_cast<double>(rows) / 2.0, static_cast<double>(rows), 127.0);
+    if (state_.notes.empty()) lo = hi = 60;
+    if (panel_) static_cast<Panel*>(panel_)->centrePitches(lo, hi, preferredRowHeight_);
     state_.scrollBeat = -0.25;
     if (roll_ && roll_->bounds().w > 0 && state_.itemLength > 0)
         state_.pixelsPerBeat = std::clamp(
             static_cast<double>(roll_->bounds().w) / (state_.itemLength + 0.5), 20.0, 400.0);
     turnDraft_ = textDirty_ = compilePending_ = false;
     reloadText();
+    if (panel_) revealDock(*panel_);
     if (panel_ && !panel_->visible) {
         panel_->visible = true;
         root_.relayout();
@@ -968,6 +973,7 @@ void MidiEditor::zoomRows(float wheel, float anchorY) {
     state_.rowHeight = std::clamp(static_cast<float>(static_cast<double>(state_.rowHeight) *
                                                      std::pow(1.15, static_cast<double>(wheel))),
                                   kMinRowHeight, kMaxRowHeight);
+    preferredRowHeight_ = state_.rowHeight;
     state_.topPitch = std::clamp(at + offset / static_cast<double>(state_.rowHeight), 12.0, 127.0);
     roll_->invalidate();
     if (keys_) keys_->invalidate();
@@ -1476,11 +1482,14 @@ Status MidiEditor::reload() {
         if (auto id = model::Id::parse(state_.item))
             if (const model::Item* it = head.items.find(*id)) {
                 const std::string label = views::Lanes::itemLabel(head, *it);
-                if (!label.empty()) name = views::objectName(head, it->track) + " — " + label;
+                const auto track = views::objectName(head, it->track);
+                if (!label.empty()) name = label == track ? label : track + " — " + label;
             }
-        titleBase_ = (source->pooled ? "MIDI · Shared · " : "MIDI · ") + name + " · " +
-                     std::to_string(state_.notes.size()) + " notes";
-        if (r->find("poly_pressure_count")) titleBase_ += " · Finger pressure";
+        titleName_ = std::move(name);
+        titleShared_ = source->pooled;
+        titleDetails_ =
+            std::to_string(state_.notes.size()) + (state_.notes.size() == 1 ? " note" : " notes");
+        if (r->find("poly_pressure_count")) titleDetails_ += " · Finger pressure";
         // A following take says how: "follows D major → E minor" (its own key
         // at the item's start, the song's there), or "written in D major".
         if (state_.following) {
@@ -1488,13 +1497,13 @@ Status MidiEditor::reload() {
                 take->context, model::contextBeatOf(*take, take->startOffset));
             const std::string written = own ? model::keyWords(*own) : "no key";
             if (state_.written) {
-                titleBase_ += " · written in " + written;
+                titleDetails_ += " · written in " + written;
             } else {
                 const auto songId = model::keyPointAt(app_.head(), state_.itemPosition);
                 const model::ContextPoint* song =
                     songId ? app_.head().context.find(*songId) : nullptr;
-                titleBase_ += " · follows " + written + " " + std::string(views::kFollowMark) +
-                              " " + (song ? model::keyWords(*song) : std::string("no key"));
+                titleDetails_ += " · follows " + written + " " + std::string(views::kFollowMark) +
+                                 " " + (song ? model::keyWords(*song) : std::string("no key"));
             }
         }
         // Named when one key holds over every such note: "3 outside A minor".
@@ -1514,9 +1523,9 @@ Status MidiEditor::reload() {
         if (outside > 0) {
             std::string scale(harmony::scaleName(which->scale));
             std::replace(scale.begin(), scale.end(), '_', ' ');
-            titleBase_ += " · " + std::to_string(outside) + " outside " +
-                          (one ? harmony::printPitchClass(which->tonic) + " " + scale
-                               : std::string("the key"));
+            titleDetails_ += " · " + std::to_string(outside) + " outside " +
+                             (one ? harmony::printPitchClass(which->tonic) + " " + scale
+                                  : std::string("the key"));
         }
         refreshTitle();
     }
@@ -1588,7 +1597,9 @@ Status MidiEditor::reloadAudio() {
             owner->clip->name.empty() && clipId
                 ? views::objectName(head, *clipId)
                 : views::objectName(head, owner->track) + " \u2014 " + owner->clip->name;
-        titleBase_ = "Audio \u00b7 " + clipName + " \u00b7 clip \u00b7 " + seconds;
+        titleName_ = clipName;
+        titleShared_ = false;
+        titleDetails_ = std::string("clip · ") + seconds;
         refreshTitle();
     }
     root_.damageAll();
@@ -1628,8 +1639,11 @@ void MidiEditor::refreshScores() {
 
 void MidiEditor::refreshTitle() {
     if (!title_) return;
+    snap_->primary = state_.snap;
+    snap_->invalidate();
+    const auto snapSuffix = state_.snap ? "" : " · snap off";
     if (state_.audio) {
-        title_->setText(titleBase_ + (state_.snap ? "" : " \u00b7 snap off"));
+        title_->describe(titleName_, titleDetails_ + snapSuffix, false);
         return;
     }
     const double g = state_.grid;
@@ -1638,7 +1652,11 @@ void MidiEditor::refreshTitle() {
                        : std::abs(g - 1.0 / 3) < 1e-9 ? "1/8T"
                        : g >= 0.25                    ? "1/16"
                                                       : "1/32";
-    title_->setText(titleBase_ + " · grid " + grid + (state_.snap ? "" : " · snap off"));
+    for (auto* button : grids_) {
+        button->primary = button->valueText() == grid;
+        button->invalidate();
+    }
+    title_->describe(titleName_, titleDetails_ + " · grid " + grid + snapSuffix, titleShared_);
 }
 
 namespace {

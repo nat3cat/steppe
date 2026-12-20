@@ -10,6 +10,7 @@
 #include "supple/json/write.h"
 #include "supple/product.h"
 #include "supple/sync/timecode.h"
+#include "supple/ui/dialog.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
@@ -97,25 +98,15 @@ void SyncDialog::watch() {
 void SyncDialog::build() {
     if (root_.popupOpen()) root_.closePopups();
     const engine::SyncSettings& s = app_.syncSettings();
-    auto form = std::make_unique<ui::Node>("sync");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(560);
-    form->layout.height = ui::SizeRule::content();
-    form->layout.padding = ui::Insets::all(12);
-    form->layout.gap = 6;
-    auto& header = form->emplace<ui::Node>("sync.header");
-    header.layout.dir = ui::Layout::Dir::Row;
-    header.layout.height = ui::SizeRule::fixed(28);
-    header.layout.align = ui::Layout::Align::Center;
-    header.emplace<ui::Label>("sync.title", "Sync settings", ui::Font::UiBold, "body")
-        .layout.width = ui::SizeRule::fraction();
-    header.emplace<ui::Button>("sync.close", "Close", [this] { root_.closePopups(); });
-
+    auto form = std::make_unique<ui::Dialog>("sync", ui::Icon::Sync, "Sync settings", 610);
+    form->addClose([this] { root_.closePopups(); });
+    auto& body = form->body();
+    body.emplace<ui::Section>("sync.in", "Clock source", ui::Icon::Listen);
     auto dropdown = [&](const std::string& id, const std::string& label,
                         std::vector<ui::Choice> choices, const std::string& value,
                         std::function<void(const std::string&)> change) {
         auto& d =
-            row(*form, id, label).emplace<ui::Dropdown>(id + ".set", std::move(choices), value);
+            row(body, id, label).emplace<ui::Dropdown>(id + ".set", std::move(choices), value);
         d.layout.width = ui::SizeRule::fraction();
         d.onChange = std::move(change);
     };
@@ -149,7 +140,7 @@ void SyncDialog::build() {
                  std::to_string(s.ltcInput),
                  [member](const std::string& v) { member("ltc_input", std::atoi(v.c_str())); });
     if (s.source == "midi_clock") {
-        auto& box = row(*form, "sync.follow", "Tempo")
+        auto& box = row(body, "sync.follow", "Tempo")
                         .emplace<ui::Checkbox>("sync.follow.set",
                                                "Follow the master's tempo (pitch preserved)",
                                                s.followTempo);
@@ -158,7 +149,7 @@ void SyncDialog::build() {
     if (s.source != "off") {
         char offset[32];
         std::snprintf(offset, sizeof offset, "%g", s.offsetMs);
-        auto& field = row(*form, "sync.offset", "Offset (ms)")
+        auto& field = row(body, "sync.offset", "Offset (ms)")
                           .emplace<ui::TextField>("sync.offset.set", offset, "0");
         field.layout.width = ui::SizeRule::fraction();
         auto commit = [this, member](const std::string& text) {
@@ -185,7 +176,8 @@ void SyncDialog::build() {
                      (void)set(args);
                  });
     }
-    auto& ltc = row(*form, "sync.ltc_out", "LTC output");
+    body.emplace<ui::Section>("sync.out", "Timecode", ui::Icon::Clock);
+    auto& ltc = row(body, "sync.ltc_out", "LTC output");
     auto& on = ltc.emplace<ui::Checkbox>("sync.ltc_out.set", "Send LTC", s.ltcOutput);
     on.onToggle = [member](bool v) { member("ltc_output", v); };
     // A channel the device lacks: LTC goes to its last output meanwhile.
@@ -210,13 +202,14 @@ void SyncDialog::build() {
         member("ltc_level_db", std::atof(v.c_str()));
     };
 
-    auto& tc = row(*form, "sync.timecode", "Project timecode");
+    auto& tc = row(body, "sync.timecode", "Project timecode");
     tc.emplace<ui::Label>("sync.timecode.value", "", ui::Font::Mono, "small").layout.width =
         ui::SizeRule::fraction();
     tc.emplace<ui::Button>("sync.timecode.edit", "Change…", [this] {
         if (onTimecode) onTimecode();
     });
-    for (int i = 0; i < 3; ++i) line(*form, "sync.status." + std::to_string(i));
+    body.emplace<ui::Section>("sync.live", "Signal status", ui::Icon::Audio);
+    for (int i = 0; i < 3; ++i) line(body, "sync.status." + std::to_string(i));
     shown_.clear();
     root_.openPopup(std::move(form), {}, ui::Placement::Center);
     refresh();

@@ -84,12 +84,11 @@ class MidiEditor::WordPanel final : public ui::Node {
         interactive = focusable = clipsChildren = true;
         layout.dir = Dir::Column;
         layout.padding = ui::Insets::all(16);
-        layout.width = SizeRule::fixed(588);
-        layout.height = SizeRule::fixed(356);
+        layout.width = SizeRule::fixed(688);
+        layout.height = SizeRule::fixed(408);
         layout.gap = 8;
-        auto& top = row(*this, "midi.words.top", 30);
-        top.emplace<ui::Label>("midi.words.title", targetTitle(roll, pooled), ui::Font::UiBold,
-                               "body")
+        auto& top = row(*this, "midi.words.top", 32);
+        top.emplace<ui::Heading>("midi.words.title", ui::Icon::Piano, targetTitle(roll, pooled))
             .layout.width = SizeRule::fraction();
         if (layers_.size() > 1)
             layer_ = &button(top, "midi.words.layer", "", [this] { layerMenu(); }, 222);
@@ -107,7 +106,7 @@ class MidiEditor::WordPanel final : public ui::Node {
         list_ = &body.emplace<ui::List>("midi.words.list");
         list_->layout.width = SizeRule::fixed(kWordsWidth);
         list_->layout.height = SizeRule::fraction();
-        list_->rowHeight = 26;
+        list_->rowHeight = 32;
         list_->paintRow = [this](auto& c, auto i, const auto& r, bool highlighted) {
             if (i < choices_.size()) cell(c, r, 8, r.w - 16, choices_[i].name, "ink", highlighted);
         };
@@ -119,7 +118,7 @@ class MidiEditor::WordPanel final : public ui::Node {
         detail_ = &body.emplace<ui::List>("midi.words.changes");
         detail_->layout.width = SizeRule::fraction();
         detail_->layout.height = SizeRule::fraction();
-        detail_->rowHeight = 26;
+        detail_->rowHeight = 32;
         // A click on amounts is for reading. Tab still reaches this list
         // explicitly so a long comparison can be scrolled by keyboard.
         detail_->focusable = false;
@@ -166,7 +165,12 @@ class MidiEditor::WordPanel final : public ui::Node {
         apply_ = &button(controls, "midi.words.apply", "Apply", [this] { apply(); }, 84);
         currentButton_->hint.name = "A · Hear the selection as played on this track";
         hear_->hint.name = "B · Hear the same selection with the chosen word";
-        apply_->setTextColor("accent");
+        currentButton_->icon = ui::Icon::Listen;
+        hear_->icon = ui::Icon::Play;
+        stop_->icon = ui::Icon::Stop;
+        stop_->hint.name = "Stop";
+        apply_->icon = ui::Icon::Check;
+        apply_->primary = true;
         load(0);
     }
     void focusList() {
@@ -197,7 +201,14 @@ class MidiEditor::WordPanel final : public ui::Node {
         for (auto* b : buttons) b->layout.maxWidth = b->layout.width.value * scale;
         Node::arrange(canvas, r);
     }
-    void paint(ui::Canvas&) override {}
+    void paint(ui::Canvas& c) override {
+        const auto& t = c.theme();
+        const auto r = list_->bounds(), z = detail_->bounds();
+        c.fillRound(r, t.radius("s"), t.color("field"));
+        c.fillRound(z, t.radius("s"), t.color("lane"));
+        c.fillRect({z.right() - after_->bounds().w, z.y, after_->bounds().w, z.h},
+                   t.color("accent").withAlpha(.06f));
+    }
     bool onKey(const ui::KeyEvent& key) override {
         if (key.key == SDLK_TAB && (key.mods == 0 || key.mods == ui::kShift)) {
             std::vector<ui::Node*> order{layer_, list_, detail_, keep_, currentButton_,

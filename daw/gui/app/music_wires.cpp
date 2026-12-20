@@ -48,17 +48,22 @@ void cable(ui::Canvas& c, Point a, Point z, ui::Color colour, bool active) {
         const float t = i / 12.f;
         path.push_back({std::lerp(a.x, z.x, t), std::lerp(a.y, z.y, t * t * (3 - 2 * t))});
     }
-    c.strokePath(path, colour, active ? 2.1f : 1.3f);
-    c.fillCircle(a, active ? 3.6f : 2.8f, colour);
-    c.fillCircle(z, active ? 3.6f : 2.8f, colour);
+    c.strokePath(path, c.theme().color("ground"), active ? 4.8f : 3.8f);
+    c.strokePath(path, colour, active ? 2.4f : 1.7f);
+    for (const auto p : {a, z}) {
+        c.fillCircle(p, active ? 4.4f : 3.6f, colour);
+        c.fillCircle(p, active ? 2.2f : 1.6f, c.theme().color("field"));
+    }
 }
 
 void tile(ui::Canvas& c, const Wire& w, Rect box, ui::Color colour, bool active) {
     const auto& t = c.theme();
     const auto ink = t.color("ink"), quiet = t.color("ink-quiet");
-    c.fillRound(box, 4, t.color("panel"));
-    if (active) c.fillRound(box, 4, colour.withAlpha(.12f));
-    c.strokeRound(box.inset(.5f), 4, active ? colour : t.color("rule").withAlpha(.7f));
+    const auto radius = t.radius("s");
+    c.fillRound(box, radius, t.color("raised"));
+    if (active) c.fillRound(box, radius, colour.withAlpha(.12f));
+    c.strokeRound(box.inset(.5f), radius, active ? colour : t.color("key-edge"),
+                  active ? 1.5f : 1.f);
     const bool tall = box.h >= 50;
     const float top = box.y + (box.h - (tall ? 47 : 30)) * .5f;
     const float w1 = box.w - 17;
@@ -96,14 +101,19 @@ void WireView::paint(ui::Canvas& c, Rect b, const Stage& s, double at, double du
     const auto ink = t.color("ink"), quiet = t.color("ink-quiet"), accent = t.color("accent");
     const float w = std::round(.28f * b.w), h = std::min(172.f, b.h - 22);
     const auto box = Rect{b.x + (b.w - w) * .5f, b.y + (b.h - h) * .5f, w, h};
-    c.fillRound(box, 6, t.color("panel"));
-    c.fillRound(box, 6, accent.withAlpha(.06f));
-    c.strokeRound(box, 6, accent, 1.2f);
+    const float radius = t.radius("m");
+    c.fillRound(box.inset(-4), radius + 4, accent.withAlpha(.085f));
+    c.fillRound(box, radius, t.color("raised"));
+    c.strokeRound(box, radius, accent, 1.2f);
     const auto line = s.line ? "L" + std::to_string(s.line) : "";
     c.text({box.x + 10, box.y + 4, w - 58, 22}, s.name, Font::UiBold, 13, accent);
     c.text({box.right() - 49, box.y + 4, 40, 22}, line, Font::Mono, 11, quiet, right);
     const auto wave = Rect{box.x + 10, box.y + 28, box.w - 20, h - 72};
-    c.fillRound(wave, 3, t.color("well"));
+    c.fillRound(wave, t.radius("s"), t.color("field"));
+    for (int i = 1; i < 8; ++i) {
+        const float px = std::floor(wave.x + wave.w * static_cast<float>(i) / 8);
+        c.fillRect({px, wave.y, 1, wave.h}, t.color("grid-beat"));
+    }
     c.line({wave.x, wave.y + wave.h * .5f}, {wave.right(), wave.y + wave.h * .5f}, t.color("rule"));
     drawWave(c, s, wave, accent, close);
     if (head >= 0 && head <= 1) {

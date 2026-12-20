@@ -251,20 +251,23 @@ TEST_CASE("launcher: hidden without scenes; with them, a column per scene on the
     // Between the track panel and the lanes, wide enough for its columns
     // (three scenes, the + cell and the Arr column), its header cell above it.
     CHECK(pane.bounds().x == near(lanesX));
-    CHECK(pane.bounds().w == near(3 * 64 + 2 * 22));
+    CHECK(pane.bounds().w ==
+          near(3 * views::LauncherColumns::kColumn + 2 * views::LauncherColumns::kArr));
     CHECK(f.view->lanesRect().x == near(pane.bounds().right()));
     CHECK(header.bounds().x == near(pane.bounds().x));
     CHECK(header.bounds().w == near(pane.bounds().w));
     CHECK(header.bounds().bottom() == near(pane.bounds().y));
-    // The scene headers sit in the ruler band's lowest row.
-    CHECK(header.scenesRow().h == near(f.view->rulerRows().marker));
+    // Scene keys sit directly above their cells with room to press.
+    CHECK(header.scenesRow().bottom() == near(pane.bounds().y));
+    CHECK(header.scenesRow().h >= 26);
     // One row model: a cell's top and height are its track row's.
     for (const char* track : {"tr_1", "tr_2", "tr_3"}) {
         const std::size_t r = f.row(track);
         CHECK(pane.cellRect(r, 0).y == near(f.view->rowRect(r).y));
         CHECK(pane.cellRect(r, 0).h == near(f.view->rowRect(r).h));
     }
-    CHECK(pane.cellRect(f.row("tr_1"), 1).x == near(pane.bounds().x + 64));
+    CHECK(pane.cellRect(f.row("tr_1"), 1).x ==
+          near(pane.bounds().x + views::LauncherColumns::kColumn));
     // Channels have cells (the buss none): three clips and six empty cells.
     CHECK(pane.stats.cells == 12);  // Lead, Drums, Bass and Keys
     CHECK(pane.stats.clips == 3);
@@ -294,7 +297,8 @@ TEST_CASE(
     const float edge = pane.bounds().right() - 2;
     const float y = pane.bounds().y + 200;
     f.drag({edge, y}, {edge + 60, y});
-    CHECK(pane.bounds().w == near(3 * 64 + 2 * 22 + 60));
+    CHECK(pane.bounds().w ==
+          near(3 * views::LauncherColumns::kColumn + 2 * views::LauncherColumns::kArr + 60));
     CHECK(f.view->lanesRect().x == near(pane.bounds().right()));
     // Past the room the lanes need, it fills the view: the lanes and the
     // ruler hide; a drag back brings them.
@@ -313,7 +317,8 @@ TEST_CASE(
     const float width = pane.bounds().w;
     f.view->loadLayout(json::Value::object());
     f.sync();
-    CHECK(pane.bounds().w == near(3 * 64 + 2 * 22));
+    CHECK(pane.bounds().w ==
+          near(3 * views::LauncherColumns::kColumn + 2 * views::LauncherColumns::kArr));
     f.view->loadLayout(saved);
     f.sync();
     CHECK(pane.bounds().w == near(width));
@@ -1309,6 +1314,7 @@ TEST_CASE("launcher: a playing clip's ▶ reads on every clip colour, in both th
                                            std::nullopt};
     }
     f.view->setLaunchState(state);
+    f.view->trackLayout().setGlobalHeight(60);  // all eight colours fit the test window
     f.sync();
     CHECK(f.view->launcherPane().stats.playing == model::kTrackColors.size());
     f.golden("launcher-playing-dark.png");
@@ -2619,7 +2625,7 @@ TEST_CASE(
     f.exec("clip.set", R"({"clip":")" + pad + R"(","fade_out":0})");
     draw();
     CHECK(pane.stats.fades == 1);
-    // A fade under 2 units wide is not drawn (a 2 s period across 64 units).
+    // A fade under 2 units wide is not drawn (a 2 s period across one cell).
     f.exec("clip.set", R"({"clip":")" + pad + R"(","fade_in":0.04})");
     draw();
     CHECK(pane.stats.fades == 0);

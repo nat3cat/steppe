@@ -135,7 +135,7 @@ TEST_CASE("TCP sends: output drag creates one default send and one undo step, ne
     SendsFixture f;
     const auto before = f.history();
     CHECK(f.out(f.a).visible);
-    CHECK(f.out(f.a).bounds().w == 28);
+    CHECK(f.out(f.a).bounds().w == 49);
     CHECK(f.out(f.a).bounds().right() <= f.view().tcp().bounds().right());
     f.drag(f.a, f.target(f.b));
     const auto routes = f.routes();
@@ -428,9 +428,8 @@ TEST_CASE("TCP: a selection survives a right-click; Delete removes all of it in 
     ui::Node* m = f.root->find(menu);
     REQUIRE(m);
     const auto before = f.history();
-    const ui::Point del{
-        m->bounds().x + 40,
-        m->bounds().y + static_cast<float>(ui::menuItems(*m).size() - 1) * 26 + 13};  // Delete
+    const ui::Point del =
+        ui::menuRowCentre(*m, static_cast<std::size_t>(ui::menuItems(*m).size() - 1));  // Delete
     f.pointer(Pointer::Move, del);
     f.pointer(Pointer::Down, del);
     f.pointer(Pointer::Up, del);
@@ -478,11 +477,11 @@ TEST_CASE("TCP: the right-click menu renames, colours and deletes a track (one u
         f.root->pointer(e);
         f.root->frame(false);
     };
-    // Menu rows are 26 px; track choices are located by label.
+    // Locate track choices by label.
     auto pickRow = [&](const std::string& menu, int index) {
         ui::Node* m = f.root->find(menu);
         REQUIRE(m);
-        const ui::Point p{m->bounds().x + 40, m->bounds().y + static_cast<float>(index) * 26 + 13};
+        const ui::Point p = ui::menuRowCentre(*m, static_cast<std::size_t>(index));
         f.pointer(Pointer::Move, p);
         f.pointer(Pointer::Down, p);
         f.pointer(Pointer::Up, p);
@@ -582,7 +581,7 @@ TEST_CASE("TCP: \"fx\" opens the chain and \"+\" the plugin browser, even for an
     auto* plus = f.view().tcpPanel().controlNode(f.a, "addfx");
     REQUIRE(fx);
     REQUIRE(plus);
-    CHECK(fx->valueText() == "fx");
+    CHECK(fx->valueText() == "FX");
     CHECK(plus->valueText() == "+");
     REQUIRE(f.root->click(fx->id()));
     CHECK(chains == std::vector<std::string>{f.a.str()});

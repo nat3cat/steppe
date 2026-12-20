@@ -278,10 +278,13 @@ void TextArea::paint(Canvas& c) {
     charW_ = c.textWidth("M", Font::Mono, fontSize_);
     lineH_ = std::round(fontSize_ * 1.5f);
     if (revealOnPaint_) ensureCaretVisible();
-    c.fillRect(b, t.color("ground"));
-    if (focused()) c.strokeRect(b, t.color("focus"));
+    c.fillRect(b, t.color("field"));
+    c.strokeRect(b, t.color(focused() ? "accent" : "rule").withAlpha(focused() ? 0.58f : 1.f));
     const float g = gutterWidth();
-    c.fillRect({b.x, b.y, g, b.h}, t.color("panel"));
+    if (g > 0) {
+        c.fillRect({b.x + 1, b.y + 1, g - 1, b.h - 2}, t.color("chrome"));
+        c.fillRect({b.x + g - 1, b.y + 1, 1, b.h - 2}, t.color("rule"));
+    }
     const Rect box = textBox();
     // Clamp scrolling to the content.
     const float contentH = static_cast<float>(lineCount()) * lineH_;
@@ -316,6 +319,7 @@ void TextArea::paint(Canvas& c) {
 
     c.save();
     c.clip({b.x, box.y, b.w, box.h});
+    const int current = focused() && lineNumbers && !readOnly ? lineOf(caret_) : -1;
     for (int line = first; line <= last; ++line) {
         const float y = yOf(line);
         const Mark* mark = nullptr;
@@ -326,9 +330,14 @@ void TextArea::paint(Canvas& c) {
             c.fillRect({b.x + g, y, b.w - g, lineH_}, tint.withAlpha(0.12f));
             if (lineNumbers) c.fillRound({b.x + 4, y + lineH_ / 2 - 3, 6, 6}, 3, tint);
         }
+        if (line == current && !mark) {
+            c.fillRect({b.x + 1, y, b.w - 2, lineH_}, t.color("accent").withAlpha(0.065f));
+            c.fillRect({b.x + 1, y, 2, lineH_}, t.color("accent"));
+        }
         if (lineNumbers)
-            c.text({b.x, y, g - kPad, lineH_}, std::to_string(line + 1), Font::Mono, fontSize_,
-                   t.color("ink-faint"), kRight | kMiddle);
+            c.text({b.x, y, g - kPad, lineH_}, std::to_string(line + 1),
+                   line == current ? Font::MonoBold : Font::Mono, fontSize_ - 1,
+                   t.color(line == current ? "accent" : "ink-quiet"), kRight | kMiddle);
     }
     c.restore();
     c.save();

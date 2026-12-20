@@ -46,6 +46,9 @@ class PeakService;
 
 namespace supple::gui {
 
+namespace midi_editor_detail {
+class EditorTitle;
+}
 class MidiEventList;
 class PluginScales;
 
@@ -192,7 +195,7 @@ struct RollState {
     // edge, zoom.
     double scrollBeat = -0.5, pixelsPerBeat = 80;
     double topPitch = 84;
-    float rowHeight = 12;
+    float rowHeight = 15;
     double grid = 0.25;  // beats
     bool snap = true;
     double lastLength = 0.25;
@@ -366,7 +369,7 @@ class MidiEditor {
     // The panel's height, set by dragging its top border (double-click resets
     // to kDefaultHeight). The stored height is the preference; sync() shrinks
     // what is laid out when the window cannot fit it.
-    static constexpr float kDefaultHeight = 420, kMinHeight = 160;
+    static constexpr float kDefaultHeight = 476, kMinHeight = 216;
     float height() const { return height_; }
     void setHeight(float height);
     // {"height", "velocity", "cc", "written"}: the UI sidecar's "midi" section
@@ -550,6 +553,7 @@ class MidiEditor {
     double envClipAt_ = 0;             // where the first of them was
     std::vector<RollNote> clipboard_;  // starts from the earliest copied note
     float height_ = kDefaultHeight;
+    float preferredRowHeight_ = state_.rowHeight;
     const views::MouseMap* mouse_ = nullptr;
     peaks::PeakService* peaks_ = nullptr;
     ui::Node* panel_ = nullptr;
@@ -653,7 +657,9 @@ class MidiEditor {
     std::string keyText_ = "No key";  // the key button's words (its width follows them)
     void refreshKeyButton();
     ui::Node* notationPane_ = nullptr;
-    ui::Label* title_ = nullptr;
+    midi_editor_detail::EditorTitle* title_ = nullptr;
+    ui::Button* snap_ = nullptr;
+    std::vector<ui::Button*> grids_;
     ui::Button* scores_ = nullptr;
     ui::Label* notationTitle_ = nullptr;  // "Notation", "· written" while the take follows
     ui::TextArea* text_ = nullptr;
@@ -665,7 +671,8 @@ class MidiEditor {
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     bool turnDraft_ = false;   // a notation draft protected when the first turn arrived
     std::string appliedText_;  // the text last compiled into the item
-    std::string titleBase_;
+    std::string titleName_, titleDetails_;
+    bool titleShared_ = false;
     bool textDirty_ = false, compilePending_ = false;
     bool textConflict_ = false;  // the MIDI changed under a draft: only Ctrl+Enter writes it
     std::string baseText_;  // the item's MIDI, decompiled by the default table, when the text last

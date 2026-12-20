@@ -15,8 +15,7 @@ namespace supple::ui {
 namespace {
 // The chevron on the right of a dropdown face.
 void chevron(Canvas& canvas, const Rect& b, Color ink) {
-    const float x = b.right() - 12, y = b.y + b.h / 2;
-    canvas.fillPath({{x - 4, y - 2}, {x + 4, y - 2}, {x, y + 3}}, ink);
+    drawIcon(canvas, Icon::Down, {b.right() - 20, b.y, 16, b.h}, ink, 13);
 }
 // A button that draws a down chevron (the UI font has no arrow glyphs).
 class ChevronButton : public Button {
@@ -47,14 +46,10 @@ class FoldHeader : public Button {
     void paint(Canvas& canvas) override {
         const Theme& t = canvas.theme();
         const Rect b = bounds();
-        if (hovered()) canvas.fillRound(b, t.radius("s"), t.color("raised"));
+        const Color ink = t.color(open ? "accent" : "ink-quiet");
+        if (hovered()) canvas.fillRound(b, t.radius("s"), t.color("hover"));
         if (focused()) canvas.strokeRound(b, t.radius("s"), t.color("focus"));
-        const float x = b.x + 8, y = b.y + b.h / 2;
-        const Color ink = t.color("ink-quiet");
-        if (open)
-            canvas.fillPath({{x - 4, y - 2}, {x + 4, y - 2}, {x, y + 3}}, ink);
-        else
-            canvas.fillPath({{x - 2, y - 4}, {x + 3, y}, {x - 2, y + 4}}, ink);
+        drawIcon(canvas, open ? Icon::Down : Icon::Next, {b.x, b.y, 16, b.h}, ink, 14);
         canvas.text({b.x + 18, b.y, std::max(0.0f, b.w - 18), b.h}, valueText(), Font::UiBold,
                     t.type("small"), t.color("ink"), kLeft | kMiddle);
     }
@@ -105,12 +100,7 @@ Size Dropdown::measure(const Canvas& canvas, Size) {
 void Dropdown::paint(Canvas& canvas) {
     const Theme& t = canvas.theme();
     const Rect b = bounds();
-    const Color face = !enabled    ? t.color("panel")
-                       : pressed_  ? t.color("selection")
-                       : hovered() ? t.color("raised")
-                                   : t.color("panel");
-    canvas.fillRound(b, t.radius("s"), face);
-    canvas.strokeRound(b, t.radius("s"), focused() ? t.color("focus") : t.color("rule"));
+    drawKey(canvas, b, {enabled, hovered(), pressed_, focused()});
     const Rect inner{b.x + t.space("s"), b.y, std::max(0.0f, b.w - t.space("s") - 20), b.h};
     const Color ink = !enabled ? t.color("ink-faint")
                       : quiet  ? t.color("ink-quiet")
@@ -256,13 +246,17 @@ void Checkbox::paint(Canvas& canvas) {
     const Theme& t = canvas.theme();
     const Rect b = bounds();
     const Rect box{b.x + 2, b.y + (b.h - 14) / 2, 14, 14};
-    canvas.fillRound(box, 2, checked_ && enabled ? t.color("accent") : t.color("panel"));
-    canvas.strokeRound(box, 2, focused() ? t.color("focus") : t.color(outline));
-    if (checked_) {
-        const Color mark = enabled ? t.color("ground") : t.color("ink-faint");
-        canvas.line({box.x + 3, box.y + 7}, {box.x + 6, box.y + 10.5f}, mark, 2);
-        canvas.line({box.x + 6, box.y + 10.5f}, {box.x + 11.5f, box.y + 3.5f}, mark, 2);
-    }
+    const float r = t.design() == Design::Linen ? 1.f : 4.f;
+    const auto face = t.color(checked_ && enabled ? "accent" : "field");
+    canvas.fillRound(box, r, face);
+    if (!checked_ || !enabled)
+        canvas.strokeRound(box, r,
+                           t.color(focused() || hovered() ? "focus"
+                                   : outline == "rule"    ? "ink-faint"
+                                                          : outline));
+    if (checked_)
+        drawIcon(canvas, Icon::Check, box, enabled ? t.on(face) : t.color("ink-faint"), 14);
+    if (focused()) canvas.strokeRound(box.inset(-2), r + 1, t.color("focus"));
     const Rect label{b.x + 22, b.y, std::max(0.0f, b.w - 22), b.h};
     canvas.text(label, text_, Font::Ui, t.type("small"),
                 enabled ? t.color("ink") : t.color("ink-faint"), kLeft | kMiddle);

@@ -178,14 +178,15 @@ void MusicKeyboard::paint(ui::Canvas& c) {
     const auto b = bounds();
     if (b.empty()) return;
     const auto& theme = c.theme();
-    auto light = theme.color("ink"), dark = theme.color("well");
-    if (light.g < dark.g) std::swap(light, dark);
+    const auto light = theme.color("piano-white"), dark = theme.color("piano-black");
+    const auto radius = theme.radius("s");
     const auto focus = theme.color("accent");
     const auto mappedInk = theme.color("track-teal");
     const auto quiet = theme.color("ink-quiet");
     c.save();
     c.clip(b);
-    c.fillRound(b, 4, theme.color("well"));
+    c.fillRound(b, radius, theme.color("field"));
+    c.strokeRound(b.inset(0.5f), radius, theme.color("key-edge"));
     for (int dir : {-1, 1}) {
         const bool high = dir > 0;
         const bool more = next(high ? first_ + 23 : first_, dir) >= 0;
@@ -196,7 +197,7 @@ void MusicKeyboard::paint(ui::Canvas& c) {
         c.line({x - dx, y - 4}, {x + dx, y}, ink, 1.5f);
         c.line({x - dx, y + 4}, {x + dx, y}, ink, 1.5f);
     }
-    c.fillRect({b.x + kButton, b.y, b.w - 2 * kButton, b.h}, dark);
+    c.fillRect({b.x + kButton, b.y, b.w - 2 * kButton, b.h}, theme.color("black"));
     for (bool sharp : {false, true}) {
         for (int key = first_; key < first_ + 24; ++key) {
             if (black(key) != sharp) continue;
@@ -207,12 +208,19 @@ void MusicKeyboard::paint(ui::Canvas& c) {
             auto fill = hot ? focus : sharp ? dark : light;
             if (!sharp && !enabledKey) fill = fill.withAlpha(.37f);
             if (sharp) c.fillRound(r, 2, dark);
-            c.fillRound(r, 2, fill);
+            if (theme.design() == ui::Design::Slate && enabledKey && !hot)
+                c.gradient(r, 2, fill.toward(theme.color("black"), sharp ? 0.46f : 0.20f),
+                           fill.toward(theme.color("white"), sharp ? 0.13f : 0.85f));
+            else
+                c.fillRound(r, 2, fill);
             if (enabledKey && !hot && hover_ == key) c.fillRound(r, 2, focus.withAlpha(.49f));
             if (sharp) c.strokeRound(r.inset(.4f), 2, light.withAlpha(.22f));
             if (!sharp && key % 12 == 0 && key <= 127)
                 c.text({r.x, r.bottom() - 17, r.w, 15}, pitchName(key), ui::Font::UiBold, 10,
-                       enabledKey ? dark : light.withAlpha(.78f), ui::kCenter | ui::kMiddle);
+                       hot          ? theme.on(focus)
+                       : enabledKey ? dark
+                                    : light.withAlpha(.78f),
+                       ui::kCenter | ui::kMiddle);
             if (enabledKey && !keys_.all() && !hot)
                 c.fillCircle({r.x + r.w * .5f, r.bottom() - (sharp ? 6.f : 17.f)}, 2, mappedInk);
             if (enabledKey && focused() && selected_ == key)

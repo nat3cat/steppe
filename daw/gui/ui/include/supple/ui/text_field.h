@@ -23,6 +23,9 @@ class TextField : public Node {
     std::function<void(const std::string&)> onBlur;    // focus moved away (a click elsewhere)
     // Keys the field does not use (Up/Down for a list under a search field).
     std::function<bool(const KeyEvent&)> onOtherKey;
+    // Show a search glyph inside the field and reserve its space for both
+    // drawing and hit testing. The text and accessible value stay unchanged.
+    bool search = false;
     bool secret = false;  // show dots (API keys); copy and cut are disabled
 
     const std::string& text() const { return text_; }

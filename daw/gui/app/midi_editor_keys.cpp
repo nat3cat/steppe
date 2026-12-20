@@ -52,13 +52,28 @@ void Keys::paint(ui::Canvas& c) {
         c.restore();
         return;
     }
+    // White key tails extend behind the accidentals. Every semitone
+    // keeps its exact grid height for pitch scrolling and hit testing.
+    const auto offwhite = t.color("piano-white");
+    const auto dark = t.color("piano-black");
+    c.fillRect(b, offwhite);
     for (int p = std::min(127, g.pitchOf(b.y)); p >= std::max(0, g.pitchOf(b.bottom())); --p) {
         const float y = g.yOf(p);
-        if (blackKey(p)) c.fillRect({b.x, y, b.w * 0.62f, s_.rowHeight}, t.color("ground"));
-        c.fillRect({b.x, y + s_.rowHeight - 1, b.w, 1}, t.color("rule").withAlpha(0.5f));
-        if (p % 12 == 0 && s_.rowHeight >= 8)
-            c.text({b.x, y, b.w - 4, s_.rowHeight}, pitchName(p), ui::Font::Ui,
-                   t.type("caption") - 1, t.color("ink-quiet"), ui::kRight | ui::kMiddle);
+        const float h = s_.rowHeight;
+        if (blackKey(p)) {
+            const ui::Rect key{b.x - 3, y, b.w * 0.66f, h};
+            c.fillRound(key, std::min(2.5f, h / 4), dark);
+            if (h >= 9 && t.design() == ui::Design::Slate)
+                c.fillRect({key.x + 4, key.y + 1, key.w - 7, 1}, offwhite.withAlpha(.20f));
+            c.fillRect({key.right(), y + std::floor(h / 2), b.right() - key.right(), 1},
+                       dark.withAlpha(.42f));
+        } else {
+            if (p % 12 == 0 || p % 12 == 5)
+                c.fillRect({b.x, y + h - 1, b.w, 1}, dark.withAlpha(.58f));
+            if (p % 12 == 0 && h >= 8)
+                c.text({b.x + 1, y, b.w - 6, h}, pitchName(p), ui::Font::MonoBold,
+                       std::min(h + 1, t.type("caption")), dark, ui::kRight | ui::kMiddle);
+        }
     }
     c.fillRect({b.right() - 1, b.y, 1, b.h}, t.color("rule"));
     c.restore();

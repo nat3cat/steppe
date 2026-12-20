@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <limits>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "supple/model/source_mapping.h"
 #include "supple/time/timeline.h"
 #include "supple/ui/controls.h"
+#include "supple/ui/design.h"
 
 namespace supple::views {
 namespace {
@@ -65,7 +67,7 @@ class LaneLabels : public ui::Node {
             for (model::Id id : lanes_.rowItems_[i]) {
                 const model::Item* item = s.items.find(id);
                 if (!item) continue;
-                const ui::Rect full = lanes_.itemRect(i, *item);
+                const ui::Rect full = Lanes::clipFace(lanes_.itemRect(i, *item));
                 const ui::Rect r = full.intersect(bounds());
                 if (r.w < 24) continue;
                 // The name bar is the item's top strip. Scrolled above the
@@ -88,15 +90,23 @@ class LaneLabels : public ui::Node {
                 const auto* owner = s.tracks.find(item->track);
                 const bool frozen = owner && owner->freeze;
                 if (frozen) {
-                    c.fillRect(r, t.color("panel").withAlpha(.3f));
+                    // Keep the label surface intact. The snowflake and broken
+                    // baseline still identify a frozen take in a compact row.
+                    if (Lanes::hasNameBar(full))
+                        c.fillRect(Lanes::fadeArea(full).intersect(r),
+                                   t.color("panel").withAlpha(.3f));
                     for (float x = r.x + 4; x < r.right(); x += 12)
                         c.fillRect({x, r.bottom() - 3, std::min(6.f, r.right() - x), 2},
                                    t.color("ink-quiet").withAlpha(.5f));
                 }
                 const bool laneMuted = owner && owner->laneMute;  // a master's prints (ADR-0057)
-                const float alpha = lanes_.layout_.heldTracks.contains(item->track) ? 0.45f
-                                    : item->mute || frozen || laneMuted             ? 0.5f
-                                                                                    : 0.95f;
+                const auto tint = Lanes::itemColor(t, *item, owner, lanes_.layout_.rows()[i].type);
+                const bool dim =
+                    item->mute || laneMuted || lanes_.layout_.heldTracks.contains(item->track);
+                const auto style = ui::clipStyle(t, tint, dim);
+                // In a compact row the label sits on the clip itself. In
+                // Ochre its tape label can be much lighter than this face.
+                const auto labelInk = Lanes::hasNameBar(full) ? style.label : t.on(style.face);
                 // An item that does not follow the beat says what it follows: a
                 // tempo change leaves "time" items at their seconds, and "pos"
                 // items keep their length in seconds (their start follows).
@@ -109,9 +119,9 @@ class LaneLabels : public ui::Node {
                 if (follows && r.w > 70 && barShown) {
                     timebaseW = c.textWidth(follows, ui::Font::Mono, t.type("caption")) + 8;
                     const ui::Rect badge{badgeRight - timebaseW, r.y + 3, timebaseW, 12};
-                    c.strokeRect(badge, t.color("ink-quiet").withAlpha(alpha), 1.0f);
-                    c.text(badge, follows, ui::Font::Mono, t.type("caption"),
-                           t.color("ink-quiet").withAlpha(alpha), ui::kCenter | ui::kMiddle);
+                    c.fillRound(badge, t.radius("s"), labelInk.withAlpha(0.11f));
+                    c.text(badge, follows, ui::Font::Mono, t.type("caption"), labelInk,
+                           ui::kCenter | ui::kMiddle);
                 }
                 // A following take (gui.md §4.3): the Follow mark and its own
                 // key, as a launcher cell shows a following clip's, left of the
@@ -121,16 +131,19 @@ class LaneLabels : public ui::Node {
                 if (!followMark.empty() && r.w > 60 && barShown) {
                     followW = c.textWidth(followMark, ui::Font::UiBold, t.type("caption")) + 8;
                     c.text({badgeRight - timebaseW - followW, r.y, followW - 4, Lanes::kNameBar},
-                           followMark, ui::Font::UiBold, t.type("caption"),
-                           t.color("ink").withAlpha(alpha), ui::kRight | ui::kMiddle);
+                           followMark, ui::Font::UiBold, t.type("caption"), labelInk,
+                           ui::kRight | ui::kMiddle);
                 }
                 // Keep the label clear of the padlock and the snowflake an item may carry.
-                const float markX = item->locked ? r.x + 18.0f : r.x + 4.0f;
-                if (frozen && barShown)
-                    ui::drawSnowflake(c, {markX + 5, r.y + 8}, 5.5f,
-                                      t.color("ink").withAlpha(alpha));
+                const bool showType = barShown && r.w >= 96 && !item->locked && !frozen && take &&
+                                      take->source && !take->music;
+                if (showType)
+                    ui::drawIcon(c, s.midi.find(*take->source) ? ui::Icon::Midi : ui::Icon::Audio,
+                                 {r.x + 5, r.y, 14, Lanes::kNameBar}, labelInk.withAlpha(0.8f), 13);
+                const float markX = r.x + (item->locked || showType ? 22.f : 6.f);
+                if (frozen && barShown) ui::drawSnowflake(c, {markX + 5, r.y + 8}, 5.5f, labelInk);
                 const float textX = frozen ? markX + 14.0f : markX;
-                const float textW = std::max(0.0f, r.right() - textX - 26.0f - timebaseW - followW);
+                const float textW = std::max(0.0f, badgeRight - textX - 2.0f - timebaseW - followW);
                 // A modulated FX of its heard take (ADR-0096 M5): the mark
                 // right after the name, which elides before it; dimmed as a
                 // slot's is, while every route is off or the track is frozen.
@@ -147,16 +160,17 @@ class LaneLabels : public ui::Node {
                 const float nameW = std::max(0.0f, textW - (modW > 0 ? modW + 4 : 0.0f));
                 if (barShown)
                     c.text({textX, r.y, nameW, Lanes::kNameBar}, name, ui::Font::UiBold,
-                           t.type("caption"), t.color("ink").withAlpha(alpha),
-                           ui::kLeft | ui::kMiddle);
+                           t.type("caption"), labelInk, ui::kLeft | ui::kMiddle);
                 if (barShown && modW > 0 && textW >= modW) {
                     const float drawn =
                         name.empty()
                             ? -4.0f
                             : std::min(c.textWidth(name, ui::Font::UiBold, t.type("caption")),
                                        nameW);
+                    c.fillRound({textX + drawn + 2, r.y + 2, modW + 4, Lanes::kNameBar - 4}, 3,
+                                t.color("panel"));
                     c.text({textX + drawn + 4, r.y, modW + 1, Lanes::kNameBar}, modMark.mark,
-                           ui::Font::UiBold, t.type("caption"), t.color(markInk).withAlpha(alpha),
+                           ui::Font::UiBold, t.type("caption"), t.color(markInk),
                            ui::kLeft | ui::kMiddle);
                 }
                 // A badge when the item carries more than one take.
@@ -168,9 +182,8 @@ class LaneLabels : public ui::Node {
                 }
                 // A padlock for locked items.
                 if (item->locked && barShown) {
-                    const ui::Color ink = t.color("ink-quiet");
-                    c.strokeRect({r.x + 6, r.y + 6, 5, 6}, ink, 1.0f);
-                    c.fillRect({r.x + 4, r.y + 12, 9, 7}, ink);
+                    ui::drawIcon(c, ui::Icon::Lock, {r.x + 4, r.y, 15, Lanes::kNameBar}, labelInk,
+                                 14);
                 }
                 // Each take lane names its take (the heard one brighter).
                 if (Lanes::showsTakeLanes(full, item->takes.size()))
@@ -182,16 +195,21 @@ class LaneLabels : public ui::Node {
                         std::string label =
                             tk && !tk->name.empty() ? tk->name : "Take " + std::to_string(k + 1);
                         const bool heard = item->activeTake == item->takes[k];
-                        c.text({textX, lane.y + 1, textW + 22, 13}, label, ui::Font::Ui,
-                               t.type("caption"),
-                               t.color(heard ? "ink" : "ink-quiet").withAlpha(alpha));
+                        const float labelW = std::min(
+                            r.w - 10, c.textWidth(label, ui::Font::Ui, t.type("caption")) + 9);
+                        if (labelW < 16) continue;
+                        const ui::Rect tag{r.x + 3, lane.y + 1, labelW, 14};
+                        c.fillRound(tag, t.radius("s"),
+                                    style.title.withAlpha(heard ? 0.96f : 0.77f));
+                        c.text({tag.x + 4, tag.y, tag.w - 6, tag.h}, label, ui::Font::Ui,
+                               t.type("caption"), labelInk.withAlpha(heard ? 1.f : 0.72f));
                     }
                 if (take) {
                     const double start = model::itemSpan(s, *item).startSec;
                     auto tick = [&](double local, bool solid) {
                         const float x = lanes_.xAt(start + local);
                         if (x < r.x || x > r.right()) return;
-                        const auto color = t.color(solid ? "ink" : "ink-quiet");
+                        const auto color = style.content;
                         c.fillRect({x, r.y + 18, 1, std::max(0.f, r.h - 18)},
                                    color.withAlpha(solid ? .8f : .6f));
                         if (solid) c.fillRect({x - 3, r.y + 17, 7, 5}, color);
@@ -253,7 +271,14 @@ class LaneLabels : public ui::Node {
             for (const model::EnvPoint& pt : env.points) {
                 const float x = lanes_.xAt(s.timeMap->secondsAt(start + pt.pos));
                 if (x < x0 - 3 || x > x1 + 3) continue;
-                c.fillRect({x - 3, yOf(pt.value) - 3, 6, 6}, ink);
+                const ui::Point point{x, yOf(pt.value)};
+                if (t.design() == ui::Design::Linen) {
+                    c.fillRect({x - 3.5f, point.y - 3.5f, 7, 7}, t.color("ground"));
+                    c.strokeRect({x - 3, point.y - 3, 6, 6}, ink, 1.75f);
+                } else {
+                    c.fillCircle(point, 3.75f, t.color("ground"));
+                    c.strokeCircle(point, 3.25f, ink, 1.8f);
+                }
             }
         }
         c.restore();
@@ -350,7 +375,60 @@ ui::Rect Lanes::itemRect(std::size_t row, const model::Item& item) const {
     const ui::Rect r = rowRect(row);
     const model::ItemSpan span = model::itemSpan(layout_.session(), item);
     const float x0 = xAt(span.startSec), x1 = xAt(span.endSec);
-    return {x0, r.y + 1, std::max(1.0f, x1 - x0), r.h - 2};
+    return itemFrame(r, x0, x1);
+}
+
+const Lanes::Grid& Lanes::grid() {
+    const auto b = bounds();
+    const auto& map = layout_.session().timeMap;
+    if (gridMap_ == map && gridStart_ == view_.startSeconds && gridZoom_ == view_.pixelsPerSecond &&
+        gridX_ == b.x && gridWidth_ == b.w)
+        return grid_;
+    gridMap_ = map;
+    gridStart_ = view_.startSeconds;
+    gridZoom_ = view_.pixelsPerSecond;
+    gridX_ = b.x;
+    gridWidth_ = b.w;
+    grid_.ticks.clear();
+    grid_.stride = 1;
+    grid_.narrowest = 1e9f;
+    if (b.empty() || gridZoom_ <= 0 || !map) return grid_;
+    const auto first = std::max(1, map->barBeat(map->beatAt(std::max(0.0, gridStart_))).bar);
+    const auto last = std::max(first, map->barBeat(map->beatAt(timeAt(b.right()))).bar);
+    // Keep work proportional to the screen even if hours fit in a window.
+    // Phase is always relative to the first bar of the song.
+    while (grid_.stride < (1 << 28) &&
+           (last - first) / grid_.stride > std::max(1, static_cast<int>(b.w / 5)))
+        grid_.stride *= 2;
+    const std::int64_t start = 1 + (first - 1) / grid_.stride * grid_.stride;
+    float previous = 0;
+    for (std::int64_t n = start; n <= static_cast<std::int64_t>(last) + grid_.stride &&
+                                 n <= std::numeric_limits<int>::max();
+         n += grid_.stride) {
+        const auto bar = static_cast<int>(n);
+        const auto origin = map->beatOfBar(bar);
+        const float left = xAt(map->secondsAt(origin));
+        if (n > start) grid_.narrowest = std::min(grid_.narrowest, left - previous);
+        previous = left;
+        grid_.ticks.push_back({left, bar, 1, 0});
+        if (bar > last || grid_.stride != 1) continue;
+        const auto meter = map->meterAt(bar);
+        const double unit = 4.0 / meter.denominator;
+        for (int beat = 0; beat < meter.numerator; ++beat) {
+            const double q = origin + beat * unit;
+            const float x = beat ? xAt(map->secondsAt(q)) : left;
+            const float next = xAt(map->secondsAt(q + unit));
+            if (next < b.x || next - x < 10) continue;
+            if (x > b.right()) break;
+            if (beat) grid_.ticks.push_back({x, bar, beat + 1, 0});
+            const int steps = next - x >= 110 ? 4 : next - x >= 52 ? 2 : 1;
+            for (int k = 1; k < steps; ++k) {
+                const auto fx = xAt(map->secondsAt(q + unit * k / steps));
+                if (fx >= b.x && fx < b.right()) grid_.ticks.push_back({fx, bar, beat + 1, k});
+            }
+        }
+    }
+    return grid_;
 }
 
 void Lanes::paint(ui::Canvas& c) {
@@ -358,21 +436,39 @@ void Lanes::paint(ui::Canvas& c) {
     c.clip(bounds());
     theme_ = &c.theme();
     const ui::Theme& t = c.theme();
-    c.fillRect(bounds(), t.color("ground"));
+    const auto b = bounds();
+    c.fillRect(b, t.color("ground"));
     dimmedLaneSpans_.clear();
     for (std::size_t i = 0; i < layout_.rowCount(); ++i) {
         const ui::Rect r = rowRect(i);
-        if (r.bottom() < bounds().y) continue;
-        if (r.y > bounds().bottom()) break;
-        if (layout_.rows()[i].lane()) {
-            c.save();
-            c.clip(r);  // curve glyphs and text must stay inside their own lane
-            drawEnvelope(c, i, r);
-            c.restore();
-            continue;
-        }
-        if (i % 2) c.fillRect(r, t.color("panel").withAlpha(0.5f));
-        c.fillRect({r.x, r.bottom() - 1, r.w, 1}, t.color("rule").withAlpha(0.6f));
+        if (r.bottom() < b.y) continue;
+        if (r.y > b.bottom()) break;
+        const auto& row = layout_.rows()[i];
+        c.fillRect(r, t.color(row.lane() || row.type == model::StripType::Buss ? "ground"
+                              : i % 2                                          ? "lane-alt"
+                                                                               : "lane"));
+        c.fillRect({r.x, r.bottom() - 1, r.w, 1}, t.color("rule").withAlpha(0.68f));
+    }
+    for (const auto& tick : grid().ticks) {
+        if (tick.x < b.x || tick.x >= b.right()) continue;
+        const bool bar = tick.beat == 1 && !tick.sub;
+        const bool major = bar && (tick.bar - 1) % 4 == 0;
+        const auto line = t.color(bar ? "grid" : "grid-beat");
+        c.fillRect({std::round(tick.x), b.y, 1, b.h}, major
+                                                          ? line.toward(t.color("ink-faint"), 0.18f)
+                                                          : line.withAlpha(tick.sub ? 0.55f
+                                                                           : bar    ? 0.90f
+                                                                                    : 0.82f));
+    }
+    for (std::size_t i = 0; i < layout_.rowCount(); ++i) {
+        if (!layout_.rows()[i].lane()) continue;
+        const ui::Rect r = rowRect(i);
+        if (r.bottom() < b.y) continue;
+        if (r.y > b.bottom()) break;
+        c.save();
+        c.clip(r);
+        drawEnvelope(c, i, r);
+        c.restore();
     }
     c.restore();
 }
@@ -382,7 +478,7 @@ void Lanes::paint(ui::Canvas& c) {
 void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
     const ui::Theme& t = c.theme();
     const model::Session& s = layout_.session();
-    c.fillRect(r, t.color("ground").withAlpha(0.6f));
+    c.fillRect(r, t.color("ground").withAlpha(0.28f));
     c.fillRect({r.x, r.bottom() - 1, r.w, 1}, t.color("rule").withAlpha(0.4f));
     const TrackRow& lane = layout_.rows()[row];
     const model::Envelope* env = lane.env ? s.envelopes.find(*lane.env) : nullptr;
@@ -537,16 +633,22 @@ void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
         }
     }
     const float x0 = std::max(a.x, bounds().x), x1 = std::min(a.right(), bounds().right());
-    ui::Point prev{};
-    bool have = false;
+    // Use one connected path. Independent strokes leave seams on sharp
+    // changes of direction and cost a draw call for every sample.
+    std::vector<ui::Point> curve;
+    curve.reserve(static_cast<std::size_t>(std::max(0.f, x1 - x0) / 3) + 4);
     for (float x = x0; x <= x1 + 3; x += 3) {
         const float px = std::min(x, x1);
         const double beat = s.timeMap->beatAt(std::max(0.0, timeAt(px)));
-        const ui::Point p{px, yOf(played.valueAt(beat, fallback))};
-        if (have) c.line(prev, p, ink, 1.5f);
-        prev = p;
-        have = true;
+        curve.push_back({px, yOf(played.valueAt(beat, fallback))});
         if (px >= x1) break;
+    }
+    if (curve.size() > 1) {
+        curve.push_back({x1, r.bottom() - 1});
+        curve.push_back({x0, r.bottom() - 1});
+        c.fillPath(curve, ink.withAlpha(env->active ? 0.11f : 0.04f));
+        curve.resize(curve.size() - 2);
+        c.strokePath(curve, ink, 1.6f, false);
     }
     for (const model::EnvPoint& pt : env->points) {
         const float x = xAt(s.timeMap->secondsAt(pt.pos));
@@ -555,7 +657,14 @@ void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
                 return pt.pos > span.first && pt.pos < span.second;
             }))
             continue;  // under an item: not what plays
-        c.fillRect({x - 3, yOf(pt.value) - 3, 6, 6}, ink);
+        const ui::Point point{x, yOf(pt.value)};
+        if (t.design() == ui::Design::Linen) {
+            c.fillRect({x - 3.5f, point.y - 3.5f, 7, 7}, t.color("ground"));
+            c.strokeRect({x - 3, point.y - 3, 6, 6}, ink, 1.75f);
+        } else {
+            c.fillCircle(point, 3.75f, t.color("ground"));
+            c.strokeCircle(point, 3.25f, ink, 1.8f);
+        }
     }
     dimSilent();
     if (titleRoom > 0)
@@ -565,17 +674,17 @@ void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
 }
 
 bool Lanes::showsTakeLanes(const ui::Rect& item, std::size_t takes) {
-    return takes >= 2 && (item.h - 17.0f) / static_cast<float>(takes) >= 14.0f;
+    return takes >= 2 && (item.h - kNameBar - 2) / static_cast<float>(takes) >= 14.0f;
 }
 
 ui::Rect Lanes::takeLaneRect(const ui::Rect& item, std::size_t takes, std::size_t index) {
     const float h =
-        std::max(0.0f, item.h - 17.0f) / static_cast<float>(std::max<std::size_t>(1, takes));
-    return {item.x, item.y + 15.0f + h * static_cast<float>(index), item.w, h};
+        std::max(0.0f, item.h - kNameBar - 2) / static_cast<float>(std::max<std::size_t>(1, takes));
+    return {item.x, item.y + kNameBar + h * static_cast<float>(index), item.w, h};
 }
 
 ui::Rect Lanes::takeEnvArea(const ui::Rect& item) {
-    return {item.x, item.y + 16, item.w, std::max(1.0f, item.h - 19)};
+    return {item.x, item.y + kNameBar + 1, item.w, std::max(1.0f, item.h - kNameBar - 4)};
 }
 
 ui::Rect Lanes::fadeArea(const ui::Rect& item) {
@@ -597,10 +706,7 @@ ui::Color Lanes::trackColor(const ui::Theme& theme, const model::Track* track,
 }
 
 ui::Color Lanes::noteColor(const ui::Theme& theme, ui::Color item) {
-    const ui::Color ink = theme.color("ink");
-    const float k = 0.45f;
-    return {item.r + (ink.r - item.r) * k, item.g + (ink.g - item.g) * k,
-            item.b + (ink.b - item.b) * k, item.a};
+    return ui::clipStyle(theme, item).content;
 }
 
 std::string Lanes::itemLabel(const model::Session& session, const model::Item& item) {
@@ -681,7 +787,7 @@ void Lanes::paintGl(const ui::GlFrame& frame) {
     stats_ = {};
     const ui::Rect clip = frame.clip.intersect(bounds());
     const double t0 = timeAt(clip.x), t1 = timeAt(clip.right());
-    const std::uint32_t noteBorder = ui::packRgba(t.color("ground").withAlpha(0.7f));
+    constexpr std::uint32_t noteBorder = 0;
     for (std::size_t i = 0; i < layout_.rowCount(); ++i) {
         const ui::Rect row = rowRect(i);
         if (row.bottom() <= clip.y) continue;
@@ -700,17 +806,14 @@ void Lanes::paintGl(const ui::GlFrame& frame) {
             const bool dim = item->mute || (owner && owner->laneMute) ||
                              layout_.heldTracks.contains(item->track);
             const ui::Color type = itemColor(t, *item, rowTrack, layout_.rows()[i].type);
-            const std::uint32_t note = ui::packRgba(noteColor(t, type));
-            const std::uint32_t body = ui::packRgba(type.withAlpha(dim ? 0.10f : 0.24f));
-            const std::uint32_t edge = ui::packRgba(type.withAlpha(dim ? 0.35f : 0.8f));
-            const std::uint32_t wave = ui::packRgba(t.color("ink").withAlpha(dim ? 0.3f : 0.8f));
-            const ui::Rect r = itemRect(i, *item);
-            bodies_->add(r, body, edge);
-            // The name bar: the same colour again, so the label sits on a
-            // band about twice as strong as the body.
-            if (hasNameBar(r))
-                bodies_->add({r.x, r.y, r.w, kNameBar},
-                             ui::packRgba(type.withAlpha(dim ? 0.14f : 0.38f)));
+            const auto style = ui::clipStyle(t, type, dim);
+            const std::uint32_t note = ui::packRgba(style.content);
+            const std::uint32_t wave = ui::packRgba(style.content.withAlpha(dim ? 1.f : 0.92f));
+            const ui::Rect r = clipFace(itemRect(i, *item));
+            bodies_->add(r, ui::packRgba(style.face), ui::packRgba(style.rim), t.radius("clip"),
+                         hasNameBar(r) ? kNameBar : 0, ui::packRgba(style.title));
+            if (t.design() == ui::Design::Linen && r.w >= 8)
+                bodies_->add({r.x, r.y, r.w, 2}, ui::packRgba(style.rim));
             const model::Take* take = item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
             if (!take || !take->source) continue;
             if (showsTakeLanes(r, item->takes.size())) {  // every take in its lane
@@ -720,10 +823,9 @@ void Lanes::paintGl(const ui::GlFrame& frame) {
                     const ui::Rect lane = takeLaneRect(r, item->takes.size(), ti);
                     const bool heard = item->activeTake == item->takes[ti];
                     if (heard)
-                        bodies_->add(lane, ui::packRgba(type.withAlpha(0.22f)),
-                                     ui::packRgba(type.withAlpha(0.7f)));
+                        bodies_->add(lane, ui::packRgba(style.face), ui::packRgba(style.rim));
                     const std::uint32_t ink =
-                        heard ? wave : ui::packRgba(t.color("ink").withAlpha(dim ? 0.15f : 0.35f));
+                        heard ? wave : ui::packRgba(style.content.withAlpha(0.35f));
                     if (const model::MediaSource* m = s.media.find(*tk->source))
                         drawAudio(frame, lane, *item, *tk, *m, ink);
                     else if (const model::MidiSource* src = s.midi.find(*tk->source))
@@ -731,8 +833,10 @@ void Lanes::paintGl(const ui::GlFrame& frame) {
                                  heard ? std::optional<model::Id>(id) : std::nullopt);
                 }
             } else {
-                const ui::Rect inner{r.x, r.y + 15, r.w,
-                                     std::max(0.0f, r.h - 17)};  // under the label
+                const float top = hasNameBar(r) ? kNameBar + 2 : std::min(13.f, r.h * 0.52f);
+                const float pad = r.w > 10 ? 2.f : 0.f;
+                const ui::Rect inner{r.x + pad, r.y + top, r.w - 2 * pad,
+                                     std::max(0.f, r.h - top - 3)};
                 if (const model::MediaSource* m = s.media.find(*take->source))
                     drawAudio(frame, inner, *item, *take, *m, wave);
                 else if (const model::MidiSource* src = s.midi.find(*take->source))

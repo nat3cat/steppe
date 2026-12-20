@@ -330,7 +330,9 @@ void MusicPhrase::paint(ui::Canvas& c) {
     const auto b = bounds();
     const auto& theme = c.theme();
     const auto quiet = theme.color("ink-quiet");
-    c.fillRound(b, 5, theme.color("well"));
+    const auto radius = theme.radius("s");
+    c.fillRound(b, radius, theme.color("lane"));
+    c.strokeRound(b.inset(0.5f), radius, theme.color("rule"));
     if (notes_.empty() && points_.empty()) {
         c.text(b, "Notes appear here when the score is ready", ui::Font::Ui, 12, quiet,
                ui::kCenter | ui::kMiddle);
@@ -340,7 +342,7 @@ void MusicPhrase::paint(ui::Canvas& c) {
     const float x0 = b.x + kInset;
     auto title = caption(hover_);
     if (focused()) {
-        c.strokeRound(b, 5, theme.color("accent"));
+        c.strokeRound(b, radius, theme.color("accent"));
         title = "← →  Hear notes    ·    Space  As written";
         if (selected_ > 0 && wordCaption_.empty()) {
             for (std::size_t i = 0; i < notes_.size(); ++i)
@@ -357,9 +359,20 @@ void MusicPhrase::paint(ui::Canvas& c) {
     const float reserve = std::max(275.f, c.textWidth(title, ui::Font::Ui, 12) + kInset + 40.f);
     double stride = 1;
     while (beats_ / stride > std::max(1., static_cast<double>(width) / 32)) stride *= 2;
+    const float y = b.y + kTop - 4, h = b.bottom() - kBottom + 3 - y;
+    c.fillRect({b.x + 1, y - 1, b.w - 2, 1}, theme.color("rule"));
+    bool shade = false;
     for (double at = 0; at < beats_; at += stride) {
         const float x = x0 + width * static_cast<float>(at / beats_);
-        c.line({x, b.y + kTop - 4}, {x, b.bottom() - kBottom + 3}, theme.color("rule"));
+        const float w = width * static_cast<float>(std::min(beats_ - at, stride) / beats_);
+        if (shade) c.fillRect({x, y, w, h}, theme.color("lane-alt"));
+        shade = !shade;
+        if (w > 48)
+            for (int n = 1; n < 4; ++n) {
+                const float dx = std::floor(x + w * static_cast<float>(n) / 4);
+                c.fillRect({dx, y, 1, h}, theme.color("grid-beat"));
+            }
+        c.fillRect({std::floor(x), y, 1, h}, theme.color("grid"));
         if (x < b.x + b.w - reserve)
             c.text({x, b.y + 2, 36, 18}, std::to_string(static_cast<int>(at) + 1), ui::Font::Mono,
                    11, quiet);
@@ -383,8 +396,9 @@ void MusicPhrase::paint(ui::Canvas& c) {
             const auto mid = r.y + r.h / 2;
             if (end > r.right()) c.line({r.right(), mid}, {end, mid}, color.withAlpha(.8f), 2.f);
         }
-        c.fillRound(r, 2, color.withAlpha(.40f + .4f * n.level));
-        c.fillRound({r.x, r.y, std::min(5.f, r.w), r.h}, 2, color);
+        const float corner = std::min(theme.radius("clip"), r.h * 0.46f);
+        c.fillRound(r, corner, color.withAlpha(.54f + .39f * n.level));
+        c.fillRound({r.x, r.y, std::min(4.f, r.w), r.h}, corner, color);
         if ((n.line && line_ == n.line) || !n.line || i == hover_) c.strokeRound(r, 2, color);
     }
     // Outside the bar and over its neighbours: a line's highlight is on the edge.
@@ -397,7 +411,7 @@ void MusicPhrase::paint(ui::Canvas& c) {
             c.strokeRound({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, 4,
                           theme.color(here ? "ink" : "accent"), 1.5f);
         }
-    if (waiting_) c.fillRound(b, 5, theme.color("well").withAlpha(.34f));
+    if (waiting_) c.fillRound(b, radius, theme.color("well").withAlpha(.34f));
     if (head_ >= 0 && head_ < beats_) {
         const float x = x0 + width * static_cast<float>(head_ / beats_);
         c.line({x, b.y + kTop - 4}, {x, b.bottom() - 7}, theme.color("ink"), 1.5f);

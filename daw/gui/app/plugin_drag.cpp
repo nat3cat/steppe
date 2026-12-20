@@ -2,9 +2,11 @@
 // Copyright (c) 2026 Supple Audio
 #include "plugin_drag.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "supple/ui/canvas.h"
+#include "supple/ui/design.h"
 #include "supple/ui/theme.h"
 
 namespace supple::gui {
@@ -26,19 +28,36 @@ class Ghost : public ui::Node {
         const PluginDrag::View& d = *view_;
         if (!d.active) return;
         const ui::Theme& t = c.theme();
-        const ui::Color accent = t.color("focus");
+        const auto accent = t.color("accent");
         const std::optional<ui::Rect> mark = d.target ? d.target->rect : d.place;
-        if (mark) {
-            c.fillRect(*mark, accent.withAlpha(0.18f));
-            c.strokeRect(mark->inset(1), accent, 2);
+        const float radius = t.radius("s");
+        if (mark && !mark->empty()) {
+            c.fillRound(*mark, radius, accent.withAlpha(.11f));
+            if (mark->w > 3 && mark->h > 3)
+                c.strokeRound(mark->inset(1), radius, accent, 1.7f);
+            else
+                c.fillRect(*mark, accent);
         }
+        const auto area = bounds().inset(6);
+        if (area.w < 40 || area.h < 30) return;
         const float size = t.type("small");
-        const float w = c.textWidth(d.label, ui::Font::UiBold, size) + 16;
-        const ui::Rect chip{d.pos.x + 12, d.pos.y + 10, w, 22};
-        c.fillRound(chip, t.radius("s"), t.color("raised"));
-        c.strokeRound(chip, t.radius("s"), mark ? accent : t.color("rule"));
-        c.text(chip, d.label, ui::Font::UiBold, size, mark ? t.color("ink") : t.color("ink-quiet"),
-               ui::kCenter | ui::kMiddle);
+        const float width =
+            std::min({area.w, 326.f, c.textWidth(d.label, ui::Font::UiBold, size) + 45});
+        float x = d.pos.x + 14;
+        float y = d.pos.y + 14;
+        if (x + width > area.right()) x = d.pos.x - width - 12;
+        if (y + 30 > area.bottom()) y = d.pos.y - 42;
+        const ui::Rect chip{std::clamp(x, area.x, std::max(area.x, area.right() - width)),
+                            std::clamp(y, area.y, area.bottom() - 30), width, 30};
+        const auto face = mark ? accent : t.color("raised");
+        const auto ink = mark ? t.on(accent) : t.color("ink-quiet");
+        c.fillRound({chip.x, chip.y + 2, chip.w, chip.h + 1}, radius + 1,
+                    t.color("well").withAlpha(.8f));
+        c.fillRound(chip, radius, face);
+        if (!mark) c.strokeRound(chip, radius, t.color("rule"));
+        ui::drawIcon(c, mark ? ui::Icon::Plus : ui::Icon::Layers, {chip.x + 8, chip.y, 18, chip.h},
+                     ink, 16);
+        c.text({chip.x + 31, chip.y, chip.w - 40, chip.h}, d.label, ui::Font::UiBold, size, ink);
     }
     std::string valueText() const override { return view_->label; }
 

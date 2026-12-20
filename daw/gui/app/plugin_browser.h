@@ -74,7 +74,7 @@ class PluginBrowser {
     const std::filesystem::path& favouritesFile() const { return favouritesFile_; }
     // The action the browser adds through (set by open()).
     const std::function<void(const std::string&)>& onAdd() const { return onAdd_; }
-    // The composed text of a row — exactly what paintRow draws, so tests can
+    // The composed text of a row, including its favourite and kind, so tests can
     // read a row without pixels. `name` follows a stock plugin's with what it
     // is ("Ghyll (reverb)"); `vendor` is "stock", the vendor, or "shadowed"
     // for a copy an earlier path entry wins over; `format` is "VST3" for one,
@@ -112,6 +112,10 @@ class PluginBrowser {
     std::vector<std::string> shown_;  // ids, in display order (tests)
     std::function<void(const std::string&)> onAdd_;
 
+    enum class Filter { All, Instruments, Effects, Favourites };
+    Filter filter_ = Filter::All;
+    ui::Label* count_ = nullptr;
+    ui::Button* favourite_ = nullptr;
     ui::Node* page_ = nullptr;
     ui::TextField* search_ = nullptr;
     ui::List* list_ = nullptr;

@@ -13,6 +13,7 @@
 #include <numbers>
 
 #include "rack_labels.h"
+#include "supple/ui/design.h"
 #include "supple/ui/root.h"
 
 namespace supple::gui {
@@ -23,7 +24,6 @@ using rack::PanelItem;
 using Kind = PanelItem::Kind;
 
 constexpr float kPi = std::numbers::pi_v<float>;
-constexpr float kRadius = 4;            // a module's corners
 constexpr float kArc0 = 0.75f * kPi;    // a knob's travel: from bottom left...
 constexpr float kArcSpan = 1.5f * kPi;  // ...270 degrees clockwise
 constexpr float kJackR = static_cast<float>(rack::kJackSize) / 2;
@@ -603,9 +603,22 @@ void RackSpace::paintItem(ui::Canvas& c, const RackScene::Module& m, const Panel
         const double level = jackLevel(m, item);
         if (level > 0.02)
             c.fillCircle(centre, kJackR + 3.5f, sig.withAlpha(static_cast<float>(0.32 * level)));
-        c.fillCircle(centre, kJackR, mix(sig, face, 0.25f));
-        c.fillCircle(centre, kJackR - 2.5f, mix(face, ink, 0.16f));
-        c.fillCircle(centre, kJackR - 5.5f, t.color("jack-hole"));
+        // Outputs get a solid collar, inputs an open ring. This remains legible
+        // even when a patch uses a custom cable colour.
+        const bool paper = t.design() == ui::Design::Linen;
+        c.fillCircle(centre, kJackR + 0.75f, t.color("rail"));
+        c.fillCircle(centre, kJackR, output ? sig : face);
+        if (!output) c.strokeCircle(centre, kJackR - 1, sig, 1.8f);
+        c.fillCircle(centre, kJackR - 3, paper ? t.color("module-well") : t.color("module-title"));
+        c.fillCircle(centre, kJackR - 4.3f, t.color("jack-hole"));
+        if (t.design() == ui::Design::Slate)
+            c.strokeArc(centre, kJackR - 3.3f, 0.3f, kPi - 0.3f, t.color("white").withAlpha(0.26f),
+                        0.85f);
+        if (t.design() == ui::Design::Ochre) {
+            c.strokeArc(centre, kJackR - 3.4f, 0.18f, kPi - 0.18f, t.color("cap"), 1.25f);
+            c.strokeArc(centre, kJackR - 3.4f, kPi + 0.18f, 2 * kPi - 0.18f, t.color("rail"),
+                        1.25f);
+        }
         if (level > 0.02)
             c.fillCircle(centre, kJackR - 7.5f, sig.withAlpha(static_cast<float>(0.9 * level)));
         // While a cable is drawn, the jacks it may end on answer.
@@ -657,14 +670,31 @@ void RackSpace::paintItem(ui::Canvas& c, const RackScene::Module& m, const Panel
                                   centre.y + std::sin(as) * (r + 2.5f)},
                                  0.9f, quiet);
                 }
-            const float cap = r - track - 2.5f;
-            c.fillCircle({centre.x, centre.y + 0.8f}, cap + 0.6f,
-                         t.color("jack-hole").withAlpha(0.35f));
-            c.fillCircle(centre, cap, mix(face, ink, 0.12f));
-            c.strokeCircle(centre, cap, mix(face, ink, 0.22f), 1);
-            c.line({centre.x + std::cos(a) * cap * 0.15f, centre.y + std::sin(a) * cap * 0.15f},
-                   {centre.x + std::cos(a) * (cap - 1.0f), centre.y + std::sin(a) * (cap - 1.0f)},
-                   ink, std::max(1.6f, r * 0.09f));
+            const float cap = std::max(1.f, r - track - 2.4f);
+            const bool paper = t.design() == ui::Design::Linen;
+            ui::drawDialCap(c, centre, cap, showValue);
+            if (t.design() == ui::Design::Ochre && r >= 12 && (steps < 2 || steps > 16)) {
+                for (int tick = 0; tick <= 8; ++tick) {
+                    const float angle = kArc0 + kArcSpan * static_cast<float>(tick) / 8;
+                    auto at = [&](float d) {
+                        return ui::Point{centre.x + d * std::cos(angle),
+                                         centre.y + d * std::sin(angle)};
+                    };
+                    c.line(at(r + 0.8f), at(r + (tick % 4 == 0 ? 3.3f : 2.2f)),
+                           tick % 4 == 0 ? ink : quiet);
+                }
+            }
+            const ui::Point direction{std::cos(a), std::sin(a)};
+            const auto pointer = paper ? face : t.design() == ui::Design::Ion ? accent : ink;
+            if (t.design() == ui::Design::Ion)
+                c.fillCircle(
+                    {centre.x + direction.x * (cap - 2.5f), centre.y + direction.y * (cap - 2.5f)},
+                    std::min(2.2f, cap / 3), pointer);
+            else
+                c.line(
+                    {centre.x + direction.x * cap * 0.24f, centre.y + direction.y * cap * 0.24f},
+                    {centre.x + direction.x * (cap - 0.7f), centre.y + direction.y * (cap - 0.7f)},
+                    pointer, std::max(1.6f, r * 0.11f));
             // Modulation: the range the cables' amounts span, faint, and the
             // value they make now, bright.
             const auto cables = scene_.cablesAt(endOf(m, item), false);
@@ -695,15 +725,17 @@ void RackSpace::paintItem(ui::Canvas& c, const RackScene::Module& m, const Panel
         case Kind::Toggle: {
             const ui::Rect r = rectOf(m, item);
             const bool on = v >= 0.5;
-            c.fillRound(r, 3, on ? accent : t.color("module-title"));
-            if (!on) c.strokeRound(r, 3, t.color("rule"));
-            if (words())
-                fitLines(c, r.inset(2), p.name, ui::Font::UiBold, kLabel, on ? face : quiet);
+            const auto foreground =
+                ui::drawKey(c, r,
+                            {.hot = hot,
+                             .down = dragging,
+                             .active = on ? std::optional(accent) : std::nullopt});
+            if (words()) fitLines(c, r.inset(2), p.name, ui::Font::UiBold, kLabel, foreground);
             break;
         }
         case Kind::Choice: {
             const ui::Rect r = rectOf(m, item);
-            c.fillRound(r, 3, well);
+            ui::drawField(c, r, dragging, hot, true);
             if (words())
                 fitText(c, {r.x + 4, r.y, r.w - 14, r.h}, paramText(p, v), ui::Font::Ui, 9.5f, ink,
                         ui::kLeft | ui::kMiddle);
@@ -802,26 +834,55 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
     const ui::Theme& t = c.theme();
     NVGcontext* vg = c.vg();
     const ui::Rect r = m.rect();
-    const bool dark = t.color("ground").r < 0.5f;
-    // A soft shadow lifts the panel off the space.
-    nvgBeginPath(vg);
-    nvgRect(vg, r.x - 12, r.y - 8, r.w + 24, r.h + 24);
-    nvgFillPaint(vg, nvgBoxGradient(vg, r.x, r.y + 3, r.w, r.h, kRadius + 2, 12,
-                                    nvgRGBAf(0, 0, 0, dark ? 0.45f : 0.16f), nvgRGBAf(0, 0, 0, 0)));
-    nvgFill(vg);
-
-    const ui::Color face = t.color("module"), plate = t.color("module-title");
-    c.fillRound(r, kRadius, face);
+    const bool paper = t.design() == ui::Design::Linen;
+    const bool ion = t.design() == ui::Design::Ion;
+    const float radius = t.radius("s");
+    if (paper) {
+        c.fillRound({r.x + 2.5f, r.y + 3, r.w, r.h}, radius, t.color("ink").withAlpha(0.17f));
+    } else {
+        nvgBeginPath(vg);
+        nvgRect(vg, r.x - 12, r.y - 8, r.w + 24, r.h + 24);
+        nvgFillPaint(vg,
+                     nvgBoxGradient(vg, r.x, r.y + 4, r.w, r.h, radius + 2, 12,
+                                    nvg(t.color("shadow").withAlpha(0.66f)), nvgRGBAf(0, 0, 0, 0)));
+        nvgFill(vg);
+    }
+    // The first port identifies the signal on the title rail, even when a
+    // module is turned down or disconnected. The port rings retain each type.
+    const auto category = [&] {
+        if (!m.type) return t.color("meter-clip");
+        if (m.bypass || m.mark == FxAttention::Mark::Disabled) return t.color("ink-faint");
+        if (!m.type->outputs().empty()) return t.color(signalToken(m.type->output(0).signal));
+        if (!m.type->inputs().empty()) return t.color(signalToken(m.type->input(0).signal));
+        return t.color("accent");
+    }();
+    const auto face = t.color("module");
+    const auto plate = t.color("module-title")
+                           .toward(category, paper ? 0.09f
+                                             : ion ? 0.24f
+                                                   : 0.13f);
+    c.fillRound(r, radius, face);
     const float head = m.plugin ? 58.0f : static_cast<float>(rack::kTitleHeight);
     c.save();
     c.clip({r.x, r.y, r.w, head});
-    c.fillRound(r, kRadius, plate);
+    if (t.design() == ui::Design::Ochre) {
+        c.gradient({r.x, r.y, r.w, head + radius}, radius, plate.toward(t.color("cap"), 0.10f),
+                   plate.toward(t.color("rail"), 0.32f));
+        c.fillRect({r.x + radius, r.y + 1, r.w - 2 * radius, 1}, t.color("cap").withAlpha(0.37f));
+    } else
+        c.fillRound(r, radius, plate);
     c.restore();
-    c.fillRect({r.x, r.y + head - 0.5f, r.w, 1}, t.color("rule").withAlpha(0.7f));
+    c.fillRect({r.x + 1, r.y + head - 1, r.w - 2, 1}, t.color("rule"));
+    if (!m.plugin) {
+        if (paper)
+            c.fillRect({r.x + 1, r.y + 1, r.w - 2, 2}, category);
+        else
+            c.fillRound({r.x + 3.5f, r.y + head / 2 - 4.5f, 2.5f, 9}, 1.25f, category);
+    }
     // A failed effect passes dry audio, so its jacks keep their signal colour.
     const bool marked = m.mark != FxAttention::Mark::None;
     if (marked)
-        c.fillRect({r.x, r.y + kRadius, 2.0f, r.h - 2 * kRadius},
+        c.fillRect({r.x, r.y + radius, 2.0f, r.h - 2 * radius},
                    t.color(m.mark == FxAttention::Mark::Failed ? "meter-clip" : "meter-hot"));
     const ui::Color ink =
         t.color(m.bypass || m.mark == FxAttention::Mark::Disabled ? "ink-faint" : "ink");
@@ -838,7 +899,7 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
         // A cable over it: a drop picks one of its plug-in's parameters.
         if (drag_.kind == Drag::Kind::Cable && drag_.fromOutput && pointer_ &&
             r.contains(toSpace(*pointer_))) {
-            c.strokeRound({r.x - 1.5f, r.y - 1.5f, r.w + 3, r.h + 3}, kRadius + 1.5f,
+            c.strokeRound({r.x - 1.5f, r.y - 1.5f, r.w + 3, r.h + 3}, radius + 1.5f,
                           t.color("accent"), 1.5f);
             c.fillRect({r.x + 1, r.y + 31, r.w - 2, 16}, plate);
             c.text({r.x + 6, r.y + 32, r.w - 12, 14}, "Drop to modulate a parameter", ui::Font::Ui,
@@ -850,9 +911,9 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
         c.strokeRound(w, 1.5f, mark, 1.2f);
         c.fillRect({w.x, w.y, w.w, 2.2f}, mark);
     } else {
-        std::string title = m.title;
         if (words())
-            fitText(c, {r.x + 7, r.y, r.w - 14, head}, title, ui::Font::UiBold, kTitleFont, ink,
+            fitText(c, {r.x + 7, r.y + 0.5f, r.w - 14, head}, m.title,
+                    ion ? ui::Font::MonoBold : ui::Font::UiBold, kTitleFont, ink,
                     ui::kCenter | ui::kMiddle);
     }
     // The module's own drawing, under its controls.
@@ -896,16 +957,19 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
     if (m.bypass) {
         c.save();
         c.clip({r.x, r.y + head, r.w, r.h - head});
-        c.fillRound(r, kRadius, face.withAlpha(0.6f));
+        c.fillRound(r, radius, face.withAlpha(0.6f));
         c.restore();
         c.text({r.x + 6, r.y + head + 2, r.w - 12, 12}, "Bypassed", ui::Font::UiBold, 8.5f,
                t.color("ink-quiet"), ui::kCenter | ui::kMiddle);
     }
-    c.strokeRound({r.x + 0.5f, r.y + 0.5f, r.w - 1, r.h - 1}, kRadius,
-                  !m.type ? t.color("meter-clip").withAlpha(0.7f) : t.color("rule"), 1);
+    c.strokeRound({r.x + 0.5f, r.y + 0.5f, r.w - 1, r.h - 1}, radius,
+                  !m.type ? t.color("meter-clip").withAlpha(0.7f)
+                  : hot   ? category
+                          : t.color("key-edge"),
+                  1);
     if (selected) {
         const float w = static_cast<float>(2.0 / view_.zoom);
-        c.strokeRound({r.x - w, r.y - w, r.w + 2 * w, r.h + 2 * w}, kRadius + w, t.color("focus"),
+        c.strokeRound({r.x - w, r.y - w, r.w + 2 * w, r.h + 2 * w}, radius + w, t.color("focus"),
                       w);
     }
     // An Out module's channel hangs under it, as a tag.
@@ -1046,16 +1110,29 @@ void RackSpace::paintCables(ui::Canvas& c) const {
         nvgStrokeWidth(vg, width);
         nvgStrokeColor(vg, nvg(col.withAlpha(alpha)));
         nvgStroke(vg);
-        // A highlight along the top makes it read as a cord.
-        nvgStrokeWidth(vg, std::max(0.8f, width * 0.28f));
-        nvgStrokeColor(vg, nvg(mix(col, {1, 1, 1, 1}, 0.45f).withAlpha(0.55f * alpha)));
-        nvgStroke(vg);
+        if (t.design() == ui::Design::Slate || t.design() == ui::Design::Ochre) {
+            nvgStrokeWidth(vg, std::max(0.8f, width * 0.32f));
+            nvgStrokeColor(vg, nvg(col.toward(t.color("white"), 0.4f).withAlpha(0.55f * alpha)));
+            nvgStroke(vg);
+        } else if (t.design() == ui::Design::Ion) {
+            nvgStrokeWidth(vg, width + 4);
+            nvgStrokeColor(vg, nvg(col.withAlpha(0.15f * alpha)));
+            nvgStroke(vg);
+        }
     };
     auto plug = [&](ui::Point p, ui::Color col, float alpha, bool small) {
         const float r = small ? 3.5f : kJackR - 3.0f;
         c.fillCircle(p, r + 1.2f, mix(col, {0, 0, 0, 1}, 0.55f).withAlpha(alpha));
         c.fillCircle(p, r, col.withAlpha(alpha));
-        c.fillCircle(p, r * 0.45f, mix(col, {0, 0, 0, 1}, 0.35f).withAlpha(alpha));
+        c.fillCircle(p, r * 0.61f, col.toward(t.color("jack-hole"), 0.82f).withAlpha(alpha));
+        if (!small) {
+            if (t.design() == ui::Design::Ochre) {
+                c.strokeCircle(p, r * 0.68f, t.color("cap").withAlpha(0.83f * alpha), 1.15f);
+                c.strokeArc(p, r - 0.5f, 1.14f * kPi, 1.70f * kPi,
+                            t.color("white").withAlpha(alpha * 0.70f), 0.95f);
+            }
+            c.fillCircle(p, r * 0.27f, col.withAlpha(alpha));
+        }
     };
     // A cable carrying signal glows around its cord, as strong as its
     // source's output (a pitch, always there, only faintly).
@@ -1150,12 +1227,41 @@ void RackSpace::paintCables(ui::Canvas& c) const {
     }
 }
 
+// Keep the grid in patch coordinates. At small zoom factors show just the
+// coarser subdivisions so work is bounded by the visible pixel count.
+static void patchGrid(ui::Canvas& c, ui::Rect b, double x, double y, double zoom) {
+    const auto& t = c.theme();
+    const bool paper = t.design() == ui::Design::Linen;
+    double spacing = 24 * zoom;
+    if (!(spacing > 0) || !std::isfinite(spacing)) return;
+    while (spacing < 19) spacing *= 2;
+    const float step = static_cast<float>(spacing);
+    const float startX = b.x - static_cast<float>(std::fmod(x * zoom, spacing));
+    const float startY = b.y - static_cast<float>(std::fmod(y * zoom, spacing));
+    auto* vg = c.vg();
+    nvgBeginPath(vg);
+    const bool cross = t.design() == ui::Design::Ion;
+    for (float sy = startY; sy < b.bottom(); sy += step) {
+        for (float sx = startX; sx < b.right(); sx += step) {
+            const float cx = std::floor(sx) + 0.5f, cy = std::floor(sy) + 0.5f;
+            if (cross) {
+                nvgRect(vg, cx - 2.5f, cy - 0.5f, 5, 1);
+                nvgRect(vg, cx - 0.5f, cy - 2.5f, 1, 5);
+            } else
+                nvgRect(vg, cx - 0.9f, cy - 0.9f, 1.8f, 1.8f);
+        }
+    }
+    nvgFillColor(vg, nvg(t.color("ink-faint").withAlpha(cross ? 0.18f : paper ? 0.34f : 0.25f)));
+    nvgFill(vg);
+}
+
 void RackSpace::paint(ui::Canvas& c) {
     const ui::Theme& t = c.theme();
     const ui::Rect b = bounds();
     c.fillRect(b, t.color("ground"));
     c.save();
     c.clip(b);
+    patchGrid(c, b, view_.x, view_.y, view_.zoom);
     NVGcontext* vg = c.vg();
     nvgSave(vg);
     nvgTranslate(vg, static_cast<float>(D(b.x) - view_.x * view_.zoom),
@@ -1193,42 +1299,55 @@ void RackSpace::paint(ui::Canvas& c) {
         c.text(g.inset(4), dropName_, ui::Font::UiBold, 11, t.color("ink"),
                ui::kCenter | ui::kMiddle);
     }
-    if (scene_.modules.empty() && !emptyText_.empty())
-        c.text({b.x, b.y + b.h / 2 - 10, b.w, 20}, emptyText_, ui::Font::Ui, t.type("small"),
-               t.color("ink-faint"), ui::kCenter | ui::kMiddle);
     startLinks_[0] = startLinks_[1] = {};
-    if (startHint_ && drag_.kind == Drag::Kind::None) {
-        // Under the rack's Outs and Ins in view, else in the middle.
-        float y = b.y + b.h / 2;
-        float under = -1;
-        for (const auto& m : scene_.modules) {
-            const ui::Rect r = m.rect();
-            if (seen.intersect(r).empty()) continue;
-            under = std::max(under, toWindow({r.x, r.bottom()}).y);
+    if (startHint_ && drag_.kind == Drag::Kind::None && b.w >= 164) {
+        const bool empty = scene_.modules.empty();
+        const bool stack = b.w < 328;
+        const float mid = b.x + b.w / 2;
+        const float height = stack ? 80.f : 36.f;
+        float y = b.y + (b.h - height) / 2;
+        if (empty && !emptyText_.empty() && b.h > height + 172) {
+            y += 66;
+            // A pair of patched sockets in the blank workspace.
+            const ui::Point a{mid - 33, y - 130}, z{mid + 33, y - 119};
+            const ui::Color cord = t.color("accent");
+            nvgBeginPath(vg);
+            nvgMoveTo(vg, a.x, a.y);
+            nvgBezierTo(vg, mid - 27, a.y + 46, mid + 24, z.y + 23, z.x, z.y);
+            nvgStrokeWidth(vg, 3);
+            nvgStrokeColor(vg, nvg(cord));
+            nvgStroke(vg);
+            for (ui::Point p : {a, z}) {
+                c.fillCircle(p, 11, t.color("raised"));
+                c.strokeCircle(p, 10, cord, 1.5f);
+                c.fillCircle(p, 5, cord);
+            }
+            c.text({b.x, y - 85, b.w, 35}, "Build a rack", ui::titleFace(t.design()),
+                   t.type("display"), t.color("ink"), ui::kCenter | ui::kMiddle);
+            c.text({b.x + 10, y - 47, b.w - 20, 20}, emptyText_, ui::Font::Ui, t.type("small"),
+                   t.color("ink-quiet"), ui::kCenter | ui::kMiddle);
+        } else {
+            for (const auto& m : scene_.modules) {
+                const ui::Rect r = m.rect();
+                if (!seen.intersect(r).empty()) y = std::max(y, toWindow({r.x, r.bottom()}).y + 34);
+            }
         }
-        if (under >= 0) y = under + 40;
-        const float size = 12.5f;
-        const std::string a = "Add a module", mid = ", or ", z = "start from a patch";
-        const float wa = c.textWidth(a, ui::Font::Ui, size),
-                    wm = c.textWidth(mid, ui::Font::Ui, size),
-                    wz = c.textWidth(z, ui::Font::Ui, size);
-        float x = b.x + (b.w - wa - wm - wz) / 2;
-        if (y + 20 < b.bottom()) {
-            auto link = [&](int i, const std::string& text, float w) {
-                const ui::Rect r{x, y, w, 20};
-                const bool hot = startHot_ == i;
-                const ui::Color ink = hot ? t.color("ink") : t.color("ink-quiet");
-                c.text(r, text, ui::Font::Ui, size, ink, ui::kLeft | ui::kMiddle);
-                c.line({r.x, r.y + 16}, {r.right(), r.y + 16}, ink.withAlpha(hot ? 0.8f : 0.35f),
-                       1);
-                startLinks_[i] = r;
-                x += w;
+        if (y + height <= b.bottom() - 8) {
+            auto key = [&](int index, ui::Icon icon, const char* label) {
+                const float x = mid + (stack ? -76 : index == 0 ? -157 : 5);
+                const ui::Rect r{x, y + (stack && index == 1 ? 44.f : 0.f), 152, 36};
+                startLinks_[index] = r;
+                ui::KeyState state;
+                state.hot = startHot_ == index;
+                if (index == 1) state.active = t.color("accent");
+                const auto ink = ui::drawKey(c, r, state);
+                const float left = r.x + (r.w - c.textWidth(label, ui::Font::UiBold, 12) - 22) / 2;
+                ui::drawIcon(c, icon, {left, r.y, 16, r.h}, ink);
+                c.text({left + 22, r.y, r.right() - left - 22, r.h}, label, ui::Font::UiBold, 12,
+                       ink);
             };
-            link(0, a, wa);
-            c.text({x, y, wm, 20}, mid, ui::Font::Ui, size, t.color("ink-faint"),
-                   ui::kLeft | ui::kMiddle);
-            x += wm;
-            link(1, z, wz);
+            key(0, ui::Icon::Plus, "Add a module");
+            key(1, ui::Icon::Rack, "Start from patch");
         }
     }
     c.restore();

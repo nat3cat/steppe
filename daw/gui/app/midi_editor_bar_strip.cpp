@@ -236,7 +236,7 @@ void BarStrip::paint(ui::Canvas& c) {
     chordHits_.clear();
     takeHits_.clear();
     takeRow_ = {};
-    c.fillRect(whole, t.color("raised"));
+    c.fillRect(whole, t.color("chrome"));
     c.fillRect({whole.x, whole.bottom() - 1, whole.w, 1}, t.color("rule"));
     c.fillRect({area.x - 1, whole.y, 1, whole.h}, t.color("rule"));
     keyHits_.clear();
@@ -314,8 +314,8 @@ void BarStrip::paint(ui::Canvas& c) {
         const std::string text = std::to_string(bar);
         const float w = c.textWidth(text, ui::Font::Mono, size);
         if (x - lastX < lastW + kGap) continue;
-        c.fillRect({x, b.bottom() - 6, 1, 5}, t.color("ink-quiet"));
-        c.text({x + 3, b.y, w + 4, b.h - 1}, text, ui::Font::Mono, size, t.color("ink"),
+        c.fillRect({x, b.bottom() - 9, 1, 8}, t.color("ink-quiet"));
+        c.text({x + 5, b.y, w + 4, b.h - 1}, text, ui::Font::MonoBold, size, t.color("ink"),
                ui::kLeft | ui::kMiddle);
         if (x + 3 + w > area.x) labelled_.push_back(bar);
         lastX = x;

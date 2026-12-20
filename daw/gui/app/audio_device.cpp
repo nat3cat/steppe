@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "shell.h"
+#include "supple/ui/dialog.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/widgets.h"
 
@@ -598,27 +599,20 @@ void AudioDeviceDialog::build(bool reload) {
     const std::string backend = effectiveBackend(settings_);
     if (backend == "portaudio") devices(reload);
     const std::string host = hostApiName();
-    auto form = std::make_unique<ui::Node>("audio");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(600);
-    form->layout.height = ui::SizeRule::content();
-    form->layout.padding = ui::Insets::all(12);
-    form->layout.gap = 6;
-    auto& header = form->emplace<ui::Node>("audio.header");
-    header.layout.dir = ui::Layout::Dir::Row;
-    header.layout.height = ui::SizeRule::fixed(28);
-    header.layout.align = ui::Layout::Align::Center;
-    header.emplace<ui::Label>("audio.title", "Audio device", ui::Font::UiBold, "body")
-        .layout.width = ui::SizeRule::fraction();
+    auto form = std::make_unique<ui::Dialog>("audio", ui::Icon::Audio, "Audio device", 638);
+    auto& header = form->header();
+    auto& body = form->body();
     // The native devices only: JACK and the dummy list none here.
     if (backend == "portaudio")
-        header.emplace<ui::Button>("audio.refresh", "Refresh", [this] { (void)rescan(); });
-    header.emplace<ui::Button>("audio.close", "Close", [this] { root_.closePopups(); });
+        header.emplace<ui::Button>("audio.refresh", "Refresh", [this] { (void)rescan(); }).icon =
+            ui::Icon::Refresh;
+    form->addClose([this] { root_.closePopups(); });
+    body.emplace<ui::Section>("audio.connections", "Connection", ui::Icon::Cable);
 
     auto button = [&](const std::string& id, const std::string& label, const std::string& text,
                       std::function<void()> click) {
-        auto& r = row(*form, id, label);
-        auto& b = r.emplace<ui::Button>(id + ".set", text, std::move(click));
+        auto& r = row(body, id, label);
+        auto& b = r.emplace<ui::ChoiceButton>(id + ".set", text, std::move(click));
         b.layout.width = ui::SizeRule::fraction();
         b.layout.height = ui::SizeRule::fixed(26);
     };
@@ -734,6 +728,7 @@ void AudioDeviceDialog::build(bool reload) {
     const std::string automatic = backend == "jack"        ? "The graph's own rate"
                                   : backend == "portaudio" ? "The device's own rate"
                                                            : "The project's rate";
+    body.emplace<ui::Section>("audio.timing", "Timing", ui::Icon::Clock);
     button("audio.rate", "Sample rate", settings_.rate > 0 ? hz(settings_.rate) : automatic,
            [this, automatic] {
                std::vector<ui::MenuItem> items;
@@ -801,20 +796,20 @@ void AudioDeviceDialog::build(bool reload) {
         notes = {"A chosen rate switches the device's rate; the buffer is its I/O size."};
     }
     for (std::size_t i = 0; i < notes.size(); ++i)
-        note(*form, "audio.note." + std::to_string(i), notes[i]);
-    for (int i = 0; i < 3; ++i) note(*form, "audio.status." + std::to_string(i), "");
+        note(body, "audio.note." + std::to_string(i), notes[i]);
+    body.emplace<ui::Section>("audio.live", "Engine status", ui::Icon::Listen);
+    for (int i = 0; i < 3; ++i) note(body, "audio.status." + std::to_string(i), "");
 
-    auto& actions = form->emplace<ui::Node>("audio.actions");
-    actions.layout.dir = ui::Layout::Dir::Row;
-    actions.layout.height = ui::SizeRule::fixed(28);
-    actions.layout.gap = 8;
-    actions.layout.align = ui::Layout::Align::Center;
+    auto& actions = form->actions();
     actions.emplace<ui::Node>("audio.actions.space").layout.width = ui::SizeRule::fraction();
-    actions.emplace<ui::Button>("audio.restart", "Restart audio", [this] {
+    auto& restartAudio = actions.emplace<ui::Button>("audio.restart", "Restart audio", [this] {
         // restart() says the failure in lastError_, in the dialog's words.
         if (auto st = restart(); !st && onError) onError("audio device: " + lastError_);
     });
-    actions.emplace<ui::Button>("audio.stop", "Stop audio", [this] { stop(); });
+    restartAudio.primary = true;
+    restartAudio.icon = ui::Icon::Refresh;
+    actions.emplace<ui::Button>("audio.stop", "Stop audio", [this] { stop(); }).icon =
+        ui::Icon::Stop;
     root_.openPopup(std::move(form), {}, ui::Placement::Center);
     refresh();
 }

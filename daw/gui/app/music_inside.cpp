@@ -147,8 +147,9 @@ void MusicInside::Stages::paint(ui::Canvas& c) {
     const auto& theme = c.theme();
     const auto ink = theme.color("ink"), quiet = theme.color("ink-quiet"),
                accent = theme.color("accent");
-    const auto rule = theme.color("rule"), paper = theme.color("well");
-    c.fillRound(b, 5, paper);
+    const auto rule = theme.color("rule"), paper = theme.color("lane");
+    const float corner = theme.radius("s");
+    c.fillRound(b, corner, paper);
     if (rows.empty()) {
         c.text(b, message, ui::Font::Ui, 13, quiet, ui::kMiddle | ui::kCenter);
         c.restore();
@@ -156,13 +157,15 @@ void MusicInside::Stages::paint(ui::Canvas& c) {
     }
     if (wiring && current()) {
         map.paint(c, b, painted(), centre, duration(), headHere(), close, pending);
-        if (focused()) c.strokeRound(b.inset(.5f), 5, accent.withAlpha(.55f));
+        if (focused()) c.strokeRound(b.inset(.5f), corner, accent.withAlpha(.58f));
         c.restore();
         return;
     }
     using ui::Font;
     constexpr int right = ui::kMiddle | ui::kRight;
     const auto wave = axis();
+    c.fillRect({b.x, b.y, b.w, kRuler}, theme.color("deck"));
+    c.fillRect({wave.x, b.y + kRuler, wave.w, std::max(0.f, b.h - kRuler)}, theme.color("field"));
     c.text({b.x + 10, b.y, 40, kRuler}, "Line", Font::Ui, 11, quiet);
     c.text({b.x + 54, b.y, 115, kRuler}, "Signal", Font::Ui, 11, quiet);
     c.text({wave.right() + 5, b.y, 65, kRuler}, "Peak dB", Font::Ui, 11, quiet, right);
@@ -195,12 +198,14 @@ void MusicInside::Stages::paint(ui::Canvas& c) {
         const auto& s = page[i];
         const float y = b.y + kRuler + kRow * (i - top), mid = y + kRow * .5f;
         const bool chosen = i == selected;
-        const auto tone = chosen ? accent : theme.color(s.sound ? "track-teal" : "track-violet");
+        const auto tone = chosen ? accent : theme.color(s.sound ? "track-blue" : "track-violet");
         const auto text = (chosen ? accent : ink).withAlpha(opacity);
+        if (!chosen && i != hover && i % 2 != 0)
+            c.fillRect({b.x, y, b.w, kRow}, theme.color("ink").withAlpha(0.026f));
         if (chosen || i == hover)
             c.fillRect({b.x + 1, y, b.w - 2, kRow},
                        chosen ? accent.withAlpha(.105f) : ink.withAlpha(.055f));
-        if (chosen) c.fillRect({b.x, y + 2, 2, kRow - 4}, accent);
+        if (chosen) c.fillRound({b.x + 2, y + 3, 3, kRow - 6}, 1.5f, accent);
         if (s.line)
             c.text({b.x + 4, y, 30, kRow}, std::to_string(s.line), Font::Mono, 11,
                    chosen ? accent : quiet, right);
@@ -242,7 +247,7 @@ void MusicInside::Stages::paint(ui::Canvas& c) {
         const float y = b.y + kRuler + (height - size) * top / lastTop();
         c.fillRound({b.right() - 6, y, 4, size}, 2, quiet.withAlpha(.6f));
     }
-    if (focused()) c.strokeRound(b.inset(.5f), 5, accent.withAlpha(.55f));
+    if (focused()) c.strokeRound(b.inset(.5f), corner, accent.withAlpha(.58f));
     c.restore();
 }
 
@@ -450,9 +455,11 @@ bool MusicInside::Stages::key(const ui::KeyEvent& e) {
 MusicInside::MusicInside() : Node("music.trace") {
     layout.dir = Dir::Column;
     layout.gap = 5;
-    auto& header = row(*this, "music.trace.header", 26, 6);
+    auto& header = emplace<ui::CommandRow>("music.trace.header", 29);
+    header.layout.gap = 4;
     title_ = &label(header, "music.trace.title", "", true);
     title_->layout.width = SizeRule::fraction();
+    title_->layout.minWidth = 154;
     count_ = &label(header, "music.trace.count", "");
     count_->layout.width = SizeRule::content();
     back_ = &button(header, "music.trace.prev", "←", [this] { move(stages_->first - kPage); }, 28);
@@ -470,6 +477,19 @@ MusicInside::MusicInside() : Node("music.trace") {
             move(1);
         },
         104);
+    back_->symbol(ui::Icon::Previous);
+    next_->symbol(ui::Icon::Next);
+    previous_->setText("Back");
+    previous_->icon = ui::Icon::Previous;
+    wires_->icon = ui::Icon::Cable;
+    zoom_->icon = ui::Icon::ZoomIn;
+    knobs_->icon = ui::Icon::Mixer;
+    details_->icon = ui::Icon::Grid;
+    for (auto* control : {previous_, knobs_, zoom_, details_, wires_}) {
+        control->quiet = true;
+        control->layout.width = SizeRule::content();
+        header.compact(*control);
+    }
     back_->hint.name = "Previous page of signals";
     next_->hint.name = "Next page of signals";
     details_->hint.name = "Include control signals and every calculation in this strike";
@@ -504,11 +524,13 @@ MusicInside::MusicInside() : Node("music.trace") {
     };
     info_ = &label(*this, "music.trace.info", "");
     info_->layout.height = SizeRule::fixed(18);
-    auto& footer = row(*this, "music.trace.controls", 28, 6);
+    auto& footer = emplace<ui::CommandRow>("music.trace.controls", 29);
+    footer.layout.gap = 5;
     dry_ = &button(footer, "music.trace.dry", "Dry note", [this] { play(Listen::Dry); }, 88);
     dry_->hint.name = "D    The whole strike without echo or room";
     tap_ = &button(footer, "music.trace.tap", "Listen here", [this] { play(Listen::Tap); }, 108);
-    tap_->setTextColor("accent");
+    tap_->icon = ui::Icon::Listen;
+    tap_->primary = true;
     tap_->hint.name = "Space    Listen to this point at the strike's level or quieter";
     without_ =
         &button(footer, "music.trace.without", "Bypass", [this] { play(Listen::Without); }, 84);
@@ -534,13 +556,21 @@ MusicInside::MusicInside() : Node("music.trace") {
         options_[i]->layout.width = SizeRule::fraction();
     }
     use_ = &button(*choices_, "music.trace.use", "Use in draft", [this] { use(); }, 109);
-    use_->setTextColor("accent");
+    use_->primary = true;
     button(
         *choices_, "music.trace.back", "Back", [this] { leave(); }, 64)
         .hint.name = "Escape    Leave the written sound alone";
     footer.emplace<ui::Node>("music.trace.space").layout.width = SizeRule::fraction();
     line_ = &button(footer, "music.trace.line", "Source", [this] { jump(); }, 92);
     line_->hint.name = "Enter    Go to the operation in the code";
+    line_->icon = ui::Icon::Code;
+    dry_->icon = ui::Icon::Play;
+    source_->icon = ui::Icon::File;
+    change_->icon = ui::Icon::Filter;
+    for (auto* control : {source_, dry_, change_, line_, tap_}) {
+        control->layout.width = SizeRule::content();
+        footer.compact(*control);
+    }
     visible = false;
     reset();
 }
@@ -998,6 +1028,8 @@ void MusicInside::update() {
     show(*count_, !v.wiring || shaping);
     show(*details_, !v.wiring && !shaping && !reading);
     enable(*wires_, ready);
+    wires_->icon = v.wiring ? ui::Icon::Arrange : ui::Icon::Cable;
+    zoom_->icon = v.zoomSeconds > 0 ? ui::Icon::ZoomOut : ui::Icon::ZoomIn;
     wires_->setText(v.wiring ? "List" : "Wires");
     wires_->hint.name = v.wiring ? "W    Show this signal in the list"
                                  : "W    See what feeds this signal and where it goes";

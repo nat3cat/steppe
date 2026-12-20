@@ -17,10 +17,53 @@
 
 #include "midi_editor.h"
 #include "supple/ui/gl.h"
+#include "supple/ui/scroll_view.h"
+#include "supple/ui/widgets.h"
 
 namespace supple::gui::midi_editor_detail {
 
-constexpr float kKeysWidth = 46;
+constexpr float kKeysWidth = 64;
+constexpr float kCommandHeight = 46;
+
+// Room for the full title on wide docks; extra rows at smaller widths.
+// Both measurement and placement use the same visible command sequence.
+class EditorCommands : public ui::PanelBar {
+  public:
+    EditorCommands();
+    ui::Size measure(const ui::Canvas&, ui::Size available) override;
+    void arrange(const ui::Canvas&, const ui::Rect&) override;
+
+  private:
+    float place(const ui::Canvas&, const ui::Rect&, bool arrange);
+};
+class EditorTitle : public ui::Label {
+  public:
+    explicit EditorTitle(const RollState& state);
+    void describe(const std::string& name, const std::string& details, bool shared);
+    void paint(ui::Canvas&) override;
+
+  private:
+    const RollState& state_;
+    std::string name_, details_;
+};
+// The note grid and ruler stay pinned when the chosen lanes outgrow the dock.
+class LaneView final : public ui::ScrollView {
+  public:
+    explicit LaneView(ui::Node& ruler);
+    ui::Size measure(const ui::Canvas&, ui::Size room) override;
+    bool onPointer(const ui::PointerEvent&) override;
+
+  private:
+    const ui::Node& ruler_;
+};
+class EditorBody : public ui::Node {
+  public:
+    EditorBody();
+    ui::Node* notation = nullptr;
+    void arrange(const ui::Canvas&, const ui::Rect&) override;
+};
+
+void paintLane(ui::Canvas& c, const ui::Rect& area, const RollState& s, std::string_view name);
 
 // An audio clip's time ruler (gui.md §4.7): the seconds between labels at
 // `pixelsPerSecond`, the first step at least `room` pixels wide, and a
@@ -196,7 +239,7 @@ class BarStrip : public ui::Node {
     };
 
   public:
-    static constexpr float kHeight = 16, kGap = 12;
+    static constexpr float kHeight = 24, kGap = 12;
     BarStrip(const RollState& s, MidiEditor& editor, std::vector<int>& labelled,
              std::vector<std::string>& chords);
     ui::Hint hintAt(ui::Point p) const override;
@@ -417,10 +460,20 @@ class RollPlayhead : public ui::Node {
 class Panel : public ui::Node {
   public:
     explicit Panel(MidiEditor& editor);
+    // The key and chord rows and the command bar can change height on
+    // opening. Fit once, after the roll has been laid out.
+    void centrePitches(int low, int high, float preferred);
+    void arrange(const ui::Canvas&, const ui::Rect&) override;
     bool onPointer(const ui::PointerEvent& e) override;
 
   private:
     MidiEditor& editor_;
+    struct Fit {
+        int low, high;
+        float preferred;
+        double previous;
+    };
+    std::optional<Fit> fit_;
 };
 
 }  // namespace supple::gui::midi_editor_detail

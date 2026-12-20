@@ -8,6 +8,7 @@
 #include "supple/base/files.h"
 #include "supple/json/parse.h"
 #include "supple/json/write.h"
+#include "supple/ui/dialog.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
 #include "supple/ui/widgets.h"
@@ -16,32 +17,6 @@ namespace supple::gui {
 namespace {
 
 constexpr const char* kSchema = engine::kPreferencesSchema;
-
-// The dialog's column. It asks for the height its settings need; the popup
-// keeps it inside the window, and when that leaves less, the settings'
-// scroll view takes what is left under the header, which stays in place.
-class Form : public ui::Node {
-  public:
-    using Node::Node;
-    ui::ScrollView* scroll = nullptr;
-    float limit = 0;  // the most the settings may take; 0: what the window leaves
-    ui::Size measure(const ui::Canvas& c, ui::Size available) override {
-        scroll->layout.maxHeight = limit > 0 ? limit : 1e9f;
-        const ui::Size all = Node::measure(c, available);
-        const float body = std::min(scroll->measure(c, available).h, scroll->layout.maxHeight);
-        rest_ = all.h - body;  // the header, the gaps and the padding
-        return all;
-    }
-    void arrange(const ui::Canvas& c, const ui::Rect& r) override {
-        scroll->layout.maxHeight =
-            std::min(scroll->layout.maxHeight, std::max(kLeast, r.h - rest_));
-        Node::arrange(c, r);
-    }
-
-  private:
-    static constexpr float kLeast = 80;
-    float rest_ = 0;
-};
 
 Error threadLimitError() {
     return Error("preferences.audio_threads", "audio processing thread limit is out of range",
@@ -122,11 +97,11 @@ std::string monitorLabel(model::Monitor m) {
 ui::Node& row(ui::Node& form, const std::string& id, const std::string& label) {
     auto& r = form.emplace<ui::Node>(id);
     r.layout.dir = ui::Layout::Dir::Row;
-    r.layout.height = ui::SizeRule::fixed(26);
+    r.layout.height = ui::SizeRule::fixed(29);
     r.layout.gap = 8;
     r.layout.align = ui::Layout::Align::Center;
-    r.emplace<ui::Label>(id + ".label", label, ui::Font::Ui, "small", "ink-quiet").layout.width =
-        ui::SizeRule::fixed(200);
+    r.emplace<ui::Label>(id + ".label", label, ui::Font::Ui, "small", "ink").layout.width =
+        ui::SizeRule::fixed(220);
     return r;
 }
 
@@ -146,25 +121,15 @@ class RememberedScroll : public ui::ScrollView {
     }
 };
 
-class RuleLine : public ui::Node {
-  public:
-    explicit RuleLine(std::string id) : Node(std::move(id)) {
-        layout.height = ui::SizeRule::fixed(1);
-    }
-    void paint(ui::Canvas& c) override { c.fillRect(bounds(), c.theme().color("rule")); }
-};
-
-// A section's heading: its name in full ink over a rule. The row takes a
-// control at its right (Advanced's Show or Hide).
-ui::Node& section(ui::Node& form, const std::string& id, const std::string& title) {
+// Full-width section headings leave room for a trailing command.
+ui::Node& section(ui::Node& form, const std::string& id, const std::string& title,
+                  ui::Icon icon = ui::Icon::None) {
     auto& r = form.emplace<ui::Node>(id);
     r.layout.dir = ui::Layout::Dir::Row;
-    r.layout.height = ui::SizeRule::fixed(24);
-    r.layout.align = ui::Layout::Align::End;
-    auto& name = r.emplace<ui::Label>(id + ".title", title, ui::Font::UiBold, "small", "ink");
-    name.layout.width = ui::SizeRule::fraction();
-    name.layout.height = ui::SizeRule::fixed(20);
-    form.emplace<RuleLine>(id + ".rule");
+    r.layout.height = ui::SizeRule::fixed(27);
+    r.layout.gap = 6;
+    r.layout.align = ui::Layout::Align::Center;
+    r.emplace<ui::Section>(id + ".title", title, icon);
     return r;
 }
 
@@ -449,43 +414,29 @@ std::vector<std::string> PreferencesDialog::idleNotes(bool onLinux) {
 
 void PreferencesDialog::open() {
     if (root_.popupOpen()) root_.closePopups();
-    auto form = std::make_unique<Form>("prefs");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(640);
-    form->layout.height = ui::SizeRule::content();
-    form->layout.padding = ui::Insets::all(12);
-    form->layout.gap = 6;
-    auto& header = form->emplace<ui::Node>("prefs.header");
-    header.layout.dir = ui::Layout::Dir::Row;
-    header.layout.height = ui::SizeRule::fixed(28);
-    header.layout.align = ui::Layout::Align::Center;
-    header.emplace<ui::Label>("prefs.title", "Preferences", ui::Font::UiBold, "body").layout.width =
-        ui::SizeRule::fraction();
-    header.emplace<ui::Button>("prefs.close", "Close", [this] { root_.closePopups(); });
-
-    // The settings scroll when the window is too low to hold them all; the
-    // header and its Close stay in place.
-    auto& scroll = form->emplace<ui::ScrollView>("prefs.scroll");
-    scroll.layout.height = ui::SizeRule::content();
-    form->scroll = &scroll;
-    form->limit = bodyLimit;
-    ui::Node* body = &scroll.content();
-    body->layout.gap = 6;
+    auto form = std::make_unique<ui::Dialog>("prefs", ui::Icon::Settings, "Preferences", 706);
+    form->bodyLimit = bodyLimit;
+    form->addClose([this] { root_.closePopups(); });
+    auto* body = &form->body();
+    body->layout.gap = 4;
+    body->layout.padding = {20, 8, 12, 14};
     // A newer version's file was not read: say so above everything (Preferences::load).
     if (!fileNotice.empty())
         body->emplace<ui::TextBlock>("prefs.file.note", fileNotice, ui::Font::Ui, "small",
                                      "ink-quiet");
-    section(*body, "prefs.section.audio", "Audio");
+    section(*body, "prefs.section.audio", "Audio", ui::Icon::Audio);
     auto& audio = row(*body, "prefs.audio", "Audio device");
-    audio_ = &audio.emplace<ui::Button>("prefs.audio.open", "", [this] {
+    auto& device = audio.emplace<ui::ChoiceButton>("prefs.audio.open", "", [this] {
         if (onAudioDevice) onAudioDevice();
     });
+    device.indicator = ui::Icon::Next;
+    audio_ = &device;
     audio_->layout.width = ui::SizeRule::fraction();
     audio_->layout.height = ui::SizeRule::fixed(26);
 
-    section(*body, "prefs.section.recording", "Recording and import");
+    section(*body, "prefs.section.recording", "Recording and import", ui::Icon::Record);
     auto& monitor = row(*body, "prefs.monitor", "Input monitoring on new tracks");
-    monitor_ = &monitor.emplace<ui::Button>("prefs.monitor.set", "");
+    monitor_ = &monitor.emplace<ui::ChoiceButton>("prefs.monitor.set", "");
     monitor_->layout.width = ui::SizeRule::fraction();
     monitor_->layout.height = ui::SizeRule::fixed(26);
     monitor_->onClick = [this] {
@@ -503,7 +454,7 @@ void PreferencesDialog::open() {
     };
 
     auto& stack = row(*body, "prefs.stack", "Record over an item");
-    stack_ = &stack.emplace<ui::Button>("prefs.stack.set", "");
+    stack_ = &stack.emplace<ui::ChoiceButton>("prefs.stack.set", "");
     stack_->layout.width = ui::SizeRule::fraction();
     stack_->layout.height = ui::SizeRule::fixed(26);
     stack_->onClick = [this] {
@@ -524,7 +475,7 @@ void PreferencesDialog::open() {
     };
 
     auto& imports = row(*body, "prefs.imports", "Copy imported audio");
-    imports_ = &imports.emplace<ui::Button>("prefs.imports.set", "On", [this] {
+    imports_ = &imports.emplace<ui::SwitchButton>("prefs.imports.set", "On", [this] {
         if (auto result = setCopyImports(!prefs_.copyImports); !result && onError)
             onError("preferences: " + result.error().toString());
     });
@@ -536,9 +487,9 @@ void PreferencesDialog::open() {
             "small", "ink-quiet")
         .layout.height = ui::SizeRule::fixed(20);
 
-    section(*body, "prefs.section.plugins", "Plug-ins");
+    section(*body, "prefs.section.plugins", "Plug-ins", ui::Icon::Effects);
     auto& isolation = row(*body, "prefs.isolation", "Third-party plug-ins run");
-    isolation_ = &isolation.emplace<ui::Button>("prefs.isolation.set", "");
+    isolation_ = &isolation.emplace<ui::ChoiceButton>("prefs.isolation.set", "");
     isolation_->layout.width = ui::SizeRule::fraction();
     isolation_->layout.height = ui::SizeRule::fixed(26);
     isolation_->onClick = [this] {
@@ -559,12 +510,12 @@ void PreferencesDialog::open() {
             isolation_->bounds());
     };
     body->emplace<ui::Label>("prefs.isolation.note",
-                             "Applies as plug-ins load. Stock plug-ins always run in the app; a "
-                             "plug-in's own setting wins.",
+                             "Applies when loading. Individual settings take priority. Stock "
+                             "plug-ins always run in the app.",
                              ui::Font::Ui, "small", "ink-quiet")
         .layout.height = ui::SizeRule::fixed(20);
 
-    section(*body, "prefs.section.editing", "Editing");
+    section(*body, "prefs.section.editing", "Editing", ui::Icon::Shortcuts);
     auto& mouse = row(*body, "prefs.mouse", "Mouse modifiers");
     mouse
         .emplace<ui::Button>("prefs.mouse.open", "Edit mouse modifiers…", [this] { mouse_.open(); })
@@ -581,7 +532,7 @@ void PreferencesDialog::open() {
     advancedOpen_ = advancedOpen_ || prefs_.audioThreads != Preferences{}.audioThreads ||
                     prefs_.hybridScheduling != Preferences{}.hybridScheduling ||
                     prefs_.lockMemory || prefs_.preventDeepIdle;
-    auto& fold = section(*body, "prefs.section.advanced", "Advanced");
+    auto& fold = section(*body, "prefs.section.advanced", "Advanced", ui::Icon::Mixer);
     advancedToggle_ = &fold.emplace<ui::Button>("prefs.advanced.toggle", "", [this] {
         advancedOpen_ = !advancedOpen_;
         refresh();
@@ -593,7 +544,7 @@ void PreferencesDialog::open() {
     advanced.layout.gap = 6;
     advanced_ = &advanced;
     auto& threads = row(advanced, "prefs.threads", "Audio processing threads");
-    threads_ = &threads.emplace<ui::Button>("prefs.threads.set", "");
+    threads_ = &threads.emplace<ui::ChoiceButton>("prefs.threads.set", "");
     threads_->layout.width = ui::SizeRule::fraction();
     threads_->layout.height = ui::SizeRule::fixed(26);
     threads_->onClick = [this] {
@@ -613,7 +564,7 @@ void PreferencesDialog::open() {
             threads_->bounds());
     };
     auto& hybrid = row(advanced, "prefs.hybrid", "Hybrid CPU scheduling");
-    hybrid_ = &hybrid.emplace<ui::Button>("prefs.hybrid.set", "");
+    hybrid_ = &hybrid.emplace<ui::ChoiceButton>("prefs.hybrid.set", "");
     hybrid_->layout.width = ui::SizeRule::fraction();
     hybrid_->layout.height = ui::SizeRule::fixed(26);
     hybrid_->onClick = [this] {
@@ -641,7 +592,7 @@ void PreferencesDialog::open() {
     // is on, so that it can be turned off.
     if (showsLinuxOnly(onLinux, prefs_.lockMemory)) {
         auto& memory = row(advanced, "prefs.memory", "Lock memory (mlockall)");
-        memory_ = &memory.emplace<ui::Button>("prefs.memory.set", "Off", [this] {
+        memory_ = &memory.emplace<ui::SwitchButton>("prefs.memory.set", "Off", [this] {
             if (auto result = setMemoryLock(!prefs_.lockMemory); !result && onError)
                 onError("preferences: " + result.error().toString());
         });
@@ -664,7 +615,7 @@ void PreferencesDialog::open() {
 
     if (showsLinuxOnly(onLinux, prefs_.preventDeepIdle)) {
         auto& latency = row(advanced, "prefs.latency", "Keep CPUs out of deep idle");
-        latency_ = &latency.emplace<ui::Button>("prefs.latency.set", "Off", [this] {
+        latency_ = &latency.emplace<ui::SwitchButton>("prefs.latency.set", "Off", [this] {
             if (auto result = setPreventDeepIdle(!prefs_.preventDeepIdle); !result && onError)
                 onError("preferences: " + result.error().toString());
         });
@@ -748,7 +699,8 @@ void PreferencesDialog::rebuildRemembered() {
     root_.releaseWithin(remembered_);
     remembered_->clear();
     // A section like the others: its name over a rule, the count and Forget all at the right.
-    auto& head = section(*remembered_, "prefs.remembered.head", "Plug-in choices");
+    auto& head =
+        section(*remembered_, "prefs.remembered.head", "Plug-in choices", ui::Icon::Favorite);
     head.layout.gap = 8;
     head.emplace<ui::Label>("prefs.remembered.count",
                             loads.empty() ? "none"
@@ -803,7 +755,7 @@ void PreferencesDialog::rebuildRemembered() {
             {load.name.empty() ? "Unknown plug-in" : load.name, ui::Font::UiBold, "ink"}};
         if (!who.empty()) runs.push_back({"  " + who, ui::Font::Ui, "ink-quiet"});
         auto& name = line.emplace<ui::RichText>(at + ".name", std::move(runs), "small");
-        name.layout.width = ui::SizeRule::fixed(200);
+        name.layout.width = ui::SizeRule::fixed(220);
         line.emplace<ui::Label>(at + ".choice", rememberedChoice(load.mode), ui::Font::Ui, "small",
                                 "ink")
             .layout.width = ui::SizeRule::fraction();
@@ -828,9 +780,12 @@ void PreferencesDialog::refresh() {
         root_.relayout();
         root_.damageAll();
     }
-    if (advancedToggle_) advancedToggle_->setText(advancedOpen_ ? "Hide" : "Show");
-    if (latency_) latency_->setText(prefs_.preventDeepIdle ? "On" : "Off");
-    if (imports_) imports_->setText(prefs_.copyImports ? "On" : "Off");
+    if (advancedToggle_) {
+        advancedToggle_->icon = advancedOpen_ ? ui::Icon::Up : ui::Icon::Down;
+        advancedToggle_->setText(advancedOpen_ ? "Hide" : "Show");
+    }
+    if (latency_) latency_->setState(prefs_.preventDeepIdle);
+    if (imports_) imports_->setState(prefs_.copyImports);
     // The engine's own setting: an agent's record.set shows here too.
     if (stack_) stack_->setText(stackLabel(app_.stackRecordedTakes()));
     if (isolation_) isolation_->setText(isolationLabel(prefs_.pluginIsolation));
@@ -839,7 +794,7 @@ void PreferencesDialog::refresh() {
     protectionNote(
         latencyNote_, latency,
         latency.requested ? "Requested: 20 µs" : "Held while a bridged plug-in plays live: 20 µs");
-    if (memory_) memory_->setText(prefs_.lockMemory ? "On" : "Off");
+    if (memory_) memory_->setState(prefs_.lockMemory);
     protectionNote(memoryNote_, app_.memoryLockStatus(), "Locked");
     if (threads_) threads_->setText(threadLabel(prefs_.audioThreads));
     if (hybrid_) hybrid_->setText(hybridLabel(prefs_.hybridScheduling));

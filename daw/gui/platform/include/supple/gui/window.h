@@ -87,7 +87,7 @@ struct Image {
 };
 
 struct Fonts {
-    int ui = -1, uiBold = -1, mono = -1, monoBold = -1;
+    int ui = -1, uiBold = -1, mono = -1, monoBold = -1, serif = -1;
 };
 
 class Window {

@@ -19,6 +19,17 @@ namespace {
 // measures at the panel's inner width so it wraps as it paints.
 constexpr float kPanelWidth = 720, kPanelPadding = 18,
                 kPanelInner = kPanelWidth - 2 * kPanelPadding;
+class CommandBlock : public ui::TextBlock {
+  public:
+    CommandBlock(std::string id, std::string text)
+        : TextBlock(std::move(id), std::move(text), ui::Font::Mono, "small", "ink") {
+        layout.padding = ui::Insets::xy(12, 10);
+    }
+    void paint(ui::Canvas& c) override {
+        c.fillRound(bounds(), c.theme().radius("s"), c.theme().color("field"));
+        TextBlock::paint(c);
+    }
+};
 class Paragraph : public ui::TextBlock {
   public:
     using TextBlock::TextBlock;
@@ -31,7 +42,11 @@ std::string pathText(const std::filesystem::path& p) {
     return {s.begin(), s.end()};
 }
 void paragraph(ui::Node& parent, const std::string& id, const std::string& text) {
-    parent.emplace<Paragraph>(id, text, ui::Font::Ui, "small", "ink-quiet");
+    if (id == "help.agent.command" || id == "help.mcp.proxy" || id == "help.mcp.headless")
+        parent.emplace<CommandBlock>(id, text);
+    else
+        parent.emplace<Paragraph>(id, text, ui::Font::Ui, "small",
+                                  id == "help.mcp.missing" ? "meter-hot" : "ink-quiet");
 }
 ui::Node& row(ui::Node& parent, const std::string& id) {
     auto& r = parent.emplace<ui::Node>(id);
@@ -50,16 +65,18 @@ class JsonBlock : public ui::Node {
     }
     ui::Size measure(const ui::Canvas& c, ui::Size available) override {
         return {available.w, static_cast<float>(std::count(text_.begin(), text_.end(), '\n') + 1) *
-                                 c.theme().type("caption") * 1.4f};
+                                     c.theme().type("small") * 1.4f +
+                                 20};
     }
     void paint(ui::Canvas& c) override {
-        const float size = c.theme().type("caption");
-        float y = bounds().y;
+        const float size = c.theme().type("small");
+        c.fillRound(bounds(), c.theme().radius("s"), c.theme().color("field"));
+        float y = bounds().y + 10;
         std::istringstream stream(text_);
         std::string line;
         while (std::getline(stream, line)) {
-            c.text({bounds().x, y, bounds().w, size * 1.4f}, line, ui::Font::Mono, size,
-                   c.theme().color("ink-quiet"));
+            c.text({bounds().x + 12, y, bounds().w - 24, size * 1.4f}, line, ui::Font::Mono, size,
+                   c.theme().color(line.find('"') == std::string::npos ? "ink-quiet" : "ink"));
             y += size * 1.4f;
         }
     }
@@ -137,16 +154,12 @@ HelpActions::~HelpActions() {
     lifetime_->cancelled.store(true);
     if (worker_.joinable()) worker_.join();
 }
-std::unique_ptr<ui::Node> HelpActions::panel(const std::string& title) {
+std::unique_ptr<ui::Dialog> HelpActions::panel(const std::string& title) {
     ++generation_;
     root_.closePopups();
-    auto form = std::make_unique<ui::Node>("help.panel");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(kPanelWidth);
-    form->layout.height = ui::SizeRule::content();
-    form->layout.padding = ui::Insets::all(kPanelPadding);
-    form->layout.gap = 12;
-    form->emplace<ui::Label>("help.title", title, ui::Font::UiBold, "body");
+    auto form = std::make_unique<ui::Dialog>("help.panel", ui::Icon::Cable, title, kPanelWidth,
+                                             "help.title");
+    form->body().layout.gap = 10;
     return form;
 }
 void HelpActions::status(const std::string& text) {
@@ -195,9 +208,10 @@ void HelpActions::background(Work work) {
 }
 void HelpActions::notice(const std::string& title, const std::string& message, bool replace) {
     auto form = panel(title);
-    auto& output = form->emplace<OutputScroll>("help.result.output");
+    auto& output = form->body().emplace<OutputScroll>("help.result.output");
     paragraph(output.content(), "help.status", message);
-    auto& buttons = row(*form, "help.buttons");
+    auto& buttons = form->actions();
+    buttons.emplace<ui::Node>("help.space");
     if (replace)
         buttons.emplace<ui::Button>("help.skill.replace", "Replace", [this] { install(true); });
     buttons.emplace<ui::Button>("help.close", replace ? "Cancel" : "Close",
@@ -288,7 +302,7 @@ void HelpActions::install(bool replace) {
 void HelpActions::mcp() {
     if (translocationWarning("MCP server")) return;
     auto form = panel("MCP server");
-    auto& scroll = form->emplace<OutputScroll>("help.mcp.scroll");
+    auto& scroll = form->body().emplace<OutputScroll>("help.mcp.scroll");
     int windowHeight = 0;
     SDL_GetWindowSize(window_, nullptr, &windowHeight);
     const float height = root_.overlay().bounds().h > 0 ? root_.overlay().bounds().h
@@ -316,11 +330,13 @@ void HelpActions::mcp() {
     paragraph(content, "help.mcp.proxy", "Running app\n" + proxy);
     row(content, "help.mcp.proxy.buttons")
         .emplace<ui::Button>("help.mcp.proxy.copy", "Copy running-app command",
-                             [this, proxy] { copy(proxy); });
+                             [this, proxy] { copy(proxy); })
+        .icon = ui::Icon::Copy;
     paragraph(content, "help.mcp.headless", "Headless (renders, no window)\n" + engine);
     row(content, "help.mcp.engine.buttons")
         .emplace<ui::Button>("help.mcp.engine.copy", "Copy headless command",
-                             [this, engine] { copy(engine); });
+                             [this, engine] { copy(engine); })
+        .icon = ui::Icon::Copy;
     paragraph(content, "help.mcp.instructions",
               "Start " + std::string(product::kName) +
                   " first when using the running-app server. It reconnects on the next tool call "
@@ -333,19 +349,22 @@ void HelpActions::mcp() {
     servers[std::string(product::kSlug)] = std::move(entry);
     config["mcpServers"] = std::move(servers);
     const std::string text = json::write(config).value();
-    paragraph(content, "help.mcp.json.title", "Common JSON configuration");
+    content.emplace<ui::Section>("help.mcp.json.title", "Common JSON configuration",
+                                 ui::Icon::Code);
     content.emplace<JsonBlock>(text);
     row(content, "help.mcp.json.buttons")
-        .emplace<ui::Button>("help.mcp.json.copy", "Copy JSON", [this, text] { copy(text); });
+        .emplace<ui::Button>("help.mcp.json.copy", "Copy JSON", [this, text] { copy(text); })
+        .icon = ui::Icon::Copy;
     paragraph(content, "help.mcp.skill",
               "Help > Connect an agent also links the skill for Claude Code, Codex, Hermes, "
               "Antigravity and Pi. "
               "For other clients, use Help > Download skill or Download skill link.");
-    paragraph(*form, "help.status", "");
+    paragraph(form->body(), "help.status", "");
     form->find("help.status")->visible = false;
-    row(*form, "help.buttons").emplace<ui::Button>("help.close", "Close", [this] {
-        root_.closePopup();
-    });
+    auto& buttons = form->actions();
+    buttons.layout.height = ui::SizeRule::fixed(62);
+    buttons.emplace<ui::Node>("help.space");
+    buttons.emplace<ui::Button>("help.close", "Close", [this] { root_.closePopup(); });
     root_.openPopup(std::move(form), {}, ui::Placement::Center);
     refreshButtons();
 }
@@ -353,12 +372,13 @@ void HelpActions::agents() {
     if (translocationWarning("Connect an agent")) return;
     auto form = panel("Connect an agent");
     const std::string name(product::kName);
-    paragraph(*form, "help.agent.intro",
+    paragraph(form->body(), "help.agent.intro",
               "Adds " + name +
                   "'s MCP server to your agent's settings and links the bundled skill into its "
                   "skills folder, so the agent can operate this copy of " +
                   name + ". Start " + name + " before you use the agent.");
-    auto& choices = row(*form, "help.agent.choices");
+    form->body().emplace<ui::Section>("help.agent.host", "Agent", ui::Icon::Code);
+    auto& choices = row(form->body(), "help.agent.choices");
     choices
         .emplace<ui::Toggle>("help.agent.claude", "Claude Code", "accent",
                              [this](bool) { select(help::Harness::Claude); })
@@ -379,17 +399,33 @@ void HelpActions::agents() {
         .emplace<ui::Toggle>("help.agent.pi", "Pi", "accent",
                              [this](bool) { select(help::Harness::Pi); })
         .layout.width = ui::SizeRule::content();
-    paragraph(*form, "help.agent.command", "");
-    paragraph(*form, "help.agent.skill", "");
-    auto& scroll = form->emplace<OutputScroll>("help.agent.output");
+    for (const auto& child : choices.children()) {
+        if (auto* tab = dynamic_cast<ui::Toggle*>(child.get())) {
+            tab->layout.width = ui::SizeRule::fraction();
+            tab->layout.height = ui::SizeRule::fixed(30);
+            tab->tab = true;
+        }
+    }
+    form->body().emplace<ui::Section>("help.agent.setup", "Setup command", ui::Icon::Cable);
+    paragraph(form->body(), "help.agent.command", "");
+    paragraph(form->body(), "help.agent.skill", "");
+    auto& scroll = form->body().emplace<OutputScroll>("help.agent.output");
     paragraph(scroll.content(), "help.status", "");
-    auto& buttons = row(*form, "help.agent.buttons");
-    buttons.emplace<ui::Button>("help.agent.copy", "Copy command", [this] {
-        copy(help::commandText(help::harnessCommand(harness_),
-                               help::registrationArgs(harness_, pathText(executables_.mcp)),
-                               help::nativePlatform()));
-    });
-    buttons.emplace<ui::Button>("help.agent.connect", "Connect", [this] { connect(); });
+    auto& buttons = form->actions();
+    buttons
+        .emplace<ui::Button>(
+            "help.agent.copy", "Copy command",
+            [this] {
+                copy(help::commandText(help::harnessCommand(harness_),
+                                       help::registrationArgs(harness_, pathText(executables_.mcp)),
+                                       help::nativePlatform()));
+            })
+        .icon = ui::Icon::Copy;
+    buttons.emplace<ui::Node>("help.space");
+    auto& connectButton =
+        buttons.emplace<ui::Button>("help.agent.connect", "Connect", [this] { connect(); });
+    connectButton.primary = true;
+    connectButton.icon = ui::Icon::Cable;
     buttons.emplace<ui::Button>("help.close", "Close", [this] { root_.closePopup(); });
     root_.openPopup(std::move(form), {}, ui::Placement::Center);
     select(harness_);

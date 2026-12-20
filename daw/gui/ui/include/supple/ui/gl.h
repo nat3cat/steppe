@@ -86,6 +86,8 @@ class RectRenderer {
         float x, y, w, h;
         std::uint32_t rgba;
         std::uint32_t border;  // RGBA8; alpha 0 = none
+        float radius = 0, bandHeight = 0;
+        std::uint32_t band = 0;
         // The part of the rect inside the frame's clip, which is what is
         // drawn; the whole rect still places the border (set by flush).
         float areaX = 0, areaY = 0, areaW = 0, areaH = 0;
@@ -95,8 +97,11 @@ class RectRenderer {
     RectRenderer& operator=(RectRenderer&&) noexcept;
     ~RectRenderer();
 
-    void add(const Rect& r, std::uint32_t rgba, std::uint32_t border = 0) {
-        instances_.push_back({r.x, r.y, r.w, r.h, rgba, border});
+    // The optional top band shares the rounded outline. The position of
+    // both is relative to the whole rect, even on a partial redraw.
+    void add(const Rect& r, std::uint32_t rgba, std::uint32_t border = 0, float radius = 0,
+             float bandHeight = 0, std::uint32_t band = 0) {
+        instances_.push_back({r.x, r.y, r.w, r.h, rgba, border, radius, bandHeight, band});
     }
     std::size_t count() const { return instances_.size(); }
     void flush(const GlFrame& frame);

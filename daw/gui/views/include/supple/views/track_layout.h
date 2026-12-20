@@ -34,6 +34,7 @@ struct TrackRow {
     int depth = 0;
     std::optional<model::EnvTarget> target;  // set on an automation lane
     std::optional<model::Id> env;            // the target's envelope, when it has one
+    std::size_t number = 0;                  // one-based track order, excluding automation lanes
     bool lane() const { return target.has_value(); }
 };
 
@@ -111,7 +112,7 @@ struct Viewport {
 
 class TrackLayout {
   public:
-    // As low as a row can be with every control showing (60 units).
+    // The new project height, before any per-project or per-row choice.
     static constexpr float kDefaultHeight = TcpRowGeometry::kAllLinesHeight;
     static constexpr float kMinHeight = TcpRowGeometry::kMinHeight;
     static constexpr float kMaxHeight = 400;
@@ -150,7 +151,7 @@ class TrackLayout {
     // "Show all takes" (gui.md §4.3): an item whose takes are spread out
     // vertically, each in a lane as tall as its track's row; the row grows to
     // hold them. An item that goes or keeps fewer than two takes drops out.
-    static constexpr float kTakeBar = 17;  // the item's name bar above its take lanes
+    static constexpr float kTakeBar = 26;  // the item's name bar above its take lanes
     void setTakesExpanded(model::Id item, bool on);
     bool takesExpanded(model::Id item) const { return expanded_.contains(item); }
     const std::set<model::Id>& expandedItems() const { return expanded_; }

@@ -5,6 +5,7 @@ builds on:
 ADR-0005 (SDL3 windows, GL3 + NanoVG, own retained toolkit, performance
 gates), ADR-0039 (native windowing, scaling and keys), ADR-0007 (command bus), ADR-0008 (versions, branches, undo),
 ADR-0019 (typed strips), ADR-0030 (main-thread notifications/deadlines),
+[ADR-0158](../decisions/0158-appearance.md) (workspace designs),
 and `ARCHITECTURE.md` §3 (threads, event delivery) and §10.
 
 Goal: a complete track can be produced in Steppe without falling back to
@@ -113,7 +114,7 @@ Zoom, scroll, selection, window layout, open editors, FX/routing window
 placements, plug-in editor placements, docking and
 screensets live in a separate per-project UI file (`<name>.ui.json`,
 canonical JSON, never in the project's diff) plus per-user settings
-(keymaps, toolbars, theme) under the user config directory
+(keymaps, toolbars, appearance) under the user config directory
 (`<paths::config()>/<slug>/`). Selection is exposed read-only to agents
 (`gui.selection` query) because "the selected items" is useful context;
 agents never depend on it for correctness.
@@ -479,8 +480,9 @@ only what the DAW needs, designed for virtualized, data-heavy views.
     scissors produce identical border coverage.
   - Order per frame: background → bulk layers (scissored per lane) →
     chrome → overlays (drag ghosts, menus, tooltips).
-- **Text.** NanoVG fonts: Inter (UI) and IBM Plex Mono (numbers, notation,
-  code), OFL-1.1, bundled (`assets/fonts/`, recorded in `THIRD_PARTY.md`).
+- **Text.** NanoVG draws Inter for the UI, IBM Plex Mono for readouts,
+  notation and code, and Fraunces SemiBold for display type. The fonts
+  are OFL-1.1, bundled (`assets/fonts/`, recorded in `THIRD_PARTY.md`).
   Tabular figures for every numeric readout. The bundled Inter is a subset,
   and a character it lacks draws as a gap: UI strings use only what it has
   (a test scans the GUI's string literals against both weights), so a rack
@@ -489,15 +491,22 @@ only what the DAW needs, designed for virtualized, data-heavy views.
   character it lacks is drawn from Inter of the same weight, so a shortened
   mono value shows its ellipsis and a "·" between two mono values is not a
   gap.
-- **Theme.** A token set (colours, type scale, spacing, radii, stroke widths,
-  motion durations, strip-type colours) loaded from JSON; light and dark
-  variants; widgets read tokens only, never literals. Extends the plugin
-  template's `Theme.h` contract so stock plugin editors and the DAW share
-  tokens. Colour values are `#` followed by exactly six hexadecimal digits.
-  Sizes (`type`, `space`, `radius`) are finite, non-negative numbers within
-  the nonzero range of `float`, or zero. Invalid values produce structured
-  errors with escaped JSON-pointer paths. Theme and arrange hex colours share
-  the same strict colour parser.
+- **Design.** `ui::Theme::builtIn` provides colours, sizes and radii for
+  each `ui::Design` (§7). The host supplies original line icons, stateful
+  keys, tabs, fields, headings, dial caps and track badges (`design.h`).
+  Project colours accept exactly six hexadecimal digits after `#`.
+  `Theme::on` compares relative luminance to choose readable ink.
+- **Panels and dialogs.** `PanelBar` can omit secondary actions and captions
+  on narrow displays. `CommandRow` can switch a labelled button to a symbol
+  while retaining its name. A `Dialog` has a heading, a scrollable body
+  and a fixed action row. Tab and Shift+Tab stay within the active popup.
+  Keyboard focus reveals a field in a scroll view. After both content and
+  overlays have been laid out, a newly hidden subtree relinquishes focus,
+  hover and pointer capture. A held control receives cancellation.
+  `PopupRows` shares the virtual list's visible-row lookup and scroll
+  geometry for mixed-height command rows and separators. Separators are
+  skipped during keyboard navigation. Empty catalogues draw a message
+  with a symbol and guidance in the list's viewport.
 - **Animation.** Explicit, short, interruptible (eased, ≤ 150 ms) and only
   on state changes the user caused; animation requests frames, idle stops
   them.
@@ -552,7 +561,10 @@ momentary/short-term LUFS from core-analysis) at 30 Hz, with peak hold and
 clip latches as view state. A meter is drawn in a well (the `well` token,
 darker than every surface a meter stands on), so an idle meter still shows
 where the level will be. The playhead reads the transport telemetry. No
-meter ever forces a full repaint.
+meter ever forces a full repaint. Ochre's wide horizontal master meter
+draws a peak needle and a separate RMS arc over a printed dBFS scale for
+each channel. Hold and clip share the bar meters' ballistics and latches.
+Narrow meters keep the bars.
 
 ## 4. Views
 
@@ -603,22 +615,27 @@ current name ("sub bass (tr_2)" with tr_2 renamed "bass") reads "sub bass".
 Commands, their errors and what agents see keep their ids; the command log
 (§4.10) shows commands as they ran.
 
-Transport bar (go to start, play/stop, record, loop, punch, metronome,
-count-in and follow as symbol buttons: |◀, ▶ or ■ while playing, a red ● (a
-ring while counting in), circling arrows, [●], a metronome, →| with the bar
-count, and the follow mode of §4.3 as a frame (the view) and a line (the
-playhead): the line inside with ▸ by page, outside the frame when off, inside
-with motion lines when smooth; each is lit in its colour while on — green
-playing, red recording, accent for loop, punch, metronome, count-in and a
-follow mode other than the default (off or smooth; by page it is unlit) — and
-keeps its state word as its value text ("follow page",
-"follow off", "follow smooth"); position in bars|beats and
-time, tempo/meter and playrate; the bar's buttons, fields and readouts share
-one centre line);
-the top bar (`chrome`) holds the menus and toolbar (actions from §6, undo, redo
-and the actions list by default, separated from the menus by an upright rule,
-with buttons quiet at rest, §7). At its right end, 10 units left of the
-sidebar button (§4.14) and on the same centre line, sits the engine readout
+**Workspace.** The menu row (`chrome`) holds the four-blade mark, menus
+and toolbar (undo, redo and the actions list by default). Click the mark
+to choose a design (§7). Trailing menus and tools move to **…** when
+they no longer fit. The sidebar button (§4.14) and engine warnings take
+priority over the device format. Clicking the audio readout opens the
+device settings.
+
+The full-width transport sits below the menu in Slate, Linen and Ochre.
+In Ion it sits above the status line at the bottom. The deck holds
+go to start, play/stop, record, loop, punch, metronome, count-in and
+follow. Follow's frame and line show the mode (§4.3). Playing uses the
+meter colour, recording uses red, and loop, punch, metronome, count-in
+and a non-default follow mode use the accent. The follow button keeps a
+state word as its value text ("follow page", "follow off", "follow smooth").
+The transport also shows position in bars and time, the meter, tempo and
+playrate. The keys and counters use separate rows below 570 units. More
+room adds a stereo master meter, project name and branch, file actions and
+Render. At 1210 units and above, Ochre's master meter has two needle scales
+when the deck is tall enough (§3.3).
+
+The upper right of the menu row holds the engine readout
 (`engineReadout`, `Chrome::setEngineReadout`). Quiet format text
 (`chrome.engine`) shows rate and buffer size, such as "48 kHz · 256 samples"
 (using the device period when available, or the engine block size). Eight
@@ -631,13 +648,22 @@ late bridged cycles), render gaps (anticipation misses) and processing errors
 while stopped and at 4 Hz while playing, recording or synced, forwarding it
 through `TransportBar::onEngineReadout` and `Shell::onEngineReadout`. The top
 bar keeps the text across rebuilds (`setMenuSource`) and skips unchanged text.
-Full telemetry lives in `engine.status`. The arrange area holds the track
-control panel and timeline, with bottom docks for the mixer and MIDI editor, a
-side panel at the right edge (§4.14) for the inspector and history, and
-floating windows for the FX chain, routing matrix and plugin GUIs. Render and
-other dialogs remain popups. Window layout is UI state (§1.2).
+Full telemetry lives in `engine.status`.
 
-The status line at the window's foot shows the track count ("7 tracks")
+The central workspace holds tracks, the timeline and the editor and mixer
+docks. The right panel (§4.14) shares their height. Dock stacking reserves
+176 units for tracks and the minimum height of each open dock. A shortage
+above that minimum reduces each dock in proportion to its flexible height.
+When the minimums do not fit, a 34-unit tab bar switches between the open
+docks. If even one dock would crowd out the timeline, Arrange joins the
+tabs and the selected view uses the available height. The last opened or
+requested view comes to the front. A hidden page keeps its panel open, its
+preferred size and its selection. It receives no playhead or input routing
+while hidden. Re-expanding restores the stack.
+
+The status line at the window's foot gives quick access to the Inspector,
+Browser, History and zoom. It shows the track count ("7 tracks"), scene
+count when present,
 and the session version. The count is of channels and busses
 (`views::countTracks`): a master is not counted, and an automation lane is
 a row of its track (the track panel's header shows no count). Then a note: "Preparing audio…", a preparation error, or the last
@@ -662,12 +688,12 @@ pointer leaves the control. A note that arrives while the pointer rests
 there (the press's own error) shows at once and stays until the pointer is
 over something else. Only names and keys are said, no instructions.
 
-FX and routing are resizable utility windows owned by the main window, using
+FX, routing, racks and the music editor are resizable utility windows owned by the main window, using
 the same SDL utility/parent mechanism as plugin editors (ADR-0005/0039).
 Each has its own GL context, bundled fonts, retained root, focus, damage cache
 and popup stack. Resources are created on first open and retained while
-hidden. Both panels fill their client area with the theme's `raised` surface,
-matching the former popup frame. Their OS titles match their visible headers:
+hidden. Each view fills its client area. The FX and routing titles match
+their visible headers, including
 "Routing", "FX: <track>", or the take FX header ("Take FX: <track> / <take>",
 the take as the inspector's take list says it (`views::takeLabel`): its name,
 else "Take *N*" by its place in an item of several takes, else its file or
@@ -687,11 +713,13 @@ or the app is in the background; that path follows an explicit user action.
 X11 supplements the activation request with
 an input-focus handoff only when SDL and the X server agree that one of this
 app's windows already owns focus; Cocoa/Windows use SDL's native activation.
-Theme and accent switches repaint all roots. Each visible root paints only on
+A design switch schedules layout and repaint of all host roots. Each visible root paints only on
 damage/animation, with its context forcibly rebound after plugin editor calls, and again (with
 the pass's framebuffer) before each NanoVG flush of a frame, so a paint callback that switched
-contexts cannot leave the cleared damage blank; hidden roots do not paint. `--snapshot out.png` also writes `out.fx.png` and `out.routing.png`
-for open floating panels, using their own GL readback.
+contexts cannot leave the cleared damage blank. Hidden roots do not paint.
+For each open floating panel, `--snapshot out.png` also writes its own
+GL readback as `out.fx.png`, `out.routing.png`, `out.rack.png` or
+`out.music.png`.
 
 The transport tempo button opens a BPM field (1..1000) with Tap, Set and
 Cancel. Tap estimates BPM from the mean interval between the latest eight
@@ -739,10 +767,11 @@ moves the rate ten cents a step. Like the on-screen knob it runs
 
 ### 4.2 Track control panel (TCP)
 
-Per track, a row of up to three lines (`TcpRowGeometry`):
+The left column (`TcpRowGeometry`) measures 276 units, 238 below a
+viewport width of 875 and 206 below 640. Each track has up to three lines.
 
 1. **The name line**, at every row height: the track's colour as a stripe
-   down the row's left edge; the type's mark for a buss or a master (below);
+   down the row's left edge and a numbered badge, the type's mark for a buss or a master (below);
    the name (rename in place: a double-click; Enter or a click anywhere
    else keeps the edit, Escape drops it); and at the right the four
    **state cells**: arm, monitor, mute, solo, in that order.
@@ -760,18 +789,15 @@ Per track, a row of up to three lines (`TcpRowGeometry`):
    the track already sends to is not a target, since the matrix shows one
    send per pair).
 
-A meter 8 units wide (`TcpRowGeometry::kMeterWidth`) stands at the row's
+A meter 10 units wide (`TcpRowGeometry::kMeterWidth`) stands at the row's
 right edge for the row's whole height, with the controls ending before it.
 
-**One button shape.** Arm, monitor, mute, solo, polarity and mono are
-**cells** (`ui::drawStateCell`, `ui::Toggle::cell`): a rounded rectangle,
-18 by 14 units here. Off, a cell is the ground colour with a faint outline
-and a quiet letter; under the pointer it takes a little of its state's
-colour; on, it is filled with it. Arm is a ring in its cell (red, off; a
-disc on the red cell, armed) and monitor a speaker in its cell (a faint
-outline off; solid in full ink on, which is where a new channel starts and
-so not a colour; green with a green outline on auto). The mixer's strips
-carry the same cells in the same order (§4.4).
+**State cells.** Arm, monitor, mute and solo are 25 units wide and up
+to 22 high. The geometry compresses to fit saved row heights. Recording
+uses a ring or disc, monitoring a speaker, and mute and solo their letters.
+Active states use a filled cell and a contrasting foreground. Polarity and
+mono use quiet symbols beside the fader. The mixer's state row uses the
+same cell drawing (§4.4).
 
 **A cell is a control's place.** A buss has no arm, monitor or input: their
 places stay empty, so mute and solo are in one column down the whole panel,
@@ -796,7 +822,7 @@ the mute cell's place and colour, `track.set {lane_mute}`: it silences the
 master's own items, never the master) and the arm in its cell; the master's
 fader, pan and FX stay in the mixer. A lane-muted master's items are drawn dimmed. A master with
 neither has no row.
-A new project's rows are 60 units high (`TrackLayout::kDefaultHeight`), the
+A new project's rows are 80 units high (`TrackLayout::kDefaultHeight`), the
 lowest that shows all three lines clear of the resize grip; a project whose
 UI sidecar holds a row height keeps it.
 Rows shrink to 24 design units: the name line, with its four state cells,
@@ -932,10 +958,10 @@ move and resize drags also compare the press-time amplitude, baseline, position,
 length, source length, loop state, envelope and pool. A change cancels the drag
 with `env.changed`; it does not rebase the draft onto the changed item.
 
-**Ruler rows.** Top to bottom: bars and beats (22 units, the loop range),
-time (15, the punch range), tempo and meter (20), regions (15), chords (18,
-when shown) and markers (16): 88 units without the chord row, 106 with it
-(`views::RulerRows`). The height is a run-time value, the rows' sum: the
+**Ruler rows.** Bars and beats take 26 units (the loop range), time 15
+(the punch range), tempo and meter 24, regions 17, chords 22 when shown
+and markers 18. The ruler is 100 units high without chords and 122 with
+them (`views::RulerRows`). The height is a run-time value, the rows' sum: the
 header row beside the track list, the ruler's painting and hit tests and the
 tracks' visible height all read it, so the chord row appearing changes it in
 one place (`ArrangeView::setRulerRows`).
@@ -958,22 +984,14 @@ it to the bar line nearest the pointer, from bar 2 on (a `batch` of
 gives way). Either is drawn in the focus colour where it would land while
 held; the first tempo point and bar 1's meter do not move.
 
-**The track panel's header** (`tcp-header`) is the corner left of the ruler,
-the panel's width (`kTcpWidth`, 220) by the ruler's height (88, or 106 with
-the chord row). It holds one block, centred top to bottom, 8 units in from
-either side, and no track count (the status line has it):
-**+ Track** (`tcp-header.add`, named "Add a track") across the full width,
-filled in `raised` with a `rule` outline and its word in ink at rest (an
-`ink-faint` outline under the pointer, `selection` pressed), so it reads as
-the one action; it opens the Channel / Buss / Master menu (`tcp.addmenu`)
-below itself. Under it, 6 units down, a 2×2 grid of view toggles in two equal
-columns 4 units apart, 4 units between the rows: **Mixer** (`tcp-header.mixer`,
-`ui.mixer`) and **Racks** (`tcp-header.racks`, `ui.rack`), then **Chords**
-(`tcp-header.chords`, `ui.view.chords`, the chord row) and **Clips**
-(`tcp-header.clips`, `ui.clips`, the clip launcher, §4.15). Every row is 22
-units tall. A toggle is outlined in `rule` with its word in quiet ink while
-off, filled in `raised` under the pointer, and tinted with the `accent`
-(outline and word in the accent) while on; its value text is "on" or "off".
+**The track panel's header** (`tcp-header`) occupies the corner left
+of the ruler. Its height matches the ruler (100 units, 122 with chords).
+The first row pairs Tracks with **Add track** (`tcp-header.add`, named
+"Add a track"). It opens the Channel / Buss / Master menu (`tcp.addmenu`).
+The row below has four view toggles with symbols and labels. They are
+**Mixer** (`tcp-header.mixer`, `ui.mixer`), **Racks** (`tcp-header.racks`,
+`ui.rack`), **Chords** (`tcp-header.chords`, `ui.view.chords`) and
+**Clips** (`tcp-header.clips`, `ui.clips`, §4.15).
 Each shows the state it toggles, however that changed: Chords and Clips the
 view's (so the View menu's entries and a project's own rule move them too),
 Mixer and Racks the app's windows, which the view learns through its
@@ -1069,16 +1087,18 @@ clip per track (§4.15). A refusal from a ruler edit (no item in the section,
 several on one track, one across its edge; a tempo out of range) shows the
 command's message in the status line.
 
-**Empty project.** The lanes of a project without a track are bare: no text
-is drawn there. Both ways to begin work from the start: a file dropped on
-the empty lanes makes a track, and **+ Track** is in the track panel's
-header, which no customization removes.
+**Empty project.** Drop audio or MIDI on the empty lanes to make a track.
+With at least 165 × 100 units available the lanes show a drop target and
+the **Add track**, **Import** and **Open project** commands. Below 390 units
+wide the commands use icons. A design-specific illustration appears when
+the space is at least 266 units high and over 280 wide. The track panel
+keeps its Add track control even when the drop target cannot fit.
 
 **Item appearance.** An item is drawn in its own colour when it has one
 (`item.set {color}`: a track colour's name or "#rrggbb"), else in its track's
-colour (§7), else in its strip type's (`Lanes::itemColor`): a body at
-about a quarter of the colour's strength, an outline, and across its top a
-15-unit **name bar** at about twice the body's strength. The bar carries the
+colour (§7), else in its strip type's (`Lanes::itemColor`). The instanced
+body has a rim, a design-specific radius and an 18-unit name bar.
+The bar carries the
 label in bold ink and the item's marks (padlock, snowflake, timebase badge,
 take count, and a following take's mark). A heard take that follows its
 context (ADR-0098 amended) is marked as a launcher cell marks a following
@@ -1092,10 +1112,13 @@ neither draws no name on its lane (`Lanes::itemLabel`; elsewhere it is
 item that begins before the view keeps its label at the view's left edge. An
 item whose top is scrolled above the view has its bar out of sight, and its
 label and marks with it: they are not redrawn on the body. An
-item under 30 units high (a compact row) has no bar and its label sits on the
-body. Waveforms are ink; MIDI notes are the item's colour drawn 45% of the
-way to the ink (`Lanes::noteColor`), lighter than the body in a dark theme
-and darker in a light one, so a yellow item's notes read on its yellow body.
+item under 36 units high has no bar. Its label takes its ink from the face
+itself. `ui::clipStyle` chooses colours for the title and content on their
+respective surfaces. Reference contrast ratios are at least 4.5:1 for
+label ink, 3:1 for content ink and 2:1 for muted content ink, before
+overlays and opacity. The heard take keeps the face behind its waveform
+or notes and a rim around the lane. A frozen track adds a snowflake and a
+broken baseline.
 A following take's notes are drawn where they sound: each heard occurrence
 from `model::soundingNotes` (cached by the session's version, since a
 context edit moves them without touching the item) at its song beat and the
@@ -1554,10 +1577,10 @@ summing") fills the space before **Close**. They replace the Console 9 on/off
 toggle. Meters update only when
 their entire ancestor chain is visible, and clear peak hold on reopening.
 
-A strip is 92 units wide and is **one grid of four columns**: a row is four
-cells, two halves or one full width, and every button is 16 units high
-(the cells of §4.2). Top to bottom, in the order of the signal, with the
-buttons used most next to the fader:
+Strips share available room between 108 and 158 units each. Additional
+channels scroll horizontally while masters stay pinned at the right.
+State cells are 20 units high. From top to bottom each strip has these
+controls.
 
 1. **The colour bar** (`mixer.color.<track>`): the track's own colour,
    across the strip's top.
@@ -1579,16 +1602,16 @@ buttons used most next to the fader:
    the port names JACK reports; the current choice is checked and a pick
    runs `track.set {hw_output}`. While the engine is stopped the menu
    offers None and says the engine lists the outputs).
-6. **Stereo** (`mixer.util.<track>`): polarity ("Ø") and mono (ADR-0022),
-   two halves. They act before the pan, so they sit on it.
-7. **The pan.**
-8. **The state row** (`mixer.state.<track>`): arm, monitor, mute and solo,
+6. **Stereo** (`mixer.util.<track>`) groups polarity and mono (ADR-0022)
+   on opposite sides of the rotary pan. Split pan modes divide the control
+   into two rows.
+7. **The state row** (`mixer.state.<track>`): arm, monitor, mute and solo,
    four cells in that order, directly over the fader. A buss has no arm or
    monitor and a master no monitor (a master records its output,
    ADR-0057): their cells stay empty (`mixer.state.1.<track>`,
    `mixer.state.2.<track>`), so mute and solo are at the same place on
    every strip. Each takes a click anywhere in its cell.
-9. **The fader and the meter** (`mixer.faderrow.<track>`), then their
+8. **The fader and the meter** (`mixer.faderrow.<track>`), then their
    **values**.
 
 Every type has the same rows, each of a fixed height, so every strip's
@@ -1642,12 +1665,13 @@ Master, as the track panel header's **+ Track**. A right-click on a strip's fade
 solo, arm, polarity, mono or monitoring button opens its parameter menu, as in
 the TCP (§4.2); elsewhere on the strip, the track menu. A send dragged from "out" draws a wire from the
 button and outlines the strip it would feed, as in the TCP. The
-panel's top edge (shared with the MIDI editor: it lights up under the pointer)
-resizes the mixer by drag and only the chain
-sections follow (meter, fader, buttons keep their size); a double-click on it
-restores the default, which fits five plug-ins. The height is clamped like the
-MIDI editor's (what the center column leaves less a strip of the shell) and
-saved in the UI sidecar's `mixer` section. Dragging a plug-in within its chain
+panel's top grip resizes the insert area. A double-click restores the
+default 480 units, with room for five 20-unit slots. The preferred minimum
+of 414 fits two. In a full-height tab on a short screen the meter and fader
+travel can shrink to leave room for the readouts and at least one slot.
+Below 258 units of channel space, the strips scroll vertically together.
+The mixer header stays in place. Only visible strip content receives drops.
+The preferred height lives in the sidecar's `mixer` section. Dragging a plug-in within its chain
 reorders it (`fx.move`); dropping it on any part of another strip copies it, with
 its live settings, last in that strip's chain (`fx.copy`); with Ctrl held the
 drop copies the plug-in's whole chain, in order (the chip reads "chain (N)").
@@ -1848,15 +1872,16 @@ learn and automation. The mixer strip's chain is one line per plug-in, so
 a strip shows a rack as one line too, its rack slot (§4.4), which opens
 the rack window instead.
 
-Chain list with add (searchable browser over the plugin scan cache;
-favourites and stock plugins first; a stock plugin's row says what it is
+The chain numbers its slots. Add opens a browser over the plug-in scan
+cache. **All**, **Instruments**, **Effects** and **Favourites** filter the
+results alongside the search field. It lists
+favourites and stock plugins first. A stock plugin's row says what it is
 after its name, from its first CLAP feature after the main category
 ("Ghyll (reverb)", "Yarrow (eq)", "Marram (synth)"), and the search matches
-that too; the browser also opens on its own from a
-strip's "+", titled with the track and with its own Close), reorder by
-dragging a row (an insertion bar; Escape cancels; Alt+Up/Down, the
-`fx` section's `ui.fx.move_up/down`, move the selected effect; no arrow
-buttons), and separate controls for bypass and offline. A double click on a
+that too. Open the same browser from a strip's "+" to see that track in
+the title. Drag a chain row to the insertion bar to reorder it. Escape
+cancels. Alt+Up/Down (`ui.fx.move_up/down` in `fx`) move the selected
+effect. Bypass and offline have separate controls. A double click on a
 row opens that effect's own GUI. A left double click below the last row or
 under an empty section's heading opens Add plugin, as in the mixer. The
 input section adds input FX and a take section adds take FX.
@@ -2636,10 +2661,10 @@ wheel has. Leftwards it stops half a beat before the item's start.
 `MidiEditor::autoScroll(seconds)` is the step. Velocity and controller
 drags do not scroll.
 
-The panel's top border is a drag handle: dragging resizes the panel (up is
-taller; up to nearly the whole window, always leaving the transport and a strip
-of arrange, and clamped again whenever the window shrinks or a neighbouring
-dock grows), double-clicking resets it to the default height. The height and the lanes
+The top grip resizes the dock up to the space the workspace allows (§4.1).
+A double-click restores the default 476 units. The normal minimum is 216.
+The lane stack scrolls independently so opening more lanes preserves
+space for the roll. The preferred height and the lanes
 shown (`velocity`, `cc` for the controller or 0 for none, and `pressure`
 for the finger pressure lane) are UI state (the
 `midi` section of the sidecar, §1.2). Wheel in the roll, as over
@@ -3217,7 +3242,11 @@ preference). On open, the dialog reads `render.settings` and shows the
 effective values. A value that comes from the user default rather than the
 project is drawn in the quiet ink, with "from your default" on hover.
 
-**Layout**, top to bottom; scrolls when taller than the window:
+**Layout.** The dialog fits within 1210 × 706 units. At 1160 units of
+content width the source and destination sit side by side. They stack on
+smaller displays. Within a column narrower than 550 units, paired fields
+stack with their labels. The range strip marks the part of the timeline
+to be written. The body scrolls, keeping the bottom actions in reach.
 
 - **Header:** a Preset dropdown (factory presets, then the user's, each
   loaded into the dialog only, written to the project only on Render),
@@ -3381,7 +3410,10 @@ project is drawn in the quiet ink, with "from your default" on hover.
     dropdowns and a "Skip silent stems" checkbox.
   - Regions shows a checklist of regions, Handles (an editable dropdown in
     seconds: 0, 0.5, 1, 2) and **Matrix…**, a grid of regions × tracks and
-    masters that edits `matrix`.
+    masters that edits `matrix`. The grid creates cells only in view.
+    Row and column headers stay visible while either axis scrolls.
+    Arrow keys move one cell, Page Up/Down move a page of regions and
+    Home/End move to the first/last track. Space or Enter flips a cell.
   - Version: a dropdown with Current, each other branch's head, and "Earlier
     version…", which picks from `history.list`. The choice applies to this
     render only and is never saved.
@@ -3448,8 +3480,11 @@ project is drawn in the quiet ink, with "from your default" on hover.
   and a count, in a fixed-height list that scrolls (stems and regions can
   list many files). An invalid field blocks the preview, queue insertion and
   rendering with a field diagnostic that names the field.
-- **Buttons:** Queue (n), Add to queue, **Save as default**,
-  Render N files.
+- **Footer.** Queue (n), Add to queue, **Save as default** and
+  **Render N files** stay visible. Save and Queue use icons when space
+  runs short. **Queue** opens a list with the job details and total file
+  count. Each job has a Remove control. **Clear queue** and **Render all**
+  affect the whole list.
 - **Results** (after a job): for each file, its outputs, LUFS and dBTP, the
   checks as "ok" or "FAIL" with the measured value (the UI fonts have no check
   marks), and the skipped files with their reason, in a scrolling list like
@@ -3659,12 +3694,12 @@ a new channel). It follows rack.md §8.
   (its name, else the channel's); `+` adds a rack. A double click renames
   (`rack.set name`); a right-click offers Rename, the home channel and
   Remove rack. The window's title names the rack shown.
-- **The space** is the theme's ground and nothing else; an empty project
-  says only "No racks yet. + adds one on the selected channel." A rack that
-  holds only its own Outs and Ins invites a start: under them, in quiet
-  ink, "Add a module, or start from a patch", two links that open the
-  browser (shown if hidden) on its Modules or its Patches view with the
-  search focused; the line goes with the first other module. Middle-drag
+- **The space** has a grid of dots (crosses in Ion) at 24-unit intervals
+  in patch coordinates. Zooming out coarsens the grid. An empty project
+  shows “Build a rack” with a patch cable when there is room. A rack with
+  only its own Outs and Ins shows **Add a module** and **Start from patch**
+  below them. These open the browser on Modules or Patches with search
+  focused. Adding the first other module hides both buttons. Middle-drag
   or Space-drag pans (Space alone, released without a drag, still plays and
   stops). Edge scroll, as in the arrange view (§4.3, the same zone and
   speeds, in window units whatever the zoom): modules in hand, a cable in
@@ -3970,12 +4005,12 @@ on disk.
 
 ### 4.14 Side panel and inspector
 
-A dock at the window's right edge (`SidePanel`, node `side`). It runs the
-window's height under the menu row; the transport bar, the arrange area and
-the bottom docks keep to its left. It holds one tab per tool, in this order:
+A dock at the window's right edge (`SidePanel`, node `side`) spans the
+height of the central workspace. The transport and status line keep the
+full width of the window. The three tabs are
 **Inspector** (`side.tab.inspector`), **Browser** (`side.tab.browser`) and
-**History** (`side.tab.history`, §4.10). One tab is in view at a time; the tab in
-view has ink text and an accent line under it, the others quiet ink. A click
+**History** (`side.tab.history`, §4.10). Only the active tab shows its contents.
+Tabs drop symbols before shortening their names. A click
 on a tab shows it. **Close** (`side.close`, a quiet button at the bar's right)
 closes the panel.
 
@@ -3996,7 +4031,7 @@ reads nothing: the history reloads, the inspector reads the selection and
 the browser reads the scan cache and the favourites file when they come
 into view.
 
-Its left edge (`side.grip`) drags to set the width, 240 to 560 units, 300 by
+Its left edge (`side.grip`) drags to set the width, 240 to 560 units, 340 by
 default; a double-click restores the default. Whether the panel is open,
 which tab is in view (remembered while closed) and the width are UI state:
 `panels.side` in the sidecar, `{"visible", "tab", "width", "opened", "browser"}` (`opened`: shown at least once, for the
@@ -4273,20 +4308,12 @@ same heights, scroll and colours.
   (`tcp.wheel`): the rows scroll together.
 - **The header cell (amendment L-h).** Above the scene headers, the pane
   takes a cell in the arrange header row, beside the ruler, as wide as the
-  pane. It holds, in one row, **Stop all** (`launch.stop`, every track),
-  **Arrangement** (`launch.arrangement`, every track back to the timeline)
-  and **Capture** (L4), the header's uniform cells (56, 84 and 66 units,
-  6 apart, 8 from the edge). In a pane too narrow for their words (under
-  234 units: one or two scenes) all three are glyph cells, 22 units each:
-  a square for Stop all, two staggered bars for Arrangement and Capture's
-  dot alone. Each says its name as its hint (`LauncherHeader::hintAt`,
-  the status line's), and none overlaps another or the pane's edge at any
-  width the pane allows. They highlight as a `ui::Button` does, words or
-  glyphs: the `panel` face at rest, `raised` under the pointer, `selection`
-  from the press until its release (wherever the pointer goes meanwhile);
-  Capture's lit, ending and kept states lie over that face
-  (`LauncherHeader::hotCell` / `pressedCell`). A press runs the cell's
-  action at once, as before.
+  pane. A title and count sit above **Stop all** (`launch.stop`, every
+  track), **Arrangement** (`launch.arrangement`, every track back to the
+  timeline) and **Capture** (L4). The buttons measure 60, 92 and 76 units,
+  6 apart with an 8-unit margin. Below 256 units the buttons become
+  32-unit glyphs. Each keeps its hint (`LauncherHeader::hintAt`) and
+  activates on press. The scene columns end at a 28-unit Arr column.
 - **Capture** behaves as recording does. A click arms it
   (`launch.capture {on: true}`: from the position heard now, or where
   playing starts), and it is lit while armed, as the transport's record
@@ -4379,8 +4406,8 @@ same heights, scroll and colours.
   one."
 
 **Columns.**
-- **Scenes.** There is one column per scene in `order`, 64 units wide. Its
-  header, in the ruler band's lowest row (the marker row's height), shows a
+- **Scenes.** There is one column per scene in `order`, 82 units wide. Its
+  31-unit header aligns with the bottom of the ruler and shows a
   ▶ and the scene's name.
   - A click on the ▶ (the header's first 16 units) launches the scene
     (`launch.scene`). A scene whose
@@ -4458,7 +4485,7 @@ same heights, scroll and colours.
     disagree at bar 9"); `arrangement.build`'s head names the scene, or
     counts them ("3 scenes from bar 5").
   - A last header cell, **+**, adds a scene (`scene.add`).
-- **Arr.** A narrow last column, 22 units, holds per track a dot that is lit
+- **Arr.** A narrow last column, 28 units, holds per track a dot that is lit
   in `playing` while the track follows the arrangement. A click on an unlit
   dot returns the track (`launch.arrangement {track}`).
 
@@ -4687,7 +4714,7 @@ same heights, scroll and colours.
 **Tests (L3, L4)** (`test_launcher.cpp`, the ruler's in `test_ruler.cpp`,
 and the inspector's, the piano roll's and `edit.delete`'s in their suites).
 - Golden images of the pane with playing, queued, held, empty and selected
-  cells and Capture lit, in both themes (`launcher-dark.png`,
+  cells and Capture lit, in Slate and Linen (`launcher-dark.png`,
   `launcher-light.png`), and a playing clip in every track colour
   (`launcher-playing-dark.png`, `launcher-playing-light.png`), and an
   audio clip with an equal-power fade-in and fade-out
@@ -5268,8 +5295,44 @@ least one audio system, or is listed as the message alone (`backend.config`,
 
 ## 7. Visual identity
 
-Steppe's own character, not a REAPER clone or a generic dark theme
-(`tools/gui/mockups.py` renders mockups of it):
+[ADR-0158](../decisions/0158-appearance.md) defines four built-in designs.
+The desktop icon uses the four rising blades of the menu mark in mint on
+graphite. `tools/gui/mockups.py` builds a project over MCP and runs the
+native application offscreen to show the same work in each design.
+To reproduce the live mix shown in the README, build the dev preset and
+run `tools/gui/mockups.py --out build/gallery --view playback --size 1600x1080`.
+Meters and play position are live, so the last frame can vary by run.
+Omit `--view` to capture the other panels and editors too.
+
+| Design | Surface and type | Transport and material |
+|---|---|---|
+| Slate | Graphite, mint, Inter | Raised keys, inset counter, solid clips and contrasting waveforms |
+| Linen | Cream paper, blue ink, Fraunces headings | Ruled counters, square keys, a masthead on wide displays and lightly tinted clips |
+| Ion | Midnight violet, lime, monospaced headings | Lower transport, round keys, bright notes on dark clips |
+| Ochre | Walnut, parchment, burnt orange | Bevelled keys, calibrated dials, copper faders, stereo needle meter on wide displays and tape labels |
+
+**Switching.** The mark and View > Appearance… (`ui.theme`) open the
+same chooser. It shows all four designs using miniature transports and
+clips. Initial focus is on the current design. Arrow keys move between
+choices, Enter or a click applies and closes, and Escape cancels. The main
+root, FX, routing, rack and music editor roots update in place. The
+parameter panel, generic rack controls and host frames follow the design.
+Plug-in editors and module programs keep their own drawing code.
+
+**Settings.** `<config>/<slug>/appearance.json` holds a single choice.
+For example, choosing Linen writes the following canonical JSON.
+
+```json
+{"design":"linen","schema":"supple.appearance/2.0"}
+```
+
+Valid names are `slate`, `linen`, `ion` and `ochre`. Missing, malformed,
+unknown or earlier settings open in Slate. The app writes atomically
+after a selection in an interactive window. `--theme NAME` changes the
+starting design for one launch. Offscreen runs never save appearance.
+Custom theme paths and `--accent` are retired. A saved menu converts the
+first old `ui.theme.mode`, `ui.theme.palette` or `ui.theme.accent` entry
+to `ui.theme` and removes duplicates.
 
 - **Words:** what the user reads calls them **tracks**. **Channel**,
   **buss** and **master** are the types of track and are named only where
@@ -5280,29 +5343,6 @@ Steppe's own character, not a REAPER clone or a generic dark theme
   type (`StripType`, ADR-0019); it appears in no label, message or tooltip
   (a test scans the GUI's string literals for it). Command, action and
   node ids keep their names.
-- **Material:** paper and ink — warm neutral grounds (light: cream paper,
-  a warm off-white kept below bright; dark: deep warm graphite, not
-  blue-black), ink text, fine ruled lines for grids (the quire: gathered,
-  ruled sheets). **Dark is the default.**
-- **One accent, the user's pick:** View > Accent color… (`ui.theme.accent`)
-  opens a swatch menu of nine accents — tangerine (the default), lime, mint,
-  cyan, cobalt, indigo, magenta, rose and silver — the current one checked.
-  The accent sets the accent, focus and selection tokens, each hand-set for
-  the dark and the light theme; everything else is shared. No accent is a
-  track colour in either theme (a test holds every accent and focus at least
-  15 steps of 8-bit RGB from each), so the playhead and focus ring read over
-  an item of any colour. View > switch light / dark and a picked accent
-  apply at once and are saved in `<config>/<slug>/appearance.json`
-  (`supple.appearance/1.0`: `mode`, `accent`; a file's older `palette` reads
-  `warm` as tangerine and `ink` as cobalt, and an unknown name keeps the
-  default). `--theme` and `--accent NAME` override them for one run; a
-  saved menu layout's old `ui.theme.palette` entry becomes the picker.
-  `--theme` also takes a `supple.theme/1.0` file whose `colors` override tokens by name; the
-  meter's overload red is `meter-clip` (a file's older `clip` key still sets
-  it), and `playing`, the meter's green, marks what is sounding now (a
-  launched clip).
-- **Type-led hierarchy:** Inter for UI, IBM Plex Mono for every number and
-  for notation; few font sizes; labels quiet, values prominent.
 - **Strip types as marks:** on a track's row and its mixer strip the type
   is a small line mark before the name, in quiet ink, and only where it is
   not the usual one: none for a channel, lines joining into one for a buss,
@@ -5331,18 +5371,12 @@ Steppe's own character, not a REAPER clone or a generic dark theme
   theme). Hues apart and weights alike, so no kind shouts, and none is a
   state colour. Module faces have their own tokens (`module`,
   `module-title`, `module-well`, `jack-hole`).
-- **Calm by default:** colour reserved for state (armed, clipping, selected,
-  agent-changed) and for the user's own organizing (track colours, which
-  tint a track's items); meters and waveforms in ink tones; motion only for
-  feedback. Controls that repeat on every track row and mixer strip are
-  quiet at rest: an off toggle is a faint outline and a quiet letter, and
-  "fx" and "+" are their text alone (a row's "env" and "out" are boxed, as
-  routing is on a strip). The state's colour and a text button's box appear
-  under the pointer, so at rest the only colour in a row is a state that is
-  on and the track's own colour. The toolbar's buttons
-  are quiet in the same way, so the top row reads as menus first. A
-  warning is the one thing that adds colour unasked: the engine readout
-  says nothing in colour until audio stops or drops out (§4.1).
+- **State.** The shape and treatment of a button show its interaction
+  state. A lit cell uses the active state colour and contrasting ink.
+  A focus ring remains visible with either state. Record and overload
+  retain distinct warning roles in every design. `playing` follows the
+  meter colour. The audio readout marks a fault separately from the format.
+  All meter designs use the same peak, RMS, hold and clip data.
 
 ## 8. Commands and UI state
 
@@ -5358,9 +5392,10 @@ exposes the selection to agents.
 
 ## 9. Performance and benchmarks
 
-- `<slug> --bench gui` opens a generated 64-track session (audio items with
-  peaks prebuilt, MIDI items, automation), runs scripted zoom/scroll/drag
-  sequences offscreen and reports per-frame CPU time (p50/p95/max), UI-thread
+- `<slug> --offscreen --no-socket --audio none --size 1920x1080 --workdir DIR
+  --generate 64 --script --frames 600 --idle 10 --bench` opens a generated
+  64-track session and runs scripted interactions offscreen. The benchmark
+  reports per-frame CPU time (p50/p95/max), UI-thread
   task durations over 2 ms (each bus pump with its sidecar and editor
   service, each panels' sync pass, each input event; frames are counted on
   their own), idle CPU over 10 s and cold start to first
@@ -5379,8 +5414,10 @@ are enabled, eight stock modules covering the named FX/browser fixtures and
 editor-capability checks as explicit build dependencies. Building this test
 target alone supplies those prerequisites.
 
-Unit tests for layout, input routing, damage, theme loading and the peak
-pyramid; golden images for widgets and each view in fixed states (offscreen,
+Unit tests cover layout, input routing, damage, appearance round trips,
+foreground contrast and the peak pyramid. A populated project switches
+through all four designs in one window and checks a reference image for
+each. Other checks include golden images for widgets and each view in fixed states (offscreen,
 tolerance-aware); scripted UI tests that drive views by node id and assert
 on the resulting session (through the bus) — the same commands the agent
 uses, so a UI test can also be an agent workflow test. The `asan` and
@@ -5654,7 +5691,7 @@ the choice and the focus; Enter goes on with it. Under the options one `caption`
 ("A report cannot prove the plug-in was the cause", longer when the check matched the version only or
 could not read the file, and saying so when a separate process is not possible here). The last line
 holds a `ui::Checkbox` "Remember my choice for <name> <version>" at the left, its box outlined in
-`ink-faint` (`Checkbox::outline`) so that it reads on the panel in both themes, and at the right a
+`ink-faint` (`Checkbox::outline`) so that it reads on the panel in every design, and at the right a
 quiet **Cancel** and the one boxed **Continue**. The checkbox is not shown when the choice cannot be
 kept for an exact build (the report recorded no build id, as for every VST3 and every
 `active_token` attribution, or the check matched the version only). Continue acts on the chosen

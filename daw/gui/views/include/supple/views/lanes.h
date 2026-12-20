@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -40,6 +41,18 @@ class Lanes : public ui::Node {
                      const std::set<model::Id>& tracks);
     const std::vector<model::Id>& itemsInRow(std::size_t row) const { return rowItems_[row]; }
 
+    // Both the ruler and the rows consume the same tempo- and meter-aware
+    // divisions. One-based bars and beats, zero for an exact beat.
+    struct Division {
+        float x;
+        int bar, beat, sub;
+    };
+    struct Grid {
+        std::vector<Division> ticks;
+        int stride = 1;
+        float narrowest = 1e9f;
+    };
+    const Grid& grid();
     // Time <-> x inside the lanes (the arrange controller and the ruler share
     // this mapping, so the ruler lines up with the items).
     double timeAt(float x) const {
@@ -67,7 +80,17 @@ class Lanes : public ui::Node {
     // An item's name bar (gui.md §4.3): the band across its top, in the item's
     // colour, that carries its label and marks. An item too short for one
     // keeps its label over the body.
-    static constexpr float kNameBar = 15;
+    static constexpr float kNameBar = 18;
+    // Preserve the exact time extent for gestures. Leave air vertically on
+    // full-height tracks and one unit between neighbouring clip faces.
+    static ui::Rect itemFrame(const ui::Rect& row, float left, float right) {
+        const float air = row.h >= 54 ? 3 : 1;
+        return {left, row.y + air, std::max(1.f, right - left), std::max(1.f, row.h - 2 * air)};
+    }
+    static ui::Rect clipFace(ui::Rect r) {
+        if (r.w >= 8) r.w -= 1;
+        return r;
+    }
     static bool hasNameBar(const ui::Rect& item) { return item.h >= 2 * kNameBar; }
     // Where an item's fades are drawn: its body, under the name bar.
     static ui::Rect fadeArea(const ui::Rect& item);
@@ -82,10 +105,7 @@ class Lanes : public ui::Node {
     // What an item is called: its heard take's name, or an unnamed audio
     // take's media file. Empty when it has neither (the view then shows the
     // item's id).
-    // The colour of a MIDI item's notes: the item's, drawn towards the ink.
-    // On the body, which is a wash of the same hue, the pure colour is hard
-    // to read (yellow on yellow in the light theme); towards the ink it is
-    // lighter on a dark ground and darker on a light one.
+    // The colour of a MIDI item's notes on this design's clip face.
     static ui::Color noteColor(const ui::Theme& theme, ui::Color item);
     static std::string itemLabel(const model::Session& session, const model::Item& item);
     // Take lanes (comping): an item with several takes, tall enough, shows
@@ -152,6 +172,10 @@ class Lanes : public ui::Node {
     Resolve resolve_;
     const TrackLayout& layout_;
     const Viewport& view_;
+    Grid grid_;
+    std::shared_ptr<const model::SessionTimeMap> gridMap_;
+    double gridStart_ = 0, gridZoom_ = 0;
+    float gridX_ = 0, gridWidth_ = 0;
     std::vector<std::vector<model::Id>> rowItems_;  // by position within a row
     std::optional<ui::RectRenderer> bodies_, notes_;
     std::optional<ui::StripRenderer> strips_;

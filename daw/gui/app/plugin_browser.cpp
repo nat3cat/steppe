@@ -120,48 +120,108 @@ std::unique_ptr<ui::Node> PluginBrowser::buildPage() {
     auto page = std::make_unique<ui::Node>(prefix_);
     page_ = page.get();
     page->layout.dir = ui::Layout::Dir::Column;
-    page->layout.padding = ui::Insets::all(12);
+    page->layout.padding = ui::Insets::all(embedded_ ? 12 : 16);
     page->layout.gap = 8;
     if (!embedded_) {  // a popup has its own size, title and Close
-        page->layout.width = ui::SizeRule::fixed(560);
-        page->layout.height = ui::SizeRule::fixed(440);
+        page->layout.width = ui::SizeRule::fixed(622);
+        page->layout.height = ui::SizeRule::fixed(570);
         auto& header = page->emplace<ui::Node>(id("header"));
         header.layout.dir = ui::Layout::Dir::Row;
         header.layout.height = ui::SizeRule::fixed(28);
         header.layout.align = ui::Layout::Align::Center;
-        title_ = &header.emplace<ui::Label>(id("title"), titleText_, ui::Font::UiBold, "body");
+        title_ = &header.emplace<ui::Heading>(id("title"), ui::Icon::Effects, titleText_);
         title_->layout.width = ui::SizeRule::fraction();
-        header.emplace<ui::Button>(id("close"), "Close", [this] { close(); });
+        auto& dismiss = header.emplace<ui::Button>(id("close"), "Close", [this] { close(); });
+        dismiss.icon = ui::Icon::Close;
+        dismiss.quiet = dismiss.iconOnly = true;
+        dismiss.hint = {"Close", {}};
     }
     search_ = &page->emplace<ui::TextField>(id("search"), "", "Search plugins…");
-    search_->layout.height = ui::SizeRule::fixed(26);
+    search_->search = true;
+    search_->layout.height = ui::SizeRule::fixed(32);
+    auto& filters = page->emplace<ui::CommandRow>(id("filters"));
+    filters.layout.gap = 3;
+    auto filter = [&](const char* key, Filter group, ui::Icon icon, const char* name) {
+        auto& button = filters.emplace<ui::TabButton>(
+            id(key), icon, name,
+            [this, group] {
+                filter_ = group;
+                if (scanJob_.empty()) setStatus({});
+                sortAndFilter();
+                root_.focus(search_);
+                root_.damageAll();
+            },
+            [this, group] { return filter_ == group; });
+        button.hint.name = name;
+        return &button;
+    };
+    filter("filter.all", Filter::All, ui::Icon::None, "All");
+    auto* instruments =
+        filter("filter.instruments", Filter::Instruments, ui::Icon::Piano, "Instruments");
+    auto* effects = filter("filter.effects", Filter::Effects, ui::Icon::Effects, "Effects");
+    auto* favs = filter("filter.favourites", Filter::Favourites, ui::Icon::Favorite, "Favourites");
+    for (auto* tab : {favs, instruments, effects}) filters.compact(*tab);
+    filters.emplace<ui::Node>(id("filters.space")).layout.width = ui::SizeRule::fraction();
+    count_ = &filters.emplace<ui::Label>(id("count"), "", ui::Font::Mono, "caption", "ink-quiet");
+    count_->layout.minWidth = 24;
+    count_->align = ui::kRight | ui::kMiddle;
     list_ = &page->emplace<ui::List>(id("results"));
-    list_->rowHeight = embedded_ ? 24 : 30;
+    list_->rowHeight = embedded_ ? 38 : 43;
     list_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool) {
         if (i >= rows_.size()) return;
         const ui::Theme& t = c.theme();
         const RowText text = rowText(i);
-        const bool shadowed = rows_[i].entry->shadowed;
-        if (embedded_) {
-            // A narrow column: the name, and whose it is at the right. The
-            // id is in the line under the list.
-            const std::string whose =
-                text.format.empty() ? text.vendor : text.vendor + " · " + text.format;
-            const float vendor = c.textWidth(whose, ui::Font::Ui, t.type("caption"));
-            c.text({r.x + 8, r.y, std::max(0.0f, r.w - 28 - vendor), r.h}, text.name, ui::Font::Ui,
-                   t.type("small"), shadowed ? t.color("ink-quiet") : t.color("ink"));
-            c.text({r.x, r.y, r.w - 10, r.h}, whose, ui::Font::Ui, t.type("caption"),
-                   shadowed ? t.color("meter-clip") : t.color("ink-faint"),
-                   ui::kRight | ui::kMiddle);
-            return;
+        const auto& entry = *rows_[i].entry;
+        const auto& kind = entry.kind;
+        const bool time =
+            kind == "reverb" || kind == "delay" || kind == "chorus" || kind == "phaser";
+        const bool level = kind == "compressor" || kind == "limiter" || kind == "gate";
+        const bool synth = entry.instrument || kind == "sampler" || kind == "drum machine";
+        const auto symbol = entry.shadowed           ? ui::Icon::Warning
+                            : rows_[i].favourite     ? ui::Icon::Favorite
+                            : kind == "drum machine" ? ui::Icon::Launcher
+                            : kind == "sampler"      ? ui::Icon::Audio
+                            : synth                  ? ui::Icon::Piano
+                            : time                   ? ui::Icon::Clock
+                            : level                  ? ui::Icon::Mixer
+                            : kind == "eq"           ? ui::Icon::Automation
+                            : kind == "analyzer"     ? ui::Icon::Audio
+                                                     : ui::Icon::Effects;
+        const auto tint = t.color(entry.shadowed       ? "meter-clip"
+                                  : rows_[i].favourite ? "solo"
+                                  : synth              ? "track-violet"
+                                  : time               ? "track-blue"
+                                  : level              ? "track-orange"
+                                                       : "track-teal");
+        const ui::Rect tile{r.x + 8, r.y + (r.h - 26) / 2, 26, 26};
+        c.fillRound(tile, t.radius("s"), tint.withAlpha(.12f));
+        ui::drawIcon(c, symbol, tile, tint, 17);
+        // Keep the vendor and identifier out of the name's text box, even
+        // for a long third-party name or a narrow embedded browser.
+        const auto suffix = text.format.empty() ? text.vendor : text.vendor + " · " + text.format;
+        const float available = std::max(0.f, r.w - 52);
+        const float tag =
+            std::min(available * 0.4f, c.textWidth(suffix, ui::Font::Ui, t.type("caption")) + 14);
+        const bool secondary = !kind.empty() || !embedded_;
+        c.text({r.x + 42, r.y + (secondary ? 2 : 0), std::max(0.f, available - tag - 7),
+                secondary ? r.h * 0.49f : r.h},
+               entry.name, ui::Font::UiBold, t.type("small"),
+               t.color(entry.shadowed ? "ink-quiet" : "ink"));
+        if (secondary) {
+            const std::string description =
+                embedded_ ? kind : (kind.empty() ? text.id : kind + "  ·  " + text.id);
+            c.text(
+                {r.x + 42, r.y + r.h * 0.48f, available - (embedded_ ? tag + 4 : 0), r.h * 0.45f},
+                description, ui::Font::Ui, t.type("caption"), t.color("ink-quiet"));
         }
-        const float w = c.textWidth(text.name, ui::Font::Ui, t.type("small"));
-        c.text({r.x + 10, r.y, r.w - 20, r.h}, text.name, ui::Font::Ui, t.type("small"),
-               shadowed ? t.color("ink-quiet") : t.color("ink"));
-        c.text({r.x + 20 + w, r.y, std::max(0.0f, r.w - 32 - w), r.h}, text.vendor, ui::Font::Mono,
-               t.type("caption"), shadowed ? t.color("meter-clip") : t.color("ink-faint"));
-        c.text({r.x, r.y, r.w - 12, r.h}, text.id, ui::Font::Mono, t.type("caption"),
-               t.color("ink-quiet"), ui::kRight | ui::kMiddle);
+        if (!suffix.empty()) {
+            const ui::Rect badge{r.right() - tag - 8, r.y + (embedded_ ? (r.h - 18) / 2 : 4), tag,
+                                 18};
+            c.fillRound(badge, t.radius("s"), t.color("ground").withAlpha(.66f));
+            c.text({badge.x + 5, badge.y, badge.w - 10, badge.h}, suffix, ui::Font::Ui,
+                   t.type("caption"), t.color(entry.shadowed ? "meter-clip" : "ink-quiet"),
+                   ui::kCenter | ui::kMiddle);
+        }
     };
     search_->onChange = [this](const std::string&) { sortAndFilter(); };
     search_->onSubmit = [this](const std::string&) { activateChosen(); };
@@ -210,10 +270,17 @@ std::unique_ptr<ui::Node> PluginBrowser::buildPage() {
         root_.damageAll();
     });
     // In a panel the secondary buttons are quiet (§7) and Add is at the right.
-    rescan.quiet = favourite.quiet = embedded_;
+    rescan.icon = ui::Icon::Refresh;
+    favourite.icon = ui::Icon::Favorite;
+    rescan.quiet = favourite.quiet = true;
+    if (embedded_) {
+        rescan.iconOnly = favourite.iconOnly = true;
+        rescan.hint = {"Rescan plug-ins", {}};
+        favourite.hint = {"Toggle favourite", {}};
+    }
+    favourite_ = &favourite;
     if (embedded_)
         footer.emplace<ui::Node>(id("footer.rest")).layout.width = ui::SizeRule::fraction();
-    add_ = &footer.emplace<ui::Button>(id("add"), "Add", [this] { activateChosen(); });
     if (embedded_) {
         // The status has a line of its own: the footer is three buttons wide.
         status_ = &page->emplace<ui::Label>(id("status"), "", ui::Font::Ui, "caption", "ink-quiet");
@@ -221,8 +288,13 @@ std::unique_ptr<ui::Node> PluginBrowser::buildPage() {
     } else {
         status_ =
             &footer.emplace<ui::Label>(id("status"), "", ui::Font::Ui, "caption", "ink-quiet");
-        status_->layout.width = ui::SizeRule::fixed(120);
+        status_->layout.width = ui::SizeRule::fraction();
+        status_->align = ui::kRight | ui::kMiddle;
     }
+    add_ = &footer.emplace<ui::Button>(id("add"), "Add", [this] { activateChosen(); });
+    add_->icon = ui::Icon::Plus;
+    add_->primary = true;
+    if (!embedded_) add_->layout.width = ui::SizeRule::fixed(92);
     detailLabel_ =
         &page->emplace<ui::Label>(id("detail"), "", ui::Font::Mono, "caption", "ink-quiet");
     detailLabel_->layout.width = ui::SizeRule::fraction();
@@ -273,7 +345,15 @@ void PluginBrowser::activateChosen() {
 
 void PluginBrowser::updateDetail() {
     // In the panel Add waits for a chosen row.
-    if (add_) add_->enabled = !embedded_ || (list_ && list_->selected().has_value());
+    const auto chosen = list_ ? list_->selected() : std::nullopt;
+    if (add_) add_->enabled = !rows_.empty() && (!embedded_ || chosen.has_value());
+    if (favourite_) {
+        favourite_->enabled = chosen.has_value();
+        const bool active = chosen && *chosen < rows_.size() && rows_[*chosen].favourite;
+        favourite_->setEmphasis(active);
+        favourite_->hint.name = active ? "Remove from favourites" : "Add to favourites";
+        favourite_->invalidate();
+    }
     std::string text;
     if (const auto row = list_ ? list_->selected() : std::nullopt; row && *row < rows_.size()) {
         const Entry& entry = *rows_[*row].entry;
@@ -298,12 +378,15 @@ void PluginBrowser::open(std::function<void(const std::string&)> onAdd, std::str
         refresh();
         return;
     }
+    filter_ = Filter::All;
     auto page = buildPage();
     root_.openPopup(std::move(page), {}, ui::Placement::Center, [this] {
         onAdd_ = {};
         page_ = nullptr;
         search_ = nullptr;
         list_ = nullptr;
+        count_ = nullptr;
+        favourite_ = nullptr;
         add_ = nullptr;
         status_ = nullptr;
         detailLabel_ = nullptr;
@@ -391,6 +474,10 @@ void PluginBrowser::sortAndFilter() {
     const std::string query = search_ ? search_->text() : std::string();
     rows_.clear();
     for (const Entry& e : all_) {
+        if ((filter_ == Filter::Instruments && !e.instrument) ||
+            (filter_ == Filter::Effects && e.instrument) ||
+            (filter_ == Filter::Favourites && !favourites_.has(e.id)))
+            continue;
         if (!query.empty() && !contains(e.id, query) && !contains(e.name, query) &&
             !contains(e.vendor, query) && !contains(e.kind, query))
             continue;
@@ -407,7 +494,19 @@ void PluginBrowser::sortAndFilter() {
     });
     shown_.clear();
     for (const Row& r : rows_) shown_.push_back(r.entry->id);
+    if (count_) count_->setText(std::to_string(rows_.size()));
     if (list_) {
+        if (rows_.empty()) {
+            if (all_.empty())
+                list_->setEmptyState(ui::Icon::Effects, "No plug-ins yet",
+                                     "Rescan to check the plug-in folders.");
+            else if (filter_ == Filter::Favourites && query.empty())
+                list_->setEmptyState(ui::Icon::Favorite, "No favourites yet",
+                                     "Select a plug-in and use the star to keep it here.");
+            else
+                list_->setEmptyState(ui::Icon::Search, "No matches",
+                                     "Try a different name or category.");
+        }
         list_->setCount(rows_.size());
         // The popup opens for one track and starts on its first row. In the
         // panel Add goes to every selected track, so a row is chosen first:

@@ -127,7 +127,7 @@ void Roll::paint(ui::Canvas& c) {
     }
     for (double bar : s_.barLines) {
         const float x = g.xOf(bar - s_.itemPosition);
-        c.fillRect({x, b.y, 1, b.h}, t.color("ink-faint"));
+        c.fillRect({x, b.y, 1, b.h}, t.color("ink-faint").withAlpha(.68f));
     }
     // Outside the item or clip: shaded over the grid, its end marked as an
     // audio clip's is; notes there are drawn dim (outsideItem).
@@ -166,22 +166,29 @@ void Roll::paint(ui::Canvas& c) {
             if (outside) col.a *= 0.45f;
             return col;
         };
-        c.fillRound(r, 2, dim(velocityColor(t, s_, n.velocity, sel)));
-        c.strokeRound(r, 2,
-                      dim(sel                ? t.color("ink")
-                          : s_.outsideKey(n) ? t.color("meter-hot")
-                                             : t.color("ground").withAlpha(0.7f)));
+        const auto face = velocityColor(t, s_, n.velocity, sel);
+        const auto ink = t.on(face);
+        const float radius = std::min(t.radius("s"), r.h * .25f);
+        c.fillRound(r, radius, dim(face));
+        const bool outsideScale = s_.outsideKey(n);
+        if (sel || outsideScale)
+            c.strokeRound(r, radius, dim(t.color(sel ? "ink" : "meter-hot")), sel ? 1.8f : 1.25f);
+        if (r.w > 12 && r.h >= 7) {
+            // The front edge shows the onset even on contiguous notes.
+            c.fillRound({r.x + 1, r.y + 1, 2, r.h - 2}, 1, dim(ink.withAlpha(sel ? .82f : .22f)));
+        }
         if (n.turns && r.w > 12 && r.h >= 5) {
             const bool active =
                 s_.turn && std::any_of(n.turns->begin(), n.turns->end(), [&](const auto& offset) {
                     return *offset.knob == s_.turn->knob;
                 });
             c.fillRound({r.right() - 7, r.y + (r.h - 4) * .5f, 4, 4}, 2,
-                        dim(t.color("ground").withAlpha(active ? 1.f : .55f)));
+                        dim(ink.withAlpha(active ? 1.f : .55f)));
         }
         if (r.w > 34 && s_.rowHeight >= 11)
-            c.text({r.x + 3, r.y, r.w - 4, r.h}, harmony::spell(n.pitch, s_.namePlace(i, n)),
-                   ui::Font::Ui, t.type("caption") - 1, t.color("ground"), ui::kLeft | ui::kMiddle);
+            c.text({r.x + 6, r.y, r.w - (n.turns ? 16 : 8), r.h},
+                   harmony::spell(n.pitch, s_.namePlace(i, n)), ui::Font::UiBold,
+                   std::min(r.h + 1, t.type("caption")), dim(ink), ui::kLeft | ui::kMiddle);
     }
     g.paintPassage(c);
     if (s_.drag == RollState::Drag::Marquee) {

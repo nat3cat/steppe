@@ -461,8 +461,7 @@ struct RateApp : App {
         root->frame(false);
         auto* list = root->find("transport.rate.menu");
         REQUIRE(list);
-        const ui::Point p{list->bounds().x + 40,
-                          list->bounds().y + static_cast<float>(row) * 26 + 13};
+        const ui::Point p = ui::menuRowCentre(*list, static_cast<std::size_t>(row));
         root->pointer({ui::PointerEvent::Type::Move, p});
         root->pointer({ui::PointerEvent::Type::Down, p, 1});
         root->pointer({ui::PointerEvent::Type::Up, p, 1});
@@ -683,7 +682,7 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
     REQUIRE(layout);
     CHECK(layout->menus.front().items == std::vector<std::string>{"ui.mixer", "ui.routing",
                                                                   "ui.rack", "ui.music.scores",
-                                                                  "ui.history"});
+                                                                  "ui.history", "ui.theme"});
     CHECK(layout->toolbar ==
           std::vector<std::string>{"history.undo", "track.add:channel", "ui.actions"});
     REQUIRE(layout->menus.size() >= 2);
@@ -725,7 +724,7 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
     REQUIRE(layout);
     CHECK(layout->toolbar ==
           std::vector<std::string>{"history.undo", "history.redo", "ui.actions"});
-    // The warm / ink switch became the accent picker: it takes the old
+    // The appearance chooser takes the first obsolete theme
     // entry's place, once, in the menus and the toolbar.
     const auto palette = dir / "palette.json";
     REQUIRE(writeFileAtomic(palette, R"({"schema":"supple.menus/1.0","menus":[{"title":"View",
@@ -734,11 +733,12 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
     layout = gui::ChromeLayout::load(palette);
     REQUIRE(layout);
     const auto& view = layout->menus.front().items;
-    CHECK(std::count(view.begin(), view.end(), "ui.theme.accent") == 1);
+    CHECK(std::count(view.begin(), view.end(), "ui.theme") == 1);
     CHECK(std::find(view.begin(), view.end(), "ui.theme.palette") == view.end());
-    CHECK(std::find(view.begin(), view.end(), "ui.theme.accent") <
-          std::find(view.begin(), view.end(), "ui.theme.mode"));  // where the user put it
-    CHECK(std::count(layout->toolbar.begin(), layout->toolbar.end(), "ui.theme.accent") == 1);
+    CHECK(std::find(view.begin(), view.end(), "ui.theme.mode") == view.end());
+    CHECK(std::find(view.begin(), view.end(), "ui.mixer") <
+          std::find(view.begin(), view.end(), "ui.theme"));
+    CHECK(std::count(layout->toolbar.begin(), layout->toolbar.end(), "ui.theme") == 1);
 }
 
 TEST_CASE("the toolbar and menus are edited in the app and saved (gap log #37)") {
@@ -956,52 +956,231 @@ TEST_CASE("hidden docks release their own focus and preserve focus elsewhere") {
     CHECK_FALSE(rename->visible);
 }
 
-TEST_CASE("the appearance: tangerine and dark by default, saved and read back, old palettes") {
+TEST_CASE("a populated session switches designs without reopening the workspace") {
+    App a(1280, 600);
+    if (!a.ok) return;
+    for (const auto* action : {"ui.file.open", "ui.file.save", "ui.render"})
+        a.actions->addUi(action, action, [] {});
+    a.exec("track.add", R"({"name":"Keybed"})");
+    a.exec("track.add", R"({"name":"Bass"})");
+    a.exec("track.add", R"({"name":"Bells"})");
+    a.exec("track.set", R"({"track":"tr_1","color":"teal","volume_db":-6})");
+    a.exec("track.set", R"({"track":"tr_2","color":"orange","pan":-15})");
+    a.exec("track.set", R"({"track":"tr_3","color":"#935874","pan":24})");
+    a.exec(
+        "item.add",
+        R"({"track":"tr_1","bar":1,"name":"Keys","notation":"voice keys; 1: [F3 A3 C4]:w | [C3 E3 G3]:w | [D3 F3 A3]:w | [G3 B3 D4]:w"})");
+    a.exec(
+        "item.add",
+        R"({"track":"tr_2","bar":2,"name":"Bass","notation":"voice bass; 1: C2:q G2:q C2:h | D2:q F2:q E2:q D2:q"})");
+    a.exec(
+        "item.add",
+        R"({"track":"tr_3","bar":3,"name":"Bells","notation":"voice bells; 1: F4:q E4:q D4:h | D4:q B4:q G4:h"})");
+    AppShell rig(a);
+    a.root->setContent(rig.shell.build(*a.root, *a.actions));
+    rig.shell.sync();
+    auto* view = rig.shell.arrange();
+    views::Viewport v;
+    v.pixelsPerSecond = 90;
+    view->setViewport(v);
+    a.root->frame(false);
+    for (auto design : ui::kDesigns) {
+        CAPTURE(ui::designName(design));
+        a.root->setTheme(ui::Theme::builtIn(design));
+        a.root->frame(false);
+        REQUIRE(rig.shell.arrange() == view);
+        CHECK(view->lanes().stats().items == 3);
+        CHECK(view->lanes().stats().rows == 3);
+        const auto file = "workspace-" + std::string(ui::designName(design)) + ".png";
+        gui::test::checkGolden(a.root->readBack(), file.c_str());
+    }
+}
+
+TEST_CASE("transport keeps its controls separate as the window grows in every design") {
+    App a(880, 480);
+    if (!a.ok) return;
+    for (const auto* action : {"ui.file.open", "ui.file.save", "ui.render"})
+        a.actions->addUi(action, action, [] {});
+    AppShell rig(a);
+    a.root->setContent(rig.shell.build(*a.root, *a.actions));
+    auto* bar = a.root->find("transport");
+    REQUIRE(bar);
+    for (auto design : ui::kDesigns) {
+        a.root->setTheme(ui::Theme::builtIn(design));
+        bool metered = false;
+        for (int w : {480, 570, 640, 730, 800, 948, 1024, 1030, 1160, 1200, 1210, 1280, 1290, 1366,
+                      1400, 1440, 1600, 1920}) {
+            CAPTURE(w);
+            CAPTURE(ui::designName(design));
+            a.window->setSize(w, 480);
+            a.root->frame(false);
+            const auto& master = *a.root->find("transport.master");
+            if (metered) CHECK(master.visibleInTree());
+            metered = master.visibleInTree();
+            if (w >= 800) CHECK(metered);
+            if (w >= 1280) CHECK(a.root->find("transport.render")->visibleInTree());
+            if (design == ui::Design::Ochre && w >= 1210) {
+                CHECK(master.bounds().h >= 50);
+                CHECK(master.bounds().w >= 186);
+            }
+            for (const auto& item : bar->children()) {
+                if (!item->visible) continue;
+                const auto b = item->bounds();
+                CAPTURE(item->id());
+                CHECK_FALSE(b.empty());
+                CHECK(b.x >= bar->bounds().x);
+                CHECK(b.right() <= bar->bounds().right());
+                CHECK(b.y >= bar->bounds().y);
+                CHECK(b.bottom() <= bar->bounds().bottom());
+                for (const auto& other : bar->children()) {
+                    if (item == other) break;
+                    if (!other->visible) continue;
+                    CHECK_MESSAGE(b.intersect(other->bounds()).empty(), other->id());
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("workspace keeps open editors accessible at laptop and desktop sizes") {
+    App a(800, 600);
+    if (!a.ok) return;
+    AppShell rig(a);
+    auto editor = std::make_unique<ui::Node>("midi.editor");
+    auto mixer = std::make_unique<ui::Node>("mixer");
+    auto sidebar = std::make_unique<ui::Node>("test.sidebar");
+    editor->layout.height = ui::SizeRule::fixed(476);
+    editor->layout.minHeight = 216;
+    editor->focusable = true;
+    mixer->layout.height = ui::SizeRule::fixed(480);
+    mixer->layout.minHeight = 414;
+    sidebar->layout.width = ui::SizeRule::fixed(560);
+    a.root->setContent(rig.shell.build(*a.root, *a.actions,
+                                       {std::move(editor), std::move(mixer), std::move(sidebar)}));
+    auto visible = [&](const char* id) { return a.root->find(id)->visibleInTree(); };
+    auto box = [&](const char* id) { return a.root->find(id)->bounds(); };
+    auto click = [&](const char* id) {
+        REQUIRE(a.root->click(id));
+        a.root->frame(false);
+    };
+    a.root->frame(false);
+    CHECK(visible("workspace.show.tracks"));
+    CHECK_FALSE(visible("body"));
+    CHECK(visible("mixer"));
+    CHECK_FALSE(visible("midi.editor"));
+    CHECK(box("transport").w == 800);
+    CHECK(box("mixer").right() == box("test.sidebar").x);
+    CHECK(box("mixer").w >= 460);
+    CHECK(box("mixer").bottom() == box("status").y);
+    click("workspace.show.tracks");
+    CHECK(visible("body"));
+    CHECK_FALSE(visible("mixer"));
+    gui::revealDock(*a.root->find("midi.editor"));
+    a.root->frame(false);
+    CHECK(visible("midi.editor"));
+    CHECK_FALSE(visible("body"));
+    a.root->focus(a.root->find("midi.editor"));
+    gui::revealDock(*a.root->find("mixer"));
+    a.root->frame(false);
+    // Only the front tab contributes a shortcut context at these coordinates.
+    a.root->pointer({ui::PointerEvent::Type::Move, {100, 300}});
+    CHECK(gui::keySections(*a.root).front() == "mixer");
+    CHECK(a.root->focused() == nullptr);
+    CHECK(visible("mixer"));
+    a.window->setSize(1400, 800);
+    a.root->frame(false);
+    CHECK(visible("body"));
+    CHECK_FALSE(visible("workspace.show.tracks"));
+    CHECK(visible("workspace.show.editor"));
+    click("workspace.show.editor");
+    CHECK(visible("midi.editor"));
+    CHECK_FALSE(visible("mixer"));
+    CHECK(box("body").bottom() == box("workspace.tabs").y);
+    a.window->setSize(1600, 1280);
+    a.root->frame(false);
+    CHECK_FALSE(visible("workspace.tabs"));
+    CHECK(a.root->focused() == nullptr);
+    CHECK(visible("midi.editor"));
+    CHECK(visible("mixer"));
+    CHECK(box("body").bottom() == box("midi.editor").y);
+    CHECK(box("midi.editor").bottom() == box("mixer").y);
+    CHECK(box("midi.editor").h == 476);
+    CHECK(box("mixer").h == 480);
+    CHECK(box("test.sidebar").w == 560);
+    a.root->setTheme(ui::Theme::builtIn(ui::Design::Ion));
+    a.root->frame(false);
+    CHECK(box("mixer").bottom() == box("transport").y);
+    CHECK(box("transport").bottom() == box("status").y);
+    CHECK(box("body").y == 0);
+}
+
+TEST_CASE("appearance previews keep keyboard focus in the chooser and apply only on selection") {
+    App a;
+    if (!a.ok) return;
+    int selected = 0;
+    auto open = [&] {
+        gui::openAppearance(*a.root, [&](ui::Design design) {
+            ++selected;
+            a.root->setTheme(ui::Theme::builtIn(design));
+        });
+        a.root->frame(false);
+    };
+    open();
+    CHECK(a.root->focused() == a.root->find("appearance.slate"));
+    a.root->key(SDLK_LEFT, 0);
+    CHECK(a.root->focused() == a.root->find("appearance.ochre"));
+    a.root->key(SDLK_LEFT, 0);
+    CHECK(a.root->focused() == a.root->find("appearance.ion"));
+    CHECK(a.root->theme().design() == ui::Design::Slate);
+    a.root->key(SDLK_RETURN, 0);
+    CHECK(selected == 1);
+    CHECK(a.root->theme().design() == ui::Design::Ion);
+    CHECK_FALSE(a.root->popupOpen());
+    open();
+    CHECK(a.root->focused() == a.root->find("appearance.ion"));
+    a.root->key(SDLK_TAB, 0);
+    CHECK(a.root->focused() == a.root->find("appearance.ochre"));
+    a.root->key(SDLK_TAB, 0);
+    CHECK(a.root->focused() == a.root->find("appearance.close"));
+    a.root->key(SDLK_TAB, ui::kShift);
+    CHECK(a.root->focused() == a.root->find("appearance.ochre"));
+    a.root->key(SDLK_TAB, ui::kShift);
+    CHECK(a.root->focused() == a.root->find("appearance.ion"));
+    a.root->key(SDLK_RIGHT, 0);
+    CHECK(a.root->focused() == a.root->find("appearance.ochre"));
+    a.root->key(SDLK_RIGHT, 0);
+    CHECK(a.root->focused() == a.root->find("appearance.slate"));
+    a.root->key(SDLK_ESCAPE, 0);
+    CHECK_FALSE(a.root->popupOpen());
+    CHECK(selected == 1);
+    open();
+    REQUIRE(a.root->click("appearance.linen"));
+    CHECK(a.root->theme().design() == ui::Design::Linen);
+    CHECK(selected == 2);
+}
+
+TEST_CASE("appearance saves only a design and ignores obsolete or malformed settings") {
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-appearance-" + std::to_string(testProcessId()));
     const auto file = dir / "appearance.json";
-    gui::Appearance look = gui::Appearance::load(file);  // missing: the defaults
-    CHECK(look.dark);
-    CHECK(look.accent == ui::Accent::Tangerine);
-    CHECK(look.theme().name() == "dark");
-    CHECK(look.theme().color("accent") == ui::Color::hex(0xe08a3c));
-    look.dark = false;
-    look.accent = ui::Accent::Mint;
-    REQUIRE(look.save(file));
-    const gui::Appearance read = gui::Appearance::load(file);
-    CHECK_FALSE(read.dark);
-    CHECK(read.accent == ui::Accent::Mint);
-    CHECK(read.theme().name() == "light");
-    CHECK(read.theme().color("accent") == ui::Theme::light(ui::Accent::Mint).color("accent"));
-    auto bytes = requireValue(readFile(file));
-    const std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-    const auto saved = requireValue(json::parse(text));
-    REQUIRE(saved.find("accent"));
-    CHECK(saved.find("accent")->asString() == "mint");
-    CHECK_FALSE(saved.find("palette"));
-    // A file from before the accent picker: warm was tangerine, ink a blue;
-    // an unknown name or a wrong type keeps the default.
-    auto readBack = [&](const std::string& body) {
-        REQUIRE(writeFileAtomic(file, body));
-        return gui::Appearance::load(file);
-    };
-    CHECK(readBack(R"({"schema":"supple.appearance/1.0","mode":"dark","palette":"warm"})").accent ==
-          ui::Accent::Tangerine);
-    CHECK(readBack(R"({"schema":"supple.appearance/1.0","mode":"light","palette":"ink"})").accent ==
-          ui::Accent::Cobalt);
-    CHECK(
-        readBack(R"({"schema":"supple.appearance/1.0","accent":"puce","palette":"ink"})").accent ==
-        ui::Accent::Tangerine);
-    CHECK(readBack(R"({"schema":"supple.appearance/1.0","accent":7})").accent ==
-          ui::Accent::Tangerine);
-    // The accent swaps the accent family; strip types and track colours stay.
-    const ui::Theme rose = ui::Theme::dark(ui::Accent::Rose), base = ui::Theme::dark();
-    CHECK_FALSE(rose.color("accent") == base.color("accent"));
-    CHECK(rose.color("channel") == base.color("channel"));
-    CHECK(rose.trackColor("teal") == base.trackColor("teal"));
-    CHECK(rose.trackColor("#102030") == ui::Color::hex(0x102030));
-    CHECK_FALSE(rose.trackColor("pink"));
-    CHECK_FALSE(rose.trackColor(""));
+    CHECK(gui::Appearance::load(file).design == ui::Design::Slate);
+    for (auto design : ui::kDesigns) {
+        REQUIRE(gui::Appearance{design}.save(file));
+        CHECK(gui::Appearance::load(file).theme().design() == design);
+        auto bytes = requireValue(readFile(file));
+        const auto saved = requireValue(json::parse(
+            std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())));
+        REQUIRE(saved.find("design"));
+        CHECK(saved.find("design")->asString() == ui::designName(design));
+        CHECK_FALSE(saved.find("accent"));
+        CHECK_FALSE(saved.find("palette"));
+    }
+    for (auto old : {R"({"schema":"supple.appearance/1.0","mode":"light","accent":"rose"})",
+                     R"({"schema":"supple.appearance/2.0","design":7})",
+                     R"({"schema":"supple.appearance/2.0","design":"bad"})", "{"}) {
+        REQUIRE(writeFileAtomic(file, old));
+        CHECK(gui::Appearance::load(file).design == ui::Design::Slate);
+    }
     std::filesystem::remove_all(dir);
 }
 
@@ -2956,6 +3135,11 @@ TEST_CASE("the transport bar drives the transport, the tempo and the meter (P5.5
     a.root->frame(false);
     auto* mfield = static_cast<ui::TextField*>(a.root->find("meter.field"));
     REQUIRE(mfield);
+    REQUIRE(a.root->click("meter.preset.6/8"));
+    CHECK(mfield->text() == "6/8");
+    CHECK(a.root->focused() == mfield);
+    CHECK(a.app->head().timeMap->meterAt(1).numerator == 4);
+    a.snapshot("transport-signature.png");
     mfield->setText("3/4");
     a.root->click("meter.set");
     CHECK(a.app->head().timeMap->meterAt(1).numerator == 3);
@@ -3738,7 +3922,7 @@ TEST_CASE("floating panels own their events, resize, sleep and persist placement
         REQUIRE(image.height > 8);
         const auto pixel =
             static_cast<std::size_t>((image.height - 4) * image.width + image.width / 2) * 4;
-        const auto color = panel.root().theme().color("raised");
+        const auto color = panel.root().theme().color("ground");
         std::size_t channel = 0;
         for (const float value : {color.r, color.g, color.b}) {
             CHECK(std::abs(static_cast<int>(image.rgba[pixel + channel]) -
@@ -3758,10 +3942,15 @@ TEST_CASE("floating panels own their events, resize, sleep and persist placement
     const auto frames = panel.root().stats().frames;
     panel.frame(false);
     CHECK(panel.root().stats().frames == frames);  // idle never schedules a frame
-    panel.setTheme(ui::Theme::light());
-    CHECK(panel.root().wantsFrame());
-    panel.frame(false);
-    checkSurface();
+    for (auto design : ui::kDesigns) {
+        f.root->setTheme(ui::Theme::builtIn(design));
+        panel.setTheme(f.root->theme());
+        CHECK(panel.root().wantsFrame());
+        panel.frame(false);
+        CHECK(panel.root().theme().design() == design);
+        CHECK(panel.root().focused() == panel.root().find("panel.ok"));
+        checkSurface();
+    }
     SDL_Event key{};
     key.type = SDL_EVENT_KEY_DOWN;
     key.key.windowID = panel.window()->id();
@@ -4665,10 +4854,8 @@ TEST_CASE("an empty project takes a dropped file and has + track; both track cou
     shell.sync();
     a.root->frame(false);
     views::Lanes& lanes = shell.arrange()->lanes();
-    // The lanes of an empty project are bare (no text), and both ways to
-    // begin work: a file dropped on them has somewhere to land, and the
-    // track panel's header has its "+ Track" button (the toolbar's buttons
-    // can be taken out; this one cannot).
+    // Both the track header and the empty canvas can start a session. The
+    // illustration and shortcuts must leave the lanes available for a drop.
     const ui::Rect area = lanes.bounds();
     CHECK(shell.fileTargetAt({area.x + area.w / 2, area.y + area.h / 2}));
     bool named = false;
@@ -4725,7 +4912,7 @@ TEST_CASE("the track list's heading adds tracks and toggles the mixer, racks, ch
     ui::Node* chords = a.root->find("tcp-header.chords");
     ui::Node* clips = a.root->find("tcp-header.clips");
     for (ui::Node* n : {header, add, mixer, racks, chords, clips}) REQUIRE(n);
-    // Inside the heading: + Track over the grid, Mixer | Racks over Chords | Clips.
+    // The track menu sits above one row of workspace tabs.
     const ui::Rect h = header->bounds();
     for (ui::Node* n : {add, mixer, racks, chords, clips}) {
         CHECK(h.contains({n->bounds().x, n->bounds().y}));
@@ -4733,9 +4920,10 @@ TEST_CASE("the track list's heading adds tracks and toggles the mixer, racks, ch
         CHECK(n->bounds().bottom() <= h.bottom());
     }
     CHECK(add->bounds().bottom() <= mixer->bounds().y);
-    CHECK(mixer->bounds().right() < racks->bounds().x);
-    CHECK(mixer->bounds().bottom() <= chords->bounds().y);
-    CHECK(chords->bounds().right() < clips->bounds().x);
+    CHECK(mixer->bounds().right() <= racks->bounds().x);
+    CHECK(racks->bounds().right() <= chords->bounds().x);
+    CHECK(chords->bounds().right() <= clips->bounds().x);
+    CHECK(mixer->bounds().y == clips->bounds().y);
     CHECK_FALSE(a.root->find("tcp.foot"));
     // + Track opens the strip types below itself; Channel adds one.
     const std::size_t tracks = a.tracks();
@@ -4879,6 +5067,40 @@ TEST_CASE("the track list's \"fx\" takes the warning colour by the mixer's rule"
     failures.clear();
     shell.sync();
     CHECK(colour(voice).empty());
+}
+
+TEST_CASE("a short mixer scrolls as a bank and only its visible tracks accept drops") {
+    App a(480, 400);
+    if (!a.ok) return;
+    AppShell rig(a);
+    gui::Mixer mixer(*a.root, *a.actions, *a.dispatcher, *a.app, rig.meters);
+    a.exec("track.add", R"({"name":"Bass"})");
+    a.root->setContent(rig.shell.build(*a.root, *a.actions, {nullptr, mixer.build(), nullptr}));
+    mixer.setVisible(true);
+    rig.shell.sync();
+    mixer.sync(std::chrono::steady_clock::time_point{std::chrono::hours(1)});
+    a.root->frame(false);
+    auto* view = dynamic_cast<ui::ScrollView*>(a.root->find("mixer.viewport"));
+    REQUIRE(view);
+    REQUIRE(view->visibleInTree());
+    const auto b = view->bounds();
+    REQUIRE(view->contentHeight() > b.h);
+    for (float y : {view->contentHeight(), 0.f}) {
+        view->scrollTo(y);
+        a.root->frame(false);
+        CHECK_FALSE(mixer.trackTargetAt({b.x + 20, b.y - 3}));
+        CHECK_FALSE(mixer.trackTargetAt({b.x + 20, b.bottom() + 3}));
+        auto target = mixer.trackTargetAt({b.x + 20, b.y + b.h / 2});
+        REQUIRE(target);
+        CHECK(target->track.str() == "tr_1");
+        CHECK(target->rect.y >= b.y);
+        CHECK(target->rect.bottom() <= b.bottom());
+    }
+    a.window->setSize(1200, 900);
+    a.root->frame(false);
+    CHECK(view->scroll() == 0);
+    CHECK_FALSE(a.root->find("mixer.viewport.scroll")->visibleInTree());
+    a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
 TEST_CASE("a plugin dragged from the browser lands on the track row or strip under the pointer") {
@@ -5764,7 +5986,11 @@ TEST_CASE("safe-load: a suspect plug-in is asked about before File > Open loads,
                    r.a.root->find("safeload.continue")->bounds().y) < 6.0f);
     CHECK(r.a.root->find("safeload.caveat")->bounds().y >
           r.a.root->find("safeload.normal")->bounds().y);  // under the options
-    CHECK(r.a.root->find("safeload")->bounds().w == doctest::Approx(520.0));
+    const auto sheet = r.a.root->find("safeload")->bounds();
+    CHECK(sheet.w == doctest::Approx(578.0));
+    CHECK(r.a.root->find("safeload.continue")->bounds().right() < sheet.right());
+    CHECK(r.a.root->find("safeload.remember")->bounds().right() <=
+          r.a.root->find("safeload.cancel")->bounds().x);
     // Up at the top stays.
     r.a.root->key(SDLK_UP, 0);
     CHECK(r.a.root->focused() == r.a.root->find("safeload.bridge"));

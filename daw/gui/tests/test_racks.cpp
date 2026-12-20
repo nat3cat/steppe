@@ -40,6 +40,7 @@
 #include "supple/ui/canvas.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
+#include "supple/ui/scroll_view.h"
 #include "supple/ui/text_area.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
@@ -378,7 +379,7 @@ std::string bigPatch(Fixture& f, const std::string& rack, const std::string& out
 
 }  // namespace
 
-TEST_CASE("rack window: empty, then a rack's tab with its Out module on a plain space") {
+TEST_CASE("rack window: empty, then a rack's tab with its Out module on the patch grid") {
     Fixture f;
     if (!f.ok) return;
     REQUIRE(f.actions->run("ui.rack"));
@@ -386,6 +387,15 @@ TEST_CASE("rack window: empty, then a rack's tab with its Out module on a plain 
     REQUIRE(f.racks->isOpen());
     CHECK(f.racks->status() == "No racks");
     f.snapshot("rack-none.png");
+    // Both options on the empty canvas are live even before the first rack.
+    for (bool patches : {true, false}) {
+        const auto key = f.racks->space()->startLinkAt(patches);
+        REQUIRE(key);
+        f.click(*key, 1);
+        f.frame();
+        CHECK(f.racks->patchesShown() == patches);
+        CHECK(f.app->head().racks.empty());
+    }
     // "+" adds a rack on a new channel; its Out module is the channel's input.
     REQUIRE(f.racks->addRack());
     f.frame();
@@ -1141,6 +1151,12 @@ TEST_CASE("rack window: the browser's tags fold into one row, opened by +N") {
     CHECK(open.back() == "Less");
     CHECK(std::is_sorted(open.begin(), open.end() - 1));
     f.snapshot("rack-tags-open.png");
+    auto* filters = dynamic_cast<ui::ScrollView*>(f.r().find("rack.browser.filters"));
+    REQUIRE(filters);
+    CHECK(f.r().find("rack.browser.list")->bounds().h >= 100);
+    filters->scrollToEnd();
+    f.frame();
+    REQUIRE(filters->bounds().contains(*f.racks->tagChipAt("visual")));
     // Picking one filters the list and folds the tags, the pick first.
     click("visual");
     folded = f.racks->tagChips();
@@ -2071,6 +2087,9 @@ TEST_CASE("rack window: an empty rack invites a start, and a patch lands in it w
     CHECK(f.racks->patchesShown());
     // A double-click loads one: the rack's Out is its Out (nothing replaced),
     // moved into the patch's own layout, all in view, one undo step.
+    // Find it via the focused search independent of the number of presets.
+    f.r().text("Init Voice");
+    f.frame();
     const auto row = f.racks->browserRowAt("preset:Init Voice");
     REQUIRE(row);
     f.click(*row, 1);

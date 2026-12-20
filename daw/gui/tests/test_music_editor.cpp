@@ -587,6 +587,10 @@ TEST_CASE("music editor: inspect a recording without a score and keep the report
     f.frame();
     auto& text = dynamic_cast<ui::TextArea&>(f.node("music.report.text"));
     gui::test::snapshot(f.r(), "music-report.png");
+    CHECK(text.bounds().h > 200);
+    CHECK(text.bounds().w > 400);
+    CHECK(text.bounds().y >= f.node("music.report.header").bounds().bottom());
+    CHECK(text.bounds().bottom() <= f.node("music.report.window").bounds().bottom());
     CHECK(text.readOnly);
     CHECK(text.text().find("Chord") != std::string::npos);
     f.r().key(SDLK_A, ui::kCtrl);

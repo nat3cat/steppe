@@ -7,6 +7,7 @@
 
 #include <SDL3/SDL_keycode.h>
 #include <supple/ui/controls.h>
+#include <supple/ui/dialog.h>
 #include <supple/ui/list.h>
 #include <supple/ui/popup.h>
 #include <supple/ui/root.h>
@@ -28,13 +29,11 @@ class LibraryWindow final : public ui::Node {
                   bool canSave, const std::string& current, bool instrument)
         : Node("music.shelf"), bus_(bus), root_(parent) {
         layout.dir = Dir::Column;
-        layout.width = SizeRule::fixed(764);
-        layout.height = SizeRule::fixed(426);
-        layout.padding = ui::Insets::all(14);
-        layout.gap = 10;
-        auto& heading = row(*this, "music.shelf.header", 28);
+        layout.width = SizeRule::fixed(958);
+        layout.height = SizeRule::fixed(584);
+        auto& heading = emplace<ui::PanelBar>("music.shelf.header", 48);
         auto& title =
-            heading.emplace<ui::Label>("music.shelf.heading", "Music library", ui::Font::UiBold);
+            heading.emplace<ui::Heading>("music.shelf.heading", ui::Icon::Folder, "Music library");
         title.layout.width = SizeRule::fraction();
         if (instrument)
             button(
@@ -44,7 +43,8 @@ class LibraryWindow final : public ui::Node {
                     root_.closePopup();
                     callback();
                 },
-                154);
+                160)
+                .icon = ui::Icon::Piano;
         auto& save = button(
             heading, "music.shelf.save", "Save current draft…",
             [this] {
@@ -53,6 +53,7 @@ class LibraryWindow final : public ui::Node {
                 callback();
             },
             164);
+        save.icon = ui::Icon::Save;
         save.enabled = canSave;
         copy_ = &button(
             heading, "music.shelf.copy", "Copy folder path",
@@ -62,23 +63,29 @@ class LibraryWindow final : public ui::Node {
             },
             142);
         auto close = [this] { root_.closePopup(); };
-        button(heading, "music.shelf.close", "Close", close, 72);
+        copy_->symbol(ui::Icon::Copy);
+        copy_->layout.width = SizeRule::fixed(30);
+        button(heading, "music.shelf.close", "Close", close).symbol(ui::Icon::Close);
 
         auto& body = emplace<ui::Node>("music.shelf.body");
         body.layout.dir = Dir::Row;
+        body.layout.padding = ui::Insets::all(14);
         body.layout.gap = 14;
         auto& left = body.emplace<ui::Node>("music.shelf.left");
         left.layout.dir = Dir::Column;
-        left.layout.width = SizeRule::fixed(216);
-        left.layout.gap = 6;
+        left.layout.width = SizeRule::fixed(238);
+        left.layout.gap = 9;
         search_ = &left.emplace<ui::TextField>("music.shelf.search", "", "Find by name");
-        search_->layout.height = SizeRule::fixed(28);
+        search_->search = true;
+        search_->layout.height = SizeRule::fixed(32);
         list_ = &left.emplace<ui::List>("music.shelf.list");
-        list_->rowHeight = 27;
+        list_->rowHeight = 37;
         list_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool selected) {
             if (i >= names_.size()) return;
             const auto& t = c.theme();
-            c.text({r.x + 7, r.y, r.w - 22, r.h}, names_[i],
+            ui::drawIcon(c, ui::Icon::Code, {r.x + 8, r.y, 18, r.h},
+                         t.color(selected ? "accent" : "ink-faint"));
+            c.text({r.x + 34, r.y, r.w - 45, r.h}, names_[i],
                    selected ? ui::Font::UiBold : ui::Font::Ui, t.type("small"), t.color("ink"));
         };
         list_->onSelect = [this](auto i) { select(i); };
@@ -106,12 +113,14 @@ class LibraryWindow final : public ui::Node {
             readPage();
         });
 
+        back_->icon = ui::Icon::Previous;
+        next_->icon = ui::Icon::Next;
         back_->layout.width = next_->layout.width = SizeRule::fraction();
         auto& right = body.emplace<ui::Node>("music.shelf.right");
         right.layout.dir = Dir::Column;
-        right.layout.gap = 4;
-        title_ = &label(right, "music.shelf.title", "", true);
-        title_->layout.height = SizeRule::fixed(22);
+        right.layout.gap = 6;
+        title_ = &right.emplace<ui::Heading>("music.shelf.title", ui::Icon::None, "");
+        title_->layout.height = SizeRule::fixed(26);
         about_ = &label(right, "music.shelf.about", "");
         about_->layout.height = SizeRule::fixed(20);
         text_ = &right.emplace<ui::TextArea>("music.shelf.code", "");
@@ -129,9 +138,12 @@ class LibraryWindow final : public ui::Node {
         insert_ =
             &button(actions, "music.shelf.insert", "Insert functions", [this] { insert(); }, 143);
         open_ = &button(actions, "music.shelf.open", "Open copy", [this] { open(); }, 106);
-        open_->setTextColor("accent");
-        status_ = &label(*this, "music.shelf.status", "");
-        status_->layout.height = SizeRule::fixed(20);
+        insert_->icon = ui::Icon::Plus;
+        open_->icon = ui::Icon::Copy;
+        open_->primary = true;
+        auto& bar = emplace<ui::PanelBar>("music.shelf.footer", 32);
+        status_ = &label(bar, "music.shelf.status", "");
+        status_->layout.width = SizeRule::fraction();
         readPage(current);
     }
     void focusSearch() { root_.focus(search_); }
@@ -307,13 +319,10 @@ void MusicEditor::insertFunctions(std::string text) {
 
 void MusicEditor::saveProgram() {
     if (!w_.code || publishing()) return;
-    auto content = std::make_unique<ui::Node>("music.save");
-    content->layout.dir = Dir::Column;
-    content->layout.width = SizeRule::fixed(514);
-    content->layout.height = SizeRule::fixed(298);
-    content->layout.padding = ui::Insets::all(16);
-    content->layout.gap = 8;
-    content->emplace<ui::Label>("music.save.title", "Save to music library", ui::Font::UiBold);
+    auto dialog =
+        std::make_unique<ui::Dialog>("music.save", ui::Icon::Save, "Save to music library", 552);
+    auto* content = &dialog->body();
+    content->layout.gap = 9;
     label(*content, "music.save.name.label", "Name");
     auto& name = content->emplace<ui::TextField>("music.save.name",
                                                  file_->name.empty() ? draft_.name : file_->name);
@@ -342,7 +351,7 @@ void MusicEditor::saveProgram() {
           "Saves code and settings. Choose the recording and part in each song.");
     auto& note =
         label(*content, "music.save.status", "Project undo does not reverse a library save.");
-    auto& buttons = row(*content, "music.save.buttons", 30);
+    auto& buttons = row(dialog->actions(), "music.save.buttons", 30);
     auto close = [this] { panel_.root().closePopup(); };
     auto submit = [this, &name, &about, &note, &period, &material, &part] {
         int seed = 0;
@@ -383,7 +392,8 @@ void MusicEditor::saveProgram() {
     buttons.emplace<ui::Node>().layout.width = SizeRule::fraction();
     button(buttons, "music.save.cancel", "Cancel", close, 94);
     auto& save = button(buttons, "music.save.confirm", "Save", submit, 105);
-    save.setTextColor("accent");
+    save.icon = ui::Icon::Save;
+    save.primary = true;
     name.onChange = [this, &save, &note](const std::string& text) {
         save.setText(!file_->hash.empty() && text == file_->name ? "Replace" : "Save");
         enable(save, !text.empty());
@@ -392,7 +402,7 @@ void MusicEditor::saveProgram() {
     name.onChange(name.text());
     period.onSubmit = name.onSubmit = about.onSubmit = [submit](const auto&) { submit(); };
     period.onCancel = name.onCancel = about.onCancel = close;
-    panel_.root().openPopup(std::move(content), {}, ui::Placement::Center);
+    panel_.root().openPopup(std::move(dialog), {}, ui::Placement::Center);
     panel_.root().focus(&name);
     name.selectAll();
 }

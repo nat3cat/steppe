@@ -2,12 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/ui/theme.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <iterator>
-#include <limits>
-
-#include "supple/json/pointer.h"
 
 namespace supple::ui {
 
@@ -20,219 +17,174 @@ std::optional<Color> parseColor(std::string_view text) {
     return Color::hex(rgb);
 }
 
+std::string_view designTitle(Design design) {
+    switch (design) {
+        case Design::Slate:
+            return "Slate";
+        case Design::Linen:
+            return "Linen";
+        case Design::Ion:
+            return "Ion";
+        case Design::Ochre:
+            return "Ochre";
+    }
+    return "Slate";
+}
+
+std::string_view designName(Design design) {
+    switch (design) {
+        case Design::Slate:
+            return "slate";
+        case Design::Linen:
+            return "linen";
+        case Design::Ion:
+            return "ion";
+        case Design::Ochre:
+            return "ochre";
+    }
+    return "slate";
+}
+
+std::optional<Design> designFrom(std::string_view name) {
+    for (auto design : kDesigns)
+        if (designName(design) == name) return design;
+    return {};
+}
+
+Theme Theme::builtIn(Design design) {
+    Theme t;
+    t.design_ = design;
+    const bool paper = design == Design::Linen;
+    const bool ion = design == Design::Ion;
+    const bool warm = design == Design::Ochre;
+    // One row per role. Recessed timeline, keys and trim have separate values.
+    struct Palette {
+        const char* role;
+        std::uint32_t slate, linen, ion, ochre;
+    };
+    static constexpr Palette palette[] = {
+        {"piano-white", 0xe1e5e9, 0xfff8e9, 0xd6cfea, 0xf0dfbe},
+        {"piano-black", 0x232733, 0x28292c, 0x121021, 0x332620},
+        {"accent", 0x70f0ce, 0x194cb7, 0xd3fc63, 0xff8948},
+        {"focus", 0xa5ffe6, 0x133a96, 0xe8ff9b, 0xffbd83},
+        {"selection", 0x254942, 0xd8e0f5, 0x38432b, 0x603824},
+        {"ground", 0x14171c, 0xe8e0d1, 0x0e0c18, 0x1c1815},
+        {"panel", 0x20242b, 0xf0e9da, 0x1c192d, 0x2a241f},
+        {"raised", 0x2a3039, 0xfaf5e9, 0x282340, 0x393029},
+        {"rule", 0x363d47, 0xcfc4ae, 0x3f3759, 0x4c4036},
+        {"well", 0x0e1115, 0xded5c2, 0x090810, 0x15110f},
+        {"ink", 0xf1f4f9, 0x222429, 0xf6f2ff, 0xf9edd8},
+        {"ink-quiet", 0xb3bdcc, 0x545451, 0xc3badd, 0xcfbfa8},
+        {"ink-faint", 0x818d9e, 0x706b60, 0x9489b1, 0xa28f78},
+        {"chrome", 0x181b20, 0xfcf7ea, 0x121021, 0x211c18},
+        {"deck", 0x252a31, 0xeee6d6, 0x1a162b, 0x312921},
+        {"key", 0x343b45, 0xfff9eb, 0x30294c, 0x43392f},
+        {"key-edge", 0x48515e, 0xc1b7a4, 0x4f436c, 0x645243},
+        {"hover", 0x444e5b, 0xe4e3e2, 0x453a64, 0x544638},
+        {"field", 0x191d23, 0xfffbf1, 0x141125, 0x211b17},
+        {"lane", 0x191d23, 0xf5eede, 0x131021, 0x211d19},
+        {"lane-alt", 0x1d2128, 0xf0e8d8, 0x17132a, 0x25201b},
+        {"grid", 0x343b46, 0xc7baa4, 0x322b49, 0x443b32},
+        {"grid-beat", 0x262c34, 0xe3dac6, 0x201b32, 0x332c26},
+        {"rail", 0x101318, 0xbeb39c, 0x0b0914, 0x171310},
+        {"cap", 0xc7d1dc, 0x2b333d, 0xc5afff, 0xe4c098},
+        {"cap-ink", 0x161c24, 0xffffff, 0x180e37, 0x3f2b1a},
+        {"shadow", 0x040508, 0x333537, 0x04020b, 0x0f0904},
+        {"white", 0xffffff, 0xffffff, 0xffffff, 0xfff9ec},
+        {"black", 0x091017, 0x0b1018, 0x0e091d, 0x19100c},
+        {"channel", 0x83bbff, 0x326aa8, 0x8cabff, 0x98c2c0},
+        {"buss", 0xffc374, 0x98600d, 0xffbc77, 0xe5b16f},
+        {"master", 0xff776f, 0xc33739, 0xff6d94, 0xff916f},
+        {"meter-clip", 0xe0503c, 0xe0503c, 0xff477d, 0xfe6449},
+        {"armed", 0xff656f, 0xc92b39, 0xff547e, 0xf57260},
+        {"agent", 0xc6abff, 0x6f42ac, 0xc997ff, 0xdcb1f0},
+        {"meter", 0x69e3a6, 0x007858, 0x6dffc4, 0xc7db84},
+        {"meter-hot", 0xffc75c, 0x995607, 0xffcd67, 0xffb347},
+        {"mute", 0xff946d, 0xb44c16, 0xff825b, 0xf28b54},
+        {"solo", 0xffd664, 0x976308, 0xffd14b, 0xffd671},
+        {"polarity", 0x66d0ef, 0x156282, 0x4fdcf2, 0x90ced7},
+        {"mono", 0xc49af2, 0x813796, 0xd691ff, 0xcaa0ef},
+        {"midi-send", 0x73d8d6, 0x086d70, 0x78e3ff, 0xa6dacb},
+        {"track-red", 0xff827f, 0xd34645, 0xff5c87, 0xdf7762},
+        {"track-orange", 0xffad69, 0xc36424, 0xff925d, 0xe99a54},
+        {"track-yellow", 0xf2d077, 0xb58712, 0xffdf68, 0xe5c469},
+        {"track-green", 0x9bdb8f, 0x428359, 0x8dea68, 0xa7bf80},
+        {"track-teal", 0x54d5c5, 0x11847e, 0x3de8cf, 0x72b7aa},
+        {"track-blue", 0x76b3fa, 0x3275ba, 0x62b7ff, 0x84aace},
+        {"track-violet", 0xb79bfe, 0x8259b9, 0xc08aff, 0xbd94c0},
+        {"track-grey", 0xa2aec4, 0x667586, 0xa99fca, 0xb8ab99},
+        {"signal-audio", 0xffbe6d, 0xa16413, 0xffbf62, 0xedaf6b},
+        {"signal-pitch", 0x7ab2ff, 0x266ab4, 0x67aeff, 0x94bedc},
+        {"signal-gate", 0xff7b84, 0xbd384b, 0xff6699, 0xfd8470},
+        {"signal-cv", 0xc0a1ff, 0x783ab6, 0xca90ff, 0xcb99c8},
+        {"signal-unipolar", 0x9bdd7f, 0x41772d, 0xa8e972, 0xbed68d},
+        {"signal-phase", 0x4fd2c4, 0x097774, 0x4ae8cf, 0x65c8a4},
+        {"jack-hole", 0x060709, 0x22242b, 0x070510, 0x0d0a09},
+        {"module", 0x282e37, 0xfbf5e4, 0x252039, 0x322a23},
+        {"module-title", 0x343c47, 0xe9dfc9, 0x392f56, 0x42362a},
+        {"module-well", 0x161a20, 0xe4d9c4, 0x100c1d, 0x1b1613},
+    };
+    for (const auto& entry : palette)
+        t.colors_[entry.role] = Color::hex(paper  ? entry.linen
+                                           : ion  ? entry.ion
+                                           : warm ? entry.ochre
+                                                  : entry.slate);
+    t.colors_["playing"] = t.color("meter");
+    // Paper stock, black ink and overload ink for the analogue master gauges.
+    t.colors_["dial-paper"] = Color::hex(0xf9daa3);
+    t.colors_["dial-print"] = Color::hex(0x392417);
+    t.colors_["dial-hot"] = Color::hex(0xb93a1c);
+    t.type_ = {{"caption", 11},
+               {"small", 12},
+               {"body", 14},
+               {"title", 17},
+               {"display", paper ? 25.f : 22.f},
+               {"mono", 13},
+               {"heading", paper ? 15.f : 14.f},
+               {"micro", 10}};
+    t.space_ = {{"xs", 4}, {"s", 8}, {"m", 12}, {"l", 16}, {"xl", 24}};
+    t.radius_ = {{"s", paper  ? 2.f
+                       : ion  ? 9.f
+                       : warm ? 3.f
+                              : 5.f},
+                 {"m", paper  ? 3.f
+                       : ion  ? 12.f
+                       : warm ? 5.f
+                              : 7.f},
+                 {"l", paper ? 4.f
+                       : ion ? 16.f
+                             : 11.f},
+                 {"clip", paper  ? 1.f
+                          : ion  ? 7.f
+                          : warm ? 2.f
+                                 : 4.f}};
+    return t;
+}
+
 namespace {
-
-// One accent's tones: the accent itself, the focus ring and the selection
-// wash, in the dark theme and then the light one.
-struct AccentTones {
-    Accent accent;
-    std::string_view name;
-    std::uint32_t dark[3], light[3];
-};
-
-constexpr AccentTones kAccents[] = {
-    {Accent::Tangerine,
-     "tangerine",
-     {0xe08a3c, 0xf0a35c, 0x4a3525},
-     {0xb4601e, 0xb4601e, 0xe8cbb0}},
-    {Accent::Lime, "lime", {0xb4d94a, 0xcbe878, 0x3a4420}, {0x6a8a12, 0x6a8a12, 0xd4dea8}},
-    {Accent::Mint, "mint", {0x4fcf94, 0x82e0b4, 0x1f4535}, {0x17935a, 0x17935a, 0xb8dcc6}},
-    {Accent::Cyan, "cyan", {0x3fbfdc, 0x78d4ea, 0x1c4450}, {0x0b83a8, 0x0b83a8, 0xb4d8e2}},
-    {Accent::Cobalt, "cobalt", {0x5b98f0, 0x8ab6ff, 0x233a5e}, {0x2860c8, 0x2860c8, 0xbccbe8}},
-    {Accent::Indigo, "indigo", {0x8c88f5, 0xafacff, 0x2e2c5a}, {0x4f48c0, 0x4f48c0, 0xcbc8ea}},
-    {Accent::Magenta, "magenta", {0xdc6fd2, 0xeb9ae4, 0x46263f}, {0xa2329a, 0xa2329a, 0xe2c0dc}},
-    {Accent::Rose, "rose", {0xee6a92, 0xf593b2, 0x4c2433}, {0xc0305e, 0xc0305e, 0xe8c0cc}},
-    {Accent::Silver, "silver", {0xc4cad3, 0xe0e4ea, 0x383d45}, {0x4a525e, 0x4a525e, 0xc6c9cc}},
-};
-
-constexpr Accent kAccentOrder[] = {Accent::Tangerine, Accent::Lime,   Accent::Mint,
-                                   Accent::Cyan,      Accent::Cobalt, Accent::Indigo,
-                                   Accent::Magenta,   Accent::Rose,   Accent::Silver};
-static_assert(std::size(kAccentOrder) == std::size(kAccents), "every accent is in the menu");
-
-const AccentTones& tonesOf(Accent accent) {
-    for (const AccentTones& a : kAccents)
-        if (a.accent == accent) return a;
-    return kAccents[0];
+// Add the contrast formula's flare term once per colour.
+float luminanceOffset(Color c) {
+    auto linear = [](float v) {
+        return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+    };
+    return 0.2126f * linear(c.r) + 0.7152f * linear(c.g) + 0.0722f * linear(c.b) + 0.05f;
 }
-
-void applyAccent(std::map<std::string, Color, std::less<>>& colors,
-                 const std::uint32_t (&tones)[3]) {
-    colors["accent"] = Color::hex(tones[0]);
-    colors["focus"] = Color::hex(tones[1]);
-    colors["selection"] = Color::hex(tones[2]);
-}
-
 }  // namespace
 
-std::span<const Accent> accents() { return kAccentOrder; }
-
-std::string_view accentName(Accent accent) { return tonesOf(accent).name; }
-
-std::optional<Accent> accentFrom(std::string_view name) {
-    for (const AccentTones& a : kAccents)
-        if (a.name == name) return a.accent;
-    return std::nullopt;
+float contrastRatio(Color a, Color b) {
+    const float x = luminanceOffset(a), y = luminanceOffset(b);
+    return std::max(x, y) / std::min(x, y);
 }
 
-Theme Theme::dark(Accent accent) {
-    Theme t;
-    t.name_ = "dark";
-    // Warm graphite ground, ink-toned text, one ink accent; strip types as
-    // bindings (gui.md §7). State colours are reserved for state.
-    for (auto [k, v] : {std::pair{"ground", 0x1c1a17u},
-                        {"panel", 0x24211du},
-                        {"raised", 0x2e2a25u},
-                        {"rule", 0x3a352fu},
-                        {"well", 0x12100eu},
-                        {"ink", 0xebe6dau},
-                        {"ink-quiet", 0x9d968bu},
-                        {"ink-faint", 0x6a645bu},
-                        {"channel", 0x7fa3cfu},
-                        {"buss", 0xc9a14au},
-                        {"master", 0xc0634fu},
-                        {"meter-clip", 0xe0503cu},
-                        {"armed", 0xd6453au},
-                        {"agent", 0x9b84d6u},
-                        {"meter", 0x8fb27au},
-                        // What is playing now: a launched clip, a scene. The
-                        // meter's green, so "sounding" reads the same everywhere.
-                        {"playing", 0x8fb27au},
-                        {"meter-hot", 0xd8b04au},
-                        {"mute", 0xd9773fu},
-                        {"solo", 0xe0c341u},
-                        {"polarity", 0x6db3c2u},
-                        {"mono", 0xb48ad0u},
-                        {"midi-send", 0x58b9a9u}})
-        t.colors_[k] = Color::hex(v);
-    // Track colours: muted enough for the graphite ground.
-    for (auto [k, v] : {std::pair{"track-red", 0xc96a5eu},
-                        {"track-orange", 0xd08a4au},
-                        {"track-yellow", 0xc9b04fu},
-                        {"track-green", 0x7fa66au},
-                        {"track-teal", 0x5fa39bu},
-                        {"track-blue", 0x6f95c4u},
-                        {"track-violet", 0x9a84c9u},
-                        {"track-grey", 0x8f8a82u}})
-        t.colors_[k] = Color::hex(v);
-    // Modular racks (ADR-0062): a jack's and cable's colour by signal kind,
-    // the hole of a jack, and a module's face. Distinct in hue and close in
-    // weight, so no kind shouts; none is a state colour.
-    for (auto [k, v] : {std::pair{"signal-audio", 0xd9a75au},
-                        {"signal-pitch", 0x6f9fd6u},
-                        {"signal-gate", 0xd56f5fu},
-                        {"signal-cv", 0xa68bd9u},
-                        {"signal-unipolar", 0x86b56fu},
-                        {"signal-phase", 0x5db2aau},
-                        {"jack-hole", 0x0d0c0au},
-                        {"module", 0x2b2823u},
-                        {"module-title", 0x35312bu},
-                        {"module-well", 0x181613u}})
-        t.colors_[k] = Color::hex(v);
-    // The accent, focus and selection; strip types keep their colours
-    // (channel blue, buss amber, master red) whatever the accent.
-    applyAccent(t.colors_, tonesOf(accent).dark);
-    for (auto [k, v] : {std::pair{"caption", 11.0f},
-                        {"small", 12.0f},
-                        {"body", 14.0f},
-                        {"title", 16.0f},
-                        {"display", 20.0f},
-                        {"mono", 13.0f}})
-        t.type_[k] = v;
-    for (auto [k, v] :
-         {std::pair{"xs", 4.0f}, {"s", 8.0f}, {"m", 12.0f}, {"l", 16.0f}, {"xl", 24.0f}})
-        t.space_[k] = v;
-    for (auto [k, v] : {std::pair{"s", 3.0f}, {"m", 6.0f}, {"l", 10.0f}}) t.radius_[k] = v;
-    return t;
-}
-
-Theme Theme::light(Accent accent) {
-    Theme t = dark(accent);
-    t.name_ = "light";
-    // Cream paper (a warm off-white, a little below bright), ink black;
-    // the same state colours slightly deepened.
-    for (auto [k, v] : {std::pair{"ground", 0xe9e2d3u},
-                        {"panel", 0xe0d8c7u},
-                        {"raised", 0xf2ecdfu},
-                        {"rule", 0xc8bea9u},
-                        {"well", 0xcfc5b1u},
-                        {"ink", 0x1f1c18u},
-                        {"ink-quiet", 0x6b655cu},
-                        {"ink-faint", 0x938b7eu},
-                        {"channel", 0x3f6ea8u},
-                        {"buss", 0xa57d24u},
-                        {"master", 0xa4442fu},
-                        {"mute", 0xc0612au},
-                        {"solo", 0xa8890fu},
-                        {"polarity", 0x2c7c8cu},
-                        {"mono", 0x8456a6u}})
-        t.colors_[k] = Color::hex(v);
-    for (auto [k, v] : {std::pair{"track-red", 0xb4493cu},
-                        {"track-orange", 0xb8692au},
-                        {"track-yellow", 0xa88a1eu},
-                        {"track-green", 0x5a8a45u},
-                        {"track-teal", 0x3d8279u},
-                        {"track-blue", 0x456fa3u},
-                        {"track-violet", 0x7461a8u},
-                        {"track-grey", 0x77716au}})
-        t.colors_[k] = Color::hex(v);
-    for (auto [k, v] : {std::pair{"signal-audio", 0xa8741eu},
-                        {"signal-pitch", 0x3a69a5u},
-                        {"signal-gate", 0xb2483au},
-                        {"signal-cv", 0x7458a9u},
-                        {"signal-unipolar", 0x4c8a3bu},
-                        {"signal-phase", 0x2a7f78u},
-                        {"jack-hole", 0x26221du},
-                        {"module", 0xf7f2e6u},
-                        {"module-title", 0xe3dac8u},
-                        {"module-well", 0xd9cfbbu}})
-        t.colors_[k] = Color::hex(v);
-    applyAccent(t.colors_, tonesOf(accent).light);
-    return t;
-}
-
-Result<Theme> Theme::fromJson(const json::Value& document, const Theme& baseTheme) {
-    if (!document.isObject() || !document.find("schema") || !document.find("schema")->isString() ||
-        document.find("schema")->asString() != "supple.theme/1.0")
-        return Error("theme.schema", "expected a supple.theme/1.0 document", "/schema",
-                     R"({"schema": "supple.theme/1.0", "colors": {"accent": "#7fa3cf"}})");
-    Theme t = baseTheme;
-    if (const auto* n = document.find("name"); n && n->isString()) t.name_ = n->asString();
-    if (const auto* colors = document.find("colors")) {
-        if (!colors->isObject())
-            return Error("theme.colors", "colors must be an object", "/colors");
-        for (const auto& m : colors->asObject()) {
-            const std::string path = "/colors/" + json::pointerEscape(m.key);
-            auto colour = m.value.isString() ? parseColor(m.value.asString()) : std::nullopt;
-            if (!colour) return Error("theme.color", "a colour is \"#rrggbb\"", path);
-            t.colors_[m.key] = *colour;
-        }
-        // `clip`, the meter's overload red, is `meter-clip` since "clip" became
-        // the launcher's word; a file written before keeps its colour.
-        if (const auto* old = colors->find("clip"); old && !colors->find("meter-clip"))
-            t.colors_["meter-clip"] = t.colors_["clip"];
-        t.colors_.erase("clip");
-    }
-    for (auto [section, target] :
-         {std::pair{"type", &t.type_}, {"space", &t.space_}, {"radius", &t.radius_}}) {
-        const auto* block = document.find(section);
-        if (!block) continue;
-        if (!block->isObject())
-            return Error("theme.section", std::string(section) + " must be an object",
-                         std::string("/") + section);
-        for (const auto& m : block->asObject()) {
-            if (!m.value.isNumber() || !std::isfinite(m.value.asDouble()) ||
-                m.value.asDouble() < 0 ||
-                m.value.asDouble() > static_cast<double>(std::numeric_limits<float>::max()) ||
-                (m.value.asDouble() > 0 &&
-                 m.value.asDouble() <
-                     static_cast<double>(std::numeric_limits<float>::denorm_min())))
-                return Error("theme.value", "a size is a finite non-negative float",
-                             std::string("/") + section + "/" + json::pointerEscape(m.key));
-            (*target)[m.key] = static_cast<float>(m.value.asDouble());
-        }
-    }
-    return t;
+Color Theme::on(Color surface) const {
+    const Color light = color("white"), dark = color("black");
+    const float y = luminanceOffset(surface), high = luminanceOffset(light),
+                low = luminanceOffset(dark);
+    // A project's mid-tone can be too close to both tinted inks. Use
+    // the full sRGB range only for that narrow band.
+    if (y / low < 4.5f && high / y < 4.5f)
+        return y * y > 1.05f * .05f ? Color::hex(0) : Color::hex(0xffffff);
+    return y * y > high * low ? dark : light;
 }
 
 std::optional<Color> Theme::trackColor(std::string_view name) const {

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "side_panel.h"
 
+#include <SDL3/SDL_keycode.h>
 #include <algorithm>
 #include <utility>
 
@@ -63,27 +64,26 @@ class SideGrip : public ui::Node {
     float pressX_ = 0, start_ = 0;
 };
 
-// A tab's title in the bar: ink with an accent line under it while its tab is
-// in view, quiet ink otherwise.
+// Equal-width targets keep their order as the sidebar is dragged. At
+// minimum width the symbol gives way before the accessible name.
 class TabButton : public ui::Node {
   public:
-    TabButton(std::string id, std::string title, std::function<void()> pick)
-        : Node(std::move(id), ui::Role::Button), title_(std::move(title)), pick_(std::move(pick)) {
-        interactive = true;
-        layout.width = ui::SizeRule::content();
+    TabButton(std::string id, std::string title, ui::Icon icon, std::function<void()> pick)
+        : Node(std::move(id), ui::Role::Tab),
+          title_(std::move(title)),
+          icon_(icon),
+          pick_(std::move(pick)) {
+        interactive = focusable = true;
+        layout.width = ui::SizeRule::fraction();
+        layout.height = ui::SizeRule::fixed(30);
+        hint = {title_, {}};
     }
     bool active = false;
-    ui::Size measure(const ui::Canvas& c, ui::Size) override {
-        return {c.textWidth(title_, ui::Font::UiBold, c.theme().type("small")) + 16, 30};
-    }
     void paint(ui::Canvas& c) override {
-        const ui::Theme& t = c.theme();
-        const ui::Rect r = bounds();
-        c.text(r, title_, ui::Font::UiBold, t.type("small"),
-               t.color(active || hovered() ? "ink" : "ink-quiet"), ui::kCenter | ui::kMiddle);
-        if (active) c.fillRect({r.x + 8, r.bottom() - 2, r.w - 16, 2}, t.color("accent"));
+        ui::drawTab(c, bounds(), icon_, title_, active, hovered(), focused());
     }
     void onHover(bool) override { invalidate(); }
+    void onFocus(bool) override { invalidate(); }
     bool onPointer(const ui::PointerEvent& e) override {
         if (e.type == ui::PointerEvent::Type::Down && e.button == 1) {
             if (pick_) pick_();
@@ -91,10 +91,16 @@ class TabButton : public ui::Node {
         }
         return e.type == ui::PointerEvent::Type::Up;
     }
+    bool onKey(const ui::KeyEvent& e) override {
+        if (e.key != SDLK_RETURN && e.key != SDLK_SPACE && e.key != SDLK_KP_ENTER) return false;
+        if (pick_) pick_();
+        return true;
+    }
     std::string valueText() const override { return title_ + (active ? " (shown)" : ""); }
 
   private:
     std::string title_;
+    ui::Icon icon_;
     std::function<void()> pick_;
 };
 
@@ -105,8 +111,10 @@ class Ground : public ui::Node {
     bool rule = false;
     void paint(ui::Canvas& c) override {
         const ui::Rect r = bounds();
-        c.fillRect(r, c.theme().color("panel"));
-        if (rule) c.fillRect({r.x, r.bottom() - 1, r.w, 1}, c.theme().color("rule"));
+        if (rule)
+            ui::drawPanelBar(c, r);
+        else
+            c.fillRect(r, c.theme().color("panel"));
     }
 };
 
@@ -133,8 +141,11 @@ std::unique_ptr<ui::Node> SidePanel::build() {
     panel->layout.width = ui::SizeRule::fixed(width_);
     panel->visible = false;
     auto& grip = panel->emplace<SideGrip>("side.grip");
-    grip.width = [this] { return width_; };
-    grip.resize = [this](float w) { setWidth(w); };
+    grip.width = [this] { return panel_->bounds().w; };
+    grip.resize = [this](float w) {
+        const float shown = std::clamp(w, kMinWidth, std::min(kMaxWidth, panel_->layout.maxWidth));
+        if (shown != panel_->bounds().w) setWidth(shown);
+    };
     grip.reset = [this] { setWidth(kDefaultWidth); };
     auto& body = panel->emplace<Ground>("side.body");
     body.layout.dir = ui::Layout::Dir::Column;
@@ -142,16 +153,21 @@ std::unique_ptr<ui::Node> SidePanel::build() {
     auto& bar = body.emplace<Ground>("side.tabs");
     bar.rule = true;
     bar.layout.dir = ui::Layout::Dir::Row;
-    bar.layout.height = ui::SizeRule::fixed(31);
-    bar.layout.padding = ui::Insets::xy(4, 0);
+    bar.layout.height = ui::SizeRule::fixed(42);
+    bar.layout.padding = ui::Insets::xy(5, 0);
     bar.layout.gap = 2;
     bar.layout.align = ui::Layout::Align::Center;
     for (Tab& tab : tabs_)
         tab.button = &bar.emplace<TabButton>("side.tab." + tab.id, tab.title,
+                                             tab.id == "browser"   ? ui::Icon::Browser
+                                             : tab.id == "history" ? ui::Icon::History
+                                                                   : ui::Icon::Inspector,
                                              [this, id = tab.id] { show(id); });
-    bar.emplace<ui::Node>("side.tabs.rest").layout.width = ui::SizeRule::fraction();
     auto& close = bar.emplace<ui::Button>("side.close", "Close", [this] { hide(); });
-    close.quiet = true;
+    close.quiet = close.iconOnly = true;
+    close.icon = ui::Icon::Close;
+    close.hint = {"Close sidebar", "ui.sidebar"};
+    close.layout.width = ui::SizeRule::fixed(24);
     close.layout.height = ui::SizeRule::fixed(24);
     for (Tab& tab : tabs_) {
         tab.content->visible = false;

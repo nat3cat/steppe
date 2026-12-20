@@ -20,7 +20,7 @@ namespace supple::gui {
 
 class SidePanel {
   public:
-    static constexpr float kDefaultWidth = 300, kMinWidth = 240, kMaxWidth = 560;
+    static constexpr float kDefaultWidth = 340, kMinWidth = 240, kMaxWidth = 560;
 
     explicit SidePanel(ui::Root& root);
     // A tab, in the order added. Its content fills the panel under the tab

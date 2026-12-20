@@ -60,6 +60,42 @@ std::string lower(std::string_view s) {
     return out;
 }
 
+void browserRow(ui::Canvas& c, const ui::Rect& r, ui::Icon icon, const std::string& name,
+                const std::string& detail) {
+    const auto& t = c.theme();
+    const auto w =
+        std::min(r.w * 0.43f, c.textWidth(detail, ui::Font::Mono, t.type("caption")) + 1);
+    const auto tint = t.color(icon == ui::Icon::Folder    ? "ink-quiet"
+                              : icon == ui::Icon::Midi    ? "track-violet"
+                              : icon == ui::Icon::Effects ? "track-blue"
+                                                          : "accent");
+    ui::drawIcon(c, icon, {r.x + 9, r.y, 18, r.h}, tint, 16);
+    c.text({r.x + 34, r.y, std::max(0.f, r.w - 52 - w), r.h}, name,
+           icon == ui::Icon::Folder ? ui::Font::UiBold : ui::Font::Ui, t.type("small"),
+           t.color("ink"));
+    c.text({r.right() - w - 9, r.y, w, r.h}, detail, ui::Font::Mono, t.type("caption"),
+           t.color("ink-quiet"), ui::kRight | ui::kMiddle);
+}
+
+// Protect at least one full result row on short screens. The four
+// catalogues use the same insets, search, list and footer rhythm.
+class BrowserPane final : public ui::Node {
+  public:
+    BrowserPane() : Node("side.browser") { layout.dir = ui::Layout::Dir::Column; }
+    void arrange(const ui::Canvas& c, const ui::Rect& b) override {
+        const bool compact = b.h < 302;
+        for (const auto& section : children()) {
+            if (section.get() == children().front().get()) {
+                section->layout.padding = {12, compact ? 3.f : 10.f, 12, 0};
+            } else {
+                section->layout.padding = ui::Insets::xy(12, compact ? 3.f : 12.f);
+                section->layout.gap = compact ? 2.f : 8.f;
+            }
+        }
+        Node::arrange(c, b);
+    }
+};
+
 // The kinds side by side: the one shown is raised. A click picks one; with
 // the focus, Left and Right do.
 class Kinds : public ui::Node {
@@ -68,7 +104,7 @@ class Kinds : public ui::Node {
         : Node(std::move(id), ui::Role::Tab), shown_(shown), pick_(std::move(pick)) {
         interactive = true;
         focusable = true;
-        layout.height = ui::SizeRule::fixed(24);
+        layout.height = ui::SizeRule::fixed(32);
     }
     std::string valueText() const override {
         for (const Kind& k : kKinds)
@@ -77,14 +113,18 @@ class Kinds : public ui::Node {
     }
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
-        c.fillRound(bounds(), 5, t.color("ground"));
-        if (focused()) c.strokeRound(bounds(), 5, t.color("focus"));
+        c.fillRound(bounds(), t.radius("s"), t.color("ground"));
+        if (focused()) c.strokeRound(bounds(), t.radius("s"), t.color("focus"));
         for (std::size_t i = 0; i < kKinds.size(); ++i) {
-            const ui::Rect r = part(i);
+            const auto r = part(i);
             const bool on = shown_ == kKinds[i].id;
-            if (on) c.fillRound(r.inset(2), 4, t.color("raised"));
-            c.text(r, kKinds[i].title, on ? ui::Font::UiBold : ui::Font::Ui, t.type("small"),
-                   on ? t.color("ink") : t.color("ink-quiet"), ui::kCenter | ui::kMiddle);
+            if (on) {
+                c.fillRound(r.inset(2), t.radius("s"), t.color("raised"));
+                c.strokeRound(r.inset(2), t.radius("s"), t.color("key-edge"));
+            }
+            c.text(r, kKinds[i].title, on ? ui::Font::UiBold : ui::Font::Ui,
+                   t.type(r.w < 60 ? "caption" : "small"), t.color(on ? "ink" : "ink-quiet"),
+                   ui::kCenter | ui::kMiddle);
         }
     }
     bool onPointer(const ui::PointerEvent& e) override {
@@ -169,7 +209,7 @@ std::string lengthText(double seconds) {
 
 // Play and Stop are one button: wide enough for either, so that it and Add
 // stay where they are when it changes. Add beside it is as wide.
-constexpr float kPlayWidth = 52;
+constexpr float kPlayWidth = 76;
 
 std::string effectsText(int count) {
     return count == 1 ? std::string("1 effect") : std::to_string(count) + " effects";
@@ -182,12 +222,10 @@ SideBrowser::SideBrowser(ui::Root& root, engine::EngineApp& app, cmd::Dispatcher
     : root_(root), app_(app), dispatcher_(dispatcher), ui_(ui), fx_(fx), drag_(drag) {}
 
 std::unique_ptr<ui::Node> SideBrowser::build() {
-    auto page = std::make_unique<ui::Node>("side.browser");
-    page->layout.dir = ui::Layout::Dir::Column;
+    auto page = std::make_unique<BrowserPane>();
     auto& top = page->emplace<ui::Node>("side.browser.top");
     top.layout.dir = ui::Layout::Dir::Column;
     top.layout.height = ui::SizeRule::content();
-    top.layout.padding = {12, 10, 12, 0};
     kinds_ = &top.emplace<Kinds>("side.browser.kinds", kind_,
                                  [this](const std::string& kind) { show(kind); });
     // Over the Browser itself a dragged row is at home, not refused.
@@ -244,29 +282,25 @@ std::unique_ptr<ui::Node> SideBrowser::buildFiles() {
     where.layout.align = ui::Layout::Align::Center;
     auto& up = where.emplace<ui::Button>("side.browser.files.up", "Up", [this] { goUp(); });
     up.quiet = true;
+    up.icon = ui::Icon::Up;
     up_ = &up;
     folderLabel_ =
         &where.emplace<ui::Label>("side.browser.files.folder", "", ui::Font::UiBold, "small");
     folderLabel_->layout.width = ui::SizeRule::fraction();
     fileSearch_ =
         &page->emplace<ui::TextField>("side.browser.files.search", "", "Search this folder…");
-    fileSearch_->layout.height = ui::SizeRule::fixed(26);
-    fileEmpty_ = &page->emplace<ui::TextBlock>("side.browser.files.empty", "", ui::Font::Ui,
-                                               "small", "ink-quiet");
-    fileEmpty_->layout.height = ui::SizeRule::content();
-    fileEmpty_->visible = false;
+    fileSearch_->search = true;
+    fileSearch_->layout.height = ui::SizeRule::fixed(32);
     fileList_ = &page->emplace<ui::List>("side.browser.files.results");
-    fileList_->rowHeight = 24;
+    fileList_->rowHeight = 32;
     fileList_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool) {
         if (i >= fileShown_.size()) return;
-        const ui::Theme& t = c.theme();
         const FileRow row = fileRow(i);
-        const float detail = c.textWidth(row.detail, ui::Font::Ui, t.type("caption"));
-        // A folder's name is bold: it is somewhere to go, not something to add.
-        c.text({r.x + 8, r.y, std::max(0.0f, r.w - 28 - detail), r.h}, row.name,
-               row.folder ? ui::Font::UiBold : ui::Font::Ui, t.type("small"), t.color("ink"));
-        c.text({r.x, r.y, r.w - 10, r.h}, row.detail, ui::Font::Ui, t.type("caption"),
-               t.color("ink-faint"), ui::kRight | ui::kMiddle);
+        browserRow(c, r,
+                   row.folder             ? ui::Icon::Folder
+                   : row.detail == "MIDI" ? ui::Icon::Midi
+                                          : ui::Icon::Audio,
+                   row.name, row.detail);
     };
     fileSearch_->onChange = [this](const std::string&) { filterFiles(); };
     fileSearch_->onSubmit = [this](const std::string&) {
@@ -303,11 +337,14 @@ std::unique_ptr<ui::Node> SideBrowser::buildFiles() {
         ui::SizeRule::fraction();
     filePlay_ =
         &footer.emplace<ui::Button>("side.browser.files.play", "Play", [this] { togglePlay(); });
+    filePlay_->icon = ui::Icon::Play;
     filePlay_->layout.width = ui::SizeRule::fixed(kPlayWidth);
     filePlay_->enabled = false;  // until an audio file is chosen
     fileAdd_ = &footer.emplace<ui::Button>("side.browser.files.add", "Add", [this] {
         if (const auto row = fileList_->selected()) activateFile(*row);
     });
+    fileAdd_->icon = ui::Icon::Plus;
+    fileAdd_->primary = true;
     fileAdd_->layout.width = ui::SizeRule::fixed(kPlayWidth);  // two cells alike
     fileStatus_ = &page->emplace<ui::Label>("side.browser.files.status", "", ui::Font::Ui,
                                             "caption", "ink-quiet");
@@ -421,10 +458,10 @@ void SideBrowser::filterFiles() {
         if (query.empty() || lower(entries_[i].name).find(query) != std::string::npos)
             fileShown_.push_back(i);
     if (!fileList_) return;
-    fileEmpty_->visible = fileShown_.empty();
-    fileEmpty_->setText(!fileShown_.empty() ? ""
-                        : entries_.empty()  ? "No folders and no audio or MIDI files here."
-                                            : "Nothing here matches.");
+    fileList_->setEmptyState(
+        entries_.empty() ? ui::Icon::Folder : ui::Icon::Search,
+        entries_.empty() ? "No folders and no audio or MIDI files here." : "Nothing here matches.",
+        "", "side.browser.files.empty");
     fileList_->setCount(fileShown_.size());
     // A row is chosen by a click, the arrow keys or a search (its first hit):
     // Add does nothing until then.
@@ -457,22 +494,14 @@ std::unique_ptr<ui::Node> SideBrowser::buildChains() {
     page->layout.gap = 8;
     chainSearch_ =
         &page->emplace<ui::TextField>("side.browser.chains.search", "", "Search chains…");
-    chainSearch_->layout.height = ui::SizeRule::fixed(26);
-    chainEmpty_ = &page->emplace<ui::TextBlock>("side.browser.chains.empty", "", ui::Font::Ui,
-                                                "small", "ink-quiet");
-    chainEmpty_->layout.height = ui::SizeRule::content();
-    chainEmpty_->visible = false;
+    chainSearch_->search = true;
+    chainSearch_->layout.height = ui::SizeRule::fixed(32);
     chainList_ = &page->emplace<ui::List>("side.browser.chains.results");
-    chainList_->rowHeight = 24;
+    chainList_->rowHeight = 32;
     chainList_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool) {
         if (i >= shown_.size()) return;
-        const ui::Theme& t = c.theme();
         const ChainRow row = chainRow(i);
-        const float detail = c.textWidth(row.detail, ui::Font::Ui, t.type("caption"));
-        c.text({r.x + 8, r.y, std::max(0.0f, r.w - 28 - detail), r.h}, row.name, ui::Font::Ui,
-               t.type("small"), t.color("ink"));
-        c.text({r.x, r.y, r.w - 10, r.h}, row.detail, ui::Font::Ui, t.type("caption"),
-               t.color("ink-faint"), ui::kRight | ui::kMiddle);
+        browserRow(c, r, ui::Icon::Effects, row.name, row.detail);
     };
     chainSearch_->onChange = [this](const std::string&) { filterChains(); };
     chainSearch_->onSubmit = [this](const std::string&) {
@@ -505,6 +534,8 @@ std::unique_ptr<ui::Node> SideBrowser::buildChains() {
     chainAdd_ = &footer.emplace<ui::Button>("side.browser.chains.add", "Add", [this] {
         if (const auto row = chainList_->selected()) addChain(*row);
     });
+    chainAdd_->icon = ui::Icon::Plus;
+    chainAdd_->primary = true;
     chainStatus_ = &page->emplace<ui::Label>("side.browser.chains.status", "", ui::Font::Ui,
                                              "caption", "ink-quiet");
     chainStatus_->layout.height = ui::SizeRule::fixed(16);
@@ -528,18 +559,14 @@ std::unique_ptr<ui::Node> SideBrowser::buildMedia() {
     page->layout.padding = ui::Insets::all(12);
     page->layout.gap = 8;
     mediaSearch_ = &page->emplace<ui::TextField>("side.browser.media.search", "", "Search media…");
-    mediaSearch_->layout.height = ui::SizeRule::fixed(26);
+    mediaSearch_->search = true;
+    mediaSearch_->layout.height = ui::SizeRule::fixed(32);
     mediaList_ = &page->emplace<ui::List>("side.browser.media.results");
-    mediaList_->rowHeight = 24;
+    mediaList_->rowHeight = 32;
     mediaList_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool) {
         if (i >= mediaShown_.size()) return;
-        const ui::Theme& t = c.theme();
         const MediaRow row = mediaRow(i);
-        const float detail = c.textWidth(row.detail, ui::Font::Ui, t.type("caption"));
-        c.text({r.x + 8, r.y, std::max(0.0f, r.w - 28 - detail), r.h}, row.name, ui::Font::Ui,
-               t.type("small"), t.color("ink"));
-        c.text({r.x, r.y, r.w - 10, r.h}, row.detail, ui::Font::Ui, t.type("caption"),
-               t.color("ink-faint"), ui::kRight | ui::kMiddle);
+        browserRow(c, r, ui::Icon::Audio, row.name, row.detail);
     };
     mediaSearch_->onChange = [this](const std::string&) {
         filterMedia();
@@ -580,16 +607,21 @@ std::unique_ptr<ui::Node> SideBrowser::buildMedia() {
         ui::SizeRule::fraction();
     mediaPlay_ =
         &footer.emplace<ui::Button>("side.browser.media.play", "Play", [this] { togglePlay(); });
+    mediaPlay_->icon = ui::Icon::Play;
     mediaPlay_->layout.width = ui::SizeRule::fixed(kPlayWidth);
     mediaPlay_->enabled = false;
     mediaAdd_ = &footer.emplace<ui::Button>("side.browser.media.add", "Add", [this] {
         if (const auto row = mediaList_->selected()) addMedia(*row);
     });
+    mediaAdd_->icon = ui::Icon::Plus;
+    mediaAdd_->primary = true;
     mediaAdd_->enabled = false;  // until a row is chosen; an empty project never lists one
     mediaAdd_->layout.width = ui::SizeRule::fixed(kPlayWidth);
     mediaStatus_ = &page->emplace<ui::Label>("side.browser.media.status", "", ui::Font::Ui,
                                              "caption", "ink-quiet");
     mediaStatus_->layout.height = ui::SizeRule::fixed(16);
+    // A new project's empty cache is already current on the first sync.
+    filterMedia();
     return page;
 }
 
@@ -685,6 +717,11 @@ void SideBrowser::filterMedia() {
         if (query.empty() || lower(media_[i].name).find(query) != std::string::npos)
             mediaShown_.push_back(i);
     if (!mediaList_) return;
+    mediaList_->setEmptyState(
+        media_.empty() ? ui::Icon::Audio : ui::Icon::Search,
+        media_.empty() ? "No project audio yet" : "No matching media",
+        media_.empty() ? "Record audio or import a file to see it here." : "Try another name.",
+        "side.browser.media.empty");
     mediaList_->setCount(mediaShown_.size());
     mediaList_->select(mediaShown_.empty() || query.empty() ? std::nullopt
                                                             : std::optional<std::size_t>(0));
@@ -767,7 +804,10 @@ void SideBrowser::togglePlay() {
     auditionedCut_ = cut && cut->isBool() && cut->asBool();
     auditionReading_ = app_.auditionStatus().decoding;
     for (ui::Button* play : {filePlay_, mediaPlay_})
-        if (play) play->setText("Stop");
+        if (play) {
+            play->icon = ui::Icon::Stop;
+            play->setText("Stop");
+        }
     setPlayStatus(
         playingText(auditionedName_, auditionedSeconds_, auditionedCut_, auditionReading_));
 }
@@ -797,7 +837,10 @@ void SideBrowser::playEnded(std::string say) {
     auditionedName_.clear();
     auditionReading_ = false;
     for (ui::Button* play : {filePlay_, mediaPlay_})
-        if (play) play->setText("Play");
+        if (play) {
+            play->icon = ui::Icon::Play;
+            play->setText("Play");
+        }
     // The line stops saying it plays; what was said since (Added…) stays.
     for (ui::Label* status : {fileStatus_, mediaStatus_})
         if (status && (status->valueText() == was[0] || status->valueText() == was[1]))
@@ -907,11 +950,11 @@ void SideBrowser::filterChains() {
     if (!chainList_) return;
     // Nothing saved yet: say where chains come from, in the list's place.
     const bool none = chains_.empty();
-    chainEmpty_->visible = none || shown_.empty();
-    chainEmpty_->setText(none ? "No saved chains yet. Save one with Save chain… in a track's FX "
-                                "window, and it is listed here."
-                         : shown_.empty() ? "No chain matches."
-                                          : "");
+    chainList_->setEmptyState(
+        none ? ui::Icon::Effects : ui::Icon::Search,
+        none ? "No saved chains yet" : "No chain matches.",
+        none ? "Choose Save chain… in a track’s FX window to keep a copy here." : "",
+        "side.browser.chains.empty");
     chainList_->setCount(shown_.size());
     chainList_->select(shown_.empty() || query.empty() ? std::nullopt
                                                        : std::optional<std::size_t>(0));

@@ -51,20 +51,41 @@ class Row : public ui::Node {
         focusable = true;
         layout.dir = ui::Layout::Dir::Column;
         layout.height = ui::SizeRule::content();
-        layout.gap = 2;
-        layout.padding = ui::Insets::xy(4, 2);
+        layout.gap = 3;
+        layout.padding = {46, 8, 10, 7};
     }
     bool selected = false;
     bool dragged = false;                          // being dragged: dimmed
     bool markerTop = false, markerBottom = false;  // where a dragged row would land
-    bool disabledMark = false;  // a plug-in this run has disabled: a 3-unit amber bar at the left
+    bool disabledMark = false;
+    bool running = true;
+    std::size_t slot = 0;
     std::function<void(Phase, ui::Point)> onDrag;  // unset: the row stays put
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
-        if (selected) c.fillRound(bounds(), t.radius("s"), t.color("selection").withAlpha(0.55f));
-        if (dragged) c.fillRound(bounds(), t.radius("s"), t.color("ground").withAlpha(0.5f));
-        const ui::Rect b = bounds();
-        if (disabledMark) c.fillRect({b.x, b.y + 1, 2.0f, b.h - 2}, t.color("meter-hot"));
+        const auto b = bounds();
+        const auto accent = t.color(disabledMark ? "meter-hot" : running ? "accent" : "ink-faint");
+        const auto panel = t.color("panel");
+        const auto face = selected    ? panel.toward(accent, 0.07f)
+                          : hovered() ? t.color("raised")
+                                      : panel;
+        const auto radius = t.radius("m");
+        c.fillRound(b, radius, face);
+        c.strokeRound(b.inset(0.5f), radius,
+                      selected ? accent.toward(face, 0.35f) : t.color("rule"));
+        if (disabledMark) c.fillRect({b.x + 1, b.y + 7, 3, b.h - 14}, accent);
+        const auto mid = b.x + 23;
+        ui::drawTrackNumber(c, {mid - 13, b.y + 11, 26, 20}, slot,
+                            selected ? accent : t.color("ink-faint").toward(t.color("ink"), 0.34f));
+        if (onDrag) {
+            for (int i = 0; i < 3; ++i)
+                for (float dx : {-3.f, 3.f})
+                    c.fillCircle({mid + dx, b.bottom() - 26 + 5 * i}, 1.24f, t.color("ink-faint"));
+        } else
+            ui::drawIcon(c, ui::Icon::Audio, {mid - 9, b.bottom() - 30, 18, 18},
+                         t.color("ink-faint"));
+        if (focused()) c.strokeRound(b.inset(1), radius, t.color("focus"));
+        if (dragged) c.fillRound(b, radius, t.color("ground").withAlpha(0.5f));
         if (markerTop) c.fillRect({b.x, b.y - 3, b.w, 3}, t.color("focus"));
         if (markerBottom) c.fillRect({b.x, b.bottom(), b.w, 3}, t.color("focus"));
     }
@@ -139,48 +160,43 @@ class LoadChainButton : public ui::Button {
 // glyphs); a click lists every strip to switch to.
 class TrackButton : public ui::Button {
   public:
-    static constexpr float kCaret = 8, kGap = 6;
     using Button::Button;
-    ui::Size measure(const ui::Canvas& canvas, ui::Size available) override {
-        ui::Size size = Button::measure(canvas, available);
-        size.w += kGap + kCaret;
-        return size;
-    }
-    void paint(ui::Canvas& canvas) override {
-        const ui::Theme& t = canvas.theme();
-        const ui::Rect b = bounds();
-        canvas.fillRound(b, t.radius("s"),
-                         pressed()   ? t.color("selection")
-                         : hovered() ? t.color("raised")
-                                     : t.color("panel"));
-        canvas.strokeRound(b, t.radius("s"), focused() ? t.color("focus") : t.color("rule"));
-        canvas.text({b.x, b.y, b.w - kGap - kCaret, b.h}, valueText(), ui::Font::UiBold,
-                    t.type("small"), t.color("ink"), ui::kCenter | ui::kMiddle);
-        const float x = b.right() - t.space("m") - kCaret, y = b.y + b.h / 2;
-        canvas.fillPath({{x, y - 2}, {x + kCaret, y - 2}, {x + kCaret / 2, y + 3}}, t.color("ink"));
+    void paint(ui::Canvas& c) override {
+        const auto& t = c.theme();
+        const auto b = bounds();
+        ui::drawKey(c, b, {enabled, hovered(), pressed(), focused(), true});
+        ui::drawIcon(c, ui::Icon::Effects, {b.x + 6, b.y, 20, b.h}, t.color("accent"), 19);
+        const float size = t.type("title");
+        const auto face = ui::titleFace(t.design());
+        const auto text = valueText();
+        const float width = std::max(0.f, std::min(b.w - 57, c.textWidth(text, face, size) + 2));
+        c.text({b.x + 33, b.y, width, b.h}, text, face, size, t.color("ink"));
+        ui::drawIcon(c, ui::Icon::Down, {b.x + 36 + width, b.y, 16, b.h}, t.color("ink-quiet"), 15);
     }
 };
 
 // The saved chains: a click loads one (Shift replaces), a right click offers
 // to delete it (`remove` gets the preset's file name, true when it is gone).
-class ChainMenu : public ui::List {
+class ChainMenu : public ui::PopupRows {
   public:
     ChainMenu(ui::Root& root, json::Value chains, bool replace,
               std::function<void(const std::string&, bool)> load,
               std::function<bool(const std::string&)> remove)
-        : List("fx.chain.menu"),
+        : PopupRows("fx.chain.menu"),
           root_(root),
           chains_(std::move(chains)),
           replace_(replace),
           load_(std::move(load)),
           remove_(std::move(remove)) {
-        rowHeight = 28;
+        rowHeight = 32;
         layout.width = ui::SizeRule::fixed(360);
         setCount(chains_.size());
         paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool) {
             const auto& entry = chains_.asArray()[i];
-            c.text({r.x + 8, r.y, r.w - 16, r.h}, entry.find("name")->asString(), ui::Font::Ui,
-                   c.theme().type("small"), c.theme().color("ink"));
+            ui::drawIcon(c, ui::Icon::Effects, {r.x + 7, r.y, 19, r.h}, c.theme().color("accent"),
+                         16);
+            c.text({r.x + 32, r.y, r.w - 110, r.h}, entry.find("name")->asString(),
+                   ui::Font::UiBold, c.theme().type("small"), c.theme().color("ink"));
             c.text({r.x, r.y, r.w - 10, r.h},
                    std::to_string(entry.find("effects")->asInt()) + " FX", ui::Font::Mono,
                    c.theme().type("caption"), c.theme().color("ink-quiet"),
@@ -196,6 +212,7 @@ class ChainMenu : public ui::List {
         onContext = [this](std::size_t i, ui::Point at) {
             const auto& entry = chains_.asArray()[i];
             ui::MenuItem item;
+            item.icon = ui::Icon::Trash;
             item.label = "Delete \"" + entry.find("name")->asString() + "\"";
             item.run = [this, i,
                         file = std::filesystem::path(entry.find("path")->asString()).stem()] {
@@ -208,25 +225,11 @@ class ChainMenu : public ui::List {
     }
     bool onPointer(const ui::PointerEvent& e) override {
         shift_ = (e.mods & ui::kShift) != 0;
-        if (e.type == ui::PointerEvent::Type::Up && e.button == 1 && selected()) {
-            if (bounds().contains(e.pos)) {
-                const auto row = *selected();
-                auto activate = onActivate;
-                activate(row);
-            }
-            return true;
-        }
-        return List::onPointer(e);
+        return PopupRows::onPointer(e);
     }
     bool onKey(const ui::KeyEvent& e) override {
         shift_ = (e.mods & ui::kShift) != 0;
-        if ((e.key == SDLK_RETURN || e.key == SDLK_KP_ENTER) && selected()) {
-            const auto row = *selected();
-            auto activate = onActivate;
-            activate(row);  // closes this menu; do not read members afterwards
-            return true;
-        }
-        return List::onKey(e);
+        return PopupRows::onKey(e);
     }
 
   private:
@@ -250,7 +253,7 @@ class ChainMenu : public ui::List {
 // "Save preset…". A click loads a preset; the user's have a delete mark at
 // the right, and a right click on one offers Delete too (the factory ones
 // cannot be deleted).
-class PresetMenu : public ui::List {
+class PresetMenu : public ui::PopupRows {
   public:
     struct Hooks {
         std::function<void(const std::string& name, const std::string& source)> load;
@@ -258,9 +261,9 @@ class PresetMenu : public ui::List {
         std::function<void()> save;
     };
     PresetMenu(ui::Root& root, const json::Value& presets, Hooks hooks)
-        : List("fx.preset.menu"), root_(root), hooks_(std::move(hooks)) {
-        rowHeight = 26;
-        layout.width = ui::SizeRule::fixed(280);
+        : PopupRows("fx.preset.menu"), root_(root), hooks_(std::move(hooks)) {
+        rowHeight = 28;
+        layout.width = ui::SizeRule::fixed(284);
         std::vector<Entry> factory, user;
         for (const auto& p : presets.asArray()) {
             const bool mine = p.find("source")->asString() == "user";
@@ -278,7 +281,7 @@ class PresetMenu : public ui::List {
         if (rows_.empty()) rows_.push_back({Kind::Heading, "No presets yet"});
         rows_.push_back({Kind::Separator, ""});
         rows_.push_back({Kind::Save, "Save preset…"});
-        setCount(rows_.size());
+        updateRows();
         paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool) {
             const auto& t = c.theme();
             const Entry& e = rows_[i];
@@ -287,20 +290,25 @@ class PresetMenu : public ui::List {
                     c.fillRect({r.x + 8, r.y + r.h / 2, r.w - 16, 1}, t.color("rule"));
                     return;
                 case Kind::Heading:
-                    c.text({r.x + 10, r.y, r.w - 20, r.h}, e.name, ui::Font::UiBold,
-                           t.type("caption"), t.color("ink-quiet"));
+                    c.text({r.x + 12, r.y, r.w - 24, r.h}, e.name, ui::titleFace(t.design()),
+                           t.type("small"), t.color("ink-quiet"));
                     return;
                 default:
                     break;
             }
-            c.text({r.x + 18, r.y, r.w - 46, r.h}, e.name, ui::Font::Ui, t.type("small"),
+            const auto icon = e.kind == Kind::Save   ? ui::Icon::Save
+                              : e.kind == Kind::User ? ui::Icon::File
+                                                     : ui::Icon::Effects;
+            ui::drawIcon(c, icon, {r.x + 9, r.y, 17, r.h},
+                         t.color(e.kind == Kind::Factory ? "ink-faint" : "accent"), 15);
+            c.text({r.x + 34, r.y, r.w - 68, r.h}, e.name, ui::Font::Ui, t.type("small"),
                    t.color("ink"));
             if (e.kind == Kind::User) {
-                // The delete mark, a cross drawn in lines (the UI font has no glyph).
-                const ui::Rect x = deleteMark(r);
-                const ui::Color ink = hoverDelete_ == i ? t.color("ink") : t.color("ink-faint");
-                c.line({x.x + 7, x.y + 7}, {x.right() - 7, x.bottom() - 7}, ink, 1.4f);
-                c.line({x.right() - 7, x.y + 7}, {x.x + 7, x.bottom() - 7}, ink, 1.4f);
+                const auto box = deleteMark(r);
+                if (hoverDelete_ == i)
+                    c.fillRound(box, t.radius("s"), t.color("armed").withAlpha(.15f));
+                ui::drawIcon(c, ui::Icon::Trash, box,
+                             t.color(hoverDelete_ == i ? "armed" : "ink-quiet"), 15);
             }
         };
         onActivate = [this](std::size_t i) {
@@ -315,47 +323,33 @@ class PresetMenu : public ui::List {
         };
         onContext = [this](std::size_t i, ui::Point at) { offerDelete(i, at); };
     }
-    ui::Size measure(const ui::Canvas&, ui::Size) override {
-        return {280, rowHeight * static_cast<float>(rows_.size())};
-    }
     bool onPointer(const ui::PointerEvent& e) override {
-        const auto row = rowAtPoint(e.pos);
-        if (e.type == ui::PointerEvent::Type::Move && bounds().contains(e.pos)) {
-            const auto over =
-                row && rows_[*row].kind == Kind::User && deleteMark(rowRect(*row)).contains(e.pos)
-                    ? row
-                    : std::nullopt;
-            if (over != hoverDelete_) {
-                hoverDelete_ = over;
-                root_.damageAll();
-            }
-            if (row && selectable(*row)) select(*row);
-            return true;
-        }
-        if (e.type == ui::PointerEvent::Type::Down && row) {
-            if (!selectable(*row)) return true;  // headings and the rule do nothing
-            if (e.button == 1 && rows_[*row].kind == Kind::User &&
-                deleteMark(rowRect(*row)).contains(e.pos)) {
-                pressedDelete_ = row;
-                return true;
-            }
-        }
-        if (e.type == ui::PointerEvent::Type::Up && pressedDelete_) {
-            const auto pressed = *pressedDelete_;
+        using Type = ui::PointerEvent::Type;
+        const auto row = rowAt(e.pos);
+        const auto over =
+            row && rows_[*row].kind == Kind::User && deleteMark(rowBounds(*row)).contains(e.pos)
+                ? row
+                : std::nullopt;
+        if (e.type == Type::Cancel || e.type == Type::Leave) {
             pressedDelete_.reset();
-            if (row == pressed && deleteMark(rowRect(pressed)).contains(e.pos))
-                offerDelete(pressed, e.pos);
+            hoverDelete_.reset();
+        } else if (e.type == Type::Move && over != hoverDelete_) {
+            hoverDelete_ = over;
+            invalidate();
+        }
+        if (e.type == Type::Down && e.button == 1 && over) {
+            pressedDelete_ = over;
             return true;
         }
-        // A single click activates a row, as in a menu.
-        if (e.type == ui::PointerEvent::Type::Up && e.button == 1 && selected()) {
-            if (bounds().contains(e.pos)) {
-                auto activate = onActivate;
-                activate(*selected());
-            }
+        if (e.type == Type::Up && e.button == 1 && pressedDelete_) {
+            const auto pressed = std::exchange(pressedDelete_, std::nullopt);
+            if (pressed == over) offerDelete(*pressed, e.pos);
             return true;
         }
-        return List::onPointer(e);
+        return PopupRows::onPointer(e);
+    }
+    void onHover(bool on) override {
+        if (!on) hoverDelete_.reset();
     }
 
   private:
@@ -364,17 +358,16 @@ class PresetMenu : public ui::List {
         Kind kind;
         std::string name;
     };
-    bool selectable(std::size_t i) const {
+    bool selectable(std::size_t i) const override {
         return rows_[i].kind != Kind::Heading && rows_[i].kind != Kind::Separator;
     }
-    std::optional<std::size_t> rowAtPoint(ui::Point p) const {
-        if (!bounds().contains(p)) return std::nullopt;
-        const auto i = static_cast<std::size_t>((p.y - bounds().y + scroll()) / rowHeight);
-        return i < rows_.size() ? std::optional<std::size_t>(i) : std::nullopt;
-    }
-    ui::Rect rowRect(std::size_t i) const {
-        return {bounds().x, bounds().y + rowHeight * static_cast<float>(i) - scroll(), bounds().w,
-                rowHeight};
+    void updateRows() {
+        std::vector<float> heights;
+        for (const auto& entry : rows_)
+            heights.push_back(entry.kind == Kind::Separator ? 9.f
+                              : entry.kind == Kind::Heading ? 26.f
+                                                            : rowHeight);
+        setRowHeights(heights);
     }
     static ui::Rect deleteMark(const ui::Rect& row) {
         return {row.right() - 30, row.y + (row.h - 22) / 2, 22, 22};
@@ -382,6 +375,7 @@ class PresetMenu : public ui::List {
     void offerDelete(std::size_t i, ui::Point at) {
         if (rows_[i].kind != Kind::User) return;
         ui::MenuItem item;
+        item.icon = ui::Icon::Trash;
         item.label = "Delete \"" + rows_[i].name + "\"";
         item.run = [this, i] {
             if (hooks_.remove(rows_[i].name)) removeRow(i);
@@ -401,7 +395,7 @@ class PresetMenu : public ui::List {
         }
         hoverDelete_.reset();
         select(std::nullopt);
-        setCount(rows_.size());
+        updateRows();
         root_.relayout();
         root_.damageAll();
     }
@@ -418,7 +412,7 @@ class PresetMenu : public ui::List {
 class RowName : public ui::Label {
   public:
     RowName(std::string id, std::string text, std::string color)
-        : Label(std::move(id), std::move(text), ui::Font::Ui, "small", std::move(color)) {}
+        : Label(std::move(id), std::move(text), ui::Font::UiBold, "body", std::move(color)) {}
     void setModulation(bool modulated, bool on, bool frozen) {
         modulated_ = modulated;
         on_ = on;
@@ -462,11 +456,39 @@ class EmptyChainScroll : public ui::ScrollView {
   private:
     std::function<void(ui::Point)> add_;
 };
+// A non-interactive diagram leaves the entire area available to the chain's
+// double-click gesture, including the lines and sockets.
+class EmptyFlow : public ui::Node {
+  public:
+    EmptyFlow() : Node("fx.flow") { layout.height = ui::SizeRule::fixed(120); }
+    void paint(ui::Canvas& c) override {
+        const auto b = bounds();
+        const auto& t = c.theme();
+        const auto x = b.x + b.w / 2, y = b.y + 44;
+        c.fillRound(b, t.radius("m"), t.color("panel"));
+        for (const float d : {-1.f, 1.f}) {
+            c.line({x + 19 * d, y}, {x + 80 * d, y}, t.color("ink-faint"));
+            c.strokeCircle({x + 84 * d, y}, 4, t.color("ink-quiet"), 1.5f);
+        }
+        c.strokeRound({x - 18, y - 18, 36, 36}, t.radius("m"), t.color("rule"));
+        ui::drawIcon(c, ui::Icon::Effects, {x - 18, y - 18, 36, 36}, t.color("accent"), 21);
+        c.text({b.x, b.y + 72, b.w, 24}, "Double-click to add an effect", ui::Font::Ui,
+               t.type("small"), t.color("ink-quiet"), ui::kCenter | ui::kMiddle);
+    }
+};
 class EmptyInputSpace : public ui::Node {
   public:
     explicit EmptyInputSpace(std::function<void()> add) : Node("ifx.empty"), add_(std::move(add)) {
         interactive = true;
-        layout.height = ui::SizeRule::fixed(22);
+        layout.height = ui::SizeRule::fixed(16);
+    }
+    void paint(ui::Canvas& c) override {
+        const auto b = bounds();
+        const auto y = b.y + b.h / 2;
+        const auto ink = c.theme().color(hovered() ? "accent" : "rule");
+        c.strokeCircle({b.x + 23, y}, 3, ink, 1.5f);
+        c.line({b.x + 26, y}, {b.right() - 26, y}, ink, 1.4f);
+        c.strokeCircle({b.right() - 23, y}, 3, ink, 1.5f);
     }
     bool onPointer(const ui::PointerEvent& e) override {
         if (e.type == ui::PointerEvent::Type::Down && e.button == 1 && e.clicks == 2) {
@@ -511,68 +533,83 @@ std::unique_ptr<ui::Node> FxWindow::buildPage() {
     page->layout.dir = ui::Layout::Dir::Column;
     page->layout.width = ui::SizeRule::fraction();
     page->layout.height = ui::SizeRule::fraction();
-    page->layout.padding = ui::Insets::all(12);
-    page->layout.gap = 8;
+    page->layout.gap = 4;
 
-    auto& header = page->emplace<ui::Node>("fx.header");
-    header.layout.dir = ui::Layout::Dir::Row;
-    header.layout.height = ui::SizeRule::fixed(30);
-    header.layout.gap = 8;
-    header.layout.align = ui::Layout::Align::Center;
+    auto& header = page->emplace<ui::PanelBar>("fx.header", 48);
+    header.layout.gap = 5;
     // The shown track: the arrows step through the strips in mixer order, the
     // title opens a menu of them all.
-    header.emplace<ui::Button>("fx.track.prev", "<", [this] { stepTrack(-1); });
-    header.emplace<ui::Button>("fx.track.next", ">", [this] { stepTrack(1); });
+    header.emplace<ui::Button>("fx.track.prev", "Previous track", [this] { stepTrack(-1); })
+        .symbol(ui::Icon::Previous);
+    header.emplace<ui::Button>("fx.track.next", "Next track", [this] { stepTrack(1); })
+        .symbol(ui::Icon::Next);
     title_ = &header.emplace<TrackButton>("fx.title", "FX", [this] { trackMenu(); });
-    header.emplace<ui::Node>("fx.header.space").layout.width = ui::SizeRule::fraction();
+    title_->layout.width = ui::SizeRule::fraction();
     presetChainButton_ = &header.emplace<ui::Button>(
         "fx.chain.target", "Main chain", [this] { choosePresetChain(presetChain_ != "input"); });
-    header.emplace<ui::Button>("fx.chain.save", "Save chain…", [this] {
-        if (take_) return setStatus("Chain presets are for track chains");
-        if (savePrompt_ && savePrompt_->visible) return hideSavePrompt();
-        promptSaveChain();
-    });
-    header.emplace<LoadChainButton>([this](bool replace) {
-        if (take_) return setStatus("Chain presets are for track chains");
-        loadChainMenu(replace);
-    });
-    header.emplace<ui::Button>("fx.close", "Close", [this] { close(); });
+    header
+        .emplace<ui::Button>("fx.chain.save", "Save chain…",
+                             [this] {
+                                 if (take_) return setStatus("Chain presets are for track chains");
+                                 if (savePrompt_ && savePrompt_->visible) return hideSavePrompt();
+                                 promptSaveChain();
+                             })
+        .icon = ui::Icon::Save;
+    header
+        .emplace<LoadChainButton>([this](bool replace) {
+            if (take_) return setStatus("Chain presets are for track chains");
+            loadChainMenu(replace);
+        })
+        .icon = ui::Icon::Folder;
+    header.emplace<ui::Button>("fx.close", "Close", [this] { close(); }).symbol(ui::Icon::Close);
 
-    savePrompt_ = &page->emplace<ui::Node>("fx.chain.prompt");
-    savePrompt_->layout.dir = ui::Layout::Dir::Row;
-    savePrompt_->layout.height = ui::SizeRule::fixed(28);
-    savePrompt_->layout.gap = 8;
-    savePrompt_->visible = false;
-    saveName_ = &savePrompt_->emplace<ui::TextField>("fx.chain.name", "", "Chain preset name");
-    saveName_->layout.width = ui::SizeRule::fraction();
-    saveName_->onSubmit = [this](const std::string&) { saveChain(); };
-    saveName_->onCancel = [this] { hideSavePrompt(); };
-    savePrompt_->emplace<ui::Button>("fx.chain.commit", "Save", [this] { saveChain(); });
-
-    presetPrompt_ = &page->emplace<ui::Node>("fx.preset.prompt");
-    presetPrompt_->layout.dir = ui::Layout::Dir::Row;
-    presetPrompt_->layout.height = ui::SizeRule::fixed(28);
-    presetPrompt_->layout.gap = 8;
-    presetPrompt_->visible = false;
-    presetName_ = &presetPrompt_->emplace<ui::TextField>("fx.preset.name", "", "Preset name");
-    presetName_->layout.width = ui::SizeRule::fraction();
-    presetName_->onSubmit = [this](const std::string&) { savePreset(); };
-    presetName_->onCancel = [this] { hidePresetPrompt(); };
-    presetPrompt_->emplace<ui::Button>("fx.preset.commit", "Save", [this] { savePreset(); });
+    auto prompt = [&](std::string id, std::string title, ui::Node*& bar, ui::TextField*& name,
+                      std::function<void()> save, std::function<void()> dismiss) {
+        auto& line = page->emplace<ui::PanelBar>(id + ".prompt", 46);
+        line.layout.padding = ui::Insets::xy(14, 6);
+        line.visible = false;
+        bar = &line;
+        line.showFrom(line.emplace<ui::Heading>(id + ".label", ui::Icon::Save, title), 460);
+        name = &line.emplace<ui::TextField>(id + ".name", "", title + " name");
+        name->layout.width = ui::SizeRule::fraction();
+        name->layout.height = ui::SizeRule::fixed(32);
+        name->onSubmit = [save](const std::string&) { save(); };
+        name->onCancel = dismiss;
+        auto& accept = line.emplace<ui::Button>(id + ".commit", "Save", std::move(save));
+        accept.primary = true;
+        accept.icon = ui::Icon::Check;
+        line.emplace<ui::Button>(id + ".cancel", "Cancel", std::move(dismiss))
+            .symbol(ui::Icon::Close);
+    };
+    prompt(
+        "fx.chain", "Chain preset", savePrompt_, saveName_, [this] { saveChain(); },
+        [this] { hideSavePrompt(); });
+    prompt(
+        "fx.preset", "Preset", presetPrompt_, presetName_, [this] { savePreset(); },
+        [this] { hidePresetPrompt(); });
 
     tabsRow_ = &page->emplace<ui::Node>("fx.tabs");
     tabsRow_->layout.dir = ui::Layout::Dir::Row;
-    tabsRow_->layout.height = ui::SizeRule::fixed(28);
+    tabsRow_->layout.height = ui::SizeRule::fixed(38);
+    tabsRow_->layout.padding = ui::Insets::xy(14, 3);
     tabsRow_->layout.gap = 6;
-    tabsRow_->emplace<ui::Button>("fx.tab.chain", "Chain", [this] { showChainTab(); });
-    tabsRow_->emplace<ui::Button>("fx.tab.params", "Parameters", [this] { showParamsTab(); });
-    tabsRow_->emplace<ui::Button>("fx.add", "Add plugin…", [this] { openBrowser(); });
+    tabsRow_->layout.align = ui::Layout::Align::Center;
+    tabsRow_->emplace<ui::TabButton>(
+        "fx.tab.chain", ui::Icon::Routing, "Chain", [this] { showChainTab(); },
+        [this] { return tab_ == Tab::Chain; });
+    tabsRow_->emplace<ui::TabButton>(
+        "fx.tab.params", ui::Icon::Mixer, "Parameters", [this] { showParamsTab(); },
+        [this] { return tab_ == Tab::Params; });
     status_ = &tabsRow_->emplace<ui::Label>("fx.status", "", ui::Font::Ui, "caption", "ink-quiet");
     status_->layout.width = ui::SizeRule::fraction();
     // What "FX: last touched parameter (MIDI CC)" moves (ADR-0027).
     touched_ =
         &tabsRow_->emplace<ui::Label>("fx.touched", "", ui::Font::Ui, "caption", "ink-quiet");
     touched_->layout.width = ui::SizeRule::content();
+    touched_->layout.maxWidth = 224;
+    auto& add = tabsRow_->emplace<ui::Button>("fx.add", "Add plug-in", [this] { openBrowser(); });
+    add.primary = true;
+    add.icon = ui::Icon::Plus;
     touchedSerial_ = ~std::uint64_t{0};
 
     auto& scroll = page->emplace<EmptyChainScroll>([this](ui::Point p) {
@@ -588,7 +625,8 @@ std::unique_ptr<ui::Node> FxWindow::buildPage() {
     scroll.layout.width = ui::SizeRule::fraction();
     scroll.layout.height = ui::SizeRule::fraction();
     body_ = &scroll.content();
-    body_->layout.gap = 4;
+    body_->layout.gap = 6;
+    body_->layout.padding = {14, 1, 14, 14};
     return page;
 }
 
@@ -770,7 +808,7 @@ Status FxWindow::addFxTo(const std::vector<model::Id>& tracks, const std::string
         selected_ = *shown;
         picked_.clear();
     }
-    setStatus("added " + pluginId);
+    setStatus(shown ? "Added " + nameOf(*shown) : "Added plug-in");
     refresh();
     return {};
 }
@@ -1223,8 +1261,9 @@ void FxWindow::buildChain(ui::Node& body) {
     if (!track) return;
     if (take_) {  // a take has one chain, and no input chain
         const auto takeChain = chain();
-        body.emplace<ui::Label>("fx.section.take", "Take chain (before the track's input)",
-                                ui::Font::UiBold, "caption", "ink-quiet");
+        body.emplace<ui::Section>("fx.section.take", "Take chain · before the track input",
+                                  ui::Icon::Audio);
+        if (takeChain.empty()) body.emplace<EmptyFlow>();
         for (std::size_t i = 0; i < takeChain.size(); ++i) buildRow(body, takeChain[i], i, false);
         return;
     }
@@ -1259,12 +1298,15 @@ void FxWindow::buildChain(ui::Node& body) {
     // started from here.
     auto& inputHeader = body.emplace<ui::Node>("fx.input.header");
     inputHeader.layout.dir = ui::Layout::Dir::Row;
-    inputHeader.layout.height = ui::SizeRule::fixed(22);
+    inputHeader.layout.height = ui::SizeRule::fixed(28);
     inputHeader.layout.gap = 6;
     inputHeader.layout.align = ui::Layout::Align::Center;
-    inputHeader.emplace<ui::Label>("fx.section.input", "Input chain (recorded input)",
-                                   ui::Font::UiBold, "caption", "ink-quiet");
-    inputHeader.emplace<ui::Button>("fx.add.input", "Add input FX", [this] { openBrowser(true); });
+    inputHeader.emplace<ui::Section>("fx.section.input", "Input chain · recorded input",
+                                     ui::Icon::Record);
+    auto& addInput = inputHeader.emplace<ui::Button>("fx.add.input", "Add input FX",
+                                                     [this] { openBrowser(true); });
+    addInput.quiet = true;
+    addInput.icon = ui::Icon::Plus;
     for (std::size_t i = 0; i < track->inputChain.size(); ++i)
         buildRow(body, track->inputChain[i], i, true);
     body.emplace<EmptyInputSpace>([this] { openBrowser(true); });
@@ -1284,18 +1326,17 @@ void FxWindow::buildChain(ui::Node& body) {
     if (matters || instrumentOnly) {
         auto& chainHeader = body.emplace<ui::Node>("fx.chain.header");
         chainHeader.layout.dir = ui::Layout::Dir::Row;
-        chainHeader.layout.height = ui::SizeRule::fixed(22);
+        chainHeader.layout.height = ui::SizeRule::fixed(28);
         chainHeader.layout.gap = 6;
         chainHeader.layout.align = ui::Layout::Align::Center;
-        chainHeader.emplace<ui::Label>("fx.section.chain", "Chain", ui::Font::UiBold, "caption",
-                                       "ink-quiet");
+        chainHeader.emplace<ui::Section>("fx.section.chain", "Main chain", ui::Icon::Effects);
         auto& midi = chainHeader.emplace<ui::Button>(
             "fx.chain.midi", instrumentOnly ? "MIDI: instrument only" : "MIDI: through the chain");
         midi.onClick = [this, at = &midi] { openChainMidiMenu(at->bounds()); };
     } else {
-        body.emplace<ui::Label>("fx.section.chain", "Chain", ui::Font::UiBold, "caption",
-                                "ink-quiet");
+        body.emplace<ui::Section>("fx.section.chain", "Main chain", ui::Icon::Effects);
     }
+    if (track->chain.empty()) body.emplace<EmptyFlow>();
     for (std::size_t i = 0; i < track->chain.size(); ++i) buildRow(body, track->chain[i], i, false);
 }
 
@@ -1315,16 +1356,14 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
     const bool isDisabled = mark == FxAttention::Mark::Disabled;
     const bool isFailed = mark == FxAttention::Mark::Failed;
     row.disabledMark = isDisabled;
+    row.slot = index + 1;
+    row.running = !isDisabled && !isFailed && !inst->bypass && !inst->offline;
 
     {
         auto& l1 = line(row, prefix + "line1." + id);
-        char number[8];
-        std::snprintf(number, sizeof number, "%zu.", index + 1);
-        l1.emplace<ui::Label>(prefix + "number." + id, number, ui::Font::Mono, "caption",
-                              "ink-quiet");
         auto& name = l1.emplace<RowName>(prefix + "name." + id, nameOf(fx),
                                          isDisabled ? "ink-quiet" : "ink");
-        name.layout.width = ui::SizeRule::fixed(110);
+        name.layout.width = ui::SizeRule::fraction();
         const model::Track* owner = app_.head().tracks.find(track_);
         name.setModulation(views::fxModulated(app_.head(), fx),
                            views::fxModulationOn(app_.head(), fx), owner && owner->freeze);
@@ -1357,18 +1396,25 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
         // row is one of several selected (gui.md §4.5).
         // Acting on a plug-in that is not loaded means nothing: those buttons are off, and Enable
         // is the one boxed button the row has.
-        l1.emplace<ui::Button>(prefix + "bypass." + id, inst->bypass ? "bypassed" : "bypass",
-                               [this, fx, bypass = inst->bypass] {
-                                   if (setEach(fx, "bypass", !bypass)) refresh();
-                               })
-            .enabled = !isDisabled;
-        l1.emplace<ui::Button>(prefix + "offline." + id, inst->offline ? "offlined" : "offline",
-                               [this, fx, offline = inst->offline] {
-                                   if (setEach(fx, "offline", !offline)) refresh();
-                               })
-            .enabled = !isDisabled;
+        auto& bypassButton =
+            l1.emplace<ui::Button>(prefix + "bypass." + id, inst->bypass ? "Bypassed" : "Bypass",
+                                   [this, fx, bypass = inst->bypass] {
+                                       if (setEach(fx, "bypass", !bypass)) refresh();
+                                   });
+        bypassButton.enabled = !isDisabled;
+        bypassButton.quiet = true;
+        bypassButton.icon = ui::Icon::Power;
+        if (inst->bypass) bypassButton.setTextColor("meter-hot");
+        auto& offlineButton =
+            l1.emplace<ui::Button>(prefix + "offline." + id, inst->offline ? "Offlined" : "Offline",
+                                   [this, fx, offline = inst->offline] {
+                                       if (setEach(fx, "offline", !offline)) refresh();
+                                   });
+        offlineButton.enabled = !isDisabled;
+        offlineButton.quiet = true;
+        if (inst->offline) offlineButton.setTextColor("meter-hot");
         // A plug-in that is not loaded has no editor to open (the row's second line says why).
-        l1.emplace<ui::Button>(prefix + "editor." + id, "UI", [this, fx] {
+        l1.emplace<ui::Button>(prefix + "editor." + id, "Editor", [this, fx] {
               openEditor(fx);
           }).enabled = !isDisabled;
         if (hooks_.editVoice && !input && !take_ && engine::isMusicInstrument(inst->plugin)) {
@@ -1377,11 +1423,11 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
             });
             code.hint.name = "Edit this instrument in Music code";
         }
-        l1.emplace<ui::Button>(prefix + "params." + id, "params", [this, fx] {
+        l1.emplace<ui::Button>(prefix + "params." + id, "Controls", [this, fx] {
               selected_ = fx;
               showParamsTab();
           }).enabled = !isDisabled;
-        l1.emplace<ui::Button>(prefix + "presets." + id, "presets", [this, fx] {
+        l1.emplace<ui::Button>(prefix + "presets." + id, "Presets", [this, fx] {
               presetMenu(fx);
           }).enabled = !isDisabled;
         auto& remove = l1.emplace<ui::Button>(prefix + "remove." + id, "Remove", [this, fx] {
@@ -1412,7 +1458,7 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
                 !note.empty())
                 setStatus(note);
         });
-        remove.quiet = isDisabled;  // Enable is the one boxed button of a disabled row
+        remove.symbol(ui::Icon::Trash);
     }
     {
         auto& l2 = line(row, prefix + "line2." + id);
@@ -1434,10 +1480,10 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
         } else {
             badge = &l2.emplace<ui::Label>(prefix + "badge." + id,
                                            badgeText(*inst, app_.effectiveIsolation(fx), false),
-                                           ui::Font::Mono, "caption", "ink-faint");
+                                           ui::Font::Mono, "caption", "ink-quiet");
         }
         // Room for the longest: "shared bridge (default) · offline · failed".
-        badge->layout.width = ui::SizeRule::fixed(isDisabled ? 340 : 296);
+        badge->layout.width = ui::SizeRule::fraction(isDisabled ? 1.6f : 1.15f);
         auto* wetLabel = &l2.emplace<ui::Label>(prefix + "wetlabel." + id, "", ui::Font::Mono,
                                                 "caption", "ink-quiet");
         wetLabel->layout.width = ui::SizeRule::fixed(76);
@@ -1460,7 +1506,8 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
         };
         wet->setValue(inst->wet / 100.0);
         wet->setDefault(1.0);  // a double click returns to fully wet
-        wet->layout.width = ui::SizeRule::fixed(220);
+        wet->layout.width = ui::SizeRule::fraction();
+        wetLabel->align = ui::kRight | ui::kMiddle;
         char wetText[24];
         std::snprintf(wetText, sizeof wetText, "wet %3.0f%%", inst->wet);
         wetLabel->setText(wetText);
@@ -1601,25 +1648,31 @@ void FxWindow::buildParams(ui::Node& body) {
     auto& chooser = line(body, "fx.params.chooser");
     chooser.layout.height = ui::SizeRule::fixed(28);
     std::string label = "No effect selected";
-    if (hasSelected()) label = "Effect: " + nameOf(selected_);
-    auto& name = chooser.emplace<ui::Label>("fx.params.name", label, ui::Font::UiBold, "small");
+    if (hasSelected()) label = nameOf(selected_);
+    auto& name = chooser.emplace<ui::Heading>("fx.params.title", ui::Icon::Effects, label);
     name.layout.width = ui::SizeRule::fraction();
-    chooser.emplace<ui::Button>("fx.params.prev", "<", [this] {
-        const std::vector<model::Id> c = chain();
-        auto it = std::find(c.begin(), c.end(), selected_);
-        if (it != c.end() && it != c.begin())
-            select(*(it - 1));
-        else if (!c.empty())
-            select(c.back());
-    });
-    chooser.emplace<ui::Button>("fx.params.next", ">", [this] {
-        const std::vector<model::Id> c = chain();
-        auto it = std::find(c.begin(), c.end(), selected_);
-        if (it != c.end() && it + 1 != c.end())
-            select(*(it + 1));
-        else if (!c.empty())
-            select(c.front());
-    });
+    chooser
+        .emplace<ui::Button>("fx.params.prev", "Previous effect",
+                             [this] {
+                                 const std::vector<model::Id> c = chain();
+                                 auto it = std::find(c.begin(), c.end(), selected_);
+                                 if (it != c.end() && it != c.begin())
+                                     select(*(it - 1));
+                                 else if (!c.empty())
+                                     select(c.back());
+                             })
+        .symbol(ui::Icon::Previous);
+    chooser
+        .emplace<ui::Button>("fx.params.next", "Next effect",
+                             [this] {
+                                 const std::vector<model::Id> c = chain();
+                                 auto it = std::find(c.begin(), c.end(), selected_);
+                                 if (it != c.end() && it + 1 != c.end())
+                                     select(*(it + 1));
+                                 else if (!c.empty())
+                                     select(c.front());
+                             })
+        .symbol(ui::Icon::Next);
     if (!hasSelected()) {
         body.emplace<ui::Label>("fx.params.note", "Add or select an effect first.", ui::Font::Ui,
                                 "small", "ink-quiet");
@@ -1688,12 +1741,13 @@ void FxWindow::addFx(const std::string& pluginId) {
         setStatus("fx.add: " + result.error().message);
         return;
     }
-    if (const json::Value* made = result->find("fx"); made && made->isString())
-        if (auto id = model::Id::parse(made->asString())) {
-            selected_ = *id;
-            picked_.clear();
-        }
-    setStatus("added " + pluginId);
+    const auto* made = result->find("fx");
+    const auto added = made && made->isString() ? model::Id::parse(made->asString()) : std::nullopt;
+    if (added) {
+        selected_ = *added;
+        picked_.clear();
+    }
+    setStatus(added ? "Added " + nameOf(*added) : "Added plug-in");
     refresh();
 }
 

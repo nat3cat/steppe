@@ -3,8 +3,11 @@
 #include "supple/ui/popup.h"
 #include "supple/ui/shortcut.h"
 
+#include <SDL3/SDL_keycode.h>
 #include <algorithm>
+#include <cmath>
 #include <memory>
+#include <utility>
 
 #include "supple/ui/list.h"
 #include "supple/ui/root.h"
@@ -12,14 +15,27 @@
 namespace supple::ui {
 namespace {
 
-class MenuList : public List {
+class MenuList : public PopupRows {
   public:
     std::span<const MenuItem> items() const { return items_; }
     MenuList(std::string id, std::vector<MenuItem> items, std::function<void()> close)
-        : List(std::move(id)), items_(std::move(items)), close_(std::move(close)) {
+        : PopupRows(std::move(id)), items_(std::move(items)), close_(std::move(close)) {
         for (auto& item : items_) item.shortcut = shortcutLabel(std::move(item.shortcut));
-        rowHeight = 26;
-        setCount(items_.size());
+        rowHeight = 28;
+        std::vector<float> heights;
+        heights.reserve(items_.size());
+        // Keep item indices stable even when a user's layout contains
+        // leading, trailing or repeated dividers.
+        bool divide = false;
+        for (const auto& item : items_) {
+            heights.push_back(item.separator ? 0.f : rowHeight);
+            if (item.separator) continue;
+            if (divide && heights.size() > 1 && heights[heights.size() - 2] == 0)
+                heights[heights.size() - 2] = 9;
+            divide = true;
+            symbols_ |= item.icon != Icon::None || item.checked;
+        }
+        setRowHeights(heights);
         paintRow = [this](Canvas& c, std::size_t i, const Rect& r, bool) {
             const Theme& t = c.theme();
             const MenuItem& item = items_[i];
@@ -27,23 +43,35 @@ class MenuList : public List {
                 c.fillRect({r.x + 8, r.y + r.h / 2, r.w - 16, 1}, t.color("rule"));
                 return;
             }
-            const Color ink = item.enabled ? t.color("ink") : t.color("ink-faint");
-            if (item.checked) {
-                // The bundled UI font subset has no checkmark glyph.
-                const float y = r.y + r.h / 2;
-                c.line({r.x + 9, y}, {r.x + 13, y + 4}, ink, 1.5f);
-                c.line({r.x + 13, y + 4}, {r.x + 20, y - 5}, ink, 1.5f);
-            }
-            float labelX = r.x + 26;
+            const Color ink = t.color(item.enabled ? "ink" : "ink-faint");
+            const auto symbol = item.checked ? Icon::Check : item.icon;
+            const auto iconInk = t.color(!item.enabled  ? "ink-faint"
+                                         : item.checked ? "accent"
+                                                        : "ink-quiet");
+            drawIcon(c, symbol, {r.x + 6, r.y, 19, r.h}, iconInk, 16);
+            float labelX = r.x + (symbols_ ? 32.f : 12.f);
             if (item.swatch) {
-                c.fillRound({labelX, r.y + (r.h - 12) / 2, 12, 12}, 2, *item.swatch);
-                labelX += 18;
+                const Rect chip{labelX, r.y + (r.h - 14) / 2, 14, 14};
+                const float radius = t.design() == Design::Linen ? 1.f : 7.f;
+                c.fillRound(chip, radius, *item.swatch);
+                c.strokeRound(chip, radius, t.color("ink").withAlpha(0.26f));
+                labelX += 21;
             }
-            c.text({labelX, r.y, r.right() - labelX - 8, r.h}, item.label, Font::Ui,
-                   t.type("small"), ink);
-            if (!item.shortcut.empty())
-                c.text({r.x, r.y, r.w - 10, r.h}, item.shortcut, Font::Mono, t.type("caption"),
-                       t.color("ink-quiet"), kRight | kMiddle);
+            float end = r.right() - 9;
+            if (!item.shortcut.empty()) {
+                const float size = t.type("caption");
+                const float width =
+                    std::min(c.textWidth(item.shortcut, Font::Mono, size) + 12, r.w * 0.46f);
+                const Rect key{end - width, r.y + (r.h - 18) / 2, width, 18};
+                if (t.design() != Design::Linen) {
+                    c.fillRound(key, t.radius("s"), t.color("field"));
+                    c.strokeRound(key, t.radius("s"), t.color("rule"));
+                }
+                c.text(key.inset(2), item.shortcut, Font::Mono, size,
+                       t.color(item.enabled ? "ink-quiet" : "ink-faint"), kCenter | kMiddle);
+                end -= width + 8;
+            }
+            c.text({labelX, r.y, end - labelX, r.h}, item.label, Font::Ui, t.type("body") - 1, ink);
         };
         onActivate = [this](std::size_t i) {
             const MenuItem& item = items_[i];
@@ -54,38 +82,124 @@ class MenuList : public List {
             if (run) run();
         };
     }
-    Size measure(const Canvas& c, Size) override {
-        float w = 120;
-        for (const MenuItem& item : items_)
-            w = std::max(w, c.textWidth(item.label, Font::Ui, c.theme().type("small")) +
-                                c.textWidth(item.shortcut, Font::Mono, c.theme().type("caption")) +
-                                60);
-        return {w, rowHeight * static_cast<float>(items_.size())};
-    }
-    bool onPointer(const PointerEvent& e) override {
-        // A single click activates a menu row (lists need a double click).
-        if (e.type == PointerEvent::Type::Up && e.button == 1 && selected()) {
-            if (bounds().contains(e.pos)) {
-                const auto row = *selected();
-                auto activate = onActivate;
-                activate(row);
-            }
-            return true;
+    Size measure(const Canvas& c, Size room) override {
+        float width = 186;
+        float label = 0, shortcut = 0;
+        for (const auto& item : items_) {
+            if (item.separator) continue;
+            label = std::max(label, c.textWidth(item.label, Font::Ui, c.theme().type("body") - 1) +
+                                        (item.swatch ? 21.f : 0.f));
+            if (!item.shortcut.empty())
+                shortcut = std::max(
+                    shortcut,
+                    c.textWidth(item.shortcut, Font::Mono, c.theme().type("caption")) + 32);
         }
-        if (e.type == PointerEvent::Type::Move && bounds().contains(e.pos)) {
-            const auto i = static_cast<std::size_t>((e.pos.y - bounds().y + scroll()) / rowHeight);
-            if (i < items_.size() && !items_[i].separator) select(i);
-            return true;
-        }
-        return List::onPointer(e);
+        const float height = List::measure(c, room).h;
+        width = std::max(width, label + shortcut + (symbols_ ? 49.f : 29.f));
+        if (height > room.h) width += ScrollBar::kThickness;
+        return {width, height};
     }
 
   private:
+    bool selectable(std::size_t i) const override {
+        return i < items_.size() && items_[i].enabled && !items_[i].separator;
+    }
+    bool symbols_ = false;
     std::vector<MenuItem> items_;
     std::function<void()> close_;
 };
 
 }  // namespace
+
+bool PopupRows::onPointer(const PointerEvent& e) {
+    using Type = PointerEvent::Type;
+    if (e.type == Type::Wheel) return List::onPointer(e);
+    if (e.type == Type::Leave || e.type == Type::Cancel) {
+        armed_ = false;
+        if (selected()) select(std::nullopt);
+        return true;
+    }
+    auto row = rowAt(e.pos);
+    if (row && !selectable(*row)) row.reset();
+    if (e.type == Type::Down && e.button == 3 && row && onContext) {
+        auto context = onContext;
+        select(row);
+        context(*row, e.pos);
+        return true;
+    }
+    if (e.type == Type::Move || e.type == Type::Enter || (e.type == Type::Down && e.button == 1)) {
+        if (e.type == Type::Down) armed_ = row.has_value();
+        if (row != selected()) select(row);
+        return true;
+    }
+    if (e.type == Type::Up && e.button == 1) {
+        // A popup opened under a held mouse button ignores the release.
+        if (!std::exchange(armed_, false)) return true;
+        auto activate = onActivate;
+        if (row && row == selected() && activate) activate(*row);
+        return true;
+    }
+    return false;
+}
+
+bool PopupRows::onKey(const KeyEvent& e) {
+    if (count() == 0) return false;
+    const auto last = static_cast<int>(count()) - 1;
+    const int current = selected() ? static_cast<int>(*selected()) : -1;
+    int next = current, dir = 1;
+    bool wrap = false;
+    switch (e.key) {
+        case SDLK_HOME:
+            next = 0;
+            break;
+        case SDLK_END:
+            next = last;
+            dir = -1;
+            break;
+        case SDLK_DOWN:
+            next = current >= last ? 0 : current + 1;
+            wrap = true;
+            break;
+        case SDLK_UP:
+            next = current <= 0 ? last : current - 1;
+            dir = -1;
+            wrap = true;
+            break;
+        case SDLK_PAGEUP:
+        case SDLK_PAGEDOWN: {
+            dir = e.key == SDLK_PAGEUP ? -1 : 1;
+            next = std::max(0, current);
+            const auto here = rowBounds(static_cast<std::size_t>(next));
+            const auto distance = std::max(1.f, bounds().h - here.h);
+            while (next + dir >= 0 && next + dir <= last) {
+                next += dir;
+                const auto there = rowBounds(static_cast<std::size_t>(next));
+                if (std::abs(there.y - here.y) >= distance) break;
+            }
+            break;
+        }
+        default:
+            return List::onKey(e);
+    }
+    // A page ending in a run of disabled rows stops at the last usable
+    // entry on that page. Only the up and down arrows wrap around.
+    auto seek = [&](int start, int delta) {
+        for (int i = start; i >= 0 && i <= last; i += delta) {
+            if (selectable(static_cast<std::size_t>(i))) {
+                select(static_cast<std::size_t>(i));
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!seek(next, dir)) {
+        if (wrap)
+            seek(dir == 1 ? 0 : last, dir);
+        else
+            seek(next - dir, -dir);
+    }
+    return true;
+}
 
 std::unique_ptr<Node> makeMenu(std::string id, std::vector<MenuItem> items,
                                std::function<void()> close) {
@@ -107,32 +221,43 @@ class PopupFrame : public Node {
         content_ = &add(std::move(content));
     }
     void arrange(const Canvas& c, const Rect& window) override {
-        Size want = content_->measure(c, {window.w, window.h});
+        constexpr float border = 3;
+        const Size room{std::max(0.f, window.w - 16 - 2 * border),
+                        std::max(0.f, window.h - 16 - 2 * border)};
+        Size want = content_->measure(c, room);
         if (content_->layout.width.kind == SizeRule::Kind::Fixed)
             want.w = content_->layout.width.value;
         if (content_->layout.height.kind == SizeRule::Kind::Fixed)
             want.h = content_->layout.height.value;
-        want.w = std::min(want.w, window.w - 16);
-        want.h = std::min(want.h, window.h - 16);
-        Rect r{anchor_.x, anchor_.bottom() + 2, want.w + 2, want.h + 2};
+        want.w = std::clamp(want.w, 0.f, room.w);
+        want.h = std::clamp(want.h, 0.f, room.h);
+        Rect r{anchor_.x - border, anchor_.bottom(), want.w + 2 * border, want.h + 2 * border};
         if (placement_ == Placement::Above ||
             (placement_ == Placement::Below && r.bottom() > window.bottom() - 8 &&
              anchor_.y - want.h - 4 > window.y))
-            r.y = anchor_.y - r.h - 2;
+            r.y = anchor_.y - r.h;
         if (placement_ == Placement::Right) r = {anchor_.right() + 2, anchor_.y, r.w, r.h};
         if (placement_ == Placement::Center)
-            r = {window.x + (window.w - r.w) / 2, window.y + window.h * 0.18f, r.w, r.h};
+            r = {window.x + (window.w - r.w) / 2, window.y + (window.h - r.h) * 0.42f, r.w, r.h};
         r.x = std::clamp(r.x, window.x + 8, std::max(window.x + 8, window.right() - r.w - 8));
         r.y = std::clamp(r.y, window.y + 8, std::max(window.y + 8, window.bottom() - r.h - 8));
+        r.x = std::round(r.x);
+        r.y = std::round(r.y);
         setBounds(r);
-        content_->arrange(c, r.inset(1));
+        content_->arrange(c, r.inset(border));
     }
     void paint(Canvas& c) override {
         const Theme& t = c.theme();
         const Rect b = bounds();
-        c.fillRound({b.x + 2, b.y + 4, b.w, b.h}, t.radius("m"), Color{0, 0, 0, 0.35f});  // shadow
-        c.fillRound(b, t.radius("m"), t.color("raised"));
-        c.strokeRound(b, t.radius("m"), t.color("rule"));
+        const bool menu = dynamic_cast<PopupRows*>(content_) != nullptr;
+        const bool paper = t.design() == Design::Linen;
+        const float r = t.radius(menu ? "m" : "l");
+        if (!menu && placement_ == Placement::Center && parent())
+            c.fillRect(parent()->bounds(), t.color("shadow").withAlpha(paper ? 0.22f : 0.56f));
+        c.shadow({b.x, b.y + 6, b.w, b.h}, r, 22,
+                 t.color("shadow").withAlpha(paper ? 0.26f : 0.75f));
+        c.fillRound(b, r, t.color(menu ? "raised" : "panel"));
+        c.strokeRound(b, r, t.color("key-edge"));
     }
     Node* content_ = nullptr;
     Rect anchor_;
@@ -152,7 +277,8 @@ Node& Root::openPopup(std::unique_ptr<Node> content, const Rect& anchor, Placeme
     requestAnimationFrame();
     // Focus the first focusable node inside.
     std::function<Node*(Node&)> first = [&](Node& n) -> Node* {
-        if (n.focusable && n.enabled && n.visible) return &n;
+        if (!n.visible || !n.enabled) return nullptr;
+        if (n.focusable) return &n;
         for (const auto& c : n.children())
             if (Node* hit = first(*c)) return hit;
         return nullptr;
@@ -192,6 +318,14 @@ void Root::closePopup() {
 std::span<const MenuItem> menuItems(const Node& menu) {
     const auto* list = dynamic_cast<const MenuList*>(&menu);
     return list ? list->items() : std::span<const MenuItem>{};
+}
+
+Point menuRowCentre(const Node& menu, std::size_t index) {
+    if (const auto* list = dynamic_cast<const PopupRows*>(&menu)) {
+        const auto row = list->rowBounds(index);
+        return {row.x + row.w / 2, row.y + row.h / 2};
+    }
+    return {};
 }
 
 void Root::closePopups() {

@@ -10,6 +10,7 @@
 #include "music_widgets.h"
 
 #include <supple/base/paths.h>
+#include <supple/ui/dialog.h>
 #include <supple/ui/popup.h>
 #include <supple/ui/root.h>
 #include <supple/ui/text_area.h>
@@ -28,30 +29,29 @@ void MusicVoiceFiles::choose(const Chooser& chooser, std::string name, Chosen ch
 }
 
 void MusicVoiceFiles::askShare(double seconds, std::function<void()> agreed) {
-    auto prompt = std::make_unique<ui::Node>("music.share");
-    prompt->layout.dir = Dir::Column;
-    prompt->layout.width = SizeRule::fixed(466);
-    prompt->layout.height = SizeRule::fixed(152);
-    prompt->layout.padding = ui::Insets::all(16);
-    prompt->layout.gap = 8;
-    label(*prompt, "music.share.title",
-          "Include " + number(seconds, 5) +
-              (seconds == 1. ? " second of audio?" : " seconds of audio?"),
-          true);
-    label(*prompt, "music.share.interval",
+    auto prompt = std::make_unique<ui::Dialog>(
+        "music.share", ui::Icon::Export,
+        "Include " + number(seconds, 5) +
+            (seconds == 1. ? " second of audio?" : " seconds of audio?"),
+        496);
+    label(prompt->body(), "music.share.interval",
           "This instrument shares the whole recording selected as Material.");
-    label(*prompt, "music.share.help",
+    label(prompt->body(), "music.share.help",
           "The file also keeps this voice and its current knob settings.");
-    auto& buttons = row(*prompt, "music.share.buttons", 28);
-    button(buttons, "music.share.cancel", "Cancel", [this] { panel_.root().closePopup(); }, 94);
+    auto& buttons = row(prompt->actions(), "music.share.buttons", 28);
+    buttons.emplace<ui::Node>();
+    auto& cancel =
+        button(buttons, "music.share.cancel", "Cancel", [this] { panel_.root().closePopup(); }, 94);
     button(
         buttons, "music.share.choose", "Choose filename…",
         [this, agreed = std::move(agreed)] {
             panel_.root().closePopup();
             agreed();
         },
-        160);
+        166)
+        .primary = true;
     panel_.root().openPopup(std::move(prompt), {}, ui::Placement::Center);
+    panel_.root().focus(&cancel);
 }
 
 // While a standalone file or a live instrument is checked, keep the

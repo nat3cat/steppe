@@ -44,6 +44,11 @@ class ParamRow : public ui::Node {
     ParamRow(std::string id, std::function<void(ui::Point)> menu)
         : Node(std::move(id)), menu_(std::move(menu)) {
         interactive = true;
+        layout.padding = ui::Insets::xy(10, 3);
+    }
+    void paint(ui::Canvas& c) override {
+        const auto& theme = c.theme();
+        c.fillRound(bounds(), theme.radius("s"), theme.color(hovered() ? "raised" : "panel"));
     }
     bool onPointer(const ui::PointerEvent& e) override {
         if (e.type != ui::PointerEvent::Type::Down || e.button != 3) return false;
@@ -71,9 +76,6 @@ Result<std::size_t> ParamPanel::build(ui::Node& parent, model::Id fx) {
     auto describeArgs = json::Value::object({{"fx", idText(fx)}, {"full", true}});
     auto described = query("fx.describe", std::move(describeArgs));
     if (!described) return std::move(described).error();
-    const std::string name = (*described)["name"].isString() ? (*described)["name"].asString() : "";
-    parent.emplace<ui::Label>("fx.params.title", name.empty() ? "Parameters" : name,
-                              ui::Font::UiBold, "body");
     const json::Value* paramsJson = described->find("params");
     // The parameters' MIDI learn (fx.learn.list).
     learned_.clear();
@@ -139,7 +141,7 @@ Result<std::size_t> ParamPanel::build(ui::Node& parent, model::Id fx) {
                     rowNode = &parent.emplace<ui::Node>("fx.plain." + n);
                 ui::Node& row = *rowNode;
                 row.layout.dir = ui::Layout::Dir::Row;
-                row.layout.height = ui::SizeRule::fixed(editable ? 24 : 22);
+                row.layout.height = ui::SizeRule::fixed(editable ? 34 : 30);
                 row.layout.gap = 6;
                 row.layout.align = ui::Layout::Align::Center;
                 auto& label = row.emplace<ui::Label>("fx.plain.name." + n, pname, ui::Font::Ui,
@@ -247,8 +249,7 @@ Result<std::size_t> ParamPanel::build(ui::Node& parent, model::Id fx) {
         if (spec.flags & params::kHidden) continue;
         if (d.group != lastGroup) {
             lastGroup = d.group;
-            parent.emplace<ui::Label>("fx.param.group." + d.key, d.group, ui::Font::UiBold,
-                                      "caption", "ink-quiet");
+            parent.emplace<ui::Section>("fx.param.group." + d.key, d.group, ui::Icon::Mixer);
         }
         const double physical = current(d);
         const bool writable = !(spec.flags & params::kReadonly);
@@ -258,7 +259,7 @@ Result<std::size_t> ParamPanel::build(ui::Node& parent, model::Id fx) {
                 openMenu(key, name, writable, writable && modulatable, physical, at);
             });
         row.layout.dir = ui::Layout::Dir::Row;
-        row.layout.height = ui::SizeRule::fixed(24);
+        row.layout.height = ui::SizeRule::fixed(34);
         row.layout.gap = 6;
         row.layout.align = ui::Layout::Align::Center;
         auto& label =
@@ -347,6 +348,8 @@ Result<std::size_t> ParamPanel::build(ui::Node& parent, model::Id fx) {
                 row.emplace<ui::Button>("fx.param.automate." + d.key, "env",
                                         [this, key, physical] { (void)automate(key, physical); });
             lane.layout.width = ui::SizeRule::fixed(34);
+            lane.symbol(ui::Icon::Automation);
+            lane.hint.name = "Show automation lane";
         } else if (writable && openLearn) {  // keep the MIDI buttons in one column
             row.emplace<ui::Node>("fx.param.nolane." + d.key).layout.width =
                 ui::SizeRule::fixed(34);
@@ -477,7 +480,11 @@ void ParamPanel::learnButton(ui::Node& row, const std::string& id, const std::st
         text = text.substr(0, text.find(" · "));  // "CC 21": the channel is in the dialog
     }
     auto& button = row.emplace<ui::Button>(id, text, [this, param, title] { learn(param, title); });
-    button.layout.width = ui::SizeRule::fixed(76);
+    button.layout.width = ui::SizeRule::fixed(80);
+    button.icon = ui::Icon::Midi;
+    button.quiet = true;
+    button.hint.name = "MIDI learn";
+    if (learned_.contains(param)) button.setTextColor("accent");
 }
 
 void ParamPanel::learn(const std::string& param, const std::string& title) {

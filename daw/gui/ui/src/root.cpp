@@ -3,6 +3,7 @@
 #include "supple/ui/root.h"
 
 #include "supple/ui/gl.h"
+#include "supple/ui/scroll_view.h"
 
 #include <SDL3/SDL.h>
 #include <nanovg.h>
@@ -115,6 +116,11 @@ void Root::releaseWithin(const Node* subtree) {
             n = attached(n) ? n->parent() : nullptr;
         }
     }
+    if (within(hovered_)) {
+        auto* previous = std::exchange(hovered_, nullptr);
+        previous->invalidate();
+        previous->onHover(false);
+    }
     if (within(focused_)) focus(nullptr);
 }
 
@@ -221,6 +227,12 @@ void Root::layoutNow(const Canvas& canvas) {
     }
     laidOut_ = {full.w, full.h};
     layoutPending_ = false;
+    // Resizing or switching designs can hide a control under the pointer,
+    // a whole page, or an active drag. Wait for both trees to settle before
+    // cancelling. A blur or drag-end callback can rebuild its own panel.
+    if (captured_ && !captured_->visibleInTree()) releaseWithin(captured_);
+    if (hovered_ && !hovered_->visibleInTree()) releaseWithin(hovered_);
+    if (focused_ && !focused_->visibleInTree()) releaseWithin(focused_);
     damageAll();  // positions may have moved anywhere
 }
 
@@ -487,7 +499,7 @@ void Root::setDragCursor(std::optional<Cursor> cursor) {
 
 bool Root::click(std::string_view id, int button) {
     Node* n = find(id);
-    if (!n || !n->visible || !n->enabled) return false;
+    if (!n || !n->visibleInTree() || !n->enabled || n->bounds().empty()) return false;
     const Point c{n->bounds().x + n->bounds().w / 2, n->bounds().y + n->bounds().h / 2};
     pointer({PointerEvent::Type::Move, c});
     pointer({PointerEvent::Type::Down, c, button});
@@ -515,14 +527,35 @@ void Root::key(int keycode, unsigned mods, bool repeat) {
     if (auto callback = onUnhandledKey; popups_.empty() && callback && callback(e)) return;
     if (keycode == SDLK_TAB) {  // focus traversal
         std::vector<Node*> order;
-        collectFocusable(*overlay_, order);
-        if (content_) collectFocusable(*content_, order);
+        // The top sheet owns the keyboard until dismissed.
+        if (!popups_.empty())
+            collectFocusable(*popups_.back(), order);
+        else {
+            collectFocusable(*overlay_, order);
+            if (content_) collectFocusable(*content_, order);
+        }
         if (order.empty()) return;
         auto it = std::find(order.begin(), order.end(), focused_);
         if (mods & kShift)
             focus(it == order.end() || it == order.begin() ? order.back() : *(it - 1));
         else
             focus(it == order.end() || it + 1 == order.end() ? order.front() : *(it + 1));
+        // Long forms must be traversable without using the wheel. Account
+        // for the movement of an inner viewport before scrolling an outer one.
+        if (attached(focused_)) {
+            auto field = focused_->bounds();
+            for (Node* parent = focused_->parent(); parent; parent = parent->parent()) {
+                auto* scroll = dynamic_cast<ScrollView*>(parent);
+                if (!scroll) continue;
+                const auto viewport = scroll->bounds();
+                const float before = scroll->scroll();
+                if (field.y < viewport.y)
+                    scroll->scrollTo(before + field.y - viewport.y - 4);
+                else if (field.bottom() > viewport.bottom())
+                    scroll->scrollTo(before + field.bottom() - viewport.bottom() + 4);
+                field.y += before - scroll->scroll();
+            }
+        }
     }
 }
 

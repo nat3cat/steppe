@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/ui/text_field.h"
+#include "supple/ui/design.h"
 
 #include <SDL3/SDL_keycode.h>
 
@@ -45,7 +46,7 @@ std::size_t prevWord(const std::string& s, std::size_t i) {
     return i;
 }
 
-constexpr float kPad = 8.0f;
+constexpr float kPad = 8.0f, kSearch = 21;
 
 }  // namespace
 
@@ -75,7 +76,7 @@ void TextField::selectAll() {
 Size TextField::measure(const Canvas& canvas, Size) {
     const float w = canvas.textWidth(text_.empty() ? placeholder_ : text_, Font::Ui,
                                      canvas.theme().type("body"));
-    return {w + 2 * kPad, 28};
+    return {w + 2 * kPad + (search ? kSearch : 0), 28};
 }
 
 void TextField::paint(Canvas& c) {
@@ -84,9 +85,12 @@ void TextField::paint(Canvas& c) {
     const float size = t.type("body");
     // Disabled, it lies flat on the panel and its text is faint (as a
     // disabled dropdown's is).
-    c.fillRound(b, t.radius("s"), enabled ? t.color("raised") : t.color("panel"));
-    c.strokeRound(b, t.radius("s"), focused() ? t.color("focus") : t.color("rule"));
-    const Rect inner{b.x + kPad, b.y, std::max(0.0f, b.w - 2 * kPad), b.h};
+    drawField(c, b, focused(), hovered(), enabled);
+    const float leading = search ? kSearch : 0;
+    if (search)
+        drawIcon(c, Icon::Search, {b.x + kPad, b.y, 15, b.h},
+                 t.color(focused() ? "accent" : "ink-faint"), 15);
+    const Rect inner{b.x + kPad + leading, b.y, std::max(0.0f, b.w - 2 * kPad - leading), b.h};
 
     // What is shown: the text with any composition inserted at the caret
     // (secret fields: one dot per character).
@@ -146,7 +150,7 @@ std::size_t TextField::dotOffset(std::size_t byte) const {
 }
 
 std::size_t TextField::hit(float x) const {
-    const float local = x - (bounds().x + kPad) + scroll_;
+    const float local = x - (bounds().x + kPad + (search ? kSearch : 0)) + scroll_;
     std::size_t best = 0;
     float bestD = 1e9f;
     for (const auto& [at, cx] : carets_) {

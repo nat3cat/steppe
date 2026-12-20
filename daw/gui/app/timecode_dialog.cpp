@@ -3,6 +3,7 @@
 #include "timecode_dialog.h"
 
 #include "supple/sync/timecode.h"
+#include "supple/ui/dialog.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
@@ -87,25 +88,14 @@ void TimecodeDialog::show(const std::string& error) {
 
 void TimecodeDialog::build() {
     if (root_.popupOpen()) root_.closePopups();
-    auto form = std::make_unique<ui::Node>("timecode");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(440);
-    form->layout.height = ui::SizeRule::content();
-    form->layout.padding = ui::Insets::all(12);
-    form->layout.gap = 6;
-    auto& header = form->emplace<ui::Node>("timecode.header");
-    header.layout.dir = ui::Layout::Dir::Row;
-    header.layout.height = ui::SizeRule::fixed(28);
-    header.layout.align = ui::Layout::Align::Center;
-    header.emplace<ui::Label>("timecode.title", "Project timecode", ui::Font::UiBold, "body")
-        .layout.width = ui::SizeRule::fraction();
-    header.emplace<ui::Button>("timecode.close", "Close", [this] { root_.closePopups(); });
-
-    auto& rate = row(*form, "timecode.rate", "Frame rate")
+    auto form = std::make_unique<ui::Dialog>("timecode", ui::Icon::Clock, "Project timecode", 500);
+    form->addClose([this] { root_.closePopups(); });
+    auto& body = form->body();
+    auto& rate = row(body, "timecode.rate", "Frame rate")
                      .emplace<ui::Dropdown>("timecode.rate.set", rateChoices());
     rate.layout.width = ui::SizeRule::fraction();
     rate.onChange = [this](const std::string& value) { (void)setRate(value); };
-    auto& start = row(*form, "timecode.start", "Start")
+    auto& start = row(body, "timecode.start", "Start")
                       .emplace<ui::TextField>("timecode.start.set", std::string(), "HH:MM:SS:FF");
     start.layout.width = ui::SizeRule::fraction();
     start.onSubmit = [this](const std::string& text) { (void)setStart(text); };
@@ -113,11 +103,12 @@ void TimecodeDialog::build() {
         const auto& tc = app_.head().project->timecode;
         if (text != sync::format(tc.start, tc.rate)) (void)setStart(text);
     };
-    auto& note = form->emplace<ui::Label>(
+    auto& note = body.emplace<ui::Label>(
         "timecode.note", "The timecode at project time 0. MTC and LTC sync and output use it.",
         ui::Font::Ui, "small", "ink-quiet");
     note.layout.height = ui::SizeRule::fixed(18);
-    auto& status = form->emplace<ui::Label>("timecode.status", "", ui::Font::Ui, "small", "ink");
+    auto& status =
+        body.emplace<ui::Label>("timecode.status", "", ui::Font::Ui, "small", "meter-clip");
     status.layout.height = ui::SizeRule::fixed(18);
     shown_.clear();
     root_.openPopup(std::move(form), {}, ui::Placement::Center);

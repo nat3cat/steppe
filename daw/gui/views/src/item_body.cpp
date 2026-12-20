@@ -85,7 +85,7 @@ std::size_t drawMidiBody(ui::RectRenderer& notes, const ui::Rect& r, const model
     if (!hasNotes) return 0;
     const double tail = std::max(0.0, end - mapping.period());
     const int pitches = hi - lo + 3;  // a free row above and below
-    const float noteH = std::max(1.0f, std::min(8.0f, r.h / static_cast<float>(pitches)));
+    const float noteH = std::min(7.f, r.h / static_cast<float>(pitches));
     const float usedH = noteH * static_cast<float>(pitches);
     const float top = r.y + (r.h - usedH) / 2;
     std::size_t glyphs = 0;
@@ -101,7 +101,12 @@ std::size_t drawMidiBody(ui::RectRenderer& notes, const ui::Rect& r, const model
             const float x0 = window.xAt(std::max(0.0, b0));
             const float x1 = std::min(window.xAt(b1), window.end);
             const float y = top + static_cast<float>(hi + 1 - n.pitch) * noteH;
-            notes.add({x0, y, std::max(1.0f, x1 - x0), noteH}, rgba, border);
+            const float left = std::clamp(x0, r.x, std::max(r.x, r.right() - 1));
+            const float right = std::min(r.right(), x1 - (x1 - x0 >= 6 ? 1.f : 0.f));
+            const float height = std::max(1.55f, noteH - (noteH > 5 ? 0.75f : 0.f));
+            notes.add({left, std::clamp(y, r.y, r.bottom() - height), std::max(1.f, right - left),
+                       height},
+                      rgba, border, 1);
         }
     return glyphs;
 }
@@ -120,7 +125,7 @@ std::size_t drawSoundingBody(ui::RectRenderer& notes, const ui::Rect& r,
         hi = std::max(hi, o.sounds.pitch);
     }
     const int pitches = hi - lo + 3;  // a free row above and below
-    const float noteH = std::max(1.0f, std::min(8.0f, r.h / static_cast<float>(pitches)));
+    const float noteH = std::min(7.f, r.h / static_cast<float>(pitches));
     const float usedH = noteH * static_cast<float>(pitches);
     const float top = r.y + (r.h - usedH) / 2;
     std::size_t glyphs = 0;
@@ -135,7 +140,12 @@ std::size_t drawSoundingBody(ui::RectRenderer& notes, const ui::Rect& r,
         const float x0 = window.xAt(std::max(0.0, b0));
         const float x1 = std::min(window.xAt(b1), window.end);
         const float y = top + static_cast<float>(hi + 1 - o.sounds.pitch) * noteH;
-        notes.add({x0, y, std::max(1.0f, x1 - x0), noteH}, rgba, border);
+        const float left = std::clamp(x0, r.x, std::max(r.x, r.right() - 1));
+        const float right = std::min(r.right(), x1 - (x1 - x0 >= 6 ? 1.f : 0.f));
+        const float height = std::max(1.55f, noteH - (noteH > 5 ? 0.75f : 0.f));
+        notes.add(
+            {left, std::clamp(y, r.y, r.bottom() - height), std::max(1.f, right - left), height},
+            rgba, border, 1);
     }
     return glyphs;
 }

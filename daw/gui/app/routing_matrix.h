@@ -141,6 +141,8 @@ class RoutingMatrix {
     // Tests.
     const MatrixModel& model() const { return model_; }
     ui::Node* grid() const { return grid_; }
+    // Window coordinates after scrolling, using the current cell size.
+    ui::Point cellCentre(std::size_t row, std::size_t column) const;
     ui::Fader* volumeControl() const { return volume_; }
     ui::PanControl* panControl() const { return pan_; }
     static std::string channelsText(const MatrixModel::Send& x);

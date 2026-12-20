@@ -187,7 +187,7 @@ std::vector<std::string> keySections(const ui::Root& root) {
     if (const auto at = root.lastPointer(); at && !typing)
         for (const char* panel : {"midi.editor", "mixer", "fx", "arrange"})
             if (const ui::Node* n = root.find(panel);
-                n && n->visible && n->bounds().contains(*at)) {
+                n && n->visibleInTree() && n->bounds().contains(*at)) {
                 context = n;
                 break;
             }

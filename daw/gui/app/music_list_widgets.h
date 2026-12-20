@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 
 #pragma once
+#include <supple/ui/design.h>
 #include <supple/ui/list.h>
 #include <functional>
 #include <utility>
@@ -33,12 +34,16 @@ class CheckedList final : public ui::List {
     }
 
     static void box(ui::Canvas& c, const ui::Rect& r, bool ticked, bool eligible) {
-        const ui::Rect mark{r.x + 10, r.y + (r.h - 16) * .5f, 16, 16};
-        const auto color = c.theme().color(ticked ? "accent" : eligible ? "ink-quiet" : "rule");
-        c.strokeRound(mark, 3, color, 1.5f);
+        const auto& t = c.theme();
+        const ui::Rect mark{r.x + 12, r.y + (r.h - 17) / 2, 17, 17};
+        const float radius = t.design() == ui::Design::Ion ? 8.5f : t.radius("s") * 0.68f;
+        const auto color = t.color(!eligible ? "key-edge" : ticked ? "accent" : "ink-quiet");
         if (ticked) {
-            c.line({mark.x + 3, mark.y + 8}, {mark.x + 6, mark.y + 11}, color, 2);
-            c.line({mark.x + 6, mark.y + 11}, {mark.x + 13, mark.y + 4}, color, 2);
+            c.fillRound(mark, radius, color);
+            ui::drawIcon(c, ui::Icon::Check, mark, t.on(color), 15);
+        } else {
+            c.fillRound(mark, radius, t.color("field"));
+            c.strokeRound(mark, radius, color);
         }
     }
 };

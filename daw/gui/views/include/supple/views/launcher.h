@@ -103,8 +103,8 @@ struct SceneLaying {
 // per scene in `order`, then the Arr column, which stays at the pane's right
 // edge while the scene columns scroll under it.
 struct LauncherColumns {
-    static constexpr float kColumn = 64;  // a scene's column
-    static constexpr float kArr = 22;     // the Arr column, and the header's + cell
+    static constexpr float kColumn = 82;  // a scene's column
+    static constexpr float kArr = 28;     // the Arr column, and the header's + cell
     static constexpr float kMinWidth = 2 * kColumn + kArr;
     std::vector<model::Id> scenes;  // in order
     float x = 0, w = 0;             // the pane's
@@ -314,7 +314,7 @@ class LauncherHeader : public ui::Node {
     // don't fit (a pane one or two scenes wide), all three are glyph cells
     // (kGlyphCell wide) whose names are their hints, so none overlaps at
     // any width the pane allows.
-    static constexpr float kGlyphCell = 22;
+    static constexpr float kGlyphCell = 32;
     bool glyphCells() const;
     ui::Hint hintAt(ui::Point p) const override;
     // The header's three buttons. Each highlights as a ui::Button does: its

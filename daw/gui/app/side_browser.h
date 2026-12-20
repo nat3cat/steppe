@@ -189,7 +189,6 @@ class SideBrowser {
     double auditionedSeconds_ = 0;
     bool auditionedCut_ = false, auditionReading_ = false;
     ui::Label* chainStatus_ = nullptr;
-    ui::TextBlock* chainEmpty_ = nullptr;
     std::vector<Chain> chains_;       // as fx.chain.list gave them
     std::vector<std::size_t> shown_;  // indices into chains_, after the search
     std::optional<Chain> dragged_;    // the chain in a drag
@@ -199,7 +198,6 @@ class SideBrowser {
     ui::Label* fileStatus_ = nullptr;
     ui::Label* folderLabel_ = nullptr;
     ui::Node* folderPath_ = nullptr;
-    ui::TextBlock* fileEmpty_ = nullptr;
     ui::Node* up_ = nullptr;
     std::filesystem::path folder_;        // the folder listed; empty until first shown
     std::vector<Entry> entries_;          // its folders, then its files

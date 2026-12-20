@@ -11,7 +11,7 @@
 namespace supple::gui {
 namespace {
 
-constexpr float kPad = 10, kHeader = 28, kCaption = 18, kCellW = 104, kCellH = 64, kKnob = 32,
+constexpr float kPad = 10, kHeader = 31, kCaption = 26, kCellW = 104, kCellH = 80, kKnob = 40,
                 kGroupGap = 6;
 
 // `s` cut to `width` with an ellipsis.
@@ -57,6 +57,7 @@ RackDevice::RackDevice(engine::EngineApp& app, model::Id rack, Hooks hooks)
     open_ = &emplace<ui::Button>("fx.rack.open." + rack.str(), "Open", [this] {
         if (hooks_.open) hooks_.open(rack_);
     });
+    open_->icon = ui::Icon::Expand;
     if (!catalog_) return;
     if (const rack::Catalog::Entry* e = catalog_->find(racks::kMacroModule)) macroType_ = e->type;
     for (const racks::MacroGroup& g : racks::macroGroups(s, *catalog_, rack_, hooks_.paramName)) {
@@ -193,13 +194,15 @@ ui::Size RackDevice::measure(const ui::Canvas&, ui::Size available) {
 
 void RackDevice::arrange(const ui::Canvas& c, const ui::Rect& b) {
     setBounds(b);
-    const ui::Size button = open_->measure(c, {120, 24});
-    const ui::Rect openRect{b.right() - kPad - button.w, b.y + kPad + (kHeader - 24) / 2, button.w,
-                            24};
+    open_->iconOnly = b.w < 230;
+    const ui::Size button = open_->measure(c, {120, 28});
+    const ui::Rect openRect{b.right() - kPad - button.w, b.y + kPad + (kHeader - 28) / 2, button.w,
+                            28};
     open_->arrange(c, openRect);
     cells_.assign(knobs_.size(), {});
     captions_.assign(groups_.size(), 0);
     const int cols = columns(b.w);
+    const float width = std::min(kCellW * 1.25f, (b.w - 2 * kPad) / static_cast<float>(cols));
     float y = b.y + kPad + kHeader;
     for (std::size_t gi = 0; gi < groups_.size(); ++gi) {
         const Group& g = groups_[gi];
@@ -208,8 +211,8 @@ void RackDevice::arrange(const ui::Canvas& c, const ui::Rect& b) {
         y += kCaption;
         for (std::size_t i = 0; i < g.count; ++i) {
             const int col = static_cast<int>(i) % cols, row = static_cast<int>(i) / cols;
-            const ui::Rect cell{b.x + kPad + static_cast<float>(col) * kCellW,
-                                y + static_cast<float>(row) * kCellH, kCellW, kCellH};
+            const ui::Rect cell{b.x + kPad + static_cast<float>(col) * width,
+                                y + static_cast<float>(row) * kCellH, width, kCellH};
             cells_[g.first + i] = cell;
             if (MacroKnob* k = knobs_[g.first + i].knob)
                 k->arrange(c, {cell.x + (cell.w - kKnob) / 2, cell.y + 2, kKnob, kKnob});
@@ -224,27 +227,24 @@ void RackDevice::paint(ui::Canvas& c) {
     c.fillRound(b, t.radius("s"), t.color("module"));
     c.strokeRound(b.inset(0.5f), t.radius("s"), t.color("rule"), 1);
     const ui::Rect head{b.x + kPad, b.y + kPad, b.w - 3 * kPad - open_->bounds().w, kHeader};
-    const float nameW = c.textWidth(title_, ui::Font::UiBold, 13);
-    c.text(head, fit(c, title_, ui::Font::UiBold, 13, head.w - 50), ui::Font::UiBold, 13,
-           t.color("ink"), ui::kLeft | ui::kMiddle);
-    c.text({head.x + std::min(nameW, head.w - 50) + 8, head.y, 50, head.h}, "rack", ui::Font::Ui,
-           11, t.color("ink-faint"), ui::kLeft | ui::kMiddle);
+    ui::drawHeading(c, head, ui::Icon::Rack, title_);
     for (std::size_t gi = 0; gi < groups_.size() && gi < captions_.size(); ++gi) {
-        std::string caption = groups_[gi].title;
-        for (char& ch : caption)
-            ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-        c.text({b.x + kPad, captions_[gi], b.w - 2 * kPad, kCaption},
-               fit(c, caption, ui::Font::UiBold, 9.5f, b.w - 2 * kPad), ui::Font::UiBold, 9.5f,
-               t.color("ink-faint"), ui::kLeft | ui::kMiddle);
+        const auto& caption = groups_[gi].title;
+        const ui::Rect r{b.x + kPad, captions_[gi], b.w - 2 * kPad, kCaption};
+        c.text(r, caption, ui::Font::UiBold, 11, t.color("ink-quiet"));
+        const float line = r.x + c.textWidth(caption, ui::Font::UiBold, 11) + 10;
+        if (line < r.right())
+            c.fillRect({line, r.y + r.h / 2, r.right() - line, 1}, t.color("key-edge"));
     }
     for (std::size_t i = 0; i < knobs_.size() && i < cells_.size(); ++i) {
         const ui::Rect cell = cells_[i];
         const Knob& k = knobs_[i];
         const float w = cell.w - 8;
+        if (cell.x > b.x + kPad) c.fillRect({cell.x, cell.y + 4, 1, cell.h - 11}, t.color("rule"));
         c.text({cell.x + 4, cell.y + kKnob + 5, w, 14}, fit(c, k.name, ui::Font::Ui, 11, w),
                ui::Font::Ui, 11, t.color("ink"), ui::kCenter | ui::kMiddle);
-        c.text({cell.x + 4, cell.y + kKnob + 19, w, 13}, fit(c, k.value, ui::Font::Mono, 10, w),
-               ui::Font::Mono, 10, t.color("ink-quiet"), ui::kCenter | ui::kMiddle);
+        c.text({cell.x + 4, cell.y + kKnob + 19, w, 13}, fit(c, k.value, ui::Font::Mono, 11, w),
+               ui::Font::Mono, 11, t.color("accent"), ui::kCenter | ui::kMiddle);
     }
 }
 

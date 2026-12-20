@@ -19,7 +19,7 @@ CrashBanner::CrashBanner(std::filesystem::path directory,
     layout.dir = ui::Layout::Dir::Row;
     layout.width = ui::SizeRule::fraction();
     layout.height = ui::SizeRule::content();
-    layout.padding = ui::Insets{12, 8, 12, 8};
+    layout.padding = ui::Insets{44, 8, 12, 8};
     layout.gap = 12;
     layout.align = ui::Layout::Align::Center;
     show(std::move(notice));
@@ -68,12 +68,15 @@ void CrashBanner::show(std::optional<diagnostics::RestartNotice> notice) {
         onShowReport_ && notice_->kind == diagnostics::RestartNotice::Kind::Report;
     if (reportShown) {
         const std::size_t count = notice_->incidents.size();
-        buttons.emplace<ui::Button>(
-            "crash.notice.show",
-            count > 1 ? "Show reports (" + std::to_string(count) + ")" : "Show report", [this] {
-                if (onShowReport_ && notice_ && !notice_->incidents.empty())
-                    onShowReport_(notice_->incidents.front());
-            });
+        buttons
+            .emplace<ui::Button>(
+                "crash.notice.show",
+                count > 1 ? "Show reports (" + std::to_string(count) + ")" : "Show report",
+                [this] {
+                    if (onShowReport_ && notice_ && !notice_->incidents.empty())
+                        onShowReport_(notice_->incidents.front());
+                })
+            .icon = ui::Icon::File;
     }
     // One boxed button for the action expected: Dismiss when it is the only one.
     auto& dismiss =
@@ -113,8 +116,9 @@ void CrashBanner::dismiss() {
 }
 void CrashBanner::paint(ui::Canvas& canvas) {
     const ui::Rect b = bounds();
-    canvas.fillRect(b, canvas.theme().color("raised"));
-    canvas.fillRect({b.x, b.y, 3.0f, b.h}, canvas.theme().color("meter-hot"));
+    const auto amber = canvas.theme().color("meter-hot");
+    canvas.fillRect(b, canvas.theme().color("deck").toward(amber, 0.075f));
+    ui::drawIcon(canvas, ui::Icon::Warning, {b.x + 14, b.y, 18, b.h}, amber, 18);
     canvas.line({b.x, b.y + b.h - 0.5f}, {b.x + b.w, b.y + b.h - 0.5f},
                 canvas.theme().color("rule"));
 }

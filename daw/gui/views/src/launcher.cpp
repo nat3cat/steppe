@@ -18,6 +18,8 @@
 #include "supple/model/take_owner.h"
 #include "supple/time/timeline.h"
 #include "supple/ui/canvas.h"
+#include "supple/ui/design.h"
+#include "supple/ui/dialog.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
@@ -526,38 +528,17 @@ ui::Color clipColor(const ui::Theme& theme, const model::Session& session,
 
 namespace {
 
-// The ▶ of a launch zone, filled, in `box`.
+// A solid backing holds the playing symbol apart from the arbitrary
+// colour behind it. A queued launch has a dashed edge instead.
 void drawPlay(ui::Canvas& c, const ui::Rect& box, ui::Color color) {
-    const float s = std::min(box.w, box.h) * 0.5f;
-    const float cx = box.x + box.w / 2, cy = box.y + box.h / 2;
-    c.fillPath(
-        {{cx - s * 0.45f, cy - s * 0.55f}, {cx + s * 0.55f, cy}, {cx - s * 0.45f, cy + s * 0.55f}},
-        color);
+    ui::drawIcon(c, ui::Icon::Play, box, color, 13);
 }
 
-// Relative luminance (WCAG 2), and the contrast ratio of two colours.
-float luminance(ui::Color c) {
-    auto lin = [](float v) {
-        return v <= 0.03928f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
-    };
-    return 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b);
-}
-float contrast(ui::Color a, ui::Color b) {
-    const float la = luminance(a), lb = luminance(b);
-    return (std::max(la, lb) + 0.05f) / (std::min(la, lb) + 0.05f);
-}
-
-// The ▶ of something playing: in `playing` on a backing of the theme's ink
-// or ground, whichever it reads on better, so it shows at a glance on any
-// clip colour and in either theme.
 void drawPlaying(ui::Canvas& c, const ui::Rect& box) {
-    const ui::Theme& t = c.theme();
-    const ui::Color on = t.color("playing");
-    const ui::Color ink = t.color("ink"), ground = t.color("ground");
-    const ui::Color backing = contrast(on, ink) >= contrast(on, ground) ? ink : ground;
-    const float s = std::min({box.w, box.h, 13.0f});
-    c.fillRound({std::round(box.x + (box.w - s) / 2), std::round(box.y + (box.h - s) / 2), s, s}, 2,
-                backing);
+    const auto on = c.theme().color("playing");
+    const float s = std::min({box.w, box.h, 14.0f});
+    c.fillRound({std::round(box.x + (box.w - s) / 2), std::round(box.y + (box.h - s) / 2), s, s},
+                c.theme().radius("s"), c.theme().on(on));
     drawPlay(c, box, on);
 }
 
@@ -726,6 +707,8 @@ void LauncherPane::paint(ui::Canvas& c) {
     const TrackLayout& tracks = view_.trackLayout();
     const LauncherColumns cols = columns();
     c.fillRect(b, t.color("ground"));
+    c.fillRect({cols.arrX(), b.y, LauncherColumns::kArr, b.h}, t.color("chrome"));
+    const float radius = t.radius("s");
     const float caption = t.type("caption");
     // A clip a press would be refused for now (ArrangeView::launchRefusals,
     // the engine's own answer) draws as a muted one does, and a click's
@@ -757,9 +740,11 @@ void LauncherPane::paint(ui::Canvas& c) {
                 // a track with clips (one without always follows the
                 // arrangement, so there is nothing to stop).
                 ++stats.empty;
+                c.fillRound(inner, radius, t.color("lane"));
+                c.strokeRound(inner, radius, t.color("rule").withAlpha(0.7f));
                 const auto& sel = view_.selectedCell();
                 if (sel && sel->track == row.track && sel->scene == cols.scenes[col]) {
-                    c.strokeRect(inner, t.color("focus"), 2);
+                    c.strokeRound(inner, radius, t.color("focus"), 2);
                     ++stats.selected;
                 }
                 if (rowHasClips) {
@@ -782,16 +767,19 @@ void LauncherPane::paint(ui::Canvas& c) {
             stats.refused += refused;
             if (refused) stats.refusedClips.push_back(*id);
             const float dim = clip->mute || refused ? 0.45f : 1.0f;
-            c.fillRound(inner, 2, color.withAlpha(0.24f * dim));
-            c.strokeRound(inner, 2, color.withAlpha(0.8f * dim));
+            const auto style = ui::clipStyle(t, color, clip->mute || refused);
+            c.fillRound(inner, radius, style.face);
             const float bar = std::min(Lanes::kNameBar, inner.h);
             const ui::Rect name{inner.x, inner.y, inner.w, bar};
-            c.fillRect({name.x + 1, name.y + 1, name.w - 2, name.h - 1},
-                       color.withAlpha(0.38f * dim));
+            c.save();
+            c.clip(name);
+            c.fillRound(inner, radius, style.title);
+            c.restore();
+            c.strokeRound(inner, radius, style.rim);
             if (playing)
                 drawPlaying(c, {name.x + 1, name.y, 14, name.h});
             else
-                drawPlay(c, {name.x + 1, name.y, 14, name.h}, t.color("ink").withAlpha(dim));
+                drawPlay(c, {name.x + 1, name.y, 14, name.h}, style.label.withAlpha(dim));
             // The clip's own key in a strip at the foot of the body, under the
             // preview (keyStrip), right-aligned, kFollowMark before it when it follows.
             const std::string keyMark = clipKeyMark(*clip);
@@ -800,8 +788,8 @@ void LauncherPane::paint(ui::Canvas& c) {
             if (strip > 0)
                 c.text({body.x + 2, body.bottom() - strip, body.w - 4, strip}, keyMark,
                        ui::Font::Ui, caption,
-                       t.color(clip->follow != model::ClipFollow::None ? "ink" : "ink-quiet")
-                           .withAlpha(dim),
+                       style.content.withAlpha(
+                           dim * (clip->follow != model::ClipFollow::None ? 1.f : 0.8f)),
                        ui::kRight | ui::kMiddle);
             stats.keys.push_back(strip > 0 ? keyMark : std::string());
             // An unnamed clip draws no name: its row and column say its
@@ -820,14 +808,16 @@ void LauncherPane::paint(ui::Canvas& c) {
                 modMark.mark.empty() ? 0.0f : c.textWidth(modMark.mark, ui::Font::UiBold, caption);
             const std::string label = clip->name;
             const std::string fit =
-                c.elide(label, ui::Font::Ui, caption,
+                c.elide(label, ui::Font::UiBold, caption,
                         std::max(0.0f, name.w - 18 - (modW > 0 ? modW + 4 : 0)));
             if (!fit.empty())
-                c.text({name.x + 15, name.y, name.w - 16, name.h}, fit, ui::Font::Ui, caption,
-                       t.color("ink").withAlpha(dim), ui::kLeft | ui::kMiddle);
+                c.text({name.x + 15, name.y, name.w - 16, name.h}, fit, ui::Font::UiBold, caption,
+                       style.label.withAlpha(dim), ui::kLeft | ui::kMiddle);
             if (modW > 0 && name.w - 18 >= modW) {
                 const float drawn =
-                    fit.empty() ? 0.0f : c.textWidth(fit, ui::Font::Ui, caption) + 4;
+                    fit.empty() ? 0.0f : c.textWidth(fit, ui::Font::UiBold, caption) + 4;
+                c.fillRound({name.x + 13 + drawn, name.y + 2, modW + 4, name.h - 4}, 3,
+                            t.color("panel"));
                 c.text({name.x + 15 + drawn, name.y, modW + 1, name.h}, modMark.mark,
                        ui::Font::UiBold, caption, t.color(markInk).withAlpha(dim),
                        ui::kLeft | ui::kMiddle);
@@ -837,13 +827,15 @@ void LauncherPane::paint(ui::Canvas& c) {
             // What plays: the outline (and a progress line while it plays) in
             // `playing`; a queued launch dashed until its boundary.
             if (playing || held) {
-                c.strokeRound(inner, 2, t.color("playing"), 2);
+                c.strokeRound(inner, radius, t.color("playing"), 2);
                 ++(playing ? stats.playing : stats.held);
             }
             if (playing && lv->position && clip->length > 0) {
                 const double f = std::clamp(*lv->position / clip->length, 0.0, 1.0);
+                c.fillRect({inner.x + 1, inner.bottom() - 4, inner.w - 2, 3},
+                           t.on(t.color("playing")));
                 c.fillRect(
-                    {inner.x + 1, inner.bottom() - 3, static_cast<float>(f) * (inner.w - 2), 2},
+                    {inner.x + 1, inner.bottom() - 4, static_cast<float>(f) * (inner.w - 2), 3},
                     t.color("playing"));
             }
             if (queued) {
@@ -852,8 +844,9 @@ void LauncherPane::paint(ui::Canvas& c) {
             }
             const auto& picked = view_.selectedClips();
             if (std::find(picked.begin(), picked.end(), *id) != picked.end()) {
-                c.strokeRect(inner.inset(-1), t.color("focus"), 2);
-                if (inner.w > 8 && inner.h > 8) c.strokeRect(inner.inset(1), t.color("ground"), 1);
+                c.strokeRound(inner.inset(-1), radius, t.color("focus"), 2);
+                if (inner.w > 8 && inner.h > 8)
+                    c.strokeRound(inner.inset(1), radius, t.color("ground"), 1);
                 ++stats.selected;
             }
         }
@@ -862,8 +855,9 @@ void LauncherPane::paint(ui::Canvas& c) {
         const auto state = view_.launchState().find(row.track);
         const bool follows = state == view_.launchState().end() ||
                              state->second.plays == LaunchView::Plays::Arrangement;
-        const ui::Point dot{r.x + r.w / 2, r.y + std::min(r.h / 2, 12.0f)};
+        const ui::Point dot{r.x + r.w / 2, r.y + r.h / 2};
         if (follows) {
+            c.fillCircle(dot, 7, t.color("playing").withAlpha(0.15f));
             c.fillCircle(dot, 3.5f, t.color("playing"));
             ++stats.arrLit;
         } else {
@@ -1016,7 +1010,6 @@ void LauncherPane::paintGl(const ui::GlFrame& frame) {
     const LauncherColumns cols = columns();
     const ui::Rect clip = frame.clip.intersect(bounds());
     stats.notes = stats.columns = stats.pending = stats.fades = 0;
-    const std::uint32_t border = ui::packRgba(t.color("ground").withAlpha(0.7f));
     const std::uint32_t shade = ui::packRgba(t.color("ground").withAlpha(0.5f));  // as the lanes'
     for (std::size_t i = 0; i < tracks.rowCount(); ++i) {
         const TrackRow& row = tracks.rows()[i];
@@ -1035,8 +1028,9 @@ void LauncherPane::paintGl(const ui::GlFrame& frame) {
             if (body.w <= 2 || body.h < 4 || body.right() <= bounds().x) continue;
             const model::Take* take = s.takes.find(*c->activeTake);
             if (!take || !take->source) continue;
-            const float dim = c->mute || view_.launchRefusals().clips.contains(*id) ? 0.45f : 1.0f;
-            const ui::Color color = clipColor(t, s, *c);
+            const auto style = ui::clipStyle(t, clipColor(t, s, *c),
+                                             c->mute || view_.launchRefusals().clips.contains(*id));
+            const auto ink = ui::packRgba(style.content);
             const ui::Rect full = bodyRect(cellRect(i, col));  // the period's span
             if (const model::MidiSource* src = s.midi.find(*take->source)) {
                 MidiWindow window;
@@ -1048,11 +1042,8 @@ void LauncherPane::paintGl(const ui::GlFrame& frame) {
                 window.to = c->length;
                 window.end = body.right();
                 window.loop = c->loop.on;
-                stats.notes +=
-                    drawMidiBody(*notes_, body, *take, *src, window,
-                                 ui::packRgba(Lanes::noteColor(t, color).withAlpha(dim)), border);
+                stats.notes += drawMidiBody(*notes_, body, *take, *src, window, ink, 0);
             } else if (const model::MediaSource* m = s.media.find(*take->source)) {
-                const std::uint32_t ink = ui::packRgba(t.color("ink").withAlpha(0.8f * dim));
                 if (auto pyramid = peaks_.get(m->hash, resolve_(*m))) {
                     const AudioWindow window{[&](float x) {
                                                  return static_cast<double>((x - full.x) / full.w) *
@@ -1384,7 +1375,7 @@ LauncherHeader::LauncherHeader(ArrangeView& view) : Node("launcher-header"), vie
 
 ui::Rect LauncherHeader::scenesRow() const {
     const ui::Rect b = bounds();
-    const float h = view_.rulerRows().marker;
+    const float h = std::min(31.f, b.h * 0.32f);
     return {b.x, b.bottom() - h, b.w, h};
 }
 
@@ -1392,7 +1383,7 @@ namespace {
 // The header's row of cells: their widths with words, the gap and margin.
 // Each as wide as its words need with a little room (Capture's after its
 // dot), so the words fit a pane three scenes wide.
-constexpr float kStopWide = 56, kArrangementWide = 84, kCaptureWide = 66, kCellGap = 6,
+constexpr float kStopWide = 60, kArrangementWide = 92, kCaptureWide = 76, kCellGap = 6,
                 kCellMargin = 8;
 }  // namespace
 
@@ -1403,7 +1394,7 @@ bool LauncherHeader::glyphCells() const {
 
 ui::Rect LauncherHeader::stopRect() const {
     const ui::Rect b = bounds();
-    return {b.x + kCellMargin, b.y + 8, glyphCells() ? kGlyphCell : kStopWide, 20};
+    return {b.x + kCellMargin, scenesRow().y - 33, glyphCells() ? kGlyphCell : kStopWide, 26};
 }
 
 ui::Rect LauncherHeader::arrangementRect() const {
@@ -1463,41 +1454,37 @@ void LauncherHeader::paint(ui::Canvas& c) {
     stats.refused = 0;
     stats.refusedScenes.clear();
     stats.names.clear();
-    c.fillRect(b, t.color("panel"));
-    c.fillRect({b.x, b.bottom() - 1, b.w, 1}, t.color("rule"));
+    ui::drawPanelBar(c, b);
     c.fillRect({b.right() - 1, b.y, 1, b.h}, t.color("rule"));
     const float caption = t.type("caption");
-    // Stop and arrangement, for every track: the header's uniform cells,
-    // their words or, where those don't fit, a glyph each (the name is the
-    // hint): a square for Stop all, two staggered bars (the timeline's items)
-    // for Arrangement.
+    const auto stop = stopRect();
+    ui::drawHeading(c, {b.x + 10, b.y, b.w - 20, stop.y - b.y}, ui::Icon::Launcher,
+                    "Clip launcher");
+    if (b.w > 242) {
+        const auto n = s.scenes.size();
+        c.text({b.right() - 96, b.y, 82, stop.y - b.y},
+               std::to_string(n) + (n == 1 ? " scene" : " scenes"), ui::Font::Ui, caption,
+               t.color("ink-quiet"), ui::kRight | ui::kMiddle);
+    }
     const bool glyphs = glyphCells();
     stats.glyphCells = glyphs;
     stats.hot = pressed_ == Cell::None ? hot_ : Cell::None;
     stats.pressed = pressed_;
-    // Each cell's face as a ui::Button's: the panel at rest, raised under the
-    // pointer, the selection while pressed; a lit state lies over it.
-    auto face = [&](Cell cell) {
-        return pressed_ == cell                         ? t.color("selection")
-               : hot_ == cell && pressed_ == Cell::None ? t.color("raised")
-                                                        : t.color("panel");
+    auto key = [&](const ui::Rect& r, Cell cell, bool active = false) {
+        ui::KeyState state;
+        state.down = pressed_ == cell;
+        state.hot = stats.hot == cell;
+        if (active) state.active = t.color("armed");
+        return ui::drawKey(c, r, state);
     };
     for (const auto& [r, label, cell] :
          {std::tuple{stopRect(), "Stop all", Cell::Stop},
           std::tuple{arrangementRect(), "Arrangement", Cell::Arrangement}}) {
-        c.fillRound(r, 3, face(cell));
-        c.strokeRound(r, 3, t.color("rule"));
-        if (!glyphs) {
-            c.text(r, label, ui::Font::Ui, caption, t.color("ink"), ui::kCenter | ui::kMiddle);
-            continue;
-        }
-        const float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-        if (cell == Cell::Stop) {
-            c.fillRect({cx - 4, cy - 4, 8, 8}, t.color("ink"));
-        } else {
-            c.fillRect({cx - 6, cy - 4, 8, 3}, t.color("ink"));
-            c.fillRect({cx - 2, cy + 1, 8, 3}, t.color("ink"));
-        }
+        const auto fg = key(r, cell);
+        if (glyphs)
+            ui::drawIcon(c, cell == Cell::Stop ? ui::Icon::Stop : ui::Icon::Arrange, r, fg, 16);
+        else
+            c.text(r, label, ui::Font::UiBold, caption, fg, ui::kCenter | ui::kMiddle);
     }
     // Capture, as the transport's record button: a red dot, the cell lit
     // while armed; ending on its boundary, outlined dashed as a queued cell;
@@ -1508,32 +1495,24 @@ void LauncherHeader::paint(ui::Canvas& c) {
     {
         const ui::Rect r = captureRect();
         const ui::Color red = t.color("armed");
-        c.fillRound(r, 3, face(Cell::Capture));
-        if (stats.captureEnding) {
-            c.fillRound(r, 3, red.withAlpha(0.2f));
-            strokeDashed(c, r, red.withAlpha(0.7f));
-        } else if (stats.captureLit) {
-            c.fillRound(r, 3, red.withAlpha(0.2f));
-            c.strokeRound(r, 3, red.withAlpha(0.7f));
-        } else {
-            c.strokeRound(r, 3, t.color("rule"));
-        }
-        // As a glyph, the dot alone, centred.
-        const ui::Point dot{glyphs ? r.x + r.w / 2 : r.x + 10, r.y + r.h / 2};
+        const auto fg = key(r, Cell::Capture, stats.captureLit && !stats.captureEnding);
+        if (stats.captureEnding) strokeDashed(c, r, red);
+        const ui::Point dot{glyphs ? r.x + r.w / 2 : r.x + 12, r.y + r.h / 2};
         if (stats.captureKept)
-            c.strokeCircle(dot, 3.0f, red, 1.5f);
+            c.strokeCircle(dot, 4, red, 1.5f);
         else
-            c.fillCircle(dot, 3.5f, stats.captureLit ? red : t.color("ink-quiet"));
+            c.fillCircle(dot, 4, stats.captureLit && !stats.captureEnding ? fg : red);
         if (!glyphs)
-            c.text({r.x + 16, r.y, r.w - 18, r.h}, "Capture", ui::Font::Ui, caption, t.color("ink"),
+            c.text({r.x + 18, r.y, r.w - 22, r.h}, "Capture", ui::Font::UiBold, caption, fg,
                    ui::kCenter | ui::kMiddle);
     }
-    // The scene headers: a ▶ and the name, in the marker row's height.
+    // The scene headers share the same columns and scrolling as the clips.
     const ui::Rect row = scenesRow();
     LauncherColumns cols = launcherColumns(s);
     cols.x = b.x;
     cols.w = b.w;
     cols.scroll = view_.launcherScroll();
+    c.fillRect({b.x, row.y, b.w, row.h - 1}, t.color("chrome"));
     c.fillRect({b.x, row.y, b.w, 1}, t.color("rule"));
     c.save();
     c.clip({b.x, row.y, cols.scenesRight() - b.x, row.h});
@@ -1547,21 +1526,21 @@ void LauncherHeader::paint(ui::Canvas& c) {
         stats.refused += refused;
         if (refused) stats.refusedScenes.push_back(cols.scenes[col]);
         if (playing)
-            drawPlaying(c, {cell.x + 1, cell.y, 14, cell.h});
+            drawPlaying(c, {cell.x + 4, cell.y, 14, cell.h});
         else
-            drawPlay(c, {cell.x + 1, cell.y, 14, cell.h},
+            drawPlay(c, {cell.x + 4, cell.y, 14, cell.h},
                      t.color("ink-quiet").withAlpha(refused ? 0.45f : 1.0f));
         if (playing) c.strokeRect(cell.inset(1), t.color("playing"), 1.5f);
         // An unnamed scene by its place, as a refusal says it (objectName).
         const std::string name = objectName(s, cols.scenes[col]);
-        const std::string fit = c.elide(name, ui::Font::Ui, caption, cell.w - 19);
+        const std::string fit = c.elide(name, ui::Font::UiBold, caption, cell.w - 23);
         stats.names.push_back(fit);
         if (!fit.empty())
-            c.text({cell.x + 15, cell.y, cell.w - 16, cell.h}, fit, ui::Font::Ui, caption,
-                   t.color("ink"), ui::kLeft | ui::kMiddle);
+            c.text({cell.x + 19, cell.y, cell.w - 22, cell.h}, fit, ui::Font::UiBold, caption,
+                   t.color(refused ? "ink-quiet" : "ink"), ui::kLeft | ui::kMiddle);
     }
     const ui::Rect add = addRect();
-    c.text(add, "+", ui::Font::UiBold, caption, t.color("ink-quiet"), ui::kCenter | ui::kMiddle);
+    ui::drawIcon(c, ui::Icon::Plus, add, t.color("ink-quiet"), 16);
     c.restore();
     // The Arr column's head.
     const ui::Rect arr{cols.arrX(), row.y, LauncherColumns::kArr, row.h};
@@ -1730,32 +1709,22 @@ void LauncherHeader::openLayOut() {
     const std::vector<model::Id> scenes = launcherColumns(s).scenes;
     if (scenes.empty()) return;
     r->closePopups();
-    auto form = std::make_unique<ui::Node>("launcher.layout");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(380);
-    form->layout.height = ui::SizeRule::content();
-    form->layout.padding = ui::Insets::all(12);
-    form->layout.gap = 6;
+    auto form =
+        std::make_unique<ui::Dialog>("launcher.layout", ui::Icon::Launcher, "Lay out scenes", 442);
+    form->addClose([r] { r->closePopups(); });
+    auto& body = form->body();
     auto row = [](ui::Node& parent, const std::string& id) -> ui::Node& {
-        auto& out = parent.emplace<ui::Node>(id);
-        out.layout.dir = ui::Layout::Dir::Row;
-        out.layout.height = ui::SizeRule::fixed(26);
-        out.layout.gap = 8;
-        out.layout.align = ui::Layout::Align::Center;
-        return out;
+        return parent.emplace<ui::CommandRow>(id, 28);
     };
-    auto& header = row(*form, "launcher.layout.header");
-    header.emplace<ui::Label>("launcher.layout.title", "Lay out scenes", ui::Font::UiBold, "body")
-        .layout.width = ui::SizeRule::fraction();
-    header.emplace<ui::Button>("launcher.layout.close", "Close", [r] { r->closePopups(); });
+    body.emplace<ui::Section>("launcher.layout.sequence", "Sequence", ui::Icon::Arrange);
     // Each scene in pane order, for its longest clip's whole bars where it
     // would land after the ones before it. Past eight scenes their rows
     // scroll. A row a refusal is about gets a mark before its check.
-    auto& list = form->emplace<ui::ScrollView>("launcher.layout.scenes");
+    auto& list = body.emplace<ui::ScrollView>("launcher.layout.scenes");
     list.layout.height = ui::SizeRule::content();
-    list.layout.maxHeight = 8 * 26 + 7 * 6;
+    list.layout.maxHeight = 8 * 28 + 7 * 3;
     list.content().layout.dir = ui::Layout::Dir::Column;
-    list.content().layout.gap = 6;
+    list.content().layout.gap = 3;
     const int start = barAfterArrangement(s);
     int at = start;
     // Lay out is enabled while a scene is checked: an empty sequence has
@@ -1815,7 +1784,7 @@ void LauncherHeader::openLayOut() {
         };
         auto& barsField =
             line.emplace<ui::TextField>("launcher.layout.bars." + n, std::to_string(bars));
-        barsField.layout.width = ui::SizeRule::fixed(56);
+        barsField.layout.width = ui::SizeRule::fixed(76);
         barsField.onChange = [edited, i, recompute](const std::string&) {
             (*edited)[i] = true;
             recompute();
@@ -1824,7 +1793,7 @@ void LauncherHeader::openLayOut() {
                                 "ink-quiet")
             .layout.width = ui::SizeRule::fixed(32);
     }
-    auto& from = row(*form, "launcher.layout.from");
+    auto& from = row(body, "launcher.layout.from");
     from.layout.gap = 4;
     from.emplace<ui::Label>("launcher.layout.mark.from", "", ui::Font::UiBold, "small", "armed")
         .layout.width = ui::SizeRule::fixed(8);
@@ -1832,15 +1801,16 @@ void LauncherHeader::openLayOut() {
                             "ink-quiet")
         .layout.width = ui::SizeRule::fraction();
     auto& fromField = from.emplace<ui::TextField>("launcher.layout.bar", std::to_string(start));
-    fromField.layout.width = ui::SizeRule::fixed(56);
+    fromField.layout.width = ui::SizeRule::fixed(76);
     fromField.onChange = [recompute](const std::string&) { recompute(); };
     // Under the scenes' fields, which leave room for their scroll bar.
     from.emplace<ui::Node>("launcher.layout.from.pad").layout.width =
         ui::SizeRule::fixed(32 + ui::ScrollBar::kThickness);
     // The same two choices as the scene menu's: one state.
+    body.emplace<ui::Section>("launcher.layout.harmony", "Harmony", ui::Icon::Chords);
     const SceneLaying laying = view_.sceneLaying();
     auto& follow =
-        row(*form, "launcher.layout.follow.row")
+        row(body, "launcher.layout.follow.row")
             .emplace<ui::Checkbox>("launcher.layout.follow", "Follow the song's key and chords",
                                    laying.followSong);
     follow.onToggle = [this](bool on) {
@@ -1849,7 +1819,7 @@ void LauncherHeader::openLayOut() {
         view_.setSceneLaying(next);
     };
     auto& context =
-        row(*form, "launcher.layout.context.row")
+        row(body, "launcher.layout.context.row")
             .emplace<ui::Checkbox>("launcher.layout.context", "Write harmony to the context track",
                                    laying.writeContext);
     context.onToggle = [this](bool on) {
@@ -1857,8 +1827,8 @@ void LauncherHeader::openLayOut() {
         next.writeContext = on;
         view_.setSceneLaying(next);
     };
-    form->emplace<LayOutNote>("launcher.layout.status");
-    auto& actions = row(*form, "launcher.layout.actions");
+    body.emplace<LayOutNote>("launcher.layout.status");
+    auto& actions = form->actions();
     actions.emplace<ui::Node>("launcher.layout.actions.pad").layout.width =
         ui::SizeRule::fraction();
     // Lay out: the checked scenes, in order. A field that is not a whole
@@ -1935,7 +1905,9 @@ void LauncherHeader::openLayOut() {
         const std::string& fix = first.hint;
         show(prefix + text + (fix.empty() ? std::string() : "; " + fix), mark);
     };
-    actions.emplace<ui::Button>("launcher.layout.run", "Lay out", run);
+    auto& lay = actions.emplace<ui::Button>("launcher.layout.run", "Lay out", run);
+    lay.primary = true;
+    lay.icon = ui::Icon::Arrange;
     r->openPopup(std::move(form), {}, ui::Placement::Center);
     runnable();
 }

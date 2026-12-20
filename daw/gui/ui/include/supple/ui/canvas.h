@@ -18,7 +18,12 @@ struct NVGcontext;
 
 namespace supple::ui {
 
-enum class Font { Ui, UiBold, Mono, MonoBold };
+enum class Font { Ui, UiBold, Mono, MonoBold, Serif };
+constexpr Font titleFace(Design design) {
+    return design == Design::Linen ? Font::Serif
+           : design == Design::Ion ? Font::MonoBold
+                                   : Font::UiBold;
+}
 
 enum Align : int {
     kLeft = 1 << 0,
@@ -40,6 +45,10 @@ class Canvas {
 
     void fillRect(const Rect& r, Color c);
     void fillRound(const Rect& r, float radius, Color c);
+    // Vertical material gradient and a feathered shadow. The shadow extends
+    // beyond the rectangle and is for overlays, which repaint in full.
+    void gradient(const Rect& r, float radius, Color top, Color bottom);
+    void shadow(const Rect& r, float radius, float spread, Color tint);
     void strokeRect(const Rect& r, Color c, float width = 1.0f);
     void strokeRound(const Rect& r, float radius, Color c, float width = 1.0f);
     void line(Point a, Point b, Color c, float width = 1.0f);

@@ -34,7 +34,7 @@
 namespace supple::views {
 namespace {
 
-constexpr float kTcpWidth = 220;
+constexpr float kTcpWidth = TcpRowGeometry::kWidth;
 constexpr float kRangeEdge = 5;  // px beside a loop or punch range's end that drag it
 
 constexpr float kMinBeatLabelPx = 62;
@@ -176,9 +176,12 @@ class Ruler : public ui::Node {
         const ui::Rect markRow{x0, chordRow.bottom(), bounds().w,
                                std::max(0.0f, bounds().bottom() - chordRow.bottom() - 1)};
         c.fillRect(bounds(), t.color("panel"));
-        c.fillRect({x0, bounds().bottom() - 1, bounds().w, 1}, t.color("rule"));
-        for (const ui::Rect& r : {beatRow, timeRow, tempoRow})
-            c.fillRect({r.x, r.bottom() - 1, r.w, 1}, t.color("rule").withAlpha(0.6f));
+        c.fillRect(beatRow, t.color("deck"));
+        c.fillRect(timeRow, t.color("chrome"));
+        c.fillRect(regionRow, t.color("lane-alt"));
+        c.fillRect({x0, bounds().bottom() - 1, bounds().w, 1}, t.color("key-edge"));
+        for (const auto& row : {timeRow, tempoRow})
+            c.fillRect({row.x, row.bottom() - 1, row.w, 1}, t.color("rule").withAlpha(0.6f));
         // Labels near the right edge run past it: keep them out of the panel beside.
         c.save();
         c.clip(bounds());
@@ -226,88 +229,58 @@ class Ruler : public ui::Node {
         // width plus the gap has passed (never two labels touching).
         const float captionSize = t.type("caption");
         const double pxPerBeat = 60.0 / tm.bpmAt(tm.beatAt(t0)) * pps;
-        const int subdivisions = pxPerBeat >= 110 ? 4 : pxPerBeat >= 52 ? 2 : 1;
         const bool beatLabels = pxPerBeat >= static_cast<double>(kMinBeatLabelPx);
+        const bool digital = t.design() == ui::Design::Ion;
+        const auto numberFont = digital ? ui::Font::MonoBold : ui::Font::UiBold;
+        const auto numberSize = t.type("body") - 1;
+        // Reserve at least three digits to keep the phrase stable while
+        // scrolling through a change in the number of digits.
+        const auto& grid = view_.lanes().grid();
+        const int last = grid.ticks.empty() ? 1 : grid.ticks.back().bar;
+        const std::string digits(std::to_string(std::max(100, last)).size(), '8');
+        const float widest = c.textWidth(digits + (beatLabels ? ".1" : ""), numberFont, numberSize);
+        int stride = grid.stride;
+        while (stride < (1 << 28) &&
+               static_cast<float>(stride / grid.stride) * grid.narrowest < widest + kLabelGap)
+            stride *= 2;
         float lastLabelX = -1e9f, lastLabelW = 0;
-        // Which bars carry a label depends on the zoom alone: every bar, or
-        // every 2nd, 4th, 8th… counted from bar 1, the first stride whose
-        // spacing fits the widest label in view, sized for at least three
-        // digits so bars 9 and 10 coming into view leave it. Choosing them by what fits
-        // after the last label shown depended on the first bar on screen, so
-        // the labels flickered as the view scrolled. The tracker below stays
-        // as the guarantee that no two labels touch.
-        const int firstBar = tm.barBeat(tm.beatAt(std::max(0.0, t0))).bar;
-        int stride = 1;
-        {
-            float narrowest = 1e9f;
-            int lastBar = std::max(1, firstBar);
-            float prevX = view_.xAt(tm.secondsAt(tm.beatOfBar(lastBar)));
-            for (int b = lastBar + 1; b < lastBar + 20000; ++b) {
-                const float x = view_.xAt(tm.secondsAt(tm.beatOfBar(b)));
-                if (prevX > x1 + 80) break;
-                narrowest = std::min(narrowest, x - prevX);
-                prevX = x;
-                lastBar = b;
+        for (const auto& tick : grid.ticks) {
+            const auto x = std::round(tick.x);
+            if (x < x0 - 1 || x > x1) continue;
+            const bool bar = tick.beat == 1 && !tick.sub;
+            const bool phrase = bar && (tick.bar - 1) % 4 == 0;
+            const float height = tick.sub ? 4 : bar ? 10 : 6;
+            c.fillRect({x, beatRow.bottom() - height, 1, height},
+                       phrase ? ink
+                       : bar  ? quiet
+                              : faint.withAlpha(tick.sub ? 0.5f : 0.76f));
+            if (tick.sub) {
+                ++stats.subTicks;
+                continue;
             }
-            // Mono digits: the last bar's label is the widest.
-            const std::string digits = std::to_string(std::max(lastBar, 100));
-            const float widest =
-                c.textWidth(std::string(digits.size(), '8') + ".1", ui::Font::Mono, captionSize);
-            while (stride < (1 << 20) &&
-                   static_cast<float>(stride) * narrowest < widest + kLabelGap)
-                stride *= 2;
-        }
-        int bar = std::max(1, firstBar);  // the bar being drawn
-        auto placeLabel = [&](float x, const std::string& text, ui::Color colour, bool isBar) {
-            const float w = c.textWidth(text, ui::Font::Mono, captionSize);
-            if (lastLabelX > -1e8f && x - lastLabelX < lastLabelW + kLabelGap) return;
-            c.text({x + 3, beatRow.y, w + 4, beatRow.h}, text, ui::Font::Mono, captionSize, colour,
-                   ui::kLeft | ui::kMiddle);
+            if (bar ? (tick.bar - 1) % stride != 0 : !beatLabels || stride > 1) continue;
+            const std::string label =
+                std::to_string(tick.bar) + (beatLabels ? "." + std::to_string(tick.beat) : "");
+            const auto font = bar ? numberFont : ui::Font::Mono;
+            const float size = bar ? numberSize : captionSize;
+            const auto w = c.textWidth(label, font, size);
+            if (x - lastLabelX < lastLabelW + kLabelGap) continue;
+            c.text({x + 5, beatRow.y, w + 2, beatRow.h - 4}, label, font, size, bar ? ink : quiet);
             if (lastLabelX > -1e8f) {
-                const float gap = x - lastLabelX;
+                const auto gap = x - lastLabelX;
                 stats.minBarLabelGap = std::min(stats.minBarLabelGap, gap);
                 stats.minBarSlack = std::min(stats.minBarSlack, gap - lastLabelW - kLabelGap);
             }
-            ++(isBar ? stats.barLabels : stats.beatLabels);
-            if (isBar) stats.labelledBars.push_back(bar);
+            ++(bar ? stats.barLabels : stats.beatLabels);
+            if (bar) stats.labelledBars.push_back(tick.bar);
             lastLabelX = x;
             lastLabelW = w;
-        };
-        for (int guard = 0; guard < 20000; ++guard, ++bar) {
-            const time::MeterChange meter = tm.meterAt(bar);
-            const double barBeat = tm.beatOfBar(bar);
-            const double beatQuarters = 4.0 / static_cast<double>(meter.denominator);
-            const float barX = view_.xAt(tm.secondsAt(barBeat));
-            if (barX > x1 + 80) break;
-            if (barX >= x0 - 80 && (bar - 1) % stride == 0) {
-                const time::BarBeat bb = tm.barBeat(barBeat);
-                placeLabel(barX, std::to_string(bb.bar) + "." + std::to_string(bb.beat), ink, true);
-            }
-            for (int b = 0; b < meter.numerator; ++b) {
-                const double beat = barBeat + b * beatQuarters;
-                const float x = view_.xAt(tm.secondsAt(beat));
-                if (x < x0 - 1) continue;
-                if (x > x1) break;
-                const float th = b == 0 ? 10.0f : 6.0f;
-                c.fillRect({x, beatRow.bottom() - th, 1, th}, b == 0 ? ink : quiet);
-                if (beatLabels && stride == 1 && b > 0) {
-                    const time::BarBeat bb = tm.barBeat(beat);
-                    placeLabel(x, std::to_string(bb.bar) + "." + std::to_string(bb.beat), quiet,
-                               false);
-                }
-                for (int k = 1; k < subdivisions; ++k) {
-                    const double sub = beat + beatQuarters * k / subdivisions;
-                    const float sx = view_.xAt(tm.secondsAt(sub));
-                    if (sx < x0 || sx > x1) continue;
-                    c.fillRect({sx, beatRow.bottom() - 4, 1, 4}, faint.withAlpha(0.7f));
-                    ++stats.subTicks;
-                }
-            }
         }
 
         // Time. The step coarsens as the zoom goes out and the format follows
         // it (m:ss from 1 s up, m:ss.s below), so no two labels can touch.
-        const double step = timeStepFor(c, pps, captionSize);
+        const float timeSize = t.type("micro");
+        const double step = timeStepFor(c, pps, timeSize);
         const int decimals = step >= 1.0 ? 0 : 1;
         float lastTimeX = -1e9f, lastTimeW = 0;
         for (double ts = std::floor(t0 / step) * step; ts <= t1; ts += step) {
@@ -315,10 +288,10 @@ class Ruler : public ui::Node {
             if (x < x0 - 1) continue;
             if (x > x1) break;
             const std::string label = formatTime(ts, decimals);
-            const float w = c.textWidth(label, ui::Font::Mono, captionSize);
+            const float w = c.textWidth(label, ui::Font::Mono, timeSize);
             if (lastTimeX > -1e8f && x - lastTimeX < lastTimeW + kLabelGap) continue;
             c.fillRect({x, timeRow.bottom() - 5, 1, 5}, quiet);
-            c.text({x + 3, timeRow.y, w + 4, timeRow.h}, label, ui::Font::Mono, captionSize, quiet,
+            c.text({x + 5, timeRow.y, w + 4, timeRow.h}, label, ui::Font::Mono, timeSize, quiet,
                    ui::kLeft | ui::kMiddle);
             ++stats.timeLabels;
             if (lastTimeX > -1e8f) {
@@ -338,9 +311,9 @@ class Ruler : public ui::Node {
             const float x = view_.xAt(tm.secondsAt(ghost ? draftStart_ : p.beat));
             if (x < x0 - 1 || x > x1) continue;
             const ui::Color col = t.color(ghost ? "focus" : "buss");
-            c.fillRect({x, tempoRow.y + 1, 1, tempoRow.h / 2.0f}, col);
-            c.text({x + 3, tempoRow.y, 54, tempoRow.h / 2.0f}, formatBpm(p.bpm), ui::Font::Mono,
-                   t.type("caption"), col, ui::kLeft | ui::kMiddle);
+            c.fillRect({std::round(x), tempoRow.y + 1, 2, tempoRow.h / 2 - 1}, col);
+            c.text({x + 5, tempoRow.y, 54, tempoRow.h / 2}, formatBpm(p.bpm), ui::Font::MonoBold,
+                   t.type("caption"), col);
         }
         const bool meterGhost = drag_ == Drag::Meter && moved_;
         for (const time::MeterChange& m : tm.meter()) {
@@ -351,8 +324,8 @@ class Ruler : public ui::Node {
             if (x < x0 - 1 || x > x1) continue;
             const float y = tempoRow.y + tempoRow.h / 2.0f;
             const ui::Color col = t.color(ghost ? "focus" : "master");
-            c.fillRect({x, y, 1, tempoRow.h / 2.0f - 1}, col);
-            c.text({x + 3, y, 54, tempoRow.h / 2.0f}, meterText(m), ui::Font::Mono,
+            c.fillRect({std::round(x), y, 2, tempoRow.h / 2 - 1}, col);
+            c.text({x + 5, y, 54, tempoRow.h / 2.0f}, meterText(m), ui::Font::Mono,
                    t.type("caption"), col, ui::kLeft | ui::kMiddle);
         }
         paintKeys(c, tempoRow);
@@ -366,13 +339,15 @@ class Ruler : public ui::Node {
             const double b = atSeconds(tm, ghost ? draftEnd_ : rg.end, rg.timebase);
             const float rx0 = std::max(x0, view_.xAt(a)), rx1 = std::min(x1, view_.xAt(b));
             if (rx1 <= rx0) continue;
-            const ui::Color col =
-                parseColor(rg.color, t.color("selection")).withAlpha(ghost ? 0.6f : 1.0f);
-            c.fillRect({rx0, regionRow.y, rx1 - rx0, regionRow.h}, col.withAlpha(0.35f));
-            c.fillRect({rx0, regionRow.bottom() - 2, rx1 - rx0, 2}, col);
-            if (rx1 - rx0 > 24)
-                c.text({rx0 + 4, regionRow.y, rx1 - rx0 - 6, regionRow.h}, rg.name, ui::Font::Ui,
-                       t.type("caption"), ink, ui::kLeft | ui::kMiddle);
+            const auto col = parseColor(rg.color, t.color("accent"));
+            const auto strip = t.color("panel").toward(col, ghost ? 0.24f : 0.45f);
+            const ui::Rect band{rx0, regionRow.y, rx1 - rx0, regionRow.h};
+            c.fillRound(band, 2, strip);
+            c.fillRect({rx0, band.y, std::min(3.f, band.w), band.h}, col);
+            c.fillRect({rx0, band.bottom() - 1, band.w, 1}, col);
+            if (band.w > 24)
+                c.text({rx0 + 7, band.y, band.w - 10, band.h}, rg.name, ui::Font::UiBold,
+                       t.type("caption"), t.on(strip));
         }
         if (rows.chord > 0) paintChords(c, chordRow);
         for (const auto& e : s.markers) {
@@ -382,10 +357,11 @@ class Ruler : public ui::Node {
             if (x < x0 - 1 || x > x1) continue;
             const ui::Color col =
                 parseColor(mk.color, t.color("accent")).withAlpha(ghost ? 0.6f : 1.0f);
-            c.fillRect({x, markRow.y + 1, 1, markRow.h - 2}, col);
-            c.fillRect({x, markRow.y + 1, 6, 6}, col);
-            c.text({x + 8, markRow.y, 90, markRow.h}, mk.name, ui::Font::Ui, t.type("caption"),
-                   quiet, ui::kLeft | ui::kMiddle);
+            const float y = markRow.y + 3;
+            c.fillRect({std::round(x), y, 1, markRow.h - 3}, col);
+            c.fillPath({{x, y}, {x + 9, y}, {x + 6, y + 3}, {x + 9, y + 6}, {x, y + 6}}, col);
+            c.text({x + 12, markRow.y, 105, markRow.h}, mk.name, ui::Font::UiBold,
+                   t.type("caption"), quiet);
         }
         c.restore();
     }
@@ -425,7 +401,7 @@ class Ruler : public ui::Node {
             for (const time::MeterChange& m : tm.meter()) {
                 const float mx = view_.xAt(tm.secondsAt(tm.beatOfBar(m.bar)));
                 if (!held && std::abs(mx - x) < 1) {
-                    textX += c.textWidth(meterText(m), ui::Font::Mono, size) + 6;
+                    textX += c.textWidth(meterText(m), ui::Font::Mono, size) + 9;
                     shared = true;
                 } else if (mx > textX - 3) {
                     limit = std::min(limit, mx - 3);
@@ -1379,35 +1355,24 @@ bool Ruler::handle(const ui::PointerEvent& e) {
     return false;
 }
 
-// --- the track control panel (placeholder: name and type badge) ---------------------
+// --- the track control panel --------------------------------------------------------
 
-// The track panel's header (gui.md §4.3): "+ Track" over a 2×2 grid of view
-// toggles (Mixer, Racks; Chords, Clips), one block centred in the corner
-// left of the ruler.
-
-// "+ Track": the header's one action, filled at rest so it reads apart from
-// the toggles under it.
+// The track menu is separate from the four workspace tabs. An icon and a
+// caption share one target in each tab, even on the compact panel.
 class HeaderAction : public ui::Button {
   public:
     using Button::Button;
     void paint(ui::Canvas& c) override {
-        const ui::Theme& t = c.theme();
-        const ui::Rect b = bounds();
-        const bool lit = enabled && hovered();
-        c.fillRound(b, t.radius("s"), t.color(pressed() ? "selection" : "raised"));
-        c.strokeRound(b, t.radius("s"),
-                      focused() ? t.color("focus") : t.color(lit ? "ink-faint" : "rule"));
-        c.text(b, text_, ui::Font::UiBold, t.type("small"), t.color(enabled ? "ink" : "ink-faint"),
+        const auto b = bounds();
+        const auto& t = c.theme();
+        const auto ink = ui::drawKey(c, b, {enabled, hovered(), pressed(), focused()});
+        ui::drawIcon(c, ui::Icon::Plus, {b.x + 5, b.y, 18, b.h}, ink, 16);
+        c.text({b.x + 24, b.y, b.w - 44, b.h}, "Add track", ui::Font::UiBold, t.type("small"), ink,
                ui::kCenter | ui::kMiddle);
+        ui::drawIcon(c, ui::Icon::Down, {b.right() - 19, b.y, 16, b.h}, ink, 12);
     }
-
-  private:
-    std::string text_ = Button::valueText();
 };
 
-// A view toggle in the header's grid: outlined at rest with its word in
-// quiet ink, filled under the pointer; on, tinted with the accent and its
-// word in the accent.
 class HeaderToggle : public ui::Button {
   public:
     HeaderToggle(std::string id, std::string text, std::function<void()> run,
@@ -1416,26 +1381,21 @@ class HeaderToggle : public ui::Button {
     bool on() const { return on_ && on_(); }
     std::string valueText() const override { return on() ? "on" : "off"; }  // as ui::Toggle
     void paint(ui::Canvas& c) override {
-        const ui::Theme& t = c.theme();
-        const ui::Rect b = bounds();
-        const bool lit = enabled && (pressed() || hovered());
-        const bool shown = on();
-        const ui::Color accent = t.color("accent");
-        if (pressed())
-            c.fillRound(b, t.radius("s"), t.color("selection"));
-        else if (shown)
-            c.fillRound(b, t.radius("s"), accent.withAlpha(lit ? 0.22f : 0.14f));
-        else if (lit)
-            c.fillRound(b, t.radius("s"), t.color("raised"));
-        c.strokeRound(b, t.radius("s"),
-                      focused() ? t.color("focus")
-                      : shown   ? accent.withAlpha(0.55f)
-                                : t.color(lit ? "ink-faint" : "rule"));
-        c.text(b, text_, ui::Font::UiBold, t.type("small"),
-               t.color(shown ? "accent"
-                       : lit ? "ink"
-                             : "ink-quiet"),
-               ui::kCenter | ui::kMiddle);
+        const auto& t = c.theme();
+        const auto b = bounds();
+        const bool lit = on();
+        const auto ink = t.color(lit ? "accent" : hovered() ? "ink" : "ink-quiet");
+        if (lit || hovered() || pressed())
+            c.fillRound(b.inset(1), t.radius("s"), t.color(lit ? "selection" : "hover"));
+        if (focused()) c.strokeRound(b, t.radius("s"), t.color("focus"));
+        if (lit) c.fillRect({b.x + 8, b.bottom() - 2, b.w - 16, 2}, ink);
+        if (b.h < 32)
+            ui::drawIcon(c, icon, b, ink, 17);
+        else {
+            ui::drawIcon(c, icon, {b.x, b.y + 2, b.w, b.h - 19}, ink, 20);
+            c.text({b.x, b.bottom() - 20, b.w, 16}, text_, ui::Font::UiBold, t.type("caption"), ink,
+                   ui::kCenter | ui::kMiddle);
+        }
     }
 
   private:
@@ -1445,9 +1405,6 @@ class HeaderToggle : public ui::Button {
 
 class TcpHeader : public ui::Node {
   public:
-    static constexpr float kPad = 8, kRow = 22, kActionGap = 6, kGap = 4;
-    static constexpr float kBlock = 3 * kRow + kActionGap + kGap;
-
     explicit TcpHeader(ArrangeView& view) : Node("tcp-header"), view_(view) {
         add_ = &emplace<HeaderAction>("tcp-header.add", "+ Track", [this] {
             view_.tcpPanel().openAddMenu(add_->bounds(), ui::Placement::Below);
@@ -1481,6 +1438,10 @@ class TcpHeader : public ui::Node {
             "tcp-header.clips", "Clips", [this] { view_.setLauncherShown(!view_.launcherShown()); },
             [this] { return view_.launcherShown(); });
         clips_->hint = {{}, "ui.clips"};
+        mixer_->icon = ui::Icon::Mixer;
+        racks_->icon = ui::Icon::Rack;
+        chords_->icon = ui::Icon::Chords;
+        clips_->icon = ui::Icon::Launcher;
     }
     // The app's windows may open or close by any route (a key, a menu, the
     // window's own close): redraw when the Mixer or Racks toggle changes.
@@ -1493,20 +1454,28 @@ class TcpHeader : public ui::Node {
     }
     void arrange(const ui::Canvas& c, const ui::Rect& r) override {
         setBounds(r);
-        const float x = r.x + kPad, w = std::max(0.0f, r.w - 2 * kPad);
-        const float half = std::floor((w - kGap) / 2);
-        float y = std::round(r.y + std::max(0.0f, (r.h - kBlock) / 2));
-        add_->arrange(c, {x, y, w, kRow});
-        y += kRow + kActionGap;
-        for (auto [left, right] : {std::pair{mixer_, racks_}, std::pair{chords_, clips_}}) {
-            left->arrange(c, {x, y, half, kRow});
-            right->arrange(c, {x + w - half, y, half, kRow});
-            y += kRow + kGap;
+        const float h = std::min(46.f, std::floor(r.h * 0.46f));
+        const float width = (r.w - 16) / 4;
+        const float middle = r.y + (r.h - h - 6) * 0.5f;
+        const float actionHeight = std::min(28.f, std::max(0.f, r.h - h - 10));
+        add_->arrange(c,
+                      {r.right() - 115, std::floor(middle - actionHeight / 2), 105, actionHeight});
+        float x = r.x + 8;
+        for (auto* button : {mixer_, racks_, chords_, clips_}) {
+            button->arrange(c, {x, r.bottom() - h - 6, width, h});
+            x += width;
         }
     }
+    std::string valueText() const override { return "Tracks"; }
     void paint(ui::Canvas& c) override {
-        c.fillRect(bounds(), c.theme().color("panel"));
-        c.fillRect({bounds().x, bounds().bottom() - 1, bounds().w, 1}, c.theme().color("rule"));
+        const auto r = bounds();
+        const auto& t = c.theme();
+        c.fillRect(r, t.color("panel"));
+        const auto b = add_->bounds();
+        ui::drawHeading(c, {r.x + 12, b.y, b.x - r.x - 17, b.h},
+                        r.w > 220 ? ui::Icon::Track : ui::Icon::None, "Tracks");
+        c.fillRect({r.x, r.bottom() - 1, r.w, 1}, t.color("key-edge"));
+        c.fillRect({r.right() - 1, r.y, 1, r.h - 1}, t.color("rule"));
     }
 
   private:
@@ -1543,13 +1512,23 @@ class Playhead : public ui::Node {
     void paint(ui::Canvas& c) override {
         if (!*alive_) return;
         const ArrangeView& view = **alive_;
+        if (!view.visibleInTree()) return;
         const ui::Rect a = view.lanesRect();
         if (a.empty()) return;
         const float x = view.playheadX();
         if (x < a.x - 1 || x > a.right() + 1) return;
         const ui::Color col = c.theme().color("accent");
-        c.line({x, a.y}, {x, a.bottom()}, col, 1.0f);
-        c.fillRect({x - 3, a.y, 7, 7}, col);
+        const auto left = std::round(x);
+        const float y = a.y - view.rulerRows().height() + view.rulerRows().beat - 10;
+        const auto shadow = c.theme().color("shadow").withAlpha(0.50f);
+        c.fillRect({left - 1, y + 9, 1, a.bottom() - y - 9}, shadow);
+        c.fillRect({left, y + 8, 1, a.bottom() - y - 8}, col);
+        c.fillPath({{left - 5, y},
+                    {left + 6, y},
+                    {left + 6, y + 5},
+                    {left + 0.5f, y + 11},
+                    {left - 5, y + 5}},
+                   col);
     }
 
   private:
@@ -1953,6 +1932,14 @@ void ArrangeView::arrange(const ui::Canvas& canvas, const ui::Rect& r) {
     const float visibleHeight =
         std::max(0.0f, r.h - rulerRows_.height() - ui::ScrollBar::kThickness);
     view_.scrollY = std::clamp(view_.scrollY, 0.0f, std::max(0.0f, scrollHeight() - visibleHeight));
+    const auto width = TcpRowGeometry::width(r.w);
+    header_->layout.width = tcp_->layout.width = ui::SizeRule::fixed(width);
+    if (launcherPane_->visible && !launcherFull_) {
+        const float maxWidth =
+            std::max(LauncherColumns::kMinWidth, r.w - width - 120 - ui::ScrollBar::kThickness);
+        launcherHeader_->layout.maxWidth = launcherPane_->layout.maxWidth = maxWidth;
+    } else
+        launcherHeader_->layout.maxWidth = launcherPane_->layout.maxWidth = 1e9f;
     ui::Node::arrange(canvas, r);
     clampScroll();  // exact, now that the children have their bounds
     syncScrollbars();
@@ -2057,8 +2044,8 @@ float ArrangeView::launcherWidth() const {
 float ArrangeView::launcherRoom() const {
     // The lanes keep at least this much before the pane takes the view.
     constexpr float kMinLanes = 120;
-    return std::max(LauncherColumns::kMinWidth,
-                    bounds().w - kTcpWidth - ui::ScrollBar::kThickness - kMinLanes);
+    return std::max(LauncherColumns::kMinWidth, bounds().w - TcpRowGeometry::width(bounds().w) -
+                                                    ui::ScrollBar::kThickness - kMinLanes);
 }
 void ArrangeView::setLauncherWidth(float width, bool full) {
     launcherWidth_ = width > 0 ? std::max(width, LauncherColumns::kMinWidth) : 0.0f;

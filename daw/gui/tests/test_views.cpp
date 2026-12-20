@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
+#include "supple/ui/popup.h"
 
 #include <algorithm>
 #include <array>
@@ -655,7 +656,8 @@ TEST_CASE("track heights clamp to a complete TCP top line and resize all rows ad
     const auto session = txn.preview();
     layout.show(session);
     const float min = views::TrackLayout::kMinHeight;
-    CHECK(min >= views::TcpRowGeometry::kTopLineBottom + views::TcpRowGeometry::kResizeGrip);
+    const views::TcpRowGeometry compact(min);
+    CHECK(min >= compact.top + compact.cell + views::TcpRowGeometry::kResizeGrip);
     layout.setGlobalHeight(8);
     CHECK(layout.globalHeight() == min);
     CHECK(layout.heightOf(*layout.indexOf(tracks[3])) == min);  // compact also clamps
@@ -1244,21 +1246,51 @@ TEST_CASE("an item's label goes with its name bar: with the bar above the view i
     CHECK(render(wide, 30) == render(thin, 30));  // the bar is above it: no name on the body
 }
 
-TEST_CASE("a MIDI item's notes are its colour drawn towards the ink: apart from its body") {
-    for (const ui::Theme& theme : {ui::Theme::dark(), ui::Theme::light()}) {
-        const ui::Color ink = theme.color("ink");
-        for (const char* name : {"track-yellow", "track-red", "track-blue", "channel"}) {
-            const ui::Color item = theme.color(name);
-            const ui::Color note = views::Lanes::noteColor(theme, item);
-            auto distance = [](ui::Color a, ui::Color b) {
-                return std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b);
-            };
-            // Nearer the ink than the item's own colour is, and still the
-            // item's hue: nearer the item than the ink.
-            CHECK(distance(note, ink) < distance(item, ink));
-            CHECK(distance(note, item) < distance(note, ink));
-            CHECK(note.a == item.a);
+TEST_CASE("a clip's label and musical content contrast with their own surfaces") {
+    auto luminance = [](ui::Color c) {
+        auto linear = [](float v) {
+            return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+        };
+        return 0.2126f * linear(c.r) + 0.7152f * linear(c.g) + 0.0722f * linear(c.b) + 0.05f;
+    };
+    auto contrast = [&](ui::Color a, ui::Color b) {
+        return std::max(luminance(a), luminance(b)) / std::min(luminance(a), luminance(b));
+    };
+    for (auto design : ui::kDesigns) {
+        const auto theme = ui::Theme::builtIn(design);
+        for (const char* name : {"yellow", "red", "blue", "orange", "teal", "green", "violet",
+                                 "grey", "#000000", "#ffffff", "#707070", "#005500", "#fcfbea"}) {
+            INFO(theme.name() << " " << name);
+            const auto tint = *theme.trackColor(name);
+            const auto style = ui::clipStyle(theme, tint);
+            const auto notes = views::Lanes::noteColor(theme, tint);
+            CHECK(notes == style.content);
+            CHECK(contrast(style.label, style.title) >= 4.5f);
+            CHECK(contrast(notes, style.face) >= 3.0f);
+            const auto muted = ui::clipStyle(theme, tint, true);
+            CHECK(contrast(muted.label, muted.title) >= 4.5f);
         }
+        // Sweep the neutral axis and a cube of project colours, including
+        // literals on each side of the light/dark ink crossover.
+        float labelMin = 21, contentMin = 21, mutedMin = 21;
+        auto sample = [&](ui::Color tint) {
+            for (bool muted : {true, false}) {
+                const auto style = ui::clipStyle(theme, tint, muted);
+                labelMin = std::min({labelMin, contrast(style.label, style.title),
+                                     contrast(theme.on(style.face), style.face)});
+                auto& quietest = muted ? mutedMin : contentMin;
+                quietest = std::min(quietest, contrast(style.content, style.face));
+            }
+        };
+        for (unsigned grey = 0; grey < 256; ++grey) sample(ui::Color::hex(grey * 0x010101));
+        for (unsigned red = 0; red < 256; red += 17)
+            for (unsigned green = 0; green < 256; green += 17)
+                for (unsigned blue = 0; blue < 256; blue += 17)
+                    sample(ui::Color::hex((red << 16) | (green << 8) | blue));
+        CAPTURE(theme.name());
+        CHECK(labelMin >= 4.5f);
+        CHECK(contentMin >= 3.f);
+        CHECK(mutedMin >= 2.f);
     }
 }
 
@@ -1268,7 +1300,7 @@ TEST_CASE("a selected item's outline is set off from its body by a hairline of t
     const ui::Theme theme = ui::Theme::dark();
     peaks::PeakService peaks(std::filesystem::temp_directory_path() / "supple-arrange-ring-cache",
                              [](std::function<void()>) {});
-    const OneItem o = oneItem("orange", "Bass", "media/a.wav");  // the focus colour's own hue
+    const OneItem o = oneItem("orange", "Bass", "media/a.wav");  // a light clip face
     ui::Root root(*g.window, g.fonts, theme);
     auto arrange = std::make_unique<views::ArrangeView>(
         peaks, [](const model::MediaSource&) { return std::filesystem::path{}; },
@@ -1285,15 +1317,16 @@ TEST_CASE("a selected item's outline is set off from its body by a hairline of t
     const ui::Rect r = view->lanes().itemRect(0, *o.session.items.find(o.item));
     const gui::Image image = root.readBack();
     const float ratio = static_cast<float>(image.width) / g.window->width();
-    auto red = [&](float x, float y) {
-        return image
-            .rgba[(static_cast<std::size_t>(y * ratio) * static_cast<std::size_t>(image.width) +
-                   static_cast<std::size_t>(x * ratio)) *
-                  4];
+    auto brightness = [&](float x, float y) {
+        const auto i =
+            (static_cast<std::size_t>(y * ratio) * static_cast<std::size_t>(image.width) +
+             static_cast<std::size_t>(x * ratio)) *
+            4;
+        return (image.rgba[i] + image.rgba[i + 1] + image.rgba[i + 2]) / 3;
     };
     const float y = r.y + r.h * 0.75f;  // under the name bar, clear of the label
-    const int outline = red(r.x + 1.0f, y), hairline = red(r.x + 2.5f, y),
-              body = red(r.x + 6.0f, y);
+    const int outline = brightness(r.x + 1.0f, y), hairline = brightness(r.x + 2.5f, y),
+              body = brightness(r.x + 6.0f, y);
     CHECK(outline > body + 40);  // the outline is brighter than the body
     CHECK(hairline < body);      // and a darker line lies between them
     CHECK(hairline < outline - 80);
@@ -1992,8 +2025,7 @@ TEST_CASE("the TCP header's + Track offers exactly Channel, Buss and Master, bel
     CHECK(tcp.error.empty());
 }
 
-// gui.md §4.3: the corner above the panel holds "+ Track" over a 2x2 grid of
-// view toggles, one block centred in it, with or without the chord row.
+// The four workspace tabs stay below the header action with or without a chord row.
 TEST_CASE("the TCP header holds + Track over the Mixer, Racks, Chords and Clips toggles") {
     Gl& g = gl();
     if (!g.ok) return;
@@ -2007,7 +2039,7 @@ TEST_CASE("the TCP header holds + Track over the Mixer, Racks, Chords and Clips 
     root.frame(false);
     ui::Node* header = root.find("tcp-header");
     REQUIRE(header);
-    CHECK(header->valueText().find("Tracks") == std::string::npos);  // the status line counts
+    CHECK(header->valueText() == "Tracks");
     auto rect = [&](const char* id) {
         const ui::Node* n = root.find(id);
         REQUIRE(n);
@@ -2018,26 +2050,21 @@ TEST_CASE("the TCP header holds + Track over the Mixer, Racks, Chords and Clips 
         const ui::Rect h = header->bounds(), add = rect("tcp-header.add");
         const ui::Rect mixer = rect("tcp-header.mixer"), racks = rect("tcp-header.racks");
         const ui::Rect chords = rect("tcp-header.chords"), clips = rect("tcp-header.clips");
-        // + Track spans the inner width; 8 px either side.
-        CHECK(about(add.x, h.x + 8));
-        CHECK(about(add.right(), h.right() - 8));
-        CHECK(about(add.h, 22));
-        // Two equal columns 4 px apart, the second row under the first.
-        for (const ui::Rect& r : {mixer, racks, chords, clips}) {
-            CHECK(about(r.h, 22));
-            CHECK(about(r.w, mixer.w));
+        CHECK(about(add.right(), h.right() - 10));
+        CHECK(add.h >= 28);
+        CHECK(add.w >= 100);
+        float x = h.x + 8;
+        for (const auto& tab : {mixer, racks, chords, clips}) {
+            CHECK(tab.h >= 40);
+            CHECK(tab.w >= 46);
+            CHECK(about(tab.w, mixer.w));
+            CHECK(about(tab.x, x));
+            CHECK(about(tab.y, mixer.y));
+            CHECK(tab.y > add.bottom());
+            CHECK(about(tab.bottom(), h.bottom() - 6));
+            x = tab.right();
         }
-        CHECK(about(mixer.x, add.x));
-        CHECK(about(racks.right(), add.right()));
-        CHECK(about(racks.x - mixer.right(), 4));
-        CHECK(about(chords.x, mixer.x));
-        CHECK(about(clips.x, racks.x));
-        CHECK(about(mixer.y - add.bottom(), 6));
-        CHECK(about(chords.y - mixer.bottom(), 4));
-        CHECK(about(racks.y, mixer.y));
-        CHECK(about(clips.y, chords.y));
-        // Centred: the room above the block and below it differ by a pixel at most.
-        CHECK(std::abs((add.y - h.y) - (h.bottom() - clips.bottom())) <= 1.0f);
+        CHECK(about(x, h.right() - 8));
     };
     layoutHolds();
     const auto tallBefore = header->bounds().h;
@@ -2127,7 +2154,7 @@ TEST_CASE("a double-click on the TCP's empty space adds a channel; on a row it d
     ui::Node* menu = root.find("tcp.addmenu");
     REQUIRE(menu);
     CHECK(std::abs(menu->bounds().x - at.x) < 2);
-    const ui::Point buss{menu->bounds().x + 40, menu->bounds().y + 26 + 13};
+    const ui::Point buss = ui::menuRowCentre(*menu, static_cast<std::size_t>(1));
     root.pointer({ui::PointerEvent::Type::Move, buss});
     root.pointer({ui::PointerEvent::Type::Down, buss, 1, 1});
     root.pointer({ui::PointerEvent::Type::Up, buss, 1, 1});

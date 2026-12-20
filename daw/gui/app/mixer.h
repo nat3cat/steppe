@@ -83,6 +83,8 @@ class Mixer {
     std::function<void(const std::string& type)> onAddStrip;
     // The channels' input button: what it says and its picker (the shell's,
     // shared with the TCP).
+    // The same position as in the track list, or zero for hidden tracks.
+    std::function<std::size_t(model::Id)> trackNumber;
     std::function<std::string(const model::Id& track)> inputText;
     std::function<void(const model::Id& track, const ui::Rect& anchor)> pickInput;
     // The masters' output button (ADR-0056): what it says ("out 1/2") and the

@@ -19,6 +19,7 @@
 #include "supple/rack/host_modules.h"
 #include "supple/ui/list.h"
 #include "supple/ui/popup.h"
+#include "supple/ui/scroll_view.h"
 #include "supple/ui/text_area.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
@@ -34,7 +35,7 @@ void openNameField(ui::Root& root, std::string id, std::string text, ui::Rect wh
 // A browser entry for a rack patch (a saved preset or a factory patch):
 // "preset:<name>".
 constexpr std::string_view kPresetPrefix = "preset:";
-constexpr float kBrowserW = 220, kHeaderH = 34, kStatusH = 22;
+constexpr float kBrowserW = 272, kHeaderH = 46, kStatusH = 28;
 constexpr auto kTelemetryInterval = std::chrono::milliseconds(33);
 
 std::string lower(std::string s) {
@@ -56,7 +57,7 @@ class RackTabs : public ui::Node {
     struct Tab {
         model::Id rack;
         std::string label;
-        std::optional<ui::Color> color;  // the home channel's
+        std::string color;  // resolve on paint when switching designs
     };
     struct Hooks {
         std::function<void(model::Id)> select;
@@ -84,32 +85,52 @@ class RackTabs : public ui::Node {
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
         const ui::Rect b = bounds();
-        boxes_.clear();
-        float x = b.x + 6;
-        for (const auto& tab : tabs_) {
-            const float w =
-                std::clamp(c.textWidth(tab.label, ui::Font::UiBold, 12) + 34, 76.0f, 220.0f);
-            const ui::Rect r{x, b.y + 6, w, b.h - 6};
-            boxes_.push_back(r);
+        boxes_.assign(tabs_.size(), {});
+        more_ = {};
+        float x = b.x + 4;
+        const auto maxTabs = static_cast<std::size_t>(std::max(1.f, std::floor((b.w - 42) / 91)));
+        const bool overflow = tabs_.size() > maxTabs;
+        const auto count = overflow ? std::max<std::size_t>(1, maxTabs - 1) : tabs_.size();
+        const auto active = std::find_if(tabs_.begin(), tabs_.end(),
+                                         [this](const Tab& tab) { return tab.rack == current_; });
+        const std::size_t first =
+            overflow && active != tabs_.end()
+                ? std::min(tabs_.size() - count, static_cast<std::size_t>(active - tabs_.begin()))
+                : 0;
+        const float maxWidth = std::max(
+            0.f,
+            (b.w - (overflow ? 72 : 42)) / static_cast<float>(std::max<std::size_t>(1, count)) - 4);
+        for (std::size_t i = first; i < first + count; ++i) {
+            const auto& tab = tabs_[i];
+            const float w = std::min(
+                maxWidth,
+                std::clamp(c.textWidth(tab.label, ui::Font::UiBold, 12) + 40, 88.f, 206.f));
+            const ui::Rect r{x, b.y + (b.h - 30) / 2, w, 30};
+            boxes_[i] = r;
             const bool on = current_ == tab.rack, over = hoverAt_ && r.contains(*hoverAt_);
-            if (on) {
-                c.fillRound({r.x, r.y, r.w, r.h + 6}, 5, t.color("ground"));
-            } else if (over) {
-                c.fillRound({r.x, r.y + 2, r.w, r.h - 4}, 5, t.color("raised"));
+            const auto tint = t.trackColor(tab.color).value_or(t.color("channel"));
+            if (on || over) {
+                c.fillRound(r, t.radius("s"),
+                            on ? t.color("panel").toward(tint, 0.15f) : t.color("hover"));
+                if (on) c.strokeRound(r, t.radius("s"), tint.withAlpha(0.45f));
             }
-            const ui::Color dot = tab.color.value_or(t.color("channel"));
-            c.fillCircle({r.x + 13, r.y + r.h / 2}, 3.5f, on ? dot : dot.withAlpha(0.6f));
-            c.text({r.x + 22, r.y, r.w - 28, r.h}, tab.label, on ? ui::Font::UiBold : ui::Font::Ui,
-                   12, on ? t.color("ink") : t.color("ink-quiet"));
-            x += w + 2;
+            c.fillCircle({r.x + 13, r.y + r.h / 2}, 3.8f, on ? tint : tint.withAlpha(0.7f));
+            c.text({r.x + 23, r.y, r.w - 31, r.h}, tab.label, ui::Font::UiBold, t.type("small"),
+                   t.color(on ? "ink" : "ink-quiet"));
+            x += w + 4;
         }
-        plus_ = {x + 2, b.y + 8, 26, b.h - 12};
-        const bool over = hoverAt_ && plus_.contains(*hoverAt_);
-        if (over) c.fillRound(plus_, 4, t.color("raised"));
-        const ui::Point m{plus_.x + plus_.w / 2, plus_.y + plus_.h / 2};
-        const ui::Color ink = over ? t.color("ink") : t.color("ink-quiet");
-        c.line({m.x - 5, m.y}, {m.x + 5, m.y}, ink, 1.5f);
-        c.line({m.x, m.y - 5}, {m.x, m.y + 5}, ink, 1.5f);
+        auto key = [&](ui::Rect r, ui::Icon symbol) {
+            const bool over = hoverAt_ && r.contains(*hoverAt_);
+            if (over) c.fillRound(r, t.radius("s"), t.color("hover"));
+            ui::drawIcon(c, symbol, r, t.color(over ? "ink" : "ink-quiet"), 18);
+        };
+        if (overflow) {
+            more_ = {x, b.y + (b.h - 28) / 2, 28, 28};
+            key(more_, ui::Icon::More);
+            x += 29;
+        }
+        plus_ = {x, b.y + (b.h - 28) / 2, 28, 28};
+        key(plus_, ui::Icon::Plus);
     }
     bool onPointer(const ui::PointerEvent& e) override {
         using T = ui::PointerEvent::Type;
@@ -124,6 +145,24 @@ class RackTabs : public ui::Node {
             return true;
         }
         if (e.type != T::Down) return false;
+        if (more_.contains(e.pos) && e.button == 1 && root()) {
+            std::vector<ui::MenuItem> items;
+            for (const auto& tab : tabs_) {
+                ui::MenuItem entry;
+                entry.label = tab.label;
+                entry.checked = tab.rack == current_;
+                entry.swatch = root()->theme().trackColor(tab.color);
+                entry.run = [select = hooks_.select, id = tab.rack] {
+                    if (select) select(id);
+                };
+                items.push_back(std::move(entry));
+            }
+            auto* owner = root();
+            owner->openPopup(
+                ui::makeMenu("rack.tabs.all", std::move(items), [owner] { owner->closePopup(); }),
+                more_);
+            return true;
+        }
         if (plus_.contains(e.pos) && e.button == 1) {
             if (hooks_.add) hooks_.add();
             return true;
@@ -144,7 +183,7 @@ class RackTabs : public ui::Node {
     }
     std::optional<ui::Rect> tabRect(model::Id id) const {
         for (std::size_t i = 0; i < boxes_.size() && i < tabs_.size(); ++i)
-            if (tabs_[i].rack == id) return boxes_[i];
+            if (tabs_[i].rack == id) return boxes_[i].empty() ? more_ : boxes_[i];
         return std::nullopt;
     }
     ui::Rect plusRect() const { return plus_; }
@@ -154,7 +193,7 @@ class RackTabs : public ui::Node {
     std::vector<Tab> tabs_;
     std::optional<model::Id> current_;
     std::vector<ui::Rect> boxes_;
-    ui::Rect plus_;
+    ui::Rect plus_, more_;
     std::optional<ui::Point> hoverAt_;
 };
 
@@ -186,12 +225,20 @@ class RackBrowser : public ui::Node {
         layout.gap = 8;
         views_ = &emplace<Views>(*this);
         search_ = &emplace<ui::TextField>("rack.browser.search", "", "Search modules");
-        search_->layout.height = ui::SizeRule::fixed(26);
+        search_->layout.height = ui::SizeRule::fixed(31);
+        search_->search = true;
         search_->onChange = [this](const std::string&) { filter(); };
         search_->onOtherKey = [this](const ui::KeyEvent& e) { return list_->key(e); };
         search_->onSubmit = [this](const std::string&) { list_->activate(); };
-        tags_ = &emplace<Tags>(*this);
+        tagView_ = &emplace<ui::ScrollView>("rack.browser.filters");
+        tagView_->layout.height = ui::SizeRule::content();
+        tags_ = &tagView_->content().emplace<Tags>(*this);
         list_ = &emplace<List>(*this);
+    }
+    void arrange(const ui::Canvas& c, const ui::Rect& b) override {
+        // Expanded tags must leave room to see the results on small displays.
+        tagView_->layout.maxHeight = std::max(20.f, (b.h - 105) * 0.62f);
+        Node::arrange(c, b);
     }
     void setEntries(std::vector<Entry> entries) {
         entries_ = std::move(entries);
@@ -224,7 +271,7 @@ class RackBrowser : public ui::Node {
         patches_ = on;
         search_->setText("");
         search_->setPlaceholder(on ? "Search patches" : "Search modules");
-        tags_->visible = !on;
+        tagView_->visible = tags_->visible = !on;
         filter();
         tags_->relayout();
         views_->invalidate();
@@ -316,21 +363,13 @@ class RackBrowser : public ui::Node {
       public:
         explicit Views(RackBrowser& b) : Node("rack.browser.views", ui::Role::Tab), b_(b) {
             interactive = true;
-            layout.height = ui::SizeRule::fixed(24);
+            layout.height = ui::SizeRule::fixed(31);
         }
         std::string valueText() const override { return b_.patches_ ? "Patches" : "Modules"; }
         void paint(ui::Canvas& c) override {
-            const ui::Theme& t = c.theme();
-            const ui::Rect b = bounds();
-            c.fillRound(b, 5, t.color("ground"));
-            for (bool patches : {false, true}) {
-                const ui::Rect r = half(patches);
-                const bool on = b_.patches_ == patches;
-                if (on) c.fillRound(r.inset(2), 4, t.color("raised"));
-                c.text(r, patches ? "Patches" : "Modules", on ? ui::Font::UiBold : ui::Font::Ui,
-                       11.5f, on ? t.color("ink") : t.color("ink-quiet"),
-                       ui::kCenter | ui::kMiddle);
-            }
+            for (bool patches : {false, true})
+                ui::drawTab(c, half(patches), patches ? ui::Icon::Folder : ui::Icon::Rack,
+                            patches ? "Patches" : "Modules", b_.patches_ == patches, false, false);
         }
         bool onPointer(const ui::PointerEvent& e) override {
             if (e.type != ui::PointerEvent::Type::Down || e.button != 1)
@@ -354,7 +393,7 @@ class RackBrowser : public ui::Node {
     // A row's whole description, beside the browser while the row is hovered.
     class Card : public ui::Node {
       public:
-        static constexpr float kW = 260, kPad = 10;
+        static constexpr float kW = 306, kPad = 14;
         Card() : Node("rack.browser.card") {}
         std::string name, description, detail;
         ui::Point anchor;  // its top-left, before it is kept in the window
@@ -363,38 +402,38 @@ class RackBrowser : public ui::Node {
         }
         void arrange(const ui::Canvas& c, const ui::Rect&) override {
             const ui::Rect bounds = parent() ? parent()->bounds() : ui::Rect{0, 0, 1e6f, 1e6f};
-            const float w = kW - 2 * kPad;
-            float h = kPad + 16;
-            h += static_cast<float>(c.wrap(description, ui::Font::Ui, 11, w).size()) * 15;
+            const float width = std::min(kW, std::max(100.f, bounds.right() - anchor.x - 6));
+            const float w = width - 2 * kPad;
+            float h = kPad + 25;
+            h += static_cast<float>(c.wrap(description, ui::Font::Ui, 12, w).size()) * 17;
             if (!detail.empty())
-                h += 4 + static_cast<float>(c.wrap(detail, ui::Font::Ui, 10, w).size()) * 13;
+                h += 9 + static_cast<float>(c.wrap(detail, ui::Font::Ui, 11, w).size()) * 15;
             h += kPad;
             const float y =
                 std::clamp(anchor.y, bounds.y + 4, std::max(bounds.y + 4, bounds.bottom() - h - 4));
-            setBounds({anchor.x, y, kW, h});
+            setBounds({anchor.x, y, width, h});
         }
         void paint(ui::Canvas& c) override {
             const ui::Theme& t = c.theme();
             const ui::Rect b = bounds();
-            c.fillRound({b.x + 1, b.y + 3, b.w, b.h}, 6, ui::Color{0, 0, 0, 0.3f});
-            c.fillRound(b, 6, t.color("raised"));
-            c.strokeRound(b.inset(0.5f), 6, t.color("rule"), 1);
+            const float radius = t.radius("m");
+            c.fillRound({b.x + 1, b.y + 4, b.w, b.h}, radius, t.color("shadow").withAlpha(0.3f));
+            c.fillRound(b, radius, t.color("raised"));
+            c.strokeRound(b.inset(0.5f), radius, t.color("key-edge"));
             const float w = b.w - 2 * kPad;
             float y = b.y + kPad;
-            c.text({b.x + kPad, y, w, 16}, name, ui::Font::UiBold, 12, t.color("ink"),
-                   ui::kLeft | ui::kMiddle);
-            y += 16;
-            for (const auto& line : c.wrap(description, ui::Font::Ui, 11, w)) {
-                c.text({b.x + kPad, y, w, 15}, line, ui::Font::Ui, 11, t.color("ink-quiet"),
-                       ui::kLeft | ui::kMiddle);
-                y += 15;
+            c.text({b.x + kPad, y, w, 18}, name, ui::titleFace(t.design()), t.type("heading"),
+                   t.color("ink"));
+            y += 25;
+            for (const auto& line : c.wrap(description, ui::Font::Ui, 12, w)) {
+                c.text({b.x + kPad, y, w, 17}, line, ui::Font::Ui, 12, t.color("ink-quiet"));
+                y += 17;
             }
             if (detail.empty()) return;
-            y += 4;
-            for (const auto& line : c.wrap(detail, ui::Font::Ui, 10, w)) {
-                c.text({b.x + kPad, y, w, 13}, line, ui::Font::Ui, 10, t.color("ink-faint"),
-                       ui::kLeft | ui::kMiddle);
-                y += 13;
+            y += 9;
+            for (const auto& line : c.wrap(detail, ui::Font::Ui, 11, w)) {
+                c.text({b.x + kPad, y, w, 15}, line, ui::Font::Ui, 11, t.color("accent"));
+                y += 15;
             }
         }
     };
@@ -434,7 +473,7 @@ class RackBrowser : public ui::Node {
         }
         bool onPointer(const ui::PointerEvent& e) override {
             if (e.type != ui::PointerEvent::Type::Down || e.button != 1)
-                return e.type != ui::PointerEvent::Type::Move;
+                return false;  // the enclosing view handles wheel events
             for (const auto& [r, chip] : boxes_)
                 if (r.contains(e.pos)) {
                     if (chip.kind == Chip::Kind::More)
@@ -471,7 +510,7 @@ class RackBrowser : public ui::Node {
             enum class Kind { Tag, More, Less } kind = Kind::Tag;
             std::string label;
         };
-        static constexpr float kH = 18, kGap = 4, kFont = 10.5f;
+        static constexpr float kH = 20, kGap = 5, kFont = 11;
         static float widthOf(const ui::Canvas& c, const std::string& label) {
             return c.textWidth(label, ui::Font::Ui, kFont) + 14;
         }
@@ -519,11 +558,11 @@ class RackBrowser : public ui::Node {
                     const ui::Rect r{bounds().x + x, bounds().y + y, w, kH};
                     const bool on = chip.kind == Chip::Kind::Tag && b_.tag_ == chip.label;
                     if (chip.kind == Chip::Kind::Tag)
-                        paint->fillRound(r, kH / 2, on ? t.color("accent") : t.color("raised"));
+                        paint->fillRound(r, t.radius("s"), on ? t.color("accent") : t.color("key"));
                     else  // "+N" and "Less": outlined, not filled
-                        paint->strokeRound(r, kH / 2, t.color("rule"), 1);
+                        paint->strokeRound(r, t.radius("s"), t.color("key-edge"), 1);
                     paint->text(r, chip.label, ui::Font::Ui, kFont,
-                                on                             ? t.color("ground")
+                                on                             ? t.on(t.color("accent"))
                                 : chip.kind == Chip::Kind::Tag ? t.color("ink-quiet")
                                                                : t.color("ink"),
                                 ui::kCenter | ui::kMiddle);
@@ -570,6 +609,11 @@ class RackBrowser : public ui::Node {
             for (i += dir; i >= 0 && i < static_cast<long>(b_.rows_.size()); i += dir)
                 if (b_.rows_[static_cast<std::size_t>(i)].entry) {
                     selected_ = static_cast<std::size_t>(i);
+                    const float y = rowTop(*selected_);
+                    if (y < bounds().y)
+                        scroll_ = std::max(0.f, scroll_ - (bounds().y - y));
+                    else if (y + rowH(b_.rows_[*selected_]) > bounds().bottom())
+                        scroll_ += y + rowH(b_.rows_[*selected_]) - bounds().bottom();
                     break;
                 }
             invalidate();
@@ -585,6 +629,8 @@ class RackBrowser : public ui::Node {
             const ui::Rect b = bounds();
             c.save();
             c.clip(b);
+            scroll_ =
+                std::min(scroll_, std::max(0.f, rowTop(b_.rows_.size()) + scroll_ - b.bottom()));
             float y = b.y - scroll_;
             for (std::size_t i = 0; i < b_.rows_.size(); ++i) {
                 const Row& r = b_.rows_[i];
@@ -598,25 +644,63 @@ class RackBrowser : public ui::Node {
                                t.color("ink-faint"), ui::kLeft | ui::kMiddle);
                     } else {
                         const Entry& e = b_.entries_[*r.entry];
-                        const ui::Rect box{b.x - 4, y + 1, b.w + 8, h - 2};
-                        if (selected_ == i)
-                            c.fillRound(box, 4, t.color("selection"));
-                        else if (hover_ == i)
-                            c.fillRound(box, 4, t.color("raised"));
-                        c.text({b.x + 4, y + 3, b.w - 8, 16}, e.name, ui::Font::UiBold, 12,
-                               t.color("ink"));
-                        c.text({b.x + 4, y + 19, b.w - 8, 14}, e.description, ui::Font::Ui, 10.5f,
-                               t.color("ink-quiet"));
+                        const ui::Rect box{b.x, y + 1, b.w - 3, h - 2};
+                        if (selected_ == i || hover_ == i)
+                            c.fillRound(box, t.radius("s"),
+                                        t.color(selected_ == i ? "selection" : "raised"));
+                        const auto tagged = [&](std::string_view tag) {
+                            return std::find(e.tags.begin(), e.tags.end(), tag) != e.tags.end();
+                        };
+                        const bool timing =
+                            tagged("clock") || tagged("sequencer") || tagged("rhythm");
+                        const bool note = tagged("midi") || tagged("pitch") || tagged("notes");
+                        const bool source =
+                            tagged("oscillator") || tagged("source") || tagged("noise");
+                        const bool filter = tagged("filter") || tagged("eq");
+                        const bool host = e.origin == rack::Origin::Host;
+                        const auto icon = e.preset                       ? ui::Icon::Rack
+                                          : e.id == model::kPluginModule ? ui::Icon::Effects
+                                          : timing                       ? ui::Icon::Clock
+                                          : note                         ? ui::Icon::Midi
+                                          : source                       ? ui::Icon::Audio
+                                          : filter                       ? ui::Icon::Filter
+                                          : host                         ? ui::Icon::Cable
+                                          : tagged("modulation")         ? ui::Icon::Automation
+                                                                         : ui::Icon::Mixer;
+                        const auto tint = t.color(e.preset ? "accent"
+                                                  : timing ? "signal-gate"
+                                                  : note   ? "signal-pitch"
+                                                  : source ? "signal-audio"
+                                                  : filter ? "signal-unipolar"
+                                                  : host   ? "signal-phase"
+                                                           : "signal-cv");
+                        const ui::Rect tile{box.x + 5, y + (h - 27) / 2, 27, 27};
+                        c.fillRound(tile, t.radius("s"), tint.withAlpha(0.13f));
+                        ui::drawIcon(c, icon, tile, tint, 16);
+                        c.text({b.x + 40, y + 4, b.w - 49, 17}, e.name, ui::Font::UiBold,
+                               t.type("small"), t.color("ink"));
+                        c.text({b.x + 40, y + 21, b.w - 49, 16}, e.description, ui::Font::Ui,
+                               t.type("caption"), t.color("ink-quiet"));
                     }
                 }
                 y += h;
             }
-            if (b_.rows_.empty())
-                c.text({b.x, b.y + 8, b.w, 16},
-                       !b_.patches_                 ? "No module matches"
-                       : b_.search_->text().empty() ? "No patches"
-                                                    : "No patch matches",
-                       ui::Font::Ui, 11, t.color("ink-faint"), ui::kCenter | ui::kMiddle);
+            const float total = y - b.y + scroll_;
+            if (total > b.h && b.h > 20) {
+                const float thumb = std::max(19.f, b.h * b.h / total);
+                const float top = std::min(scroll_ / (total - b.h), 1.f) * (b.h - thumb);
+                c.fillRound({b.right() - 3, b.y + top, 3, thumb}, 1.5f,
+                            t.color("ink-faint").withAlpha(0.72f));
+            }
+            if (b_.rows_.empty()) {
+                const bool empty = b_.patches_ && b_.search_->text().empty();
+                ui::drawEmptyState(
+                    c, b, empty ? ui::Icon::Rack : ui::Icon::Search,
+                    empty         ? "No patches"
+                    : b_.patches_ ? "No patch matches"
+                                  : "No module matches",
+                    empty ? "Saved patches appear here." : "Try a different search or category.");
+            }
             c.restore();
         }
         bool onPointer(const ui::PointerEvent& e) override {
@@ -694,7 +778,7 @@ class RackBrowser : public ui::Node {
         }
 
       private:
-        static float rowH(const Row& r) { return r.entry ? 36.0f : 26.0f; }
+        static float rowH(const Row& r) { return r.entry ? 43.0f : 26.0f; }
 
       public:
         float rowTop(std::size_t row) const {
@@ -732,6 +816,7 @@ class RackBrowser : public ui::Node {
     Card* cardNode_ = nullptr;
     Views* views_ = nullptr;
     ui::TextField* search_ = nullptr;
+    ui::ScrollView* tagView_ = nullptr;
     Tags* tags_ = nullptr;
     List* list_ = nullptr;
 };
@@ -739,6 +824,39 @@ class RackBrowser : public ui::Node {
 namespace {
 
 // The bar under the space: what the rack holds, or what went wrong.
+#if defined(__APPLE__)
+constexpr std::string_view kWheelHelp =
+    "  ·  Wheel: scroll  ·  Cmd+wheel: zoom  ·  Shift+wheel: across";
+#else
+constexpr std::string_view kWheelHelp =
+    "  ·  Wheel: scroll  ·  Ctrl+wheel: zoom  ·  Shift+wheel: across";
+#endif
+
+// Keep capture progress and notices ahead of the mouse reminders. When
+// space is tight the reminders give way first, and remain in the accessible text.
+class RackStatus final : public ui::Label {
+  public:
+    RackStatus() : Label("rack.status", "", ui::Font::Ui, "small", "ink-quiet") {}
+    void paint(ui::Canvas& c) override {
+        const auto& t = c.theme();
+        const auto b = bounds();
+        std::string_view message = text();
+        const bool patch = message.ends_with(kWheelHelp);
+        const float size = t.type("small");
+        if (patch) message.remove_suffix(kWheelHelp.size());
+        ui::drawIcon(c, ui::Icon::Rack, {b.x, b.y, 18, b.h},
+                     t.color(patch ? "accent" : "ink-quiet"), 15);
+        c.text({b.x + 24, b.y, b.w - 28, b.h}, message, ui::Font::Ui, size, t.color("ink-quiet"));
+        if (!patch) return;
+        const auto help = kWheelHelp.substr(kWheelHelp.find("Wheel"));
+        const float w = c.textWidth(help, ui::Font::Ui, t.type("caption"));
+        if (b.w > c.textWidth(message, ui::Font::Ui, size) + w + 64) {
+            c.fillRect({b.right() - w - 15, b.y + 6, 1, b.h - 12}, t.color("rule"));
+            c.text({b.right() - w - 4, b.y, w + 4, b.h}, help, ui::Font::Ui, t.type("caption"),
+                   t.color("ink-quiet"), ui::kRight | ui::kMiddle);
+        }
+    }
+};
 class StatusBar : public ui::Node {
   public:
     StatusBar() : Node("rack.statusbar") {
@@ -750,21 +868,6 @@ class StatusBar : public ui::Node {
     void paint(ui::Canvas& c) override {
         c.fillRect(bounds(), c.theme().color("panel"));
         c.fillRect({bounds().x, bounds().y, bounds().w, 1}, c.theme().color("rule"));
-    }
-};
-
-class Header : public ui::Node {
-  public:
-    Header() : Node("rack.header") {
-        layout.dir = ui::Layout::Dir::Row;
-        layout.height = ui::SizeRule::fixed(kHeaderH);
-        layout.align = ui::Layout::Align::Center;
-        layout.padding = {6, 0, 8, 0};
-        layout.gap = 4;
-    }
-    void paint(ui::Canvas& c) override {
-        c.fillRect(bounds(), c.theme().color("panel"));
-        c.fillRect({bounds().x, bounds().bottom() - 1, bounds().w, 1}, c.theme().color("rule"));
     }
 };
 
@@ -880,14 +983,10 @@ std::string RackWindow::status() const {
         std::to_string(s.cables.size()) + (s.cables.size() == 1 ? " cable" : " cables");
     if (!space_->selection().empty())
         out += "  ·  " + std::to_string(space_->selection().size()) + " selected";
-#if defined(__APPLE__)
-    out += "  ·  Wheel: scroll; Cmd+wheel: zoom; Shift+wheel: across";
-#else
-    out += "  ·  Wheel: scroll; Ctrl+wheel: zoom; Shift+wheel: across";
-#endif
     if (capture_) out += "  ·  " + capture_->progress;
     if (waitsForPlay()) out += "  ·  Stopped: press play to start the patch";
     if (!notice_.empty() && app_.head().version == noticeVersion_) out += "  ·  " + notice_;
+    out += kWheelHelp;
     return out;
 }
 
@@ -931,7 +1030,9 @@ void RackWindow::open(std::optional<model::Id> rack) {
     presetsRead_ = false;  // saved elsewhere meanwhile (an agent's rack.preset.save)
     auto content = std::make_unique<ui::Node>("rack");
     content->layout.dir = ui::Layout::Dir::Column;
-    auto& header = content->emplace<Header>();
+    auto& header = content->emplace<ui::PanelBar>("rack.header", kHeaderH);
+    header.layout.padding = ui::Insets::xy(8, 0);
+    header.layout.gap = 4;
     browserToggle_ = &header.emplace<ui::Button>("rack.browser.toggle", "Browser", [this] {
         browserVisible_ = !browserVisible_;
         if (browser_ && !browserVisible_) browser_->dismissCard();
@@ -940,12 +1041,40 @@ void RackWindow::open(std::optional<model::Id> rack) {
             browserColumn_->relayout();
         }
     });
+    browserToggle_->icon = ui::Icon::Browser;
+    browserToggle_->quiet = true;
     RackTabs::Hooks th;
     th.select = [this](model::Id id) { show(id); };
     th.rename = [this](model::Id id) { renameRack(id); };
     th.menu = [this](model::Id id, ui::Point at) { tabMenu(id, at); };
     th.add = [this] { (void)addRack(); };
     tabs_ = &header.emplace<RackTabs>(std::move(th));
+    auto centre = [this] {
+        const auto b = space_->bounds();
+        return ui::Point{b.x + b.w / 2, b.y + b.h / 2};
+    };
+    auto& quick = header.emplace<ui::Button>("rack.quick", "Add module", [this, centre] {
+        if (!space_) return;
+        const auto at = centre();
+        quickAdd(at, space_->toSpace(at), {}, std::nullopt, true);
+    });
+    quick.icon = ui::Icon::Plus;
+    quick.primary = true;
+    auto& tidy = header.emplace<ui::Button>("rack.tidy", "Tidy up", [this] { tidyUp(); });
+    tidy.icon = ui::Icon::Grid;
+    tidy.quiet = true;
+    header.showFrom(tidy, 860);
+    auto& fit = header.emplace<ui::Button>("rack.frame", "Fit rack", [this] {
+        if (space_) space_->frameAll();
+    });
+    fit.symbol(ui::Icon::Expand);
+    header.showFrom(fit, 765);
+    header
+        .emplace<ui::Button>("rack.zoom.out", "Zoom out",
+                             [this, centre] {
+                                 if (space_) space_->zoomAt(centre(), 0.8);
+                             })
+        .symbol(ui::Icon::Minus);
     zoom_ = &header.emplace<ui::Button>("rack.zoom", "100 %", [this] {
         if (!space_) return;
         if (std::fabs(space_->view().zoom - 1) < 1e-6)
@@ -955,6 +1084,20 @@ void RackWindow::open(std::optional<model::Id> rack) {
             space_->zoomAt({b.x + b.w / 2, b.y + b.h / 2}, 1 / space_->view().zoom);
         }
     });
+    zoom_->layout.width = ui::SizeRule::fixed(62);
+    header
+        .emplace<ui::Button>("rack.zoom.in", "Zoom in",
+                             [this, centre] {
+                                 if (space_) space_->zoomAt(centre(), 1.25);
+                             })
+        .symbol(ui::Icon::Plus);
+    auto& options = header.emplace<ui::Button>("rack.options", "Rack options", [this, centre] {
+        if (space_) {
+            const auto r = root().find("rack.options")->bounds();
+            spaceMenu({r.right(), r.bottom()}, space_->toSpace(centre()));
+        }
+    });
+    options.symbol(ui::Icon::More);
     auto& body = content->emplace<ui::Node>("rack.body");
     body.layout.dir = ui::Layout::Dir::Row;
     RackBrowser::Hooks bh;
@@ -1058,10 +1201,12 @@ void RackWindow::open(std::optional<model::Id> rack) {
     };
     space_ = &body.emplace<RackSpace>(std::move(sh));
     auto& bar = content->emplace<StatusBar>();
-    status_ = &bar.emplace<ui::Label>("rack.status", "", ui::Font::Ui, "small", "ink-quiet");
+    status_ = &bar.emplace<RackStatus>();
     status_->layout.width = ui::SizeRule::fraction();
     stop_ = &bar.emplace<ui::Button>("rack.capture.stop", "Stop", [this] { stopCapture(); });
-    stop_->layout.height = ui::SizeRule::fixed(18);
+    stop_->layout.height = ui::SizeRule::fixed(22);
+    stop_->icon = ui::Icon::Stop;
+    stop_->setTextColor("armed");
     panel_.open(std::move(content), [this] {
         watch(false);
         space_ = nullptr;
@@ -1193,9 +1338,8 @@ Status RackWindow::reload() {
             for (const std::string& key : m.mods) m.modNames[key] = pluginParams_.name(*m.fx, key);
         }
     space_->setScene(std::move(scene));
-    space_->setEmptyText(s.racks.empty() ? "No racks yet. + adds one on the selected channel."
-                                         : "");
-    space_->setStartHint(rackEmpty());
+    space_->setEmptyText(s.racks.empty() ? "The rack opens on the selected channel." : "");
+    space_->setStartHint(s.racks.empty() || rackEmpty());
     if (other && rack_) {
         if (const auto v = views_.find(*rack_); v != views_.end())
             space_->setView(v->second);
@@ -1215,8 +1359,7 @@ void RackWindow::refreshTabs() {
         RackTabs::Tab t;
         t.rack = e.id;
         t.label = model::rackLabel(s, e.id);
-        if (const model::Track* tr = s.tracks.find(e.value->track))
-            t.color = root().theme().trackColor(tr->color);
+        if (const model::Track* tr = s.tracks.find(e.value->track)) t.color = tr->color;
         tabs.push_back(std::move(t));
     }
     tabs_->set(std::move(tabs), rack_);
@@ -1513,8 +1656,8 @@ class PickList : public ui::Node {
         layout.width = ui::SizeRule::fixed(width);
         layout.padding = ui::Insets::all(10);
         layout.gap = 6;
-        auto& heading = emplace<ui::Label>(id + ".title", title, ui::Font::UiBold, "small");
-        heading.layout.height = ui::SizeRule::fixed(18);
+        auto& heading = emplace<ui::Heading>(id + ".title", ui::Icon::Rack, title);
+        heading.layout.height = ui::SizeRule::fixed(26);
         if (rows_.empty()) {
             layout.height = ui::SizeRule::content();
             auto& line = emplace<ui::Label>(id + ".note", note, ui::Font::Ui, "small", "ink-quiet");
@@ -1522,11 +1665,13 @@ class PickList : public ui::Node {
             return;
         }
         layout.height = ui::SizeRule::fixed(
-            std::min(380.0f, 116.0f + 26.0f * static_cast<float>(rows_.size())));
+            std::min(380.0f, 124.0f + 32.0f * static_cast<float>(rows_.size())));
         search_ = &emplace<ui::TextField>(id + ".search", text, placeholder);
+        search_->search = true;
+        search_->layout.height = ui::SizeRule::fixed(32);
         list_ = &emplace<ui::List>(id + ".list");
         list_->layout.height = ui::SizeRule::fraction();
-        list_->rowHeight = 26;
+        list_->rowHeight = 32;
         auto& keys = emplace<ui::Label>(id + ".hint", "Enter chooses · Esc closes", ui::Font::Ui,
                                         "caption", "ink-faint");
         keys.layout.height = ui::SizeRule::fixed(16);
@@ -2604,7 +2749,7 @@ void openNameField(ui::Root& root, std::string id, std::string text, ui::Rect wh
     auto field = std::make_unique<ui::TextField>(std::move(id), std::move(text));
     ui::TextField* edit = field.get();
     edit->layout.width = ui::SizeRule::fixed(std::max(where.w, 160.0f));
-    edit->layout.height = ui::SizeRule::fixed(24);
+    edit->layout.height = ui::SizeRule::fixed(31);
     edit->onSubmit = [&root, submit = std::move(submit)](const std::string& t) {
         const std::string copy = t;  // closing destroys the field
         root.closePopup();
@@ -2662,49 +2807,54 @@ void RackWindow::showSource(const std::string& type) {
     const ui::Rect win = root().content() ? root().content()->bounds() : ui::Rect{0, 0, 900, 600};
     auto form = std::make_unique<ui::Node>("rack.source");
     form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(std::min(860.0f, win.w - 60));
-    form->layout.height = ui::SizeRule::fixed(std::max(240.0f, win.h - 80));
-    form->layout.padding = ui::Insets::all(12);
-    form->layout.gap = 8;
-    auto& head = form->emplace<ui::Node>("rack.source.head");
-    head.layout.dir = ui::Layout::Dir::Row;
-    head.layout.height = ui::SizeRule::fixed(26);
-    head.layout.align = ui::Layout::Align::Center;
-    head.layout.gap = 6;
-    auto& label = head.emplace<ui::Label>(
-        "rack.source.title", title + "  ·  " + origin + "  ·  " + type, ui::Font::UiBold, "body");
+    form->layout.width = ui::SizeRule::fixed(std::min(980.f, win.w - 42));
+    form->layout.height = ui::SizeRule::fixed(std::max(240.f, win.h - 54));
+    form->layout.gap = 10;
+    auto& head = form->emplace<ui::PanelBar>("rack.source.head", 46);
+    auto& label = head.emplace<ui::Heading>("rack.source.title", ui::Icon::Code,
+                                            title + "  ·  " + origin + "  ·  " + type);
     label.layout.width = ui::SizeRule::fraction();
     ui::TextArea* code = nullptr;
     ui::Label* note = nullptr;
-    if (library)
-        head.emplace<ui::Button>("rack.source.save", "Save");
-    else
-        head.emplace<ui::Button>("rack.source.fork", "Make editable copy", [this, type, title] {
-            std::string base;
-            for (char ch : title)
-                if (std::isalnum(static_cast<unsigned char>(ch)))
-                    base += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            if (base.empty()) base = "module";
-            // A free library name and id: "vco", then "vco_2"...
-            std::string copy = base;
-            for (int n = 2; catalog_ && catalog_->find("com.library." + copy); ++n)
-                copy = base + "_" + std::to_string(n);
-            auto a = json::Value::object(
-                {{"type", type}, {"id", "com.library." + copy}, {"name", copy}});
-            root().closePopup();
-            auto r = exec("module.fork", std::move(a));
-            if (!r) return;
-            version_ = ~std::uint64_t{0};
-            sync();
-            showSource("com.library." + copy);
-        });
-    head.emplace<ui::Button>("rack.source.close", "Close", [this] { root().closePopup(); });
-    code = &form->emplace<ui::TextArea>("rack.source.text", str(*got, "source"));
+    if (library) {
+        auto& save = head.emplace<ui::Button>("rack.source.save", "Save");
+        save.icon = ui::Icon::Save;
+        save.primary = true;
+    } else
+        head.emplace<ui::Button>(
+                "rack.source.fork", "Make editable copy",
+                [this, type, title] {
+                    std::string base;
+                    for (char ch : title)
+                        if (std::isalnum(static_cast<unsigned char>(ch)))
+                            base += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                    if (base.empty()) base = "module";
+                    // A free library name and id: "vco", then "vco_2"...
+                    std::string copy = base;
+                    for (int n = 2; catalog_ && catalog_->find("com.library." + copy); ++n)
+                        copy = base + "_" + std::to_string(n);
+                    auto a = json::Value::object(
+                        {{"type", type}, {"id", "com.library." + copy}, {"name", copy}});
+                    root().closePopup();
+                    auto r = exec("module.fork", std::move(a));
+                    if (!r) return;
+                    version_ = ~std::uint64_t{0};
+                    sync();
+                    showSource("com.library." + copy);
+                })
+            .icon = ui::Icon::Copy;
+    head.emplace<ui::Button>("rack.source.close", "Close", [this] { root().closePopup(); })
+        .symbol(ui::Icon::Close);
+    auto& body = form->emplace<ui::Node>("rack.source.body");
+    body.layout.dir = ui::Layout::Dir::Column;
+    body.layout.padding = {12, 0, 12, 12};
+    body.layout.gap = 9;
+    code = &body.emplace<ui::TextArea>("rack.source.text", str(*got, "source"));
     code->layout.height = ui::SizeRule::fraction();
-    note = &form->emplace<ui::Label>(
+    note = &body.emplace<ui::Label>(
         "rack.source.status",
-        library ? "Ctrl+Enter or Save compiles it; racks using it reload."
-                : "A " + origin + " module: make an editable copy to change it.",
+        library ? "Save to compile the module and reload the racks that use it."
+                : "Make an editable copy to change this " + origin + " module.",
         ui::Font::Ui, "small", "ink-quiet");
     note->layout.height = ui::SizeRule::fixed(18);
     code->onCancel = [this] { root().closePopup(); };

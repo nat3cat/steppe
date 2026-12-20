@@ -22,6 +22,7 @@
 #include "supple/ui/canvas.h"
 #include "supple/ui/node.h"
 #include "supple/ui/root.h"
+#include "supple/ui/scroll_view.h"
 
 namespace supple::ui {
 class Button;
@@ -157,6 +158,7 @@ class Inspector {
     std::vector<model::Id> ids_;
     ui::Node* panel_ = nullptr;
     ui::Node* swatch_ = nullptr;
+    ui::ScrollView* fieldsScroll_ = nullptr;
     ui::Label* title_ = nullptr;
     ui::TextBlock* detail_ = nullptr;
     bool visible_ = false;

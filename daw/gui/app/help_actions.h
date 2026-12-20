@@ -7,6 +7,7 @@
 #include "crash_viewer.h"
 #include "file_actions.h"
 #include "help_support.h"
+#include "supple/ui/dialog.h"
 
 namespace supple::gui {
 // Help is app-local UI, like Preferences; these actions aren't engine commands.
@@ -29,7 +30,7 @@ class HelpActions {
         std::atomic<bool> alive{true}, cancelled{false};
     };
     using Work = std::function<std::string()>;
-    std::unique_ptr<ui::Node> panel(const std::string& title);
+    std::unique_ptr<ui::Dialog> panel(const std::string& title);
     void notice(const std::string& title, const std::string& message, bool replace = false);
     bool translocationWarning(const std::string& title);
     void status(const std::string& message);

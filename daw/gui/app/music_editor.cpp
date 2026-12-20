@@ -19,6 +19,7 @@
 #include "music_transfer.h"
 #include "music_widgets.h"
 #include "supple/ui/controls.h"
+#include "supple/ui/dialog.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
 #include "supple/ui/text_area.h"
@@ -31,15 +32,58 @@ namespace {
 using namespace music_ui;
 // Leave one complete knob row at the minimum window size, even with
 // both a piano-roll edit and a changed controller lane.
-class ScoreSettings final : public ui::Node {
+class ScoreHeader final : public ui::PanelBar {
   public:
-    ScoreSettings() : Node("music.settings") {
-        layout.dir = Dir::Column;
-        layout.width = SizeRule::fixed(248);
+    ScoreHeader() : PanelBar("music.header", 46) {
+        layout.gap = 6;
+        layout.padding = ui::Insets::xy(14, 6);
     }
     void arrange(const ui::Canvas& c, const ui::Rect& r) override {
-        layout.gap = std::clamp(4.f + (r.h - 384.f) / 12.f, 4.f, 8.f);
+        for (auto* cmd : tools) {
+            cmd->iconOnly = r.w < 935;
+            cmd->layout.width = SizeRule::content();
+        }
+        ui::PanelBar::arrange(c, r);
+    }
+    std::vector<ui::Button*> tools;
+};
+
+class ScoreBody final : public ui::Node {
+  public:
+    ScoreBody() : Node("music.body") { layout.dir = Dir::Row; }
+    ui::Node* settings = nullptr;
+    void arrange(const ui::Canvas& c, const ui::Rect& r) override {
+        const float width = std::clamp(r.w - 556, 270.f, 310.f);
+        settings->layout.width = SizeRule::fixed(width);
         Node::arrange(c, r);
+    }
+    void paint(ui::Canvas& c) override { c.fillRect(bounds(), c.theme().color("ground")); }
+};
+class ScoreSettings final : public ui::Node {
+  public:
+    ScoreSettings() : Node("music.settings") { layout.dir = Dir::Column; }
+    void arrange(const ui::Canvas& c, const ui::Rect& r) override {
+        // The inspector shares space with the two-octave keyboard, live
+        // controls, gestures and note words. Leave at least one control visible.
+        const bool small = r.h < 460;
+        layout.padding = ui::Insets::xy(small ? 11 : 14, small ? 5 : 12);
+        float rows = 0;
+        int gaps = -1;
+        for (const auto& child : children())
+            if (child->visible) {
+                ++gaps;
+                if (child->layout.height.kind == SizeRule::Kind::Fixed)
+                    rows += child->layout.height.value;
+            }
+        const float free = r.h - rows - (small ? 10 : 24) - 55;
+        layout.gap =
+            std::clamp(free / static_cast<float>(std::max(1, gaps)), 1.f, small ? 5.f : 9.f);
+        Node::arrange(c, r);
+    }
+    void paint(ui::Canvas& c) override {
+        const auto b = bounds();
+        c.fillRect(b, c.theme().color("panel"));
+        c.fillRect({b.x, b.y, 1, b.h}, c.theme().color("rule"));
     }
 };
 
@@ -460,16 +504,22 @@ Status MusicEditor::show() {
     SUPPLE_TRY(panel_.ensure());
     auto page = std::make_unique<ui::Node>("music");
     page->layout.dir = Dir::Column;
-    page->layout.padding = ui::Insets::all(12);
-    page->layout.gap = 10;
-
-    auto& top = row(*page, "music.header", 32);
-    w_.title = &top.emplace<ui::Label>("music.title", "", ui::Font::UiBold);
+    auto& top = page->emplace<ScoreHeader>();
+    w_.title = &top.emplace<ui::Heading>("music.title", ui::Icon::Code, "");
     w_.title->layout.width = SizeRule::fraction();
     w_.examples = &button(top, "music.examples", "Examples…", [this] { examples(); }, 96);
     w_.library = &button(top, "music.library", "Library…", [this] { library(); }, 84);
     w_.library->hint.name = "Open an instrument file, save a score or borrow its functions";
     w_.menu = &button(top, "music.draft", "Draft…", [this] { menu(); }, 78);
+    w_.examples->icon = ui::Icon::Notes;
+    w_.library->icon = ui::Icon::Folder;
+    w_.menu->icon = ui::Icon::More;
+    top.tools = {w_.examples, w_.library, w_.menu};
+    for (auto* command : top.tools) {
+        command->quiet = true;
+        if (command->hint.name.empty()) command->hint.name = command->valueText();
+    }
+    top.emplace<ui::Node>("music.header.divider").layout.width = SizeRule::fixed(6);
     w_.mix = &top.emplace<ui::Toggle>("music.mix", "In mix", "playing", [this](bool on) {
         if (draft_.env) return;
         mix_ = on;
@@ -488,7 +538,8 @@ Status MusicEditor::show() {
         loop_ = on;
         if (auditioning(true)) request({Action::Preview});
     });
-    w_.loop->layout.width = SizeRule::fixed(64);
+    w_.loop->icon = ui::Icon::Loop;
+    w_.loop->layout.width = SizeRule::fixed(34);
     w_.loop->setOn(loop_);
     w_.loop->layout.height = SizeRule::fixed(28);
     w_.loop->textSize = "small";
@@ -502,20 +553,21 @@ Status MusicEditor::show() {
             else
                 request({Action::Preview});
         },
-        100);
+        120);
     w_.addPhrase = &button(top, "music.add-phrase", "Add phrase", [this] { addTestPhrase(); }, 122);
-    w_.addPhrase->setTextColor("accent");
+    w_.addPhrase->icon = ui::Icon::Plus;
+    w_.addPhrase->primary = true;
     w_.addPhrase->hint.name = "Write a short test phrase in the code using the selected key.";
     w_.write =
         &button(top, "music.write", "Create item", [this] { request({Action::Write}); }, 122);
-    w_.write->setTextColor("accent");
+    w_.write->primary = true;
+    w_.write->layout.width = SizeRule::fixed(138);
 
-    auto& body = page->emplace<ui::Node>("music.body");
-    body.layout.dir = Dir::Row;
-    body.layout.gap = 14;
+    auto& body = page->emplace<ScoreBody>();
     auto& left = body.emplace<ui::Node>("music.source");
     left.layout.dir = Dir::Column;
-    left.layout.gap = 8;
+    left.layout.gap = 5;
+    left.layout.padding = ui::Insets::all(9);
     w_.code = &left.emplace<ui::TextArea>("music.code", draft_.source);
     w_.code->lua = true;
     w_.code->onAdjust = [this](std::string_view source,
@@ -568,7 +620,7 @@ Status MusicEditor::show() {
     };
 
     inspector_.build(left);
-    auto& stats = row(left, "music.stats", 21);
+    auto& stats = row(left, "music.stats", 26, 5);
     w_.summary = &label(stats, "music.summary", "", true);
     w_.summary->layout.width = SizeRule::fraction();
     noteWordWidgets(stats);
@@ -588,10 +640,12 @@ Status MusicEditor::show() {
     w_.readings->visible = false;
 
     auto& right = body.emplace<ScoreSettings>();
+    body.settings = &right;
     auto& target = row(right, "music.target.row", 26);
     w_.info = &label(target, "music.place", "");
     w_.info->layout.width = SizeRule::fraction();
-    w_.target = &button(target, "music.target", "", [this] { destination(); }, 158);
+    w_.target = &target.emplace<ui::ChoiceButton>("music.target", "", [this] { destination(); });
+    w_.target->layout.width = SizeRule::fixed(158);
     auto& length = row(right, "music.length.row", 26);
     label(length, "music.length.label", "Length in beats", true).layout.width =
         SizeRule::fraction();
@@ -628,14 +682,19 @@ Status MusicEditor::show() {
     roll.hint.name = "Try the next seed and listen";
     auto& input = row(right, "music.material.row", 26);
     label(input, "music.material.label", "Material", true).layout.width = SizeRule::fraction();
-    w_.material =
-        &button(input, "music.material", "", [this] { material(Material::Recording); }, 158);
+    w_.material = &input.emplace<ui::ChoiceButton>("music.material", "",
+                                                   [this] { material(Material::Recording); });
+    w_.material->layout.width = SizeRule::fixed(158);
     auto& part = row(right, "music.part.row", 26);
     label(part, "music.part.label", "MIDI part", true).layout.width = SizeRule::fraction();
-    w_.part = &button(part, "music.part", "", [this] { material(Material::Part); }, 158);
-    auto& heading = row(right, "music.controls.header", 22);
-    label(heading, "music.controls.label", "Controls", true).layout.width = SizeRule::fraction();
+    w_.part =
+        &part.emplace<ui::ChoiceButton>("music.part", "", [this] { material(Material::Part); });
+    w_.part->layout.width = SizeRule::fixed(158);
+    auto& heading = row(right, "music.controls.header", 26);
+    heading.emplace<ui::Section>("music.controls.label", "Controls", ui::Icon::Mixer);
     auto& scores = button(heading, "music.scores", "Scores…", [this] { scores_->browse(); }, 84);
+    scores.quiet = true;
+    scores.icon = ui::Icon::Notes;
     scores.hint.action = "ui.music.scores";
     scores.hint.name =
         "Find a written score in this song or update scores that use the same MIDI part";
@@ -656,10 +715,12 @@ Status MusicEditor::show() {
     w_.editInfo = &label(right, "music.edits.info", "");
     w_.editInfo->layout.height = SizeRule::fixed(22);
     midiWidgets(right);
-    w_.liveLabel = &label(right, "music.live.label", "Playable instrument", true);
+    w_.liveLabel =
+        &right.emplace<ui::Section>("music.live.label", "Playable instrument", ui::Icon::Piano);
     w_.liveLabel->layout.height = SizeRule::fixed(20);
     w_.voiceRow = &row(right, "music.voice.row", 26, 6);
-    w_.voice = &button(*w_.voiceRow, "music.voice", "", [this] { voices(); });
+    w_.voice = &w_.voiceRow->emplace<ui::ChoiceButton>("music.voice", "", [this] { voices(); });
+    w_.voice->layout.width = SizeRule::fraction();
     auto& pressure = w_.voiceRow->emplace<KeyPressure>(
         "music.pressure", "Pressure " + std::to_string(pressure_), [this] { pressureMenu(); });
     pressure.layout.width = SizeRule::fixed(111);
@@ -684,8 +745,10 @@ Status MusicEditor::show() {
     };
     lanes_.onCopy = [this] { copyDrawing(); };
     lanes_.buildDrawing(right);
-    w_.status = &label(*page, "music.status", "");
-    w_.status->layout.height = SizeRule::fixed(20);
+    auto& info = page->emplace<ui::PanelBar>("music.footer", 28);
+    info.layout.padding = ui::Insets::xy(12, 2);
+    w_.status = &label(info, "music.status", "");
+    w_.status->layout.width = SizeRule::fraction();
     panel_.root().onShortcut = [this](const ui::KeyEvent& e) { return shortcut(e); };
     auto pages = std::make_unique<ui::Node>("music.pages");
     pages->layout.dir = Dir::Column;
@@ -916,6 +979,10 @@ void MusicEditor::refresh() {
         w_.keys->setMap(voice_, keys);
     }
     if (playing_.empty()) w_.keys->setPlaying(-1);
+    w_.preview->icon = playing    ? ui::Icon::Stop
+                       : onlyKeys ? ui::Icon::Piano
+                       : analysis ? ui::Icon::File
+                                  : ui::Icon::Play;
     w_.preview->setText(playing    ? "Stop"
                         : onlyKeys ? "Try key"
                         : analysis ? "Report…"
@@ -928,6 +995,9 @@ void MusicEditor::refresh() {
     w_.preview->setTextColor(playing ? "playing" : "");
     // A rack plays notes, so a score that renders audio cannot go there.
     const bool rackAudio = notes && checked_ && check_.kind == "audio";
+    w_.write->icon = busy                         ? ui::Icon::Clock
+                     : revising || draft_.drawing ? ui::Icon::Check
+                                                  : ui::Icon::Plus;
     w_.write->setText(busy             ? "Working…"
                       : revising       ? "Update voice"
                       : draft_.drawing ? "Update points"
@@ -1167,22 +1237,25 @@ void MusicEditor::popup(ui::Node& anchor, std::vector<ui::MenuItem> items) {
 void MusicEditor::replace(std::function<void()> change) {
     if (w_.code && !w_.code->adjusting()) panel_.root().focus(w_.code);
     if (!draft_.dirty) return change();
-    auto confirm = std::make_unique<ui::Node>("music.confirm");
-    confirm->layout.dir = Dir::Column;
-    confirm->layout.width = SizeRule::fixed(378);
-    confirm->layout.height = SizeRule::fixed(126);
-    confirm->layout.padding = ui::Insets::all(14);
-    confirm->layout.gap = 7;
-    label(*confirm, "music.confirm.title", "Discard this draft?", true);
-    label(*confirm, "music.confirm.about", "The project does not include your draft changes.");
-    auto& buttons = row(*confirm, "music.confirm.buttons", 28);
-    button(buttons, "music.keep", "Keep editing", [this] { panel_.root().closePopup(); });
+    auto confirm = std::make_unique<ui::Dialog>("music.confirm", ui::Icon::Warning,
+                                                "Discard this draft?", 432);
+    label(confirm->body(), "music.confirm.about",
+          "The project does not include your draft changes.")
+        .layout.height = SizeRule::fixed(30);
+    auto& buttons = confirm->actions().emplace<ui::Node>("music.confirm.buttons");
+    buttons.layout.dir = Dir::Row;
+    buttons.layout.gap = 8;
+    buttons.layout.align = ui::Layout::Align::Center;
+    buttons.emplace<ui::Node>("music.confirm.gap");
+    auto& keep =
+        button(buttons, "music.keep", "Keep editing", [this] { panel_.root().closePopup(); });
     const auto revision = revision_;
     button(buttons, "music.discard", "Discard draft", [this, change = std::move(change), revision] {
         panel_.root().closePopup();
         if (revision == revision_ && !publishing()) change();
-    });
+    }).setTextColor("armed");
     panel_.root().openPopup(std::move(confirm), w_.menu->bounds(), ui::Placement::Center);
+    panel_.root().focus(&keep);
 }
 
 void MusicEditor::setSource(std::string text, std::string title) {
@@ -1550,14 +1623,16 @@ void MusicEditor::showReport() {
     if (!checked_ || !report) return;
     auto content = std::make_unique<ui::Node>("music.report.window");
     content->layout.dir = Dir::Column;
-    content->layout.width = SizeRule::fixed(696);
-    content->layout.height = SizeRule::fixed(416);
-    content->layout.padding = ui::Insets::all(12);
-    content->layout.gap = 9;
-    auto& heading = row(*content, "music.report.header", 26);
-    auto& title = label(heading, "music.report.title", "Score report", true);
+    content->layout.width = SizeRule::fixed(762);
+    content->layout.height = SizeRule::fixed(456);
+    auto& heading = content->emplace<ui::PanelBar>("music.report.header", 46);
+    auto& title =
+        heading.emplace<ui::Heading>("music.report.title", ui::Icon::File, "Score report");
     title.layout.width = SizeRule::fraction();
-    auto& text = content->emplace<ui::TextArea>("music.report.text", musicReport(*report));
+    auto& body = content->emplace<ui::Node>("music.report.body");
+    body.layout.dir = Dir::Column;
+    body.layout.padding = ui::Insets::all(12);
+    auto& text = body.emplace<ui::TextArea>("music.report.text", musicReport(*report));
     text.lineNumbers = false;
     text.readOnly = true;
     auto close = [this] { panel_.root().closePopup(); };
@@ -1568,7 +1643,7 @@ void MusicEditor::showReport() {
             text.setCaret(0);
         });
     raw.layout.width = SizeRule::fixed(72);
-    button(heading, "music.report.close", "Close", close, 74);
+    button(heading, "music.report.close", "Close", close).symbol(ui::Icon::Close);
     panel_.root().openPopup(std::move(content), w_.code->bounds(), ui::Placement::Center);
     panel_.root().focus(&text);
 }
@@ -2340,7 +2415,9 @@ void MusicEditor::sync(Clock::time_point now) {
         (audition_.key >= 0 &&
          (words_.steppingKey(hover) || hover == w_.hold || hover == w_.pressure)) ||
         (audition_.event && words_.steppingNote(hover, strike_.noteWord.has_value()));
-    const auto hint = comparing                                  ? std::string()
+    // The draft menu changes execution limits. Its icon's accessible name
+    // must not replace the result of the choice just made in that menu.
+    const auto hint = comparing || hover == w_.menu              ? std::string()
                       : (hover == w_.keys || hover == w_.phrase) ? panel_.root().hint().name
                       : hover                                    ? hover->hint.name
                                                                  : std::string();

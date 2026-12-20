@@ -288,9 +288,10 @@ WASAPI/ASIO/WinMM, Win32).
 - **GUI & local crash diagnostics** (`docs/specs/gui.md`,
   `docs/specs/diagnostics.md`, ADR-0083, ADR-0091). Arrange, clip launcher,
   mixer, piano roll and notation, rack window, routing matrix, history and
-  branching, render, audio, and sync dialogs, warm and ink themes, shared
-  callback load readouts and live plug-in failure indicators with restart
-  controls across mixer, FX, and racks, supervised local crash reports
+  branching, render, audio and sync dialogs, the Slate, Linen, Ion and Ochre
+  workspace designs (ADR-0158), shared callback load readouts and live
+  plug-in failure indicators with restart controls across mixer, FX, and
+  racks, supervised local crash reports
   (including bridge self-capture), `crash.*` commands, GUI viewer, and
   per-build safe-load plug-in overrides.
 
@@ -442,9 +443,9 @@ WASAPI/ASIO/WinMM, Win32).
 ## Open items & potential next steps
 
 - **Performance & audio.** Add pipelined bridge mode for live-monitored tracks.
-- **GUI polish.** Replace remaining raw engine error and status strings in the
-  GUI with plain UI wording, and run manual Hyprland, Cocoa, and Windows
-  stacking and mixed-DPI checks.
+- **GUI polish.** Verify the redesigned workspace in native macOS and
+  Windows CI and check stacking and mixed DPI on Hyprland, Cocoa and
+  Windows. Some error and status messages still use engine wording.
 - **Media & scripting.** Add a disk-backed media cache (currently
   memory-backed), plus a Lua script library path and hot reload.
 - **Platform & release.** Verify the new player install, MIDI playback and

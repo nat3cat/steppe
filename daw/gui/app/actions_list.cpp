@@ -11,6 +11,7 @@
 #include "learn_dialog.h"
 #include "supple/engine/midi_control.h"
 #include "supple/json/parse.h"
+#include "supple/ui/dialog.h"
 #include "supple/ui/list.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/text_field.h"
@@ -24,7 +25,8 @@ class KeyCapture : public ui::Node {
   public:
     explicit KeyCapture(std::function<void(std::optional<actions::Chord>)> done)
         : Node("actions.capture", ui::Role::Custom), done_(std::move(done)) {
-        focusable = true;
+        // Focused explicitly while binding. It must never be a Tab stop.
+        focusable = false;
         layout.height = ui::SizeRule::fixed(0);
     }
     bool onKey(const ui::KeyEvent& e) override {
@@ -57,59 +59,120 @@ class ActionsPanel : public ui::Node {
     ActionsPanel(ui::Root& root, AppActions& actions, Chrome* chrome)
         : Node("actions"), root_(root), actions_(actions), chrome_(chrome) {
         layout.dir = ui::Layout::Dir::Column;
-        layout.width = ui::SizeRule::fixed(600);
-        layout.height = ui::SizeRule::fixed(440);
-        layout.padding = ui::Insets::all(10);
-        layout.gap = 8;
-        search_ = &emplace<ui::TextField>("actions.search", "", "Search actions…");
+        layout.width = ui::SizeRule::fixed(740);
+        layout.height = ui::SizeRule::fixed(526);
+        layout.padding = {12, 10, 12, 8};
+        layout.gap = 4;
+        auto& searchBar = emplace<ui::Node>("actions.find");
+        searchBar.layout.dir = ui::Layout::Dir::Row;
+        searchBar.layout.height = ui::SizeRule::fixed(40);
+        searchBar.layout.align = ui::Layout::Align::Center;
+        searchBar.layout.gap = 9;
+        search_ =
+            &searchBar.emplace<ui::TextField>("actions.search", "", "Search actions and commands…");
+        search_->search = true;
+        search_->layout.width = ui::SizeRule::fraction();
+        search_->layout.height = ui::SizeRule::fixed(35);
+        searchBar.emplace<ui::Button>("actions.close", "Close", [this] { root_.closePopup(); })
+            .symbol(ui::Icon::Close);
+        count_ = &emplace<ui::Section>("actions.count", "Actions", ui::Icon::Shortcuts);
         list_ = &emplace<ui::List>("actions.results");
         capture_ = &emplace<KeyCapture>([this](std::optional<actions::Chord> c) { captured(c); });
         auto& footer = emplace<ui::Node>("actions.footer");
         footer.layout.dir = ui::Layout::Dir::Row;
-        footer.layout.height = ui::SizeRule::fixed(24);
-        footer.layout.gap = 8;
+        footer.layout.height = ui::SizeRule::fixed(34);
+        footer.layout.gap = 6;
         footer.layout.align = ui::Layout::Align::Center;
-        hint_ = &footer.emplace<ui::Label>("actions.hint",
+        auto command = [&](const std::string& id, const std::string& name, ui::Icon icon,
+                           std::function<void()> click) -> ui::Button& {
+            auto& button = footer.emplace<ui::Button>(id, name, std::move(click));
+            button.icon = icon;
+            button.quiet = true;
+            commands_.push_back(&button);
+            return button;
+        };
+        command("actions.bind", "Bind key", ui::Icon::Shortcuts, [this] { startCapture(); });
+        command("actions.learn", "MIDI learn", ui::Icon::Midi, [this] { learn(); });
+        if (chrome_) {
+            command("actions.toolbar", "Toolbar", ui::Icon::Pin, [this] { toggleToolbar(); });
+            command("actions.menu", "Menu", ui::Icon::Menu, [this] { openMenuChoice(); });
+        }
+        footer.emplace<ui::Node>("actions.space");
+        auto& run = command("actions.run", "Run", ui::Icon::Play, [this] { activate(); });
+        run.primary = true;
+        run.quiet = false;
+        run.layout.minWidth = 86;
+        auto& status = emplace<ui::Node>("actions.status");
+        status.layout.dir = ui::Layout::Dir::Row;
+        status.layout.align = ui::Layout::Align::Center;
+        status.layout.height = ui::SizeRule::fixed(25);
+        hint_ = &status.emplace<ui::Label>("actions.hint",
                                            ui::shortcutLabel(chrome_ ? kChromeHint : kHint),
                                            ui::Font::Ui, "caption", "ink-quiet");
         hint_->layout.width = ui::SizeRule::fraction();
-        footer.emplace<ui::Button>("actions.keys.reset", "Reset keys\u2026", [this] {
-            openKeymapReset(root_, actions_, [this] {
-                hint_->setText("Key bindings reset to the defaults");
-                list_->invalidate();
-                root_.focus(search_);
-            });
-        });
+        status
+            .emplace<ui::Button>("actions.keys.reset", "Reset keys\u2026",
+                                 [this] {
+                                     openKeymapReset(root_, actions_, [this] {
+                                         hint_->setText("Key bindings reset to the defaults");
+                                         list_->invalidate();
+                                         root_.focus(search_);
+                                     });
+                                 })
+            .quiet = true;
         search_->onChange = [this](const std::string& q) { filter(q); };
         search_->onSubmit = [this](const std::string&) { activate(); };
         search_->onOtherKey = [this](const ui::KeyEvent& e) {
             // Up/Down/PgUp/PgDn/Home/End move the selection.
             return shortcut(e) || list_->onKey(e);
         };
-        list_->rowHeight = 30;
+        list_->rowHeight = 34;
         list_->onActivate = [this](std::size_t) { activate(); };
-        list_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool) {
+        list_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool selected) {
             const ui::Theme& t = c.theme();
             const actions::Action& a = *matches_[i];
             // Keys in the mono face; a MIDI control (its "·" needs the UI face) after them.
             const std::string keys = actions_.keysFor(a.id, true);
             const std::string midi = actions_.controlsFor(a.id);
+            const float size = t.type("caption");
             const float midiW =
-                midi.empty() ? 0 : c.textWidth(midi, ui::Font::Ui, t.type("caption")) + 12;
+                midi.empty() ? 0
+                             : std::min(0.32f * r.w, c.textWidth(midi, ui::Font::Ui, size) + 14);
             const float keysW =
-                (keys.empty() ? 0 : c.textWidth(keys, ui::Font::Mono, t.type("caption")) + 16) +
-                midiW;
-            const float nameW = c.textWidth(a.name, ui::Font::Ui, t.type("small"));
-            c.text({r.x + 10, r.y, r.w - 20 - keysW, r.h}, a.name, ui::Font::Ui, t.type("small"),
+                keys.empty() ? 0
+                             : std::min(0.34f * r.w, c.textWidth(keys, ui::Font::Mono, size) + 16);
+            auto icon = ui::actionIcon(a.id);
+            if (icon == ui::Icon::None) {
+                const auto group = a.id.substr(0, a.id.find('.'));
+                icon = group == "track"       ? ui::Icon::Track
+                       : group == "transport" ? ui::Icon::Play
+                       : group == "midi"      ? ui::Icon::Midi
+                       : group == "item"      ? ui::Icon::Arrange
+                       : group == "fx"        ? ui::Icon::Effects
+                       : group == "music"     ? ui::Icon::Code
+                       : group == "rack"      ? ui::Icon::Rack
+                       : group == "project"   ? ui::Icon::Folder
+                                              : ui::Icon::Shortcuts;
+            }
+            ui::drawIcon(c, icon, {r.x + 10, r.y, 18, r.h},
+                         t.color(selected ? "accent" : "ink-quiet"), 16);
+            const float width = std::max(0.f, r.w - 52 - keysW - midiW);
+            const float nameW =
+                std::min(width, c.textWidth(a.name, ui::Font::UiBold, t.type("small")) + 1);
+            c.text({r.x + 37, r.y, nameW, r.h}, a.name, ui::Font::UiBold, t.type("small"),
                    t.color("ink"));
-            if (!a.command.empty() && a.command != a.name)
-                c.text({r.x + 22 + nameW, r.y, std::max(0.0f, r.w - 34 - nameW - keysW), r.h}, a.id,
-                       ui::Font::Mono, t.type("caption"), t.color("ink-faint"));
-            if (!keys.empty())
-                c.text({r.x, r.y, r.w - 10 - midiW, r.h}, keys, ui::Font::Mono, t.type("caption"),
-                       t.color("ink-quiet"), ui::kRight | ui::kMiddle);
+            if (!a.command.empty() && a.command != a.name && width - nameW > 54)
+                c.text({r.x + 49 + nameW, r.y, width - 12 - nameW, r.h}, a.id, ui::Font::Mono, size,
+                       t.color("ink-faint"));
+            if (!keys.empty()) {
+                const ui::Rect key{r.right() - 10 - midiW - keysW, r.y + 7, keysW, 20};
+                c.fillRound(key, t.radius("s"), t.color("field"));
+                c.strokeRound(key, t.radius("s"), t.color("rule"));
+                c.text(key.inset(2), keys, ui::Font::Mono, size, t.color("ink"),
+                       ui::kCenter | ui::kMiddle);
+            }
             if (!midi.empty())
-                c.text({r.x, r.y, r.w - 10, r.h}, midi, ui::Font::Ui, t.type("caption"),
+                c.text({r.right() - 10 - midiW, r.y, midiW, r.h}, midi, ui::Font::Ui, size,
                        t.color("accent"), ui::kRight | ui::kMiddle);
         };
         filter("");
@@ -233,6 +296,14 @@ class ActionsPanel : public ui::Node {
         } else {
             for (const auto& m : actions_.registry().search(q, 200)) matches_.push_back(m.action);
         }
+        count_->setText(matches_.empty() ? "No matching actions"
+                                         : (matches_.size() == 1
+                                                ? "1 action"
+                                                : std::to_string(matches_.size()) + " actions"));
+        for (auto* command : commands_) command->enabled = !matches_.empty();
+        if (matches_.empty())
+            list_->setEmptyState(ui::Icon::Search, "No results",
+                                 "Try a shorter action name or part of its identifier.");
         list_->setCount(matches_.size());
         list_->select(matches_.empty() ? std::nullopt : std::optional<std::size_t>(0));
     }
@@ -298,6 +369,8 @@ class ActionsPanel : public ui::Node {
     ui::List* list_ = nullptr;
     ui::Node* capture_ = nullptr;
     ui::Label* hint_ = nullptr;
+    ui::Section* count_ = nullptr;
+    std::vector<ui::Button*> commands_;
     std::vector<const actions::Action*> matches_;
     std::string capturing_;
 };
@@ -305,19 +378,13 @@ class ActionsPanel : public ui::Node {
 }  // namespace
 
 void openActionPrompt(ui::Root& root, AppActions& actions, const actions::Action& action) {
-    auto form = std::make_unique<ui::Node>("actions.prompt");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(420);
-    form->layout.height =
-        ui::SizeRule::fixed(64.0f + 56.0f * static_cast<float>(action.prompts.size()));
-    form->layout.padding = ui::Insets::all(12);
-    form->layout.gap = 6;
-    form->emplace<ui::Label>("actions.prompt.title", action.name, ui::Font::UiBold, "body");
+    auto form =
+        std::make_unique<ui::Dialog>("actions.prompt", ui::Icon::Shortcuts, action.name, 480);
     auto fields = std::make_shared<std::vector<ui::TextField*>>();
     for (const std::string& p : action.prompts) {
-        form->emplace<ui::Label>("actions.prompt.label." + p, p, ui::Font::Mono, "caption",
-                                 "ink-quiet");
-        fields->push_back(&form->emplace<ui::TextField>("actions.prompt." + p));
+        form->body().emplace<ui::Label>("actions.prompt.label." + p, p, ui::Font::Mono, "caption",
+                                        "ink-quiet");
+        fields->push_back(&form->body().emplace<ui::TextField>("actions.prompt." + p));
     }
     auto submit = [rootp = &root, actionsp = &actions, action, fields](const std::string&) {
         json::Value values = json::Value::object();
@@ -334,32 +401,33 @@ void openActionPrompt(ui::Root& root, AppActions& actions, const actions::Action
         (void)runner->run(act, values);
     };
     for (ui::TextField* f : *fields) f->onSubmit = submit;
+    auto& buttons = form->actions();
+    buttons.emplace<ui::Node>("actions.prompt.space");
+    buttons.emplace<ui::Button>("actions.prompt.cancel", "Cancel", [&root] { root.closePopup(); });
+    buttons.emplace<ui::Button>("actions.prompt.run", "Run", [submit] { submit({}); }).primary =
+        true;
     root.openPopup(std::move(form), {}, ui::Placement::Center);
 }
 
 void openKeymapReset(ui::Root& root, AppActions& actions, std::function<void()> done) {
-    auto form = std::make_unique<ui::Node>("keys.reset");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(420);
-    form->layout.height = ui::SizeRule::content();
-    form->layout.padding = ui::Insets::all(14);
-    form->layout.gap = 10;
-    form->emplace<ui::Label>("keys.reset.title", "Reset every key binding to the defaults?",
-                             ui::Font::UiBold, "body");
-    form->emplace<ui::Label>("keys.reset.text", "Your own bindings and removals are lost.",
-                             ui::Font::Ui, "small", "ink-quiet");
-    auto& row = form->emplace<ui::Node>("keys.reset.buttons");
-    row.layout.dir = ui::Layout::Dir::Row;
-    row.layout.height = ui::SizeRule::fixed(28);
-    row.layout.gap = 8;
-    row.emplace<ui::Button>("keys.reset.confirm", "Reset", [&root, &actions, done] {
-        auto after = done;  // closePopup destroys this button and its closure
-        root.closePopup();
-        if (auto reset = actions.resetKeymap(); !reset && actions.onError)
-            actions.onError("keys: " + reset.error().message);
-        if (after) after();
-    });
+    auto form = std::make_unique<ui::Dialog>("keys.reset", ui::Icon::Warning,
+                                             "Reset all key bindings?", 436);
+    form->body().emplace<ui::TextBlock>(
+        "keys.reset.text", "This restores the defaults and removes your key assignments.",
+        ui::Font::Ui, "small", "ink");
+    auto& row = form->actions();
+    row.emplace<ui::Node>("keys.reset.space");
     row.emplace<ui::Button>("keys.reset.cancel", "Cancel", [&root] { root.closePopup(); });
+    row.emplace<ui::Button>("keys.reset.confirm", "Reset",
+                            [&root, &actions, done] {
+                                auto after =
+                                    done;  // closePopup destroys this button and its closure
+                                root.closePopup();
+                                if (auto reset = actions.resetKeymap(); !reset && actions.onError)
+                                    actions.onError("keys: " + reset.error().message);
+                                if (after) after();
+                            })
+        .setTextColor("armed");
     root.openPopup(std::move(form), {}, ui::Placement::Center);
 }
 

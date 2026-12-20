@@ -357,7 +357,7 @@ bool TrackLayout::show(const model::Session& session, const std::vector<model::C
         const bool row = (!master || masterLanes_.contains(id)) && !t->hiddenTcp;
         if (row) {
             trackRows_[id] = rows_.size();
-            rows_.push_back({id, t->type, depth, std::nullopt, std::nullopt});
+            rows_.push_back({id, t->type, depth, std::nullopt, std::nullopt, trackRows_.size()});
         }
         // Master strip rows are otherwise hidden, but their visible automation
         // lanes precede the master's children, including the global playrate lane.

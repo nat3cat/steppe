@@ -18,7 +18,7 @@ class PanelSurface : public ui::Node {
         add(std::move(content));
     }
     void paint(ui::Canvas& canvas) override {
-        canvas.fillRect(bounds(), canvas.theme().color("raised"));
+        canvas.fillRect(bounds(), canvas.theme().color("ground"));
     }
 };
 

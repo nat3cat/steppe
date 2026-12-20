@@ -3,6 +3,7 @@
 #include "mouse_dialog.h"
 #include "supple/ui/shortcut.h"
 
+#include "supple/ui/dialog.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/widgets.h"
@@ -41,32 +42,30 @@ void MouseDialog::open(std::string context) {
     context_ = context;
     if (root_.popupOpen()) root_.closePopups();
     buttons_.clear();
-    auto form = std::make_unique<ui::Node>("mouse");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(420);
+    auto form = std::make_unique<ui::Dialog>("mouse", ui::Icon::Shortcuts, "Mouse modifiers", 480);
+    form->addClose([this] { root_.closePopup(); });
     const auto combos = views::MouseMap::combos();
-    form->layout.height =
-        ui::SizeRule::fixed(96.0f + 30.0f * static_cast<float>(combos.size()) + 36.0f);
-    form->layout.padding = ui::Insets::all(12);
-    form->layout.gap = 4;
-    form->emplace<ui::Label>("mouse.title", "Mouse modifiers", ui::Font::UiBold, "body");
+    auto& body = form->body();
+    body.emplace<ui::Section>("mouse.when", "Context", ui::Icon::Inspector);
     // The context: a dropdown that lists them all (it draws its chevron; the
     // UI font has no arrow glyphs).
     std::vector<ui::Choice> contexts;
     for (const views::MouseMap::Context& c : views::MouseMap::contexts())
         contexts.push_back({std::string(c.id), std::string(c.label)});
-    auto& pick = form->emplace<ui::Dropdown>("mouse.context", std::move(contexts), context_);
+    auto& pick = body.emplace<ui::Dropdown>("mouse.context", std::move(contexts), context_);
     pick.layout.height = ui::SizeRule::fixed(26);
     pick.onChange = [this](const std::string& id) { open(std::string(id)); };
+    body.emplace<ui::Section>("mouse.mapping", "Assignments", ui::Icon::Track);
     for (unsigned combo : combos) {
-        auto& row = form->emplace<ui::Node>("mouse.row." + views::MouseMap::comboName(combo));
+        auto& row = body.emplace<ui::Node>("mouse.row." + views::MouseMap::comboName(combo));
         row.layout.dir = ui::Layout::Dir::Row;
         row.layout.height = ui::SizeRule::fixed(26);
         row.layout.gap = 8;
         auto& label = row.emplace<ui::Label>("mouse.combo", comboLabel(combo), ui::Font::Mono,
                                              "caption", "ink-quiet");
         label.layout.width = ui::SizeRule::fixed(120);
-        auto& b = row.emplace<ui::Button>("mouse.set." + views::MouseMap::comboName(combo), "");
+        auto& b =
+            row.emplace<ui::ChoiceButton>("mouse.set." + views::MouseMap::comboName(combo), "");
         buttons_.emplace_back(combo, &b);
         b.layout.width = ui::SizeRule::fraction();
         b.onClick = [this, combo, at = &b] {
@@ -94,9 +93,13 @@ void MouseDialog::open(std::string context) {
                 at->bounds());
         };
     }
-    auto& reset = form->emplace<ui::Button>("mouse.reset", "Reset this context",
-                                            [this] { resetContext(context_); });
-    reset.layout.height = ui::SizeRule::fixed(26);
+    auto& actions = form->actions();
+    auto& reset = actions.emplace<ui::Button>("mouse.reset", "Reset this context",
+                                              [this] { resetContext(context_); });
+    reset.icon = ui::Icon::Refresh;
+    actions.emplace<ui::Node>("mouse.space");
+    actions.emplace<ui::Button>("mouse.done", "Done", [this] { root_.closePopup(); }).primary =
+        true;
     root_.openPopup(std::move(form), {}, ui::Placement::Center);
     refresh();
 }

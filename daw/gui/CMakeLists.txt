@@ -48,7 +48,7 @@ target_include_directories(gui-peaks PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/peaks/in
 
 # The retained toolkit (gui.md §2): nodes, stack layout, input, damage, theme.
 supple_add_library(gui-ui
-  SOURCES ui/src/theme.cpp ui/src/canvas.cpp ui/src/node.cpp ui/src/root.cpp ui/src/widgets.cpp ui/src/gl.cpp
+  SOURCES ui/src/theme.cpp ui/src/design.cpp ui/src/icons.cpp ui/src/canvas.cpp ui/src/node.cpp ui/src/root.cpp ui/src/widgets.cpp ui/src/dialog.cpp ui/src/gl.cpp
           ui/src/text_field.cpp ui/src/text_area.cpp ui/src/controls.cpp ui/src/list.cpp ui/src/popup.cpp ui/src/scroll_view.cpp ui/src/forms.cpp
   DEPS supple::gui-platform supple::core-json
   PRIVATE_DEPS SDL3::SDL3 gui-nanovg supple::lua-source)
@@ -83,9 +83,9 @@ supple_add_library(gui-music-draft SOURCES app/music_draft.cpp DEPS supple::mode
 target_include_directories(gui-music-draft PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 
 # The app's pieces (shell, generator, actions UI, chrome), shared with tests.
-add_library(gui-app STATIC app/shell.cpp app/clip_context_edit.cpp app/take_follow.cpp app/crash_banner.cpp app/crash_report_text.cpp app/crash_viewer.cpp app/safe_load.cpp app/generate.cpp app/app_actions.cpp app/actions_list.cpp app/chrome.cpp
+add_library(gui-app STATIC app/shell.cpp app/workspace.cpp app/clip_context_edit.cpp app/take_follow.cpp app/crash_banner.cpp app/crash_report_text.cpp app/crash_viewer.cpp app/safe_load.cpp app/generate.cpp app/app_actions.cpp app/actions_list.cpp app/chrome.cpp
   app/plugin_windows.cpp app/floating_panel.cpp app/screensets.cpp app/file_actions.cpp app/midi_editor.cpp app/midi_editor_roll.cpp app/midi_editor_keys.cpp app/midi_editor_bar_strip.cpp app/midi_editor_velocity_lane.cpp app/midi_editor_turn_lane.cpp app/midi_editor_words.cpp app/midi_editor_cc_lane.cpp app/midi_editor_pressure.cpp app/midi_editor_hear.cpp app/midi_editor_env_lane.cpp app/midi_editor_playhead.cpp app/midi_editor_panel.cpp app/routing_matrix.cpp app/hardware_audio_matrix.cpp app/strip_learn.cpp app/pan_menu.cpp app/param_menu.cpp app/mod_source.cpp app/modulation_status.cpp app/launch_capture.cpp app/mixer.cpp
-  app/fx_params.cpp app/plugin_browser.cpp app/fx_window.cpp app/fx_attention.cpp app/render_dialog.cpp app/history_panel.cpp app/side_panel.cpp app/inspector.cpp app/plugin_drag.cpp app/side_browser.cpp app/transport_bar.cpp app/plugin_scales.cpp
+  app/fx_params.cpp app/plugin_browser.cpp app/fx_window.cpp app/fx_attention.cpp app/render_dialog.cpp app/render_matrix.cpp app/history_panel.cpp app/side_panel.cpp app/inspector.cpp app/plugin_drag.cpp app/side_browser.cpp app/transport_bar.cpp app/transport_deck.cpp app/empty_arrangement.cpp app/plugin_scales.cpp
   app/midi_event_list.cpp app/appearance.cpp app/track_menu.cpp app/mouse_dialog.cpp app/selection_edit.cpp app/preferences.cpp app/audio_device.cpp app/timecode_dialog.cpp app/sync_dialog.cpp
   app/control_map.cpp app/learn_dialog.cpp app/help_actions.cpp app/help_support.cpp
   app/rack_controls.cpp app/rack_device.cpp app/rack_engine.cpp app/rack_face.cpp app/rack_labels.cpp app/rack_plugin_params.cpp app/rack_scene.cpp app/rack_space.cpp
@@ -202,10 +202,10 @@ if(SUPPLE_BUILD_TESTS)
                    --snapshot ${CMAKE_CURRENT_BINARY_DIR}/app-offscreen.png)
   set_tests_properties(gui.app-offscreen PROPERTIES LABELS "gui"
                        ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
-  # --theme and --action (the identity mockups use both): the light theme with
-  # the mixer and the history open; an unknown action fails the run.
+  # The gallery uses both --theme and --action. Open the mixer and history
+  # in Linen and check separately that an unknown action fails the run.
   add_test(NAME gui.app-theme-actions
-           COMMAND ${PRODUCT_SLUG} --offscreen --no-socket --frames 2 --audio none --theme light
+           COMMAND ${PRODUCT_SLUG} --offscreen --no-socket --frames 2 --audio none --theme linen
                    --action ui.mixer --action ui.history
                    --snapshot ${CMAKE_CURRENT_BINARY_DIR}/app-theme-actions.png)
   set_tests_properties(gui.app-theme-actions PROPERTIES LABELS "gui"

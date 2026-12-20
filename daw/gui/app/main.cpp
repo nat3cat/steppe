@@ -13,8 +13,8 @@
 //          [--bench] [--no-socket] [--instance NAME] [--socket PATH]
 //          [--workdir DIR] [--plugin-path P]... [--generate N] [--script]
 //          [--idle SECONDS] [--view START_SECONDS,PIXELS_PER_SECOND]
-//          [--audio jack|portaudio|dummy|none] [--dummy-midi] [--theme dark|light|FILE] [--accent
-//          NAME] (without --audio, interactive runs start the device saved in Preferences)
+//          [--audio jack|portaudio|dummy|none] [--dummy-midi] [--theme slate|linen|ion|ochre]
+//          (without --audio, interactive runs start the device saved in Preferences)
 //          [--action ID]...
 #include <SDL3/SDL.h>
 #if defined(_WIN32)
@@ -107,9 +107,7 @@ struct Options {
     double idleSeconds = 0;              // measure idle CPU after the frames
     double viewStart = -1, viewPps = 0;  // initial lanes viewport
     std::string audio;                   // jack | portaudio | dummy | none; native default: dummy
-    // Override the saved appearance for this run (not saved): dark | light | a
-    // supple.theme/1.0 file, and an accent's name (ui::accentFrom).
-    std::string theme, accent;
+    std::optional<ui::Design> design;    // one-run override
     // Run in order once the project and its UI state are loaded: an action id,
     // optionally followed by a space and a JSON object of its prompted inputs.
     std::vector<std::string> actions;
@@ -143,8 +141,7 @@ int usage() {
                  "       [--workdir DIR] [--plugin-path P]... [--generate N] [--script]\n"
                  "       [--idle SECONDS] [--view START_SECONDS,PIXELS_PER_SECOND]\n"
                  "       [--audio jack|portaudio|dummy|none] [--dummy-midi] [--theme "
-                 "dark|light|FILE] [--accent "
-                 "NAME]\n"
+                 "slate|linen|ion|ochre]\n"
                  "       [--action ID]...\n",
                  std::string(product::kSlug).c_str());
     return 2;
@@ -176,12 +173,7 @@ bool parse(int argc, char** argv, Options& o) {
             o.actions.emplace_back(v);
         } else if (a == "--theme") {
             const char* v = value();
-            if (!v) return false;
-            o.theme = v;
-        } else if (a == "--accent") {
-            const char* v = value();
-            if (!v || !ui::accentFrom(v)) return false;
-            o.accent = v;
+            if (!v || !(o.design = ui::designFrom(v))) return false;
         } else if (a == "--view") {
             const char* v = value();
             if (!v || std::sscanf(v, "%lf,%lf", &o.viewStart, &o.viewPps) != 2) return false;
@@ -226,21 +218,6 @@ bool parse(int argc, char** argv, Options& o) {
             return false;
     }
     return o.width > 0 && o.height > 0;
-}
-
-// --theme / --accent over the saved appearance: dark or light, or a
-// supple.theme/1.0 file of overrides ("base": "light" starts from light).
-Result<ui::Theme> loadTheme(const std::string& spec, gui::Appearance& look) {
-    if (spec == "dark" || spec == "light") look.dark = spec == "dark";
-    if (spec.empty() || spec == "dark" || spec == "light") return look.theme();
-    auto bytes = readFile(spec);
-    if (!bytes) return std::move(bytes).error();
-    auto doc =
-        json::parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
-    if (!doc) return std::move(doc).error();
-    const json::Value* base = doc->isObject() ? doc->find("base") : nullptr;
-    look.dark = !(base && base->isString() && base->asString() == "light");
-    return ui::Theme::fromJson(*doc, look.theme());
 }
 
 // The user's data folder: <XDG_DATA_HOME or ~/.local/share>/<slug>.
@@ -424,13 +401,8 @@ int frontendMain(int argc, char** argv) {
     peaks.onReady = [&](const std::string&) { shell.arrange()->lanes().invalidate(); };
     const fs::path appearanceFile = gui::Appearance::defaultFile(product::kSlug);
     gui::Appearance look = gui::Appearance::load(appearanceFile);
-    if (!o.accent.empty()) look.accent = *ui::accentFrom(o.accent);
-    auto theme = loadTheme(o.theme, look);
-    if (!theme) {
-        std::fprintf(stderr, "theme: %s\n", theme.error().toString().c_str());
-        return 1;
-    }
-    ui::Root root(**window, *fonts, std::move(*theme));
+    if (o.design) look.design = *o.design;
+    ui::Root root(**window, *fonts, look.theme());
     gui::FloatingPanel fxPanel(**platform, **window, root, SUPPLE_GUI_FONTS_DIR, "FX", 840, 560,
                                800, 360);
     gui::FloatingPanel routingPanel(**platform, **window, root, SUPPLE_GUI_FONTS_DIR, "Routing",
@@ -497,30 +469,11 @@ int frontendMain(int argc, char** argv) {
         if (auto saved = look.save(appearanceFile); !saved)
             std::fprintf(stderr, "appearance: %s\n", saved.error().toString().c_str());
     };
-    appActions.addUi("ui.theme.mode", "View: switch light / dark", [&] {
-        look.dark = !look.dark;
-        applyLook();
-    });
-    // The accent picker: a swatch per accent, in this mode's tones, the
-    // current one checked; a pick repaints and is saved at once.
-    appActions.addUi("ui.theme.accent", "View: accent color…", [&] {
-        std::vector<ui::MenuItem> items;
-        for (const ui::Accent accent : ui::accents()) {
-            ui::MenuItem m;
-            m.label = std::string(ui::accentName(accent));
-            m.label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(m.label[0])));
-            m.checked = accent == look.accent;
-            m.swatch =
-                (look.dark ? ui::Theme::dark(accent) : ui::Theme::light(accent)).color("accent");
-            m.run = [&look, &applyLook, accent] {
-                look.accent = accent;
-                applyLook();
-            };
-            items.push_back(std::move(m));
-        }
-        root.openPopup(
-            ui::makeMenu("theme.accent", std::move(items), [&root] { root.closePopup(); }), {},
-            ui::Placement::Center);
+    appActions.addUi("ui.theme", "View: appearance…", [&] {
+        gui::openAppearance(root, [&](ui::Design design) {
+            look.design = design;
+            applyLook();
+        });
     });
     gui::PluginWindows pluginWindows(**platform, **app, [p = platform->get()] { p->wake(); });
     pluginWindows.setModelWake(loop.waitable());
@@ -549,6 +502,12 @@ int frontendMain(int argc, char** argv) {
     racks.favouritesFile = gui::Favourites::defaultFile(product::kSlug);
     gui::Mixer mixer(root, appActions, dispatcher, **app, meterFeed);
     mixer.onAddStrip = [&shell](const std::string& type) { shell.addStrip(type); };
+    mixer.trackNumber = [&shell](model::Id id) -> std::size_t {
+        if (!shell.arrange()) return 0;
+        const auto& layout = shell.arrange()->trackLayout();
+        const auto row = layout.indexOf(id);
+        return row ? layout.rows()[*row].number : 0;
+    };
     mixer.inputText = [&shell](const model::Id& track) { return shell.inputLabel(track); };
     mixer.pickInput = [&shell](const model::Id& track, const ui::Rect& anchor) {
         shell.openInputMenu(track, anchor);
@@ -728,21 +687,14 @@ int frontendMain(int argc, char** argv) {
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Column;
         frame->add(chrome.build());
-        auto& body = frame->emplace<ui::Node>("main");
-        body.layout.dir = ui::Layout::Dir::Row;
-        auto& center = body.emplace<ui::Node>("center");
-        center.layout.dir = ui::Layout::Dir::Column;
-        center.layout.width = ui::SizeRule::fraction();
-        center.add(shell.build(root, appActions));
-        center.add(midiEditor.build());
-        center.add(mixer.build());
         side.addTab("inspector", "Inspector", inspector.build(),
                     [&inspector](bool on) { inspector.setVisible(on); });
         side.addTab("browser", "Browser", sideBrowser.build(),
                     [&sideBrowser](bool on) { sideBrowser.setVisible(on); });
         side.addTab("history", "History", history.build(),
                     [&history](bool on) { history.setVisible(on); });
-        body.add(side.build());
+        frame->add(
+            shell.build(root, appActions, {midiEditor.build(), mixer.build(), side.build()}));
         root.setContent(std::move(frame));
     }
     // Arrange editing gestures (P5.6): one transaction per gesture; a later
@@ -1711,8 +1663,10 @@ int frontendMain(int argc, char** argv) {
                 dropped.emplace_back(e.drop.data);
                 dropAt = {e.drop.x / (*window)->inputScale(), e.drop.y / (*window)->inputScale()};
             } else if (e.type == SDL_EVENT_DROP_COMPLETE) {
-                if (!musicEditor.dropInstrument(dropped)) {
-                    if (auto r = shell.arrange()->gestures().drop(dropped, dropAt); !r)
+                if (!musicEditor.dropInstrument(dropped) && !dropped.empty()) {
+                    if (!shell.arrange()->visibleInTree())
+                        shell.setStatus("Open Arrange to drop audio or MIDI files.");
+                    else if (auto r = shell.arrange()->gestures().drop(dropped, dropAt); !r)
                         std::fprintf(stderr, "drop: %s\n", r.error().toString().c_str());
                 }
                 dropped.clear();

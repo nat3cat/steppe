@@ -6,6 +6,9 @@ defined is unchanged).
 **2026-11-04 note:** The app icon was redrawn for the new name: steppe grass
 as a level meter (`assets/icon/README.md`).
 
+[ADR-0158](0158-appearance.md) updates the mark to four rising blades on the
+desktop icon and in the main window.
+
 ## Context
 
 ADR-0001 named the DAW Quire. The maintainer judged that name a trademark

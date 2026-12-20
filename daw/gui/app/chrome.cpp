@@ -2,10 +2,14 @@
 // Copyright (c) 2026 Supple Audio
 #include "chrome.h"
 #include <supple/base/paths.h>
+#include "transport_deck.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <set>
+#include <utility>
+#include "supple/product.h"
 
 #include "supple/base/files.h"
 #include "supple/json/parse.h"
@@ -25,11 +29,11 @@ class MenuTitle : public ui::Node {
         layout.width = ui::SizeRule::content();
     }
     ui::Size measure(const ui::Canvas& c, ui::Size) override {
-        return {c.textWidth(title_, ui::Font::Ui, c.theme().type("small")) + 20, 28};
+        return {c.textWidth(title_, ui::Font::Ui, c.theme().type("small")) + 17, 28};
     }
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
-        if (hovered()) c.fillRound(bounds().inset(2), t.radius("s"), t.color("raised"));
+        if (hovered()) c.fillRound(bounds(), t.radius("s"), t.color("hover"));
         c.text(bounds(), title_, ui::Font::Ui, t.type("small"), t.color("ink"),
                ui::kCenter | ui::kMiddle);
     }
@@ -41,6 +45,11 @@ class MenuTitle : public ui::Node {
         return e.type == ui::PointerEvent::Type::Up;
     }
     std::string valueText() const override { return title_; }
+    ui::MenuItem overflowItem(const ui::Rect& anchor) const {
+        ui::MenuItem item{title_, "", [open = open_, anchor] { open(anchor); }};
+        item.icon = ui::Icon::Next;
+        return item;
+    }
 
   private:
     std::string title_;
@@ -65,41 +74,89 @@ class ToolButton : public ui::Button {
     std::function<void(const ui::Rect&)> context_;
 };
 
-// The window with its right-hand side panel drawn as a frame: a rounded
-// outline with a rule setting off a pane at the right, the pane filled while
-// the side panel is open. Fixed at the bar's right end (ui.sidebar).
+// A click on the mark opens the gallery. Keep the name from the product
+// definition so a branded build can have a different wordmark.
+class Brand : public ui::Button {
+  public:
+    explicit Brand(std::function<void()> run)
+        : Button("chrome.brand", std::string(product::kName), std::move(run)) {
+        interactive = focusable = !!onClick;
+        if (onClick) hint = {{}, "ui.theme"};
+    }
+    ui::Size measure(const ui::Canvas& c, ui::Size) override {
+        return {std::ceil(c.textWidth(product::kName, ui::titleFace(c.theme().design()),
+                                      c.theme().type("title"))) +
+                    45,
+                30};
+    }
+    void paint(ui::Canvas& c) override {
+        const auto b = bounds();
+        const auto& t = c.theme();
+        if (t.design() == ui::Design::Linen && b.w > 155) {
+            const auto tone = t.color("accent");
+            const auto ink = t.on(tone);
+            c.fillRect(b, pressed()   ? t.color("focus")
+                          : hovered() ? tone.toward(ink, 0.12f)
+                                      : tone);
+            if (focused()) c.strokeRect(b.inset(3), ink);
+            ui::drawIcon(c, ui::Icon::Mark, {b.x + 13, b.y, 30, b.h}, ink, 25);
+            c.text({b.x + 49, b.y, b.w - 64, b.h}, product::kName, ui::Font::Serif, 22, ink);
+            const float end = b.right() - 12;
+            ui::drawIcon(c, ui::Icon::Theme, {end - 17, b.y, 17, b.h}, ink.withAlpha(0.9f), 16);
+            return;
+        }
+        ui::drawKey(c, b, {enabled, hovered(), pressed(), focused(), true});
+        ui::drawIcon(c, ui::Icon::Mark, {b.x + 3, b.y, 24, b.h}, t.color("accent"), 24);
+        const auto font =
+            t.design() == ui::Design::Ochre ? ui::Font::Serif : ui::titleFace(t.design());
+        if (b.w > 36)
+            c.text({b.x + 32, b.y, b.w - 33, b.h}, product::kName, font, t.type("title"),
+                   t.color("ink"));
+    }
+};
+
 class SidebarButton : public ui::Button {
   public:
     SidebarButton(std::string id, std::function<void()> run, std::function<bool()> open)
-        : Button(std::move(id), "Sidebar", std::move(run)), open_(std::move(open)) {
-        quiet = true;
-        layout.width = ui::SizeRule::fixed(30);
-        layout.height = ui::SizeRule::fixed(26);
-    }
-    ui::Size measure(const ui::Canvas&, ui::Size) override { return {30, 26}; }
+        : Button(std::move(id), "Sidebar", std::move(run)), open_(std::move(open)) {}
     void paint(ui::Canvas& c) override {
-        const ui::Theme& t = c.theme();
-        const ui::Rect b = bounds();
-        const bool on = open_ && open_();
-        const bool lit = enabled && (pressed() || hovered());
-        if (lit || on) {
-            c.fillRound(b, t.radius("s"), t.color(pressed() ? "selection" : "raised"));
-            c.strokeRound(b, t.radius("s"), t.color("rule"));
-        }
-        if (focused()) c.strokeRound(b, t.radius("s"), t.color("focus"));
-        const ui::Color ink = t.color(on ? "accent" : lit ? "ink" : "ink-quiet");
-        const float w = 16, h = 12;
-        const float x = std::round(b.x + (b.w - w) / 2), y = std::round(b.y + (b.h - h) / 2);
-        const ui::Rect frame{x + 0.5f, y + 0.5f, w - 1, h - 1};
-        const float rule = std::round(x + w - 6) + 0.5f;
-        if (on)
-            c.fillRect({rule, frame.y + 1, x + w - 1 - rule, frame.h - 2}, ink.withAlpha(0.45f));
-        c.strokeRound(frame, 2.0f, ink, 1.2f);
-        c.line({rule, frame.y + 1}, {rule, frame.bottom() - 1}, ink, 1.2f);
+        ui::drawTab(c, bounds(), ui::Icon::Sidebar, {}, open_ && open_(), pressed() || hovered(),
+                    focused());
     }
 
   private:
     std::function<bool()> open_;
+};
+
+class AudioReadout : public ui::Label {
+  public:
+    AudioReadout(std::string id, AppActions& actions, bool warning)
+        : Label(std::move(id), "", warning ? ui::Font::UiBold : ui::Font::Ui, "small",
+                warning ? "meter-hot" : "ink-quiet"),
+          actions_(actions),
+          warning_(warning) {
+        interactive = actions.registry().find("ui.audio.device") != nullptr;
+        if (interactive) hint = {{}, "ui.audio.device"};
+        layout.padding.left = 24;
+        layout.padding.right = 5;
+    }
+    void paint(ui::Canvas& c) override {
+        const auto& t = c.theme();
+        const auto b = bounds();
+        if (hovered()) c.fillRound(b, t.radius("s"), t.color("hover"));
+        ui::drawIcon(c, warning_ ? ui::Icon::Warning : ui::Icon::Audio, {b.x + 4, b.y, 16, b.h},
+                     t.color(warning_ ? "meter-hot" : "meter"), 16);
+        Label::paint(c);
+    }
+    bool onPointer(const ui::PointerEvent& e) override {
+        if (e.button != 1) return false;
+        if (e.type == ui::PointerEvent::Type::Down) actions_.invoke("ui.audio.device");
+        return true;
+    }
+
+  private:
+    AppActions& actions_;
+    bool warning_;
 };
 
 // The thin upright rule between the menus and the toolbar.
@@ -115,9 +172,102 @@ class ToolbarRule : public ui::Node {
 class ChromeBar : public ui::Node {
   public:
     using Node::Node;
+
+    void arrange(const ui::Canvas& c, const ui::Rect& b) override {
+        setBounds(b);
+        const auto centre = b.y + std::min(b.h, 40.f) / 2;
+        auto place = [&](ui::Node* n, float x, float w, float h = 28) {
+            if (!n) return;
+            n->visible = w > 0;
+            n->arrange(c, n->visible ? ui::Rect{x, centre - h / 2, w, h} : ui::Rect{});
+        };
+        auto width = [&](ui::Node* n) { return n ? std::ceil(n->measure(c, {b.w, b.h}).w) : 0.f; };
+        // Warnings and the sidebar control have reserved space. The device
+        // format gives way to the warning on very small windows.
+        float right = b.right() - 8;
+        if (auto* side = find("chrome.sidebar")) {
+            right -= 32;
+            place(side, right, 32);
+            right -= 12;
+        }
+        auto* warning = dynamic_cast<ui::Label*>(find("chrome.engine.problems"));
+        auto* audio = dynamic_cast<ui::Label*>(find("chrome.engine"));
+        const float warningWidth = warning && !warning->text().empty()
+                                       ? std::min(width(warning), std::max(0.f, b.w * 0.42f))
+                                       : 0.f;
+        const float deviceWidth =
+            audio && !audio->text().empty() && right - b.x > warningWidth + width(audio) + 295
+                ? width(audio)
+                : 0.f;
+        right -= deviceWidth;
+        place(audio, right, deviceWidth);
+        const float gap = deviceWidth && warningWidth ? 8.f : 0.f;
+        right -= gap;
+        place(find("chrome.engine.gap"), right, gap);
+        right -= warningWidth;
+        place(warning, right, warningWidth);
+        right -= 6;
+
+        float x = b.x + 8;
+        auto* brand = find("chrome.brand");
+        auto* more = find("chrome.more");
+        float required = 0;
+        for (const auto& n : children()) {
+            if (auto* tool = dynamic_cast<ToolButton*>(n.get())) {
+                tool->iconOnly =
+                    tool->icon != ui::Icon::None && (tool->id() != "tool.ui.actions" || b.w < 975);
+            } else if (n->id() == "chrome.gap") {
+                required += 17;
+                continue;
+            } else if (!dynamic_cast<MenuTitle*>(n.get()))
+                continue;
+            required += width(n.get()) + 1;
+        }
+        const bool masthead = c.theme().design() == ui::Design::Linen && b.w >= kMastheadThreshold;
+        const float brandWidth = masthead                                  ? kProjectColumn
+                                 : right - x > required + width(brand) + 6 ? width(brand)
+                                                                           : 32;
+        if (masthead) x = b.x;
+        place(brand, x, brandWidth, masthead ? 40 : 30);
+        x += brandWidth + (masthead ? 12 : 6);
+        const bool overflow = required > right - x;
+        bool hidden = false;
+        for (const auto& n : children()) {
+            const bool rule = n->id() == "chrome.gap";
+            if (!rule && !dynamic_cast<MenuTitle*>(n.get()) && !dynamic_cast<ToolButton*>(n.get()))
+                continue;
+            const float w = rule ? 16 : width(n.get());
+            hidden = hidden || x + w > right - (overflow ? 33 : 0);
+            place(n.get(), x, hidden ? 0 : w, rule ? 18 : 28);
+            if (!hidden) x += w + 1;
+        }
+        place(more, x, hidden ? 32 : 0);
+    }
+
+    void showOverflow(ui::Root& owner) {
+        const auto anchor = find("chrome.more")->bounds();
+        std::vector<ui::MenuItem> entries;
+        bool inTools = false;
+        for (const auto& n : children()) {
+            if (n->visible) continue;
+            if (auto* title = dynamic_cast<MenuTitle*>(n.get()))
+                entries.push_back(title->overflowItem(anchor));
+            if (auto* tool = dynamic_cast<ToolButton*>(n.get())) {
+                if (!inTools && !entries.empty()) entries.push_back({"", "", {}, true, true});
+                inTools = true;
+                entries.push_back({tool->valueText(), "", tool->onClick, tool->enabled});
+                entries.back().icon = tool->icon;
+            }
+        }
+        auto menu =
+            ui::makeMenu("chrome.more.items", std::move(entries), [&owner] { owner.closePopup(); });
+        owner.openPopup(std::move(menu), anchor);
+    }
+
     void paint(ui::Canvas& c) override {
-        c.fillRect(bounds(), c.theme().color("panel"));
-        c.fillRect({bounds().x, bounds().bottom() - 1, bounds().w, 1}, c.theme().color("rule"));
+        const auto b = bounds();
+        c.fillRect(b, c.theme().color("chrome"));
+        c.fillRect({b.x, b.bottom() - 1, b.w, 1}, c.theme().color("rule"));
     }
 };
 
@@ -144,8 +294,7 @@ ChromeLayout ChromeLayout::defaults() {
         {"View",
          {"ui.actions", "ui.mixer", "ui.routing", "ui.rack", "ui.music.scores", "ui.inspector",
           "ui.browser", "ui.history", "ui.sidebar", "-", "ui.view.chords", "ui.clips", "-",
-          "ui.theme.mode", "ui.theme.accent", "-", "ui.screenset.save", "ui.screenset.load",
-          "ui.screenset.delete"}},
+          "ui.theme", "-", "ui.screenset.save", "ui.screenset.load", "ui.screenset.delete"}},
         // Adding strips and templates only: a track's own edits are in its
         // right-click menu (track_menu.cpp), and no entry is in both.
         {"Track",
@@ -186,6 +335,7 @@ namespace {
 // a file gains it in View only.
 const std::set<std::string, std::less<>>& addedSinceKnown() {
     static const std::set<std::string, std::less<>> ids = {"ui.rack",
+                                                           "ui.theme",
                                                            "ui.music.scores",
                                                            "ui.music.instruments",
                                                            "ui.music.open_instrument",
@@ -268,13 +418,20 @@ Result<ChromeLayout> ChromeLayout::load(const std::filesystem::path& file) {
         if (!ids) return std::move(ids).error();
         l.toolbar = std::move(*ids);
     }
-    // The warm / ink palette switch became the accent colour picker: an
-    // older file keeps the entry where the user put it.
-    for (Menu& m : l.menus)
-        std::replace(m.items.begin(), m.items.end(), std::string("ui.theme.palette"),
-                     std::string("ui.theme.accent"));
-    std::replace(l.toolbar.begin(), l.toolbar.end(), std::string("ui.theme.palette"),
-                 std::string("ui.theme.accent"));
+    // A customized bar keeps one route to Appearance in the first position
+    // previously occupied by a theme command.
+    auto upgrade = [](std::vector<std::string>& ids) {
+        bool seen = false;
+        for (auto& id : ids) {
+            if (id == "ui.theme.palette" || id == "ui.theme.accent" || id == "ui.theme.mode")
+                id = "ui.theme";
+        }
+        std::erase_if(ids, [&](const std::string& id) {
+            return id == "ui.theme" && std::exchange(seen, true);
+        });
+    };
+    for (Menu& m : l.menus) upgrade(m.items);
+    upgrade(l.toolbar);
     // Defaults added since the file was saved take their default places.
     std::set<std::string, std::less<>> known;
     if (const json::Value* k = doc->find("known"); k && k->isArray()) {
@@ -379,6 +536,9 @@ void fillChrome(ui::Node& bar, ui::Root& root, AppActions& actions, const Chrome
                 const MenuSources& sources,
                 std::function<void(const std::string&, const ui::Rect&)> toolMenu,
                 ReadoutNodes* readout = nullptr) {
+    std::function<void()> choose;
+    if (actions.registry().find("ui.theme")) choose = [&actions] { actions.invoke("ui.theme"); };
+    bar.emplace<Brand>(std::move(choose));
     for (const ChromeLayout::Menu& menu : layout.menus) {
         auto items = menu.items;
         const auto found = sources.find(menu.title);
@@ -399,6 +559,7 @@ void fillChrome(ui::Node& bar, ui::Root& root, AppActions& actions, const Chrome
                 const std::string name = shortName(*a) + (a->prompts.empty() ? "" : "…");
                 entries.push_back(
                     {name, actions.keysFor(id), [&actions, id] { actions.invoke(id); }});
+                entries.back().icon = ui::actionIcon(id);
                 if (a->enabled) entries.back().enabled = a->enabled(actions.context());
                 if (a->checked) entries.back().checked = a->checked(actions.context());
             }
@@ -419,25 +580,24 @@ void fillChrome(ui::Node& bar, ui::Root& root, AppActions& actions, const Chrome
         if (toolMenu) context = [toolMenu, id](const ui::Rect& r) { toolMenu(id, r); };
         auto& b = bar.emplace<ToolButton>(
             "tool." + id, shortName(*a), [&actions, id] { actions.invoke(id); }, context);
-        b.layout.height = ui::SizeRule::fixed(26);
+        b.icon = ui::actionIcon(id);
         b.quiet = true;
         b.hint = {{}, id};  // the status line says the action's whole name and its keys
     }
+    auto& overflow = bar.emplace<ui::Button>(
+        "chrome.more", "More", [&bar, &root] { static_cast<ChromeBar&>(bar).showOverflow(root); });
+    overflow.quiet = overflow.iconOnly = true;
+    overflow.icon = ui::Icon::More;
+    overflow.hint.name = "More menus and actions";
     const bool sidebar = actions.registry().find("ui.sidebar") != nullptr;
-    if (sidebar || readout)
-        bar.emplace<ui::Node>("chrome.fill").layout.width = ui::SizeRule::fraction();
     // The engine readout, right-aligned before the Sidebar button: warnings
     // first, in the warning colour and only while there are any; then what
     // the device runs at, quiet.
     if (readout) {
-        readout->problems = &bar.emplace<ui::Label>("chrome.engine.problems", "", ui::Font::UiBold,
-                                                    "small", "meter-hot");
+        readout->problems = &bar.emplace<AudioReadout>("chrome.engine.problems", actions, true);
         readout->gap = &bar.emplace<ui::Node>("chrome.engine.gap");
         readout->gap->layout.width = ui::SizeRule::fixed(8);
-        readout->format =
-            &bar.emplace<ui::Label>("chrome.engine", "", ui::Font::Ui, "small", "ink-quiet");
-        if (sidebar)
-            bar.emplace<ui::Node>("chrome.engine.end").layout.width = ui::SizeRule::fixed(10);
+        readout->format = &bar.emplace<AudioReadout>("chrome.engine", actions, false);
     }
     // The side panel's toggle, at the bar's far right whatever the toolbar holds.
     if (sidebar) {
@@ -453,11 +613,8 @@ void fillChrome(ui::Node& bar, ui::Root& root, AppActions& actions, const Chrome
 
 std::unique_ptr<ui::Node> makeBar() {
     auto bar = std::make_unique<ChromeBar>("chrome");
-    bar->layout.dir = ui::Layout::Dir::Row;
-    bar->layout.height = ui::SizeRule::fixed(36);
-    bar->layout.padding = ui::Insets::xy(8, 4);
-    bar->layout.gap = 2;
-    bar->layout.align = ui::Layout::Align::Center;
+    bar->layout.height = ui::SizeRule::fixed(40);
+    bar->clipsChildren = true;
     return bar;
 }
 

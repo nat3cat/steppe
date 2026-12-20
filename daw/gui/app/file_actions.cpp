@@ -14,6 +14,7 @@
 #include "safe_load.h"
 #include "supple/gui/process.h"
 #include "supple/product.h"
+#include "supple/ui/dialog.h"
 #include "supple/ui/list.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
@@ -54,24 +55,25 @@ const SDL_DialogFileFilter kMidiFilter[] = {{"MIDI files", "mid;midi"}, {"All fi
 
 // The saved project templates: a click starts a new project from one, a right
 // click offers to delete it (`remove` is true when the file is gone).
-class TemplateList : public ui::List {
+class TemplateList : public ui::PopupRows {
   public:
     TemplateList(std::string id, ui::Root& root, std::vector<std::string> names,
                  std::function<void(const std::string&)> load,
                  std::function<bool(const std::string&)> remove)
-        : List(std::move(id)),
+        : PopupRows(std::move(id)),
           root_(root),
           names_(std::move(names)),
           load_(std::move(load)),
           remove_(std::move(remove)) {
-        rowHeight = 28;
-        layout.width = ui::SizeRule::fixed(360);
+        rowHeight = 34;
+        layout.width = ui::SizeRule::fraction();
         layout.height = ui::SizeRule::fixed(
             rowHeight * static_cast<float>(std::min<std::size_t>(names_.size(), 12)));
         setCount(names_.size());
         paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool) {
-            c.text({r.x + 8, r.y, r.w - 16, r.h}, names_[i], ui::Font::Ui, c.theme().type("small"),
-                   c.theme().color("ink"));
+            ui::drawIcon(c, ui::Icon::File, {r.x + 6, r.y, 20, r.h}, c.theme().color("accent"), 16);
+            c.text({r.x + 34, r.y, r.w - 44, r.h}, names_[i], ui::Font::UiBold,
+                   c.theme().type("small"), c.theme().color("ink"));
         };
         onActivate = [this](std::size_t i) {
             auto callback = load_;
@@ -81,6 +83,7 @@ class TemplateList : public ui::List {
         };
         onContext = [this](std::size_t i, ui::Point at) {
             ui::MenuItem item;
+            item.icon = ui::Icon::Trash;
             item.label = "Delete \"" + names_[i] + "\"";
             item.run = [this, i] {
                 if (!remove_(names_[i])) return;
@@ -95,16 +98,6 @@ class TemplateList : public ui::List {
                                          [this] { root_.closePopup(); }),
                             ui::Rect{at.x, at.y, 0, 0}, ui::Placement::Below);
         };
-    }
-    bool onPointer(const ui::PointerEvent& e) override {
-        if (e.type == ui::PointerEvent::Type::Up && e.button == 1 && selected()) {
-            if (bounds().contains(e.pos)) {
-                auto activate = onActivate;
-                activate(*selected());
-            }
-            return true;
-        }
-        return List::onPointer(e);
     }
 
   private:
@@ -283,27 +276,11 @@ void FileActions::showSaveWarnings(const std::string& command, const json::Value
     const json::Value* warnings = result.find("warnings");
     if (!warnings || !warnings->isArray() || warnings->asArray().empty()) return;
     std::string text;
-    int lines = 0;
     for (const auto& w : warnings->asArray())
-        if (const json::Value* m = w.find("message"); m && m->isString()) {
+        if (const json::Value* m = w.find("message"); m && m->isString())
             text += (text.empty() ? "" : "\n") + m->asString();
-            lines += 1 + static_cast<int>(m->asString().size() / 60);
-        }
     showError(command + ": " + text);
-    auto form = std::make_unique<ui::Node>("file.warning");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(460);
-    form->layout.height = ui::SizeRule::fixed(80 + 16 * std::min(lines, 12));
-    form->layout.padding = ui::Insets::all(14);
-    form->layout.gap = 10;
-    form->emplace<ui::Label>("file.warning.title", "Saved, but a plug-in's state could not be read",
-                             ui::Font::UiBold, "body");
-    form->emplace<ui::TextBlock>("file.warning.text", text, ui::Font::Ui, "small", "ink-quiet");
-    auto& row = form->emplace<ui::Node>("file.warning.buttons");
-    row.layout.dir = ui::Layout::Dir::Row;
-    row.layout.height = ui::SizeRule::fixed(28);
-    row.emplace<ui::Button>("file.warning.ok", "OK", [this] { root_.closePopup(); });
-    root_.openPopup(std::move(form), {}, ui::Placement::Center);
+    showNotice("file.warning", "Saved, but a plug-in's state could not be read", text);
 }
 
 namespace {
@@ -357,16 +334,11 @@ void FileActions::openRecovery() {
     const std::size_t projectRows = (newerAutosave ? 1 : 0) + (recordings > 0 ? 1 : 0);
     const bool nothing = sessions.empty() && projectRows == 0;
     const std::size_t shown = std::min(sessions.size(), kRecoveryRows);
-    auto form = std::make_unique<ui::Node>("file.recover");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(600);
-    form->layout.height = ui::SizeRule::fixed(static_cast<float>(
-        nothing ? 116 : 132 + 50 * (shown + projectRows) + (sessions.size() > shown ? 22 : 0)));
-    form->layout.padding = ui::Insets::all(14);
-    form->layout.gap = 10;
-    form->emplace<ui::Label>("file.recover.title", "Recover unsaved work", ui::Font::UiBold,
-                             "body");
-    form->emplace<ui::TextBlock>(
+    auto form = std::make_unique<ui::Dialog>("file.recover", ui::Icon::History,
+                                             "Recover unsaved work", 650);
+    auto& body = form->body();
+    body.layout.gap = 9;
+    body.emplace<ui::TextBlock>(
         "file.recover.text",
         nothing ? "Nothing to recover: every earlier unsaved project was saved or discarded."
                 : std::string(product::kName) +
@@ -376,16 +348,19 @@ void FileActions::openRecovery() {
     auto projectRow = [&](const std::string& id, const std::string& title,
                           const std::string& details, const std::string& action,
                           std::function<void()> run) {
-        auto& line = form->emplace<ui::Node>(id);
+        auto& line = body.emplace<ui::Node>(id);
         line.layout.dir = ui::Layout::Dir::Row;
-        line.layout.height = ui::SizeRule::fixed(40);
+        line.layout.height = ui::SizeRule::fixed(46);
+        line.layout.align = ui::Layout::Align::Center;
+        line.layout.padding = ui::Insets::xy(4, 3);
         line.layout.gap = 8;
         auto& text = line.emplace<ui::Node>(id + ".text");
         text.layout.dir = ui::Layout::Dir::Column;
         text.emplace<ui::Label>(id + ".title", title, ui::Font::UiBold, "small");
         text.emplace<ui::Label>(id + ".details", details, ui::Font::Ui, "caption", "ink-quiet");
         auto& button = line.emplace<ui::Button>(id + ".open", action, std::move(run));
-        button.layout.width = ui::SizeRule::fixed(164);
+        button.layout.width = ui::SizeRule::fixed(180);
+        button.icon = ui::Icon::History;
         button.layout.height = ui::SizeRule::fixed(28);
     };
     if (newerAutosave) {
@@ -427,9 +402,11 @@ void FileActions::openRecovery() {
             details += " · " + plural(takes, "recording", "recordings");
         details += " · " + size;
         const std::string row = "file.recover.session." + std::to_string(i);
-        auto& line = form->emplace<ui::Node>(row);
+        auto& line = body.emplace<ui::Node>(row);
         line.layout.dir = ui::Layout::Dir::Row;
-        line.layout.height = ui::SizeRule::fixed(40);
+        line.layout.height = ui::SizeRule::fixed(46);
+        line.layout.align = ui::Layout::Align::Center;
+        line.layout.padding = ui::Insets::xy(4, 3);
         line.layout.gap = 8;
         auto& text = line.emplace<ui::Node>(row + ".text");
         text.layout.dir = ui::Layout::Dir::Column;
@@ -438,23 +415,23 @@ void FileActions::openRecovery() {
         auto& recover =
             line.emplace<ui::Button>("file.recover.open." + std::to_string(i), "Recover",
                                      [this, session, title] { recoverSession(session, title); });
-        recover.layout.width = ui::SizeRule::fixed(84);
+        recover.icon = ui::Icon::History;
+        recover.layout.width = ui::SizeRule::fixed(106);
         recover.layout.height = ui::SizeRule::fixed(28);
         auto& remove = line.emplace<ui::Button>(
             "file.recover.delete." + std::to_string(i), "Delete",
             [this, session, title, size] { confirmDeleteSession(session, title, size); });
-        remove.layout.width = ui::SizeRule::fixed(72);
+        remove.symbol(ui::Icon::Trash);
+        remove.layout.width = ui::SizeRule::fixed(34);
         remove.layout.height = ui::SizeRule::fixed(28);
     }
     if (sessions.size() > shown)
-        form->emplace<ui::Label>("file.recover.more",
-                                 plural(static_cast<std::int64_t>(sessions.size() - shown),
-                                        "older one is", "older ones are") +
-                                     " not shown: recover or delete some of these to see them.",
-                                 ui::Font::Ui, "caption", "ink-quiet");
-    auto& buttons = form->emplace<ui::Node>("file.recover.buttons");
-    buttons.layout.dir = ui::Layout::Dir::Row;
-    buttons.layout.height = ui::SizeRule::fixed(28);
+        body.emplace<ui::Label>("file.recover.more",
+                                plural(static_cast<std::int64_t>(sessions.size() - shown),
+                                       "older one is", "older ones are") +
+                                    " not shown: recover or delete some of these to see them.",
+                                ui::Font::Ui, "caption", "ink-quiet");
+    auto& buttons = form->actions();
     buttons.emplace<ui::Node>("file.recover.space");
     auto& later = buttons.emplace<ui::Button>("file.recover.later", nothing ? "OK" : "Later",
                                               [this] { root_.closePopup(); });
@@ -569,56 +546,38 @@ void FileActions::recoverSession(const std::string& session, const std::string& 
 void FileActions::confirmDeleteSession(const std::string& session, const std::string& title,
                                        const std::string& size) {
     root_.closePopup();
-    auto form = std::make_unique<ui::Node>("file.recover.confirm");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(420);
-    form->layout.height = ui::SizeRule::fixed(130);
-    form->layout.padding = ui::Insets::all(14);
-    form->layout.gap = 10;
-    form->emplace<ui::Label>("file.recover.confirm.title", "Delete \"" + title + "\"?",
-                             ui::Font::UiBold, "body");
-    form->emplace<ui::TextBlock>(
+    auto form = std::make_unique<ui::Dialog>("file.recover.confirm", ui::Icon::Warning,
+                                             "Delete \"" + title + "\"?", 480);
+    form->body().emplace<ui::TextBlock>(
         "file.recover.confirm.text",
         "Its folder (" + size + "), recordings included, is deleted for good.", ui::Font::Ui,
         "small", "ink-quiet");
-    auto& row = form->emplace<ui::Node>("file.recover.confirm.buttons");
-    row.layout.dir = ui::Layout::Dir::Row;
-    row.layout.height = ui::SizeRule::fixed(28);
-    row.layout.gap = 8;
-    row.emplace<ui::Button>("file.recover.confirm.delete", "Delete", [this, session] {
+    auto& row = form->actions();
+    row.emplace<ui::Node>("file.recover.confirm.space");
+    row.emplace<ui::Button>("file.recover.confirm.cancel", "Cancel", [this] {
+        root_.closePopup();
+        openRecovery();
+    });
+    auto& erase = row.emplace<ui::Button>("file.recover.confirm.delete", "Delete", [this, session] {
         root_.closePopup();
         auto args = json::Value::object({{"session", session}});
         (void)exec("project.recoverable.delete", std::move(args));
         openRecovery();  // the rest, or that nothing is left
     });
-    row.emplace<ui::Button>("file.recover.confirm.cancel", "Cancel", [this] {
-        root_.closePopup();
-        openRecovery();
-    });
+    erase.icon = ui::Icon::Trash;
+    erase.setTextColor("armed");
     root_.openPopup(std::move(form), {}, ui::Placement::Center);
 }
 
 void FileActions::showNotice(const std::string& id, const std::string& title,
                              const std::string& text) {
-    int lines = 0;
-    std::size_t start = 0;
-    while (start <= text.size()) {
-        const auto end = std::min(text.find('\n', start), text.size());
-        lines += 1 + static_cast<int>((end - start) / 60);
-        start = end + 1;
-    }
-    auto form = std::make_unique<ui::Node>(id);
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(460);
-    form->layout.height = ui::SizeRule::fixed(static_cast<float>(80 + 16 * std::min(lines, 12)));
-    form->layout.padding = ui::Insets::all(14);
-    form->layout.gap = 10;
-    form->emplace<ui::Label>(id + ".title", title, ui::Font::UiBold, "body");
-    form->emplace<ui::TextBlock>(id + ".text", text, ui::Font::Ui, "small", "ink-quiet");
-    auto& row = form->emplace<ui::Node>(id + ".buttons");
-    row.layout.dir = ui::Layout::Dir::Row;
-    row.layout.height = ui::SizeRule::fixed(28);
-    row.emplace<ui::Button>(id + ".ok", "OK", [this] { root_.closePopup(); });
+    auto form = std::make_unique<ui::Dialog>(
+        id, id == "file.warning" ? ui::Icon::Warning : ui::Icon::Check, title, 540);
+    form->bodyLimit = 280;
+    form->body().emplace<ui::TextBlock>(id + ".text", text, ui::Font::Ui, "small", "ink");
+    auto& row = form->actions();
+    row.emplace<ui::Node>(id + ".space");
+    row.emplace<ui::Button>(id + ".ok", "OK", [this] { root_.closePopup(); }).primary = true;
     root_.openPopup(std::move(form), {}, ui::Placement::Center);
 }
 
@@ -830,14 +789,8 @@ void FileActions::openSaveTemplate(Template kind) {
         if (!track) return showError("Save track template: select a channel or buss first");
         title = "Save " + model::trackLabel(app_.head(), *track) + " as a track template";
     }
-    auto form = std::make_unique<ui::Node>(ids + ".save");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(420);
-    form->layout.height = ui::SizeRule::content();
-    form->layout.padding = ui::Insets::all(14);
-    form->layout.gap = 8;
-    form->emplace<ui::Label>(ids + ".title", title, ui::Font::UiBold, "body");
-    auto& row = form->emplace<ui::Node>(ids + ".row");
+    auto form = std::make_unique<ui::Dialog>(ids + ".save", ui::Icon::Save, title, 520);
+    auto& row = form->body().emplace<ui::Node>(ids + ".row");
     row.layout.dir = ui::Layout::Dir::Row;
     row.layout.height = ui::SizeRule::fixed(28);
     row.layout.gap = 8;
@@ -846,9 +799,11 @@ void FileActions::openSaveTemplate(Template kind) {
     name.onSubmit = [this, kind](const std::string& text) { saveTemplate(text, kind); };
     name.onCancel = [this] { root_.closePopup(); };
     row.emplace<ui::Button>(ids + ".commit", "Save",
-                            [this, kind, &name] { saveTemplate(name.text(), kind); });
+                            [this, kind, &name] { saveTemplate(name.text(), kind); })
+        .primary = true;
     row.emplace<ui::Button>(ids + ".cancel", "Cancel", [this] { root_.closePopup(); });
-    form->emplace<ui::Label>(ids + ".status", "", ui::Font::Ui, "small", "ink-quiet")
+    form->body()
+        .emplace<ui::Label>(ids + ".status", "", ui::Font::Ui, "small", "ink-quiet")
         .layout.height = ui::SizeRule::fixed(18);
     root_.openPopup(std::move(form), {}, ui::Placement::Center);
     root_.focus(&name);
@@ -891,23 +846,18 @@ void FileActions::openTemplateList(Template kind) {
     std::vector<std::string> names;
     for (const json::Value& t : (*listed)["templates"].asArray())
         names.push_back(t.find("name")->asString());
-    auto form = std::make_unique<ui::Node>(ids + "s");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(384);
-    form->layout.height = ui::SizeRule::content();
-    form->layout.padding = ui::Insets::all(12);
-    form->layout.gap = 8;
-    form->emplace<ui::Label>(ids + "s.title",
-                             track ? "Add track from template" : "Load project template",
-                             ui::Font::UiBold, "body");
+    auto form = std::make_unique<ui::Dialog>(
+        ids + "s", track ? ui::Icon::Track : ui::Icon::Folder,
+        track ? "Add track from template" : "Load project template", 468);
     if (names.empty())
-        form->emplace<ui::Label>(ids + "s.none",
-                                 track ? "No track templates yet: Track > Save as template… "
-                                         "saves the selected track."
-                                       : "No templates yet: File > Save template… saves one.",
-                                 ui::Font::Ui, "small", "ink-quiet");
+        form->body().emplace<ui::TextBlock>(
+            ids + "s.none",
+            track ? "No track templates yet: Track > Save as template… "
+                    "saves the selected track."
+                  : "No templates yet: File > Save template… saves one.",
+            ui::Font::Ui, "small", "ink-quiet");
     else
-        form->emplace<TemplateList>(
+        form->body().emplace<TemplateList>(
             ids + ".list", root_, std::move(names),
             [this, track](const std::string& name) {
                 if (track) return loadTrackTemplate(name);
@@ -919,8 +869,11 @@ void FileActions::openTemplateList(Template kind) {
                 return exec(command + ".delete", std::move(args)).ok();
             });
     if (form->find(ids + ".list"))
-        form->emplace<ui::Label>(ids + "s.hint", "Right-click a template to delete it.",
-                                 ui::Font::Ui, "caption", "ink-quiet");
+        form->body().emplace<ui::Label>(ids + "s.hint", "Right-click a template to delete it.",
+                                        ui::Font::Ui, "caption", "ink-quiet");
+    auto& footer = form->actions();
+    footer.emplace<ui::Node>(ids + ".space");
+    footer.emplace<ui::Button>(ids + ".close", "Close", [this] { root_.closePopup(); });
     root_.openPopup(std::move(form), {}, ui::Placement::Center);
 }
 
@@ -1074,46 +1027,40 @@ void FileActions::showDiscard(const std::string& what, std::function<void()> the
     }
     const std::string save = draft ? "Save project" : "Save";
     const std::string verb = what.substr(0, what.find_first_of(" ?"));
-    auto form = std::make_unique<ui::Node>("file.confirm");
-    form->layout.dir = ui::Layout::Dir::Column;
-    form->layout.width = ui::SizeRule::fixed(420);
-    form->layout.height =
-        ui::SizeRule::fixed((lost.empty() ? 130.0f : 160.0f) + (draft ? 56.0f : 0.0f));
-    form->layout.padding = ui::Insets::all(14);
-    form->layout.gap = 10;
-    form->emplace<ui::Label>("file.confirm.title", what, ui::Font::UiBold, "body");
-    form->emplace<ui::TextBlock>("file.confirm.text", text, ui::Font::Ui, "small", "ink-quiet");
-    auto& row = form->emplace<ui::Node>("file.confirm.buttons");
-    row.layout.dir = ui::Layout::Dir::Row;
-    row.layout.height = ui::SizeRule::fixed(28);
-    row.layout.gap = 8;
+    auto form = std::make_unique<ui::Dialog>("file.confirm", ui::Icon::Warning, what, 494);
+    form->body().emplace<ui::TextBlock>("file.confirm.text", text, ui::Font::Ui, "small", "ink");
+    auto& row = form->actions();
+    row.emplace<ui::Node>("file.confirm.space");
     // Each button copies what it needs first: closePopup destroys the button.
     if (unsaved)
-        row.emplace<ui::Button>("file.confirm.save", save, [this, request] {
-            auto keep = request;
-            root_.closePopup();
-            if (!revalidateDiscard(keep)) return;
-            if (app_.projectPath().empty()) {
-                // Save as first; continue after the dialog answers.
-                chooseSave([this, keep](auto paths) {
-                    if (!revalidateDiscard(keep)) return;
-                    saveAs(paths.front());
-                    if (!dirty() && revalidateDiscard(keep)) keep->then();
-                });
-                return;
-            }
-            if (exec("project.save", json::Value::object())) {
-                markSaved();
-                if (revalidateDiscard(keep)) keep->then();
-            }
-        });
+        row.emplace<ui::Button>("file.confirm.save", save,
+                                [this, request] {
+                                    auto keep = request;
+                                    root_.closePopup();
+                                    if (!revalidateDiscard(keep)) return;
+                                    if (app_.projectPath().empty()) {
+                                        // Save as first; continue after the dialog answers.
+                                        chooseSave([this, keep](auto paths) {
+                                            if (!revalidateDiscard(keep)) return;
+                                            saveAs(paths.front());
+                                            if (!dirty() && revalidateDiscard(keep)) keep->then();
+                                        });
+                                        return;
+                                    }
+                                    if (exec("project.save", json::Value::object())) {
+                                        markSaved();
+                                        if (revalidateDiscard(keep)) keep->then();
+                                    }
+                                })
+            .primary = true;
     row.emplace<ui::Button>("file.confirm.discard", unsaved ? std::string("Don't save") : verb,
                             [this, request] {
                                 auto keep = request;
                                 root_.closePopup();
                                 if (!revalidateDiscard(keep)) return;
                                 keep->then();
-                            });
+                            })
+        .setTextColor("armed");
     ui::Node* cancel = &row.emplace<ui::Button>("file.confirm.cancel", "Cancel", [this, request] {
         const auto generation = request->generation;
         root_.closePopup();

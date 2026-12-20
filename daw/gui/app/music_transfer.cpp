@@ -69,28 +69,34 @@ void MusicTransfer::mount(ui::Node& pages, ui::Node& draft) {
     page.visible = writing_;
     if (writing_) draft.visible = false;
     page.layout.dir = Dir::Column;
-    page.layout.padding = ui::Insets::all(16);
-    page.layout.gap = 8;
-    auto& header = row(page, "music.transfer.header", 32);
+    auto& header = page.emplace<ui::PanelBar>("music.transfer.header", 50);
+    header.layout.padding = ui::Insets::xy(15, 8);
+    auto& body = page.emplace<ui::Node>("music.transfer.body");
+    body.layout.dir = Dir::Column;
+    body.layout.padding = ui::Insets::xy(16, 10);
+    body.layout.gap = 6;
     auto& title =
-        header.emplace<ui::Label>("music.transfer.title", "Project instruments", ui::Font::UiBold);
+        header.emplace<ui::Heading>("music.transfer.title", ui::Icon::Piano, "Project instruments");
     title.layout.width = SizeRule::fraction();
-    w_.collect = &button(
-        header, "music.transfer.collect", "Collect for sharing", [this] { read(Mode::Collect); },
-        154);
-    w_.bring = &button(
-        header, "music.transfer.bring", "Bring into this studio", [this] { read(Mode::Bring); },
-        175);
+    w_.collect = &header.emplace<ui::TabButton>(
+        "music.transfer.collect", ui::Icon::Export, "Collect for sharing",
+        [this] { read(Mode::Collect); }, [this] { return collecting(); });
+    w_.bring = &header.emplace<ui::TabButton>(
+        "music.transfer.bring", ui::Icon::Import, "Bring into this studio",
+        [this] { read(Mode::Bring); }, [this] { return mode_ == Mode::Bring; });
     w_.refresh = &button(header, "music.transfer.refresh", "Refresh", [this] { read(mode_); }, 84);
     w_.back = &button(header, "music.transfer.back", "Back to draft", [this] { back(); }, 117);
-    w_.summary = &label(page, "music.transfer.summary", "");
+    w_.back->icon = ui::Icon::Previous;
+    w_.refresh->symbol(ui::Icon::Refresh);
+    w_.refresh->layout.width = SizeRule::fixed(32);
+    w_.summary = &label(body, "music.transfer.summary", "");
     w_.summary->layout.height = SizeRule::fixed(22);
 
-    w_.empty = &page.emplace<ui::Label>("music.transfer.empty", "", ui::Font::UiBold);
+    w_.empty = &body.emplace<ui::Label>("music.transfer.empty", "", ui::Font::UiBold);
     w_.empty->layout.height = SizeRule::fraction();
     w_.empty->align = ui::kCenter | ui::kMiddle;
     w_.empty->visible = false;
-    auto& list = page.emplace<CheckedList>("music.transfer.list", 52);
+    auto& list = body.emplace<CheckedList>("music.transfer.list", 52);
     w_.list = &list;
     list.layout.height = SizeRule::fraction();
     list.checkboxes = true;
@@ -100,16 +106,16 @@ void MusicTransfer::mount(ui::Node& pages, ui::Node& draft) {
     list.tick = [this](std::size_t i) { toggle(i); };
     list.onActivate = list.tick;
     list.onSelect = [this](std::size_t) { display(); };
-    w_.detail = &label(page, "music.transfer.detail", "", true);
+    w_.detail = &label(body, "music.transfer.detail", "", true);
     w_.detail->layout.height = SizeRule::fixed(21);
-    w_.folder = &label(page, "music.transfer.folder", "");
+    w_.folder = &label(body, "music.transfer.folder", "");
     w_.folder->layout.height = SizeRule::fixed(20);
-    w_.additional = &label(page, "music.transfer.additional", "");
+    w_.additional = &label(body, "music.transfer.additional", "");
     w_.additional->layout.height = SizeRule::fixed(20);
-    w_.notice = &label(page, "music.transfer.notice", "");
+    w_.notice = &label(body, "music.transfer.notice", "");
     w_.notice->layout.height = SizeRule::fixed(21);
 
-    auto& actions = row(page, "music.transfer.actions", 32);
+    auto& actions = page.emplace<ui::PanelBar>("music.transfer.actions", 50);
     w_.all = &button(actions, "music.transfer.all", "Select all", [this] { select(true); }, 90);
     w_.clear = &button(actions, "music.transfer.clear", "Clear", [this] { select(false); }, 64);
     actions.emplace<ui::Node>("music.transfer.gap").layout.width = SizeRule::fraction();
@@ -122,7 +128,8 @@ void MusicTransfer::mount(ui::Node& pages, ui::Node& draft) {
     w_.recordings->textSize = "small";
     w_.cancel = &button(actions, "music.transfer.cancel", "Cancel", [this] { cancel(); }, 110);
     w_.write = &button(actions, "music.transfer.write", "Collect", [this] { write(); }, 168);
-    w_.write->setTextColor("accent");
+    w_.write->primary = true;
+    w_.write->icon = ui::Icon::Check;
     if (writing_) {
         list.setCount(rows_.size());
         if (!rows_.empty()) list.select(0);
@@ -531,8 +538,8 @@ void MusicTransfer::display() {
     }
     w_.back->setText(editor_.history_.clean() || editor_.draft_.dirty ? "Back to draft" : "Close");
     for (auto* control : {w_.back, w_.refresh, w_.collect, w_.bring}) enable(*control, !writing_);
-    w_.collect->setTextColor(collect ? "accent" : "");
-    w_.bring->setTextColor(mode_ == Mode::Bring ? "accent" : "");
+    w_.collect->invalidate();
+    w_.bring->invalidate();
     const bool canChoose = !writing_ && !written_ && current();
     enable(*w_.all, canChoose && eligible > 0);
     enable(*w_.clear, canChoose && chosen > 0);

@@ -95,6 +95,10 @@ bool Node::visibleInTree() const {
 Size Node::measure(const Canvas& canvas, Size available) {
     if (layout.dir == Layout::Dir::None) return {0, 0};
     const bool row = layout.dir == Layout::Dir::Row;
+    // Children that wrap text need the same inner width at measurement
+    // as at arrangement, including in a scroll view's content column.
+    available.w = std::max(0.f, available.w - layout.padding.left - layout.padding.right);
+    available.h = std::max(0.f, available.h - layout.padding.top - layout.padding.bottom);
     float main = 0, cross = 0;
     int shown = 0;
     for (const auto& c : children_) {

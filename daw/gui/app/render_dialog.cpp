@@ -21,6 +21,7 @@
 
 #include "supple/json/write.h"
 #include "supple/ui/controls.h"
+#include "supple/ui/dialog.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
@@ -28,6 +29,7 @@
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
 #include "supple/views/object_name.h"
+#include "supple/views/track_layout.h"
 
 namespace supple::gui {
 namespace {
@@ -184,7 +186,192 @@ std::string notHeardWord(const std::string& reason, engine::EngineApp::CaptureEn
     return words;
 }
 
-ui::Node& row(ui::Node& parent, const std::string& id, float height = 26) {
+// Measure the time selection and both of its readouts with the same map.
+struct RenderSpan {
+    double first, last, startSec, endSec;
+    std::string duration() const {
+        return "Length " + compact(std::max(0., last - first)) + " beats · " +
+               timeText(std::max(0., endSec - startSec));
+    }
+};
+
+RenderSpan renderSpan(const engine::EngineApp& app, const json::Value& settings) {
+    const auto& s = app.head();
+    const auto& loop = app.loop();
+    const auto bounds = text(settings.find("bounds"), "project");
+    double first = 0, last = 0;
+    if (bounds == "loop" && loop.end > loop.start) {
+        first = s.timeMap->beatAt(loop.start);
+        last = s.timeMap->beatAt(loop.end);
+    } else if (bounds == "custom") {
+        first = num(settings.find("start_beat"), 0);
+        last = settings.find("end_beat") ? num(settings.find("end_beat")) : model::lastItemBeat(s);
+    } else
+        last = model::lastItemBeat(s);
+    return {first, last, s.timeMap->secondsAt(first), s.timeMap->secondsAt(last)};
+}
+
+// A time-accurate miniature of the arrangement. Keep this out of the
+// performance and region paths, where the files have different timelines.
+// Coalescing spans in pixel space keeps the draw count bounded at any zoom.
+class RangeStrip : public ui::Node {
+  public:
+    RangeStrip(const model::Session& s, double start, double end)
+        : Node("render.overview"), first_(start), last_(end) {
+        layout.height = ui::SizeRule::fixed(72);
+        std::map<model::Id, std::vector<Span>> tracks;
+        for (const auto& e : s.items) {
+            const auto& item = *e.value;
+            auto extent = model::itemSpan(s, item);
+            tracks[item.track].push_back({extent.startSec, extent.endSec});
+            project_ = std::max(project_, extent.endSec);
+        }
+        for (const auto id : views::stripOrder(s)) {
+            auto track = tracks.find(id);
+            if (track == tracks.end()) continue;
+            auto& spans = track->second;
+            std::sort(spans.begin(), spans.end(),
+                      [](const Span& a, const Span& b) { return a.start < b.start; });
+            lanes_.push_back({s.tracks.find(id)->color, std::move(spans)});
+        }
+        visible = !lanes_.empty();
+    }
+    void setRange(double first, double last, bool current) {
+        const bool show = current && !lanes_.empty();
+        if (show == visible && first_ == first && last_ == last) return;
+        first_ = first;
+        last_ = last;
+        if (show != visible) {
+            visible = show;
+            relayout();
+        }
+        invalidate();
+    }
+    void paint(ui::Canvas& c) override {
+        const auto b = bounds().inset(2);
+        if (b.empty() || lanes_.empty()) return;
+        const auto& t = c.theme();
+        const auto scale = std::max({0.001, project_, last_, first_});
+        const auto x = [&](double sec) {
+            return b.x + static_cast<float>(std::clamp(sec / scale, 0., 1.)) * b.w;
+        };
+        const auto pitch = (b.h - 10) / static_cast<float>(lanes_.size());
+        c.fillRound(b, t.radius("s"), t.color("field"));
+        c.save();
+        c.clip(b);
+        for (std::size_t i = 0; i < lanes_.size(); ++i) {
+            const auto& row = lanes_[i];
+            const float y = b.y + 5 + pitch * static_cast<float>(i);
+            const auto tint = t.trackColor(row.colour).value_or(t.color("channel"));
+            float left = 0, right = 0;
+            auto flush = [&] {
+                if (right > left)
+                    c.fillRound(
+                        {left, y, std::max(1.f, right - left - 1), std::max(1.f, pitch - 1.5f)},
+                        std::max(0.f, std::min(1.5f, (pitch - 2) / 2)), tint);
+            };
+            for (const auto& span : row.spans) {
+                const auto start = x(span.start);
+                if (start > right + 1 || (start >= right && right - left >= 2)) {
+                    flush();
+                    left = start;
+                }
+                if (right == 0) left = start;
+                right = std::max(right, x(span.end));
+            }
+            flush();
+        }
+        const auto a = x(first_), z = x(last_);
+        const auto dim = t.color("ground").withAlpha(0.8f);
+        c.fillRect({b.x, b.y, a - b.x, b.h}, dim);
+        c.fillRect({z, b.y, b.right() - z, b.h}, dim);
+        c.restore();
+        if (z > a) {
+            c.strokeRound({a, b.y, z - a, b.h}, t.radius("s"), t.color("accent"), 1.3f);
+            c.fillRect({a, b.y, 5, 3}, t.color("accent"));
+            c.fillRect({z - 5, b.y, 5, 3}, t.color("accent"));
+        }
+    }
+
+  private:
+    struct Span {
+        double start, end;
+    };
+    struct Lane {
+        std::string colour;
+        std::vector<Span> spans;
+    };
+    std::vector<Lane> lanes_;
+    double project_ = 0, first_, last_;
+};
+
+// Keep one scroll position, traversal order and set of live controls at
+// both sizes. When there is room the two groups share a baseline.
+class RenderColumns : public ui::Node {
+  public:
+    RenderColumns() : Node("render.columns") {
+        layout.height = ui::SizeRule::content();
+        for (const auto* key : {"render.selection", "render.encoding"}) {
+            auto& side = emplace<ui::Node>(key);
+            side.layout.dir = ui::Layout::Dir::Column;
+            side.layout.gap = 6;
+            side.layout.padding = ui::Insets::xy(17, 6);
+        }
+    }
+    ui::Size measure(const ui::Canvas& c, ui::Size available) override {
+        auto width = columnWidth(available.w);
+        const auto a = children()[0]->measure(c, {width, available.h});
+        const auto b = children()[1]->measure(c, {width, available.h});
+        return {available.w, wide(available.w) ? std::max(a.h, b.h) : a.h + b.h};
+    }
+    void arrange(const ui::Canvas& c, const ui::Rect& b) override {
+        setBounds(b);
+        auto& first = *children()[0];
+        auto& second = *children()[1];
+        if (wide(b.w)) {
+            const float width = columnWidth(b.w);
+            first.arrange(c, {b.x, b.y, width, b.h});
+            second.arrange(c, {b.x + width + 1, b.y, width, b.h});
+        } else {
+            const float h = first.measure(c, {b.w, b.h}).h;
+            first.arrange(c, {b.x, b.y, b.w, h});
+            second.arrange(c, {b.x, b.y + h, b.w, std::max(0.f, b.h - h)});
+        }
+    }
+    void paint(ui::Canvas& c) override {
+        const auto b = bounds();
+        if (wide(b.w))
+            c.fillRect({b.x + columnWidth(b.w), b.y + 10, 1, b.h - 20}, c.theme().color("rule"));
+    }
+
+  private:
+    static bool wide(float width) { return width >= 1160; }
+    static float columnWidth(float width) {
+        return wide(width) ? std::floor((width - 1) / 2) : width;
+    }
+};
+
+// The preview and the last job's files keep separate scroll positions.
+class FileReview : public ui::Node {
+  public:
+    FileReview() : Node("render.review") {
+        layout.dir = ui::Layout::Dir::Row;
+        layout.height = ui::SizeRule::fixed(92);
+        layout.gap = 22;
+        layout.padding = ui::Insets::xy(16, 5);
+    }
+    void arrange(const ui::Canvas& c, const ui::Rect& r) override {
+        auto* last = find("render.results");
+        children()[1]->visible = last && !last->valueText().empty();
+        Node::arrange(c, r);
+    }
+    void paint(ui::Canvas& c) override {
+        const auto b = bounds();
+        c.fillRect(b, c.theme().color("field"));
+        c.fillRect({b.x, b.y, b.w, 1}, c.theme().color("rule"));
+    }
+};
+ui::Node& row(ui::Node& parent, const std::string& id, float height = 30) {
     auto& r = parent.emplace<ui::Node>(id);
     r.layout.dir = ui::Layout::Dir::Row;
     r.layout.height = ui::SizeRule::fixed(height);
@@ -192,6 +379,34 @@ ui::Node& row(ui::Node& parent, const std::string& id, float height = 26) {
     r.layout.align = ui::Layout::Align::Center;
     return r;
 }
+// Keep a label and its value together when a setting shares a line
+// with another group. The scroll view measures before it lays out.
+class SettingPair : public ui::Node {
+  public:
+    SettingPair(const std::string& key, float firstWidth)
+        : Node(key),
+          first(row(*this, key + ".first")),
+          second(row(*this, key + ".second")),
+          firstWidth_(firstWidth) {
+        layout.height = ui::SizeRule::content();
+    }
+    ui::Size measure(const ui::Canvas&, ui::Size room) override {
+        return {room.w, room.w < 550 ? 66.f : 30.f};
+    }
+    void arrange(const ui::Canvas& c, const ui::Rect& b) override {
+        setBounds(b);
+        const bool stack = b.w < 550;
+        first.arrange(c, {b.x, b.y, stack ? b.w : firstWidth_, 30});
+        const float dx = stack ? 0 : firstWidth_ + 6;
+        second.arrange(c, {b.x + dx, b.y + (stack ? 36.f : 0.f), b.w - dx, 30});
+    }
+    ui::Node& first;
+    ui::Node& second;
+
+  private:
+    float firstWidth_;
+};
+
 ui::Label& caption(ui::Node& parent, const std::string& id, const std::string& label,
                    float width = 110) {
     auto& l = parent.emplace<ui::Label>(id, label, ui::Font::Ui, "caption", "ink-quiet");
@@ -199,9 +414,13 @@ ui::Label& caption(ui::Node& parent, const std::string& id, const std::string& l
     return l;
 }
 ui::Label& heading(ui::Node& parent, const std::string& id, const std::string& label) {
-    auto& l = parent.emplace<ui::Label>(id, label, ui::Font::UiBold, "small", "ink");
-    l.layout.height = ui::SizeRule::fixed(22);
-    return l;
+    auto icon = id == "render.h.source"   ? ui::Icon::Track
+                : id == "render.h.range"  ? ui::Icon::Clock
+                : id == "render.h.output" ? ui::Icon::Folder
+                : id == "render.h.format" ? ui::Icon::Audio
+                : id == "render.h.after"  ? ui::Icon::Check
+                                          : ui::Icon::None;
+    return parent.emplace<ui::Section>(id, label, icon);
 }
 }  // namespace
 
@@ -728,18 +947,15 @@ std::unique_ptr<ui::Node> RenderDialog::buildPage() {
     auto page = std::make_unique<ui::Node>("render");
     page_ = page.get();
     page->layout.dir = ui::Layout::Dir::Column;
-    page->layout.width = ui::SizeRule::fixed(800);
-    page->layout.height = ui::SizeRule::fixed(820);
-    page->layout.maxHeight = 820;
-    page->layout.padding = ui::Insets::all(12);
-    page->layout.gap = 6;
+    page->layout.width = ui::SizeRule::fixed(1210);
+    page->layout.height = ui::SizeRule::fixed(706);
+    page->layout.gap = 3;
     buildHeader(*page);
     scroll_ = &page->emplace<ui::ScrollView>("render.scroll");
     scroll_->layout.height = ui::SizeRule::fraction();
     body_ = &scroll_->content();
     body_->layout.dir = ui::Layout::Dir::Column;
-    body_->layout.gap = 4;
-    body_->layout.padding = ui::Insets{0, 0, 14, 0};
+    body_->layout.gap = 0;
     buildFooter(*page);
     rebuild();
     return page;
@@ -753,14 +969,17 @@ void RenderDialog::rebuild() {
     patternField_ = nullptr;
     folder_ = nullptr;
     asHeard_ = nullptr;  // only Last capture builds it again
-    buildSource(*body_);
-    buildRange(*body_);
-    buildOutput(*body_);
-    buildFormat(*body_);
-    buildLoudness(*body_);
-    buildProcessing(*body_);
-    buildMetadata(*body_);
-    buildAfter(*body_);
+    auto& columns = body_->emplace<RenderColumns>();
+    auto& selection = *columns.children()[0];
+    auto& encoding = *columns.children()[1];
+    buildSource(selection);
+    buildRange(selection);
+    buildOutput(selection);
+    buildFormat(encoding);
+    buildLoudness(encoding);
+    buildProcessing(encoding);
+    buildMetadata(encoding);
+    buildAfter(encoding);
     showFolder();
     refreshQueueButton();
     root_.relayout();
@@ -769,17 +988,19 @@ void RenderDialog::rebuild() {
 }
 
 void RenderDialog::buildHeader(ui::Node& page) {
-    auto& header = row(page, "render.header", 30);
-    header.emplace<ui::Label>("render.title", "Render", ui::Font::UiBold, "title");
+    auto& header = page.emplace<ui::PanelBar>("render.header", 48);
+    header.layout.padding = ui::Insets::xy(16, 7);
+    header.emplace<ui::Heading>("render.title", ui::Icon::Export, "Render");
     auto& gap = header.emplace<ui::Node>("render.header.gap");
-    gap.layout.width = ui::SizeRule::fraction();
-    caption(header, "render.preset.label", "Preset", 44);
+    header.showFrom(caption(header, "render.preset.label", "Preset", 44), 700);
     // A list that is refused (the render default cannot be read) offers "—"
     // only; at open, render.settings and the preview say why.
     std::optional<Error> refused;
     auto& preset =
         header.emplace<ui::Dropdown>("render.preset", presetChoices(refused), presetName_);
-    preset.layout.width = ui::SizeRule::fixed(250);
+    preset.layout.width = ui::SizeRule::fraction(2);
+    preset.layout.maxWidth = 440;
+    gap.layout.width = ui::SizeRule::fraction(2);
     preset.onChange = [this](const std::string& name) {
         if (name.empty()) {
             // "—": no preset in use, so Delete preset has nothing to delete.
@@ -795,16 +1016,22 @@ void RenderDialog::buildHeader(ui::Node& page) {
             refreshPresets();
         }
     };
-    header.emplace<ui::Button>("render.preset.save", "Save preset…", [this] { openPresetName(); });
-    header.emplace<ui::Button>("render.preset.delete", "Delete preset", [this] {
-        if (presetName_.empty()) return;
-        if (auto deleted = deletePreset(presetName_); !deleted) {
-            showRefusal(
-                refusalWords(deleted.error(), "The preset could not be deleted.", Action::Preset));
-            refreshPresets();
-        }
-    });
-    header.emplace<ui::Button>("render.close", "Close", [this] { close(); });
+    header.emplace<ui::Button>("render.preset.save", "Save preset…", [this] { openPresetName(); })
+        .icon = ui::Icon::Save;
+    header
+        .emplace<ui::Button>(
+            "render.preset.delete", "Delete preset",
+            [this] {
+                if (presetName_.empty()) return;
+                if (auto deleted = deletePreset(presetName_); !deleted) {
+                    showRefusal(refusalWords(deleted.error(), "The preset could not be deleted.",
+                                             Action::Preset));
+                    refreshPresets();
+                }
+            })
+        .symbol(ui::Icon::Trash);
+    header.emplace<ui::Button>("render.close", "Close", [this] { close(); })
+        .symbol(ui::Icon::Close);
 }
 
 std::vector<ui::Choice> RenderDialog::presetChoices(std::optional<Error>& refused) const {
@@ -852,7 +1079,8 @@ void RenderDialog::refreshPresets() {
 
 void RenderDialog::buildSource(ui::Node& body) {
     heading(body, "render.h.source", "Source");
-    auto& sources = row(body, "render.sources");
+    auto& sourceLine = body.emplace<SettingPair>("render.sources", 306);
+    auto& sources = sourceLine.first;
     const Source current = source();
     for (const auto& [s, id, label] :
          {std::tuple{Source::Master, "render.src.master", "Master mix"},
@@ -861,6 +1089,8 @@ void RenderDialog::buildSource(ui::Node& body) {
         auto& t = sources.emplace<ui::Toggle>(id, label, "accent",
                                               [this, src = s](bool) { setSource(src); });
         t.layout.width = ui::SizeRule::fixed(96);
+        t.layout.height = ui::SizeRule::fixed(28);
+        t.textSize = "small";
         t.setOn(current == s);
         // A performance renders its own range: Regions render the arrangement.
         if (s == Source::Regions && plays_ != Plays::Arrangement) {
@@ -868,13 +1098,12 @@ void RenderDialog::buildSource(ui::Node& body) {
             t.hint = {"A performance renders its own range", {}};
         }
     }
-    auto& gap = sources.emplace<ui::Node>("render.sources.gap");
-    gap.layout.width = ui::SizeRule::fixed(20);
-    caption(sources, "render.version.label", "Version", 50);
+    auto& versionGroup = sourceLine.second;
+    caption(versionGroup, "render.version.label", "Version", 50);
     if (performance() && plays_ == Plays::Capture) {
         // Last capture renders on the version it played on (engine.md §3.1).
         const auto capture = app_.launchCapture();
-        sources.emplace<ui::Label>(
+        versionGroup.emplace<ui::Label>(
             "render.version.played",
             capture ? "As played (v" + std::to_string(capture->capture.version) + ")"
                     : std::string("As played"),
@@ -887,8 +1116,9 @@ void RenderDialog::buildSource(ui::Node& body) {
         if (versionChoice_.starts_with("version:"))
             versions.push_back({versionChoice_, "Version " + versionChoice_.substr(8)});
         versions.push_back({"earlier", "Earlier version…"});
-        auto& version = sources.emplace<ui::Dropdown>("render.version", versions, versionChoice_);
-        version.layout.width = ui::SizeRule::fixed(170);
+        auto& version =
+            versionGroup.emplace<ui::Dropdown>("render.version", versions, versionChoice_);
+        version.layout.width = ui::SizeRule::fraction();
         version.onChange = [this](const std::string& v) {
             if (v == "earlier") {
                 chooseVersion();
@@ -911,6 +1141,8 @@ void RenderDialog::buildSource(ui::Node& body) {
         auto& t = plays.emplace<ui::Toggle>(id, label, "accent",
                                             [this, play = p](bool) { setPlays(play); });
         t.layout.width = ui::SizeRule::fixed(96);
+        t.layout.height = ui::SizeRule::fixed(28);
+        t.textSize = "small";
         // Regions render the arrangement: it is what is lit (plays_ is kept
         // for when Master mix or Stems comes back).
         t.setOn(current == Source::Regions ? p == Plays::Arrangement : plays_ == p);
@@ -979,7 +1211,8 @@ void RenderDialog::buildSource(ui::Node& body) {
             }
             set("stems", std::move(st));
         };
-        auto& opts = row(body, "render.stems.row");
+        auto& settings = body.emplace<SettingPair>("render.stems.row", 362);
+        auto& opts = settings.first;
         caption(opts, "render.mode.label", "Mode", 50);
         auto& mode = opts.emplace<ui::Dropdown>(
             "render.mode",
@@ -995,8 +1228,8 @@ void RenderDialog::buildSource(ui::Node& body) {
             text(stems.find("tap"), "post_fader"));
         tap.quiet = mode.quiet;
         tap.onChange = [this](const std::string& v) { setField("render.tap", v); };
-        auto& silent = opts.emplace<ui::Checkbox>("render.skip_silent", "Skip silent stems",
-                                                  flag(stems.find("skip_silent")));
+        auto& silent = settings.second.emplace<ui::Checkbox>(
+            "render.skip_silent", "Skip silent stems", flag(stems.find("skip_silent")));
         silent.onToggle = [this](bool skip) {
             json::Value st = settings_["stems"];
             st["skip_silent"] = skip;
@@ -1029,7 +1262,8 @@ void RenderDialog::buildSource(ui::Node& body) {
                                          : compact(num(settings_.find("handles_s"))));
         handles.layout.width = ui::SizeRule::fixed(90);
         handles.onChange = [this](const std::string& t) { setField("render.handles", t); };
-        opts.emplace<ui::Button>("render.matrix", "Matrix\u2026", [this] { openMatrix(); });
+        opts.emplace<ui::Button>("render.matrix", "Matrix…", [this] { openMatrix(); }).icon =
+            ui::Icon::Grid;
         std::size_t cells = 0;
         if (const auto* matrix = settings_.find("matrix"); matrix && matrix->isObject())
             for (const auto& row : matrix->asObject()) cells += row.value.size();
@@ -1037,17 +1271,20 @@ void RenderDialog::buildSource(ui::Node& body) {
                                 cells ? std::to_string(cells) +
                                             (cells == 1 ? " track chosen" : " tracks chosen") +
                                             " in the matrix"
-                                      : "Matrix: each region renders the master mix",
-                                ui::Font::Ui, "caption", "ink-quiet");
+                                      : "Each region renders the master mix",
+                                ui::Font::Ui, "caption", "ink-quiet")
+            .layout.width = ui::SizeRule::fraction();
     }
 }
 
 void RenderDialog::buildRange(ui::Node& body) {
     heading(body, "render.h.range", "Range");
+    std::string duration;
     if (performance())
         buildPerformanceRange(body);
     else {
-        auto& r = row(body, "render.range.row");
+        auto& rangeAndTimes = body.emplace<SettingPair>("render.range.row", 132);
+        auto& r = rangeAndTimes.second;
         const std::string bounds = text(settings_.find("bounds"), "project");
         // The time selection is the loop range drawn on the ruler, whether or not
         // looping is on (bounds "loop").
@@ -1055,19 +1292,15 @@ void RenderDialog::buildRange(ui::Node& body) {
         std::vector<Choice> choices{{"project", "Entire project"},
                                     {"loop", "Time selection", loop.end > loop.start},
                                     {"custom", "Custom"}};
-        auto& range = r.emplace<ui::Dropdown>("render.range", choices, bounds);
-        range.layout.width = ui::SizeRule::fixed(150);
+        auto& range = rangeAndTimes.first.emplace<ui::Dropdown>("render.range", choices, bounds);
+        range.layout.width = ui::SizeRule::fixed(132);
         range.quiet = fromDefault("bounds");
         range.onChange = [this](const std::string& v) { set("bounds", v, true); };
         const model::Session& s = app_.head();
-        double first = 0, last = model::lastItemBeat(s);
-        if (bounds == "loop" && loop.end > loop.start) {
-            first = s.timeMap->beatAt(loop.start);
-            last = s.timeMap->beatAt(loop.end);
-        } else if (bounds == "custom") {
-            first = num(settings_.find("start_beat"), 0);
-            last = num(settings_.find("end_beat"), last);
-        }
+        const auto span = renderSpan(app_, settings_);
+        const auto first = span.first, last = span.last;
+        if (source() != Source::Regions && versionChoice_ == "current")
+            body.emplace<RangeStrip>(s, span.startSec, span.endSec);
         // In the ruler's format: bars and beats in the field (the transport's
         // "3.1.000", typed back the same way), the time beside it.
         const bool custom = bounds == "custom";
@@ -1077,19 +1310,14 @@ void RenderDialog::buildRange(ui::Node& body) {
             const std::string bars = inspectorBarsText(value, *s.timeMap);
             auto& field = r.emplace<ui::TextField>(
                 id, raw_.count(id) ? raw_[id] : (custom ? bars : std::string()), bars);
-            field.layout.width = ui::SizeRule::fixed(72);
+            field.layout.width = ui::SizeRule::fixed(88);
             field.enabled = custom;
             field.onChange = [this, field = std::string(id)](const std::string& t) {
                 setField(field, t);
             };
             caption(r, std::string(id) + ".time", timeText(s.timeMap->secondsAt(value)), 64);
         }
-        char beats[32];
-        std::snprintf(beats, sizeof beats, "%g", std::max(0.0, last - first));
-        const std::string length =
-            std::string("Length ") + beats + " beats \u00b7 " +
-            timeText(std::max(0.0, s.timeMap->secondsAt(last) - s.timeMap->secondsAt(first)));
-        r.emplace<ui::Label>("render.length", length, ui::Font::Ui, "caption", "ink-quiet");
+        duration = span.duration();
     }
     auto& tail = row(body, "render.tail.row");
     const double tailS = num(settings_.find("tail_s"));
@@ -1108,6 +1336,12 @@ void RenderDialog::buildRange(ui::Node& body) {
     const json::Value& trim = member("trim");
     auto& cut = tail.emplace<ui::Checkbox>("render.trim.end", "Cut silence at the end",
                                            flag(trim.find("end")));
+    if (!duration.empty()) {
+        auto& length = tail.emplace<ui::Label>("render.length", duration, ui::Font::Ui, "caption",
+                                               "ink-quiet");
+        length.align = ui::kRight | ui::kMiddle;
+        length.layout.width = ui::SizeRule::fraction();
+    }
     cut.onToggle = [this](bool v) {
         json::Value t = settings_["trim"];
         t["end"] = v;
@@ -1183,15 +1417,20 @@ void RenderDialog::buildFormat(ui::Node& body) {
                                                tab_ = i;
                                                rebuild();
                                            });
-        t.layout.width = ui::SizeRule::fixed(170);
+        t.layout.width = outputs.size() <= 2 ? ui::SizeRule::fixed(132) : ui::SizeRule::fraction();
+        t.layout.height = ui::SizeRule::fixed(29);
+        t.tab = true;
         t.setOn(i == tab_);
         if (i > 0)
-            tabs.emplace<ui::Button>("render.tab.remove." + std::to_string(i), "Remove", [this, i] {
-                settings_["outputs"].asArray().erase(settings_["outputs"].asArray().begin() +
-                                                     static_cast<std::ptrdiff_t>(i));
-                tab_ = 0;
-                set("outputs", settings_["outputs"], true);
-            });
+            tabs.emplace<ui::Button>("render.tab.remove." + std::to_string(i), "Remove",
+                                     [this, i] {
+                                         settings_["outputs"].asArray().erase(
+                                             settings_["outputs"].asArray().begin() +
+                                             static_cast<std::ptrdiff_t>(i));
+                                         tab_ = 0;
+                                         set("outputs", settings_["outputs"], true);
+                                     })
+                .symbol(ui::Icon::Close);
     }
     if (outputs.size() < 4)
         tabs.emplace<ui::Button>("render.tab.add", "+ Output", [this] {
@@ -1231,7 +1470,8 @@ void RenderDialog::buildFormat(ui::Node& body) {
             };
         }
     }
-    auto& rateRow = row(body, "render.rate.row");
+    auto& ratesAndChannels = body.emplace<SettingPair>("render.rate.row", 246);
+    auto& rateRow = ratesAndChannels.first;
     caption(rateRow, "render.sample_rate.label", "Sample rate", 70);
     const std::int64_t projectRate = static_cast<std::int64_t>(app_.head().project->sampleRate);
     std::vector<Choice> rates;
@@ -1248,14 +1488,15 @@ void RenderDialog::buildFormat(ui::Node& body) {
             "Project (" + std::to_string(projectRate) + ")");
         rate.layout.width = ui::SizeRule::fixed(170);
         rate.onChange = [this](const std::string& t) { setField("render.sample_rate", t); };
-        caption(rateRow, "render.channels.label", "Channels", 56);
+        caption(ratesAndChannels.second, "render.channels.label", "Channels", 56);
         const json::Value* ch = settings_.find("channels");
         const std::string channels = ch && ch->isString()                       ? "track"
                                      : ch && ch->isNumber() && ch->asInt() == 1 ? "1"
                                                                                 : "2";
         std::vector<Choice> widths{{"2", "Stereo"}, {"1", "Mono"}};
         if (source() == Source::Stems) widths.push_back({"track", "Mono tracks as mono"});
-        auto& c = rateRow.emplace<ui::Dropdown>("render.channels", widths, channels);
+        auto& c =
+            ratesAndChannels.second.emplace<ui::Dropdown>("render.channels", widths, channels);
         c.quiet = fromDefault("channels");
         c.onChange = [this](const std::string& v) { setField("render.channels", v); };
     } else {
@@ -1267,9 +1508,9 @@ void RenderDialog::buildFormat(ui::Node& body) {
             "Same as primary");
         rate.layout.width = ui::SizeRule::fixed(140);
         rate.onChange = [this](const std::string& t) { setField("render.output_rate", t); };
-        caption(rateRow, "render.suffix.label", "Suffix", 40);
-        auto& suffix =
-            rateRow.emplace<ui::TextField>("render.suffix", text(o.find("suffix")), "e.g. -16bit");
+        caption(ratesAndChannels.second, "render.suffix.label", "Suffix", 40);
+        auto& suffix = ratesAndChannels.second.emplace<ui::TextField>(
+            "render.suffix", text(o.find("suffix")), "e.g. -16bit");
         suffix.layout.width = ui::SizeRule::fixed(110);
         suffix.onChange = [this](const std::string& t) { setField("render.suffix", t); };
     }
@@ -1546,29 +1787,47 @@ void RenderDialog::buildAfter(ui::Node& body) {
 void RenderDialog::buildFooter(ui::Node& page) {
     diagnostic_ =
         &page.emplace<ui::Label>("render.diagnostic", "", ui::Font::Ui, "caption", "meter-clip");
-    // The file lists scroll inside fixed heights: stems and regions can list
-    // many files, which must not spill over the buttons below.
-    auto& previewScroll = page.emplace<ui::ScrollView>("render.preview.scroll");
-    previewScroll.layout.height = ui::SizeRule::fixed(72);
-    previewBlock_ = &previewScroll.content().emplace<ui::TextBlock>(
-        "render.preview", "", ui::Font::Mono, "caption", "ink");
-    auto& actions = row(page, "render.actions", 28);
+    diagnostic_->layout.width = ui::SizeRule::fraction();
+    diagnostic_->layout.padding = ui::Insets::xy(16, 0);
+    // Both lists can run to many files. Keep the render command and the
+    // results picker in place as they scroll.
+    auto& review = page.emplace<FileReview>();
+    auto& next = review.emplace<ui::Node>("render.next");
+    next.layout.dir = ui::Layout::Dir::Column;
+    next.emplace<ui::Section>("render.next.title", "Output preview", ui::Icon::File);
+    auto& previewScroll = next.emplace<ui::ScrollView>("render.preview.scroll");
+    previewBlock_ = &previewScroll.content().emplace<ui::TextBlock>("render.preview", "",
+                                                                    ui::Font::Mono, "small", "ink");
+    auto& previous = review.emplace<ui::Node>("render.previous");
+    previous.layout.dir = ui::Layout::Dir::Column;
+    previous.emplace<ui::Section>("render.previous.title", "Last render", ui::Icon::History);
+    auto& resultsScroll = previous.emplace<ui::ScrollView>("render.results.scroll");
+    resultsBlock_ = &resultsScroll.content().emplace<ui::TextBlock>(
+        "render.results", "", ui::Font::Mono, "caption", "ink-quiet");
+    resultsRow_ = &row(previous, "render.results.files", 28);
+    auto& actions = page.emplace<ui::CommandRow>("render.actions", 50);
+    actions.layout.padding = ui::Insets::xy(14, 8);
     queueButton_ = &actions.emplace<ui::Button>("render.queue", "Queue", [this] { openQueue(); });
-    actions.emplace<ui::Button>("render.queue.add", "Add to queue", [this] { addToQueue(); });
-    actions.emplace<ui::Button>("render.default", "Save as default", [this] {
+    queueButton_->icon = ui::Icon::Track;
+    actions.emplace<ui::Button>("render.queue.add", "Add to queue", [this] { addToQueue(); }).icon =
+        ui::Icon::Plus;
+    auto& saveDefault = actions.emplace<ui::Button>("render.default", "Save as default", [this] {
         if (auto saved = saveAsDefault(); !saved)
             showRefusal(
                 refusalWords(saved.error(), "The preset could not be saved.", Action::Preset));
     });
+    saveDefault.quiet = true;
+    saveDefault.icon = ui::Icon::Save;
+    actions.compact(saveDefault);
+    actions.compact(*queueButton_);
     status_ = &actions.emplace<ui::Label>("render.status", statusText_, ui::Font::Ui, "caption",
                                           "ink-quiet");
     status_->layout.width = ui::SizeRule::fraction();
     renderButton_ = &actions.emplace<ui::Button>("render.run", "Render", [this] { run(); });
-    auto& resultsScroll = page.emplace<ui::ScrollView>("render.results.scroll");
-    resultsScroll.layout.height = ui::SizeRule::fixed(72);
-    resultsBlock_ = &resultsScroll.content().emplace<ui::TextBlock>(
-        "render.results", "", ui::Font::Mono, "caption", "ink-quiet");
-    resultsRow_ = &row(page, "render.results.files", 24);
+    renderButton_->primary = true;
+    renderButton_->icon = ui::Icon::Export;
+    renderButton_->layout.height = ui::SizeRule::fixed(34);
+    renderButton_->layout.minWidth = 136;
 }
 
 void RenderDialog::showFolder() {
@@ -1586,14 +1845,11 @@ void RenderDialog::showFolder() {
 // ------------------------------------------------------------------ popups
 
 void RenderDialog::openPresetName() {
-    auto panel = std::make_unique<ui::Node>("render.preset.panel");
-    panel->layout.dir = ui::Layout::Dir::Column;
-    panel->layout.width = ui::SizeRule::fixed(360);
-    panel->layout.padding = ui::Insets::all(12);
-    panel->layout.gap = 8;
-    panel->emplace<ui::Label>("render.preset.title", "Save preset", ui::Font::UiBold, "title");
-    auto& name = panel->emplace<ui::TextField>("render.preset.name", presetName_, "Preset name");
-    auto& buttons = row(*panel, "render.preset.buttons");
+    auto panel = std::make_unique<ui::Dialog>("render.preset.panel", ui::Icon::Save,
+                                              "Save render preset", 412, "render.preset.title");
+    auto& name =
+        panel->body().emplace<ui::TextField>("render.preset.name", presetName_, "Preset name");
+    name.layout.height = ui::SizeRule::fixed(36);
     auto save = [this, &name] {
         const std::string chosen = name.text();
         root_.closePopup();
@@ -1602,10 +1858,12 @@ void RenderDialog::openPresetName() {
                 refusalWords(saved.error(), "The preset could not be saved.", Action::Preset));
     };
     name.onSubmit = [save](const std::string&) { save(); };
-    buttons.emplace<ui::Button>("render.preset.ok", "Save", save);
-    buttons.emplace<ui::Button>("render.preset.cancel", "Cancel", [this] { root_.closePopup(); });
+    panel->confirm(
+        "render.preset", [this] { root_.closePopup(); }, "render.preset.ok", "Save", save,
+        ui::Icon::Save);
     root_.openPopup(std::move(panel), {}, ui::Placement::Center);
-    root_.focus(root_.find("render.preset.name"));
+    root_.focus(&name);
+    name.selectAll();
 }
 
 void RenderDialog::chooseVersion() {
@@ -1631,23 +1889,24 @@ void RenderDialog::chooseVersion() {
 }
 
 void RenderDialog::openExisting(const json::Value& existing) {
-    auto panel = std::make_unique<ui::Node>("render.exists.panel");
-    panel->layout.dir = ui::Layout::Dir::Column;
-    panel->layout.width = ui::SizeRule::fixed(460);
-    panel->layout.padding = ui::Insets::all(12);
-    panel->layout.gap = 8;
-    panel->emplace<ui::Label>("render.exists.title", "These files exist", ui::Font::UiBold,
-                              "title");
+    auto panel = std::make_unique<ui::Dialog>(
+        "render.exists.panel", ui::Icon::Warning,
+        existing.size() == 1 ? "This file already exists" : "These files already exist", 504,
+        "render.exists.title");
+    panel->bodyLimit = 320;
     std::string names;
     for (const auto& f : existing.asArray())
         names += (names.empty() ? "" : "\n") + baseName(text(f.find("path")));
-    auto& list = panel->emplace<ui::TextBlock>("render.exists.list", names, ui::Font::Mono,
-                                               "caption", "ink");
-    list.layout.height = ui::SizeRule::fixed(120);
-    auto& buttons = row(*panel, "render.exists.buttons");
+    panel->body().emplace<ui::TextBlock>("render.exists.list", names, ui::Font::Mono, "small",
+                                         "ink");
+    auto& buttons = panel->actions();
+    auto& cancel = buttons.emplace<ui::Button>("render.exists.cancel", "Cancel",
+                                               [this] { root_.closePopup(); });
+    buttons.emplace<ui::Node>("render.exists.space").layout.width = ui::SizeRule::fraction();
     for (const auto& [id, label, mode] :
-         {std::tuple{"render.exists.overwrite", "Overwrite", "overwrite"},
-          std::tuple{"render.exists.skip", "Skip them", "skip"}})
+         {std::tuple{"render.exists.skip", existing.size() == 1 ? "Skip file" : "Skip files",
+                     "skip"},
+          std::tuple{"render.exists.overwrite", "Overwrite", "overwrite"}})
         buttons.emplace<ui::Button>(id, label, [this, ifExists = std::string(mode)] {
             root_.closePopup();
             if (auto written = writeSettings(); !written) {
@@ -1659,65 +1918,8 @@ void RenderDialog::openExisting(const json::Value& existing) {
             a["if_exists"] = ifExists;
             startJob(commandName(), std::move(a));
         });
-    buttons.emplace<ui::Button>("render.exists.cancel", "Cancel", [this] { root_.closePopup(); });
     root_.openPopup(std::move(panel), {}, ui::Placement::Center);
-}
-
-void RenderDialog::openMatrix() {
-    const model::Session& s = app_.head();
-    std::vector<std::pair<std::string, std::string>> rows{{"project", "Project"}};
-    for (const auto& e : s.regions) rows.emplace_back(e.id.str(), views::objectName(s, e.id));
-    std::vector<std::pair<std::string, std::string>> columns;
-    for (const auto& e : s.tracks)
-        if (e.value->type == model::StripType::Master || e.value->parent == model::kMaster)
-            columns.emplace_back(e.id.str(), views::objectName(s, e.id));
-    auto panel = std::make_unique<ui::Node>("render.matrix.panel");
-    panel->layout.dir = ui::Layout::Dir::Column;
-    panel->layout.width = ui::SizeRule::fixed(
-        std::min(1100.0f, 140.0f + 90.0f * static_cast<float>(columns.size()) + 24));
-    panel->layout.padding = ui::Insets::all(12);
-    panel->layout.gap = 4;
-    panel->emplace<ui::Label>("render.matrix.title", "Render matrix: regions by tracks",
-                              ui::Font::UiBold, "title");
-    auto& head = row(*panel, "render.matrix.head");
-    caption(head, "render.matrix.corner", "", 140);
-    for (const auto& [id, name] : columns) caption(head, "render.matrix.col." + id, name, 84);
-    const json::Value* matrix = settings_.find("matrix");
-    for (const auto& [rowId, rowName] : rows) {
-        auto& line = row(*panel, "render.matrix.row." + rowId);
-        caption(line, "render.matrix.name." + rowId, rowName, 140);
-        const json::Value* cells = matrix && matrix->isObject() ? matrix->find(rowId) : nullptr;
-        for (const auto& [trackId, trackName] : columns) {
-            bool on = false;
-            if (cells && cells->isArray())
-                for (const auto& c : cells->asArray())
-                    on |= c.isString() && c.asString() == trackId;
-            auto& box =
-                line.emplace<ui::Checkbox>("render.matrix." + rowId + "." + trackId, "", on);
-            box.layout.width = ui::SizeRule::fixed(84);
-            box.onToggle = [this, rid = rowId, tid = trackId](bool checked) {
-                json::Value next = settings_.find("matrix") && settings_["matrix"].isObject()
-                                       ? settings_["matrix"]
-                                       : json::Value::object();
-                json::Value cellsNow = next.find(rid) ? next[rid] : json::Value::array();
-                json::Value kept = json::Value::array();
-                for (const auto& c : cellsNow.asArray())
-                    if (c.asString() != tid) kept.push_back(c);
-                if (checked) kept.push_back(tid);
-                if (kept.size())
-                    next[rid] = std::move(kept);
-                else
-                    next.asObject().erase(rid);
-                set("matrix", next.size() ? std::move(next) : json::Value());
-            };
-        }
-    }
-    auto& buttons = row(*panel, "render.matrix.buttons");
-    buttons.emplace<ui::Button>("render.matrix.close", "Done", [this] {
-        root_.closePopup();
-        rebuild();
-    });
-    root_.openPopup(std::move(panel), {}, ui::Placement::Center);
+    root_.focus(&cancel);
 }
 
 // ------------------------------------------------------------------ presets
@@ -1886,6 +2088,17 @@ void RenderDialog::refreshPreview() {
         }
     }
     if (asHeard_) asHeard_->setText(asHeardText_);
+    if (root_.find("render.length")) {
+        const auto span = renderSpan(app_, settings_);
+        if (auto* overview = dynamic_cast<RangeStrip*>(root_.find("render.overview")))
+            overview->setRange(span.startSec, span.endSec, versionChoice_ == "current");
+        auto update = [this](const char* id, const std::string& value) {
+            if (auto* label = dynamic_cast<ui::Label*>(root_.find(id))) label->setText(value);
+        };
+        update("render.start.time", timeText(span.startSec));
+        update("render.end.time", timeText(span.endSec));
+        update("render.length", span.duration());
+    }
     setStatus(std::to_string(count) + (count == 1 ? " file" : " files"));
     if (previewBlock_) previewBlock_->setText(previewText_);
     if (renderButton_)
@@ -1995,38 +2208,108 @@ void RenderDialog::refreshQueueButton() {
     queueButton_->setText(n ? "Queue (" + std::to_string(n) + ")" : "Queue");
 }
 
-void RenderDialog::openQueue() {
-    auto panel = std::make_unique<ui::Node>("render.queue.panel");
-    panel->layout.dir = ui::Layout::Dir::Column;
-    panel->layout.width = ui::SizeRule::fixed(520);
-    panel->layout.padding = ui::Insets::all(12);
-    panel->layout.gap = 8;
-    panel->emplace<ui::Label>("render.queue.title", "Render queue", ui::Font::UiBold, "title");
-    std::string lines;
-    for (const auto& q : app_.renderQueue()) {
-        lines += (lines.empty() ? "" : "\n") + q.id + "  " + q.label;
-        if (q.files.isArray())
-            for (const json::Value& f : q.files.asArray())
-                if (f.isString()) lines += "\n    " + baseName(f.asString());
+namespace {
+class QueueList : public ui::Node {
+  public:
+    QueueList() : Node("render.queue.list", ui::Role::List) {
+        layout.dir = ui::Layout::Dir::Column;
+        layout.height = ui::SizeRule::content();
+        layout.gap = 8;
     }
-    auto& list = panel->emplace<ui::TextBlock>(
-        "render.queue.list", lines.empty() ? "Nothing queued: Add to queue sets one up." : lines,
-        ui::Font::Mono, "caption", "ink");
-    list.layout.height = ui::SizeRule::fixed(180);
-    auto& buttons = row(*panel, "render.queue.buttons");
+    std::string valueText() const override {
+        std::string result;
+        for (const auto& child : children()) {
+            if (const auto* group = dynamic_cast<ui::CommandRow*>(child.get())) {
+                for (const auto& detail : group->children())
+                    if (detail->role() == ui::Role::Label) result += detail->valueText() + " ";
+            } else
+                result += child->valueText() + "\n";
+        }
+        return result;
+    }
+};
+}  // namespace
+
+void RenderDialog::openQueue() {
+    auto panel = std::make_unique<ui::Dialog>("render.queue.panel", ui::Icon::Layers,
+                                              "Render queue", 562, "render.queue.title");
+    panel->bodyLimit = 388;
+    panel->header()
+        .emplace<ui::Button>("render.queue.close", "Close", [this] { root_.closePopup(); })
+        .symbol(ui::Icon::Close);
+    auto& list = panel->body().emplace<QueueList>();
+    const auto& queue = app_.renderQueue();
+    if (queue.empty()) {
+        list.emplace<ui::Section>("render.queue.empty", "No renders queued", ui::Icon::Export);
+        list.emplace<ui::TextBlock>(
+            "render.queue.info",
+            "Use Add to queue to save a render with the current settings and project version.",
+            ui::Font::Ui, "small", "ink-quiet");
+    }
+    std::size_t count = 0;
+    for (const auto& q : queue) {
+        const std::string prefix = "render.queue." + q.id;
+        auto& head = list.emplace<ui::CommandRow>(prefix, 32);
+        head.emplace<ui::Label>(prefix + ".id", q.id, ui::Font::Mono, "small", "accent")
+            .layout.width = ui::SizeRule::fixed(36);
+        auto& name = head.emplace<ui::Label>(prefix + ".title", q.label, ui::Font::UiBold);
+        name.layout.width = ui::SizeRule::fraction();
+        name.hint.name = q.label;
+        std::string version = "v" + std::to_string(q.version);
+        if (q.label.find(version) == std::string::npos)
+            head.emplace<ui::Label>(prefix + ".version", version, ui::Font::Mono, "small",
+                                    "ink-quiet");
+        head.emplace<ui::Button>(prefix + ".remove", "Remove " + q.id,
+                                 [this, id = q.id] {
+                                     auto args = json::Value::object({{"id", id}});
+                                     auto removed = dispatcher_.execute(
+                                         {"render.queue.remove", std::move(args), kUiOrigin});
+                                     root_.closePopup();
+                                     refreshQueueButton();
+                                     if (!removed)
+                                         showRefusal(refusalWords(removed.error()));
+                                     else
+                                         openQueue();
+                                 })
+            .symbol(ui::Icon::Trash);
+        std::string names;
+        if (q.files.isArray())
+            for (const json::Value& item : q.files.asArray())
+                if (item.isString()) {
+                    if (!names.empty()) names += "\n";
+                    names += baseName(item.asString());
+                    ++count;
+                }
+        if (!names.empty())
+            list.emplace<ui::TextBlock>(prefix + ".files", names, ui::Font::Mono, "small",
+                                        "ink-quiet")
+                .layout.padding = {42, 0, 4, 8};
+    }
+    auto& buttons = panel->actions();
+    auto& clear = buttons.emplace<ui::Button>("render.queue.clear", "Clear queue", [this] {
+        auto args = json::Value::object({{"all", true}});
+        auto cleared = dispatcher_.execute({"render.queue.remove", std::move(args), kUiOrigin});
+        root_.closePopup();
+        refreshQueueButton();
+        if (!cleared)
+            showRefusal(refusalWords(cleared.error()));
+        else
+            actionDone("queue cleared");
+    });
+    clear.quiet = true;
+    clear.enabled = !queue.empty();
+    auto& total = buttons.emplace<ui::Label>(
+        "render.queue.total", std::to_string(count) + (count == 1 ? " file" : " files"),
+        ui::Font::Ui, "small", "ink-quiet");
+    total.align = ui::kRight | ui::kMiddle;
+    total.layout.width = ui::SizeRule::fraction();
     auto& go = buttons.emplace<ui::Button>("render.queue.run", "Render all", [this] {
         root_.closePopup();
         runQueue();
     });
-    go.enabled = !app_.renderQueue().empty();
-    buttons.emplace<ui::Button>("render.queue.clear", "Clear", [this] {
-        auto a = json::Value::object({{"all", true}});
-        (void)dispatcher_.execute({"render.queue.remove", std::move(a), kUiOrigin});
-        root_.closePopup();
-        refreshQueueButton();
-        actionDone("queue cleared");
-    });
-    buttons.emplace<ui::Button>("render.queue.close", "Close", [this] { root_.closePopup(); });
+    go.enabled = !queue.empty();
+    go.icon = ui::Icon::Export;
+    go.primary = true;
     root_.openPopup(std::move(panel), {}, ui::Placement::Center);
 }
 
@@ -2160,7 +2443,7 @@ void RenderDialog::showResults(const json::Value& result, bool cancelled) {
                 files.push_back({std::to_string(i), baseName(resultFiles_[i])});
             auto& pick =
                 resultsRow_->emplace<ui::Dropdown>("render.result.file", std::move(files), "0");
-            pick.layout.width = ui::SizeRule::fixed(360);
+            pick.layout.width = ui::SizeRule::fraction();
             resultsRow_->emplace<ui::Button>("render.result.actions", "File actions…", [this] {
                 const auto* picked = dynamic_cast<ui::Dropdown*>(root_.find("render.result.file"));
                 const auto* button = root_.find("render.result.actions");
@@ -2628,7 +2911,7 @@ void RenderDialog::buildPerformanceRange(ui::Node& body) {
             caption(r, std::string(id) + ".label", label, 34);
             const std::string bars = inspectorBarsText(value, tm);
             auto& field = r.emplace<ui::TextField>(id, raw_.count(id) ? raw_[id] : bars, bars);
-            field.layout.width = ui::SizeRule::fixed(72);
+            field.layout.width = ui::SizeRule::fixed(88);
             field.onChange = [this, field = std::string(id)](const std::string& t) {
                 setField(field, t);
             };

@@ -62,8 +62,8 @@ OS library, dynamic only — explicitly permitted by policy), libX11/libGL, and 
 plugins of the template to draw an editor without a window).
 
 Fonts are assets, not code: SIL OFL-1.1 fonts (Inter, IBM Plex, Fraunces — the fonts the plugin template ships) are permitted for bundling; see
-ADR-0003. The DAW GUI bundles Inter (Regular, SemiBold) and IBM Plex Mono (Regular,
-Medium) under `assets/fonts/` with their OFL-1.1 license texts.
+ADR-0003. The DAW GUI bundles Inter (Regular, SemiBold), IBM Plex Mono (Regular,
+Medium) and Fraunces (SemiBold) under `assets/fonts/` with their OFL-1.1 license texts.
 
 The vendored `clap-wrapper` tree is unmodified upstream v0.18.0 (`c3a2531`).
 At configure time the plugin template applies the patches listed in

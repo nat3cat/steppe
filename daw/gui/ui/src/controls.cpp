@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/ui/controls.h"
+#include "supple/ui/design.h"
 
 #include <SDL3/SDL_keycode.h>
 
@@ -25,7 +26,7 @@ constexpr float kModBar = 3;
 // A depth drag grabs the bar within kModZone units across it (centred on
 // it), and a knob's ring between its face's edge + 1 and + 7, as the rack
 // knob's ring does.
-constexpr float kModZone = 8, kRingIn = 1, kRingOut = 7;
+constexpr float kModZone = 8, kRingIn = 1, kRingOut = 8.5f;  // keep a four-unit grab margin
 constexpr double kFaderDepthDb = 48, kPanDepth = 200;
 constexpr double kFaderTravelDb = 72;  // a depth drag's dB per fader travel (-60..+12)
 
@@ -178,7 +179,7 @@ void Fader::change(double db, Gesture g) {
 void Fader::paint(Canvas& c) {
     const Theme& t = c.theme();
     const Rect tr = track();
-    c.fillRound(tr, 2, t.color("ground"));
+    c.fillRound(tr, 2, t.color("rail"));
     const auto pos = static_cast<float>(faderPosition(db_));
     const float unity = static_cast<float>(faderPosition(0));
     if (orientation_ == Orientation::Vertical) {
@@ -191,9 +192,29 @@ void Fader::paint(Canvas& c) {
         const float y = tr.bottom() - pos * tr.h;
         c.fillRect({tr.x, y, tr.w, tr.bottom() - y}, t.color("accent").withAlpha(0.55f));
         const Rect cap{bounds().x + 2, y - 7, bounds().w - 4, 14};
-        c.fillRound(cap, 3, dragging_ ? t.color("focus") : t.color("raised"));
-        c.strokeRound(cap, 3, focused() ? t.color("focus") : t.color("rule"));
-        c.fillRect({cap.x + 3, y - 0.5f, cap.w - 6, 1}, t.color("ink"));
+        const bool paper = t.design() == Design::Linen;
+        const bool ion = t.design() == Design::Ion;
+        const auto trim = t.color(focused() || dragging_ ? "focus" : "cap");
+        const float radius = paper ? 1.f : ion ? 5.f : 3.f;
+        if (t.design() == Design::Ochre) {
+            const auto face = trim.toward(t.color("white"), 0.23f);
+            c.gradient(cap, 2, face, trim.toward(t.color("black"), 0.42f));
+            c.strokeRound(cap, 2, t.color("rail"));
+            c.fillRect({cap.x + 1, y - 3, cap.w - 2, 6}, face);
+            c.fillRect({cap.x + 2, y - 6, cap.w - 4, 1}, t.color("white").withAlpha(0.44f));
+            c.fillRect({cap.x + 2, y + 4, cap.w - 4, 1}, t.color("cap-ink").withAlpha(0.47f));
+        } else if (ion || paper) {
+            c.fillRound(cap, radius, ion ? t.color("key") : trim);
+            if (ion) c.strokeRound(cap, radius, trim, 1.5f);
+        } else {
+            c.gradient(cap, radius, trim.toward(t.color("white"), 0.62f),
+                       trim.toward(t.color("black"), 0.33f));
+            c.strokeRound(cap, radius, t.color("rail"));
+            for (float d : {-4, 4})
+                c.fillRect({cap.x + 4, y + d, cap.w - 8, 1}, t.color("cap-ink").withAlpha(0.3f));
+        }
+        c.fillRect({cap.x + 2, std::round(y) - 1, cap.w - 4, 2},
+                   t.color(ion ? "accent" : "cap-ink"));
         // Over the cap: the live value starts at the base, under the hand.
         if (mod_)
             paintModBar(c, t, modulationBar(), false, *mod_, [&](double offset) {
@@ -206,8 +227,7 @@ void Fader::paint(Canvas& c) {
         c.fillRect({tr.x + unity * tr.w, tr.y - 3, 1, tr.h + 6}, t.color("ink-quiet"));
         c.fillRect({tr.x, tr.y, x - tr.x, tr.h}, t.color("accent").withAlpha(0.55f));
         const Rect cap{x - 5, bounds().y + 2, 10, bounds().h - 4};
-        c.fillRound(cap, 3, dragging_ ? t.color("focus") : t.color("raised"));
-        c.strokeRound(cap, 3, focused() ? t.color("focus") : t.color("rule"));
+        drawThumb(c, cap, dragging_ || focused() || hovered());
         if (mod_)
             paintModBar(c, t, modulationBar(), true, *mod_, [&](double offset) {
                 const double db = std::clamp(db_ + offset, kFaderSilenceDb, kTopDb);
@@ -430,21 +450,62 @@ void PanControl::paint(Canvas& c) {
     for (int part = 0; part < (split_ == Split::None ? 1 : 2); ++part) {
         const Rect tr = track(part);
         const double value = part == 0 ? pan_ : second_;
-        c.fillRound(tr, 3, t.color("ground"));
-        const float mid = tr.x + tr.w / 2;
+        const float mid = tr.x + tr.w / 2, cy = tr.y + tr.h / 2;
         const float x = mid + static_cast<float>(value / 100.0) * (tr.w / 2);
-        // A width reads from the centre (mono) out; the rest are positions.
         const bool width = split_ == Split::Width && part == 1;
-        c.fillRect({std::min(mid, x), tr.y, std::abs(x - mid), tr.h},
-                   t.color(width ? "ink-quiet" : "accent").withAlpha(0.7f));
-        c.fillRect({mid, tr.y - 2, 1, tr.h + 4}, t.color("ink-quiet"));
+        const bool active = (dragging_ || focused()) && (split_ == Split::None || part == part_);
+        if (rotary && tr.w >= 18 && tr.h >= 16) {
+            constexpr float centre = -1.57079633f, sweep = 2.32f;
+            const float angle = centre + sweep * static_cast<float>(value / 100.);
+            const auto marker = t.color(width ? "signal-cv" : "accent");
+            const bool paper = t.design() == Design::Linen;
+            const bool ion = t.design() == Design::Ion;
+            const Point pivot{mid, cy};
+            const float radius = std::min(15.f, std::min(tr.h, tr.w) * 0.5f - 1);
+            c.strokeArc(pivot, radius, centre - sweep, centre + sweep, t.color("rail"), 2.f);
+            if (std::abs(value) > 0.1)
+                c.strokeArc(pivot, radius, std::min(angle, centre), std::max(angle, centre), marker,
+                            2.25f);
+            const float inner = radius - 3;
+            drawDialCap(c, pivot, inner, active || hovered());
+            if (t.design() == Design::Ochre && inner >= 8)
+                for (int tick = -4; tick <= 4; ++tick) {
+                    const float a = centre + static_cast<float>(tick) * sweep / 4;
+                    const auto edge = [&](float d) {
+                        return Point{mid + d * std::cos(a), cy + d * std::sin(a)};
+                    };
+                    c.line(edge(radius - 0.5f), edge(radius + 1.5f),
+                           t.color(tick ? "ink-faint" : "cap"));
+                }
+            auto point = [&](float r) {
+                return Point{mid + r * std::cos(angle), cy + r * std::sin(angle)};
+            };
+            if (ion)
+                c.fillCircle(point(inner * 0.68f), 1.9f, marker);
+            else
+                c.line(point(inner * 0.18f), point(inner - 0.5f), t.color(paper ? "white" : "ink"),
+                       1.7f);
+            if (split_ == Split::None && tr.w >= 58) {
+                for (int side : {-1, 1}) {
+                    const bool lit = value * side > 0.5;
+                    c.text({mid + static_cast<float>(side) * (tr.w / 4 + 9) - 6, cy - 7, 12, 14},
+                           side < 0 ? "L" : "R", Font::Mono, t.type("micro"),
+                           t.color(lit ? "accent" : "ink-faint"), kCenter | kMiddle);
+                }
+            }
+        } else {
+            c.fillRound({tr.x, cy - 2, tr.w, 4}, 2, t.color("rail"));
+            c.fillRect({std::min(mid, x), cy - 2, std::abs(x - mid), 4},
+                       t.color(width ? "ink-quiet" : "accent"));
+            c.fillRect({std::round(mid), cy - 4, 1, 8}, t.color("ink-faint"));
+            c.fillRound({x - 2, cy - 4, 4, 8}, t.design() == Design::Linen ? 0.f : 2.f,
+                        t.color(active || hovered() ? "focus" : "cap"));
+        }
         if (mod_[part])
             paintModBar(c, t, modulationBar(part), true, *mod_[part], [&](double offset) {
                 const double v = std::clamp(value + offset, -100.0, 100.0);
                 return mid + static_cast<float>(v / 100.0) * (tr.w / 2);
             });
-        const bool active = (dragging_ || focused()) && (split_ == Split::None || part == part_);
-        c.fillRect({x - 1, tr.y - 1, 2, tr.h + 2}, active ? t.color("focus") : t.color("ink"));
     }
 }
 
@@ -484,7 +545,8 @@ bool PanControl::onPointer(const PointerEvent& e) {
                 const double scale = (e.mods & kShift) ? 0.1 : 1.0;
                 const double depth = std::clamp(
                     pressDepth_ +
-                        static_cast<double>((e.pos.x - press_.x) / std::max(1.0f, track(part_).w)) *
+                        static_cast<double>((e.pos.x - press_.x) /
+                                            std::max(rotary ? 96.f : 1.f, track(part_).w)) *
                             200 * scale,
                     -kPanDepth, kPanDepth);
                 if (mod_[part_]) mod_[part_]->depth = depth;
@@ -493,11 +555,12 @@ bool PanControl::onPointer(const PointerEvent& e) {
             }
             if (!dragging_) return false;
             const double scale = (e.mods & kShift) ? 0.1 : 1.0;
-            change(part_,
-                   pressValue_ +
-                       static_cast<double>((e.pos.x - press_.x) / std::max(1.0f, track(part_).w)) *
-                           200 * scale,
-                   Gesture::Move);
+            change(
+                part_,
+                pressValue_ + static_cast<double>((e.pos.x - press_.x) /
+                                                  std::max(rotary ? 96.f : 1.f, track(part_).w)) *
+                                  200 * scale,
+                Gesture::Move);
             return true;
         }
         case T::Cancel:
@@ -631,12 +694,13 @@ void Slider::paint(Canvas& c) {
     const Theme& t = c.theme();
     const Rect b = bounds();
     const float y = b.y + b.h / 2;
-    c.line({b.x + kInset, y}, {b.right() - kInset, y}, t.color("rule"), 3.0f);
-    const float hx = b.x + kInset + static_cast<float>(value_) * (b.w - 2 * kInset);
-    c.line({b.x + kInset, y}, {hx, y}, t.color("accent"), 3.0f);
-    const Rect cap{hx - 4, b.y + 2, 8, b.h - 4};
-    c.fillRound(cap, 3, dragging_ ? t.color("focus") : t.color("raised"));
-    c.strokeRound(cap, 3, focused() ? t.color("focus") : t.color("rule"));
+    const auto start = b.x + kInset;
+    const auto width = std::max(0.f, b.w - 2 * kInset);
+    const auto hx = start + static_cast<float>(value_) * width;
+    c.fillRound({start, y - 1.5f, width, 3}, 1.5f, t.color("rail"));
+    c.fillRound({start, y - 1.5f, hx - start, 3}, 1.5f, t.color(enabled ? "accent" : "ink-faint"));
+    const float h = std::min(14.f, b.h - 3);
+    drawThumb(c, {hx - 4, y - h / 2, 8, h}, dragging_ || hovered() || focused());
     paintModulationBar(c);  // over the cap, as a fader's
 }
 
@@ -764,7 +828,7 @@ bool Knob::onPointer(const PointerEvent& e) {
 bool Knob::onModulation(Point p) const {
     if (!mod_ || !onDepth) return false;
     const Rect b = bounds();
-    const float radius = std::max(1.0f, std::min(b.w, b.h) / 2 - 3);
+    const float radius = std::max(1.0f, std::min(b.w, b.h) / 2 - 4.5f);
     const float dx = p.x - (b.x + b.w / 2), dy = p.y - (b.y + b.h / 2);
     const float d = std::sqrt(dx * dx + dy * dy);
     return d > radius + kRingIn && d <= radius + kRingOut;  // the ring around the face
@@ -774,10 +838,13 @@ void Knob::paint(Canvas& c) {
     const Theme& t = c.theme();
     const Rect b = bounds();
     const Point centre{b.x + b.w / 2, b.y + b.h / 2};
-    const float radius = std::max(1.0f, std::min(b.w, b.h) / 2 - 3);
+    const float radius = std::max(1.0f, std::min(b.w, b.h) / 2 - 4.5f);
     constexpr float pi = 3.14159265358979323846f;
     const float angle = -pi / 2 + static_cast<float>(value() - 0.5) * 1.5f * pi;
-    c.strokeArc(centre, radius + 2, -1.25f * pi, 0.25f * pi, t.color("rule"));
+    c.strokeArc(centre, radius + 2, -1.25f * pi, 0.25f * pi, t.color("rail"), 2);
+    if (!mod_ && value() > 0.001)
+        c.strokeArc(centre, radius + 2, -1.25f * pi, angle,
+                    t.color(enabled ? "accent" : "ink-faint"), 2);
     if (mod_) {  // the rack knob's ring, on the travel's arc
         const Color cv = t.color("signal-cv");
         auto at = [&](double offset) {
@@ -797,11 +864,19 @@ void Knob::paint(Canvas& c) {
                 2.0f, cv);
         }
     }
-    c.fillCircle(centre, radius, t.color(dragging() ? "focus" : "raised"));
-    c.strokeCircle(centre, radius, t.color(focused() ? "focus" : "rule"));
-    c.line(centre,
-           {centre.x + std::cos(angle) * (radius - 2), centre.y + std::sin(angle) * (radius - 2)},
-           t.color("ink"), 1.5f);
+    const bool active = dragging() || focused() || hovered();
+    const auto surface = t.color(active ? "hover" : "key");
+    c.fillCircle(centre, radius, surface);
+    c.strokeCircle(centre, radius, t.color(active ? "focus" : "key-edge"));
+    const Point direction{std::cos(angle), std::sin(angle)};
+    auto at = [&](float fraction) {
+        return Point{centre.x + direction.x * radius * fraction,
+                     centre.y + direction.y * radius * fraction};
+    };
+    if (t.design() == Design::Ion)
+        c.fillCircle(at(0.65f), std::clamp(radius * 0.18f, 1.1f, 3.f), t.color("accent"));
+    else
+        c.line(at(0.24f), at(0.95f), t.color("ink"), 2);
 }
 
 // ----------------------------------------------------------------- Meter
@@ -903,9 +978,66 @@ bool Meter::moving() const {
     return false;
 }
 
+namespace {
+// A peak needle and an inner RMS arc share the same dBFS transfer, hold
+// time and clip latch as the bar meters. There is no VU approximation or
+// separate smoothing stage in the audio path.
+void drawDial(Canvas& c, Rect box, int channel, float peak, float rms, float hold, bool clip) {
+    const auto& t = c.theme();
+    const auto ink = t.color("dial-print");
+    const auto red = t.color("dial-hot");
+    const auto paper = t.color("dial-paper");
+    c.fillRound(box, 4, t.color("rail"));
+    const auto b = box.inset(2);
+    c.gradient(b, 2, paper.toward(ink, 0.17f), paper.toward(t.color("white"), 0.2f));
+    c.strokeRound(b, 2, ink.withAlpha(0.75f));
+    const Point hub{std::floor(b.x + b.w / 2), b.bottom() - 4};
+    const float radius = std::min(b.h - 22, b.w * 0.355f);
+    constexpr float centre = -1.57079633f, sweep = 1.05f;
+    auto angle = [](float db) { return centre + sweep * (2 * meterPos(db) - 1); };
+    auto at = [&](float db, float r) {
+        return Point{hub.x + r * std::cos(angle(db)), hub.y + r * std::sin(angle(db))};
+    };
+    c.strokeArc(hub, radius, angle(kMeterFloor), angle(0), ink, 1);
+    c.strokeArc(hub, radius, angle(0), angle(kMeterTop), red, 2.5f);
+    for (int tick = -60; tick <= 6; tick += 3) {
+        const float db = static_cast<float>(tick);
+        const bool main = tick % 12 == 0;
+        const auto pen = tick >= 0 ? red : ink;
+        c.line(at(db, radius - 0.5f), at(db, radius + (main ? 4 : 2)), pen, main ? 1.1f : 0.65f);
+        if (main && tick > -60 && (radius >= 33 || tick % 24 == 0)) {
+            const auto p = at(db, radius + 10);
+            c.text({p.x - 9, p.y - 5, 18, 10}, std::to_string(tick), Font::MonoBold, 8.5f, pen,
+                   kCenter | kMiddle);
+        }
+    }
+    if (rms > kMeterFloor)
+        c.strokeArc(hub, radius - 3, angle(kMeterFloor), angle(rms), ink.withAlpha(0.53f), 2.f);
+    if (hold > kMeterFloor) c.line(at(hold, radius - 4), at(hold, radius + 4), red, 1.5f);
+    c.text({b.x + 3, b.bottom() - 16, 13, 15}, channel ? "R" : "L", Font::UiBold, 10, ink,
+           kCenter | kMiddle);
+    c.fillCircle({b.right() - 8, b.bottom() - 8}, 3, clip ? red : ink.withAlpha(0.24f));
+    c.text({hub.x - 18, hub.y - 20, 36, 12}, "dBFS", Font::UiBold, 9, ink.withAlpha(0.79f),
+           kCenter | kMiddle);
+    const auto tip = at(peak, radius + 2);
+    c.line({hub.x + 1, hub.y}, {tip.x + 1, tip.y + 1}, ink.withAlpha(0.24f), 1.3f);
+    c.line(hub, tip, peak >= 0 ? red : ink, 1.35f);
+    c.fillCircle(hub, 3.5f, ink);
+    c.fillCircle(hub, 1.25f, paper);
+}
+}  // namespace
+
 void Meter::paint(Canvas& c) {
     const Theme& t = c.theme();
     const Rect b = bounds();
+    if (b.empty()) return;
+    if (t.design() == Design::Ochre && !vertical_ && b.h >= 50 && b.w >= 186) {
+        const float half = (b.w - 4) / 2;
+        for (int ch = 0; ch < 2; ++ch)
+            drawDial(c, {b.x + (ch ? half + 4 : 0), b.y, half, b.h}, ch, peakDb_[ch], rmsDb_[ch],
+                     holdDb_[ch], clip_[ch]);
+        return;
+    }
     // A well, darker than any surface a meter stands on, so an idle meter
     // still shows where the level will be.
     c.fillRect(b, t.color("well"));
@@ -947,6 +1079,20 @@ void Meter::paint(Canvas& c) {
         };
         fill(peakDb_[ch], 0.55f);
         fill(rmsDb_[ch], 1.0f);
+        if (t.design() == Design::Ion && (vertical_ ? lane.w : lane.h) >= 4) {
+            // Separate the illuminated segments, including those at rest.
+            const float length = vertical_ ? lane.h : lane.w;
+            const float idle = meterPos(peakDb_[ch]) * length;
+            for (float d = 0; d + 5 <= length; d += 5) {
+                auto segment = vertical_ ? Rect{lane.x, lane.bottom() - d - 4, lane.w, 4}
+                                         : Rect{lane.x + d, lane.y, 4, lane.h};
+                if (d > idle) c.fillRect(segment, t.color("rule").withAlpha(0.52f));
+                if (vertical_)
+                    c.fillRect({segment.x, segment.y - 1, segment.w, 1}, t.color("well"));
+                else
+                    c.fillRect({segment.right(), segment.y, 1, segment.h}, t.color("well"));
+            }
+        }
         if (holdDb_[ch] > kMeterFloor) {
             const float p = meterPos(holdDb_[ch]);
             if (vertical_)
@@ -971,6 +1117,13 @@ void Meter::paint(Canvas& c) {
             if (db != 0)
                 c.fillRect({b.x, std::round(b.y + 4 + (1 - meterPos(db)) * (b.h - 4)), b.w, 1},
                            t.color("panel"));
+    if (!vertical_ && b.w > 95) {
+        for (int db = -54; db < 0; db += 6) {
+            const float p = meterPos(static_cast<float>(db));
+            c.fillRect({std::round(b.x + 4 + p * (b.w - 4)), b.y, 1, b.h},
+                       t.color(db % 12 ? "lane" : "rule").withAlpha(0.78f));
+        }
+    }
     // 0 dB mark.
     const float z = meterPos(0);
     if (vertical_)
@@ -1022,22 +1175,23 @@ Size Toggle::measure(const Canvas& canvas, Size) {
     return {canvas.textWidth(text_, Font::UiBold, canvas.theme().type(textSize)) + 10, 20};
 }
 
-Color drawStateCell(Canvas& c, const Rect& b, Color colour, bool on, bool hot, bool pressed,
+Color drawStateCell(Canvas& c, const Rect& box, Color colour, bool on, bool hot, bool pressed,
                     bool focused) {
+    // Keep the antialiased edge clear of the damage scissor.
+    const auto b = box.inset(1);
     const Theme& t = c.theme();
-    const float r = t.radius("s");
-    // Colour is the state: a cell that is off is quiet ink, and shows its
-    // colour only under the pointer (gui.md §7).
-    hot = hot && !on;
-    if (on) {
-        c.fillRound(b, r, colour);
-    } else {
-        c.fillRound(b, r, pressed ? t.color("selection") : t.color("ground"));
-        if (hot) c.fillRound(b, r, colour.withAlpha(0.15f));
-        c.strokeRound(b, r, hot ? colour.withAlpha(0.7f) : t.color("ink-faint"));
+    const bool ion = t.design() == Design::Ion;
+    if (t.design() == Design::Ochre) {
+        const auto ink = drawKey(
+            c, b, {true, hot, pressed, focused, false, on ? std::optional{colour} : std::nullopt});
+        return !on && hot ? colour : ink;
     }
-    if (focused) c.strokeRound(b.inset(-1), r + 1, t.color("focus"));
-    return on ? t.color("ground") : hot ? colour : t.color("ink-quiet");
+    const float r = t.design() == Design::Linen ? 1.f : ion ? b.h / 2 : std::min(4.f, b.h * 0.2f);
+    const Color face = t.color(pressed ? "selection" : hot ? "hover" : "key");
+    c.fillRound(b, r, on ? colour : face);
+    if (focused || (hot && !on) || t.design() == Design::Linen)
+        c.strokeRound(b, r, focused ? t.color("focus") : hot ? colour : t.color("key-edge"));
+    return on ? t.on(colour) : hot ? colour : t.color("ink-quiet");
 }
 
 void drawTrackGlyph(Canvas& c, const Rect& box, TrackGlyph glyph, Color ink) {
@@ -1052,25 +1206,32 @@ void drawTrackGlyph(Canvas& c, const Rect& box, TrackGlyph glyph, Color ink) {
 }
 
 void Toggle::paint(Canvas& c) {
+    if (tab) {
+        drawTab(c, bounds(), icon, text_, on_, hovered() || pressed_, focused());
+        return;
+    }
     const Theme& t = c.theme();
     const Rect b = bounds();
     if (cell) {
-        const Color ink =
-            drawStateCell(c, b, t.color(onColor_), on_, hovered() || pressed_, pressed_, focused());
-        c.text(b, text_, Font::UiBold, t.type("caption"), ink, kCenter | kMiddle);
+        const Color ink = quiet && !on_ && !hovered() && !pressed_ && !focused()
+                              ? t.color(enabled ? "ink-quiet" : "ink-faint")
+                              : drawStateCell(c, b, t.color(onColor_), on_, hovered() || pressed_,
+                                              pressed_, focused());
+        if (icon != Icon::None)
+            drawIcon(c, icon, b, ink, std::min(18.f, b.h - 1));
+        else
+            c.text(b, text_, Font::UiBold, t.type(b.h >= 19 ? "small" : "caption"), ink,
+                   kCenter | kMiddle);
         return;
     }
-    const Color face = on_         ? t.color(onColor_)
-                       : pressed_  ? t.color("selection")
-                       : hovered() ? t.color("raised")
-                                   : t.color("panel");
-    c.fillRound(b, t.radius("s"), face);
-    c.strokeRound(b, t.radius("s"), focused() ? t.color("focus") : t.color("rule"));
-    c.text(b, text_, Font::UiBold, t.type(textSize),
-           !enabled ? t.color("ink-faint")
-           : on_    ? t.color("ground")
-                    : t.color(offInk),
-           kCenter | kMiddle);
+    KeyState state{enabled, hovered(), pressed_, focused()};
+    if (on_) state.active = t.color(onColor_);
+    Color ink = drawKey(c, b, state);
+    if (enabled && !on_) ink = t.color(offInk);
+    if (icon != Icon::None)
+        drawIcon(c, icon, b, ink, std::min(16.f, b.h - 2));
+    else
+        c.text(b, text_, Font::UiBold, t.type(textSize), ink, kCenter | kMiddle);
 }
 
 bool Toggle::onPointer(const PointerEvent& e) {
@@ -1129,7 +1290,7 @@ void ArmButton::paint(Canvas& c) {
     // The disc says what the button is, since it has no letter: off, a ring
     // that keeps a little of the red; armed, a disc on the red cell.
     const Point centre{b.x + b.w / 2, b.y + b.h / 2};
-    const float r = std::max(2.0f, std::min(b.w, b.h) / 2 - 3);
+    const float r = std::clamp(std::min(b.w, b.h) * 0.23f, 3.f, 5.f);
     if (on())
         c.fillCircle(centre, r, ink);
     else

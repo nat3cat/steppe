@@ -447,77 +447,44 @@ TEST_CASE("input addressed to another window (a plug-in editor) never reaches th
     CHECK(keys == 1);
 }
 
-TEST_CASE("theme JSON overrides tokens and reports bad values with their path") {
-    auto doc = requireValue(json::parse(R"({"schema": "supple.theme/1.0", "name": "test",
-        "colors": {"accent": "#102030"}, "space": {"m": 20}})"));
-    auto theme = requireValue(Theme::fromJson(doc, Theme::dark()));
-    CHECK(theme.name() == "test");
-    CHECK(theme.color("accent") == Color::hex(0x102030));
-    CHECK(theme.color("ink") == Theme::dark().color("ink"));  // untouched tokens keep the base
-    CHECK(theme.space("m") == 20);
-    CHECK(theme.color("no-such-token") == Color::hex(0xff00ff));
-    auto bad = json::parse(R"({"schema": "supple.theme/1.0", "colors": {"accent": "blue"}})");
-    auto rejected = requireError(Theme::fromJson(*bad, Theme::dark()));
-    CHECK(rejected.path == "/colors/accent");
-}
-
-TEST_CASE("theme: accents round-trip by name and never take a track colour") {
-    REQUIRE(accents().size() >= 8);
-    CHECK(accents().front() == kDefaultAccent);
-    CHECK(accentName(kDefaultAccent) == "tangerine");
-    CHECK_FALSE(accentFrom("warm"));  // the old palette names are not accents
-    CHECK_FALSE(accentFrom(""));
-    // model::kTrackColors, as the theme names them.
-    const std::array<const char*, 8> tracks = {"track-red",    "track-orange", "track-yellow",
-                                               "track-green",  "track-teal",   "track-blue",
-                                               "track-violet", "track-grey"};
-    auto distance = [](Color a, Color b) {  // in 8-bit RGB steps
-        return 255.0f * std::sqrt((a.r - b.r) * (a.r - b.r) + (a.g - b.g) * (a.g - b.g) +
-                                  (a.b - b.b) * (a.b - b.b));
-    };
-    std::vector<std::string_view> names;
-    for (const Accent accent : accents()) {
-        CAPTURE(accentName(accent));
-        CHECK(accentFrom(accentName(accent)) == accent);
-        names.push_back(accentName(accent));
-        for (const Theme& t : {Theme::dark(accent), Theme::light(accent)}) {
-            CAPTURE(t.name());
-            // Strip types and track colours do not follow the accent.
-            CHECK(t.color("channel") ==
-                  (t.name() == "dark" ? Theme::dark() : Theme::light()).color("channel"));
-            CHECK_FALSE(t.color("selection") == t.color("ground"));
-            for (const char* track : tracks) {
-                CAPTURE(track);
-                // The playhead and focus ring read over an item of any colour.
-                for (const char* token : {"accent", "focus"}) {
-                    CHECK_FALSE(t.color(token) == t.color(track));
-                    CHECK(distance(t.color(token), t.color(track)) >= 15.0f);
-                }
+TEST_CASE("the built-in designs name complete palettes with legible ink and distinct tracks") {
+    for (const auto design : kDesigns) {
+        const auto theme = Theme::builtIn(design);
+        CAPTURE(theme.name());
+        CHECK(designFrom(theme.name()) == design);
+        CHECK(theme.design() == design);
+        CHECK(theme.color("playing") == theme.color("meter"));
+        CHECK(theme.color("missing") == Color::hex(0xff00ff));
+        CHECK(theme.on(Color::hex(0xffffff)) == theme.color("black"));
+        CHECK(theme.on(Color::hex(0)) == theme.color("white"));
+        CHECK(theme.on(theme.color("accent")) ==
+              theme.color(design == Design::Linen ? "white" : "black"));
+        for (auto role :
+             {"panel",        "well",        "raised",       "ground",       "ink",
+              "ink-quiet",    "ink-faint",   "rule",         "grid",         "grid-beat",
+              "accent",       "focus",       "selection",    "playing",      "armed",
+              "meter-hot",    "meter-clip",  "key",          "key-edge",     "field",
+              "lane",         "signal-cv",   "signal-audio", "signal-pitch", "signal-unipolar",
+              "signal-phase", "signal-gate", "module",       "module-title", "module-well",
+              "jack-hole"}) {
+            CAPTURE(role);
+            CHECK_FALSE(theme.color(role) == theme.color("missing"));
+        }
+        for (auto track : {"red", "orange", "yellow", "green", "teal", "blue", "violet", "grey"}) {
+            auto colour = theme.trackColor(track);
+            REQUIRE(colour);
+            for (auto token : {"accent", "focus"}) {
+                auto a = theme.color(token), b = *colour;
+                CHECK(255 * std::hypot(a.r - b.r, a.g - b.g, a.b - b.b) >= 15);
             }
         }
+        CHECK(theme.trackColor("#102030") == Color::hex(0x102030));
+        CHECK_FALSE(theme.trackColor(""));
+        CHECK_FALSE(theme.trackColor("pink"));
     }
-    std::sort(names.begin(), names.end());
-    CHECK(std::adjacent_find(names.begin(), names.end()) == names.end());
-    CHECK_FALSE(Theme::dark(Accent::Cobalt).color("accent") ==
-                Theme::dark(Accent::Rose).color("accent"));
-}
-
-TEST_CASE("theme: the meter's overload red is meter-clip, a file's old clip key still sets it") {
-    for (const Theme& t : {Theme::dark(), Theme::light()}) {
-        CHECK(t.color("meter-clip") == Color::hex(0xe0503c));
-        CHECK(t.color("playing") == t.color("meter"));   // what plays is the meter's green
-        CHECK(t.color("clip") == Color::hex(0xff00ff));  // no longer a token
-    }
-    auto old = requireValue(
-        json::parse(R"({"schema": "supple.theme/1.0", "colors": {"clip": "#aa0000"}})"));
-    auto theme = requireValue(Theme::fromJson(old, Theme::dark()));
-    CHECK(theme.color("meter-clip") == Color::hex(0xaa0000));
-    CHECK(theme.color("clip") == Color::hex(0xff00ff));
-    // Both given: the new name wins.
-    auto both = requireValue(json::parse(
-        R"({"schema": "supple.theme/1.0", "colors": {"clip": "#aa0000", "meter-clip": "#00aa00"}})"));
-    auto chosen = requireValue(Theme::fromJson(both, Theme::dark()));
-    CHECK(chosen.color("meter-clip") == Color::hex(0x00aa00));
+    CHECK_FALSE(designFrom("custom.json"));
+    CHECK_FALSE(designFrom(""));
+    CHECK_FALSE(designFrom("blue"));
 }
 
 TEST_CASE("modulation: a span sums its routes, bipolar both ways, unipolar one way") {
@@ -906,7 +873,27 @@ TEST_CASE("popups: menus run items, outside clicks and Escape close them, focus 
     CHECK(root.popupOpen());
     CHECK(root.focused() == &menu);
     CHECK(menu.bounds().y >= button.bounds().bottom());  // below its anchor
-    root.key(SDLK_DOWN);  // First (index 0) → separator is skipped by keys? select moves to 1
+    auto& list = dynamic_cast<List&>(menu);
+    CHECK(list.rowBounds(1).h < list.rowBounds(0).h / 2);
+    const auto first = menuRowCentre(menu, 0);
+    const auto separator = menuRowCentre(menu, 1);
+    const auto unavailable = menuRowCentre(menu, 2);
+    root.pointer({PointerEvent::Type::Move, first});
+    root.pointer({PointerEvent::Type::Down, first, 1});
+    root.pointer({PointerEvent::Type::Move, separator});
+    root.pointer({PointerEvent::Type::Up, separator, 1});
+    REQUIRE(root.popupOpen());
+    CHECK_FALSE(list.selected());
+    root.pointer({PointerEvent::Type::Down, unavailable, 1});
+    root.pointer({PointerEvent::Type::Up, unavailable, 1});
+    REQUIRE(root.popupOpen());
+    CHECK(ran == 0);
+    root.key(SDLK_DOWN);
+    CHECK(list.selected() == 0);
+    root.key(SDLK_DOWN);
+    CHECK(list.selected() == 3);
+    root.key(SDLK_UP);
+    CHECK(list.selected() == 0);
     root.key(SDLK_END);
     root.key(SDLK_RETURN);
     CHECK(ran == 3);
@@ -1046,14 +1033,12 @@ namespace {
 
 // The syntax colours' tokens, each with the colour given here.
 Theme syntaxTheme(const Theme& base, const std::string& only, const std::string& hex) {
-    std::string colors;
+    Theme result = base;
     for (const char* token :
          {"track-violet", "track-teal", "track-orange", "track-blue", "ink-quiet"})
         if (only.empty() || only == token)
-            colors += (colors.empty() ? "\"" : ", \"") + std::string(token) + "\": \"" + hex + "\"";
-    const auto doc = requireValue(
-        json::parse("{\"schema\": \"supple.theme/1.0\", \"colors\": {" + colors + "}}"));
-    return requireValue(Theme::fromJson(doc, base));
+            result.setColor(token, hex.empty() ? base.color("ink") : parseColor(hex).value());
+    return result;
 }
 
 // A text area alone in the window, set up by `setup`, as it paints.
@@ -1241,7 +1226,7 @@ TEST_CASE("a text area's Lua colours move no glyph, mark, caret or selection") {
     };
     for (const Theme& base : {Theme::dark(), Theme::light()}) {
         // With every syntax token in ink, only the placement could differ.
-        const Theme theme = syntaxTheme(base, "", base.name() == "dark" ? "#ebe6da" : "#1f1c18");
+        const Theme theme = syntaxTheme(base, "", "");
         REQUIRE(theme.color("track-blue") == theme.color("ink"));
         for (std::size_t i = 0; i < states.size(); ++i) {
             CAPTURE(base.name());
@@ -2691,6 +2676,40 @@ TEST_CASE("unchanged button text and scrollbar ranges leave the content cache in
     CHECK(root.wantsFrame());
 }
 
+TEST_CASE("a responsive panel releases a hidden control after layout, including mid-click") {
+    REQUIRE_GL();
+    auto& f = fixture();
+    Root root(*f.window, f.fonts, Theme::builtIn(Design::Ochre));
+    auto content = std::make_unique<Node>("content");
+    content->layout.dir = Layout::Dir::Row;
+    auto& bar = content->emplace<PanelBar>("tools");
+    bar.layout.width = SizeRule::fixed(305);
+    int clicks = 0;
+    auto& tool = bar.emplace<Button>("quick", "Quick", [&] { ++clicks; });
+    bar.showFrom(tool, 250);
+    root.setContent(std::move(content));
+    root.frame(false);
+    const Point hit{tool.bounds().x + 5, tool.bounds().y + 5};
+    root.pointer({PointerEvent::Type::Move, hit});
+    root.pointer({PointerEvent::Type::Down, hit, 1});
+    REQUIRE(root.focused() == &tool);
+    REQUIRE(root.hovered() == &tool);
+    bar.layout.width = SizeRule::fixed(193);
+    bar.relayout();
+    root.frame(false);
+    CHECK_FALSE(tool.visibleInTree());
+    CHECK(root.focused() == nullptr);
+    CHECK(root.hovered() == nullptr);
+    // Even if the pointer is back over the same button before release.
+    bar.layout.width = SizeRule::fixed(305);
+    bar.relayout();
+    root.frame(false);
+    root.pointer({PointerEvent::Type::Up, hit, 1});
+    CHECK(clicks == 0);
+    CHECK(root.click("quick"));
+    CHECK(clicks == 1);
+}
+
 TEST_CASE("audit3: subtree release cancels capture without clicking and preserves outside focus") {
     REQUIRE_GL();
     auto& f = fixture();
@@ -2712,10 +2731,13 @@ TEST_CASE("audit3: subtree release cancels capture without clicking and preserve
         return Point{n.bounds().x + n.bounds().w / 2, n.bounds().y + n.bounds().h / 2};
     };
     const auto b = centre(button);
+    root.pointer({PointerEvent::Type::Move, b});
+    CHECK(root.hovered() == &button);
     root.pointer({PointerEvent::Type::Down, b, 1});
     root.focus(&outside);
     dock.visible = false;
     root.releaseWithin(&dock);
+    CHECK(root.hovered() == nullptr);
     CHECK(root.focused() == &outside);
     root.pointer({PointerEvent::Type::Up, b, 1});
     CHECK(clicks == 0);
@@ -2773,33 +2795,9 @@ TEST_CASE("audit3: popup close cannot restore focus into a hidden dock") {
     CHECK(root.focused() == nullptr);
 }
 
-TEST_CASE("audit3: theme colours and sizes are strictly validated") {
-    for (const auto* colour : {"#-00001", "#+00001", "# 00001", "#12345g"}) {
-        auto doc = json::Value::object(
-            {{"schema", "supple.theme/1.0"}, {"colors", json::Value::object()}});
-        doc["colors"]["accent"] = colour;
-        auto result = ui::Theme::fromJson(doc, ui::Theme::dark());
-        CHECK_FALSE(result);
-        if (!result) CHECK(result.error().path == "/colors/accent");
+TEST_CASE("track colour literals are strictly validated") {
+    for (const auto* colour : {"#-00001", "#+00001", "# 00001", "#12345g"})
         CHECK_FALSE(ui::Theme::dark().trackColor(colour));
-    }
-    auto result = ui::Theme::fromJson(
-        json::parse(R"({"schema":"supple.theme/1.0","type":{"body":1e300}})").value(),
-        ui::Theme::dark());
-    CHECK_FALSE(result);
-    if (!result) CHECK(result.error().path == "/type/body");
-}
-
-TEST_CASE("audit3: theme rejects non-finite sizes and escapes error paths") {
-    for (double size :
-         {std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
-          std::numeric_limits<double>::quiet_NaN(), -1.0, 1e-300}) {
-        auto doc = json::Value::object(
-            {{"schema", "supple.theme/1.0"}, {"radius", json::Value::object()}});
-        doc["radius"]["a/b~c"] = size;
-        auto result = requireError(Theme::fromJson(doc, Theme::dark()));
-        CHECK(result.path == "/radius/a~1b~0c");
-    }
     CHECK(parseColor("#aBcD12") == Color::hex(0xabcd12));
     CHECK_FALSE(parseColor("#1234567"));
     CHECK_FALSE(parseColor("#12345"));

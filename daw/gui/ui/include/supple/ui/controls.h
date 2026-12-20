@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "supple/ui/design.h"
 #include "supple/ui/node.h"
 
 namespace supple::ui {
@@ -159,6 +160,9 @@ class Knob : public Slider {
 // right inputs, or a position and a width (-100 swapped .. 0 mono .. 100).
 class PanControl : public Node {
   public:
+    // In a console strip the pan is a dial. Dual pan and stereo width
+    // divide that same space; modulation depth still drags along the base.
+    bool rotary = false;
     enum class Split { None, Dual, Width };
     bool wheel = true;  // false: wheel events pass to the parent (a scrolled list)
     explicit PanControl(std::string id);
@@ -266,6 +270,8 @@ class Toggle : public Node {
     // A strip's state button (mute, solo, polarity, mono): the cell every
     // strip button shares (drawStateCell), filled with the "on" colour when on.
     bool cell = false;
+    Icon icon = Icon::None;
+    bool quiet = false, tab = false;
     // Its text's size token and colour when off: a toggle among Buttons (the
     // piano roll's key button) takes theirs, "small" and "ink".
     std::string textSize = "caption", offInk = "ink-quiet";

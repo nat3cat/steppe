@@ -7,7 +7,9 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
+#include "supple/ui/design.h"
 #include "supple/ui/node.h"
 
 namespace supple::ui {
@@ -55,6 +57,8 @@ class List : public Node {
     std::function<void(std::size_t row, DragPhase phase, Point at)> onDrag;
     static constexpr float kDragSlop = 4;
 
+    // The notice occupies the result area without becoming a selectable row.
+    void setEmptyState(Icon icon, std::string title, std::string detail = {}, std::string key = {});
     void setCount(std::size_t count);
     std::size_t count() const { return count_; }
     void select(std::optional<std::size_t> row, bool notify = false);
@@ -65,6 +69,7 @@ class List : public Node {
     void scrollTo(std::size_t row);  // minimal scroll that shows it
     float scroll() const { return scroll_; }
     std::size_t rowsPainted() const { return painted_; }
+    Rect rowBounds(std::size_t row) const;
 
     void arrange(const Canvas& canvas, const Rect& bounds) override;
     Size measure(const Canvas& canvas, Size available) override;
@@ -73,11 +78,20 @@ class List : public Node {
     bool onKey(const KeyEvent& e) override;
     std::string valueText() const override;
 
-  private:
-    void setScroll(float s);
+  protected:
+    // Menus use narrower dividers. Uniform lists allocate no row metadata.
+    void setRowHeights(const std::vector<float>& heights);
     std::optional<std::size_t> rowAt(Point p) const;
+
+  private:
+    class EmptyState;
+    EmptyState* empty_ = nullptr;
+    void setScroll(float s);
+    float offsetOf(std::size_t i) const;
+    std::size_t indexAt(float offset) const;
+    std::vector<float> offsets_;
     std::size_t count_ = 0;
-    std::optional<std::size_t> selected_;
+    std::optional<std::size_t> selected_, hotRow_;
     unsigned selectMods_ = 0;
     float scroll_ = 0;
     std::size_t painted_ = 0;
