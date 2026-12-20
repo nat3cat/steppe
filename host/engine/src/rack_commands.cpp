@@ -19,6 +19,7 @@
 #include "learn_binding.h"
 #include "module_library.h"
 #include "rack_commands.h"
+#include "rack_graph.h"
 #include "rack_runtime.h"
 #include "supple/base/files.h"
 #include "supple/base/units.h"
@@ -589,90 +590,32 @@ std::vector<schema::Warning> removeRacksOn(model::EditTxn& t, const model::Sessi
 
 namespace {
 
-// Whether each cable closes a loop (it then carries the previous frame):
-// inside a strongly connected set of modules, from a module at or after the
-// one it reaches, in id order (rack.md §4.3).
-std::map<Id, bool> feedbackOf(const model::Session& s, Id rack) {
-    std::vector<Id> nodes;
-    std::map<Id, int> index;
-    for (const auto& e : s.modules)
-        if (e.value->rack == rack) {
-            index[e.id] = static_cast<int>(nodes.size());
-            nodes.push_back(e.id);
-        }
-    std::vector<std::vector<int>> next(nodes.size());
-    std::vector<std::pair<Id, std::pair<int, int>>> edges;
-    for (const auto& e : s.cables) {
-        auto destination = e.value->to.object;
-        if (destination.kind == model::Kind::Fx) {
-            auto owner = model::moduleOfFx(s, destination);
-            if (!owner) continue;
-            destination = *owner;
-        }
-        auto a = index.find(e.value->from.object), b = index.find(destination);
-        if (a == index.end() || b == index.end()) continue;
-        next[static_cast<std::size_t>(a->second)].push_back(b->second);
-        edges.push_back({e.id, {a->second, b->second}});
-    }
-    // Tarjan, iteratively bounded by the module count.
-    const int n = static_cast<int>(nodes.size());
-    std::vector<int> order(nodes.size(), -1), low(nodes.size(), 0), comp(nodes.size(), -1);
-    std::vector<char> on(nodes.size(), 0);
-    std::vector<int> stack;
-    int counter = 0, comps = 0;
-    std::function<void(int)> visit = [&](int v) {
-        order[static_cast<std::size_t>(v)] = low[static_cast<std::size_t>(v)] = counter++;
-        stack.push_back(v);
-        on[static_cast<std::size_t>(v)] = 1;
-        for (int w : next[static_cast<std::size_t>(v)]) {
-            if (order[static_cast<std::size_t>(w)] < 0) {
-                visit(w);
-                low[static_cast<std::size_t>(v)] =
-                    std::min(low[static_cast<std::size_t>(v)], low[static_cast<std::size_t>(w)]);
-            } else if (on[static_cast<std::size_t>(w)]) {
-                low[static_cast<std::size_t>(v)] =
-                    std::min(low[static_cast<std::size_t>(v)], order[static_cast<std::size_t>(w)]);
-            }
-        }
-        if (low[static_cast<std::size_t>(v)] == order[static_cast<std::size_t>(v)]) {
-            int w = -1;
-            do {
-                w = stack.back();
-                stack.pop_back();
-                on[static_cast<std::size_t>(w)] = 0;
-                comp[static_cast<std::size_t>(w)] = comps;
-            } while (w != v);
-            ++comps;
-        }
-    };
-    for (int v = 0; v < n; ++v)
-        if (order[static_cast<std::size_t>(v)] < 0) visit(v);
-    std::map<int, int> sizes;
-    for (int c : comp) ++sizes[c];
-    std::map<Id, bool> out;
-    for (const auto& [cable, ends] : edges) {
-        const auto [a, b] = ends;
-        const bool loop = comp[static_cast<std::size_t>(a)] == comp[static_cast<std::size_t>(b)] &&
-                          (sizes[comp[static_cast<std::size_t>(a)]] > 1 || a == b);
-        out[cable] = loop && a >= b;
-    }
-    return out;
-}
-
 // --- results -------------------------------------------------------------------------
 
-json::Value moduleEntry(EngineApp& a, const model::Session& s, Id id, bool full) {
+json::Value moduleEntry(EngineApp& a, const model::Session& s, Id id, bool full,
+                        bool compact = false) {
     const model::RackModule& m = *s.modules.find(id);
     const auto type = typeOfModule(a, m);
-    auto e = json::Value::object(
-        {{"module", id.str()}, {"type", m.type}, {"name", type ? type->info().name : m.type}});
-    const std::string label = model::moduleLabel(s, id);
-    if (!label.empty()) e["label"] = label;
-    e["x"] = m.x;
-    e["y"] = m.y;
-    const auto [w, h] = sizeOf(type.get());
-    e["width"] = w;
-    e["height"] = h;
+    auto e = json::Value::object();
+    if (compact) {
+        e["id"] = id.str();
+        constexpr std::string_view stock = "com.suppleaudio.rack.";
+        e["type"] = m.type.starts_with(stock) ? m.type.substr(stock.size()) : m.type;
+        // An ASCII alias alone would discard a musician's non-ASCII label.
+        if (std::any_of(m.label.begin(), m.label.end(), [](unsigned char c) { return c >= 128; }))
+            e["label"] = m.label;
+    } else {
+        e["module"] = id.str();
+        e["type"] = m.type;
+        e["name"] = type ? type->info().name : m.type;
+        const std::string label = model::moduleLabel(s, id);
+        if (!label.empty()) e["label"] = label;
+        e["x"] = m.x;
+        e["y"] = m.y;
+        const auto [w, h] = sizeOf(type.get());
+        e["width"] = w;
+        e["height"] = h;
+    }
     if (m.params.isObject() && m.params.size()) e["params"] = m.params;
     if (m.bypass) e["bypass"] = true;
     if (m.sourceOff)
@@ -701,10 +644,12 @@ json::Value moduleEntry(EngineApp& a, const model::Session& s, Id id, bool full)
     return e;
 }
 
-json::Value outsOf(const model::Session& s, Id rack) {
+json::Value outsOf(const model::Session& s, Id rack,
+                   const RackGraph::Selection* selection = nullptr) {
     json::Value outs = json::Value::array();
     for (const auto& e : s.modules) {
         if (e.value->rack != rack || e.value->type != model::kOutModule) continue;
+        if (selection && !selection->modules.contains(e.id)) continue;
         auto o =
             json::Value::object({{"module", e.id.str()}, {"label", model::moduleLabel(s, e.id)}});
         json::Value feeds = json::Value::array(), sends = json::Value::array();
@@ -739,7 +684,8 @@ struct RackSet {
 };
 struct RackGet {
     std::string rack;
-    std::optional<std::string> detail;
+    std::optional<std::string> detail, module, direction, port;
+    std::optional<int> depth;
 };
 struct ModuleList {
     std::optional<std::string> query, tag;
@@ -958,7 +904,8 @@ void registerRackListCommand(cmd::Registry& registry) {
         "rack.list", Kind::Query,
         "List modular racks, their home channels, module counts and outputs.");
     c.exposure = cmd::Exposure::McpTool;
-    c.mcpHint = "Shows where each output goes. Use rack.get for wiring or rack.add for a new rack.";
+    c.mcpHint =
+        "Use rack.get for a compact graph or to trace a signal path. rack.add creates a rack.";
     c.description =
         "Each Out lists the channels it is the input of (channels) and, when it has any, "
         "its rack sends to busses and masters (sends: {route, to}, ADR-0075).";
@@ -988,32 +935,90 @@ void registerRackListCommand(cmd::Registry& registry) {
 }
 
 // ---------------------------------------------------------------- rack.get
+Result<RackGraph::Selection> traceRack(EngineApp& e, const model::Session& s, Id rack,
+                                       const RackGraph& graph, const RackGet& a) {
+    auto start = moduleId(s, *a.module);
+    if (!start) return std::move(start).error();
+    const auto& m = *s.modules.find(*start);
+    if (m.rack != rack)
+        return Error("rack.focus", *a.module + " belongs to " + m.rack.str(), "/module",
+                     "choose a module in " + rack.str());
+    const auto direction = a.direction.value_or("both");
+    if (direction == "feedback" && (a.port || a.depth))
+        return Error("rack.focus", "feedback selects the whole loop group",
+                     a.port ? "/port" : "/depth", "omit port and depth");
+    if (a.port) {
+        const auto type = typeOfModule(e, m);
+        const bool wired =
+            std::any_of(graph.edges.begin(), graph.edges.end(), [&](const auto& pair) {
+                const auto& edge = pair.second;
+                const auto& cb = *s.cables.find(pair.first);
+                return (edge.to == *start && cb.to.key == *a.port) ||
+                       (edge.from == *start && cb.from.key == *a.port);
+            });
+        if (!wired && (!type || (type->input(*a.port) < 0 && type->output(*a.port) < 0 &&
+                                 type->param(*a.port) < 0)))
+            return Error("rack.port", "unknown port or knob " + *a.port, "/port",
+                         "use a port or knob key from detail full or a connected plugin parameter");
+    }
+    return graph.trace(s, *start, direction, a.port, a.depth);
+}
+
 void registerRackGetCommand(cmd::Registry& registry) {
     auto c = rackCommand<RackGet>(
         "rack.get", Kind::Query,
-        "A rack's modules with their changed knobs, cables, Outs and problems.");
+        "Inspect a rack graph. Trace signal paths upstream, downstream or in feedback.");
     c.description =
-        "Reads the modules placed in a rack, including each one's knobs (module.get reads a "
-        "module type's source instead). Modules with their type, label, place and size and the "
-        "knobs that differ from "
-        "their defaults (detail full: also their input, output and knob keys); cables with "
-        "feedback (true: it closes a loop and carries the previous frame); Out modules and "
-        "the channels they feed (sends: their rack sends to busses and masters, ADR-0075, "
-        "{route, to}); latency_samples for each Out and the rack node, and "
-        "note_outs with their latencies (ADR-0064); problems (missing types, cables that do "
-        "not fit). Brief/default latency reads prepared values without creating plug-ins; "
-        "unprepared latency is null. detail full may probe unprepared plug-ins.";
-    c.args = schema::object<RackGet>("rack_get_args")
-                 .field("rack", &RackGet::rack, idOf("rk", "Rack"))
-                 .field("detail", &RackGet::detail,
-                        schema::string().pattern("^(brief|full)$", "brief or full"))
-                 .build();
-    c.examples = {{"What the rack holds", j(R"({"rack": "rk_1"})"), j(R"({"rack": "rk_1",
+        "Brief lists modules, changed knobs, cables, output routes, latency and problems. "
+        "Full adds port and knob keys and may probe cold plugins. Otherwise unknown latency is "
+        "null. "
+        "Graph omits layout and keys modules by alias, with id for edits. Cables are keyed by "
+        "ID as [from,to,amount?]. Ends use alias.key or alias.@key for plugin parameters. "
+        "Aliases are local to this snapshot. The feedback array lists previous-frame cable IDs. "
+        "In any view, module traces wired paths including modulation. The default (both) walks "
+        "each direction separately. Feedback selects the module's whole loop group. "
+        "focus.truncated reports cables omitted by depth. Output lists follow the selection. "
+        "latency_samples covers the whole rack. For measured activity see rack.probe.";
+    c.args =
+        schema::object<RackGet>("rack_get_args")
+            .field("rack", &RackGet::rack, idOf("rk", "Rack"))
+            .field(
+                "detail", &RackGet::detail,
+                schema::string().pattern("^(brief|full|graph)$", "brief (default), full or graph"))
+            .field("module", &RackGet::module, idOf("mo", "Start module"))
+            .field("direction", &RackGet::direction,
+                   schema::string()
+                       .pattern("^(upstream|downstream|both|feedback)$",
+                                "upstream, downstream, both (default) or feedback")
+                       .doc("Requires module. Choose upstream, downstream, both (default) or "
+                            "feedback."))
+            .field("depth", &RackGet::depth,
+                   schema::integerOf<int>().min(1).doc(
+                       "Maximum cable hops from module. Omit for all. Excludes feedback mode."))
+            .field("port", &RackGet::port,
+                   schema::string().minLength(1).doc(
+                       "First hop only, by port or knob key (without @). Excludes feedback mode."))
+            .build();
+    c.errors = {{"module.unknown", "no such module", "get the rack without a focus"},
+                {"rack.focus", "invalid signal path options", "give a module in this rack"},
+                {"rack.port", "unknown port or knob", "inspect detail full"}};
+    c.examples = {
+        {"What the rack holds", j(R"({"rack": "rk_1"})"), j(R"({"rack": "rk_1",
                      "name": "Bass", "track": "tr_1", "modules": "<any>",
                      "cables": [{"cable": "cb_1", "from": "mo_3.out", "to": "mo_1.l",
                      "feedback": false}], "outs": "<any>", "latency_samples": 0,
                      "note_outs": [], "problems": []})"),
-                   "song_with_rack"}};
+         "song_with_rack"},
+        {"Trace the signal entering the left Out",
+         j(R"({"rack":"rk_1","detail":"graph","module":"mo_1","port":"l","direction":"upstream","depth":2})"),
+         j(R"({"rack":"rk_1","name":"Bass","track":"tr_1",
+               "focus":{"module":"mo_1","direction":"upstream","truncated":false,"port":"l","depth":2},
+               "feedback":[],
+               "modules":{"out_1":{"id":"mo_1","type":"out"},"vca":{"id":"mo_3","type":"vca"}},
+               "cables":{"cb_1":["vca.out","out_1.l"]},
+               "outs":[{"module":"mo_1","label":"Out 1","channels":["tr_1"],"latency_samples":0}],
+               "latency_samples":0,"note_outs":[],"problems":[]})"),
+         "song_with_rack"}};
     c.run = [](const RackGet& a, Context& ctx) -> Result<json::Value> {
         EngineApp& e = app(ctx);
         const model::Session s = e.view();
@@ -1023,29 +1028,61 @@ void registerRackGetCommand(cmd::Registry& registry) {
         auto out = json::Value::object({{"rack", id->str()},
                                         {"name", model::rackLabel(s, *id)},
                                         {"track", s.racks.find(*id)->track.str()}});
-        json::Value modules = json::Value::array(), problems = json::Value::array();
+        const bool compact = a.detail == "graph";
+        const RackGraph graph(s, *id);
+        std::optional<RackGraph::Selection> selection;
+        if (!a.module && (a.direction || a.port || a.depth))
+            return Error("rack.focus", "a signal path needs a starting module", "/module",
+                         "give a module id from rack.get");
+        if (a.module) {
+            auto path = traceRack(e, s, *id, graph, a);
+            if (!path) return std::move(path).error();
+            selection = std::move(*path);
+            auto focus = json::Value::object({{"module", *a.module},
+                                              {"direction", a.direction.value_or("both")},
+                                              {"truncated", selection->truncated}});
+            if (a.port) focus["port"] = *a.port;
+            if (a.depth) focus["depth"] = *a.depth;
+            out["focus"] = std::move(focus);
+        }
+        const auto aliases = compact ? rackAliases(s, *id) : std::map<Id, std::string>{};
+        auto modules = compact ? json::Value::object() : json::Value::array();
+        auto problems = json::Value::array();
         for (const auto& m : s.modules) {
-            if (m.value->rack != *id) continue;
-            modules.push_back(moduleEntry(e, s, m.id, full));
+            if (m.value->rack != *id || (selection && !selection->modules.contains(m.id))) continue;
+            auto entry = moduleEntry(e, s, m.id, full, compact);
+            if (compact)
+                modules[aliases.at(m.id)] = std::move(entry);
+            else
+                modules.push_back(std::move(entry));
             if (!typeOfModule(e, *m.value))
                 problems.push_back(m.id.str() + ": type " + m.value->type + " is not installed");
         }
-        const auto feedback = feedbackOf(s, *id);
-        json::Value cables = json::Value::array();
-        for (const auto& cb : s.cables) {
-            if (model::rackOfEnd(s, cb.value->from) != *id) continue;
-            auto x = json::Value::object({{"cable", cb.id.str()},
-                                          {"from", cb.value->from.str()},
-                                          {"to", cb.value->to.str()}});
-            if (cb.value->amount) x["amount"] = *cb.value->amount;
-            if (!cb.value->color.empty()) x["color"] = cb.value->color;
-            auto fb = feedback.find(cb.id);
-            x["feedback"] = fb != feedback.end() && fb->second;
-            cables.push_back(std::move(x));
+        auto cables = compact ? json::Value::object() : json::Value::array();
+        if (compact) out["feedback"] = json::Value::array();
+        for (const auto& [cid, edge] : graph.edges) {
+            if (selection && !selection->cables.contains(cid)) continue;
+            const auto& cb = *s.cables.find(cid);
+            if (compact) {
+                auto pair = json::Value::array();
+                pair.push_back(aliases.at(edge.from) + "." + cb.from.key);
+                pair.push_back(aliases.at(edge.to) +
+                               (cb.to.object.kind == model::Kind::Fx ? ".@" : ".") + cb.to.key);
+                if (cb.amount) pair.push_back(*cb.amount);
+                cables[cid.str()] = std::move(pair);
+                if (edge.feedback) out["feedback"].push_back(cid.str());
+            } else {
+                auto x = json::Value::object(
+                    {{"cable", cid.str()}, {"from", cb.from.str()}, {"to", cb.to.str()}});
+                if (cb.amount) x["amount"] = *cb.amount;
+                if (!cb.color.empty()) x["color"] = cb.color;
+                x["feedback"] = edge.feedback;
+                cables.push_back(std::move(x));
+            }
         }
         out["modules"] = std::move(modules);
         out["cables"] = std::move(cables);
-        out["outs"] = outsOf(s, *id);
+        out["outs"] = outsOf(s, *id, selection ? &*selection : nullptr);
         std::map<Id, std::int64_t> moduleLatencies;
         auto prepared = e.engine() ? e.engine()->rackLatencies(*id, s.version)
                                    : std::optional<RackLatencyInfo>{};
@@ -1087,7 +1124,8 @@ void registerRackGetCommand(cmd::Registry& registry) {
         }
         out["note_outs"] = json::Value::array();
         for (const auto& [module, latency] : latencies.outputs)
-            if (s.modules.find(module) && s.modules.find(module)->type == model::kNotesOutModule) {
+            if ((!selection || selection->modules.contains(module)) && s.modules.find(module) &&
+                s.modules.find(module)->type == model::kNotesOutModule) {
                 auto output = json::Value::object(
                     {{"module", module.str()},
                      {"latency_samples", available ? json::Value(latency) : json::Value()}});
@@ -1692,9 +1730,9 @@ void registerCableAddCommand(cmd::Registry& registry) {
                          "remove cables first");
         const Id id = e.txn().create(cable);
         const auto preview = e.txn().preview();
-        const auto feedback = feedbackOf(preview, *rack);
+        const RackGraph graph(preview, *rack);
         return json::Value::object(
-            {{"cable", id.str()}, {"feedback", feedback.count(id) && feedback.at(id)}});
+            {{"cable", id.str()}, {"feedback", graph.edges.at(id).feedback}});
     };
     addChecked(registry, std::move(c));
 }

@@ -416,9 +416,9 @@ Result:
 
 ## `rack.get@1`
 
-A rack's modules with their changed knobs, cables, Outs and problems.
+Inspect a rack graph. Trace signal paths upstream, downstream or in feedback.
 
-Reads the modules placed in a rack, including each one's knobs (module.get reads a module type's source instead). Modules with their type, label, place and size and the knobs that differ from their defaults (detail full: also their input, output and knob keys); cables with feedback (true: it closes a loop and carries the previous frame); Out modules and the channels they feed (sends: their rack sends to busses and masters, ADR-0075, {route, to}); latency_samples for each Out and the rack node, and note_outs with their latencies (ADR-0064); problems (missing types, cables that do not fit). Brief/default latency reads prepared values without creating plug-ins; unprepared latency is null. detail full may probe unprepared plug-ins.
+Brief lists modules, changed knobs, cables, output routes, latency and problems. Full adds port and knob keys and may probe cold plugins. Otherwise unknown latency is null. Graph omits layout and keys modules by alias, with id for edits. Cables are keyed by ID as [from,to,amount?]. Ends use alias.key or alias.@key for plugin parameters. Aliases are local to this snapshot. The feedback array lists previous-frame cable IDs. In any view, module traces wired paths including modulation. The default (both) walks each direction separately. Feedback selects the module's whole loop group. focus.truncated reports cables omitted by depth. Output lists follow the selection. latency_samples covers the whole rack. For measured activity see rack.probe.
 
 Kind: `query`. Exposure: `mcp-exec`.
 
@@ -427,7 +427,11 @@ Kind: `query`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `rack` | string |  |  |  | Matches `^rk_[0-9]+$`. |
-| `detail` | string |  |  |  | Matches `^(brief\|full)$`. |
+| `detail` | string |  |  |  | Matches `^(brief\|full\|graph)$`. |
+| `module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
+| `direction` | string |  |  |  | Requires module. Choose upstream, downstream, both (default) or feedback. |
+| `depth` | integer |  | 1.0.. |  | Maximum cable hops from module. Omit for all. Excludes feedback mode. |
+| `port` | string |  |  |  | First hop only, by port or knob key (without @). Excludes feedback mode. |
 
 ### Result
 
@@ -435,6 +439,12 @@ Kind: `query`. Exposure: `mcp-exec`.
 {}
 
 ```
+
+### Errors
+
+- `module.unknown`: no such module Hint: get the rack without a focus
+- `rack.focus`: invalid signal path options Hint: give a module in this rack
+- `rack.port`: unknown port or knob Hint: inspect detail full
 
 ### Examples
 
@@ -464,6 +474,63 @@ Result:
     }
   ],
   "outs": "<any>",
+  "latency_samples": 0,
+  "note_outs": [],
+  "problems": []
+}
+
+```
+
+**Trace the signal entering the left Out** (`song_with_rack`)
+
+```json
+{
+  "rack": "rk_1",
+  "detail": "graph",
+  "module": "mo_1",
+  "port": "l",
+  "direction": "upstream",
+  "depth": 2
+}
+
+```
+
+Result:
+
+```json
+{
+  "rack": "rk_1",
+  "name": "Bass",
+  "track": "tr_1",
+  "focus": {
+    "module": "mo_1",
+    "direction": "upstream",
+    "truncated": false,
+    "port": "l",
+    "depth": 2
+  },
+  "feedback": [],
+  "modules": {
+    "out_1": {
+      "id": "mo_1",
+      "type": "out"
+    },
+    "vca": {
+      "id": "mo_3",
+      "type": "vca"
+    }
+  },
+  "cables": {
+    "cb_1": ["vca.out", "out_1.l"]
+  },
+  "outs": [
+    {
+      "module": "mo_1",
+      "label": "Out 1",
+      "channels": ["tr_1"],
+      "latency_samples": 0
+    }
+  ],
   "latency_samples": 0,
   "note_outs": [],
   "problems": []

@@ -733,6 +733,138 @@ TEST_CASE("rack.capture: a master playrate does not stretch the notes it writes"
     CHECK(capture(24) == unity);
 }
 
+TEST_CASE("rack.get: names are unique across views and IDs still address edits") {
+    Fixture f;
+    f.run("rack.add");
+    f.run("rack.patch", R"({"rack":"rk_1","modules":{
+        "first":{"type":"vco","label":"Deep Bass"},
+        "other":{"type":"vco","label":"Deep-Bass"},
+        "third":{"type":"vco","label":"Deep Bass 2"},
+        "wind":{"type":"vca","label":"風","params":{"level":-6}}},
+        "cables":[["other.sine","wind.in"],["wind.out","mo_1.l"]]})");
+    f.run("module.set", R"({"module":"mo_5","bypass":true})");
+    const auto version = f.app->head().version;
+    auto graph = f.run("rack.get", R"({"rack":"rk_1","detail":"graph"})");
+    auto& nodes = graph["modules"];
+    REQUIRE(nodes.isObject());
+    REQUIRE(nodes.size() == 5);
+    CHECK(nodes["deep_bass"]["id"] == json::Value("mo_2"));
+    CHECK(nodes["deep_bass_2"]["id"] == json::Value("mo_3"));
+    CHECK(nodes["deep_bass_2_2"]["id"] == json::Value("mo_4"));
+    auto& wind = nodes["vca"];
+    CHECK(wind["label"] == json::Value("風"));
+    CHECK(wind["type"] == json::Value("vca"));
+    CHECK(wind["bypass"] == json::Value(true));
+    CHECK(wind["params"]["level"].asDouble() == -6);
+    CHECK_FALSE(wind.find("x"));
+    CHECK_FALSE(wind.find("width"));
+    CHECK(graph["cables"]["cb_1"] == *json::parse(R"(["deep_bass_2.sine","vca.in"])"));
+    CHECK(graph["cables"]["cb_2"] == *json::parse(R"(["vca.out","out_1.l"])"));
+    auto path =
+        f.run("rack.get", R"({"rack":"rk_1","detail":"graph","module":"mo_5","port":"in"})");
+    CHECK(path["modules"].size() == 2);
+    CHECK(path["modules"]["deep_bass_2"] == nodes["deep_bass_2"]);
+    CHECK(path["cables"]["cb_1"] == graph["cables"]["cb_1"]);
+    CHECK(path["outs"].size() == 0);
+    CHECK(path["focus"]["truncated"] == json::Value(false));
+    CHECK(f.app->head().version == version);
+    REQUIRE(f.call("cable.remove", json::Value::object({{"cable", "cb_1"}})));
+    REQUIRE(f.call("module.set", json::Value::object({{"module", wind["id"]}, {"bypass", false}})));
+    CHECK(f.app->head().cables.size() == 1);
+}
+
+TEST_CASE("rack.get: separate signal paths, depth limits, parallel cables and FX knob targets") {
+    Fixture f;
+    f.run("rack.add");
+    f.run("rack.patch", R"({"rack":"rk_1","modules":{
+        "tone":{"type":"vco"},"amp":{"type":"vca"},"other":{"type":"vco"},
+        "wave":{"type":"lfo"},"effect":{"plugin":"com.suppleaudio.test.gain","label":"Effect"}},
+        "cables":[["tone.sine","amp.in"],["tone.saw","amp.in"],["amp.out","effect.in_l"],
+                  ["other.sine","effect.in_l"],["wave.out","effect.gain",0.25],
+                  ["effect.out_l","mo_1.l"],["wave.out","amp.level",3]]})");
+    auto both = f.run("rack.get", R"({"rack":"rk_1","module":"mo_3","detail":"graph"})");
+    CHECK(both["modules"].size() == 5);
+    CHECK_FALSE(both["modules"].find("other"));
+    CHECK(both["cables"].size() == 5);
+    CHECK_FALSE(both["cables"].find("cb_5"));  // not on either path from amp
+    CHECK(both["cables"]["cb_7"] == *json::parse(R"(["wave.out","amp.level",3.0])"));
+    CHECK(both["outs"].size() == 1);
+    auto up = f.run(
+        "rack.get",
+        R"({"rack":"rk_1","module":"mo_6","detail":"full","direction":"upstream","depth":1})");
+    REQUIRE(up["modules"].isArray());
+    CHECK(up["modules"].size() == 4);
+    CHECK(up["modules"].asArray()[0].find("inputs"));
+    CHECK(up["cables"].size() == 3);
+    CHECK(up["outs"].size() == 0);
+    CHECK(up["focus"]["truncated"] == json::Value(true));
+    auto down =
+        f.run("rack.get", R"({"rack":"rk_1","module":"mo_2","direction":"downstream","depth":1})");
+    CHECK(down["modules"].size() == 2);
+    CHECK(down["cables"].size() == 2);
+    CHECK(down["cables"].asArray()[0]["to"] == json::Value("mo_3.in"));
+    auto knob =
+        f.run("rack.get", R"({"rack":"rk_1","module":"mo_6","detail":"graph","port":"gain"})");
+    CHECK(knob["modules"].size() == 2);
+    CHECK(knob["modules"]["effect"]["fx"] == json::Value("fx_1"));
+    CHECK(knob["cables"]["cb_5"] == *json::parse(R"(["wave.out","effect.@gain",0.25])"));
+    auto unused = f.run("rack.get", R"({"rack":"rk_1","module":"mo_1","port":"r"})");
+    CHECK(unused["modules"].size() == 1);
+    CHECK(unused["cables"].size() == 0);
+}
+
+TEST_CASE("rack.get: upstream and downstream walks terminate and keep full-rack feedback") {
+    Fixture f;
+    f.run("rack.add");
+    f.run("rack.patch", R"({"rack":"rk_1","modules":{
+       "a":{"type":"vca"},"b":{"type":"vca"},"c":{"type":"vca"},"d":{"type":"vco"}},
+       "cables":[["a.out","b.in"],["b.out","c.in"],["c.out","a.in"],
+                 ["d.sine","b.in"],["c.out","mo_1.l"],["a.out","a.cv"]]})");
+    auto loop = f.run("rack.get",
+                      R"({"rack":"rk_1","detail":"graph","module":"mo_2","direction":"feedback"})");
+    CHECK(loop["modules"].size() == 3);
+    CHECK(loop["cables"].size() == 4);
+    CHECK(loop["feedback"] == *json::parse(R"(["cb_3","cb_6"])"));
+    auto cut =
+        f.run("rack.get",
+              R"({"rack":"rk_1","module":"mo_2","port":"in","direction":"upstream","depth":1})");
+    REQUIRE(cut["cables"].size() == 1);
+    CHECK(cut["cables"].asArray()[0]["feedback"] == json::Value(true));
+    auto up = f.run("rack.get", R"({"rack":"rk_1","module":"mo_2","direction":"upstream"})");
+    CHECK(up["modules"].size() == 4);
+    CHECK(up["cables"].size() == 5);
+    auto down = f.run("rack.get", R"({"rack":"rk_1","module":"mo_2","direction":"downstream"})");
+    CHECK(down["modules"].size() == 4);
+    CHECK(down["outs"].size() == 1);
+    CHECK(down["cables"].size() == 5);
+}
+
+TEST_CASE("rack.get: both directions together can cover a complete loop at depth one") {
+    Fixture f;
+    f.run("rack.add");
+    f.run("rack.patch", R"({"rack":"rk_1","modules":{"a":{"type":"vca"},"b":{"type":"vca"}},
+       "cables":[["a.out","b.in"],["b.out","a.in"]]})");
+    auto both = f.run("rack.get", R"({"rack":"rk_1","module":"mo_2","depth":1})");
+    CHECK(both["cables"].size() == 2);
+    CHECK(both["focus"]["truncated"] == json::Value(false));
+}
+
+TEST_CASE("rack.get: focus rejects mismatched modules, unknown ports and unused selectors") {
+    Fixture f;
+    f.run("rack.add");
+    f.run("rack.add");
+    auto refused = [&](const char* args, const char* code) {
+        CHECK(requireError(f.call("rack.get", *json::parse(args))).code == code);
+    };
+    refused(R"({"rack":"rk_1","module":"mo_2"})", "rack.focus");
+    refused(R"({"rack":"rk_1","module":"mo_999"})", "module.unknown");
+    refused(R"({"rack":"rk_1","module":"mo_1","port":"missing"})", "rack.port");
+    refused(R"({"rack":"rk_1","depth":2})", "rack.focus");
+    refused(R"({"rack":"rk_1","module":"mo_1","direction":"feedback","depth":1})", "rack.focus");
+    refused(R"({"rack":"rk_1","module":"mo_1","depth":0})", "command.invalid_args");
+    refused(R"({"rack":"rk_1","module":"mo_1","direction":"across"})", "command.invalid_args");
+}
+
 TEST_CASE("rack.patch: named modules and cables in one step, all or nothing") {
     Fixture f;
     f.run("track.add", R"({"name": "Synth"})");
@@ -2062,6 +2194,9 @@ TEST_CASE("rack.get: brief uses prepared timing and full alone probes a cold plu
     const auto before = control->creates();
     for (int i = 0; i < 3; ++i)
         CHECK(f.run("rack.get", R"({"rack":"rk_1"})")["latency_samples"].isNull());
+    CHECK(
+        f.run("rack.get", R"({"rack":"rk_1","detail":"graph","module":"mo_2"})")["latency_samples"]
+            .isNull());
     CHECK(control->creates() == before);
     CHECK(f.run("rack.get", R"({"rack":"rk_1","detail":"full"})")["latency_samples"].asInt() == 64);
     CHECK(control->creates() > before);

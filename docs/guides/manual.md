@@ -2993,9 +2993,12 @@ languages work. Full Music Code examples are available separately.
 The default engine catalogue has 50 tools. Even with the timeline empty,
 `session_describe` can show a modular patch and its routing. `rack_list`,
 `module_list`, `rack_patch` and `rack_probe` let an agent explore, build and
-measure patches. `music_examples` gives playable Lua scores, `music_write` makes
-editable items and `music_list` finds existing scores. `dsp_check` tests a
-custom instrument or effect without installing it.
+measure patches. Through `query`, `rack.get` offers a compact graph
+(`detail: "graph"`) and can trace wiring upstream or downstream from one
+module or port, or isolate a feedback loop. `music_examples` gives playable
+Lua scores, `music_write` makes editable items and `music_list` finds
+existing scores. `dsp_check` tests a custom instrument or effect without
+installing it.
 
 The running GUI also exposes `gui_selection` for its selection.
 `describe` with no arguments lists the command groups, one line each.

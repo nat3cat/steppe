@@ -777,7 +777,7 @@ examples run as tests. Ends are strings: `"mo_3.out"`.
 | `rack.remove` | edit | `{rack}` |
 | `rack.set` | edit | `{rack, name?, track?}` |
 | `rack.list` | query | `{}` → racks with their home tracks, module counts and Out modules |
-| `rack.get` | query | `{rack, detail?: brief\|full}` → modules (id, type, label, changed params, position, size), cables (with `feedback`), Out modules and the channels they feed, node/per-Out `latency_samples`, `note_outs`, problems |
+| `rack.get` | query | `{rack, detail?: brief\|full\|graph, module?, direction?, port?, depth?}` → modules, cables, Outs and the channels they feed, rack and per-output `latency_samples`, `note_outs`, problems and optional `focus` |
 | `rack.probe` | query | `{rack, ports: ["mo_N.<output>", …≤8], seconds? (≤10, 2), from_beat?, notes? (notation the rack's Notes modules play)}` → per port: peak, rms, dc, min, max; audio (the first 4 voices summed): dB and pitch (Hz, note, cents) when periodic; gates over the voices: count, per second, per beat, duty; pitch: the notes visited; CV: rate; a one-line description. An offline render of a copy with a listener (`ProbeModule`) on each port; nothing changes; refused with `rack.probe_size` when the listeners would need more than 512 MiB (§7.2 "Probe names"). Note names (a pitch port's `notes`, an audio port's `pitch.note`, and the description) are spelled by `harmony::spell` at the key and chord of the context track that hold at the project beat they were heard at (ADR-0100; §7.2 "Probe names") |
 | `rack.capture` | action | `{rack, pitch, gate, velocity?, track, beats? (≤1024, 16), from_beat?, at?, quantize?, notes?, name?, async?, link?}` → `{item, take, source, position, length, notes, voices, linked?, warnings?}`: an offline render of a copy as `rack.probe`'s, with a listener (`CaptureModule`) on the ports, written as a MIDI item (§7.3); one undo step; or `{rack, port, track, …, link?}` → `{item, take, source, position, length, signal, frames, sample_rate, channels, peak, linked?, warnings?}`: one output's samples as a mono float audio item ([rack-capture.md](rack-capture.md)) |
 | `rack.capture.links` | query | `{rack?, track?}` → `{links: [{take, item?, track?, position?, active?, clip?, name, rack, kind, ports, from_beat, beats, quantize?, notes?, status, stale, edited, changed, missing?, state_hash, consumers}]}`: the linked takes, MIDI and audio, what each says now and what plays or reads it (§7.4); renders nothing |
@@ -813,6 +813,40 @@ examples run as tests. Ends are strings: `"mo_3.out"`.
 
 Errors carry `code`, `message`, `path` and a `hint` naming what exists
 (`"mo_2 has inputs pitch, fm, sync"`).
+
+**Reading a rack.** `rack.get` defaults to `brief`, with module and cable
+arrays, positions, sizes, changed parameters and per-cable `feedback`.
+`full` adds input, output and knob keys and may probe unprepared plugins.
+The other views leave unavailable latency values null.
+
+In `graph`, `modules` is an object keyed by readable aliases. Each entry
+includes `id` and `type` (stock types omit `com.suppleaudio.rack.`) and
+keeps changed parameters and routing settings. The view omits panel layout
+and cable colours. Aliases derive from labels, falling back to plugin names
+or type names, with numeric suffixes for collisions in module ID order.
+Aliases apply across views of the same rack snapshot. Edits use real IDs.
+`cables` maps each cable ID to `[from, to, amount?]`. Ends read `alias.key`
+or `alias.@key` for a plugin parameter on that module's `fx`. The `feedback`
+array lists the returned cables carrying the previous frame (§4.3).
+
+In all three views, `module` limits the result to wired paths inside the rack,
+including parameter modulation. The other focus arguments require `module`.
+
+- `direction` is `upstream`, `downstream`, `both` (default) or `feedback`.
+  `both` combines two separate walks, so a shared downstream mixer does
+  not bring in its other sources. Each walk visits a module once and
+  retains parallel cables and loop closures.
+- `port` selects the first hop by key on the starting module, including
+  a wired plugin parameter without the `@`. A disconnected port returns
+  just the starting module. `depth` limits each walk to a positive number
+  of cable hops, unlimited by default.
+- `feedback` returns the starting module's entire strongly connected
+  component and internal cables. It excludes `port` and `depth`. A module
+  outside a loop appears alone.
+- `focus` echoes the starting ID, direction and supplied limits.
+  `focus.truncated` indicates that depth omitted at least one cable.
+  Output lists follow the selection. Feedback and rack latency always
+  use the complete rack.
 
 `module.add`, `module.set` and `rack.patch` take physical knob values in
 `params`. On a percent knob, `80` means 80 % and `0.8` means 0.8 %. A number

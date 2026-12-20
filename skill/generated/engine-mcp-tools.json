@@ -1360,7 +1360,7 @@
   {
     "name": "rack_list",
     "title": "List modular racks, their home channels, module counts and outputs.",
-    "description": "List modular racks, their home channels, module counts and outputs. Shows where each output goes. Use rack.get for wiring or rack.add for a new rack.",
+    "description": "List modular racks, their home channels, module counts and outputs. Use rack.get for a compact graph or to trace a signal path. rack.add creates a rack.",
     "inputSchema": {
       "type": "object",
       "title": "no_args",

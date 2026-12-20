@@ -5,6 +5,25 @@ to the rest of the session. The home channel alone doesn't tell you where
 the sound goes. `rack.list` identifies the listeners and sends of each Out.
 `rack.get` describes the saved graph, even with playback stopped.
 
+## Reading a signal path
+
+`rack.get` with `detail:"graph"` keys modules by readable aliases and
+cables by ID. Each cable is `[from,to,amount?]`. An end like `echo.@mix`
+refers to a plugin parameter on the module's `fx`. Aliases come from the
+current rack. Edits use the returned IDs.
+
+In any detail, `module` focuses the view. For example, this MCP query
+follows up to two cables back from a module's left input.
+
+```json
+{"command":"rack.get","args":{"rack":"rk_1","detail":"graph","module":"mo_1","port":"l","direction":"upstream","depth":2}}
+```
+
+`port` narrows only the first hop. `focus.truncated` means the depth limit
+left out wiring. The default `both` combines upstream and downstream paths
+without pulling in other sources at a shared mixer. `feedback` returns
+the whole loop group and takes neither port nor depth.
+
 ## Connections across the rack boundary
 
 | Module | Connection |
@@ -52,7 +71,8 @@ addressed as `fx_N.key` uses a fraction of its range and must support modulation
 Modules run in dependency order on a 32-frame grid. Inside a feedback group
 they run one frame at a time in module ID order. A cable back to an earlier
 module or to itself reads the previous frame, initially zero. These cables
-carry `feedback:true` in `rack.get`. Moving a panel leaves this order intact.
+carry `feedback:true` in brief and full views. The graph view lists their IDs
+in `feedback`. Moving a panel leaves this order intact.
 
 Bypass passes inputs to outputs of matching kind in declaration order.
 Unmatched outputs go silent.

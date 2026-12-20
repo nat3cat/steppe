@@ -2063,6 +2063,10 @@ q = nil
 ---@class Steppe.rack_get_args
 ---@field rack string
 ---@field detail? string
+---@field module? string
+---@field direction? string Requires module. Choose upstream, downstream, both (default) or feedback.
+---@field depth? integer Maximum cable hops from module. Omit for all. Excludes feedback mode.
+---@field port? string First hop only, by port or knob key (without @). Excludes feedback mode.
 
 ---@class Steppe.rack_levels_args
 ---@field rack string
@@ -3449,7 +3453,7 @@ q = nil
 ---@field add fun(args?: Steppe.rack_add_args): table Add a modular rack on a channel, its Out the input.
 ---@field arrange fun(args: Steppe.rack_arrange_args): table Lay out a rack's modules by signal flow.
 ---@field capture fun(args: Steppe.rack_capture_args): table Record a rack's notes as a MIDI item, or a port's samples as an audio item.
----@field get fun(args: Steppe.rack_get_args): table A rack's modules with their changed knobs, cables, Outs and problems.
+---@field get fun(args: Steppe.rack_get_args): table Inspect a rack graph. Trace signal paths upstream, downstream or in feedback.
 ---@field levels fun(args: Steppe.rack_levels_args): table Read every module output's linear peak, without subscribing to telemetry.
 ---@field list fun(): table List modular racks, their home channels, module counts and outputs.
 ---@field paste fun(args: Steppe.rack_paste_args): table Paste the module clipboard with its plug-in settings as one undo step.
