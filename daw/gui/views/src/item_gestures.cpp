@@ -275,6 +275,7 @@ class Ghost : public ui::Node {
         if (!*alive_) return;  // the view went first (the root outlives it)
         const ItemGestures& g = **alive_;
         const ArrangeView& v = g.view();
+        if (!v.visibleInTree()) return;  // the overlay outlives the visible arrangement tab
         const model::Session& s = v.session();
         const ui::Rect lanes = v.lanesRect();
         if (lanes.w <= 0) return;

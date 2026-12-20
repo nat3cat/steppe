@@ -5069,6 +5069,43 @@ TEST_CASE("the track list's \"fx\" takes the warning colour by the mixer's rule"
     CHECK(colour(voice).empty());
 }
 
+TEST_CASE("a hidden arrangement leaves no selection outline on the mixer after a resize") {
+    App a(1200, 900);
+    if (!a.ok) return;
+    AppShell rig(a);
+    gui::Mixer mixer(*a.root, *a.actions, *a.dispatcher, *a.app, rig.meters);
+    a.exec("track.add", R"({"name":"Keys"})");
+    a.exec("item.add", R"({"track":"tr_1","bar":1,"notation":"voice keys; 1: C4:w"})");
+    a.root->setContent(rig.shell.build(*a.root, *a.actions, {nullptr, mixer.build(), nullptr}));
+    rig.shell.installOverlay(*a.root);
+    mixer.setVisible(true);
+    rig.shell.sync();
+    mixer.sync(std::chrono::steady_clock::time_point{std::chrono::hours(1)});
+    auto& view = *rig.shell.arrange();
+    const auto id = *model::Id::parse("it_1");
+    auto selectionVisible = [&] {
+        view.gestures().setSelection({id});
+        a.root->frame(false);
+        const auto selected = a.root->readBack();
+        view.gestures().setSelection({});
+        a.root->frame(false);
+        return selected.rgba != a.root->readBack().rgba;
+    };
+    // The overlay is attached to the window, outside the pages it draws for.
+    REQUIRE(selectionVisible());
+    view.gestures().setSelection({id});
+    a.window->setSize(780, 560);
+    a.root->frame(false);
+    REQUIRE_FALSE(view.visibleInTree());
+    CHECK(view.gestures().selection().size() == 1);
+    CHECK_FALSE(selectionVisible());
+    REQUIRE(a.root->click("workspace.show.tracks"));
+    a.root->frame(false);
+    REQUIRE(view.visibleInTree());
+    CHECK(selectionVisible());
+    a.root->setContent(std::make_unique<ui::Node>("detached"));
+}
+
 TEST_CASE("a short mixer scrolls as a bank and only its visible tracks accept drops") {
     App a(480, 400);
     if (!a.ok) return;

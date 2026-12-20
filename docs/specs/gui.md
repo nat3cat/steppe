@@ -658,13 +658,13 @@ When the minimums do not fit, a 34-unit tab bar switches between the open
 docks. If even one dock would crowd out the timeline, Arrange joins the
 tabs and the selected view uses the available height. The last opened or
 requested view comes to the front. A hidden page keeps its panel open, its
-preferred size and its selection. It receives no playhead or input routing
-while hidden. Re-expanding restores the stack.
+preferred size and its selection. While a page is hidden, its playhead,
+selection outlines and drag previews disappear and input goes to the
+visible page. Re-expanding restores the stack and its overlays.
 
 The status line at the window's foot gives quick access to the Inspector,
 Browser, History and zoom. It shows the track count ("7 tracks"), scene
-count when present,
-and the session version. The count is of channels and busses
+count when present and the session version. The count is of channels and busses
 (`views::countTracks`): a master is not counted, and an automation lane is
 a row of its track (the track panel's header shows no count). Then a note: "Preparing audio…", a preparation error, or the last
 message a view or an action reported. An action that fails (`AppActions`'
