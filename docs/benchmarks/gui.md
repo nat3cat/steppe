@@ -1,5 +1,28 @@
 # GUI performance (ADR-0005 §5 gates)
 
+## Four workspace designs, 2026-12-20
+
+The release build used the offscreen SDL3 driver, a 1920 × 1080 window and
+Mesa 26.3.1 on an Intel Arc B580. Each design ran the same 600-frame script
+on 64 tracks, then idled for ten seconds. Cold start is the median of seven
+separate empty-project launches per design with no builds running.
+
+| Design | Cold start (ms) | CPU p50 (ms) | CPU p95 (ms) | CPU maximum (ms) | Idle CPU |
+|---|---:|---:|---:|---:|---:|
+| Slate | 74.0 | 0.868 | 1.908 | 2.558 | 0.34% |
+| Linen | 74.7 | 0.909 | 1.825 | 13.188 | 0.52% |
+| Ion | 72.5 | 0.928 | 1.871 | 2.166 | 0.64% |
+| Ochre | 71.2 | 0.845 | 1.788 | 2.093 | 0.57% |
+
+The p95 gate is 8 ms. There were no individual UI tasks over 2 ms.
+Frame time counts the whole draw separately. The largest frame in Linen
+took 13.188 ms during a concurrent build. The 28 separate launches took
+65.3–82.4 ms. Under build load two of twelve earlier launches exceeded the
+300 ms target, both in Linen, reaching 430.1 ms. The remaining idle cost
+still needs attribution.
+
+## Earlier measurements
+
 **Result (2026-10-01, release build, offscreen SDL3 driver on EGL, Mesa 26.2.3
 on Intel Arc B580, Core Ultra 5 225F, `powersave` governor, other builds running — load average ~12 on 10 cores):**
 
@@ -27,9 +50,10 @@ an open item rather than a pass.
 ## How it is measured
 
 ```
-steppe --offscreen --no-socket --workdir DIR --generate 64 --script \
-      --frames 600 --idle 10 --bench
-steppe --offscreen --no-socket --frames 1 --bench          # cold start
+steppe --offscreen --no-socket --workdir DIR --size 1920x1080 --audio none \
+      --generate 64 --script --frames 600 --idle 10 --bench --theme slate
+steppe --offscreen --no-socket --workdir DIR --size 1920x1080 --audio none \
+      --frames 1 --bench --theme slate
 ```
 
 - `--generate 64` builds the session through the command bus in **one
@@ -49,7 +73,7 @@ steppe --offscreen --no-socket --frames 1 --bench          # cold start
   vertical scroll, so a frame repaints the ruler, the track control panel (a
   row per visible strip with its badge, name, toggles, fader, pan and meter)
   and the lanes area (waveform columns from the pyramid, item bodies, fades and
-  notes as instanced GL rectangles), plus the transport bar above them. The
+  notes as instanced GL rectangles), plus the transport deck. The
   playhead sits on the root's overlay and is not part of the counted cost.
 - `frame_cpu_ms` is the UI thread's CPU time inside `Root::frame()` (layout,
   damage repaint into the cached framebuffer, GL submission, blit). It does
