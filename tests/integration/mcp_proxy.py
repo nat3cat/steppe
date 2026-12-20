@@ -40,7 +40,7 @@ def main():
             # It must preserve the same compact hints and schemas as the direct server.
             direct = json.loads(subprocess.run(
                 [server_binary, "registry", "--mcp-tools"], capture_output=True,
-                text=True, check=True,
+                encoding="utf-8", check=True,
             ).stdout)
             assert {t["name"]: t for t in listed["result"]["tools"]
                     if t["name"] not in {"describe", "exec", "query"}} == {
@@ -78,14 +78,14 @@ def main():
             all_tools = subprocess.run(
                 [proxy_binary, "--socket", str(socket), "--tools", "all"],
                 input="".join(json.dumps(m) + "\n" for m in messages),
-                capture_output=True, text=True, check=True,
+                capture_output=True, encoding="utf-8", check=True,
             )
             replies = [json.loads(line) for line in all_tools.stdout.splitlines()]
             assert [reply.get("id") for reply in replies] == [1, 2], replies
             assert all("error" not in reply for reply in replies), replies
             all_listed = replies[1]["result"]["tools"]
             registry = json.loads(subprocess.run(
-                [server_binary, "registry"], capture_output=True, text=True, check=True,
+                [server_binary, "registry"], capture_output=True, encoding="utf-8", check=True,
             ).stdout)["commands"]
             generic = {"describe", "exec"} | ({"query"} if engine_mode else set())
             public = {c["name"].replace(".", "_") for c in registry.values()
