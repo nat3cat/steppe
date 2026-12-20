@@ -3981,11 +3981,13 @@ checked; each the action `sync.source:off|midi_clock|mtc|ltc`, one
 `sync.set {source}`), a separator, and **Sync
 settings…** (`ui.sync.settings`, also in the Transport menu, which the
 defaults list after its seek entries; layouts saved before it get it).
-While a source is on the button reads **EXT** and the tempo heard (the
-master's for MIDI clock; the project's at the playhead times the playrate
-heard for timecode), tinted green (`meter`) when locked and running, in the
-accent while the signal arrives but is not locked, red (`armed`) when none
-arrives; the transport bar then refreshes at 4 Hz while stopped too.
+While a source is on, **EXT** replaces the **BPM** caption above the tempo
+so the number stays visible down to tenths at the minimum window width.
+The accessible value keeps both parts, for example `EXT 120.0`. The number
+is the master's tempo for MIDI clock or the project's tempo at the playhead
+times the playrate heard for timecode. It is green (`meter`) when locked and
+running, the accent colour while acquiring the signal and red (`armed`) when
+no signal arrives. The transport bar refreshes at 4 Hz while stopped too.
 
 **Sync settings…** (`sync`): **Follow** (`sync.source.set`: Off, MIDI
 clock, MIDI Time Code (MTC), SMPTE LTC (audio)); for MIDI clock and MTC

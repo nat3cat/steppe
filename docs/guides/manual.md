@@ -2507,8 +2507,9 @@ at 01:00:00:00 from its tenth second. **Offset** moves Steppe later
 either stops at once or keeps playing for a few frames, for signals with
 gaps.
 
-The tempo button then reads **EXT** and the tempo heard: green when locked
-to the master, orange while it is catching up, red when nothing arrives.
+The tempo button shows **EXT** above the tempo you hear. The number turns
+green when locked to the master, the design's accent colour while catching
+up, and red when no signal arrives.
 The project's own playrate is not changed, and renders are unaffected.
 You can record while following: takes are placed where the master was.
 While following, Steppe processes the whole project live, as when

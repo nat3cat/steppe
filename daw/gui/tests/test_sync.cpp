@@ -20,6 +20,7 @@
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
 #include "supple/ui/text_field.h"
+#include "supple/ui/theme.h"
 #include "supple/ui/widgets.h"
 #include "sync_dialog.h"
 #include "timecode_dialog.h"
@@ -162,6 +163,32 @@ TEST_CASE("sync: the tempo button's menu chooses the source and shows the state"
     REQUIRE(f.root->click("transport.tempo"));
     f.root->frame(false);
     CHECK(f.root->find("tempo.field"));
+}
+
+TEST_CASE("sync: the smallest transport shows tenths of the external tempo") {
+    Fixture f;
+    if (!f.ok) return;
+    f.window->setSize(480, 400);
+    gui::TransportBar bar(*f.app, *f.actions, *f.dispatcher, *f.root);
+    bar.setFollow([] { return views::Follow::Page; });
+    f.root->setContent(bar.build());
+    f.exec("sync.set", R"({"source":"mtc"})");
+    // With the transport alone, only the last digit changes. Checking the
+    // rendered frame catches ellipses even when valueText() is complete.
+    auto frame = [&](const std::string& bpm) {
+        f.exec("tempo.set", R"({"points":[{"beat":0,"bpm":)" + bpm + "}]}");
+        bar.sync();
+        f.root->frame(false);
+        CHECK(f.node("transport.tempo")->valueText() == "EXT " + bpm);
+        return f.root->readBack().rgba;
+    };
+    for (auto design : ui::kDesigns) {
+        CAPTURE(ui::designName(design));
+        f.root->setTheme(ui::Theme::builtIn(design));
+        const auto first = frame("120.0");
+        const bool digitsChanged = first != frame("120.5");
+        CHECK(digitsChanged);
+    }
 }
 
 TEST_CASE("sync: the settings dialog sets, saves and follows an agent's changes") {

@@ -49,14 +49,20 @@ class TempoButton : public ui::Button {
   public:
     using ui::Button::Button;
     std::function<void()> onMenu;
-    void show(const std::string& text, std::string lit) {
+    void show(std::string bpm, std::string lit) {
         if (lit != lit_) {
             lit_ = std::move(lit);
             invalidate();
         }
-        if (valueText() != text) setText(text);
+        setText(std::move(bpm));
     }
-    const std::string& lit() const { return lit_; }
+    std::string valueText() const override {
+        // Keep the source in the accessible value. The display has a
+        // separate caption so the number gets the full width even at 480.
+        auto bpm = ui::Button::valueText();
+        if (!lit_.empty()) bpm.insert(0, "EXT ");
+        return bpm;
+    }
     bool onPointer(const ui::PointerEvent& e) override {
         if (e.button == 3) {
             if (e.type == ui::PointerEvent::Type::Down && onMenu) onMenu();
@@ -65,7 +71,8 @@ class TempoButton : public ui::Button {
         return ui::Button::onPointer(e);
     }
     void paint(ui::Canvas& c) override {
-        drawTempoField(c, bounds(), "BPM", valueText(), hovered(), pressed(), focused(), lit_);
+        drawTempoField(c, bounds(), lit_.empty() ? "BPM" : "EXT", ui::Button::valueText(),
+                       hovered(), pressed(), focused(), lit_);
     }
 
   private:
@@ -449,7 +456,7 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
                                    ? sync.bpm
                                    : s.timeMap->bpmAt(info.beat) *
                                          app_.head().project->playrate.rate * sync.chaseRate;
-            std::snprintf(text, sizeof text, "EXT %.1f", bpm);
+            std::snprintf(text, sizeof text, "%.1f", bpm);
             tempo->show(text, sync.locked && sync.running ? "meter"
                               : sync.present              ? "accent"
                                                           : "armed");
