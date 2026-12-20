@@ -632,6 +632,7 @@ of 480 units and above. First come bars and elapsed time, then
 go to start, play/stop, record, loop, punch, metronome, count-in and
 follow. Time signature and tempo follow the buttons, with playrate to
 their right. Below 570 units only the rate readout folds under its dial.
+The readout reserves space for all four decimal places at any width.
 At 730 units the horizontal stereo master meter appears. At 948 units
 the project, branch and file controls appear on the left. At 1030 units
 Render appears at the right.

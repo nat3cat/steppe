@@ -1043,6 +1043,10 @@ TEST_CASE("transport keeps its controls separate as the window grows in every de
                 right = b.right();
             }
             CHECK(a.root->find("transport.rate")->bounds().x >= right);
+            const ui::Canvas canvas(a.window->vg(), a.fonts, a.root->theme());
+            const auto rate = a.root->find("transport.rate.value")->bounds();
+            CHECK(rate.w >=
+                  canvas.textWidth("1.0595", ui::Font::Mono, a.root->theme().type("small")));
             for (const auto& item : bar->children()) {
                 if (!item->visible) continue;
                 const auto b = item->bounds();

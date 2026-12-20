@@ -79,13 +79,18 @@ void TransportDeck::arrange(const ui::Canvas& c, const ui::Rect& b) {
     const float key =
         compact ? std::clamp(std::floor((w - 312) / count), 14.f, 25.f) : scale(25, 34);
     const float bankWidth = key * count + (count - 1) * gap + playExtra + groupGap;
-    const float dial = compact ? 36.f : scale(61, 81);
+    // Reserve the longest playrate even when stopped at 1.0. A rate
+    // gesture must neither shift the deck nor hide the last decimals.
+    const float knob = scale(22, 30);
+    const float valueWidth =
+        std::ceil(c.textWidth("0.0000", ui::Font::Mono, c.theme().type("small")));
+    const float dial = compact ? valueWidth : std::max(knob + 5 + valueWidth, scale(61, 81));
     const float available = w - 2 * pad;
     const float fixed = bankWidth + dial + 3 * between;
-    const float minScreen = compact ? available - fixed : scale(254, 324);
-    float spare = std::max(0.f, available - fixed - minScreen);
     const bool metered = w >= 730;
     const float meterReserve = metered ? between + 102 : 0;
+    const float minScreen = std::min(available - fixed - meterReserve, scale(254, 324));
+    float spare = std::max(0.f, available - fixed - minScreen);
     const float renderWidth = render && w >= 1030 ? (w >= 1290 ? 96 : 36) : 0;
     if (renderWidth) spare -= renderWidth + between;
     // The full project card lines up with the track column.
@@ -150,7 +155,6 @@ void TransportDeck::arrange(const ui::Canvas& c, const ui::Rect& b) {
         x += width + gap;
     }
     x = tempoBox_.right() + between;
-    const float knob = scale(22, 30);
     if (compact) {
         place(rate, {x + (dial - knob) / 2, cy - 27, knob, knob});
         place(readout, {x, cy - 3, dial, 30});
