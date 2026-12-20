@@ -299,6 +299,9 @@ void registerDeviceCommands(cmd::Registry& registry) {
         Command<EngineStartArgs, EngineStatus> c("engine.start", Kind::Action,
                                                  cmd::Exposure::McpTool);
         c.summary = "Start playback through JACK, native PortAudio, or a device-free dummy.";
+        c.mcpHint =
+            "Use engine.devices for exact PortAudio device names. The dummy backend needs no "
+            "hardware.";
         c.description =
             "Use backend jack (Linux default), portaudio (native macOS/Windows) or dummy (paced, "
             "no device, default elsewhere). For portaudio use exact host_api, input_device and "

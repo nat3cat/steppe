@@ -178,6 +178,9 @@ void registerFxCommands(cmd::Registry& registry) {
     [&] {
         Command<FxAddArgs, FxAddResult> c("fx.add", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Insert a plugin into a track's (or a take's) FX chain and return its id.";
+        c.mcpHint =
+            "Find an instrument or effect with plugin.list. For semantic plugins give knob values "
+            "in patch.params.";
         c.description =
             "Get an id or name from plugin.list. Try an initial patch in plugin.describe. "
             "For semantic plug-ins put knob values under patch.params. "

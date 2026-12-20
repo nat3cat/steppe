@@ -1024,18 +1024,26 @@ wraps each handler after selector resolution.
   order as in §1, then ID). Large arrays diff as summaries (`notes: 3 added,
   1 changed`) with an optional detailed form. Used by `session.changed`
   events, branch reviews and the undo history display.
-- `describe(session)` → compact text for LLMs (no scope or detail argument: it
-  prints the whole session), e.g.
+- `session.describe` returns a compact text overview of the whole session.
+
+The summary shows input, track and active take effects, identifies module and
+sidechain routing, and names the source rack of a linked capture. It marks
+Music Code on active takes, clips and automation items. For generated audio
+it shows the media and take IDs and omits the hashed filename.
+
+Each rack gets a line even when the arrangement is empty. It names the home
+channel, module and cable counts, and up to ten modules in ID order with a
+count of any remaining modules. The duration in the header describes the
+arrangement. The summary uses the saved patch without running it.
+
+For example, a rack can be the only source in a project.
 
 ```
-Project "Demo" · 48 kHz · 120 BPM 4/4 · 16 bars (0:32.0)
-tr_1 Drums [buss] → master
-  tr_2 Kick   vol −3.0 dB · fx: fx_2 EQ (4 bands), fx_3 Comp (−4 dB GR@1:1…)
-              it_4 bars 1–17 "kick loop" (audio md_1, 1.00×)
-  tr_3 Snare  it_5 bars 1–17 (MIDI mi_2, 64 notes)
-tr_6 Bass → master · fx: fx_7 Marram "Round Sub", fx_8 EQ
-routes: sd_1 tr_2 → tr_6 ch 1/2→3/4 pre-fader −6 dB (sidechain)
-markers: mk_1 "Verse" bar 1 · regions: rg_1 "Chorus" bars 9–17
+Project "Demo" · 48 kHz · 120 BPM 4/4 · arrangement 0.0 s
+tr_0 Master [master]
+  tr_1 Reed [channel]
+rack rk_1 Reed on tr_1 · 2 modules · 1 cable · mo_1 out · mo_2 vco
+routes: sd_1 mo_1→tr_1
 ```
 
 ## 5. Project file (`supple.project/2.29`)
@@ -1576,7 +1584,8 @@ and naming. All `edit` unless marked (q) query or (a) action.
   unsaved project), `project.template.list` (q), `project.template.delete`
   (a).
 - **session**: `session.describe` (q, no arguments): the compact text of §4 and
-  the ids to use with other commands. *(21 Nov 2026: this list also named
+  the ids to use with other commands.
+  *(21 Nov 2026: this list also named
   `session.query {kind, filter, fields}` and `session.get {id, fields}`. They
   were never built; the per-kind queries (`scene.list`, `take.list`, `route.list`,
   `env.list`, `region.list`, `marker.list`, `rack.list`, `modulation.list`, … and

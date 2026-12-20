@@ -42,7 +42,7 @@ text content that exactly duplicates structuredContent is shown once.
       "name": "steppe",
       "version": "<version>"
     },
-    "instructions": "Dedicated tools cover common commands (or all public commands with --tools all). Use describe to discover other commands, then exec or query to call them. Calling describe with no arguments lists the command groups, one line each; describe {group} lists a group's commands and describe {command} gives one command's arguments. Successful command results may include warnings: command warnings followed by bus diagnostics {code: string, message: string, path: string}, with reason: string (a fixed word for the cause) where the code names its causes. Paths are retained as emitted. Non-object results with bus warnings become {result: value, warnings: [...]}. Batch warnings stay on each step's result."
+    "instructions": "Steppe plugin sandbox for testing instruments and effects, rendering and comparing sounds. Dedicated tools use underscores. Registry names use dots. describe {} lists groups, describe {group} lists commands and describe {command} gives full usage, schemas and examples. Use exec with command and args, or batch for atomic edits. Successful command results may include warnings: command warnings followed by bus diagnostics {code: string, message: string, path: string}, with reason: string (a fixed word for the cause) where the code names its causes. Paths are retained as emitted. Non-object results with bus warnings become {result: value, warnings: [...]}. Batch warnings stay on each step's result."
   }
 }
 ```
@@ -1460,7 +1460,7 @@ text content that exactly duplicates structuredContent is shown once.
       "name": "steppe",
       "version": "<version>"
     },
-    "instructions": "Dedicated tools cover common commands (or all public commands with --tools all). Use describe to discover other commands, then exec or query to call them. Calling describe with no arguments lists the command groups, one line each; describe {group} lists a group's commands and describe {command} gives one command's arguments. Successful command results may include warnings: command warnings followed by bus diagnostics {code: string, message: string, path: string}, with reason: string (a fixed word for the cause) where the code names its causes. Paths are retained as emitted. Non-object results with bus warnings become {result: value, warnings: [...]}. Batch warnings stay on each step's result."
+    "instructions": "Steppe plugin sandbox for testing instruments and effects, rendering and comparing sounds. Dedicated tools use underscores. Registry names use dots. describe {} lists groups, describe {group} lists commands and describe {command} gives full usage, schemas and examples. Use exec with command and args, or batch for atomic edits. Successful command results may include warnings: command warnings followed by bus diagnostics {code: string, message: string, path: string}, with reason: string (a fixed word for the cause) where the code names its causes. Paths are retained as emitted. Non-object results with bus warnings become {result: value, warnings: [...]}. Batch warnings stay on each step's result."
   }
 }
 ```

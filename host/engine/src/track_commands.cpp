@@ -105,6 +105,7 @@ void registerTrackCommands(cmd::Registry& registry) {
     [&] {
         Command<TrackAddArgs, TrackRef> c("track.add", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Add a track (a channel, buss or master) and return its id.";
+        c.mcpHint = "For a channel or buss, parent selects its buss or master (default tr_0).";
         c.description =
             "parent: a buss/master id (default tr_0); masters have no parent; index: position "
             "among its siblings; name: default the first free ch_N, buss_N or mstr_N. A new "
@@ -188,6 +189,7 @@ void registerTrackCommands(cmd::Registry& registry) {
         Command<TrackRef, Empty> c("track.remove", Kind::Edit, cmd::Exposure::McpTool);
         c.summary =
             "Remove a track with its items, clips, fx, routes and envelopes (not a folder).";
+        c.mcpHint = "Also removes racks unless another channel hears them.";
         c.description =
             "Removes the track's racks too, except a rack another channel hears (its Out "
             "as the channel's input, or its Note Out's MIDI), which moves there. A warning "
@@ -278,7 +280,10 @@ void registerTrackCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- track.set
     [&] {
         Command<TrackSetArgs, Empty> c("track.set", Kind::Edit, cmd::Exposure::McpTool);
-        c.summary = "Set track fields; choosing audio, MIDI or rack input replaces the others.";
+        c.summary = "Set track volume, pan, mute, solo, monitoring and recording inputs.";
+        c.mcpHint =
+            "Only supplied fields change. Choosing an audio, MIDI or rack input replaces the "
+            "others.";
         c.description =
             "Only the given fields change. solo: off | on | in_place | defeat. armed + "
             "record_input (device input channels, 1-based) prepare a track for "

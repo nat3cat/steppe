@@ -1,6 +1,6 @@
 # `music` commands
 
-Lua scores, playable instruments, MIDI, audio and automation.
+Music Code: Lua scores, instruments, MIDI, audio and automation.
 
 Generated from the command registry; `index.md` lists the groups.
 
@@ -118,7 +118,7 @@ Result:
 
 ## `music.check@1`
 
-Compile a music score, list controls and trace notes at a beat.
+Check Music Code, list controls and trace notes at a beat.
 
 A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. No audio render. at is a relative beat. active lists up to 64 sounding events, including release but excluding shared echo and room tails. Line and event numbers start at 1. MIDI note_index is the zero-based position in midi.notes after writing. Use phrase('1: C4:q D4:q G4:h') with play or note to read a bar of piano-roll notation. instrument_material lists voices that read the recording. instrument_keys lists playable MIDI keys for sparse by_key maps. instrument_keyboard gives each voice's starting gain, touch response and polyphony. pressure:true means it reads per-key pressure. instrument_words lists named turns per voice. Play C4:q(oh) in a phrase, or audition a key with word 'oh'. Use play(v,0,60,1,{turn={Ring=.1}}) to add .1 to a voice knob for one strike. turns counts affected events and events clamped at a knob limit. See outline or active for each knob's base, amount and value. Try a strike with music.preview and key. report(name, value) adds results under report, even with no notes. With input, try report('Chord', pitches(0)) or report('Attacks', hits(.5, .1)). Give env or automation_item to check a drawing and inspect points, lane, blocked and the value at an optional beat. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. For a generated MIDI item, edits=keep carries the player's notes and entire changed controller lanes. midi_lanes shows the owner of each lane. Return individual lanes to the program with code_lanes. A conflict stops the operation. The default, leave, keeps edits on the earlier take. Pass its midi_hash as expect_midi_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
 
@@ -377,11 +377,11 @@ Result:
 
 ## `music.examples@1`
 
-Read the editor’s playable examples as complete music programs.
+Read playable Music Code examples for Lua synthesis, MIDI and automation.
 
 Run an example's source with music.check, music.preview or music.write. Each fits the default four quarter beats. The examples use beats to follow a different length. For gestures, give env and use music.automate to draw the result.
 
-Kind: `query`. Exposure: `mcp-exec`.
+Kind: `query`. Exposure: `mcp-tool`.
 
 ### Arguments
 
@@ -457,7 +457,7 @@ Result:
 
 ## `music.instrument@1`
 
-Turn one named voice into a playable, polyphonic DSP instrument.
+Turn a Music Code voice into a playable track or rack instrument.
 
 A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. target source (default) returns checked DSP text. library installs a distinct script without replacing edits. track also adds a new channel with this instrument. rack adds a plugin module playing the named instrument to rack, returning its ports and the cable ends of its knobs, in one undo step. fx revises that channel or rack module in one undo step. Pass fx and fx_hash from music.check. Patch its current voice or give source with the desired settings. Connected parameters must keep their name, key and range. copy_notes adds editable MIDI on a new track, folding gain into velocity. Each note keeps its knob turns. The channel and notes undo together. The library script stays. Only connected knobs become parameters. The player keeps by_key maps, formant, harmonics, resonate, travel, wrap and stereo signals. A formant band costs 16 nodes per channel. A harmonic series costs 2 plus half its length rounded up. cycle captures weights in the voice. Only sample needs the original recording. Nonzero sample offsets cannot be copied as MIDI. Echo, room and event pans stay in the original score. Track creation requires Script Player. A voice reading sample() reports requires_material. Installation saves the selected interval beside the script and returns its local path in properties.material. A new track stores sample_input in the patch. Pass it as input to borrow the recording independently. file creates a portable instrument at path, including the selected recording when sampled, with no library or project edit. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
 
@@ -671,11 +671,11 @@ Result:
 
 ## `music.list@1`
 
-Find scores on active takes and automation items without running them.
+Find Music Code scores on active takes and automation items.
 
 Read scores in arrangement order. Each row includes the music.get guards and modified flag, current controls, adjusted names and source_hash. Equal functions_hash means identical text before -- @example. For a part or input with a known origin, status compares the stored copy with the source item and current_hash identifies the notes or samples available now. Use music.get for the whole recipe.
 
-Kind: `query`. Exposure: `mcp-exec`.
+Kind: `query`. Exposure: `mcp-tool`.
 
 ### Arguments
 
@@ -775,7 +775,7 @@ Result:
 
 ## `music.preview@1`
 
-Hear a Lua music score before editing, with inline audio.
+Preview a Music Code score or instrument with inline audio.
 
 No project edits. See guides/music-code.md. Length in quarter beats (default 4). Dry by default, with a neutral MIDI voice. For mix, MIDI needs a track instrument. Try a word on an event at its written touch. Check word_edit.events before applying the patch to chords or repeats. Use music.trace for tap and without. Files in renders/auditions are 48 kHz MP3 or project-rate float WAV (preview false). Peak is linear before encoding. Inline audio defaults on except with job or play. Follow jobs with job.get. Stop device playback with audition.stop. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. For a generated MIDI item, edits=keep carries the player's notes and entire changed controller lanes. midi_lanes shows the owner of each lane. Return individual lanes to the program with code_lanes. A conflict stops the operation. The default, leave, keeps edits on the earlier take. Pass its midi_hash as expect_midi_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
 
@@ -1169,11 +1169,11 @@ Result:
 
 ## `music.write@1`
 
-Generate an audio or MIDI item, or another take on a music item.
+Compose and synthesize audio or MIDI items with Lua Music Code.
 
 A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long scores set job true and follow the job id with job.get. Give track for a new item, new_track true to make its channel too, or item for another take. Earlier takes and their FX stay available. One undo step. Audio uses a stereo float WAV. note() creates editable MIDI and needs a track instrument for playback, or give rack to write for its Notes module. If needed this creates a routed channel in the same undo step. A job may set profile background or extended for larger scores. Check profile_renderable first. The take records its profile and a later write of the item keeps it. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. For a generated MIDI item, edits=keep carries the player's notes and entire changed controller lanes. midi_lanes shows the owner of each lane. Return individual lanes to the program with code_lanes. A conflict stops the operation. The default, leave, keeps edits on the earlier take. Pass its midi_hash as expect_midi_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
 
-Kind: `action`. Exposure: `mcp-exec`.
+Kind: `action`. Exposure: `mcp-tool`.
 
 ### Arguments
 

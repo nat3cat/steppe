@@ -2,7 +2,7 @@
   {
     "name": "analyze_compare",
     "title": "Compare two renders or track outputs by perceptual descriptors.",
-    "description": "Compare two renders or track outputs by perceptual descriptors. See describe for errors and examples.",
+    "description": "Compare two renders or track outputs by perceptual descriptors.",
     "inputSchema": {
       "type": "object",
       "title": "analyze_compare_args",
@@ -28,7 +28,7 @@
   {
     "name": "analyze_render",
     "title": "Analyze a render or audio file: loudness, spectrum, envelope, stereo.",
-    "description": "Analyze a render or audio file: loudness, spectrum, envelope, stereo. See describe for errors and examples.",
+    "description": "Analyze a render or audio file: loudness, spectrum, envelope, stereo.",
     "inputSchema": {
       "type": "object",
       "title": "analyze_render_args",
@@ -56,7 +56,7 @@
   {
     "name": "analyze_track",
     "title": "Render one track's output offline and analyze it.",
-    "description": "Render one track's output offline and analyze it. See describe for errors and examples.",
+    "description": "Render one track's output offline and analyze it.",
     "inputSchema": {
       "type": "object",
       "title": "analyze_track_args",
@@ -97,7 +97,7 @@
   {
     "name": "batch",
     "title": "Run commands atomically.",
-    "description": "Run commands atomically. See describe for errors and examples.",
+    "description": "Run commands atomically.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -137,7 +137,7 @@
   {
     "name": "branch_create",
     "title": "Start a branch from a head or an earlier version and switch to it.",
-    "description": "Agents: work on agent/<you>/<topic> branches, then branch.diff and branch.merge into main. Merging replays your edits onto main even if main moved; conflicting edits are reported. See describe for errors and examples.",
+    "description": "Start a branch from a head or an earlier version and switch to it. Agents: work on agent/<you>/<topic> branches, then branch.diff and branch.merge into main. Merging replays your edits onto main even if main moved; conflicting edits are reported.",
     "inputSchema": {
       "type": "object",
       "title": "branch_create_args",
@@ -174,7 +174,7 @@
   {
     "name": "branch_diff",
     "title": "What differs between two branch heads: added, removed, changed objects.",
-    "description": "What differs between two branch heads: added, removed, changed objects. See describe for errors and examples.",
+    "description": "What differs between two branch heads: added, removed, changed objects.",
     "inputSchema": {
       "type": "object",
       "title": "branch_diff_args",
@@ -202,7 +202,7 @@
   {
     "name": "branch_merge",
     "title": "Merge a branch into another (default: main) by replaying its edits.",
-    "description": "Fast-forwards when the target has not moved. Otherwise replays the branch's edits; IDs it created are renumbered where needed (see remapped). If both sides changed the same field of an object, nothing is merged and the error lists each conflict. See describe for errors and examples.",
+    "description": "Merge a branch into another (default: main) by replaying its edits. Fast-forwards when the target has not moved. Otherwise replays the branch's edits; IDs it created are renumbered where needed (see remapped). If both sides changed the same field of an object, nothing is merged and the error lists each conflict.",
     "inputSchema": {
       "type": "object",
       "title": "branch_merge_args",
@@ -230,7 +230,7 @@
   {
     "name": "branch_switch",
     "title": "Make another branch current (edits, undo and playback follow it).",
-    "description": "Make another branch current (edits, undo and playback follow it). See describe for errors and examples.",
+    "description": "Make another branch current (edits, undo and playback follow it).",
     "inputSchema": {
       "type": "object",
       "title": "branch_name",
@@ -251,9 +251,34 @@
     }
   },
   {
+    "name": "dsp_check",
+    "title": "Check a custom C++ DSP instrument or effect without saving it.",
+    "description": "Check a custom C++ DSP instrument or effect without saving it. Give source (a whole script) or name (one in the library). ok is true when it compiles; plugin then lists its id, name and parameters as the patch shows them.",
+    "inputSchema": {
+      "type": "object",
+      "title": "dsp_check_args",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
     "name": "engine_start",
     "title": "Start playback through JACK, native PortAudio, or a device-free dummy.",
-    "description": "Use backend jack (Linux default), portaudio (native macOS/Windows) or dummy (paced, no device, default elsewhere). For portaudio use exact host_api, input_device and output_device names from engine.devices. inputs defaults to 0. outputs defaults to JACK's physical playback port count (2-64), otherwise 2. Route masters with track.set hw_output. PortAudio opens up to 16 MIDI ports each way (engine.inputs). block requests 256 frames by default. Check period for the actual size. rate defaults to the project rate. CoreAudio tries to switch rates and WASAPI converts. On PipeWire JACK, a rate request suggests node.rate when idle and allowed. force_graph=true forces block and any supplied rate while running. Playback follows the device rate with media resampling. Renders use the project rate. anticipative=true (default) renders ahead on workers, delaying edits up to 200 ms. Set false for all processing in the callback. The app's Audio processing threads setting limits both pools (default Automatic). Live helpers add no latency. hybrid_scheduling=false leaves placement to the OS for this start. Otherwise the app preference applies (default Automatic). cpu_placement reports the active policy. memory_lock reports host memory locking (default off). On Linux, cpu_idle_latency reports a 20 microsecond idle limit requested while enabled or a bridged plug-in plays live. Stopping releases it. thp_opt_out excludes Linux transparent huge pages while running (advised_only allows explicit requests). Protection failures allow startup. See engine.status for diagnostics. midi_warnings and midi_output_warnings list skipped ports with OS errors and hints. midi_output_latency gives signed audio minus MIDI frames per output. See describe for errors and examples.",
+    "description": "Start playback through JACK, native PortAudio, or a device-free dummy. Use engine.devices for exact PortAudio device names. The dummy backend needs no hardware.",
     "inputSchema": {
       "type": "object",
       "title": "engine_start_args",
@@ -312,7 +337,7 @@
   {
     "name": "env_add",
     "title": "Automate a parameter: a track's or route's mixer control, or a plugin's.",
-    "description": "Target one of track (param volume|pan|mute; width|pan_left|pan_right|pan_boost on channels/busses; playrate only on tr_0), route (volume|pan|mute), group (VCA volume|mute), or fx (a semantic key such as \"gain\" or \"filter1.cutoff\", or for other plugins a CLAP id or parameter name; a semantic plugin's parameter named by id or name is stored by its key, its plain points converted to the key's units: converted), or module (a rack module's knob by key, values in its unit, a choice by its key; module.describe). points: [{beat|bar|seconds, value, shape?, tension?}]; values in the parameter's unit (dB, %, Hz… — text like \"800 Hz\" works for plugins); shapes linear, square, slow, fast_start, fast_end, bezier. Plugin values move along the parameter's curve (a log cutoff sweeps evenly in pitch). take (param volume|pan|mute): a take envelope, its points in beats from the item's start (it moves with the item), or on a clip's take from the clip's start in beats (MIDI) or seconds (audio); it shapes the take after its take FX (a MIDI take needs an instrument in its take FX). Master playrate points are finite numeric ratios 0.25..4.0; an active nonempty master curve replaces the saved scalar during playback and rendering. Audio sources convert before take FX/live mixing; MIDI and automation follow the same timeline clock. Width and dual pans use -100..100 percent; pan_boost uses 0..1 (on at 0.5), overriding the effective law's boost while the envelope is active and nonempty. See describe for errors and examples.",
+    "description": "Automate a parameter: a track's or route's mixer control, or a plugin's. Give one target and its parameter. Optional points use the parameter's units.",
     "inputSchema": {
       "type": "object",
       "title": "env_add_args",
@@ -397,7 +422,7 @@
   {
     "name": "env_points_set",
     "title": "Replace an envelope's points (all of them, or those in a beat range).",
-    "description": "from_beat/to_beat: replace only points with from_beat <= beat < to_beat. On a clip's take or take FX they are in the clip's unit from its start (beats, or seconds on an audio clip). See describe for errors and examples.",
+    "description": "Replace an envelope's points (all of them, or those in a beat range). from_beat/to_beat: replace only points with from_beat <= beat < to_beat. On a clip's take or take FX they are in the clip's unit from its start (beats, or seconds on an audio clip).",
     "inputSchema": {
       "type": "object",
       "title": "env_points_set_args",
@@ -462,7 +487,7 @@
   {
     "name": "fx_add",
     "title": "Insert a plugin into a track's (or a take's) FX chain and return its id.",
-    "description": "Get an id or name from plugin.list. Try an initial patch in plugin.describe. For semantic plug-ins put knob values under patch.params. chain: main (default; the track's effects) or input (the recorded-input chain). take instead of track: the take's own chain (take FX) — the item plays through it before the track's input, cut to the item; an instrument there plays a MIDI take on its own. An instrument with outputs past its main pair (a multi-out sampler's Kick, Snare...) gets that many more channels on the track, and its pins.out sends each output there; route.matrix lists them and route.add {channels: {from: [3, 4]}} sends one to a buss. Without index, a note effect (an arpeggiator) goes to the front of the track's chain, ahead of what it plays, and an instrument after the note effects there. See describe for errors and examples.",
+    "description": "Insert a plugin into a track's (or a take's) FX chain and return its id. Find an instrument or effect with plugin.list. For semantic plugins give knob values in patch.params.",
     "inputSchema": {
       "type": "object",
       "title": "fx_add_args",
@@ -505,7 +530,7 @@
   {
     "name": "fx_describe",
     "title": "Describe an FX and its live status. Set full:true for controls and patch.",
-    "description": "Describe an FX and its live status. Set full:true for controls and patch. See describe for errors and examples.",
+    "description": "Describe an FX and its live status. Set full:true for controls and patch.",
     "inputSchema": {
       "type": "object",
       "title": "fx_describe_args",
@@ -536,7 +561,7 @@
   {
     "name": "fx_patch_get",
     "title": "Read a semantic plugin's saved patch.",
-    "description": "Read a semantic plugin's saved patch. See describe for errors and examples.",
+    "description": "Read a semantic plugin's saved patch.",
     "inputSchema": {
       "type": "object",
       "title": "fx_patch_get_args",
@@ -563,7 +588,7 @@
   {
     "name": "fx_patch_merge",
     "title": "Merge a partial patch into a plugin instance; returns the effective change.",
-    "description": "Semantic plugins only. Values in physical units: {\"params\": {\"gain\": \"-6 dB\"}}. changed holds only the members the merge changed: against the saved patch, or for an instance never saved against the plug-in's defaults (a value set to what it already is changes nothing). See describe for errors and examples.",
+    "description": "Merge a partial patch into a plugin instance; returns the effective change. Semantic plugins only. Values in physical units: {\"params\": {\"gain\": \"-6 dB\"}}. changed holds only the members the merge changed: against the saved patch, or for an instance never saved against the plug-in's defaults (a value set to what it already is changes nothing).",
     "inputSchema": {
       "type": "object",
       "title": "fx_patch_args",
@@ -587,7 +612,7 @@
   {
     "name": "fx_remove",
     "title": "Remove a plugin instance (and its envelopes).",
-    "description": "Remove a plugin instance (and its envelopes). See describe for errors and examples.",
+    "description": "Remove a plugin instance (and its envelopes).",
     "inputSchema": {
       "type": "object",
       "title": "fx_ref",
@@ -610,7 +635,7 @@
   {
     "name": "history_undo",
     "title": "Undo the last change on the current branch.",
-    "description": "Steps the current branch back one version. The result is the version that is current afterwards and its label: the step before the one undone, not the undone step (history.list shows both). See describe for errors and examples.",
+    "description": "Undo the last change on the current branch. Steps the current branch back one version. The result is the version that is current afterwards and its label: the step before the one undone, not the undone step (history.list shows both).",
     "inputSchema": {
       "type": "object",
       "title": "no_args",
@@ -626,7 +651,7 @@
   {
     "name": "item_add",
     "title": "Add an item on a track: notation, a MIDI or audio file, or a clip's copy.",
-    "description": "position in beats (quarter notes from the start) or bar (1-based). notation: e.g. \"voice bass; 1: C2:q r:q C2:q r:q | F2:h G2:h\" — every bar must add up; the item is as long as the written bars unless length (beats) is given. audio_file: a path at the project's sample rate; with the app's copy-imports setting on, the project keeps its own copy in its media folder. midi_file: a Standard MIDI File (type 0 or 1, every track merged, channels kept); its notes keep their beats and follow the project's tempo (the file's tempo and meter are not applied; a warning says when they differ), and the item is as long as the file unless length is given. clip: a copy of that clip's takes, as long as the clip, its loop and take envelopes converted at the tempo where the item lands (ADR-0097); the item is named as the clip is (its active take's name) when the clip has a name. follow (none, key or chords; default: the clip's own) is set on the laid MIDI takes with the clip's context, so the notes sound as the key or chords under the item say, mapped from those they were written against (ADR-0098, following is playback): the notes stay as written, a context edit moves them, take.bake writes the sounding pitches, and notes on channel 10 and clips that cannot follow sound as written. The answer's followed says how they sound, by bar. With none context.mismatch warns when the clip's key, or in the same key its chord, is not the project's under the item. A master holds audio items only (prints, played after its fader); busses hold none. See describe for errors and examples.",
+    "description": "Add an item on a track: notation, a MIDI or audio file, or a clip's copy. Position and length use quarter beats. Bars start at 1. Fill each bar of notation, e.g. in 4/4 \"voice bass; 1: C2:q r:q C2:q r:q\".",
     "inputSchema": {
       "type": "object",
       "title": "item_add_args",
@@ -687,7 +712,7 @@
   {
     "name": "item_remove",
     "title": "Remove an item with its takes (unpooled sources go too).",
-    "description": "Remove an item with its takes (unpooled sources go too). See describe for errors and examples.",
+    "description": "Remove an item with its takes (unpooled sources go too).",
     "inputSchema": {
       "type": "object",
       "title": "item_ref",
@@ -714,7 +739,7 @@
   {
     "name": "item_set",
     "title": "Set an item's position, length, playback, fades, name, color, or lock.",
-    "description": "Positions and lengths are in beats; fades are in seconds. Name is the active take's name. A locked item refuses every edit except {\"locked\": false}. timebase: what the item follows when the tempo changes — beats (moves and stretches with it), time (stays at its seconds), beats_position (its start follows the beat, its length stays in seconds) or track (inherit); the item keeps its place now. See describe for errors and examples.",
+    "description": "Set an item's position, length, playback, fades, name, color, or lock. Positions and lengths are in beats. Fades are in seconds.",
     "inputSchema": {
       "type": "object",
       "title": "item_set_args",
@@ -805,7 +830,7 @@
   {
     "name": "midi_get",
     "title": "Read an item's or clip's MIDI as notation, with its key and chords.",
-    "description": "Pitch names follow the key and chord that hold at each note's start (a chord tone by its degree: G# over E, never Ab; none: the default spelling). context lists the key and the chords over the item's span, each from the bar of the item (item_bar, the notation's) and of the project (project_bar) where it starts; the first of each is the one already holding at the item's start. Omitted when the project has no key or chords there. A clip has no place in time: its pitch names follow its own key and chords, and its context is the key and chords it was written against: runs by clip bar (item_bar, no project_bar) and beat from its start, and text, its lead sheet in clip bars (clip.set {context} takes it back). follow (none, key, chords) is a clip's. See describe for errors and examples.",
+    "description": "Read an item's or clip's MIDI as notation, with its key and chords. For a following take, sounding:true gives the notes as played.",
     "inputSchema": {
       "type": "object",
       "title": "midi_get_args",
@@ -841,7 +866,7 @@
   {
     "name": "midi_write",
     "title": "Replace an item's or clip's MIDI with notation (keeping its place and length).",
-    "description": "The item or clip keeps its length: notation longer than it is stored but does not play past its end, and midi.beyond_length warns. Lengthen it first (item.set length, clip.set length), or write the notation to fit. The notes are stored as written: on a take that follows (take.set {follow}) its context and follow stay, so the new notes sound as the context says, and the answer's follows says key or chords. Chord symbols in the text do not change a take's context (take.set does). Notation has no knob turns. Use midi.edit on turned notes. Replacing them with notation requires discard_turns:true. See describe for errors and examples.",
+    "description": "Replace an item's or clip's MIDI with notation (keeping its place and length). Notation beyond the existing length is stored but will not play past the end.",
     "inputSchema": {
       "type": "object",
       "title": "midi_write_args",
@@ -872,7 +897,7 @@
   {
     "name": "modulate",
     "title": "Modulate a parameter or mixer level: LFO, follower, random, macro.",
-    "description": "The whole gesture in one undo step. It takes the first rack homed on the target's track that holds a Mod Out, else the first rack named Modulators, else adds one on a new channel named Modulators (rack: choose one instead). It adds the source module (lfo: an LFO; random: an LFO's Random Steps preset; macro: a Macro, its first knob; follower: a Follower fed by an In module and a send from the track from), cables it into the first free Mod Out input (adding a Mod Out when none is free) and routes that input to the target. {module, input} routes a Mod Out input already patched. For a macro, knob names the knob to move. depth as modulation.add; default a quarter of a plug-in parameter's range, 6 dB, or 50 percent. A parameter reached through its envelope (fx.describe: modulatable_by_envelope) gets a one-point envelope at its current value first when it has none. A rack that would close a loop (it already drives the track a follower hears, or hears the target) is passed over for the next, or a new Modulators rack. Only a real cycle is refused (modulation.cycle): a follower on a track the target feeds, itself included. target: {fx, param} (a plug-in parameter by key, name or CLAP id; fx.describe full marks the modulatable ones), {track, param: volume|pan|width} or {route, param: volume}. The source module is left set to its defaults: change it with module.set {module, params} on the module this returns (an LFO's rate, shape or sync; a follower's gain and threshold; a macro's macro_1, which sits at 0 until moved, so a macro does nothing at first; module.describe {type} lists the knobs) and the route's depth with modulation.set. A second route from the same kind of source onto a target that already has one warns modulation.stacked (their offsets add). See describe for errors and examples.",
+    "description": "Modulate a parameter or mixer level: LFO, follower, random, macro. Builds the source and routing together. An existing Mod Out can supply the signal.",
     "inputSchema": {
       "type": "object",
       "title": "modulate_args",
@@ -952,9 +977,299 @@
     }
   },
   {
+    "name": "module_list",
+    "title": "Discover built-in and custom rack modules by name, type and tags.",
+    "description": "Discover built-in and custom rack modules by name, type and tags. Search names, IDs, tags and descriptions with query. Use module.describe for ports and knobs.",
+    "inputSchema": {
+      "type": "object",
+      "title": "module_list_args",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "music_examples",
+    "title": "Read playable Music Code examples for Lua synthesis, MIDI and automation.",
+    "description": "Read playable Music Code examples for Lua synthesis, MIDI and automation. Try music.check, music.preview or music.write with the source. Use music.instrument to turn a compatible named voice into a playable instrument.",
+    "inputSchema": {
+      "type": "object",
+      "title": "no_args",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "music_list",
+    "title": "Find Music Code scores on active takes and automation items.",
+    "description": "Find Music Code scores on active takes and automation items. Read source with music.get using item or automation_item. Use next as first to continue.",
+    "inputSchema": {
+      "type": "object",
+      "title": "music_list",
+      "properties": {
+        "track": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$",
+          "description": "Take scores and automation directly on this track. id, e.g. \"tr_1\"."
+        },
+        "input": {
+          "type": "string",
+          "pattern": "^it_[0-9]+$",
+          "description": "Scores that sampled this audio item, even if it is gone. id, e.g. \"it_1\"."
+        },
+        "part": {
+          "type": "string",
+          "pattern": "^it_[0-9]+$",
+          "description": "Scores holding a copy of this MIDI item, even if it is gone. id, e.g. \"it_1\"."
+        },
+        "kind": {
+          "type": "string",
+          "pattern": "^(audio|midi|automation)$"
+        },
+        "first": {
+          "type": "integer",
+          "minimum": 1.0,
+          "description": "Row to start at, counting from 1. Pass next to continue.",
+          "default": 1
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1.0,
+          "maximum": 128.0,
+          "default": 32
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "music_write",
+    "title": "Compose and synthesize audio or MIDI items with Lua Music Code.",
+    "description": "Compose and synthesize audio or MIDI items with Lua Music Code. Give source, length in quarter beats (default 4) and track or new_track:true. Use item instead for another take. emit() produces audio. note() writes MIDI that needs an instrument or rack to sound. See music.examples, music.check and music.preview.",
+    "inputSchema": {
+      "type": "object",
+      "title": "music_args",
+      "description": "Code comes from source or library, or the voice of fx or voice_file. Source replaces a voice's code. A voice takes no library program, or the saved recipe of item or automation_item. patch revises that code. Choose one of item for another take, track for a new item, new_track, or rack for notes a rack's Notes module plays (with new_track: on a new routed channel). item owns its track, start and length. Give position or bar, not both. code_lanes needs edits=keep. A background or extended profile needs job. item keeps the profile its take was written under unless profile is given.",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536,
+          "description": "Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)"
+        },
+        "patch": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "title": "music_replacement",
+            "properties": {
+              "old": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 65536,
+                "description": "Exact text to find once in the original source."
+              },
+              "new": {
+                "type": "string",
+                "maxLength": 65536,
+                "description": "Text to put in its place, empty to delete."
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1.0,
+                "description": "Limit the start to this line, from 1."
+              },
+              "column": {
+                "type": "integer",
+                "minimum": 1.0,
+                "description": "With line, pin the start to this byte column, from 1."
+              }
+            },
+            "required": ["old", "new"],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 32,
+          "description": "Non-overlapping changes to the original program. Preserve compatible control settings."
+        },
+        "expect_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "The recipe_hash from music.get. Refuse if the saved recipe changed."
+        },
+        "edits": {
+          "type": "string",
+          "pattern": "^(keep|leave)$"
+        },
+        "code_lanes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "minItems": 1,
+          "maxItems": 4096,
+          "description": "With edits=keep, use the program's version of these MIDI lanes. Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal."
+        },
+        "expect_midi_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "midi_hash from music.get to guard the current performance"
+        },
+        "library": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96,
+          "description": "A saved program name instead of source. Choose material with input."
+        },
+        "library_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "the expected hash of the named program"
+        },
+        "fx": {
+          "type": "string",
+          "pattern": "^fx_[0-9]+$",
+          "description": "A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. \"fx_1\"."
+        },
+        "fx_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "Guard fx with the hash returned by music.check."
+        },
+        "voice_file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either."
+        },
+        "voice_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "Guard voice_file with the hash from music.check."
+        },
+        "item": {
+          "type": "string",
+          "pattern": "^it_[0-9]+$",
+          "description": "an item with music on its active take id, e.g. \"it_1\"."
+        },
+        "part": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse."
+        },
+        "expect_part_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "part.hash from music.check to guard the selected performance"
+        },
+        "expect_input_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "input.range_hash from music.check to guard the selected samples"
+        },
+        "input": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 104,
+          "description": "Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument."
+        },
+        "new_track": {
+          "type": "boolean",
+          "description": "Use a new channel for this performance.",
+          "default": false
+        },
+        "track": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$",
+          "description": "a channel for a new performance id, e.g. \"tr_1\"."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "rack": {
+          "type": "string",
+          "pattern": "^(rk|mo)_[0-9]+$",
+          "description": "Notes for this Notes module (mo_N), or a rack (rk_N) with one: on its source channel, its rack's channel, or a new channel routed into it."
+        },
+        "position": {
+          "type": "number",
+          "minimum": 0.0,
+          "description": "Start in quarter beats."
+        },
+        "bar": {
+          "type": "integer",
+          "minimum": 1.0,
+          "description": "Start bar, from 1."
+        },
+        "length": {
+          "type": "number",
+          "exclusiveMinimum": 0.0,
+          "maximum": 4096.0,
+          "description": "Quarter beats including tails, default 4."
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0.0,
+          "description": "Default 1."
+        },
+        "controls": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "Values by control name."
+        },
+        "recall": {
+          "type": "boolean",
+          "description": "Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls.",
+          "default": false
+        },
+        "profile": {
+          "type": "string",
+          "enum": ["interactive", "background", "extended"],
+          "description": "Limits for a job (default interactive, or for item the take's saved profile). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. The take records it and regenerates under it."
+        },
+        "job": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
     "name": "plugin_list",
     "title": "Find plug-ins by feature, id, name or vendor. Inspect one with plugin.describe.",
-    "description": "Find plug-ins by feature, id, name or vendor. Inspect one with plugin.describe. See describe for errors and examples.",
+    "description": "Find plug-ins by feature, id, name or vendor. Inspect one with plugin.describe.",
     "inputSchema": {
       "type": "object",
       "title": "plugin_list_args",
@@ -980,7 +1295,7 @@
   {
     "name": "project_get",
     "title": "Show the project: name, rate, tempo, meter, file, version and branch.",
-    "description": "recoverable: recordings a crash left out of the project (project.recoverable). autosave_available: a newer autosave exists next to the file; open it as a project if you want it (nothing is loaded silently). See describe for errors and examples.",
+    "description": "Show the project: name, rate, tempo, meter, file, version and branch. recoverable: recordings a crash left out of the project (project.recoverable). autosave_available: a newer autosave exists next to the file; open it as a project if you want it (nothing is loaded silently).",
     "inputSchema": {
       "type": "object",
       "title": "no_args",
@@ -996,7 +1311,7 @@
   {
     "name": "project_open",
     "title": "Open a project file and its branches (replaces the current project).",
-    "description": "recoverable > 0: recordings a crash left out of the project; project.recoverable lists them and project.recover puts them back. autosave_available: a newer autosave exists next to the file (it is not loaded silently). branch: the branch current when saved. warnings: project.history when the saved branches could not be restored (main opens alone; the first save over the file keeps a copy of it); also project module copies that could not be read or compiled, and name types using a library version instead or left unavailable; project.suspect_plugin when a crash report points at a plug-in the project holds (it loads normally: the engine never prompts or changes how a plug-in loads by itself; plugin.override first to protect the run). See describe for errors and examples.",
+    "description": "Open a project file and its branches (replaces the current project). Use project.get to check the current project before replacing it.",
     "inputSchema": {
       "type": "object",
       "title": "path_args",
@@ -1020,7 +1335,7 @@
   {
     "name": "project_save",
     "title": "Save the project (canonical JSON) to its file or a new path.",
-    "description": "path: where to save (becomes the project's file); omit to save in place. The file keeps every branch with its unmerged steps (undoable after opening) and which branch is current; history: true also keeps undo history. warnings: running plug-ins whose current state could not be read; the file keeps the state each had before (fx.restart, then save again, or replace the plug-in); project.history_backup names the copy kept of a file whose branches could not be restored when opened. project.recording: a first save, or a save into another folder, while recording; stop first. project.autosave_folder: the autosave folder beside the file (<file>-data) could not be read; nothing was written. See describe for errors and examples.",
+    "description": "Save the project (canonical JSON) to its file or a new path. Omit path to save in place. Supplying a new path makes it the project file.",
     "inputSchema": {
       "type": "object",
       "title": "save_args",
@@ -1043,9 +1358,108 @@
     }
   },
   {
+    "name": "rack_list",
+    "title": "List modular racks, their home channels, module counts and outputs.",
+    "description": "List modular racks, their home channels, module counts and outputs. Shows where each output goes. Use rack.get for wiring or rack.add for a new rack.",
+    "inputSchema": {
+      "type": "object",
+      "title": "no_args",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "rack_patch",
+    "title": "Build a modular rack patch with named modules and cables in one edit.",
+    "description": "Build a modular rack patch with named modules and cables in one edit. Use rack.add for a new rack. If mo_1 is its Out, try modules {\"osc\":{\"type\":\"vco\"}} and cables [[\"osc.saw\",\"mo_1.l\"]].",
+    "inputSchema": {
+      "type": "object",
+      "title": "rack_patch_args",
+      "properties": {
+        "rack": {
+          "type": "string",
+          "pattern": "^rk_[0-9]+$"
+        },
+        "modules": {},
+        "cables": {
+          "type": "array",
+          "items": {}
+        },
+        "x": {
+          "type": "number",
+          "minimum": -1e+06,
+          "maximum": 1e+06
+        },
+        "y": {
+          "type": "number",
+          "minimum": -1e+06,
+          "maximum": 1e+06
+        }
+      },
+      "required": ["rack", "modules"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "rack_probe",
+    "title": "Measure rack audio, pitch, gates, notes and control signals offline.",
+    "description": "Measure rack audio, pitch, gates, notes and control signals offline. Probe up to eight outputs (e.g. mo_2.pitch) for up to ten seconds.",
+    "inputSchema": {
+      "type": "object",
+      "title": "rack_probe_args",
+      "properties": {
+        "rack": {
+          "type": "string",
+          "pattern": "^rk_[0-9]+$",
+          "description": "Rack id"
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^mo_[0-9]+\\.[a-z][a-z0-9_]*$",
+            "description": "an output port"
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 10.0
+        },
+        "from_beat": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["rack", "ports"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
     "name": "render_audition",
     "title": "Render bars to listen to, soloed or A/B; no edit, no undo step.",
-    "description": "Default: whole song, MP3, sent as MCP audio. before: A, gap_s silence, then B; a_range_s, silence_s, b_range_s locate them, a and b hold their bars and markers. Levels as heard (no normalize, limit, trim). See describe for errors and examples.",
+    "description": "Render bars to listen to, soloed or A/B; no edit, no undo step. Default: whole song, MP3, sent as MCP audio. before: A, gap_s silence, then B; a_range_s, silence_s, b_range_s locate them, a and b hold their bars and markers. Levels as heard (no normalize, limit, trim).",
     "inputSchema": {
       "type": "object",
       "title": "render_audition_args",
@@ -1142,8 +1556,8 @@
   },
   {
     "name": "render_mix",
-    "title": "Render the mix offline with the project's settings (default: whole song).",
-    "description": "Arguments override project.render (then the user's default, then built-ins) for this call only; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs the render as a job (job.get for progress, job.cancel to stop). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip). performance plays a launcher performance instead of the arrangement alone: \"captured\" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: \"launcher\", start_beat, end_beat}. Its range replaces bounds (bounds in the call is refused). The result adds performance (the object played), range, as_heard and not_heard_because; as_heard: true refuses one that is not as heard (render.not_as_heard). Refusals name the launch: /performance/launches/N. The mix answers with its file's entry at the top level (path, secondary_path, outputs, peak_dbfs, …); analyze: summary or full adds the report inline. masters renders several masters, a file each (the first on top, all in files); a pattern without {track} then gets -{track}, the master's name. See describe for errors and examples.",
+    "title": "Render the mix offline to audio files using project defaults.",
+    "description": "Render the mix offline to audio files using project defaults. Use bounds custom with start_beat and end_beat for a range. See render.stems for individual tracks.",
     "inputSchema": {
       "type": "object",
       "title": "render_args",
@@ -1571,7 +1985,7 @@
   {
     "name": "route_add",
     "title": "Send audio between tracks, or MIDI between channels and rack modules.",
-    "description": "The destination must not feed the source. Master accepts routes. With fx instead of to, the send feeds that plug-in's sidechain (key) input — e.g. a kick keying a compressor on the bass; it is delay-compensated, and soloing the keyed track does not stop the key. MIDI sends use channel or Note Out sources and channel or Notes destinations, midi: {} (all channels unchanged); from_channel filters and to_channel remaps, 0..16 with 0 meaning all/original. to_midi selects a hardware MIDI output by exact name instead of to. Missing outputs warn while audio keeps playing. A rack's Out module (from: mo_N) sends audio to a buss or master: a rack send, added after the destination's console decode, never encoded, with level and mute only; it follows the mute and solo of the rack's home channel (ADR-0075). See describe for errors and examples.",
+    "description": "Send audio between tracks, or MIDI between channels and rack modules. The destination must not feed the source. Use fx instead of to for sidechain audio.",
     "inputSchema": {
       "type": "object",
       "title": "route_add_args",
@@ -1755,8 +2169,8 @@
   },
   {
     "name": "session_describe",
-    "title": "Describe the session in compact text: tracks, items, fx, routes, key.",
-    "description": "The quickest way to see where things are; use the IDs it shows with other commands. See describe for errors and examples.",
+    "title": "Inspect the session, tracks, racks, Music Code, effects and routing.",
+    "description": "Inspect the session, tracks, racks, Music Code, effects and routing. Use the IDs with rack.get, music.get or track.describe. The duration covers the arrangement.",
     "inputSchema": {
       "type": "object",
       "title": "no_args",
@@ -1772,7 +2186,7 @@
   {
     "name": "tempo_set",
     "title": "Replace the tempo map: points {beat, bpm, ramp?}, the first at beat 0.",
-    "description": "ramp: true changes the tempo linearly (in beats) to the next point; otherwise it steps. See describe for errors and examples.",
+    "description": "Replace the tempo map: points {beat, bpm, ramp?}, the first at beat 0. ramp: true changes the tempo linearly (in beats) to the next point; otherwise it steps.",
     "inputSchema": {
       "type": "object",
       "title": "tempo_set_args",
@@ -1825,7 +2239,7 @@
   {
     "name": "track_add",
     "title": "Add a track (a channel, buss or master) and return its id.",
-    "description": "parent: a buss/master id (default tr_0); masters have no parent; index: position among its siblings; name: default the first free ch_N, buss_N or mstr_N. A new channel gets the user's default monitoring (on unless set otherwise; monitoring needs the track armed). color: a track colour's name or \"#rrggbb\", \"\" for none; default for a channel or buss the palette colour the fewest tracks carry (red first), for a master none. See describe for errors and examples.",
+    "description": "Add a track (a channel, buss or master) and return its id. For a channel or buss, parent selects its buss or master (default tr_0).",
     "inputSchema": {
       "type": "object",
       "title": "track_add_args",
@@ -1867,7 +2281,7 @@
   {
     "name": "track_list",
     "title": "List tracks in tree order with their level, mute/solo, fx and items.",
-    "description": "List tracks in tree order with their level, mute/solo, fx and items. See describe for errors and examples.",
+    "description": "List tracks in tree order with their level, mute/solo, fx and items.",
     "inputSchema": {
       "type": "object",
       "title": "track_list_args",
@@ -1888,7 +2302,7 @@
   {
     "name": "track_remove",
     "title": "Remove a track with its items, clips, fx, routes and envelopes (not a folder).",
-    "description": "Removes the track's racks too, except a rack another channel hears (its Out as the channel's input, or its Note Out's MIDI), which moves there. A warning names each rack removed (track.rack_removed) or moved (track.rack_moved) and its rack sends: removed with it, or following the new home's mute and solo. Its clips go with their takes, named by a clip.removed warning. See describe for errors and examples.",
+    "description": "Remove a track with its items, clips, fx, routes and envelopes (not a folder). Also removes racks unless another channel hears them.",
     "inputSchema": {
       "type": "object",
       "title": "track_ref",
@@ -1910,8 +2324,8 @@
   },
   {
     "name": "track_set",
-    "title": "Set track fields; choosing audio, MIDI or rack input replaces the others.",
-    "description": "Only the given fields change. solo: off | on | in_place | defeat. armed + record_input (device input channels, 1-based) prepare a track for transport.record; record_midi records MIDI instead: hardware audio and MIDI or a rack Out (record_rack) replace each other: a track has one input. Choosing one clears the other kinds. null clears only the named kind; set all three to null for no input. Feed a rack's Notes through MIDI sends from another channel. A device name is a substring of the MIDI port (\"*\" = every device), with midi_channel 1-16 (0 = all). monitor: off | on | auto (auto: while armed) — a monitored track hears its input live (an instrument plays the keyboard), also while stopped. record_mode: input (new items), midi_overdub (merge into the MIDI item under the start, as a new take), midi_replace. color: red | orange | yellow | green | teal | blue | violet | grey | \"#rrggbb\" (\"\" clears it), shown as a stripe on the track. A master takes armed alone: transport.record then records its output (after its fader, before its own items) as an item on the master; lane_mute silences a master's items. chain_midi: bus (every plug-in with a note input hears the chain's MIDI, a note-output plug-in feeds those after it and the post-FX sends) or instrument (only the first such plug-in hears the track's MIDI, as before 2.10). See describe for errors and examples.",
+    "title": "Set track volume, pan, mute, solo, monitoring and recording inputs.",
+    "description": "Set track volume, pan, mute, solo, monitoring and recording inputs. Only supplied fields change. Choosing an audio, MIDI or rack input replaces the others.",
     "inputSchema": {
       "type": "object",
       "title": "track_set_args",
@@ -2169,7 +2583,7 @@
   {
     "name": "transport_play",
     "title": "Start playback from the current position.",
-    "description": "Start playback from the current position. See describe for errors and examples.",
+    "description": "Start playback from the current position.",
     "inputSchema": {
       "type": "object",
       "title": "no_args",
@@ -2185,7 +2599,7 @@
   {
     "name": "transport_seek",
     "title": "Move the play position (one of seconds, beat or bar).",
-    "description": "With master playrate enabled, prepare file-source converters off-thread before publishing the audible seek. Existing playback and live monitoring continue until ready; preparation errors leave the old seek epoch intact. See describe for errors and examples.",
+    "description": "Move the play position (one of seconds, beat or bar). With master playrate enabled, prepare file-source converters off-thread before publishing the audible seek. Existing playback and live monitoring continue until ready; preparation errors leave the old seek epoch intact.",
     "inputSchema": {
       "type": "object",
       "title": "seek_args",
@@ -2215,7 +2629,7 @@
   {
     "name": "transport_stop",
     "title": "Stop playback and return to where it started (ends a recording).",
-    "description": "Stop playback and return to where it started (ends a recording). See describe for errors and examples.",
+    "description": "Stop playback and return to where it started (ends a recording).",
     "inputSchema": {
       "type": "object",
       "title": "no_args",

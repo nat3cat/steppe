@@ -165,6 +165,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
     [&] {
         Command<EnvAddArgs, EnvAddResult> c("env.add", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Automate a parameter: a track's or route's mixer control, or a plugin's.";
+        c.mcpHint = "Give one target and its parameter. Optional points use the parameter's units.";
         c.description =
             "Target one of track (param volume|pan|mute; width|pan_left|pan_right|pan_boost on "
             "channels/busses; playrate only on tr_0), route "

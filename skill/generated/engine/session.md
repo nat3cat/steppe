@@ -10,9 +10,9 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 ## `session.describe@1`
 
-Describe the session in compact text: tracks, items, fx, routes, key.
+Inspect the session, tracks, racks, Music Code, effects and routing.
 
-The quickest way to see where things are; use the IDs it shows with other commands.
+Use the IDs with rack.get, music.get or track.describe. The duration covers the arrangement.
 
 Kind: `query`. Exposure: `mcp-tool`.
 

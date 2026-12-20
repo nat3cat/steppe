@@ -1579,6 +1579,7 @@ std::string describeScenes(const model::Session& s) {
             } else {
                 line += ", empty";
             }
+            if (take && take->music) line += " · Music Code " + clip.activeTake->str();
             if (clip.takes.size() > 1) line += " · " + std::to_string(clip.takes.size()) + " takes";
             if (clip.quantize)
                 line += " · quantize " + std::string(model::launchQuantizeName(*clip.quantize));

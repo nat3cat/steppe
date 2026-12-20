@@ -55,3 +55,8 @@ resolves other contracts on demand.
 `describe {}` now lists the command groups, one line each, then a group's commands, then one
 command. The 25 KB single index and its budget are superseded; the core catalogue, `--tools`
 modes and the 60,000-byte frame are unchanged.
+
+### Creative tools (2026-12-20)
+
+[ADR-0157](0157-creative-mcp-discovery.md) revises the dedicated catalogue
+and description rules while retaining both modes and the frame budget.

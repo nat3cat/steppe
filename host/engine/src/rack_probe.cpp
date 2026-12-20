@@ -574,8 +574,9 @@ void registerRackCapture(cmd::Registry& registry);
 
 void registerRackProbe(cmd::Registry& registry) {
     registerRackCapture(registry);
-    Command<ProbeArgs, json::Value> c("rack.probe", Kind::Query);
-    c.summary = "Listen to a rack's ports: level, pitch, gate rate, notes, a CV's range.";
+    Command<ProbeArgs, json::Value> c("rack.probe", Kind::Query, cmd::Exposure::McpTool);
+    c.summary = "Measure rack audio, pitch, gates, notes and control signals offline.";
+    c.mcpHint = "Probe up to eight outputs (e.g. mo_2.pitch) for up to ten seconds.";
     c.description =
         "Renders the project offline from from_beat (default 0) for seconds (default 2, at "
         "most 10) with a listener on each port (\"mo_N.<output key>\", at most 8) and "

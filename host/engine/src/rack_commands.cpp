@@ -954,8 +954,11 @@ void registerRackSetCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- rack.list
 void registerRackListCommand(cmd::Registry& registry) {
-    auto c = rackCommand<cmd::NoArgs>("rack.list", Kind::Query,
-                                      "List racks: home channels, module counts, Outs.");
+    auto c = rackCommand<cmd::NoArgs>(
+        "rack.list", Kind::Query,
+        "List modular racks, their home channels, module counts and outputs.");
+    c.exposure = cmd::Exposure::McpTool;
+    c.mcpHint = "Shows where each output goes. Use rack.get for wiring or rack.add for a new rack.";
     c.description =
         "Each Out lists the channels it is the input of (channels) and, when it has any, "
         "its rack sends to busses and masters (sends: {route, to}, ADR-0075).";
@@ -1098,8 +1101,13 @@ void registerRackGetCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- module.list
 void registerModuleListCommand(cmd::Registry& registry) {
-    auto c = rackCommand<ModuleList>("module.list", Kind::Query,
-                                     "List module types: id, name, tags, what they do.");
+    auto c = rackCommand<ModuleList>(
+        "module.list", Kind::Query,
+        "Discover built-in and custom rack modules by name, type and tags.");
+    c.exposure = cmd::Exposure::McpTool;
+    c.mcpHint =
+        "Search names, IDs, tags and descriptions with query. Use module.describe for ports "
+        "and knobs.";
     c.description =
         "Host modules (Out, In, Notes, Transport) first, then stock, the user's library and "
         "the project's. query matches names, ids, tags and descriptions; tag one tag.";
@@ -3115,8 +3123,14 @@ void registerRackArrangeCommand(cmd::Registry& registry) {
 
 void registerRackPatchCommand(cmd::Registry& registry) {
     registerRackArrangeCommand(registry);
-    auto c = rackCommand<RackPatchArgs>("rack.patch", Kind::Edit,
-                                        "Add named modules and the cables among them in one step.");
+    auto c = rackCommand<RackPatchArgs>(
+        "rack.patch", Kind::Edit,
+        "Build a modular rack patch with named modules and cables in one edit.");
+    c.exposure = cmd::Exposure::McpTool;
+    c.mcpHint =
+        "Use rack.add for a new rack. If mo_1 is its Out, try modules {\"osc\":{\"type\":\"vco\"}} "
+        "and cables "
+        "[[\"osc.saw\",\"mo_1.l\"]].";
     c.description =
         "modules: {name: {type | plugin, params?, preset?, label?, x?, y?, source?, device?}} as "
         "module.add takes them; a name is lower-case letters, digits and '_'. cables: [{from, "

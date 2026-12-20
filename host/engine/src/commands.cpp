@@ -5,6 +5,7 @@
 // edit through the open EditTxn (edits) or read the view (queries), return
 // IDs and the few fields an agent needs next.
 #include <algorithm>
+#include <map>
 
 #include "analysis_commands.h"
 #include "clip_launcher.h"
@@ -111,7 +112,7 @@ void registerEngineGroups(cmd::Registry& registry) {
     registry.describeGroup("modulation", "Rack modulation routes: Mod Out to plug-in parameters.");
     registry.describeGroup("module", "Rack modules: add, edit, copy, fork, and their knobs.");
     registry.describeGroup("music",
-                           "Lua scores, playable instruments, MIDI, audio and automation.");
+                           "Music Code: Lua scores, instruments, MIDI, audio and automation.");
     registry.describeGroup("plugin",
                            "Find plug-ins by feature and inspect controls before adding one.");
     registry.describeGroup("project",
@@ -213,14 +214,71 @@ const cmd::Registry& engineCommands() {
 
 // --- describe ----------------------------------------------------------------------------------
 
+namespace {
+std::string describeFx(const model::Session& s, Id id) {
+    const auto& fx = *s.fx.find(id);
+    return id.str() + " " + (fx.plugin.name.empty() ? fx.plugin.id : fx.plugin.name) +
+           (fx.bypass ? " (bypassed)" : "");
+}
+
+// Use the saved patch, even when playback is stopped or a module is missing.
+// Keep the graph itself in rack.get. One pass over cables covers all racks.
+void describeRacks(const model::Session& s, std::string& out) {
+    if (s.racks.empty()) return;
+    struct Overview {
+        std::size_t modules = 0, cables = 0;
+        std::string names;
+    };
+    constexpr std::size_t shown = 10;
+    std::map<Id, Overview> racks;
+    for (const auto& e : s.cables)
+        if (const auto rack = model::rackOfEnd(s, e.value->from)) ++racks[*rack].cables;
+    for (const auto& e : s.modules) {
+        const auto& m = *e.value;
+        auto& row = racks[m.rack];
+        if (++row.modules > shown) continue;
+        std::string_view type = m.type;
+        constexpr std::string_view prefix = "com.suppleaudio.rack.";
+        if (type.starts_with(prefix)) type.remove_prefix(prefix.size());
+        row.names += " · " + e.id.str() + " ";
+        if (m.fx)
+            row.names += describeFx(s, *m.fx);
+        else if (m.label.empty())
+            row.names += type;
+        else {
+            row.names += m.label;
+            if (m.label != type) row.names += " (" + std::string(type) + ")";
+        }
+        if (m.bypass) row.names += " (bypassed)";
+    }
+    for (const auto& e : s.racks) {
+        const auto& row = racks[e.id];
+        out += "rack " + e.id.str() + " " + model::rackLabel(s, e.id) + " on " +
+               e.value->track.str() + " · " + std::to_string(row.modules) +
+               (row.modules == 1 ? " module · " : " modules · ") + std::to_string(row.cables) +
+               (row.cables == 1 ? " cable" : " cables") + row.names;
+        if (row.modules > shown)
+            out += " · +" + std::to_string(row.modules - shown) + " more (rack.get)";
+        out += "\n";
+    }
+}
+
+std::string routeEnd(const model::RouteEnd& end, const char* fallback) {
+    if (end.module) return end.module->str();
+    if (end.fx) return end.fx->str();
+    return end.track ? end.track->str() : fallback;
+}
+}  // namespace
+
 std::string describeSession(const model::Session& s) {
     std::string out;
     const auto meter = s.timeMap->meterAt(1);
     const double endBeat = model::lastItemBeat(s);
     char head[256];
-    std::snprintf(head, sizeof head, "Project \"%s\" · %g kHz · %g BPM %d/%d · %.1f s\n",
+    std::snprintf(head, sizeof head, "Project \"%s\" · %g kHz · %g BPM %d/%d · %s%.1f s\n",
                   s.project->name.c_str(), s.project->sampleRate / 1000.0, s.timeMap->bpmAt(0),
-                  meter.numerator, meter.denominator, s.timeMap->secondsAt(endBeat));
+                  meter.numerator, meter.denominator, s.racks.empty() ? "" : "arrangement ",
+                  s.timeMap->secondsAt(endBeat));
     out += head;
     if (const auto keyId = model::keyPointAt(s, 0))
         if (const auto* key = s.context.find(*keyId)) {
@@ -288,29 +346,22 @@ std::string describeSession(const model::Session& s) {
             if (t.pan != 0) line += " · pan " + std::to_string(static_cast<int>(t.pan));
             if (t.mute) line += " · muted";
             if (t.solo == model::Solo::On || t.solo == model::Solo::InPlace) line += " · solo";
-            if (!t.chain.empty()) {
-                line += " · fx:";
-                for (Id f : t.chain) {
-                    const model::FxInstance& fx = *s.fx.find(f);
-                    line += " " + f.str() + " " +
-                            (fx.plugin.name.empty() ? fx.plugin.id : fx.plugin.name);
-                    if (fx.bypass) line += " (bypassed)";
-                }
-            }
+            if (!t.inputChain.empty()) line += " · input fx:";
+            for (Id f : t.inputChain) line += " " + describeFx(s, f);
+            if (!t.chain.empty()) line += " · fx:";
+            for (Id f : t.chain) line += " " + describeFx(s, f);
             out += line + "\n";
             for (const auto& e : s.items) {
                 if (e.value->track != id) continue;
                 const model::Item& it = *e.value;
                 std::string il(static_cast<std::size_t>(2 * depth + 2), ' ');
                 const double start = model::itemSpan(s, it).startBeat;
-                const model::Take* named = it.activeTake ? s.takes.find(*it.activeTake) : nullptr;
-                il += e.id.str() +
-                      (named && !named->name.empty() ? " \"" + named->name + "\"" : "") + " " +
-                      barOf(start) + "–" + barOf(start + model::itemLengthBeats(s, it));
+                const model::Take* take = it.activeTake ? s.takes.find(*it.activeTake) : nullptr;
+                il += e.id.str() + (take && !take->name.empty() ? " \"" + take->name + "\"" : "") +
+                      " " + barOf(start) + "–" + barOf(start + model::itemLengthBeats(s, it));
                 if (model::itemTimebase(s, it) != model::Timebase::Beats)
                     il += model::itemTimebase(s, it) == model::Timebase::Time ? " [time]"
                                                                               : " [beats position]";
-                const model::Take* take = it.activeTake ? s.takes.find(*it.activeTake) : nullptr;
                 if (take && take->source) {
                     if (take->source->kind == model::Kind::Midi) {
                         const model::MidiSource* m = s.midi.find(*take->source);
@@ -318,11 +369,23 @@ std::string describeSession(const model::Session& s) {
                               std::to_string(m ? m->sequence.notes.size() : 0) + " notes)";
                     } else {
                         const model::MediaSource* m = s.media.find(*take->source);
-                        il += " (audio " + take->source->str() + " " +
-                              (m ? fs::path(m->path).filename().string() : "") + ")";
+                        il += " (audio " + take->source->str();
+                        // Generated media names encode a hash. The editable take identifies the
+                        // score.
+                        if (m && !take->music) il += " " + fs::path(m->path).filename().string();
+                        il += ")";
                     }
                 }
                 if (take) {
+                    if (take->music) {
+                        il += " · Music Code " + it.activeTake->str();
+                        if (take->music->profile != "interactive")
+                            il += " (" + take->music->profile + ")";
+                    }
+                    if (take->rackCapture)
+                        il += " · linked capture " + take->rackCapture->rack.str();
+                    if (!take->chain.empty()) il += " · take fx:";
+                    for (Id f : take->chain) il += " " + describeFx(s, f);
                     // A following take: how, and the first key it reads (ADR-0098).
                     if (take->follow != model::ClipFollow::None) {
                         il += std::string(" · follows ") +
@@ -360,12 +423,18 @@ std::string describeSession(const model::Session& s) {
         for (Id c : t.children) walk(c, depth + 1);
     };
     for (Id master : s.project->masters) walk(master, 0);
+    describeRacks(s, out);
+    for (const auto& e : s.autoItems) {
+        if (!e.value->music) continue;
+        const auto& target = s.envelopes.find(e.value->envelope)->target;
+        out += "Music Code automation " + e.id.str() + " " + e.value->envelope.str() + " " +
+               target.object.str() + "." + target.param + " " + barOf(e.value->position) + "\n";
+    }
     if (!s.routes.empty()) {
         out += "routes:";
         for (const auto& e : s.routes) {
             const model::Route& r = *e.value;
-            out += " " + e.id.str() + " " + (r.from.track ? r.from.track->str() : "in") + "→" +
-                   (r.to.track ? r.to.track->str() : "out");
+            out += " " + e.id.str() + " " + routeEnd(r.from, "in") + "→" + routeEnd(r.to, "out");
         }
         out += "\n";
     }

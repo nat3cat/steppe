@@ -498,6 +498,9 @@ void registerItemCommands(cmd::Registry& registry) {
     [&] {
         Command<ItemAddArgs, ItemAddResult> c("item.add", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Add an item on a track: notation, a MIDI or audio file, or a clip's copy.";
+        c.mcpHint =
+            "Position and length use quarter beats. Bars start at 1. Fill each bar of notation, "
+            "e.g. in 4/4 \"voice bass; 1: C2:q r:q C2:q r:q\".";
         c.description =
             "position in beats (quarter notes from the start) or bar (1-based). notation: e.g. "
             "\"voice bass; 1: C2:q r:q C2:q r:q | F2:h G2:h\" — every bar must add up; the item "
@@ -704,6 +707,7 @@ void registerItemCommands(cmd::Registry& registry) {
         Command<MidiWriteArgs, MidiWriteResult> c("midi.write", Kind::Edit, cmd::Exposure::McpTool);
         c.summary =
             "Replace an item's or clip's MIDI with notation (keeping its place and length).";
+        c.mcpHint = "Notation beyond the existing length is stored but will not play past the end.";
         c.description =
             "The item or clip keeps its length: notation longer than it is stored but does not "
             "play past its end, and midi.beyond_length warns. Lengthen it first (item.set "
@@ -826,6 +830,7 @@ void registerItemCommands(cmd::Registry& registry) {
     [&] {
         Command<MidiGetArgs, MidiGetResult> c("midi.get", Kind::Query, cmd::Exposure::McpTool);
         c.summary = "Read an item's or clip's MIDI as notation, with its key and chords.";
+        c.mcpHint = "For a following take, sounding:true gives the notes as played.";
         c.description =
             "Pitch names follow the key and chord that hold at each note's start (a chord tone "
             "by its degree: G# over E, never Ab; none: the default spelling). context lists the "
@@ -1058,6 +1063,7 @@ void registerItemCommands(cmd::Registry& registry) {
     [&] {
         Command<ItemSetArgs, Empty> c("item.set", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Set an item's position, length, playback, fades, name, color, or lock.";
+        c.mcpHint = "Positions and lengths are in beats. Fades are in seconds.";
         c.description =
             "Positions and lengths are in beats; fades are in seconds. Name is the active take's "
             "name. A locked item refuses every edit except {\"locked\": false}. timebase: what "

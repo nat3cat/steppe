@@ -63,3 +63,5 @@ engine's MP3 encoder is LGPL LAME (ADR-0055), which the sandbox and MIT librarie
 - A/B with a render file has no bar map for A (a file has no session).
 - `include_audio` is refused with `job: true` (a job's result is read later, by `job.get`, where
   the adapter does not attach audio); `render.dry-run` ignores it.
+
+[ADR-0157](0157-creative-mcp-discovery.md) updates the dedicated Core count.

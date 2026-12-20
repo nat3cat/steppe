@@ -1200,7 +1200,7 @@ void registerMusicCommands(cmd::Registry& registry) {
                  j(R"json({"env":"en_1","source":"curve(0,base(0),'slow') curve(2,-6,'slow') curve(4,base(4))"})json"),
                  Value("<any>"), "music_lane"}};
         } else if (op == Operation::Instrument) {
-            command.summary = "Turn one named voice into a playable, polyphonic DSP instrument.";
+            command.summary = "Turn a Music Code voice into a playable track or rack instrument.";
             command.description +=
                 "target source (default) returns checked DSP text. library installs a distinct "
                 "script without replacing edits. track also adds a new channel with this "
@@ -1232,7 +1232,13 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.errors.push_back({"music.player", "Script Player did not list the script",
                                       "check the plug-in search path"});
         } else if (writing) {
-            command.summary = "Generate an audio or MIDI item, or another take on a music item.";
+            command.exposure = cmd::Exposure::McpTool;
+            command.summary = "Compose and synthesize audio or MIDI items with Lua Music Code.";
+            command.mcpHint =
+                "Give source, length in quarter beats (default 4) and track or new_track:true. "
+                "Use item instead for another take. emit() produces audio. note() writes MIDI "
+                "that needs an instrument or rack to sound. See music.examples, music.check and "
+                "music.preview.";
             command.description +=
                 "Give track for a new item, new_track true to make its channel too, or item for "
                 "another take. "
@@ -1270,7 +1276,7 @@ void registerMusicCommands(cmd::Registry& registry) {
                  j(R"json({"source":"play(lowpass(saw(pitch),850,2),0,'D4',1)","event":1,"seconds":0.1})json"),
                  Value("<any>"), "empty"}};
         } else if (previewing) {
-            command.summary = "Hear a Lua music score before editing, with inline audio.";
+            command.summary = "Preview a Music Code score or instrument with inline audio.";
             command.errors.push_back({"audition.loop", "the audition would be truncated",
                                       "shorten the score or set loop false"});
             command.description =
@@ -1292,7 +1298,7 @@ void registerMusicCommands(cmd::Registry& registry) {
                  j(R"json({"source":"instrument('Kit',sine(by_key({C2=110,D2=340}))*decay(.05)*oneshot(.3))","key":38,"hold":0.02})json"),
                  Value("<any>"), "empty"}};
         } else {
-            command.summary = "Compile a music score, list controls and trace notes at a beat.";
+            command.summary = "Check Music Code, list controls and trace notes at a beat.";
             command.description +=
                 "No audio render. at is a relative beat. active lists up to 64 "
                 "sounding events, including release but excluding shared echo and room tails. "

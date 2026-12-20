@@ -2903,12 +2903,15 @@ void registerRenderCommands(cmd::Registry& registry) {
         c.kind = which == "render.dry-run" ? Kind::Query : Kind::Action;
         c.exposure = which == "render.mix" ? cmd::Exposure::McpTool : cmd::Exposure::McpExec;
         c.summary =
-            which == "render.mix"
-                ? "Render the mix offline with the project's settings (default: whole song)."
+            which == "render.mix" ? "Render the mix offline to audio files using project defaults."
             : which == "render.stems" ? "Render each selected track to its own file (stems)."
             : which == "render.regions"
                 ? "Render each region (or the render matrix's tracks per region) to files."
                 : "List the files a render would write, with lengths, without rendering.";
+        if (which == "render.mix")
+            c.mcpHint =
+                "Use bounds custom with start_beat and end_beat for a range. See render.stems for "
+                "individual tracks.";
         c.description =
             "Arguments override project.render (then the user's default, then built-ins) for "
             "this call only; render.settings shows what applies. Files go to the renders folder, "

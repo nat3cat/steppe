@@ -36,9 +36,21 @@ def main():
             mcp.initialize("proxy-test", version=None, capabilities=False, initialized=False)
             listed = mcp.request("tools/list", {})
             names = {tool["name"] for tool in listed["result"]["tools"]}
+            # The proxy reconstructs definitions from registry.describe over the socket.
+            # It must preserve the same compact hints and schemas as the direct server.
+            direct = json.loads(subprocess.run(
+                [server_binary, "registry", "--mcp-tools"], capture_output=True,
+                text=True, check=True,
+            ).stdout)
+            assert {t["name"]: t for t in listed["result"]["tools"]
+                    if t["name"] not in {"describe", "exec", "query"}} == {
+                        t["name"]: t for t in direct}
             if engine_mode:
-                assert "session_describe" in names, names
-                mcp.tool("session_describe", {})
+                assert {"session_describe", "music_write", "music_list"} <= names, names
+                mcp.tool("music_write", {"new_track": True, "source": "note(0,60,1)"})
+                overview = mcp.tool("session_describe", {})["structuredContent"]["text"]
+                assert "Music Code tk_" in overview, overview
+                assert mcp.tool("music_list", {})["structuredContent"]["total"] == 1
             else:
                 assert {"plugin_load", "render"} <= names, names
                 mcp.tool("plugin_load", {"plugin": target})

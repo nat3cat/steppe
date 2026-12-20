@@ -147,6 +147,8 @@ TEST_CASE("rack capture link: a linked capture keeps its arguments and reads cur
     f.rack();
     auto r = f.capture();
     CHECK(r["linked"].asBool());
+    CHECK(f.run("session.describe")["text"].asString().find("linked capture rk_1") !=
+          std::string::npos);
     const auto take = id(r["take"]);
     const auto& kept = f.app->head().takes.find(take)->rackCapture;
     REQUIRE(kept);

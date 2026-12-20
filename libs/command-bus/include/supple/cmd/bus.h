@@ -152,6 +152,8 @@ struct CommandMetadata {
     Kind kind = Kind::Query;
     Exposure exposure = Exposure::McpExec;
     std::string summary, description;
+    // Optional concise usage after the summary in tools/list. describe keeps the full text.
+    std::string mcpHint;
     std::vector<std::string> tags;
     std::vector<ErrorSpec> errors;
     std::vector<Example> examples;
@@ -464,7 +466,6 @@ using FixtureFactory = std::function<std::unique_ptr<Host>(std::string_view)>;
 // say); examples whose fixture it cannot are skipped. Every fixture when absent.
 using FixtureAvailable = std::function<bool(std::string_view)>;
 Status runExamples(const Registry&, const FixtureFactory&, const FixtureAvailable& = {});
-// allTools includes every non-Internal command, regardless of MCP exposure.
 // The agent's way into the registry, in three steps (spec command-bus.md, "Describe"): the
 // groups with one line each, one group's (or a search's) rows, then one command by
 // registry.describe. Both builders take a command's result, so the MCP server (which may only hold
@@ -490,6 +491,9 @@ inline constexpr std::size_t kDescribeCommandBudget = 16000;
 json::Value compactDescribe(json::Value described, std::size_t budget = kDescribeCommandBudget);
 // The error for a group that does not exist, its hint listing the groups.
 Error unknownGroup(std::string_view group, const json::Value& groupsResult);
+// One definition for local registries, generated catalogues and the RPC proxy.
+json::Value mcpTool(const CommandMetadata&, json::Value input);
+// allTools includes every non-Internal command, regardless of MCP exposure.
 json::Value mcpToolList(const Registry&, bool allTools = false);
 // The whole reference (`registry --markdown`): every public command, each result schema printed
 // whole as JSON.

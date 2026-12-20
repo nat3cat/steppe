@@ -80,6 +80,7 @@ json::Value commandJson(const CommandInfo& info) {
                                     {"summary", info.summary},
                                     {"description", info.description},
                                     {"tags", json::Value::array()}});
+    if (!info.mcpHint.empty()) out["mcp_hint"] = info.mcpHint;
     for (const auto& tag : info.tags) out["tags"].push_back(tag);
     out["args"] = info.argsSchema;
     out["result"] = info.resultSchema;
@@ -1409,43 +1410,49 @@ Error unknownGroup(std::string_view group, const json::Value& groupsResult) {
         suggestion + "A group is the part of a command name before its first '.'. Choose from " +
             names + ". describe {} lists them with one line each.");
 }
+json::Value mcpTool(const CommandMetadata& info, json::Value input) {
+    json::Value tool = json::Value::object();
+    std::string name = info.name;
+    std::replace(name.begin(), name.end(), '.', '_');
+    tool["name"] = name;
+    tool["title"] = info.summary;
+    // Some clients index only the first line or omit the title altogether.
+    const auto& usage = info.mcpHint.empty() ? info.description : info.mcpHint;
+    std::string text = info.summary;
+    if (!usage.empty() && usage != text) text += " " + usage;
+    tool["description"] = std::move(text);
+    if (auto* properties = input.find("properties"); properties && properties->isObject())
+        for (auto& field : input["properties"].asObject()) {
+            auto* unit = field.value.find("x-unit");
+            if (!unit || !unit->isString()) continue;
+            auto* description = field.value.find("description");
+            std::string updated = description && description->isString()
+                                      ? description->asString() + " "
+                                      : std::string{};
+            // core-schema's own description of a unit field already says strings are taken,
+            // which makes its x-unit-strings flag redundant here.
+            auto* strings = field.value.find("x-unit-strings");
+            const bool said = strings && strings->isBool() && strings->asBool();
+            updated += "(" + unit->asString() + (said ? ")" : "; accepts quantity strings)");
+            field.value["description"] = std::move(updated);
+            if (said) field.value.asObject().erase("x-unit-strings");
+        }
+    tool["inputSchema"] = std::move(input);
+    tool["annotations"] = json::Value::object();
+    tool["annotations"]["readOnlyHint"] = info.kind == Kind::Query;
+    tool["annotations"]["destructiveHint"] = info.kind == Kind::Action;
+    tool["annotations"]["idempotentHint"] =
+        info.name.ends_with(".set") || info.name.ends_with(".merge");
+    return tool;
+}
+
 json::Value mcpToolList(const Registry& registry, bool allTools) {
     json::Value tools = json::Value::array();
     for (auto* info : registry.all()) {
         if (info->exposure == Exposure::Internal ||
             (!allTools && info->exposure != Exposure::McpTool) || registry.find(info->name) != info)
             continue;
-        json::Value tool = json::Value::object();
-        std::string name = info->name;
-        std::replace(name.begin(), name.end(), '.', '_');
-        tool["name"] = name;
-        tool["title"] = info->summary;
-        tool["description"] = (info->description.empty() ? info->summary : info->description) +
-                              " See describe for errors and examples.";
-        auto input = info->argsSchema;
-        if (auto* properties = input.find("properties"); properties && properties->isObject())
-            for (auto& field : input["properties"].asObject()) {
-                auto* unit = field.value.find("x-unit");
-                if (!unit || !unit->isString()) continue;
-                auto* description = field.value.find("description");
-                std::string updated = description && description->isString()
-                                          ? description->asString() + " "
-                                          : std::string{};
-                // core-schema's own description of a unit field already says strings are taken,
-                // which makes its x-unit-strings flag redundant here.
-                auto* strings = field.value.find("x-unit-strings");
-                const bool said = strings && strings->isBool() && strings->asBool();
-                updated += "(" + unit->asString() + (said ? ")" : "; accepts quantity strings)");
-                field.value["description"] = std::move(updated);
-                if (said) field.value.asObject().erase("x-unit-strings");
-            }
-        tool["inputSchema"] = std::move(input);
-        tool["annotations"] = json::Value::object();
-        tool["annotations"]["readOnlyHint"] = info->kind == Kind::Query;
-        tool["annotations"]["destructiveHint"] = info->kind == Kind::Action;
-        tool["annotations"]["idempotentHint"] =
-            info->name.ends_with(".set") || info->name.ends_with(".merge");
-        tools.push_back(std::move(tool));
+        tools.push_back(mcpTool(*info, info->argsSchema));
     }
     return tools;
 }

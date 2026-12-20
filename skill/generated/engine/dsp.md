@@ -10,11 +10,11 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 ## `dsp.check@1`
 
-Compile a DSP script without saving it; return its diagnostics.
+Check a custom C++ DSP instrument or effect without saving it.
 
 Give source (a whole script) or name (one in the library). ok is true when it compiles; plugin then lists its id, name and parameters as the patch shows them.
 
-Kind: `query`. Exposure: `mcp-exec`.
+Kind: `query`. Exposure: `mcp-tool`.
 
 ### Arguments
 

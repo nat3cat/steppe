@@ -385,7 +385,7 @@ q = nil
 ---@field warnings? table[]
 
 ---@class Steppe.dsp
----@field check fun(args?: Steppe.dsp_check_args): Steppe.dsp_check_result Compile a DSP script without saving it; return its diagnostics.
+---@field check fun(args?: Steppe.dsp_check_args): Steppe.dsp_check_result Check a custom C++ DSP instrument or effect without saving it.
 ---@field edit fun(args: Steppe.dsp_edit_args): Steppe.dsp_edit_result Replace text in a library script and compile it, as dsp.write.
 ---@field export fun(args: Steppe.dsp_export_args): Steppe.dsp_export_result Export a DSP script as a plugin: a CLAP file, or C++ source.
 ---@field get fun(args: Steppe.dsp_get_args): Steppe.dsp_get_result Read a DSP script from the library.

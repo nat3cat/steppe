@@ -50,6 +50,7 @@ struct CommandMetadata {
     Exposure exposure = Exposure::McpExec;
     std::string summary;       // imperative, ≤ 80 chars: "Merge a partial patch into a plugin instance."
     std::string description;   // when/why to use; limits; related commands
+    std::string mcpHint;       // optional brief usage for dedicated tools (§4.2)
     std::vector<std::string> tags;
     std::vector<ErrorSpec> errors;
     std::vector<Example> examples;          // ≥ 1 required for every non-Internal command
@@ -308,6 +309,8 @@ Registered by the library, `Kind::Edit`, `McpTool`.
 Generators (each a function in the library, deterministic output, committed
 results checked by a drift test):
 
+- `mcpTool(metadata, input)` builds a single definition from command metadata and its
+  argument schema. The socket proxy and direct server use the same builder.
 - `mcpToolList(registry, bool allTools = false)` — dedicated MCP definitions (§4.2);
   false selects McpTool, true selects every non-Internal command.
 - `markdownReference(registry)`: the whole reference as one text (`registry --markdown`): per
@@ -557,10 +560,12 @@ unknown values fail startup with `mcp.registry` at `/commands` and a hint to
 update the running application and proxy to matching versions, rather than
 silently fetching every description. Older proxies can ignore the added field.
 
-The engine core is exactly these 39 commands, plus `describe`, `exec`, `query`:
+The engine core is exactly these 47 commands, plus `describe`, `exec`, `query`:
 
 ```
 project.get project.open project.save session.describe
+music.examples music.list music.write
+rack.list rack.patch rack.probe module.list dsp.check
 track.add track.set track.list track.remove
 item.add item.set item.remove midi.write midi.get
 fx.add fx.describe fx.patch.get fx.patch.merge fx.remove plugin.list
@@ -575,9 +580,13 @@ remains callable via `exec`, read-only commands via `query`, and discoverable
 via `describe`. The complete core `tools/list` JSON-RPC frame (UTF-8, including
 newline) must be at most 60,000 bytes; tests pin both this budget and the set.
 
-Each dedicated definition contains `name`, `title` (summary), `description`
-(command description, falling back to summary if empty, followed by
-"See describe for errors and examples."), `inputSchema` (args JSON Schema,
+Each dedicated definition starts its `description` with the command summary, so
+clients indexing just the first sentence can find the action. Append the command's
+`mcpHint` when supplied, otherwise the full description, skipping empty or identical
+text. A nonempty hint travels as `mcp_hint` with the full command metadata for the
+proxy. The index stays small and `describe` retains the full usage text.
+
+The other fields are `name`, `title` (summary), `inputSchema` (args JSON Schema,
 with `x-unit` hints folded into field descriptions because clients ignore
 unknown keywords: `(dB)` after core-schema's own note that quantity strings are
 range-checked, which also replaces the redundant `x-unit-strings` flag, or
@@ -633,8 +642,10 @@ registries (`engine.cli-numbers`) fail with the name of the group or command tha
 budget; split the group or shorten its summaries rather than raising a budget. The command line
 shows the same answers: `<slug>-engine registry --groups` and `registry --group NAME` (and the
 sandbox's). The old whole-registry `describe {}` (`namespaces` for every command, about 25 KB)
-is gone; `<slug>-engine registry` is the complete document. Initialize instructions explain
-the common tools and this walk.
+is gone. `<slug>-engine registry` is the complete document. The opening 512 characters of
+`initialize.instructions` identify the host, distinguish tool names from dotted registry
+names and explain discovery and execution. Engine instructions also point to
+`session_describe` and `query`. Both `describe` and `query` carry `readOnlyHint: true`.
 
 ### 4.3 Calls and results
 

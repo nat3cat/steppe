@@ -367,6 +367,8 @@ void registerRouteCommands(cmd::Registry& registry) {
     [&] {
         Command<RouteArgs, IdResult> c("route.add", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Send audio between tracks, or MIDI between channels and rack modules.";
+        c.mcpHint =
+            "The destination must not feed the source. Use fx instead of to for sidechain audio.";
         c.description =
             "The destination must not feed the source. Master accepts routes. With fx instead of "
             "to, the send feeds that plug-in's sidechain (key) input — e.g. a kick keying a "

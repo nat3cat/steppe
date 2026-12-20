@@ -385,6 +385,7 @@ void registerProjectCommands(cmd::Registry& registry) {
     [&] {
         Command<SaveArgs, SaveResult> c("project.save", Kind::Action, cmd::Exposure::McpTool);
         c.summary = "Save the project (canonical JSON) to its file or a new path.";
+        c.mcpHint = "Omit path to save in place. Supplying a new path makes it the project file.";
         c.description =
             "path: where to save (becomes the project's file); omit to save in place. The file "
             "keeps every branch with its unmerged steps (undoable after opening) and which branch "
@@ -435,6 +436,7 @@ void registerProjectCommands(cmd::Registry& registry) {
                                 "The hash project.plugins returned: the file is opened only if "
                                 "its bytes are those it checked (project.changed otherwise)"))
                      .build();
+        c.mcpHint = "Use project.get to check the current project before replacing it.";
         c.description =
             "recoverable > 0: recordings a crash left out of the project; project.recoverable "
             "lists them and project.recover puts them back. autosave_available: a newer autosave "
@@ -832,9 +834,10 @@ void registerProjectCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- session.describe
     [&] {
         Command<NoArgs, TextResult> c("session.describe", Kind::Query, cmd::Exposure::McpTool);
-        c.summary = "Describe the session in compact text: tracks, items, fx, routes, key.";
+        c.summary = "Inspect the session, tracks, racks, Music Code, effects and routing.";
         c.description =
-            "The quickest way to see where things are; use the IDs it shows with other commands.";
+            "Use the IDs with rack.get, music.get or track.describe. The duration covers the "
+            "arrangement.";
         c.tags = {"session"};
         c.result = schema::object<TextResult>("text").field("text", &TextResult::text).build();
         c.examples = {{"Describe", j("{}"), j(R"({"text": "<any>"})"), "song"}};

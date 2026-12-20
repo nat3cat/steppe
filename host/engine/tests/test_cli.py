@@ -53,6 +53,7 @@ class NumericArguments(unittest.TestCase):
 class McpTools(unittest.TestCase):
     CORE = set("""
         project.get project.open project.save session.describe
+        music.examples music.list music.write rack.list rack.patch rack.probe module.list dsp.check
         track.add track.set track.list track.remove
         item.add item.set item.remove midi.write midi.get
         fx.add fx.describe fx.patch.get fx.patch.merge fx.remove plugin.list
@@ -135,7 +136,16 @@ class McpTools(unittest.TestCase):
             with self.subTest(options=options):
                 lines = self.exchange(extra, *options)
                 replies = [json.loads(line)["result"] for line in lines]
+                intro = replies[0]["instructions"][:512]
+                for term in ("Music Code", "session_describe", "describe", "query", "exec", "batch"):
+                    self.assertIn(term, intro)
                 tools = replies[1]["tools"]
+                by_name = {t["name"]: t for t in tools}
+                self.assertIn("generative racks", by_name["describe"]["description"])
+                self.assertIn("music.write", by_name["music_examples"]["description"])
+                self.assertIn("mo_1.l", by_name["rack_patch"]["description"])
+                for name in ("describe", "query"):
+                    self.assertTrue(by_name[name]["annotations"]["readOnlyHint"])
                 names = {t["name"] for t in tools}
                 self.assertEqual(len(names), len(tools))
                 self.assertEqual(names, public | {"describe", "exec", "query"}
@@ -145,6 +155,7 @@ class McpTools(unittest.TestCase):
                 for tool in tools:
                     if tool["name"] not in {"describe", "exec", "query"}:
                         self.assertNotIn("outputSchema", tool)
+                        self.assertTrue(tool["description"].startswith(tool["title"]), tool["name"])
                 # Level 0: the groups, one line each.
                 index = replies[2]["structuredContent"]
                 self.assertEqual(index["columns"], ["group", "count", "summary"])

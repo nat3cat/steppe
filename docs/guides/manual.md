@@ -2986,19 +2986,26 @@ queue** pins a render to the project as it is now; **Queue** runs them all.
 
 Steppe is built to be driven by an AI agent as well as by hand. `steppe-mcp`
 serves the running app's commands as MCP tools over stdio. What an agent
-does lands in the same undo history as your own edits. The bundled skill
-teaches the agent Steppe's commands, units and notation.
+does lands in the same undo history as your own edits. The optional skill
+suggests musical starting points and links to the language guides.
 
-By default, the engine exposes a core set of common command tools plus `describe`, `exec`
-and `query`; the running GUI also exposes `gui_selection` for its selection. `describe` with no arguments lists the command groups, one line each;
-pass `group` for a group's commands and `command` for one command's full schemas,
+The default engine catalogue has 50 tools. Even with the timeline empty,
+`session_describe` can show a modular patch and its routing. `rack_list`,
+`module_list`, `rack_patch` and `rack_probe` let an agent explore, build and
+measure patches. `music_examples` gives playable Lua scores, `music_write` makes
+editable items and `music_list` finds existing scores. `dsp_check` tests a
+custom instrument or effect without installing it.
+
+The running GUI also exposes `gui_selection` for its selection.
+`describe` with no arguments lists the command groups, one line each.
+Pass `group` for a group's commands and `command` for one command's full schemas,
 errors and examples, or `text` to search names and summaries in any case. Call
 other commands with `exec {"command": "fx.patch.list", "args": {"fx": "fx_2"}}`,
 or `query` for read-only commands. Dedicated tool definitions leave out result
-schemas; `describe` provides them when needed. For clients that defer tool
-loading, add `--tools all` to `steppe-mcp` or `steppe-engine --mcp` to expose
-every non-Internal command as a dedicated tool. `--tools core` explicitly
-selects the default. The plugin sandbox keeps its existing dedicated commands.
+schemas. `describe` provides them when needed. The Connect buttons use the
+default `--tools core`. Optionally, `--tools all` on `steppe-mcp` or
+`steppe-engine --mcp` exposes every public command as a dedicated tool.
+The plugin sandbox has its own set of dedicated commands.
 
 An agent can look through the studio before making an edit.
 For example, `plugin_list {"feature":"reverb"}` finds reverbs.
@@ -3155,10 +3162,9 @@ track to input mode with `track.set {track: "tr_1", record_mode: "input"}`.
 
 ### Other clients and local models
 
-Any MCP client can use the same server. Give agents without skill support
-`skill/SKILL.md` as instructions; it lists the guides to read when needed.
-With `--tools all`, the tool list is large (over 140 tools); the default
-`--tools core` set is much smaller. If you run a local model behind a
+Any MCP client can use the same server. Agents without skill support can
+read `skill/SKILL.md` directly. The default `--tools core` keeps the tool list
+much smaller than `--tools all`. If you run a local model behind a
 harness that sends every tool with each request, give the model a context of
 32k tokens or more. llama.cpp's `llama-server` needs `--jinja` to accept
 tools.

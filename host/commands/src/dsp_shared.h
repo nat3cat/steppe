@@ -404,8 +404,8 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
         registry.add(std::move(c));
     }
     {
-        Command<CheckArgs, Compiled> c("dsp.check", Kind::Query, exposure);
-        c.summary = "Compile a DSP script without saving it; return its diagnostics.";
+        Command<CheckArgs, Compiled> c("dsp.check", Kind::Query, cmd::Exposure::McpTool);
+        c.summary = "Check a custom C++ DSP instrument or effect without saving it.";
         c.description =
             "Give source (a whole script) or name (one in the library). ok is true when it "
             "compiles; plugin then lists its id, name and parameters as the patch shows them.";

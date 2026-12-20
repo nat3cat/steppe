@@ -106,40 +106,6 @@ json::Value tool(std::string name, std::string title, std::string description, j
     if (stringField(output, "type") == "object") value["outputSchema"] = std::move(output);
     return value;
 }
-json::Value toolFromInfo(const json::Value& info) {
-    auto name = stringField(info, "name");
-    std::replace(name.begin(), name.end(), '.', '_');
-    auto title = stringField(info, "summary");
-    auto description = stringField(info, "description");
-    if (description.empty()) description = title;
-    description += " See describe for errors and examples.";
-    auto* args = info.find("args");
-    auto input = args ? *args : objectSchema({});
-    if (auto* props = input.find("properties"); props && props->isObject())
-        for (auto& field : input["properties"].asObject()) {
-            auto* unit = field.value.find("x-unit");
-            if (!unit || !unit->isString()) continue;
-            auto prior = stringField(field.value, "description");
-            // core-schema's own description of a unit field already says strings are taken,
-            // which makes its x-unit-strings flag redundant here.
-            auto* strings = field.value.find("x-unit-strings");
-            const bool said = strings && strings->isBool() && strings->asBool();
-            field.value["description"] = prior + (prior.empty() ? "" : " ") + "(" +
-                                         unit->asString() +
-                                         (said ? ")" : "; accepts quantity strings)");
-            if (said) field.value.asObject().erase("x-unit-strings");
-        }
-    auto value = tool(std::move(name), std::move(title), std::move(description), std::move(input),
-                      json::Value::object());
-    auto kind = stringField(info, "kind");
-    value["annotations"] = json::Value::object();
-    value["annotations"]["readOnlyHint"] = kind == "query";
-    value["annotations"]["destructiveHint"] = kind == "action";
-    auto command = stringField(info, "name");
-    value["annotations"]["idempotentHint"] =
-        command.ends_with(".set") || command.ends_with(".merge");
-    return value;
-}
 // The commands whose results may name files to attach as audio content
 // (ADR-0105): only these, so no other result (a script's, say) can make the
 // adapter read a file.
@@ -295,7 +261,12 @@ Status Server::refreshCatalogue() {
             {{"command", name + "@" + std::to_string(info->find("version")->asInt())}});
         auto described = proxyClient_->call("registry.describe", args);
         if (!described) return described.error();
-        auto definition = toolFromInfo(*described);
+        cmd::CommandMetadata metadata(name, kinds.at(name));
+        metadata.summary = stringField(*described, "summary");
+        metadata.description = stringField(*described, "description");
+        metadata.mcpHint = stringField(*described, "mcp_hint");
+        const auto* input = described->find("args");
+        auto definition = cmd::mcpTool(metadata, input ? *input : objectSchema({}));
         auto toolName = stringField(definition, "name");
         commandsByTool[toolName] = name;
         dedicated.push_back(std::move(definition));
@@ -325,17 +296,26 @@ json::Value Server::takeNotifications() {
 }
 json::Value Server::tools() const {
     auto out = dedicated_;
-    out.push_back(
-        tool("describe", "Describe commands",
-             "No arguments: the command groups, one line each. group: that group's commands. "
-             "text, kind or tag: search across groups. command: one command's arguments, results, "
-             "errors and examples.",
-             genericInput("describe")));
-    out.push_back(tool("exec", "Execute a command", "Run one command or an atomic batch.",
+    std::string discovery =
+        queryTool_ ? "Discover commands for Music Code synthesis, generative racks, MIDI, DSP, "
+                     "plugins and mixing. "
+                   : "Discover plugin sandbox commands for DSP, patches, rendering and analysis. ";
+    discovery +=
+        "No arguments lists groups. Use group for commands, text for names and summaries, "
+        "kind or tag to filter, or command for full usage, schemas, errors and examples.";
+    auto describe =
+        tool("describe", "Describe commands", std::move(discovery), genericInput("describe"));
+    describe["annotations"] = json::Value::object({{"readOnlyHint", true}});
+    out.push_back(std::move(describe));
+    out.push_back(tool("exec", "Execute a command",
+                       "Run a registry command with args or an atomic batch.",
                        genericInput("exec")));
-    if (queryTool_)
-        out.push_back(
-            tool("query", "Query the session", "Run a read-only command.", genericInput("query")));
+    if (queryTool_) {
+        auto query = tool("query", "Query the session",
+                          "Run a read-only registry command with args.", genericInput("query"));
+        query["annotations"] = json::Value::object({{"readOnlyHint", true}});
+        out.push_back(std::move(query));
+    }
     return out;
 }
 Result<json::Value> Server::call(std::string_view name, const json::Value& args) {
@@ -460,12 +440,21 @@ std::optional<json::Value> Server::handle(json::Value request) {
         result["serverInfo"] = json::Value::object();
         result["serverInfo"]["name"] = std::string(product::kSlug);
         result["serverInfo"]["version"] = std::string(product::kVersion);
+        std::string instructions =
+            std::string(product::kName) +
+            (queryTool_
+                 ? " DAW for recording, MIDI, Lua Music Code, modular racks, C++ DSP and mixing. "
+                   "session_describe shows tracks and sound sources. "
+                 : " plugin sandbox for testing instruments and effects, rendering and comparing "
+                   "sounds. ");
+        instructions +=
+            "Dedicated tools use underscores. Registry names use dots. "
+            "describe {} lists groups, describe {group} lists commands and describe "
+            "{command} gives full usage, schemas and examples. ";
+        if (queryTool_) instructions += "Use query for read-only commands. ";
         result["instructions"] =
-            "Dedicated tools cover common commands (or all public commands with --tools all). "
-            "Use describe to discover other commands, then exec or query to call them. "
-            "Calling describe with no arguments lists the command groups, one line each; "
-            "describe {group} lists a group's commands and describe {command} gives one "
-            "command's arguments. "
+            instructions +
+            "Use exec with command and args, or batch for atomic edits. "
             "Successful command results may include warnings: command warnings followed by "
             "bus diagnostics {code: string, message: string, path: string}, with reason: string "
             "(a fixed word for the cause) where the code names its causes. Paths are retained "

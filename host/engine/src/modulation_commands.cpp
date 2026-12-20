@@ -815,6 +815,8 @@ void registerModulationCommands(cmd::Registry& registry) {
         Command<ModulateArgs, Modulated> c(
             "modulate", Kind::Edit, cmd::Exposure::McpTool);  // the one-step gesture is a core tool
         c.summary = "Modulate a parameter or mixer level: LFO, follower, random, macro.";
+        c.mcpHint =
+            "Builds the source and routing together. An existing Mod Out can supply the signal.";
         c.description =
             "The whole gesture in one undo step. It takes the first rack homed on the target's "
             "track that holds a Mod Out, else the first rack named Modulators, else adds one on "

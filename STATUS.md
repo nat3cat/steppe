@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-17. Present capabilities, active limits, and open items for
+Updated 2026-12-20. Present capabilities, active limits, and open items for
 Steppe **0.7.3**. History lives in git, and contracts live in `docs/specs/`
 and `docs/decisions/`.
 
@@ -12,6 +12,8 @@ Cocoa/OpenGL, plus Metal for stock plug-in editors and headless DSP preview),
 and **Windows** (x86_64, Windows 10 1903+, UTF-8 process code page,
 WASAPI/ASIO/WinMM, Win32).
 
+- The creative MCP discovery changes have targeted local Linux coverage.
+  Native Linux, macOS and Windows CI are pending for these changes.
 - The music-code branch passed native CI on
   [Linux](https://github.com/nat3cat/steppe/actions/runs/50044198021/job/154273962729)
   (640 checks) and
@@ -189,10 +191,13 @@ WASAPI/ASIO/WinMM, Win32).
   the actual mix without changing media or history. A hand edit protects
   the drawing from regeneration.
 - **Command bus, Lua & MCP** (`docs/specs/command-bus.md`, ADR-0007, ADR-0105,
-  ADR-0110). One shared immutable typed command registry drives GUI, Lua,
+  ADR-0110, ADR-0157). One shared immutable typed command registry drives GUI, Lua,
   JSON-RPC socket, and MCP (live app or headless `steppe-engine`) with
   single-decode dispatch, bundled `skill/` guides, generated references,
   `include_audio` attachments, `render.audition`, and bar or marker time maps.
+  The 50 default engine tools include Music Code, modular patching and DSP
+  checks. `session_describe` identifies racks and editable scores. The optional
+  skill suggests creative starting points and links the language guides.
   Agents can find plug-ins by feature and try a patch on a temporary
   instance with `plugin.describe` before adding it to the project.
 - **Engine, mixing & real-time execution** (`docs/specs/engine.md`, ADR-0019,

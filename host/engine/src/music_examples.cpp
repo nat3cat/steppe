@@ -545,8 +545,11 @@ end)lua"},
 }  // namespace
 
 void registerExamples(cmd::Registry& registry) {
-    Command<NoArgs, json::Value> examples("music.examples", Kind::Query);
-    examples.summary = "Read the editor’s playable examples as complete music programs.";
+    Command<NoArgs, json::Value> examples("music.examples", Kind::Query, cmd::Exposure::McpTool);
+    examples.summary = "Read playable Music Code examples for Lua synthesis, MIDI and automation.";
+    examples.mcpHint =
+        "Try music.check, music.preview or music.write with the source. Use music.instrument to "
+        "turn a compatible named voice into a playable instrument.";
     examples.description =
         "Run an example's source with music.check, music.preview or music.write. Each fits "
         "the default four quarter beats. The examples use beats to follow a different length. "

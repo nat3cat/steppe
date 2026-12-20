@@ -131,6 +131,14 @@ TEST_CASE_FIXTURE(ListRig, "music list: each kind of score has the facts of musi
     const auto fader = draw(lane("track", "tr_1"), 12);
     const auto sent = draw(lane("route", send), 16);
 
+    const auto overview = run("session.describe", "{}")["text"].asString();
+    CHECK(overview.find("music-") == std::string::npos);
+    CHECK(overview.find("Music Code tk_1") != std::string::npos);
+    CHECK(overview.find("Music Code tk_3") != std::string::npos);
+    CHECK(overview.find("Music Code automation " + fader) != std::string::npos);
+    CHECK(overview.find(send + ".volume") != std::string::npos);
+    CHECK(overview.find("emit(.3") == std::string::npos);
+    CHECK(overview.find("control('Depth'") == std::string::npos);
     const auto all = list();
     CHECK(all.find("total")->asInt() == 5);
     CHECK(all.find("first")->asInt() == 1);

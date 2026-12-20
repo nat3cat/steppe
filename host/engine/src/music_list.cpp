@@ -159,7 +159,7 @@ std::size_t recordingReaders(const model::Session& song, Id item) {
 }
 
 void registerList(cmd::Registry& registry) {
-    Command<List, Value> command("music.list", Kind::Query);
+    Command<List, Value> command("music.list", Kind::Query, cmd::Exposure::McpTool);
     command.args =
         schema::object<List>("music_list")
             .field("track", &List::track,
@@ -178,7 +178,9 @@ void registerList(cmd::Registry& registry) {
             .field("limit", &List::limit, schema::integerOf<int>().min(1).max(128))
             .defaultValue(32)
             .build();
-    command.summary = "Find scores on active takes and automation items without running them.";
+    command.summary = "Find Music Code scores on active takes and automation items.";
+    command.mcpHint =
+        "Read source with music.get using item or automation_item. Use next as first to continue.";
     command.description =
         "Read scores in arrangement order. Each row includes the music.get guards and modified "
         "flag, current controls, adjusted names and source_hash. Equal functions_hash means "

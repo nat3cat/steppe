@@ -2,7 +2,7 @@
   {
     "name": "batch",
     "title": "Run commands atomically.",
-    "description": "Run commands atomically. See describe for errors and examples.",
+    "description": "Run commands atomically.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -42,7 +42,7 @@
   {
     "name": "toy_add",
     "title": "Add to the toy counter.",
-    "description": "Returns the new counter value. See describe for errors and examples.",
+    "description": "Add to the toy counter. Returns the new counter value.",
     "inputSchema": {
       "type": "object",
       "title": "amount",
@@ -63,7 +63,7 @@
   {
     "name": "toy_set",
     "title": "Set the toy counter.",
-    "description": "Set the toy counter. See describe for errors and examples.",
+    "description": "Set the toy counter.",
     "inputSchema": {
       "type": "object",
       "title": "amount",

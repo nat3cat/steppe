@@ -14,6 +14,7 @@
 #include <cmath>
 #include <limits>
 
+#include <supple/engine/app.h>
 #include <supple/engine/offline.h>
 #include <supple/engine/realtime.h>
 
@@ -128,6 +129,25 @@ std::vector<float> renderLeft(const model::Session& s, double seconds, std::uint
 }
 
 }  // namespace
+
+TEST_CASE("session.describe shows rack sources, even on an empty timeline") {
+    Ramp ramp;
+    model::EditTxn t(ramp.s, 2);
+    t.modify<model::RackModule>(ramp.vca, [](auto& m) { m.label = "Pulse"; });
+    addPlugin(t, ramp.rack, "Forest");
+    const auto second = t.create(model::Rack{ramp.channel, "Other"});
+    for (int i = 0; i < 12; ++i) addModule(t, second, "local.example.reed");
+    const auto text = describeSession(commit(t));
+    CHECK(text.find("arrangement 0.0 s") != std::string::npos);
+    CHECK(text.find("rack rk_1 ") != std::string::npos);
+    CHECK(text.find("on tr_1 · 4 modules · 2 cables") != std::string::npos);
+    CHECK(text.find("mo_1 transport") != std::string::npos);
+    CHECK(text.find("mo_2 Pulse (vca)") != std::string::npos);
+    CHECK(text.find("mo_4 fx_1 Forest") != std::string::npos);
+    CHECK(text.find("rack rk_2 Other on tr_1 · 12 modules · 0 cables") != std::string::npos);
+    CHECK(text.find("+2 more (rack.get)") != std::string::npos);
+    CHECK(text.find("mo_3→tr_1") != std::string::npos);
+}
 
 TEST_CASE("racks: an Out module plays into the channel whose input it is") {
     Ramp ramp;

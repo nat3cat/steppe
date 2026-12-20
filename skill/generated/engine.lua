@@ -3201,7 +3201,7 @@ q = nil
 ---@field settle fun(args: Steppe.crash_settle_args): table Mark the suspicion a crash report raised as resolved.
 
 ---@class Steppe.dsp
----@field check fun(args?: Steppe.dsp_check_args): Steppe.dsp_check_result Compile a DSP script without saving it; return its diagnostics.
+---@field check fun(args?: Steppe.dsp_check_args): Steppe.dsp_check_result Check a custom C++ DSP instrument or effect without saving it.
 ---@field edit fun(args: Steppe.dsp_edit_args): Steppe.dsp_edit_result Replace text in a library script and compile it, as dsp.write.
 ---@field export fun(args: Steppe.dsp_export_args): Steppe.dsp_export_result Export a DSP script as a plugin: a CLAP file, or C++ source.
 ---@field get fun(args: Steppe.dsp_get_args): Steppe.dsp_get_result Read a DSP script from the library.
@@ -3370,7 +3370,7 @@ q = nil
 ---@field edit fun(args: Steppe.module_edit_args): table Edit a library module in place: replace text, then save and compile it.
 ---@field fork fun(args: Steppe.module_fork_args): table Copy a module type's source into the library under a new id.
 ---@field get fun(args?: Steppe.module_get_args): table A module type's source, not a placed module's knobs (rack.get reads those).
----@field list fun(args?: Steppe.module_list_args): table List module types: id, name, tags, what they do.
+---@field list fun(args?: Steppe.module_list_args): table Discover built-in and custom rack modules by name, type and tags.
 ---@field randomize fun(args: Steppe.module_randomize_args): table Move a module's knobs at random, by an amount.
 ---@field remove fun(args: Steppe.module_remove_args): table Remove a module with its cables.
 ---@field set fun(args: Steppe.module_set_args): table Set a module's knobs, label, place or bypass.
@@ -3384,19 +3384,19 @@ q = nil
 ---@class Steppe.music
 ---@field automate fun(args?: Steppe.music_automate_args): table Draw or regenerate an editable automation item from a music program.
 ---@field bring fun(args?: Steppe.music_bring_args): table Install the project's collected instruments in this studio.
----@field check fun(args?: Steppe.music_check_args): table Compile a music score, list controls and trace notes at a beat.
+---@field check fun(args?: Steppe.music_check_args): table Check Music Code, list controls and trace notes at a beat.
 ---@field collect fun(args?: Steppe.music_collect_args): table Pack the project's generated instruments with its media.
 ---@field commit fun(args: Steppe.music_commit_args): table Attach a rendered music take without evaluating its source.
 ---@field detach fun(args?: Steppe.music_detach_args): Steppe.music_detach_result Keep the sound, notes or automation and remove the music code.
----@field examples fun(): table Read the editor’s playable examples as complete music programs.
+---@field examples fun(): table Read playable Music Code examples for Lua synthesis, MIDI and automation.
 ---@field get fun(args?: Steppe.music_get_args): table Read the source of a take or automation item without running it.
----@field instrument fun(args?: Steppe.music_instrument_args): table Turn one named voice into a playable, polyphonic DSP instrument.
----@field list fun(args?: Steppe.music_list_args): table Find scores on active takes and automation items without running them.
+---@field instrument fun(args?: Steppe.music_instrument_args): table Turn a Music Code voice into a playable track or rack instrument.
+---@field list fun(args?: Steppe.music_list_args): table Find Music Code scores on active takes and automation items.
 ---@field module fun(args?: Steppe.music_module_args): table Install a music program's module() export as a custom rack module.
----@field preview fun(args?: Steppe.music_preview_args): table Hear a Lua music score before editing, with inline audio.
+---@field preview fun(args?: Steppe.music_preview_args): table Preview a Music Code score or instrument with inline audio.
 ---@field revise fun(args: Steppe.music_revise_args): table Check a change across scores or apply it in one undo step.
 ---@field trace fun(args?: Steppe.music_trace_args): table Inspect the sound path, source lines and levels inside one note.
----@field write fun(args?: Steppe.music_write_args): table Generate an audio or MIDI item, or another take on a music item.
+---@field write fun(args?: Steppe.music_write_args): table Compose and synthesize audio or MIDI items with Lua Music Code.
 
 ---@class Steppe.music.automation
 ---@field commit fun(args: Steppe.music_automation_commit_args): table Attach verified automation points and their source without running it.
@@ -3451,10 +3451,10 @@ q = nil
 ---@field capture fun(args: Steppe.rack_capture_args): table Record a rack's notes as a MIDI item, or a port's samples as an audio item.
 ---@field get fun(args: Steppe.rack_get_args): table A rack's modules with their changed knobs, cables, Outs and problems.
 ---@field levels fun(args: Steppe.rack_levels_args): table Read every module output's linear peak, without subscribing to telemetry.
----@field list fun(): table List racks: home channels, module counts, Outs.
+---@field list fun(): table List modular racks, their home channels, module counts and outputs.
 ---@field paste fun(args: Steppe.rack_paste_args): table Paste the module clipboard with its plug-in settings as one undo step.
----@field patch fun(args: Steppe.rack_patch_args): table Add named modules and the cables among them in one step.
----@field probe fun(args: Steppe.rack_probe_args): table Listen to a rack's ports: level, pitch, gate rate, notes, a CV's range.
+---@field patch fun(args: Steppe.rack_patch_args): table Build a modular rack patch with named modules and cables in one edit.
+---@field probe fun(args: Steppe.rack_probe_args): table Measure rack audio, pitch, gates, notes and control signals offline.
 ---@field remove fun(args: Steppe.rack_remove_args): table Remove a rack with its modules and cables.
 ---@field set fun(args: Steppe.rack_set_args): table Rename a rack or move it to another channel.
 
@@ -3495,7 +3495,7 @@ q = nil
 ---@class Steppe.render
 ---@field audition fun(args?: Steppe.render_audition_args): table Render bars to listen to, soloed or A/B; no edit, no undo step.
 ---@field ["dry-run"] fun(args?: Steppe.render_dry_run_args): table List the files a render would write, with lengths, without rendering.
----@field mix fun(args?: Steppe.render_mix_args): table Render the mix offline with the project's settings (default: whole song).
+---@field mix fun(args?: Steppe.render_mix_args): table Render the mix offline to audio files using project defaults.
 ---@field regions fun(args?: Steppe.render_regions_args): table Render each region (or the render matrix's tracks per region) to files.
 ---@field settings fun(args?: Steppe.render_settings_args): table The render settings that apply, and the layer each one comes from.
 ---@field stems fun(args?: Steppe.render_stems_args): table Render each selected track to its own file (stems).
@@ -3537,7 +3537,7 @@ q = nil
 ---@field run fun(args: Steppe.script_run_args): Steppe.script_run_result Run a Lua script on the command bus.
 
 ---@class Steppe.session
----@field describe fun(): Steppe.session_describe_result Describe the session in compact text: tracks, items, fx, routes, key.
+---@field describe fun(): Steppe.session_describe_result Inspect the session, tracks, racks, Music Code, effects and routing.
 
 ---@class Steppe.sync
 ---@field get fun(): Steppe.sync_get_result Show external sync settings and what the engine hears from the master.
@@ -3583,7 +3583,7 @@ q = nil
 ---@field list fun(args?: Steppe.track_list_args): Steppe.track_list_result List tracks in tree order with their level, mute/solo, fx and items.
 ---@field move fun(args: Steppe.track_move_args): Steppe.track_move_result Move a track under another track or reorder it among its siblings.
 ---@field remove fun(args: Steppe.track_remove_args): Steppe.track_remove_result Remove a track with its items, clips, fx, routes and envelopes (not a folder).
----@field set fun(args: Steppe.track_set_args): Steppe.track_set_result Set track fields; choosing audio, MIDI or rack input replaces the others.
+---@field set fun(args: Steppe.track_set_args): Steppe.track_set_result Set track volume, pan, mute, solo, monitoring and recording inputs.
 ---@field unfreeze fun(args: Steppe.track_unfreeze_args): table Restore a frozen channel's original items and plugin state.
 
 ---@class Steppe.track.freeze

@@ -634,11 +634,11 @@ Result:
 
 ## `module.list@1`
 
-List module types: id, name, tags, what they do.
+Discover built-in and custom rack modules by name, type and tags.
 
 Host modules (Out, In, Notes, Transport) first, then stock, the user's library and the project's. query matches names, ids, tags and descriptions; tag one tag.
 
-Kind: `query`. Exposure: `mcp-exec`.
+Kind: `query`. Exposure: `mcp-tool`.
 
 ### Arguments
 

@@ -532,11 +532,11 @@ Result:
 
 ## `rack.list@1`
 
-List racks: home channels, module counts, Outs.
+List modular racks, their home channels, module counts and outputs.
 
 Each Out lists the channels it is the input of (channels) and, when it has any, its rack sends to busses and masters (sends: {route, to}, ADR-0075).
 
-Kind: `query`. Exposure: `mcp-exec`.
+Kind: `query`. Exposure: `mcp-tool`.
 
 ### Arguments
 
@@ -642,11 +642,11 @@ Result:
 
 ## `rack.patch@1`
 
-Add named modules and the cables among them in one step.
+Build a modular rack patch with named modules and cables in one edit.
 
 modules: {name: {type | plugin, params?, preset?, label?, x?, y?, source?, device?}} as module.add takes them; a name is lower-case letters, digits and '_'. cables: [{from, to, amount?, color?}] or [from, to, amount?], an end "name.port" or "name.knob" (a plugin module's knob is its plug-in's: "synth.cutoff"), or an existing module's "mo_N.port" (the rack's Out from rack.add). Modules without x, y are laid out left to right by signal flow from x, y (default right of the rack's modules), as rack.arrange does. A name labels its module unless label is given: "kick" is Kick, "vco2" is VCO 2, a type's own key ("vco") none. Everything is checked as module.add and cable.add check it; one error changes nothing. Returns the ids by name.
 
-Kind: `edit`. Exposure: `mcp-exec`.
+Kind: `edit`. Exposure: `mcp-tool`.
 
 ### Arguments
 
@@ -964,11 +964,11 @@ Result:
 
 ## `rack.probe@1`
 
-Listen to a rack's ports: level, pitch, gate rate, notes, a CV's range.
+Measure rack audio, pitch, gates, notes and control signals offline.
 
 Renders the project offline from from_beat (default 0) for seconds (default 2, at most 10) with a listener on each port ("mo_N.<output key>", at most 8) and describes what each carried: audio's peak and rms (dB) and its pitch when periodic (a poly cable's first 4 voices summed); gates counted over the voices, per beat, and how long any is high; the notes the voices' pitches visit; a CV's range and speed (voice 1). notes: notation (as midi.write takes it) the rack's Notes modules play from from_beat, besides what their tracks hold. A low master playrate lengthens what the listeners hold (seconds over the rate), and one that would need more than 512 MiB in all is refused: rack.probe_size. Note names follow the key and chord of the context track at the beat each note is heard (G# or Ab), the default names with none. Nothing is changed; playback is not disturbed.
 
-Kind: `query`. Exposure: `mcp-exec`.
+Kind: `query`. Exposure: `mcp-tool`.
 
 ### Arguments
 

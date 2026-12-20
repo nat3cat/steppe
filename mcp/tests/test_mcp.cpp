@@ -158,6 +158,7 @@ cmd::Registry registry() {
     peek.kind = cmd::Kind::Query;
     peek.exposure = cmd::Exposure::McpExec;
     peek.summary = "Read the counter.";
+    peek.mcpHint = "Pass no arguments.";
     peek.description = "Inspect the current value without editing it.";
     peek.args = schema::object<cmd::NoArgs>("no_args").build();
     peek.result = schema::object<Count>("count")
@@ -835,14 +836,17 @@ TEST_CASE("proxy startup fetches only selected tools and resolves other commands
                 if (name == "counter_peek") {
                     peek = true;
                     CHECK(tool.find("description")->asString() ==
-                          "Inspect the current value without editing it. See describe for errors "
-                          "and examples.");
+                          "Read the counter. Pass no arguments.");
                 }
                 if (name == "counter_add")
-                    CHECK(tool.find("description")->asString() ==
-                          "Add to counter. See describe for errors and examples.");
+                    CHECK(tool.find("description")->asString() == "Add to counter.");
             }
             CHECK(peek == (set == mcp::ToolSet::All));
+            auto help = request(
+                *server,
+                R"({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"describe","arguments":{"command":"counter.peek"}}})");
+            CHECK(help.find("result")->find("structuredContent")->find("description")->asString() ==
+                  "Inspect the current value without editing it.");
             auto result = request(
                 *server,
                 R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"exec","arguments":{"command":"counter.peek"}}})");
