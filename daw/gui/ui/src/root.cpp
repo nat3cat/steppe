@@ -3,7 +3,6 @@
 #include "supple/ui/root.h"
 
 #include "supple/ui/gl.h"
-#include "supple/ui/scroll_view.h"
 
 #include <SDL3/SDL.h>
 #include <nanovg.h>
@@ -540,21 +539,11 @@ void Root::key(int keycode, unsigned mods, bool repeat) {
             focus(it == order.end() || it == order.begin() ? order.back() : *(it - 1));
         else
             focus(it == order.end() || it + 1 == order.end() ? order.front() : *(it + 1));
-        // Long forms must be traversable without using the wheel. Account
-        // for the movement of an inner viewport before scrolling an outer one.
+        // Account for the movement of inner viewports before outer ones.
         if (attached(focused_)) {
             auto field = focused_->bounds();
-            for (Node* parent = focused_->parent(); parent; parent = parent->parent()) {
-                auto* scroll = dynamic_cast<ScrollView*>(parent);
-                if (!scroll) continue;
-                const auto viewport = scroll->bounds();
-                const float before = scroll->scroll();
-                if (field.y < viewport.y)
-                    scroll->scrollTo(before + field.y - viewport.y - 4);
-                else if (field.bottom() > viewport.bottom())
-                    scroll->scrollTo(before + field.bottom() - viewport.bottom() + 4);
-                field.y += before - scroll->scroll();
-            }
+            for (Node* child = focused_; child->parent(); child = child->parent())
+                child->parent()->revealChild(*child, field);
         }
     }
 }

@@ -500,7 +500,7 @@ only what the DAW needs, designed for virtualized, data-heavy views.
   on narrow displays. `CommandRow` can switch a labelled button to a symbol
   while retaining its name. A `Dialog` has a heading, a scrollable body
   and a fixed action row. Tab and Shift+Tab stay within the active popup.
-  Keyboard focus reveals a field in a scroll view. After both content and
+  Keyboard focus reveals a field through each enclosing scroll view. After both content and
   overlays have been laid out, a newly hidden subtree relinquishes focus,
   hover and pointer capture. A held control receives cancellation.
   `PopupRows` shares the virtual list's visible-row lookup and scroll
@@ -1670,7 +1670,9 @@ default 480 units, with room for five 20-unit slots. The preferred minimum
 of 414 fits two. In a full-height tab on a short screen the meter and fader
 travel can shrink to leave room for the readouts and at least one slot.
 Below 258 units of channel space, the strips scroll vertically together.
-The mixer header stays in place. Only visible strip content receives drops.
+The mixer header, track colours and track names stay in place. Keyboard
+navigation scrolls the focused strip clear of the pinned buses, with its
+controls below the name. Only visible strip content receives drops.
 The preferred height lives in the sidecar's `mixer` section. Dragging a plug-in within its chain
 reorders it (`fx.move`); dropping it on any part of another strip copies it, with
 its live settings, last in that strip's chain (`fx.copy`); with Ctrl held the

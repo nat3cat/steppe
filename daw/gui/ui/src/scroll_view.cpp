@@ -170,6 +170,16 @@ void ScrollView::scrollTo(float y) {
 
 void ScrollView::scrollToEnd() { scrollTo(contentHeight_); }
 
+void ScrollView::revealChild(const Node&, Rect& field) {
+    const auto viewport = bounds();
+    const float before = scroll_;
+    if (field.y < viewport.y)
+        scrollTo(before + field.y - viewport.y - 4);
+    else if (field.bottom() > viewport.bottom())
+        scrollTo(before + field.bottom() - viewport.bottom() + 4);
+    field.y += before - scroll_;
+}
+
 Size ScrollView::measure(const Canvas& c, Size available) {
     const Size inner =
         content_->measure(c, {std::max(0.0f, available.w - ScrollBar::kThickness), available.h});

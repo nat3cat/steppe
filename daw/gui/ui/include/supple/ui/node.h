@@ -178,6 +178,13 @@ class Node {
         return false;
     }
     virtual void onFocus(bool focused) { (void)focused; }
+    // Tab traversal walks from the focused control to the root. A container
+    // can scroll the field into view or enlarge it to include a pinned label.
+    // Pass its resulting window coordinates on to the next ancestor.
+    virtual void revealChild(const Node& child, Rect& field) {
+        (void)child;
+        (void)field;
+    }
     virtual void onHover(bool hovered) { (void)hovered; }
     // A continuous control whose drag only needs the latest pointer position:
     // while it holds the capture, window motion reaches it once per frame

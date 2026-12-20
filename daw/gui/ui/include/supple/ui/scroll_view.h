@@ -59,6 +59,7 @@ class ScrollView : public Node {
     Node& content() { return *content_; }
     void scrollTo(float y);
     void scrollToEnd();
+    void revealChild(const Node&, Rect& field) override;
     // Keep the end in view as content grows (a transcript), until the user
     // scrolls up.
     bool stickToEnd = false;

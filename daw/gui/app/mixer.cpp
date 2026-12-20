@@ -669,6 +669,12 @@ class StripGroup : public ui::Node {
                                               [](const auto& child) { return child->visible; }));
     }
     float content() const { return static_cast<float>(count()) * (width + kStripGap); }
+    void revealChild(const ui::Node& strip, ui::Rect& field) override {
+        if (strip.bounds().w <= bounds().w) {
+            field.x = strip.bounds().x;
+            field.w = strip.bounds().w;
+        }
+    }
     void arrange(const ui::Canvas& canvas, const ui::Rect& b) override {
         setBounds(b);
         float x = b.x - scroll;
@@ -750,6 +756,17 @@ class StripRow : public ui::Node {
         return strip.bounds().intersect(strip.parent() == pinned_ ? pinnedArea() : scrolledArea());
     }
     ui::Rect visibleArea() const { return bounds().intersect(viewport_.bounds()); }
+    const ui::ScrollView& viewport() const { return viewport_; }
+    void revealChild(const ui::Node& child, ui::Rect& field) override {
+        if (&child != scrolled_) return;
+        const auto area = scrolledArea();
+        const float before = scrolled_->scroll;
+        if (field.x < area.x)
+            scrollBy(field.x - area.x);
+        else if (field.right() > area.right())
+            scrollBy(field.right() - area.right());
+        field.x += before - scrolled_->scroll;
+    }
     bool scrollBy(float dx) {
         const float limit = std::max(0.0f, scrolled_->content() - scrolled_->bounds().w);
         const float next = std::clamp(scrolled_->scroll + dx, 0.0f, limit);
@@ -884,14 +901,39 @@ class TypeMark : public ui::Node {
 // Its first child is the colour bar across its top (the track's own colour:
 // the type is a mark before the name, not a colour).
 class StripFrame : public ui::Node {
+    // The bank shares one scrollbar. Clip each strip below its actual name
+    // control so it stays usable for selection, renaming and reordering.
+    class Body final : public ui::Node {
+      public:
+        explicit Body(std::string key) : Node(std::move(key)) {
+            layout.dir = ui::Layout::Dir::Column;
+        }
+        float scroll = 0;
+        void arrange(const ui::Canvas& c, const ui::Rect& b) override {
+            Node::arrange(c, {b.x, b.y - scroll, b.w, b.h + scroll});
+            clipsChildren = scroll > 0;
+            setBounds(b);
+        }
+        void revealChild(const ui::Node&, ui::Rect& field) override {
+            const float header = bounds().y - parent()->bounds().y;
+            field.y -= header;
+            field.h += header;
+        }
+    };
+
   public:
-    StripFrame(std::string id, std::function<void(ui::Point)> menu)
-        : Node(std::move(id)), menu_(std::move(menu)) {
+    StripFrame(std::string id, const ui::ScrollView& viewport, std::function<void(ui::Point)> menu)
+        : Node(std::move(id)), viewport_(viewport), menu_(std::move(menu)) {
         interactive = true;
         layout.dir = ui::Layout::Dir::Column;
         layout.padding = ui::Insets{7, 0, 7, kFooter};
         layout.gap = kRowGap;
     }
+    ui::Node& addBody() {
+        body_ = &emplace<Body>(id() + ".body");
+        return *body_;
+    }
+    bool overBody(ui::Point p) const { return body_->bounds().contains(p); }
     bool master = false;
     std::string color;
     ui::Node* controls = nullptr;
@@ -908,14 +950,23 @@ class StripFrame : public ui::Node {
         if (controls) {
             const float space = r.h - kStripChrome;
             layout.gap = space < 100 ? 2.f : kRowGap;
+            // At the end of a vertical scroll keep the I/O row clear of the
+            // pinned name even when a horizontal scrollbar is present.
+            const float hidden = std::max(0.f, viewport_.contentHeight() - viewport_.bounds().h);
+            const float fromRouting = kColourBar + kNameH + 2 * kCellH + kPositionH + kReadoutH +
+                                      kFooter + 6 * layout.gap;
+            const float travel = std::clamp(space - chainRows(1), 44.f, kFaderH);
             controls->layout.height =
-                ui::SizeRule::fixed(std::clamp(space - chainRows(1), 44.f, kFaderH));
+                ui::SizeRule::fixed(std::min(travel, std::max(36.f, r.h - hidden - fromRouting)));
         }
-        Node::arrange(canvas, r);
+        const float dy = std::min(viewport_.scroll(), r.h);
+        body_->layout.gap = layout.gap;
+        body_->scroll = dy;
+        Node::arrange(canvas, {r.x, r.y + dy, r.w, r.h - dy});
         // The colour bar runs the strip's whole width, over the padding.
         if (!children().empty()) {
             ui::Node& bar = *children().front();
-            bar.arrange(canvas, {r.x, r.y, r.w - 1, bar.bounds().h});
+            bar.arrange(canvas, {r.x, bounds().y, r.w - 1, bar.bounds().h});
         }
     }
     void paint(ui::Canvas& c) override {
@@ -992,6 +1043,8 @@ class StripFrame : public ui::Node {
     }
 
   private:
+    const ui::ScrollView& viewport_;
+    Body* body_ = nullptr;
     std::function<void(ui::Point)> menu_;
     bool deferSelect_ = false;
 };
@@ -1302,7 +1355,8 @@ void Mixer::rebuild(bool keepLists) {
     vcaStrips_.clear();
     sendRows_.clear();
     // Remove the old strips (the row keeps its scroll bar).
-    static_cast<StripRow*>(row_)->clear();
+    auto& bank = *static_cast<StripRow*>(row_);
+    bank.clear();
     const model::Session& s = app_.head();
     // Grouped by type: channels, busses, masters (each in track order).
     for (model::Id id : views::stripOrder(s)) {
@@ -1313,16 +1367,17 @@ void Mixer::rebuild(bool keepLists) {
         st.id = id;
         st.track = tid;
         st.type = type;
-        auto frame = std::make_unique<StripFrame>("mixer.strip." + tid, [this, id](ui::Point p) {
-            // Strip coordinates are the window's (the row lays them out in place).
-            // On a fader, pan or button: the parameter menu (MIDI learn, lane,
-            // reset; a pan's mode and law), as in the track panel.
-            if (const char* param = learnableAt(id.str(), p)) {
-                openParamMenu(root_, actions_, id, param, {p.x, p.y, 1, 1});
-                return;
-            }
-            trackMenu_.open(id, {p.x, p.y, 1, 1}, {});
-        });
+        auto frame = std::make_unique<StripFrame>(
+            "mixer.strip." + tid, bank.viewport(), [this, id](ui::Point p) {
+                // Strip coordinates are the window's (the row lays them out in place).
+                // On a fader, pan or button: the parameter menu (MIDI learn, lane,
+                // reset; a pan's mode and law), as in the track panel.
+                if (const char* param = learnableAt(id.str(), p)) {
+                    openParamMenu(root_, actions_, id, param, {p.x, p.y, 1, 1});
+                    return;
+                }
+                trackMenu_.open(id, {p.x, p.y, 1, 1}, {});
+            });
         st.node = frame.get();
         frame->master = t.type == model::StripType::Master;
         frame->color = t.color;
@@ -1347,9 +1402,10 @@ void Mixer::rebuild(bool keepLists) {
             [this, tid](const std::string& name) { (void)set(tid, "name", json::Value(name)); });
         st.name = nameEdit.label();
         st.rename = &nameEdit;
+        auto& body = frame->addBody();
         // The plug-in list's own line: "fx" (the chain window) at its left
         // and "+" (the plugin browser) at its right, a rule between them.
-        auto& fxRow = frame->emplace<ui::Node>("mixer.fxrow." + tid);
+        auto& fxRow = body.emplace<ui::Node>("mixer.fxrow." + tid);
         fxRow.layout.dir = ui::Layout::Dir::Row;
         fxRow.layout.height = ui::SizeRule::fixed(kFxRowH);
         fxRow.layout.align = ui::Layout::Align::Center;
@@ -1374,7 +1430,7 @@ void Mixer::rebuild(bool keepLists) {
         st.fx->setEmphasis(!t.chain.empty() || !t.inputChain.empty());
         // The plug-in chain (a click opens or closes the plug-in's editor); the
         // one section that takes the room the panel's height gives.
-        auto& chain = frame->emplace<FxList>("mixer.fx." + tid);
+        auto& chain = body.emplace<FxList>("mixer.fx." + tid);
         st.chain = &chain;
         for (const auto& [track, scroll] : listScroll)
             if (track == tid) chain.setScroll(scroll);
@@ -1491,7 +1547,7 @@ void Mixer::rebuild(bool keepLists) {
             };
         if (!s.groups.empty()) {
             const auto groups = model::trackGroups(s, id);
-            auto& tabs = frame->emplace<ui::Node>("mixer.groups." + tid);
+            auto& tabs = body.emplace<ui::Node>("mixer.groups." + tid);
             tabs.layout.dir = ui::Layout::Dir::Row;
             tabs.layout.height = ui::SizeRule::fixed(14);
             for (auto gid : groups) {
@@ -1521,7 +1577,7 @@ void Mixer::rebuild(bool keepLists) {
         // Sends: name and level, two in view (more scroll); none leaves the
         // room to the chain. A click opens the routing matrix as "out" does,
         // Alt+click or Delete in a send's menu removes it.
-        auto& sends = frame->emplace<SendList>("mixer.sends." + tid);
+        auto& sends = body.emplace<SendList>("mixer.sends." + tid);
         for (const auto& e : s.routes) {
             if (e.value->from.track != id) continue;
             const model::Id route = e.id;
@@ -1540,7 +1596,7 @@ void Mixer::rebuild(bool keepLists) {
         // (channels) and the output ("out": a click opens the routing matrix,
         // a drag onto a buss or master makes a send), as in the TCP. A
         // master's "out" picks the device outputs it plays to (ADR-0056).
-        auto& io = frame->emplace<ui::Node>("mixer.io." + tid);
+        auto& io = body.emplace<ui::Node>("mixer.io." + tid);
         io.layout.dir = ui::Layout::Dir::Row;
         io.layout.height = ui::SizeRule::fixed(kCellH);
         io.layout.gap = kCellGap;
@@ -1576,7 +1632,7 @@ void Mixer::rebuild(bool keepLists) {
         if (!st.input) st.out->icon = ui::Icon::Routing;
         // The pan shares the centre of the stereo row with utility switches
         // on either side. Dual pan and width each get their own dial.
-        auto& util = frame->emplace<ui::Node>("mixer.util." + tid);
+        auto& util = body.emplace<ui::Node>("mixer.util." + tid);
         util.layout.dir = ui::Layout::Dir::Row;
         util.layout.height = ui::SizeRule::fixed(kPositionH);
         util.layout.gap = 1;
@@ -1626,7 +1682,7 @@ void Mixer::rebuild(bool keepLists) {
         // each and always in that place. A buss has no arm or monitor and a
         // master no monitor: their cells stay empty, so M and S line up
         // across every strip (ADR-0057: a master records its output).
-        auto& state = frame->emplace<ui::Node>("mixer.state." + tid);
+        auto& state = body.emplace<ui::Node>("mixer.state." + tid);
         state.layout.dir = ui::Layout::Dir::Row;
         state.layout.height = ui::SizeRule::fixed(kCellH);
         state.layout.gap = kCellGap;
@@ -1667,7 +1723,7 @@ void Mixer::rebuild(bool keepLists) {
             cell->layout.width = ui::SizeRule::fraction();
             cell->layout.height = ui::SizeRule::fixed(kCellH);
         }
-        auto& faderRow = frame->emplace<ui::Node>("mixer.faderrow." + tid);
+        auto& faderRow = body.emplace<ui::Node>("mixer.faderrow." + tid);
         frame->controls = &faderRow;
         faderRow.layout.dir = ui::Layout::Dir::Row;
         faderRow.layout.height = ui::SizeRule::fixed(kFaderH);
@@ -1687,7 +1743,7 @@ void Mixer::rebuild(bool keepLists) {
             setDepth({id, "volume"}, depth, g);
         };
         // Under the fader its value; under the meter the highest peak shown.
-        auto& values = frame->emplace<ui::Node>("mixer.values." + tid);
+        auto& values = body.emplace<ui::Node>("mixer.values." + tid);
         values.layout.dir = ui::Layout::Dir::Row;
         frame->values = &values;
         values.layout.height = ui::SizeRule::fixed(kReadoutH);
@@ -1723,8 +1779,7 @@ void Mixer::rebuild(bool keepLists) {
         st.solo->hint = names::kSolo;
         st.fader->hint = names::kVolume;
         meters_.attach(tid, st.meter);
-        static_cast<StripRow*>(row_)->addStrip(std::move(frame),
-                                               t.type == model::StripType::Master);
+        bank.addStrip(std::move(frame), t.type == model::StripType::Master);
         strips_.push_back(st);
     }
     for (const auto& e : s.groups) {
@@ -1735,31 +1790,33 @@ void Mixer::rebuild(bool keepLists) {
         st.id = gid;
         st.track = tid;
         st.type = "vca";
-        auto frame = std::make_unique<StripFrame>("mixer.vca." + tid, [this, gid](ui::Point p) {
-            // On the fader, mute or solo: the parameter menu.
-            if (const char* param = learnableAt(gid.str(), p)) {
-                openParamMenu(root_, actions_, gid, param, {p.x, p.y, 1, 1});
-                return;
-            }
-            trackMenu_.openGroup(gid, {}, {p.x, p.y, 1, 1});
-        });
+        auto frame = std::make_unique<StripFrame>(
+            "mixer.vca." + tid, bank.viewport(), [this, gid](ui::Point p) {
+                // On the fader, mute or solo: the parameter menu.
+                if (const char* param = learnableAt(gid.str(), p)) {
+                    openParamMenu(root_, actions_, gid, param, {p.x, p.y, 1, 1});
+                    return;
+                }
+                trackMenu_.openGroup(gid, {}, {p.x, p.y, 1, 1});
+            });
         st.node = frame.get();
         frame->emplace<ColorStripe>("mixer.vca.color." + tid, e.value->color);
         frame->emplace<ui::Label>("mixer.vca.name." + tid, views::objectName(s, gid),
                                   ui::Font::UiBold, "small", "ink");
-        frame->emplace<ui::Label>("mixer.vca.badge." + tid, "VCA", ui::Font::Ui, "caption",
-                                  "ink-quiet");
-        auto& filler = frame->emplace<ui::Node>("mixer.vca.space." + tid);
+        auto& body = frame->addBody();
+        body.emplace<ui::Label>("mixer.vca.badge." + tid, "VCA", ui::Font::Ui, "caption",
+                                "ink-quiet");
+        auto& filler = body.emplace<ui::Node>("mixer.vca.space." + tid);
         filler.layout.height = ui::SizeRule::fraction();
         // Their menus open at the button.
         auto& members =
-            frame->emplace<ui::Button>("mixer.vca.members." + tid,
-                                       std::to_string(e.value->members.size()) +
-                                           (e.value->members.size() == 1 ? " member" : " members"));
+            body.emplace<ui::Button>("mixer.vca.members." + tid,
+                                     std::to_string(e.value->members.size()) +
+                                         (e.value->members.size() == 1 ? " member" : " members"));
         members.onClick = [this, gid, b = &members] {
             trackMenu_.openGroup(gid, actions_.ui().selectedTracks, b->bounds());
         };
-        auto& env = frame->emplace<ui::Button>("mixer.vca.env." + tid, "env");
+        auto& env = body.emplace<ui::Button>("mixer.vca.env." + tid, "env");
         env.onClick = [this, gid, b = &env] {
             if (envelopes) envelopes(gid, b->bounds());
         };
@@ -1775,7 +1832,7 @@ void Mixer::rebuild(bool keepLists) {
             if (!r && actions_.onError) actions_.onError(r.error().message);
         };
         // M and S in the cells they have on every strip, over the fader.
-        auto& ms = frame->emplace<ui::Node>("mixer.vca.ms." + tid);
+        auto& ms = body.emplace<ui::Node>("mixer.vca.ms." + tid);
         ms.layout.dir = ui::Layout::Dir::Row;
         ms.layout.height = ui::SizeRule::fixed(kCellH);
         ms.layout.gap = kCellGap;
@@ -1791,7 +1848,7 @@ void Mixer::rebuild(bool keepLists) {
             cell->layout.width = ui::SizeRule::fraction();
             cell->layout.height = ui::SizeRule::fixed(kCellH);
         }
-        st.fader = &frame->emplace<ui::Fader>("mixer.vca.fader." + tid);
+        st.fader = &body.emplace<ui::Fader>("mixer.vca.fader." + tid);
         frame->controls = st.fader;
         members.hint = {"The group's tracks", {}};
         env.hint = views::names::kEnvelopes;
@@ -1800,9 +1857,9 @@ void Mixer::rebuild(bool keepLists) {
         st.fader->hint = views::names::kVolume;
         st.fader->layout.height = ui::SizeRule::fixed(kFaderH);
         st.fader->setValue(e.value->vca->volumeDb);
-        st.value = &frame->emplace<ui::Label>("mixer.vca.value." + tid,
-                                              ui::Fader::dbText(e.value->vca->volumeDb),
-                                              ui::Font::Mono, "caption", "ink-quiet");
+        st.value = &body.emplace<ui::Label>("mixer.vca.value." + tid,
+                                            ui::Fader::dbText(e.value->vca->volumeDb),
+                                            ui::Font::Mono, "caption", "ink-quiet");
         st.fader->onChange = [this, setVca, tid, label = st.value](double db, ui::Gesture g) {
             if (g == ui::Gesture::End) edited_.insert(tid);
             label->setText(ui::Fader::dbText(db));
@@ -1811,7 +1868,7 @@ void Mixer::rebuild(bool keepLists) {
                 setVca("volume_db", db,
                        g == ui::Gesture::Move ? "vca:" + tid + ":" + std::to_string(gesture_) : "");
         };
-        static_cast<StripRow*>(row_)->addStrip(std::move(frame), false);
+        bank.addStrip(std::move(frame), false);
         vcaStrips_.push_back(st);
     }
     root_.relayout();
@@ -1821,6 +1878,7 @@ void Mixer::rebuild(bool keepLists) {
 const char* Mixer::learnableAt(const std::string& track, ui::Point p) const {
     for (const Strip& st : strips_) {
         if (st.track != track) continue;
+        if (!static_cast<const StripFrame*>(st.node)->overBody(p)) return nullptr;
         const std::pair<const ui::Node*, const char*> controls[] = {
             {st.fader, "volume"}, {st.pan, "pan"},        {st.mute, "mute"},
             {st.solo, "solo"},    {st.arm, "armed"},      {st.polarity, "phase_invert"},
@@ -1830,6 +1888,7 @@ const char* Mixer::learnableAt(const std::string& track, ui::Point p) const {
     }
     for (const Strip& st : vcaStrips_) {
         if (st.track != track) continue;
+        if (!static_cast<const StripFrame*>(st.node)->overBody(p)) return nullptr;
         const std::pair<const ui::Node*, const char*> controls[] = {
             {st.fader, "volume"}, {st.mute, "mute"}, {st.solo, "solo"}};
         for (const auto& [node, param] : controls)

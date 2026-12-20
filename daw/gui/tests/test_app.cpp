@@ -5111,7 +5111,7 @@ TEST_CASE("a short mixer scrolls as a bank and only its visible tracks accept dr
     if (!a.ok) return;
     AppShell rig(a);
     gui::Mixer mixer(*a.root, *a.actions, *a.dispatcher, *a.app, rig.meters);
-    a.exec("track.add", R"({"name":"Bass"})");
+    for (int i = 0; i < 6; ++i) a.exec("track.add", R"({"name":"Bass"})");
     a.root->setContent(rig.shell.build(*a.root, *a.actions, {nullptr, mixer.build(), nullptr}));
     mixer.setVisible(true);
     rig.shell.sync();
@@ -5122,9 +5122,13 @@ TEST_CASE("a short mixer scrolls as a bank and only its visible tracks accept dr
     REQUIRE(view->visibleInTree());
     const auto b = view->bounds();
     REQUIRE(view->contentHeight() > b.h);
-    for (float y : {view->contentHeight(), 0.f}) {
+    for (float y : {view->contentHeight(), 24.f, 0.f}) {
         view->scrollTo(y);
         a.root->frame(false);
+        CHECK(a.root->find("mixer.color.tr_1")->bounds().y == b.y);
+        const auto name = a.root->find("mixer.namerow.tr_1")->bounds();
+        CHECK(name.y >= b.y);
+        CHECK(name.bottom() < b.bottom());
         CHECK_FALSE(mixer.trackTargetAt({b.x + 20, b.y - 3}));
         CHECK_FALSE(mixer.trackTargetAt({b.x + 20, b.bottom() + 3}));
         auto target = mixer.trackTargetAt({b.x + 20, b.y + b.h / 2});
@@ -5133,6 +5137,22 @@ TEST_CASE("a short mixer scrolls as a bank and only its visible tracks accept dr
         CHECK(target->rect.y >= b.y);
         CHECK(target->rect.bottom() <= b.bottom());
     }
+    // Tabbing to an insert must reveal the whole strip to the left of
+    // the master and the focused button below the pinned track name.
+    view->scrollTo(view->contentHeight());
+    a.root->frame(false);
+    auto* strip = a.root->find("mixer.strip.tr_5");
+    auto* add = a.root->find("mixer.addfx.tr_5");
+    auto* pinned = a.root->find("mixer.pinned");
+    REQUIRE(strip->bounds().right() > pinned->bounds().x);
+    a.root->focus(a.root->find("mixer.fxadd.tr_5"));
+    a.root->key(SDLK_TAB, 0);
+    a.root->frame(false);
+    CHECK(a.root->focused() == add);
+    CHECK(strip->bounds().right() <= pinned->bounds().x);
+    CHECK(strip->bounds().x >= b.x);
+    CHECK(add->bounds().y >= a.root->find("mixer.namerow.tr_5")->bounds().bottom());
+    CHECK(add->bounds().bottom() <= b.bottom());
     a.window->setSize(1200, 900);
     a.root->frame(false);
     CHECK(view->scroll() == 0);
