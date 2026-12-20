@@ -256,7 +256,7 @@ Shell::~Shell() {
     if (transport_ && transport_->masterMeter()) meters_.detach(transport_->masterMeter());
 }
 
-std::unique_ptr<ui::Node> Shell::build(ui::Root& root, AppActions& actions, DockPanels panels) {
+std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, DockPanels panels) {
     root_ = &root;
     actions_ = &actions;
     if (transport_ && transport_->masterMeter()) meters_.detach(transport_->masterMeter());
@@ -458,8 +458,8 @@ std::unique_ptr<ui::Node> Shell::build(ui::Root& root, AppActions& actions, Dock
     auto status = std::make_unique<StatusLine>(status_, actions, *arrange_);
     counts_ = status.get();
     shownVersion_ = ~std::uint64_t{0};
-    return makeWorkspace(std::move(deck), std::move(banner), std::move(arrangement),
-                         std::move(panels), std::move(status));
+    return std::make_unique<Workspace>(std::move(deck), std::move(banner), std::move(arrangement),
+                                       std::move(panels), std::move(status));
 }
 
 std::string Shell::hoverName() const {

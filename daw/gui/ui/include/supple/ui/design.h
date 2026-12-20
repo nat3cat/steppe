@@ -9,7 +9,6 @@ namespace supple::ui {
 
 enum class Icon {
     None,
-    Mark,
     Menu,
     Close,
     Check,
@@ -25,6 +24,8 @@ enum class Icon {
     Search,
     Shortcuts,
     Sidebar,
+    TransportTop,
+    TransportBottom,
     Theme,
     Settings,
     Inspector,

@@ -409,11 +409,12 @@ std::unique_ptr<ui::Node> TransportBar::build() {
     rateReadout_ = bar->readout = &readout;
     readout.onMenu = [this] { openRateMenu(); };
     readout.layout.dir = ui::Layout::Dir::Column;
-    readout.emplace<ui::Label>("transport.rate.label", "RATE", ui::Font::UiBold, "micro",
-                               "ink-quiet");
+    auto& caption = readout.emplace<ui::Label>("transport.rate.label", "RATE", ui::Font::UiBold,
+                                               "micro", "ink-quiet");
     rateValue_ =
         &readout.emplace<ui::Label>("transport.rate.value", "1.0", ui::Font::MonoBold, "small");
-    rateValue_->layout.width = ui::SizeRule::fraction();
+    caption.layout.width = rateValue_->layout.width = ui::SizeRule::fraction();
+    caption.align = rateValue_->align = ui::kCenter | ui::kMiddle;
     master_ = bar->master = &bar->emplace<ui::Meter>("transport.master", false);
     master_->hint = {"Main master · Click to clear peak", {}};
     master_->onPeak = [deck = bar.get()] { deck->invalidatePeak(); };

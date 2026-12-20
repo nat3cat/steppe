@@ -1,8 +1,7 @@
 # Application icon
 
-Four blades lean into the wind and rise like the bars of a meter. The mark
-also opens Appearance from the main menu bar. The desktop icon always wears
-Slate’s mint on graphite, regardless of the selected design.
+Four blades lean into the wind and rise like the bars of a meter. The
+desktop icon keeps Slate’s mint on graphite in every design.
 
 | File | Use |
 |---|---|

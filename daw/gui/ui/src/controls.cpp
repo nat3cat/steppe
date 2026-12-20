@@ -978,66 +978,10 @@ bool Meter::moving() const {
     return false;
 }
 
-namespace {
-// A peak needle and an inner RMS arc share the same dBFS transfer, hold
-// time and clip latch as the bar meters. There is no VU approximation or
-// separate smoothing stage in the audio path.
-void drawDial(Canvas& c, Rect box, int channel, float peak, float rms, float hold, bool clip) {
-    const auto& t = c.theme();
-    const auto ink = t.color("dial-print");
-    const auto red = t.color("dial-hot");
-    const auto paper = t.color("dial-paper");
-    c.fillRound(box, 4, t.color("rail"));
-    const auto b = box.inset(2);
-    c.gradient(b, 2, paper.toward(ink, 0.17f), paper.toward(t.color("white"), 0.2f));
-    c.strokeRound(b, 2, ink.withAlpha(0.75f));
-    const Point hub{std::floor(b.x + b.w / 2), b.bottom() - 4};
-    const float radius = std::min(b.h - 22, b.w * 0.355f);
-    constexpr float centre = -1.57079633f, sweep = 1.05f;
-    auto angle = [](float db) { return centre + sweep * (2 * meterPos(db) - 1); };
-    auto at = [&](float db, float r) {
-        return Point{hub.x + r * std::cos(angle(db)), hub.y + r * std::sin(angle(db))};
-    };
-    c.strokeArc(hub, radius, angle(kMeterFloor), angle(0), ink, 1);
-    c.strokeArc(hub, radius, angle(0), angle(kMeterTop), red, 2.5f);
-    for (int tick = -60; tick <= 6; tick += 3) {
-        const float db = static_cast<float>(tick);
-        const bool main = tick % 12 == 0;
-        const auto pen = tick >= 0 ? red : ink;
-        c.line(at(db, radius - 0.5f), at(db, radius + (main ? 4 : 2)), pen, main ? 1.1f : 0.65f);
-        if (main && tick > -60 && (radius >= 33 || tick % 24 == 0)) {
-            const auto p = at(db, radius + 10);
-            c.text({p.x - 9, p.y - 5, 18, 10}, std::to_string(tick), Font::MonoBold, 8.5f, pen,
-                   kCenter | kMiddle);
-        }
-    }
-    if (rms > kMeterFloor)
-        c.strokeArc(hub, radius - 3, angle(kMeterFloor), angle(rms), ink.withAlpha(0.53f), 2.f);
-    if (hold > kMeterFloor) c.line(at(hold, radius - 4), at(hold, radius + 4), red, 1.5f);
-    c.text({b.x + 3, b.bottom() - 16, 13, 15}, channel ? "R" : "L", Font::UiBold, 10, ink,
-           kCenter | kMiddle);
-    c.fillCircle({b.right() - 8, b.bottom() - 8}, 3, clip ? red : ink.withAlpha(0.24f));
-    c.text({hub.x - 18, hub.y - 20, 36, 12}, "dBFS", Font::UiBold, 9, ink.withAlpha(0.79f),
-           kCenter | kMiddle);
-    const auto tip = at(peak, radius + 2);
-    c.line({hub.x + 1, hub.y}, {tip.x + 1, tip.y + 1}, ink.withAlpha(0.24f), 1.3f);
-    c.line(hub, tip, peak >= 0 ? red : ink, 1.35f);
-    c.fillCircle(hub, 3.5f, ink);
-    c.fillCircle(hub, 1.25f, paper);
-}
-}  // namespace
-
 void Meter::paint(Canvas& c) {
     const Theme& t = c.theme();
     const Rect b = bounds();
     if (b.empty()) return;
-    if (t.design() == Design::Ochre && !vertical_ && b.h >= 50 && b.w >= 186) {
-        const float half = (b.w - 4) / 2;
-        for (int ch = 0; ch < 2; ++ch)
-            drawDial(c, {b.x + (ch ? half + 4 : 0), b.y, half, b.h}, ch, peakDb_[ch], rmsDb_[ch],
-                     holdDb_[ch], clip_[ch]);
-        return;
-    }
     // A well, darker than any surface a meter stands on, so an idle meter
     // still shows where the level will be.
     c.fillRect(b, t.color("well"));

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "transport_deck.h"
 #include "supple/ui/root.h"
+#include "supple/views/tcp_geometry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -63,51 +64,43 @@ TransportDeck::TransportDeck() : Node("transport") {
 
 void TransportDeck::arrange(const ui::Canvas& c, const ui::Rect& b) {
     setBounds(b);
-    const auto design = c.theme().design();
-    const bool ion = design == ui::Design::Ion;
-    const bool paper = design == ui::Design::Linen;
-    const bool analog = design == ui::Design::Ochre;
+    const bool ion = c.theme().design() == ui::Design::Ion;
     const float w = b.w, cy = b.y + b.h / 2;
-    const bool wrap = w < 570, small = w < 850, wide = w >= 1200;
-    split_ = (paper || ion) && !wrap;
+    const bool compact = w < 570, small = w < 850, wide = w >= 1200;
     // Give resizing priority to the keys, counters and play rate. Expand
     // them gradually so a wider display never costs a visible tool.
     const float expansion = std::clamp((w - 570) / 810, 0.f, 1.f);
     auto scale = [expansion](float a, float z) { return std::round(a + (z - a) * expansion); };
     const float pad = scale(6, 14), gap = scale(2, 4), between = scale(6, 14);
-    const float key = scale(25, 34), playExtra = scale(5, 10), groupGap = scale(4, 12);
     const float count = static_cast<float>(keys.size());
+    const float playExtra = scale(5, 10), groupGap = scale(4, 12);
+    // Keep both counters, all keys, signature and tempo on one axis even
+    // at minimum width. Only the rate readout folds under its dial.
+    const float key =
+        compact ? std::clamp(std::floor((w - 312) / count), 14.f, 25.f) : scale(25, 34);
     const float bankWidth = key * count + (count - 1) * gap + playExtra + groupGap;
-    const float dial = scale(61, 81);
-    const float minScreen = scale(254, 324);
+    const float dial = compact ? 36.f : scale(61, 81);
     const float available = w - 2 * pad;
-    const float fixed = bankWidth + dial + between * (split_ ? 3 : 2);
+    const float fixed = bankWidth + dial + 3 * between;
+    const float minScreen = compact ? available - fixed : scale(254, 324);
     float spare = std::max(0.f, available - fixed - minScreen);
     const bool metered = w >= 730;
-    const bool gauges = analog && w >= 1210;
-    const float meterReserve = metered ? between + (gauges ? 240 : 102) : 0;
-    const float renderWidth = render && w >= 1030 ? (w >= (analog ? 1440 : 1290) ? 96 : 36) : 0;
+    const float meterReserve = metered ? between + 102 : 0;
+    const float renderWidth = render && w >= 1030 ? (w >= 1290 ? 96 : 36) : 0;
     if (renderWidth) spare -= renderWidth + between;
+    // The full project card lines up with the track column.
     const float target =
-        paper && w >= kMastheadThreshold
-            ? kProjectColumn
-            : std::clamp(std::floor(166 + (w - 948) * .38f), 166.f, kProjectColumn);
+        std::clamp(std::floor(166 + (w - 948) * .38f), 166.f, views::TcpRowGeometry::kWidth);
     const float projectWidth = w >= 948 ? std::min(target, std::max(0.f, spare - meterReserve)) : 0;
     spare -= projectWidth;
-    const float meterWidth = metered ? std::min(gauges ? 296.f
-                                                : ion  ? 242.f
-                                                       : 224.f,
-                                                spare - between)
-                                     : 0;
+    const float meterWidth = metered ? std::min(224.f, spare - between) : 0;
     if (metered) spare -= meterWidth + between;
-    const float screenWidth = wrap ? std::min(340.f, std::max(0.f, available - dial - between))
-                                   : std::min(scale(316, 407), minScreen + std::max(0.f, spare));
+    const float screenWidth = std::min(scale(316, 407), minScreen + std::max(0.f, spare));
     const float free = std::max(0.f, spare - (screenWidth - minScreen));
-    const float panelHeight = wrap ? 28 : small ? 40 : wide ? 50 : 46;
-    const float keyHeight = wrap ? 27 : small ? 30 : wide ? 38 : 34;
-    const float y = wrap ? b.bottom() - panelHeight - 4 : cy - panelHeight / 2;
-    const float keyY = wrap ? b.y + 3 : cy - keyHeight / 2;
-    const float axis = y + panelHeight / 2;
+    const float panelHeight = small ? 40 : wide ? 50 : 46;
+    const float keyHeight = small ? 30 : wide ? 38 : 34;
+    const float y = cy - panelHeight / 2;
+    const float keyY = cy - keyHeight / 2;
     auto place = [&](ui::Node* child, ui::Rect rect) {
         if (!child) return;
         child->visible = !rect.empty();
@@ -128,29 +121,20 @@ void TransportDeck::arrange(const ui::Canvas& c, const ui::Rect& b) {
         place(save, {});
     }
 
-    const float left = b.x + pad + projectWidth + std::floor(free / 2);
+    const float counterX = b.x + pad + projectWidth + std::floor(free / 2);
     const float counterWidth = std::floor(screenWidth * 0.65f);
     const float tempoWidth = screenWidth - counterWidth;
-    // In Linen the counters are read left to right like columns on a page.
-    // Ion puts performance keys between the two displays. Slate and
-    // Ochre have one contiguous display to the right of the keys.
-    float x =
-        wrap ? b.x + std::floor((w - bankWidth) / 2) : left + (split_ ? counterWidth + between : 0);
-    const float counterX = wrap     ? b.x + std::floor((w - screenWidth - dial - between) / 2)
-                           : split_ ? left
-                                    : x + bankWidth + between;
-    const float tempoX = counterX + counterWidth + (split_ ? bankWidth + 2 * between : 0);
+    float x = counterX + counterWidth + between;
+    const float tempoX = x + bankWidth + between;
     counterBox_ = {counterX, y, counterWidth, panelHeight};
     tempoBox_ = {tempoX, y, tempoWidth, panelHeight};
-    const float barWidth = std::floor(counterWidth * 0.51f);
-    auto cell = [&](ui::Node* child, float start, float width) {
-        place(child, {start, y + 1, std::max(0.f, width), panelHeight - 2});
+    auto cells = [&](ui::Rect box, float ratio, ui::Node* first, ui::Node* second) {
+        const float split = std::floor(box.w * ratio);
+        place(first, {box.x + 2, box.y + 1, split - 2, box.h - 2});
+        place(second, {box.x + split, box.y + 1, box.w - split - 2, box.h - 2});
     };
-    cell(position, counterX + 2, barWidth - 2);
-    cell(time, counterX + barWidth, counterWidth - barWidth);
-    const float signatureWidth = std::floor(tempoWidth * 0.44f);
-    cell(signature, tempoX, signatureWidth);
-    cell(tempo, tempoX + signatureWidth, tempoWidth - signatureWidth - 2);
+    cells(counterBox_, 0.51f, position, time);
+    cells(tempoBox_, 0.44f, signature, tempo);
 
     breakX_ = 0;
     mainKeys_ = {x, keyY, 0, keyHeight};
@@ -167,9 +151,13 @@ void TransportDeck::arrange(const ui::Canvas& c, const ui::Rect& b) {
     }
     x = tempoBox_.right() + between;
     const float knob = scale(22, 30);
-    place(rate, {x, axis - knob / 2, knob, knob});
-    const float textHeight = wrap ? 26 : 32;
-    place(readout, {x + knob + 5, axis - textHeight / 2, dial - knob - 5, textHeight});
+    if (compact) {
+        place(rate, {x + (dial - knob) / 2, cy - 27, knob, knob});
+        place(readout, {x, cy - 3, dial, 30});
+    } else {
+        place(rate, {x, cy - knob / 2, knob, knob});
+        place(readout, {x + knob + 5, cy - 16, dial - knob - 5, 32});
+    }
 
     float end = b.right() - pad;
     if (render) {
@@ -177,15 +165,8 @@ void TransportDeck::arrange(const ui::Canvas& c, const ui::Rect& b) {
         place(render, {end - renderWidth, cy - 17, renderWidth, 34});
         if (renderWidth) end -= renderWidth + between;
     }
-    const float meterHeight = gauges ? std::min(60.f, b.h - 10) : 48;
-    levels_ = {end - meterWidth, cy - meterHeight / 2, meterWidth, meterHeight};
-    gaugeLabel_ = {};
-    if (gauges) {
-        gaugeLabel_ = {levels_.x, cy - 20, 49, 40};
-        place(master, {levels_.x + 53, levels_.y, meterWidth - 53, meterHeight});
-    } else {
-        place(master, {levels_.x, cy - 5, meterWidth, ion ? 16.f : 13.f});
-    }
+    levels_ = {end - meterWidth, cy - 24, meterWidth, 48};
+    place(master, {levels_.x, cy - 5, meterWidth, ion ? 16.f : 13.f});
 }
 
 void TransportDeck::paint(ui::Canvas& c) {
@@ -193,11 +174,11 @@ void TransportDeck::paint(ui::Canvas& c) {
     const auto b = bounds();
     const bool paper = t.design() == ui::Design::Linen;
     const bool ion = t.design() == ui::Design::Ion;
-    const bool analog = t.design() == ui::Design::Ochre;
+    const bool warm = t.design() == ui::Design::Ochre;
     if (ion) {
         c.gradient(b, 0, t.color("raised").toward(t.color("deck"), 0.44f), t.color("deck"));
         c.fillRect({b.x, b.y, b.w, 1}, t.color("key-edge"));
-    } else if (analog) {
+    } else if (warm) {
         c.gradient(b, 0, t.color("raised"), t.color("panel"));
         c.fillRect({b.x, b.y, b.w, 1}, t.color("key-edge"));
     } else
@@ -211,14 +192,14 @@ void TransportDeck::paint(ui::Canvas& c) {
         } else if (ion) {
             c.fillRound(box.inset(7), t.radius("l"), t.color("well").withAlpha(0.58f));
         } else {
-            c.fillRect({box.right(), b.y + 12, 1, b.h - 24}, t.color(analog ? "key-edge" : "rule"));
+            c.fillRect({box.right(), b.y + 12, 1, b.h - 24}, t.color(warm ? "key-edge" : "rule"));
         }
         const auto& text = branch->bounds();
         ui::drawIcon(c, ui::Icon::Branch, {text.x - 18, text.y, 14, text.h}, t.color("ink-quiet"),
                      13);
     }
     if (breakX_) {
-        if (analog) {
+        if (warm) {
             c.fillRound(mainKeys_.inset(-3), 5, t.color("well"));
             c.strokeRound(mainKeys_.inset(-3), 5, t.color("key-edge"));
         } else if (!ion) {
@@ -232,38 +213,24 @@ void TransportDeck::paint(ui::Canvas& c) {
             c.fillRect({panel.x, panel.bottom() - 2, panel.w, 1}, t.color("ink"));
             return;
         }
-        if (analog) {
+        if (warm) {
             c.fillRound(panel.inset(-2), radius + 1, t.color("key-edge"));
             c.fillRound(panel.inset(-1), radius + 1, t.color("rail"));
         }
         c.fillRound(panel, radius, t.color("well"));
-        c.strokeRound(panel, radius, t.color(ion ? "key-edge" : analog ? "rail" : "rule"));
+        c.strokeRound(panel, radius, t.color(ion ? "key-edge" : warm ? "rail" : "rule"));
     };
-    if (split_) {
-        drawCase(counterBox_);
-        drawCase(tempoBox_);
-    } else {
-        drawCase({counterBox_.x, counterBox_.y, counterBox_.w + tempoBox_.w, counterBox_.h});
-    }
-    for (auto* field : {static_cast<ui::Node*>(time), static_cast<ui::Node*>(signature),
-                        static_cast<ui::Node*>(tempo)}) {
-        if (split_ && field == signature) continue;
-        c.fillRect({field->bounds().x, counterBox_.y + 6, 1, counterBox_.h - 12}, t.color("rule"));
+    drawCase(counterBox_);
+    drawCase(tempoBox_);
+    for (auto* field : {static_cast<ui::Node*>(time), static_cast<ui::Node*>(tempo)}) {
+        const auto r = field->bounds();
+        c.fillRect({r.x, r.y + 5, 1, r.h - 10}, t.color("rule"));
     }
     if (levels_.empty()) return;
     char value[24] = "—";
     if (master->maxPeakDb() > ui::Meter::kNoPeak)
         std::snprintf(value, sizeof value, "%.1f", static_cast<double>(master->maxPeakDb()));
     const auto peakInk = t.color(master->clipped() ? "meter-clip" : "ink");
-    if (!gaugeLabel_.empty()) {
-        const auto label = gaugeLabel_;
-        c.text({label.x, label.y, label.w, 18}, "MASTER", ui::Font::UiBold, t.type("micro"),
-               t.color("ink-quiet"), kMiddle);
-        c.fillRound({label.x, label.y + 19, label.w, 19}, 2, t.color("well"));
-        c.text({label.x, label.y + 19, label.w, 19}, value, ui::Font::MonoBold, t.type("small"),
-               peakInk, kMiddle);
-        return;
-    }
     c.text({levels_.x, levels_.y, levels_.w - 42, 16}, "MASTER",
            ion ? ui::Font::Mono : ui::Font::UiBold, t.type("micro"), t.color("ink-quiet"));
     for (int db : {-60, -48, -36, -24, -12, 0}) {

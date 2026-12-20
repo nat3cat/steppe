@@ -130,10 +130,8 @@ Theme Theme::builtIn(Design design) {
                                            : warm ? entry.ochre
                                                   : entry.slate);
     t.colors_["playing"] = t.color("meter");
-    // Paper stock, black ink and overload ink for the analogue master gauges.
-    t.colors_["dial-paper"] = Color::hex(0xf9daa3);
-    t.colors_["dial-print"] = Color::hex(0x392417);
-    t.colors_["dial-hot"] = Color::hex(0xb93a1c);
+    // Parchment for the light edging and labels on warm clips.
+    t.colors_["parchment"] = Color::hex(0xf9daa3);
     t.type_ = {{"caption", 11},
                {"small", 12},
                {"body", 14},

@@ -561,10 +561,9 @@ momentary/short-term LUFS from core-analysis) at 30 Hz, with peak hold and
 clip latches as view state. A meter is drawn in a well (the `well` token,
 darker than every surface a meter stands on), so an idle meter still shows
 where the level will be. The playhead reads the transport telemetry. No
-meter ever forces a full repaint. Ochre's wide horizontal master meter
-draws a peak needle and a separate RMS arc over a printed dBFS scale for
-each channel. Hold and clip share the bar meters' ballistics and latches.
-Narrow meters keep the bars.
+meter ever forces a full repaint. Every design uses a pair of horizontal
+bars for the transport master, with the peak readout above and dBFS scale
+below. Mixer strips use vertical meters.
 
 ## 4. Views
 
@@ -615,25 +614,32 @@ current name ("sub bass (tr_2)" with tr_2 renamed "bass") reads "sub bass".
 Commands, their errors and what agents see keep their ids; the command log
 (§4.10) shows commands as they ran.
 
-**Workspace.** The menu row (`chrome`) holds the four-blade mark, menus
-and toolbar (undo, redo and the actions list by default). Click the mark
-to choose a design (§7). Trailing menus and tools move to **…** when
+**Workspace.** The menu row (`chrome`) starts with the first menu. The
+default toolbar holds undo, redo and the actions list. View > Appearance…
+opens the design chooser (§7). Trailing menus and tools move to **…** when
 they no longer fit. The sidebar button (§4.14) and engine warnings take
 priority over the device format. Clicking the audio readout opens the
 device settings.
 
-The full-width transport sits below the menu in Slate, Linen and Ochre.
-In Ion it sits above the status line at the bottom. The deck holds
+**Transport.** Edit > Preferences… > Workspace > Transport bar places
+the 66-unit bar below the menu (**Top**, the default) or immediately
+above the status line (**Bottom**). A change takes effect with the dialog
+open, preserving the size and state of the arrangement, sidebar and docks.
+The choice is independent of the design, project and screenset.
+
+Every design keeps the following controls in order on one line at widths
+of 480 units and above. First come bars and elapsed time, then
 go to start, play/stop, record, loop, punch, metronome, count-in and
-follow. Follow's frame and line show the mode (§4.3). Playing uses the
-meter colour, recording uses red, and loop, punch, metronome, count-in
-and a non-default follow mode use the accent. The follow button keeps a
-state word as its value text ("follow page", "follow off", "follow smooth").
-The transport also shows position in bars and time, the meter, tempo and
-playrate. The keys and counters use separate rows below 570 units. More
-room adds a stereo master meter, project name and branch, file actions and
-Render. At 1210 units and above, Ochre's master meter has two needle scales
-when the deck is tall enough (§3.3).
+follow. Time signature and tempo follow the buttons, with playrate to
+their right. Below 570 units only the rate readout folds under its dial.
+At 730 units the horizontal stereo master meter appears. At 948 units
+the project, branch and file controls appear on the left. At 1030 units
+Render appears at the right.
+
+Follow's frame and line show the mode (§4.3). Playing uses the meter
+colour, recording uses red, and loop, punch, metronome, count-in and a
+non-default follow mode use the accent. The follow button keeps a state
+word as its value text ("follow page", "follow off", "follow smooth").
 
 The upper right of the menu row holds the engine readout
 (`engineReadout`, `Chrome::setEngineReadout`). Quiet format text
@@ -5038,7 +5044,9 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   `EngineApp::defaultMonitor`, so the agents' track.add follows it too), and
   a way into the mouse modifiers.
   The dialog is in sections, each a heading over a rule
-  (`prefs.section.<name>.title`): **Audio** (the audio device), **Recording
+  (`prefs.section.<name>.title`). **Workspace** offers **Top** and **Bottom**
+  for the transport bar (§4.1). The host stores this with appearance (§7).
+  Next come **Audio** (the audio device), **Recording
   and import** (Input monitoring on new tracks, Record over an item, Copy
   imported audio),
   **Plug-ins** (Third-party plug-ins run), **Editing** (Mouse modifiers) and
@@ -5298,40 +5306,48 @@ least one audio system, or is listed as the message alone (`backend.config`,
 ## 7. Visual identity
 
 [ADR-0158](../decisions/0158-appearance.md) defines four built-in designs.
-The desktop icon uses the four rising blades of the menu mark in mint on
-graphite. `tools/gui/mockups.py` builds a project over MCP and runs the
+[ADR-0159](../decisions/0159-transport-position.md) keeps transport
+placement independent. Four rising mint blades on graphite identify the
+desktop icon. `tools/gui/mockups.py` builds a project over MCP and runs the
 native application offscreen to show the same work in each design.
 To reproduce the live mix shown in the README, build the dev preset and
 run `tools/gui/mockups.py --out build/gallery --view playback --size 1600x1080`.
 Meters and play position are live, so the last frame can vary by run.
-Omit `--view` to capture the other panels and editors too.
+Omit `--view` to capture the other panels and editors too. Add
+`--transport bottom` to place the transport below the work area.
+The capture tool uses its own profile inside the output directory.
 
 | Design | Surface and type | Transport and material |
 |---|---|---|
 | Slate | Graphite, mint, Inter | Raised keys, inset counter, solid clips and contrasting waveforms |
-| Linen | Cream paper, blue ink, Fraunces headings | Ruled counters, square keys, a masthead on wide displays and lightly tinted clips |
-| Ion | Midnight violet, lime, monospaced headings | Lower transport, round keys, bright notes on dark clips |
-| Ochre | Walnut, parchment, burnt orange | Bevelled keys, calibrated dials, copper faders, stereo needle meter on wide displays and tape labels |
+| Linen | Cream paper, blue ink, Fraunces headings | Ruled counters, square keys and lightly tinted clips |
+| Ion | Midnight violet, lime, monospaced headings | Round keys, outlined clips and bright notes on dark surfaces |
+| Ochre | Walnut, parchment, burnt orange | Bevelled keys, calibrated dials, copper faders and tape labels |
 
-**Switching.** The mark and View > Appearance… (`ui.theme`) open the
-same chooser. It shows all four designs using miniature transports and
-clips. Initial focus is on the current design. Arrow keys move between
-choices, Enter or a click applies and closes, and Escape cancels. The main
-root, FX, routing, rack and music editor roots update in place. The
+**Switching.** View > Appearance… (`ui.theme`) opens the chooser. Its
+miniatures show the current transport placement in all four designs.
+Initial focus is on the current design. Arrow keys move between choices.
+Enter or a click applies the choice and closes the chooser. Escape cancels.
+The main window and open FX, routing, rack and music editors update in place. The
 parameter panel, generic rack controls and host frames follow the design.
 Plug-in editors and module programs keep their own drawing code.
 
-**Settings.** `<config>/<slug>/appearance.json` holds a single choice.
-For example, choosing Linen writes the following canonical JSON.
+**Settings.** `<config>/<slug>/appearance.json` stores two independent
+preferences. Selecting Linen and placing the transport at the bottom
+produces this canonical JSON.
 
 ```json
-{"design":"linen","schema":"supple.appearance/2.0"}
+{"design":"linen","schema":"supple.appearance/2.1","transport":"bottom"}
 ```
 
-Valid names are `slate`, `linen`, `ion` and `ochre`. Missing, malformed,
-unknown or earlier settings open in Slate. The app writes atomically
-after a selection in an interactive window. `--theme NAME` changes the
-starting design for one launch. Offscreen runs never save appearance.
+Valid designs are `slate`, `linen`, `ion` and `ochre`. Transport placement
+is `top` or `bottom`. Missing or invalid fields default independently to
+Slate and Top. Version 2.0 retains its design and starts at Top. Older
+palette settings, unknown schemas and unreadable files use both defaults.
+The app saves atomically after an explicit change in an interactive
+window. `--theme NAME` overrides the starting design for one launch.
+Moving the bar during that launch preserves the saved design.
+Offscreen runs never save appearance.
 Custom theme paths and `--accent` are retired. A saved menu converts the
 first old `ui.theme.mode`, `ui.theme.palette` or `ui.theme.accent` entry
 to `ui.theme` and removes duplicates.

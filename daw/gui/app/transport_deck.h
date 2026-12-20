@@ -7,14 +7,8 @@
 
 #include "supple/ui/controls.h"
 #include "supple/ui/widgets.h"
-#include "supple/views/tcp_geometry.h"
 
 namespace supple::gui {
-
-// In Linen the nameplate, project card and full-size track list make
-// a continuous column at the left edge of the window.
-inline constexpr float kProjectColumn = views::TcpRowGeometry::kWidth;
-inline constexpr float kMastheadThreshold = 1200;
 
 class TransportDeck final : public ui::Node {
   public:
@@ -40,8 +34,7 @@ class TransportDeck final : public ui::Node {
     }
 
   private:
-    ui::Rect counterBox_, tempoBox_, projectBox_, levels_, gaugeLabel_, mainKeys_;
-    bool split_ = false;
+    ui::Rect counterBox_, tempoBox_, projectBox_, levels_, mainKeys_;
     float breakX_ = 0;
 };
 

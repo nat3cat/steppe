@@ -23,10 +23,11 @@ namespace {
 
 class DesignButton final : public ui::Button {
   public:
-    DesignButton(ui::Design design, std::function<void()> click)
+    DesignButton(ui::Design design, bool bottom, std::function<void()> click)
         : Button("appearance." + std::string(ui::designName(design)),
                  std::string(ui::designTitle(design)), std::move(click)),
-          preview_(ui::Theme::builtIn(design)) {
+          preview_(ui::Theme::builtIn(design)),
+          bottom_(bottom) {
         layout.width = ui::SizeRule::fraction();
         layout.height = ui::SizeRule::fraction();
     }
@@ -48,43 +49,35 @@ class DesignButton final : public ui::Button {
                       current ? 2 : 1);
         if (focused()) c.strokeRound(b.inset(-2), r + 2, t.color("focus"));
         const float mini = b.h >= 155 ? 26.f : 0;
-        const ui::Rect scene{b.x + 9, b.y + 10 + (ion ? 0 : mini), b.w - 18, b.h - 60 - mini};
+        const ui::Rect scene{b.x + 9, b.y + 10 + (bottom_ ? 0 : mini), b.w - 18, b.h - 60 - mini};
         if (scene.w > 29 && scene.h > 39) {
             if (mini && scene.w > 75) {
-                const ui::Rect deck{scene.x, ion ? scene.bottom() + 3 : scene.y - mini, scene.w,
+                const ui::Rect deck{scene.x, bottom_ ? scene.bottom() + 3 : scene.y - mini, scene.w,
                                     mini - 3};
                 c.fillRound(deck, p.radius("s"), p.color("deck"));
                 const float y = deck.y + deck.h / 2;
                 const float x = deck.x + 6;
                 const auto key = p.color(paper ? "ink" : "accent");
                 const float display = deck.w - 64;
-                const float playX = ion || paper ? x + display + 6 : x;
+                const float playX = x + display + 6;
                 const ui::Rect play{playX, y - 6, ion ? 12.f : 15.f, 12};
                 if (ion)
                     c.strokeRound(play, 6, key);
                 else
                     c.fillRound(play, warm ? 2.f : paper ? 1.f : 3.f, key);
                 ui::drawIcon(c, ui::Icon::Play, play, ion ? key : p.on(key), 10);
-                const ui::Rect read{ion || paper ? x : play.right() + 5, y - 7, display, 14};
+                const ui::Rect read{x, y - 7, display, 14};
                 if (paper)
                     c.fillRect({read.x, read.bottom(), read.w, 1}, p.color("ink"));
                 else
                     c.fillRound(read, ion ? 5 : 2, p.color("well"));
                 c.text(read, "1.1.000", paper ? ui::Font::UiBold : ui::Font::MonoBold, 9,
                        p.color("accent"), ui::kCenter | ui::kMiddle);
-                if (warm) {
-                    for (float offset : {-31, -17}) {
-                        const ui::Rect dial{deck.right() + offset, y - 6, 12, 12};
-                        c.fillRound(dial, 1, p.color("dial-paper"));
-                        c.line({dial.x + 6, y + 4}, {dial.x + 3, y - 3}, p.color("dial-print"));
-                    }
-                } else
-                    for (float offset : {-3, 1}) {
-                        const ui::Rect meter{deck.right() - 31, y + offset, 26, 2};
-                        c.fillRect(meter, p.color("well"));
-                        c.fillRect({meter.x, meter.y, offset < 0 ? 18.f : 14.f, 2},
-                                   p.color("meter"));
-                    }
+                for (float offset : {-3, 1}) {
+                    const ui::Rect meter{deck.right() - 31, y + offset, 26, 2};
+                    c.fillRect(meter, p.color("well"));
+                    c.fillRect({meter.x, meter.y, offset < 0 ? 18.f : 14.f, 2}, p.color("meter"));
+                }
             }
             c.fillRound(scene, p.radius("s"), p.color("lane"));
             const float unit = scene.w / 12;
@@ -155,10 +148,12 @@ class DesignButton final : public ui::Button {
 
   private:
     ui::Theme preview_;
+    bool bottom_;
 };
 }  // namespace
 
-void openAppearance(ui::Root& root, std::function<void(ui::Design)> choose) {
+void openAppearance(ui::Root& root, std::function<void(ui::Design)> choose,
+                    bool transportAtBottom) {
     auto content = std::make_unique<ui::Node>("appearance");
     content->layout.dir = ui::Layout::Dir::Column;
     content->layout.width = ui::SizeRule::fixed(814);
@@ -180,10 +175,11 @@ void openAppearance(ui::Root& root, std::function<void(ui::Design)> choose) {
     row.layout.gap = 10;
     ui::Node* active = nullptr;
     for (auto design : ui::kDesigns) {
-        auto& button = row.emplace<DesignButton>(design, [&root, design, choose] {
-            root.closePopup();
-            choose(design);
-        });
+        auto& button =
+            row.emplace<DesignButton>(design, transportAtBottom, [&root, design, choose] {
+                root.closePopup();
+                choose(design);
+            });
         if (design == root.theme().design()) active = &button;
     }
     root.openPopup(std::move(content), {}, ui::Placement::Center);
@@ -205,9 +201,14 @@ Appearance Appearance::load(const std::filesystem::path& file) {
         json::parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
     if (!doc || !doc->isObject()) return a;
     const auto* schema = doc->find("schema");
-    if (schema && schema->isString() && schema->asString() == "supple.appearance/2.0") {
-        if (const auto* design = doc->find("design"); design && design->isString())
-            a.design = ui::designFrom(design->asString()).value_or(ui::Design::Slate);
+    if (!schema || !schema->isString()) return a;
+    const auto& version = schema->asString();
+    if (version != "supple.appearance/2.0" && version != "supple.appearance/2.1") return a;
+    if (const auto* design = doc->find("design"); design && design->isString())
+        a.design = ui::designFrom(design->asString()).value_or(ui::Design::Slate);
+    if (version == "supple.appearance/2.1") {
+        if (const auto* position = doc->find("transport"); position && position->isString())
+            a.transportAtBottom = position->asString() == "bottom";
     }
     return a;
 }
@@ -216,8 +217,9 @@ Status Appearance::save(const std::filesystem::path& file) const {
     if (file.empty()) return Error("appearance.file", "no config directory (HOME is not set)");
     std::error_code ec;
     std::filesystem::create_directories(file.parent_path(), ec);
-    auto doc = json::Value::object(
-        {{"schema", "supple.appearance/2.0"}, {"design", std::string(ui::designName(design))}});
+    auto doc = json::Value::object({{"schema", "supple.appearance/2.1"},
+                                    {"design", std::string(ui::designName(design))},
+                                    {"transport", transportAtBottom ? "bottom" : "top"}});
     return writeFileAtomic(file, json::writeCanonical(doc) + "\n");
 }
 

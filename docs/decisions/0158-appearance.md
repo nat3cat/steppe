@@ -3,6 +3,8 @@
 **Status** Accepted on 2026-12-20. Extends [ADR-0005](0005-gui-and-windowing.md)
 and updates the artwork in [ADR-0059](0059-renamed-to-steppe.md). See
 [GUI §7](../specs/gui.md#7-visual-identity).
+[ADR-0159](0159-transport-position.md) supersedes the in-app mark,
+transport placement and saved settings below.
 
 ## Context
 

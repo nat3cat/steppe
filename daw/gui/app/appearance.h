@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A single application-wide interface choice, independent of the project.
+// Visual preferences shared by every project and window.
 #pragma once
 
 #include <filesystem>
@@ -16,10 +16,12 @@ class Root;
 
 namespace supple::gui {
 
-void openAppearance(ui::Root& root, std::function<void(ui::Design)> choose);
+void openAppearance(ui::Root& root, std::function<void(ui::Design)> choose,
+                    bool transportAtBottom = false);
 
 struct Appearance {
     ui::Design design = ui::Design::Slate;
+    bool transportAtBottom = false;
     ui::Theme theme() const { return ui::Theme::builtIn(design); }
     static std::filesystem::path defaultFile(std::string_view slug);
     // The saved choice; the defaults when the file is missing or unreadable.

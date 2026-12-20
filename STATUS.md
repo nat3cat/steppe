@@ -289,7 +289,8 @@ WASAPI/ASIO/WinMM, Win32).
   `docs/specs/diagnostics.md`, ADR-0083, ADR-0091). Arrange, clip launcher,
   mixer, piano roll and notation, rack window, routing matrix, history and
   branching, render, audio and sync dialogs, the Slate, Linen, Ion and Ochre
-  workspace designs (ADR-0158), shared callback load readouts and live
+  workspace designs with a shared top or bottom transport setting
+  (ADR-0158, ADR-0159), shared callback load readouts and live
   plug-in failure indicators with restart controls across mixer, FX, and
   racks, supervised local crash reports
   (including bridge self-capture), `crash.*` commands, GUI viewer, and

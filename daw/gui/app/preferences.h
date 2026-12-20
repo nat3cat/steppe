@@ -24,6 +24,8 @@
 
 namespace supple::gui {
 
+class Workspace;
+
 // A choice kept for one exact build of a plug-in (a preference, opt-in, managed in Settings).
 struct RememberedLoad {
     std::string format, id, buildId;    // the key: the build is the plug-in's binary identity
@@ -67,7 +69,7 @@ class PreferencesDialog {
     // monitoring follows `prefs` from construction on.
     PreferencesDialog(ui::Root& root, engine::EngineApp& app, MouseDialog& mouse, Preferences prefs,
                       std::filesystem::path file);
-    void open();
+    void open(Workspace* workspace = nullptr);
     bool isOpen() const;
     // The lines under Lock memory and under Keep CPUs out of deep idle: on
     // Linux the cautions and how to allow each; elsewhere that it is
@@ -111,6 +113,8 @@ class PreferencesDialog {
     Status setSync(const engine::SyncSettings& sync);
     // Opens the audio device dialog (the Audio device row's button).
     std::function<void()> onAudioDevice;
+    // The host saves the live workspace setting with the appearance.
+    std::function<void(bool)> onTransportPosition;
     std::function<std::string()> audioSummary;  // the row's text
     const Preferences& preferences() const { return prefs_; }
     std::function<void(const std::string&)> onError;

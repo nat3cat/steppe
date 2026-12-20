@@ -755,6 +755,10 @@ TEST_CASE("the toolbar and menus are edited in the app and saved (gap log #37)")
         a.root->frame(false);
     }
     CHECK_FALSE(a.root->find("tool.track.add:buss"));
+    CHECK_FALSE(a.root->find("chrome.brand"));
+    REQUIRE(a.root->find("menu.File"));
+    CHECK(a.root->find("menu.File")->bounds().x <= 10);
+    CHECK(chrome.inMenu("View", "ui.theme"));
     // The transport bar has these; the top row keeps only what it does not.
     CHECK_FALSE(a.root->find("tool.transport.toggle"));
     CHECK_FALSE(a.root->find("tool.transport.record"));
@@ -1008,8 +1012,8 @@ TEST_CASE("transport keeps its controls separate as the window grows in every de
     for (auto design : ui::kDesigns) {
         a.root->setTheme(ui::Theme::builtIn(design));
         bool metered = false;
-        for (int w : {480, 570, 640, 730, 800, 948, 1024, 1030, 1160, 1200, 1210, 1280, 1290, 1366,
-                      1400, 1440, 1600, 1920}) {
+        for (int w : {480,  487,  512,  569,  570,  640,  729,  730,  800,  947,  948, 1024,
+                      1030, 1160, 1200, 1210, 1280, 1290, 1366, 1400, 1440, 1600, 1920}) {
             CAPTURE(w);
             CAPTURE(ui::designName(design));
             a.window->setSize(w, 480);
@@ -1019,10 +1023,26 @@ TEST_CASE("transport keeps its controls separate as the window grows in every de
             metered = master.visibleInTree();
             if (w >= 800) CHECK(metered);
             if (w >= 1280) CHECK(a.root->find("transport.render")->visibleInTree());
-            if (design == ui::Design::Ochre && w >= 1210) {
-                CHECK(master.bounds().h >= 50);
-                CHECK(master.bounds().w >= 186);
+            if (metered) {
+                CHECK(master.bounds().h <= 16);
+                CHECK(master.bounds().w >= 102);
             }
+            const auto center = bar->bounds().y + bar->bounds().h / 2;
+            float right = bar->bounds().x;
+            for (const auto* id :
+                 {"transport.position", "transport.time", "transport.start", "transport.play",
+                  "transport.record", "transport.loop", "transport.punch", "transport.metronome",
+                  "transport.count", "transport.follow", "transport.meter", "transport.tempo"}) {
+                CAPTURE(id);
+                const auto* control = a.root->find(id);
+                REQUIRE(control);
+                REQUIRE(control->visibleInTree());
+                const auto b = control->bounds();
+                CHECK(b.x >= right);
+                CHECK(b.y + b.h / 2 == center);
+                right = b.right();
+            }
+            CHECK(a.root->find("transport.rate")->bounds().x >= right);
             for (const auto& item : bar->children()) {
                 if (!item->visible) continue;
                 const auto b = item->bounds();
@@ -1107,11 +1127,76 @@ TEST_CASE("workspace keeps open editors accessible at laptop and desktop sizes")
     CHECK(box("midi.editor").h == 476);
     CHECK(box("mixer").h == 480);
     CHECK(box("test.sidebar").w == 560);
-    a.root->setTheme(ui::Theme::builtIn(ui::Design::Ion));
+    auto* workspace = dynamic_cast<gui::Workspace*>(a.root->find("shell"));
+    REQUIRE(workspace);
+    const auto trackHeight = box("body").h;
+    for (bool bottom : {false, true, false}) {
+        workspace->setTransportAtBottom(bottom);
+        for (auto design : ui::kDesigns) {
+            a.root->setTheme(ui::Theme::builtIn(design));
+            a.root->frame(false);
+            CHECK(workspace->transportAtBottom() == bottom);
+            CHECK(box("body").h == trackHeight);
+            CHECK(box("midi.editor").bottom() == box("mixer").y);
+            CHECK(box("test.sidebar").y == box("body").y);
+            CHECK(box("test.sidebar").bottom() == box("mixer").bottom());
+            if (bottom) {
+                CHECK(box("mixer").bottom() == box("transport").y);
+                CHECK(box("transport").bottom() == box("status").y);
+                CHECK(box("body").y == 0);
+            } else {
+                CHECK(box("transport").y == 0);
+                CHECK(box("body").y == box("transport").bottom());
+                CHECK(box("mixer").bottom() == box("status").y);
+            }
+        }
+    }
+}
+
+TEST_CASE("preferences move the transport immediately and keep its position across designs") {
+    App a(880, 600);
+    if (!a.ok) return;
+    AppShell rig(a);
+    auto content = rig.shell.build(*a.root, *a.actions);
+    auto* workspace = content.get();
+    a.root->setContent(std::move(content));
     a.root->frame(false);
-    CHECK(box("mixer").bottom() == box("transport").y);
-    CHECK(box("transport").bottom() == box("status").y);
-    CHECK(box("body").y == 0);
+    auto* deck = a.root->find("transport");
+    REQUIRE(deck);
+    CHECK(deck->bounds().y == 0);
+    const auto file = a.dir / "config" / "appearance.json";
+    views::MouseMap map;
+    gui::MouseDialog mouse(*a.root, map, {});
+    gui::PreferencesDialog prefs(*a.root, *a.app, mouse, {}, {});
+    int changes = 0;
+    prefs.onTransportPosition = [&](bool bottom) {
+        ++changes;
+        REQUIRE((gui::Appearance{ui::Design::Linen, bottom}.save(file)));
+    };
+    prefs.open(workspace);
+    a.root->frame(false);
+    REQUIRE(a.root->click("prefs.transport.bottom"));
+    a.root->frame(false);
+    REQUIRE(prefs.isOpen());
+    CHECK(deck->bounds().bottom() == a.root->find("status")->bounds().y);
+    CHECK(gui::Appearance::load(file).transportAtBottom);
+    CHECK(gui::Appearance::load(file).design == ui::Design::Linen);
+    REQUIRE(a.root->click("prefs.transport.bottom"));
+    CHECK(changes == 1);
+    a.root->closePopups();
+    a.root->setTheme(ui::Theme::builtIn(ui::Design::Ochre));
+    a.window->setSize(480, 400);
+    a.root->frame(false);
+    CHECK(deck == a.root->find("transport"));
+    CHECK(deck->bounds().bottom() == a.root->find("status")->bounds().y);
+    prefs.open(workspace);
+    a.root->frame(false);
+    REQUIRE(a.root->click("prefs.transport.top"));
+    a.root->frame(false);
+    CHECK(changes == 2);
+    CHECK_FALSE(gui::Appearance::load(file).transportAtBottom);
+    CHECK(deck->bounds().y == 0);
+    a.root->closePopups();
 }
 
 TEST_CASE("appearance previews keep keyboard focus in the chooser and apply only on selection") {
@@ -1159,21 +1244,34 @@ TEST_CASE("appearance previews keep keyboard focus in the chooser and apply only
     CHECK(selected == 2);
 }
 
-TEST_CASE("appearance saves only a design and ignores obsolete or malformed settings") {
+TEST_CASE("appearance saves design and transport position independently and reads 2.0") {
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-appearance-" + std::to_string(testProcessId()));
     const auto file = dir / "appearance.json";
     CHECK(gui::Appearance::load(file).design == ui::Design::Slate);
     for (auto design : ui::kDesigns) {
-        REQUIRE(gui::Appearance{design}.save(file));
-        CHECK(gui::Appearance::load(file).theme().design() == design);
-        auto bytes = requireValue(readFile(file));
-        const auto saved = requireValue(json::parse(
-            std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())));
-        REQUIRE(saved.find("design"));
-        CHECK(saved.find("design")->asString() == ui::designName(design));
-        CHECK_FALSE(saved.find("accent"));
-        CHECK_FALSE(saved.find("palette"));
+        for (bool bottom : {false, true}) {
+            REQUIRE((gui::Appearance{design, bottom}.save(file)));
+            CHECK(gui::Appearance::load(file).theme().design() == design);
+            CHECK(gui::Appearance::load(file).transportAtBottom == bottom);
+            auto bytes = requireValue(readFile(file));
+            const auto saved = requireValue(json::parse(
+                std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())));
+            REQUIRE(saved.find("design"));
+            CHECK(saved.find("design")->asString() == ui::designName(design));
+            CHECK_FALSE(saved.find("accent"));
+            CHECK_FALSE(saved.find("palette"));
+            REQUIRE(saved.find("transport"));
+            CHECK(saved.find("transport")->asString() == (bottom ? "bottom" : "top"));
+        }
+    }
+    for (auto contents :
+         {R"({"schema":"supple.appearance/2.0","design":"ion"})",
+          R"({"schema":"supple.appearance/2.1","design":"ion","transport":"side"})",
+          R"({"schema":"supple.appearance/2.1","design":"ion","transport":true})"}) {
+        REQUIRE(writeFileAtomic(file, contents));
+        CHECK(gui::Appearance::load(file).design == ui::Design::Ion);
+        CHECK_FALSE(gui::Appearance::load(file).transportAtBottom);
     }
     for (auto old : {R"({"schema":"supple.appearance/1.0","mode":"light","accent":"rose"})",
                      R"({"schema":"supple.appearance/2.0","design":7})",
@@ -3177,7 +3275,7 @@ TEST_CASE("the transport bar's follow button cycles how the view follows the pla
     REQUIRE(button);
     // After count-in, the last of the transport's buttons.
     CHECK(button->bounds().x > a.root->find("transport.count")->bounds().right());
-    CHECK(button->bounds().right() < a.root->find("transport.position")->bounds().x);
+    CHECK(button->bounds().right() < a.root->find("transport.meter")->bounds().x);
     // Page (the default), off, smooth, and round again.
     CHECK(arrange.follow() == views::Follow::Page);
     CHECK(button->valueText() == "follow page");

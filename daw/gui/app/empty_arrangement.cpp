@@ -19,7 +19,7 @@ float bell(float x) { return std::exp(-x * x); }
 
 void sunset(ui::Canvas& c, ui::Rect b) {
     const auto& t = c.theme();
-    const auto paper = t.color("dial-paper"), sun = t.color("accent"), earth = t.color("ground");
+    const auto paper = t.color("parchment"), sun = t.color("accent"), earth = t.color("ground");
     const float cx = b.x + b.w / 2;
     const float half = std::min(b.w / 2, 236.f);
     const float height = std::min(b.h, 0.72f * half);

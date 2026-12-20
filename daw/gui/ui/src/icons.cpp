@@ -50,16 +50,6 @@ void drawIcon(Canvas& c, Icon icon, const Rect& target, Color ink, float size) {
     switch (icon) {
         case Icon::None:
             break;
-        case Icon::Mark:
-            // A small rising bank of blades, leaning together in the wind.
-            for (int i = 0; i < 4; ++i) {
-                const float x = 0.5f + 4.1f * static_cast<float>(i);
-                const float h = 6 + 3.25f * static_cast<float>(i);
-                c.fillPath(
-                    {{x, 17.5f}, {x + 3.15f, 17.5f}, {x + 6, 17.5f - h}, {x + 2.45f, 20.4f - h}},
-                    ink);
-            }
-            break;
         case Icon::Mono:
             c.strokeCircle({7, 10}, 4.9f, ink, 1.5f);
             c.strokeCircle({13, 10}, 4.9f, ink, 1.5f);
@@ -133,6 +123,11 @@ void drawIcon(Canvas& c, Icon icon, const Rect& target, Color ink, float size) {
         case Icon::Sidebar:
             frame(1, 2, 18, 16, 3);
             line(12.5f, 4, 12.5f, 16);
+            break;
+        case Icon::TransportTop:
+        case Icon::TransportBottom:
+            frame(1, 2, 18, 16, 2);
+            c.fillRound({3.5f, icon == Icon::TransportTop ? 4.5f : 12.f, 13, 3.5f}, 1, ink);
             break;
         case Icon::Theme:
             ring(10, 10, 7.5f);

@@ -172,7 +172,7 @@ ClipStyle clipStyle(const Theme& t, Color track, bool muted) {
     } else if (t.design() == Design::Ochre) {
         // A strip of writing tape over a stained, dark body.
         s.face = lane.toward(track, 0.26f);
-        s.title = track.toward(t.color("dial-paper"), 0.22f);
+        s.title = track.toward(t.color("parchment"), 0.22f);
         s.label = t.on(s.title);
         s.rim = lane.toward(track, 0.58f);
         s.content = track.toward(text, 0.36f);
@@ -202,7 +202,7 @@ void drawTrackNumber(Canvas& c, const Rect& badge, std::size_t number, Color tin
         c.strokeRound(badge, badge.h / 2, tint.withAlpha(0.6f));
         ink = tint.toward(ink, 0.56f);
     } else if (t.design() == Design::Ochre) {
-        const auto tape = tint.toward(t.color("dial-paper"), 0.24f);
+        const auto tape = tint.toward(t.color("parchment"), 0.24f);
         c.fillRect(badge, tape);
         c.fillRect({badge.x, badge.bottom() - 1, badge.w, 1}, t.color("shadow").withAlpha(0.28f));
         ink = t.on(tape);

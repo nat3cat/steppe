@@ -154,62 +154,48 @@ class Center final : public ui::Node {
     ui::PanelBar* tabs_ = nullptr;
 };
 
-class Workspace final : public ui::Node {
-  public:
-    Workspace(std::unique_ptr<ui::Node> transport, std::unique_ptr<ui::Node> notice,
-              std::unique_ptr<ui::Node> arrangement, DockPanels panels,
-              std::unique_ptr<ui::Node> status)
-        : Node("shell"),
-          deck_(add(std::move(transport))),
-          notice_(add(std::move(notice))),
-          center_(emplace<Center>(std::move(arrangement), std::move(panels.editor),
-                                  std::move(panels.mixer))),
-          side_(panels.sidebar ? &add(std::move(panels.sidebar)) : nullptr),
-          status_(add(std::move(status))) {}
-
-    void arrange(const ui::Canvas& c, const ui::Rect& b) override {
-        setBounds(b);
-        const bool bottom = c.theme().design() == ui::Design::Ion;
-        const bool analog = c.theme().design() == ui::Design::Ochre;
-        const float deck = (bottom || analog) && b.h >= 575 ? 76.f : deck_.layout.height.value;
-        const float status = status_.layout.height.value;
-        const float y = b.y + (bottom ? 0 : deck);
-        const float end = b.bottom() - status;
-        deck_.arrange(c, {b.x, bottom ? end - deck : b.y, b.w, deck});
-        status_.arrange(c, {b.x, end, b.w, status});
-        float banner = 0;
-        if (notice_.visible) {
-            banner = notice_.measure(c, {b.w, b.h}).h;
-            notice_.arrange(c, {b.x, y, b.w, banner});
-        }
-        const float h = std::max(0.f, b.h - deck - status - banner);
-        float width = 0;
-        if (side_ && side_->visible) {
-            side_->layout.maxWidth = std::max(240.f, b.w - 465);
-            width = std::min(side_->layout.width.value, side_->layout.maxWidth);
-            width = std::min(b.w, width);
-            side_->arrange(c, {b.right() - width, y + banner, width, h});
-        }
-        center_.arrange(c, {b.x, y + banner, b.w - width, h});
-    }
-
-  private:
-    ui::Node& deck_;
-    ui::Node& notice_;
-    Center& center_;
-    ui::Node* side_;
-    ui::Node& status_;
-};
-
 }  // namespace
 
-std::unique_ptr<ui::Node> makeWorkspace(std::unique_ptr<ui::Node> transport,
-                                        std::unique_ptr<ui::Node> notice,
-                                        std::unique_ptr<ui::Node> arrangement, DockPanels panels,
-                                        std::unique_ptr<ui::Node> status) {
-    return std::make_unique<Workspace>(std::move(transport), std::move(notice),
-                                       std::move(arrangement), std::move(panels),
-                                       std::move(status));
+Workspace::Workspace(std::unique_ptr<ui::Node> transport, std::unique_ptr<ui::Node> notice,
+                     std::unique_ptr<ui::Node> arrangement, DockPanels panels,
+                     std::unique_ptr<ui::Node> status)
+    : Node("shell"),
+      deck_(add(std::move(transport))),
+      notice_(add(std::move(notice))),
+      center_(emplace<Center>(std::move(arrangement), std::move(panels.editor),
+                              std::move(panels.mixer))),
+      side_(panels.sidebar ? &add(std::move(panels.sidebar)) : nullptr),
+      status_(add(std::move(status))) {}
+
+void Workspace::setTransportAtBottom(bool bottom) {
+    if (bottom_ == bottom) return;
+    bottom_ = bottom;
+    relayout();
+    invalidate();
+}
+
+void Workspace::arrange(const ui::Canvas& c, const ui::Rect& b) {
+    setBounds(b);
+    const float deck = deck_.layout.height.value;
+    const float status = status_.layout.height.value;
+    const float y = b.y + (bottom_ ? 0 : deck);
+    const float end = b.bottom() - status;
+    deck_.arrange(c, {b.x, bottom_ ? end - deck : b.y, b.w, deck});
+    status_.arrange(c, {b.x, end, b.w, status});
+    float banner = 0;
+    if (notice_.visible) {
+        banner = notice_.measure(c, {b.w, b.h}).h;
+        notice_.arrange(c, {b.x, y, b.w, banner});
+    }
+    const float h = std::max(0.f, b.h - deck - status - banner);
+    float width = 0;
+    if (side_ && side_->visible) {
+        side_->layout.maxWidth = std::max(240.f, b.w - 465);
+        width = std::min(side_->layout.width.value, side_->layout.maxWidth);
+        width = std::min(b.w, width);
+        side_->arrange(c, {b.right() - width, y + banner, width, h});
+    }
+    center_.arrange(c, {b.x, y + banner, b.w - width, h});
 }
 
 void revealDock(ui::Node& panel) {

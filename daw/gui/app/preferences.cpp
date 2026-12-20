@@ -12,6 +12,7 @@
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
 #include "supple/ui/widgets.h"
+#include "workspace.h"
 
 namespace supple::gui {
 namespace {
@@ -412,7 +413,7 @@ std::vector<std::string> PreferencesDialog::idleNotes(bool onLinux) {
             "To allow: a udev rule giving your user or group audio rw on /dev/cpu_dma_latency."};
 }
 
-void PreferencesDialog::open() {
+void PreferencesDialog::open(Workspace* workspace) {
     if (root_.popupOpen()) root_.closePopups();
     auto form = std::make_unique<ui::Dialog>("prefs", ui::Icon::Settings, "Preferences", 706);
     form->bodyLimit = bodyLimit;
@@ -424,6 +425,26 @@ void PreferencesDialog::open() {
     if (!fileNotice.empty())
         body->emplace<ui::TextBlock>("prefs.file.note", fileNotice, ui::Font::Ui, "small",
                                      "ink-quiet");
+    if (workspace) {
+        section(*body, "prefs.section.workspace", "Workspace", ui::Icon::Arrange);
+        auto& bar = row(*body, "prefs.transport", "Transport bar");
+        auto position = [&](bool bottom) {
+            auto& option = bar.emplace<ui::TabButton>(
+                bottom ? "prefs.transport.bottom" : "prefs.transport.top",
+                bottom ? ui::Icon::TransportBottom : ui::Icon::TransportTop,
+                bottom ? "Bottom" : "Top",
+                [this, workspace, bottom] {
+                    if (workspace->transportAtBottom() == bottom) return;
+                    workspace->setTransportAtBottom(bottom);
+                    if (onTransportPosition) onTransportPosition(bottom);
+                },
+                [workspace, bottom] { return workspace->transportAtBottom() == bottom; });
+            option.layout.width = ui::SizeRule::fraction();
+            option.layout.height = ui::SizeRule::fixed(26);
+        };
+        position(false);
+        position(true);
+    }
     section(*body, "prefs.section.audio", "Audio", ui::Icon::Audio);
     auto& audio = row(*body, "prefs.audio", "Audio device");
     auto& device = audio.emplace<ui::ChoiceButton>("prefs.audio.open", "", [this] {

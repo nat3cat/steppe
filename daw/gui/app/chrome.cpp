@@ -2,14 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #include "chrome.h"
 #include <supple/base/paths.h>
-#include "transport_deck.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <set>
 #include <utility>
-#include "supple/product.h"
 
 #include "supple/base/files.h"
 #include "supple/json/parse.h"
@@ -72,47 +70,6 @@ class ToolButton : public ui::Button {
 
   private:
     std::function<void(const ui::Rect&)> context_;
-};
-
-// A click on the mark opens the gallery. Keep the name from the product
-// definition so a branded build can have a different wordmark.
-class Brand : public ui::Button {
-  public:
-    explicit Brand(std::function<void()> run)
-        : Button("chrome.brand", std::string(product::kName), std::move(run)) {
-        interactive = focusable = !!onClick;
-        if (onClick) hint = {{}, "ui.theme"};
-    }
-    ui::Size measure(const ui::Canvas& c, ui::Size) override {
-        return {std::ceil(c.textWidth(product::kName, ui::titleFace(c.theme().design()),
-                                      c.theme().type("title"))) +
-                    45,
-                30};
-    }
-    void paint(ui::Canvas& c) override {
-        const auto b = bounds();
-        const auto& t = c.theme();
-        if (t.design() == ui::Design::Linen && b.w > 155) {
-            const auto tone = t.color("accent");
-            const auto ink = t.on(tone);
-            c.fillRect(b, pressed()   ? t.color("focus")
-                          : hovered() ? tone.toward(ink, 0.12f)
-                                      : tone);
-            if (focused()) c.strokeRect(b.inset(3), ink);
-            ui::drawIcon(c, ui::Icon::Mark, {b.x + 13, b.y, 30, b.h}, ink, 25);
-            c.text({b.x + 49, b.y, b.w - 64, b.h}, product::kName, ui::Font::Serif, 22, ink);
-            const float end = b.right() - 12;
-            ui::drawIcon(c, ui::Icon::Theme, {end - 17, b.y, 17, b.h}, ink.withAlpha(0.9f), 16);
-            return;
-        }
-        ui::drawKey(c, b, {enabled, hovered(), pressed(), focused(), true});
-        ui::drawIcon(c, ui::Icon::Mark, {b.x + 3, b.y, 24, b.h}, t.color("accent"), 24);
-        const auto font =
-            t.design() == ui::Design::Ochre ? ui::Font::Serif : ui::titleFace(t.design());
-        if (b.w > 36)
-            c.text({b.x + 32, b.y, b.w - 33, b.h}, product::kName, font, t.type("title"),
-                   t.color("ink"));
-    }
 };
 
 class SidebarButton : public ui::Button {
@@ -209,7 +166,6 @@ class ChromeBar : public ui::Node {
         right -= 6;
 
         float x = b.x + 8;
-        auto* brand = find("chrome.brand");
         auto* more = find("chrome.more");
         float required = 0;
         for (const auto& n : children()) {
@@ -223,13 +179,6 @@ class ChromeBar : public ui::Node {
                 continue;
             required += width(n.get()) + 1;
         }
-        const bool masthead = c.theme().design() == ui::Design::Linen && b.w >= kMastheadThreshold;
-        const float brandWidth = masthead                                  ? kProjectColumn
-                                 : right - x > required + width(brand) + 6 ? width(brand)
-                                                                           : 32;
-        if (masthead) x = b.x;
-        place(brand, x, brandWidth, masthead ? 40 : 30);
-        x += brandWidth + (masthead ? 12 : 6);
         const bool overflow = required > right - x;
         bool hidden = false;
         for (const auto& n : children()) {
@@ -536,9 +485,6 @@ void fillChrome(ui::Node& bar, ui::Root& root, AppActions& actions, const Chrome
                 const MenuSources& sources,
                 std::function<void(const std::string&, const ui::Rect&)> toolMenu,
                 ReadoutNodes* readout = nullptr) {
-    std::function<void()> choose;
-    if (actions.registry().find("ui.theme")) choose = [&actions] { actions.invoke("ui.theme"); };
-    bar.emplace<Brand>(std::move(choose));
     for (const ChromeLayout::Menu& menu : layout.menus) {
         auto items = menu.items;
         const auto found = sources.find(menu.title);

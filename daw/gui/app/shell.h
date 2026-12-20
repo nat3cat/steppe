@@ -97,7 +97,7 @@ class Shell {
     // The tree to hand to ui::Root::setContent (the shell keeps pointers into
     // it). Needs the root (the transport bar's forms are popups) and the
     // actions (its buttons run the same actions the keymap does).
-    std::unique_ptr<ui::Node> build(ui::Root& root, AppActions& actions, DockPanels panels = {});
+    std::unique_ptr<Workspace> build(ui::Root& root, AppActions& actions, DockPanels panels = {});
     // The playhead lives on the root's overlay tree (§4.3): call after
     // setContent.
     void installOverlay(ui::Root& root);

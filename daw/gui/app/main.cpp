@@ -401,8 +401,9 @@ int frontendMain(int argc, char** argv) {
     peaks.onReady = [&](const std::string&) { shell.arrange()->lanes().invalidate(); };
     const fs::path appearanceFile = gui::Appearance::defaultFile(product::kSlug);
     gui::Appearance look = gui::Appearance::load(appearanceFile);
-    if (o.design) look.design = *o.design;
-    ui::Root root(**window, *fonts, look.theme());
+    // A one-run design override must not become permanent when the user
+    // moves the transport. Keep the saved pair apart from the live theme.
+    ui::Root root(**window, *fonts, ui::Theme::builtIn(o.design.value_or(look.design)));
     gui::FloatingPanel fxPanel(**platform, **window, root, SUPPLE_GUI_FONTS_DIR, "FX", 840, 560,
                                800, 360);
     gui::FloatingPanel routingPanel(**platform, **window, root, SUPPLE_GUI_FONTS_DIR, "Routing",
@@ -458,22 +459,24 @@ int frontendMain(int argc, char** argv) {
     };
     appActions.addUi("ui.actions", "View: actions list",
                      [&] { gui::openActionsList(root, appActions, &chrome); });
-    // The look: switching repaints at once and is saved (not in offscreen runs).
-    auto applyLook = [&] {
-        root.setTheme(look.theme());
-        fxPanel.setTheme(root.theme());
-        routingPanel.setTheme(root.theme());
-        rackPanel.setTheme(root.theme());
-        musicPanel.setTheme(root.theme());
+    auto saveLook = [&] {
         if (o.offscreen) return;
         if (auto saved = look.save(appearanceFile); !saved)
-            std::fprintf(stderr, "appearance: %s\n", saved.error().toString().c_str());
+            appActions.onError("Could not save appearance: " + saved.error().toString());
     };
     appActions.addUi("ui.theme", "View: appearance…", [&] {
-        gui::openAppearance(root, [&](ui::Design design) {
-            look.design = design;
-            applyLook();
-        });
+        gui::openAppearance(
+            root,
+            [&](ui::Design design) {
+                look.design = design;
+                root.setTheme(look.theme());
+                fxPanel.setTheme(root.theme());
+                routingPanel.setTheme(root.theme());
+                rackPanel.setTheme(root.theme());
+                musicPanel.setTheme(root.theme());
+                saveLook();
+            },
+            look.transportAtBottom);
     });
     gui::PluginWindows pluginWindows(**platform, **app, [p = platform->get()] { p->wake(); });
     pluginWindows.setModelWake(loop.waitable());
@@ -683,6 +686,7 @@ int frontendMain(int argc, char** argv) {
     root.onUnhandledKey = [&](const ui::KeyEvent& e) { return unhandledKey(e, root); };
     fxPanel.onUnhandledKey = routingPanel.onUnhandledKey = rackPanel.onUnhandledKey =
         musicPanel.onUnhandledKey = unhandledKey;
+    gui::Workspace* workspace = nullptr;
     {
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Column;
@@ -693,8 +697,11 @@ int frontendMain(int argc, char** argv) {
                     [&sideBrowser](bool on) { sideBrowser.setVisible(on); });
         side.addTab("history", "History", history.build(),
                     [&history](bool on) { history.setVisible(on); });
-        frame->add(
-            shell.build(root, appActions, {midiEditor.build(), mixer.build(), side.build()}));
+        auto body =
+            shell.build(root, appActions, {midiEditor.build(), mixer.build(), side.build()});
+        workspace = body.get();
+        workspace->setTransportAtBottom(look.transportAtBottom);
+        frame->add(std::move(body));
         root.setContent(std::move(frame));
     }
     // Arrange editing gestures (P5.6): one transaction per gesture; a later
@@ -735,7 +742,11 @@ int frontendMain(int argc, char** argv) {
     preferences.onError = [](const std::string& message) {
         std::fprintf(stderr, "%s\n", message.c_str());
     };
-    appActions.addUi("ui.preferences", "Edit: preferences…", [&] { preferences.open(); });
+    preferences.onTransportPosition = [&](bool bottom) {
+        look.transportAtBottom = bottom;
+        saveLook();
+    };
+    appActions.addUi("ui.preferences", "Edit: preferences…", [&] { preferences.open(workspace); });
     // Before File > Open, a recovery or a template loads, a plug-in a crash report points at is
     // asked about (safe-load, topic 7d); a choice kept for its exact build is the preferences'.
     gui::SafeLoad safeLoad(root, dispatcher, (*app)->diagnosticsDir());

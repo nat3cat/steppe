@@ -59,8 +59,8 @@ screen the mixer and MIDI editor share the space below the timeline. Choose
 that space, **Arrange** takes you back to it. Making the window taller brings
 the stacked views back.
 
-Click the mark at the upper left to [choose a design](#appearance). A narrow
-window puts the menus and toolbar actions that no longer fit under **…**.
+Use **View > [Appearance…](#appearance)** to choose a design. In a narrow
+window, look under **…** for menus and toolbar actions that no longer fit.
 The status bar has shortcuts to the Inspector, Browser, History and zoom.
 
 The last of the transport buttons sets how the view follows the playhead.
@@ -389,7 +389,7 @@ accent colour.
 
 ### Appearance
 
-Click the mark in the top left corner or choose **View > Appearance…**.
+Choose **View > Appearance…**.
 Each preview shows a transport and three tracks. Click one, or use the arrow
 keys and press Enter. Escape leaves the current design in place.
 Select a name below to see the same mix in each design.
@@ -398,13 +398,20 @@ Select a name below to see the same mix in each design.
 |---|---|
 | [**Slate**](../images/gui.png) (default) | Graphite panels, mint transport keys and solid clips with high-contrast detail |
 | [**Linen**](../images/gui-linen.png) | Cream paper, blue highlights, serif headings and lightly tinted clips |
-| [**Ion**](../images/gui-ion.png) | Violet and lime, luminous notes and a transport below the work area |
-| [**Ochre**](../images/gui-ochre.png) | Walnut panels, copper controls, tape labels and a pair of moving needles on wide screens |
+| [**Ion**](../images/gui-ion.png) | Violet and lime, round transport buttons and luminous notes |
+| [**Ochre**](../images/gui-ochre.png) | Walnut panels, burnt orange highlights, copper controls and tape labels |
 
 The change also applies to your open FX, routing, rack and music editor
 windows. Steppe remembers the choice in your settings across projects.
 Older accent and palette settings are ignored. To try a design for one
 launch, use a command such as `steppe --theme ochre`.
+
+To move the transport, open **Edit > Preferences…**. Under **Workspace**,
+set **Transport bar** to **Top** (below the menus) or **Bottom** (above
+the status bar). Top is the default. The bar moves immediately and stays
+where you put it when you change designs or open a different project.
+The measure and time counters stay to the left of the transport buttons.
+The time signature and tempo stay to their right.
 
 ### A track's buttons
 
