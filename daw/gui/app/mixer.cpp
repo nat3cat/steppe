@@ -31,6 +31,7 @@
 #include "supple/views/control_names.h"
 #include "supple/views/envelope_lane.h"
 #include "supple/views/modulation_words.h"
+#include "supple/views/tcp_geometry.h"
 #include "supple/views/track_layout.h"
 #include "workspace.h"
 
@@ -69,11 +70,11 @@ std::string_view consoleName(model::ConsoleAlgorithm a) {
 constexpr float kStripW = 104, kStripMax = 116, kStripGap = 2;
 constexpr float kSlotH = 20, kSlotGap = 2;
 constexpr float kGripH = 5, kHeaderH = 40, kFaderH = 146;
-constexpr float kCellH = 20, kCellGap = 2;
-constexpr float kColourBar = 3, kNameH = 22, kFxRowH = 20, kPositionH = 38, kReadoutH = 20;
+constexpr float kRoutingH = 20, kStateH = views::TcpRowGeometry::kCellHeight, kCellGap = 2;
+constexpr float kColourBar = 3, kNameH = 22, kFxRowH = 20, kPositionH = 36, kReadoutH = 20;
 constexpr float kRowGap = 4, kFooter = 6;
-constexpr float kStripChrome =
-    kColourBar + kNameH + kFxRowH + 2 * kCellH + kPositionH + kReadoutH + 8 * kRowGap + kFooter;
+constexpr float kStripChrome = kColourBar + kNameH + kFxRowH + kRoutingH + kStateH + kPositionH +
+                               kReadoutH + 8 * kRowGap + kFooter;
 constexpr float kSendH = 18;
 constexpr float kDragThreshold = 4;
 
@@ -957,8 +958,8 @@ class StripFrame : public ui::Node {
             // At the end of a vertical scroll keep the I/O row clear of the
             // pinned name even when a horizontal scrollbar is present.
             const float hidden = std::max(0.f, viewport_.contentHeight() - viewport_.bounds().h);
-            const float fromRouting = kColourBar + kNameH + 2 * kCellH + kPositionH + kReadoutH +
-                                      kFooter + 6 * layout.gap;
+            const float fromRouting = kColourBar + kNameH + kRoutingH + kStateH + kPositionH +
+                                      kReadoutH + kFooter + 6 * layout.gap;
             const float travel = std::clamp(space - chainRows(1), 44.f, kFaderH);
             controls->layout.height =
                 ui::SizeRule::fixed(std::min(travel, std::max(36.f, r.h - hidden - fromRouting)));
@@ -994,10 +995,10 @@ class StripFrame : public ui::Node {
             c.fillRect({std::floor(readout.x + readout.w / 2), readout.y + 4, 1, readout.h - 8},
                        t.color("rule"));
         }
-        // Paint the track colour before selection so the left edge reaches the top.
+        // Paint the track colour before selection so the right edge reaches the top.
         if (stripe) c.fillRect(children().front()->bounds(), *stripe);
         if (picked) {
-            c.fillRect({b.x, b.y, 2, b.h}, t.color("accent"));
+            c.fillRect({b.right() - 2, b.y, 2, b.h}, t.color("accent"));
             c.fillRect({b.x, b.bottom() - 2, b.w, 2}, t.color("accent"));
         }
         if (master) c.fillRect({b.x, b.y, 1, b.h}, t.color("accent").withAlpha(0.55f));
@@ -1617,7 +1618,7 @@ void Mixer::rebuild(bool keepLists) {
         // master's "out" picks the device outputs it plays to (ADR-0056).
         auto& io = body.emplace<ui::Node>("mixer.io." + tid);
         io.layout.dir = ui::Layout::Dir::Row;
-        io.layout.height = ui::SizeRule::fixed(kCellH);
+        io.layout.height = ui::SizeRule::fixed(kRoutingH);
         io.layout.gap = kCellGap;
         if (t.type == model::StripType::Master) {
             st.out = &io.emplace<ui::Button>("mixer.out." + tid, "out");
@@ -1632,7 +1633,7 @@ void Mixer::rebuild(bool keepLists) {
                     if (pickInput) pickInput(id, button->bounds());
                 };
                 st.input->layout.width = ui::SizeRule::fraction();
-                st.input->layout.height = ui::SizeRule::fixed(kCellH);
+                st.input->layout.height = ui::SizeRule::fixed(kRoutingH);
             }
             auto out = std::make_unique<DragButton>("mixer.out." + tid, "out", [this, tid] {
                 auto args = json::Value::object({{"track", tid}});
@@ -1645,7 +1646,7 @@ void Mixer::rebuild(bool keepLists) {
                                                                     : ui::SizeRule::fraction();
             st.out = static_cast<ui::Button*>(&io.add(std::move(out)));
         }
-        st.out->layout.height = ui::SizeRule::fixed(kCellH);
+        st.out->layout.height = ui::SizeRule::fixed(kRoutingH);
         if (st.input) st.input->quiet = true;
         st.out->quiet = true;
         if (!st.input) st.out->icon = ui::Icon::Routing;
@@ -1669,7 +1670,7 @@ void Mixer::rebuild(bool keepLists) {
         st.polarity->icon = ui::Icon::Polarity;
         st.mono->icon = ui::Icon::Mono;
         st.polarity->quiet = st.mono->quiet = true;
-        st.polarity->layout.height = st.mono->layout.height = ui::SizeRule::fixed(kCellH);
+        st.polarity->layout.height = st.mono->layout.height = ui::SizeRule::fixed(kRoutingH);
         st.polarity->cell = st.mono->cell = true;
         // Each bar sets what the strip's pan mode gives it (ADR-0066).
         auto panBar = [this, tid, id, control = st.pan](int part) {
@@ -1703,7 +1704,7 @@ void Mixer::rebuild(bool keepLists) {
         // across every strip (ADR-0057: a master records its output).
         auto& state = body.emplace<ui::Node>("mixer.state." + tid);
         state.layout.dir = ui::Layout::Dir::Row;
-        state.layout.height = ui::SizeRule::fixed(kCellH);
+        state.layout.height = ui::SizeRule::fixed(kStateH);
         state.layout.gap = kCellGap;
         ui::Node* first = nullptr;
         ui::Node* second = nullptr;
@@ -1740,7 +1741,7 @@ void Mixer::rebuild(bool keepLists) {
         for (ui::Node* cell :
              {first, second, static_cast<ui::Node*>(st.mute), static_cast<ui::Node*>(st.solo)}) {
             cell->layout.width = ui::SizeRule::fraction();
-            cell->layout.height = ui::SizeRule::fixed(kCellH);
+            cell->layout.height = ui::SizeRule::fixed(kStateH);
         }
         auto& faderRow = body.emplace<ui::Node>("mixer.faderrow." + tid);
         frame->controls = &faderRow;
@@ -1858,7 +1859,7 @@ void Mixer::rebuild(bool keepLists) {
         // M and S in the cells they have on every strip, over the fader.
         auto& ms = body.emplace<ui::Node>("mixer.vca.ms." + tid);
         ms.layout.dir = ui::Layout::Dir::Row;
-        ms.layout.height = ui::SizeRule::fixed(kCellH);
+        ms.layout.height = ui::SizeRule::fixed(kStateH);
         ms.layout.gap = kCellGap;
         ui::Node* first = &ms.emplace<ui::Node>("mixer.vca.ms.1." + tid);
         ui::Node* second = &ms.emplace<ui::Node>("mixer.vca.ms.2." + tid);
@@ -1870,7 +1871,7 @@ void Mixer::rebuild(bool keepLists) {
         for (ui::Node* cell :
              {first, second, static_cast<ui::Node*>(st.mute), static_cast<ui::Node*>(st.solo)}) {
             cell->layout.width = ui::SizeRule::fraction();
-            cell->layout.height = ui::SizeRule::fixed(kCellH);
+            cell->layout.height = ui::SizeRule::fixed(kStateH);
         }
         st.fader = &body.emplace<ui::Fader>("mixer.vca.fader." + tid);
         frame->controls = st.fader;

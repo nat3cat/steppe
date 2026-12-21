@@ -300,11 +300,14 @@ TEST_CASE("mixer: a strip is one grid: routing, stereo, pan, the state row, then
         CHECK(near(scale.y, meter.y));
         CHECK(near(scale.bottom(), meter.bottom()));
     }
-    // Every button is one height, and each row spans the strip's columns.
+    // State buttons match a full track row. Routing controls keep their height.
     const float left = rows[1].x, right = rows[1].right();
-    for (const char* id : {"mixer.input.", "mixer.out.", "mixer.polarity.", "mixer.mono.",
-                           "mixer.mute.", "mixer.solo.", "mixer.arm.", "mixer.monitor."})
+    for (const char* id : {"mixer.input.", "mixer.out.", "mixer.polarity.", "mixer.mono."})
         CHECK_MESSAGE(near(box(id + a).h, 20), id);
+    for (const char* id : {"mixer.mute.", "mixer.solo.", "mixer.arm.", "mixer.monitor."})
+        CHECK_MESSAGE(near(box(id + a).h, 22), id);
+    CHECK(near(box("mixer.mute." + bus).h, 22));
+    CHECK(near(box("mixer.arm." + master).h, 22));
     CHECK(near(box("mixer.input." + a).x, left));
     CHECK(near(box("mixer.out." + a).right(), right));
     // Pan between the two utilities, including room to change its depth.

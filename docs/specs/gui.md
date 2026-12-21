@@ -1607,7 +1607,7 @@ their entire ancestor chain is visible, and clear peak hold on reopening.
 
 Strips share available room between 104 and 116 units each. Additional
 channels scroll horizontally while masters stay pinned at the right.
-State cells are 20 units high with two units between them.
+State cells match the full track row at 22 units high with two units between them.
 From top to bottom each strip has these controls.
 
 1. **The colour bar** (`mixer.color.<track>`): the track's own colour,
@@ -5399,8 +5399,8 @@ to `ui.theme` and removes duplicates.
   like every other strip and sits pinned at its right edge. (Busses' double
   rule from the proposal is not drawn.)
 - **Selection outline.** A two-unit accent runs along the full bottom edge
-  in both views. It continues up the right edge in the track panel and
-  up the left edge in the mixer. Draw it over the end of the colour stripe.
+  and the full right edge in both views. Draw it over the end of the
+  colour stripe.
 - **Track colours, for organizing:** a small set (red, orange, yellow, green,
   teal, blue, violet, grey; `track.set {color}` also takes "#rrggbb") drawn as
   a stripe down the TCP row's left edge, a bar across the mixer strip's top, and

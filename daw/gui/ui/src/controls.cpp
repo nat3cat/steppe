@@ -427,7 +427,8 @@ double PanControl::home(int part) const {
 
 Rect PanControl::track(int part) const {
     const Rect b = bounds();
-    const Rect whole{b.x + 2, b.y + 3, b.w - 4, b.h - 6};
+    const float inset = rotary ? 2.f : 3.f;
+    const Rect whole{b.x + 2, b.y + inset, b.w - 4, b.h - 2 * inset};
     if (split_ == Split::None) return whole;
     const float half = (whole.w - 2) / 2;
     return {part == 0 ? whole.x : whole.x + half + 2, whole.y, half, whole.h};
