@@ -668,11 +668,7 @@ void TcpPanel::Row::paint(ui::Canvas& c) {
     // The row being dragged to a new place.
     if (panel_.reorder_ && panel_.reorder_->moved && panel_.reorder_->track == track_)
         c.fillRect(r, t.color("focus").withAlpha(0.12f));
-    if (selected) {
-        const auto accent = t.color("accent");
-        c.fillRect({r.x, r.bottom() - 2, r.w, 2}, accent);
-        c.fillRect({r.right() - 2, r.y, 2, r.h}, accent);
-    }
+    if (selected) c.fillRect({r.x, r.bottom() - 2, r.w, 2}, t.color("accent"));
 }
 
 // The bottom edge sets the row's height.
