@@ -1755,6 +1755,8 @@ TEST_CASE("the TCP toggles mute, solo, arm and monitor on the strip") {
     sync();
     REQUIRE(panel->controlNode(master, "arm"));
     CHECK(panel->controlNode(master, "arm")->visible);
+    CHECK(panel->controlNode(master, "name")->bounds().x <
+          panel->controlNode(tr2, "name")->bounds().x);
     CHECK(panel->controlNode(master, "lanemute")->visible);
     CHECK_FALSE(panel->controlNode(master, "fader")->visible);
     CHECK_FALSE(panel->controlNode(master, "mute")->visible);
@@ -2947,8 +2949,10 @@ TEST_CASE("a master's lane: armed or holding items, above its automation lanes (
     model::Track track;
     track.parent = model::kMaster;
     const auto child = txn.create(track);
+    track.type = model::StripType::Buss;
+    const auto buss = txn.create(track);
     txn.modify<model::Track>(model::kMaster,
-                             [&](auto& master) { master.children.push_back(child); });
+                             [&](auto& master) { master.children = {child, buss}; });
     model::Envelope env;
     env.target = {model::kMaster, "volume"};
     env.points = {{0, 0}};
@@ -2956,8 +2960,18 @@ TEST_CASE("a master's lane: armed or holding items, above its automation lanes (
     auto s = txn.commit().value();
     views::TrackLayout layout;
     REQUIRE(layout.show(s));
+    auto checkNumbers = [&] {
+        REQUIRE(layout.indexOf(child));
+        REQUIRE(layout.indexOf(buss));
+        CHECK(layout.rows()[*layout.indexOf(child)].number == 1);
+        CHECK(layout.rows()[*layout.indexOf(buss)].number == 2);
+        if (auto row = layout.indexOf(model::kMaster)) CHECK(layout.rows()[*row].number == 0);
+        REQUIRE(layout.indexOfEnv(masterEnv));
+        CHECK(layout.rows()[*layout.indexOfEnv(masterEnv)].number == 0);
+    };
     CHECK_FALSE(layout.indexOf(model::kMaster));
     CHECK(layout.indexOfEnv(masterEnv) == 0);
+    checkNumbers();
     // Armed: the master's row first, its lanes, then its children at depth 0.
     model::EditTxn arm(s, 2);
     arm.modify<model::Track>(model::kMaster, [](auto& m) { m.record.armed = true; });
@@ -2965,6 +2979,7 @@ TEST_CASE("a master's lane: armed or holding items, above its automation lanes (
     const auto armChanges = arm.changes();
     REQUIRE(layout.show(armed, &armChanges));
     CHECK(layout.indexOf(model::kMaster) == 0);
+    checkNumbers();
     CHECK(layout.indexOfEnv(masterEnv) == 1);
     CHECK(layout.indexOf(child) == 2);
     CHECK(layout.rows()[2].depth == 0);
@@ -2983,6 +2998,7 @@ TEST_CASE("a master's lane: armed or holding items, above its automation lanes (
     const auto printChanges = print.changes();
     layout.show(printed, &printChanges);
     CHECK(layout.indexOf(model::kMaster) == 0);
+    checkNumbers();
     model::EditTxn gone(printed, 4);
     gone.remove<model::Item>(it);
     gone.remove<model::Take>(tk);
@@ -2990,6 +3006,7 @@ TEST_CASE("a master's lane: armed or holding items, above its automation lanes (
     const auto goneChanges = gone.changes();
     REQUIRE(layout.show(plain, &goneChanges));
     CHECK_FALSE(layout.indexOf(model::kMaster));
+    checkNumbers();
 }
 
 TEST_CASE(

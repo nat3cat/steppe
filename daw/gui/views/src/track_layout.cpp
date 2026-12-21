@@ -289,6 +289,7 @@ bool TrackLayout::show(const model::Session& session, const std::vector<model::C
     }
     for (auto& [track, entries] : lanes) std::sort(entries.begin(), entries.end());
     masterLanes_ = masterLanes(session_);
+    std::size_t number = 0;
     std::function<void(model::Id, int)> visit = [&](model::Id id, int depth) {
         const model::Track* t = session_.tracks.find(id);
         if (!t) return;
@@ -297,7 +298,8 @@ bool TrackLayout::show(const model::Session& session, const std::vector<model::C
         const bool row = (!master || masterLanes_.contains(id)) && !t->hiddenTcp;
         if (row) {
             trackRows_[id] = rows_.size();
-            rows_.push_back({id, t->type, depth, std::nullopt, std::nullopt, trackRows_.size()});
+            rows_.push_back(
+                {id, t->type, depth, std::nullopt, std::nullopt, master ? 0 : ++number});
         }
         // Master strip rows are otherwise hidden, but their visible automation
         // lanes precede the master's children, including the global playrate lane.

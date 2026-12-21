@@ -876,6 +876,8 @@ The arrow on a populated buss and **Collapse buss** / **Expand buss**
 set `track.set {collapsed}`. Both views hide the descendants and their lanes.
 Clear hidden selections and preserve nested folds. The buss stays visible.
 The panel and mixer number visible channels and busses alike, skipping lanes.
+A master never takes a number or reserves badge space, even when it has an
+armed or recorded lane (ADR-0057).
 
 The panel has no foot band: its
 rows run to its bottom, and the tracks scroll exactly as far as the lanes do.

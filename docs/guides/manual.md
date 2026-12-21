@@ -469,6 +469,7 @@ stays separate. A track whose main output was off keeps that setting.
 - Click the arrow beside Drums to hide or show its tracks in both views.
   They keep playing. The project remembers the fold.
 - Drag Drums to move the kit. Channel and buss numbers match across views.
+  Masters have no number, so arming a master leaves all those numbers alone.
 - To add a new part, right-click its track and choose **Move to buss…**
   then **Drums**. If it already sends to Drums, check the routing matrix
   before moving it. Remove the redundant send or disable the main output.

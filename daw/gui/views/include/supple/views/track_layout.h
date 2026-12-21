@@ -34,7 +34,7 @@ struct TrackRow {
     int depth = 0;
     std::optional<model::EnvTarget> target;  // set on an automation lane
     std::optional<model::Id> env;            // the target's envelope, when it has one
-    std::size_t number = 0;                  // one-based track order, excluding automation lanes
+    std::size_t number = 0;  // one-based visible channel/buss order, zero for masters and lanes
     bool lane() const { return target.has_value(); }
 };
 

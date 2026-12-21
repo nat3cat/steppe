@@ -552,7 +552,7 @@ void TcpPanel::Row::arrange(const ui::Canvas& canvas, const ui::Rect& r) {
     const float indent = std::min(narrow ? 15.f : 32.f, 14.f * static_cast<float>(depth_));
     const float mark = (channel_ ? 0.f : G::kMark) + (frozen_ ? G::kMark : 0.f);
     numberRect_ = {left, r.y + g.top, narrow ? 20.f : 25.f, g.cell};
-    const float start = numberRect_.right() + 6 + indent + mark;
+    const float start = (master_ ? left : numberRect_.right() + 6) + indent + mark;
     float end = channel_ || master_ ? cells - 5 : cell(2).x - 6;
     if (fold_->visible) {
         fold_->arrange(canvas, {end - 18, r.y + g.top, 18, g.cell});
@@ -636,7 +636,7 @@ void TcpPanel::Row::paint(ui::Canvas& c) {
         c.fillRound({r.x + 1, r.y + 4, 3, r.h - 9}, 1.5f, tint);
     else
         c.fillRect({r.x, r.y, 4, r.h - 1}, tint);
-    ui::drawTrackNumber(c, numberRect_.inset(1), number, tint);
+    if (number) ui::drawTrackNumber(c, numberRect_.inset(1), number, tint);
     const float lead = nameRect_.x - (frozen_ ? TcpRowGeometry::kMark : 0) -
                        (channel_ ? 0 : TcpRowGeometry::kMark);
     if (depth_ > 0) {
