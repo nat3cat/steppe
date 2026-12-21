@@ -9,6 +9,9 @@ units, and a built-in DSP scripting engine for creating new plugins on the fly.
 
 ![Nocturne playing in Slate, with audio and MIDI tracks, pad volume automation, the mixer and the plug-in browser](docs/images/nocturne.png)
 
+*Nocturne in Slate.* The sub bass is selected in both the arrangement and the
+mixer. [See the rack, music editor and all four workspaces](#inside-steppe).
+
 When you need a plugin Steppe does not have, describe it to an agent: the agent
 writes a real-time-safe DSP script inside the running DAW, compiles it with the
 built-in JIT, measures and refines it while you listen, and exports it as a
@@ -100,7 +103,12 @@ and timeline in Ochre.
 
 ![Halos source, note preview and keyboard on the left, with a patched modular synth on the right](docs/images/instruments.png)
 
-### Four looks
+### Four workspaces
+
+Follow the Glass arp notes across the piano roll. From left to right, the
+same passage appears in [Slate](docs/images/gui.png),
+[Linen](docs/images/gui-linen.png), [Ochre](docs/images/gui-ochre.png)
+and [Ion](docs/images/gui-ion.png).
 
 ![Four aligned views of the clip launcher, arrangement and MIDI editor, from graphite through cream and walnut to violet](docs/images/workspaces.png)
 
