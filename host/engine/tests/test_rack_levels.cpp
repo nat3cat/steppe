@@ -32,11 +32,15 @@ TEST_CASE("rack levels: an unwatched oscillator and silent outputs in both execu
                                                  {cmd::Origin::Type::Test, "levels", ""}}));
             };
             run("track.add", R"({"name":"Levels"})");
-            run("rack.add", R"({"track":"tr_1"})");  // mo_1 out
-            run("module.add", R"({"rack":"rk_1","type":"vco","params":{"coarse":-48}})");  // mo_2
+            run("rack.add", R"({"track":"tr_1"})");                // mo_1 out
+            run("module.add", R"({"rack":"rk_1","type":"vco"})");  // mo_2
             run("module.add",
                 R"({"rack":"rk_1","type":"vca","params":{"level":-6.020599913279624}})");  // mo_3
             run("module.add", R"({"rack":"rk_1","type":"vca"})");  // mo_4: unconnected and silent
+            // At -1 linear FM the oscillator holds its phase. Even the most
+            // advanced worker reads the flat top, never a band-limited edge.
+            run("module.add", R"({"rack":"rk_1","type":"affine","params":{"bias_a":-1}})");
+            run("cable.add", R"({"from":"mo_5.out_a","to":"mo_2.lin_fm"})");
             run("cable.add", R"({"from":"mo_2.sub","to":"mo_3.in"})");
             run("cable.add", R"({"from":"mo_3.out","to":"mo_1.l"})");
             const model::Id vco{model::Kind::Module, 2}, vca{model::Kind::Module, 3},
