@@ -410,8 +410,9 @@ To move the transport, open **Edit > Preferences…**. Under **Workspace**,
 set **Transport bar** to **Top** (below the menus) or **Bottom** (above
 the status bar). Top is the default. The bar moves immediately and stays
 where you put it when you change designs or open a different project.
-The measure and time counters stay to the left of the transport buttons.
-The time signature and tempo stay to their right.
+The transport buttons sit to the left of a central display. It shows the
+measure, elapsed time, time signature and tempo together. The playrate
+control sits to its right.
 
 ### A track's buttons
 

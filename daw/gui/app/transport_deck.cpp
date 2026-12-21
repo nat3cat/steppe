@@ -86,21 +86,23 @@ void TransportDeck::arrange(const ui::Canvas& c, const ui::Rect& b) {
         std::ceil(c.textWidth("0.0000", ui::Font::Mono, c.theme().type("small")));
     const float dial = compact ? valueWidth : std::max(knob + 5 + valueWidth, scale(61, 81));
     const float available = w - 2 * pad;
-    const float fixed = bankWidth + dial + 3 * between;
+    const float fixed = bankWidth + dial + 2 * between;
     const bool metered = w >= 730;
     const float meterReserve = metered ? between + 102 : 0;
     const float minScreen = std::min(available - fixed - meterReserve, scale(254, 324));
     float spare = std::max(0.f, available - fixed - minScreen);
     const float renderWidth = render && w >= 1030 ? (w >= 1290 ? 96 : 36) : 0;
     if (renderWidth) spare -= renderWidth + between;
-    // The full project card lines up with the track column.
-    const float target =
-        std::clamp(std::floor(166 + (w - 948) * .38f), 166.f, views::TcpRowGeometry::kWidth);
+    // Let the project card grow up to the track column without pushing
+    // the shared display past centre when the window has room for it.
+    const float maxScreen = scale(316, 407);
+    const float target = std::clamp(std::floor((w - maxScreen) / 2) - pad - bankWidth - between,
+                                    166.f, views::TcpRowGeometry::kWidth);
     const float projectWidth = w >= 948 ? std::min(target, std::max(0.f, spare - meterReserve)) : 0;
     spare -= projectWidth;
     const float meterWidth = metered ? std::min(224.f, spare - between) : 0;
     if (metered) spare -= meterWidth + between;
-    const float screenWidth = std::min(scale(316, 407), minScreen + std::max(0.f, spare));
+    const float screenWidth = std::min(maxScreen, minScreen + std::max(0.f, spare));
     const float free = std::max(0.f, spare - (screenWidth - minScreen));
     const float panelHeight = small ? 40 : wide ? 50 : 46;
     const float keyHeight = small ? 30 : wide ? 38 : 34;
@@ -126,21 +128,23 @@ void TransportDeck::arrange(const ui::Canvas& c, const ui::Rect& b) {
         place(save, {});
     }
 
-    const float counterX = b.x + pad + projectWidth + std::floor(free / 2);
-    const float counterWidth = std::floor(screenWidth * 0.65f);
-    const float tempoWidth = screenWidth - counterWidth;
-    float x = counterX + counterWidth + between;
-    const float tempoX = x + bankWidth + between;
-    counterBox_ = {counterX, y, counterWidth, panelHeight};
-    tempoBox_ = {tempoX, y, tempoWidth, panelHeight};
-    auto cells = [&](ui::Rect box, float ratio, ui::Node* first, ui::Node* second) {
-        const float split = std::floor(box.w * ratio);
-        place(first, {box.x + 2, box.y + 1, split - 2, box.h - 2});
-        place(second, {box.x + split, box.y + 1, box.w - split - 2, box.h - 2});
+    const float left = b.x + pad + projectWidth + bankWidth + between;
+    const float centre = b.x + std::floor((w - screenWidth) / 2);
+    const float start = std::clamp(centre, left, left + free);
+    display_ = {start, y, screenWidth, panelHeight};
+    const float counters = std::floor(screenWidth * 0.65f);
+    const float clock = start + std::floor(counters * 0.51f);
+    const float meter = start + counters;
+    const float bpm = meter + std::floor((screenWidth - counters) * 0.44f);
+    auto cell = [&](ui::Node* child, float from, float to) {
+        place(child, {from, y + 1, to - from, panelHeight - 2});
     };
-    cells(counterBox_, 0.51f, position, time);
-    cells(tempoBox_, 0.44f, signature, tempo);
+    cell(position, start + 2, clock);
+    cell(time, clock, meter);
+    cell(signature, meter, bpm);
+    cell(tempo, bpm, display_.right() - 2);
 
+    float x = start - between - bankWidth;
     breakX_ = 0;
     mainKeys_ = {x, keyY, 0, keyHeight};
     for (std::size_t i = 0; i < keys.size(); ++i) {
@@ -154,7 +158,7 @@ void TransportDeck::arrange(const ui::Canvas& c, const ui::Rect& b) {
         place(keys[i], {x, keyY + (keyHeight - h) / 2, width, h});
         x += width + gap;
     }
-    x = tempoBox_.right() + between;
+    x = display_.right() + between;
     if (compact) {
         place(rate, {x + (dial - knob) / 2, cy - 27, knob, knob});
         place(readout, {x, cy - 3, dial, 30});
@@ -224,9 +228,9 @@ void TransportDeck::paint(ui::Canvas& c) {
         c.fillRound(panel, radius, t.color("well"));
         c.strokeRound(panel, radius, t.color(ion ? "key-edge" : warm ? "rail" : "rule"));
     };
-    drawCase(counterBox_);
-    drawCase(tempoBox_);
-    for (auto* field : {static_cast<ui::Node*>(time), static_cast<ui::Node*>(tempo)}) {
+    drawCase(display_);
+    for (auto* field : {static_cast<ui::Node*>(time), static_cast<ui::Node*>(signature),
+                        static_cast<ui::Node*>(tempo)}) {
         const auto r = field->bounds();
         c.fillRect({r.x, r.y + 5, 1, r.h - 10}, t.color("rule"));
     }

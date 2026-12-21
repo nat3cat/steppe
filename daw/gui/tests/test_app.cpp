@@ -1030,9 +1030,9 @@ TEST_CASE("transport keeps its controls separate as the window grows in every de
             const auto center = bar->bounds().y + bar->bounds().h / 2;
             float right = bar->bounds().x;
             for (const auto* id :
-                 {"transport.position", "transport.time", "transport.start", "transport.play",
-                  "transport.record", "transport.loop", "transport.punch", "transport.metronome",
-                  "transport.count", "transport.follow", "transport.meter", "transport.tempo"}) {
+                 {"transport.start", "transport.play", "transport.record", "transport.loop",
+                  "transport.punch", "transport.metronome", "transport.count", "transport.follow",
+                  "transport.position", "transport.time", "transport.meter", "transport.tempo"}) {
                 CAPTURE(id);
                 const auto* control = a.root->find(id);
                 REQUIRE(control);
@@ -1042,6 +1042,14 @@ TEST_CASE("transport keeps its controls separate as the window grows in every de
                 CHECK(b.y + b.h / 2 == center);
                 right = b.right();
             }
+            const auto bars = a.root->find("transport.position")->bounds();
+            float edge = bars.right();
+            for (const auto* id : {"transport.time", "transport.meter", "transport.tempo"}) {
+                const auto field = a.root->find(id)->bounds();
+                CHECK(field.x == edge);
+                edge = field.right();
+            }
+            if (w >= 1440) CHECK(std::abs((bars.x + edge - w) / 2) <= 0.5f);
             CHECK(a.root->find("transport.rate")->bounds().x >= right);
             const ui::Canvas canvas(a.window->vg(), a.fonts, a.root->theme());
             const auto rate = a.root->find("transport.rate.value")->bounds();

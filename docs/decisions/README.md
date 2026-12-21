@@ -178,3 +178,4 @@ current state.
 | [0157](0157-creative-mcp-discovery.md) | Make creative tools discoverable in Core | Accepted |
 | [0158](0158-appearance.md) | Switch the whole workspace between four designs | Accepted |
 | [0159](0159-transport-position.md) | Keep transport placement independent of the workspace design | Accepted |
+| [0160](0160-transport-display.md) | Group the transport readouts in one central display | Accepted |

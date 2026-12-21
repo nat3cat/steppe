@@ -59,14 +59,14 @@ class DesignButton final : public ui::Button {
                 const float x = deck.x + 6;
                 const auto key = p.color(paper ? "ink" : "accent");
                 const float display = deck.w - 64;
-                const float playX = x + display + 6;
+                const float playX = x;
                 const ui::Rect play{playX, y - 6, ion ? 12.f : 15.f, 12};
                 if (ion)
                     c.strokeRound(play, 6, key);
                 else
                     c.fillRound(play, warm ? 2.f : paper ? 1.f : 3.f, key);
                 ui::drawIcon(c, ui::Icon::Play, play, ion ? key : p.on(key), 10);
-                const ui::Rect read{x, y - 7, display, 14};
+                const ui::Rect read{play.right() + 5, y - 7, display, 14};
                 if (paper)
                     c.fillRect({read.x, read.bottom(), read.w, 1}, p.color("ink"));
                 else

@@ -4,6 +4,8 @@
 See [GUI §4.1](../specs/gui.md#41-main-window) and
 [GUI §7](../specs/gui.md#7-visual-identity).
 
+[ADR-0160](0160-transport-display.md) revises the control order.
+
 ## Context
 
 Musicians reach for the counters and transport keys repeatedly while

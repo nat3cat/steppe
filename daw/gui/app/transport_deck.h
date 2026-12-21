@@ -34,12 +34,12 @@ class TransportDeck final : public ui::Node {
     }
 
   private:
-    ui::Rect counterBox_, tempoBox_, projectBox_, levels_, mainKeys_;
+    ui::Rect display_, projectBox_, levels_, mainKeys_;
     float breakX_ = 0;
 };
 
 // A two-line display with a fixed footprint, so moving the playhead
-// invalidates only the digits. Compact widths collapse the captions.
+// invalidates only the digits. The caption stays visible at minimum width.
 class Counter : public ui::Label {
   public:
     Counter(std::string id, std::string value, std::string caption, bool primary);

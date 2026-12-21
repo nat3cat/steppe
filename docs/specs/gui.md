@@ -628,10 +628,12 @@ open, preserving the size and state of the arrangement, sidebar and docks.
 The choice is independent of the design, project and screenset.
 
 Every design keeps the following controls in order on one line at widths
-of 480 units and above. First come bars and elapsed time, then
-go to start, play/stop, record, loop, punch, metronome, count-in and
-follow. Time signature and tempo follow the buttons, with playrate to
-their right. Below 570 units only the rate readout folds under its dial.
+of 480 units and above. Go to start, play/stop, record, loop, punch,
+metronome, count-in and follow precede one display containing bars,
+elapsed time, time signature and tempo. The display is centred on the
+window where space permits. At narrower widths it stays between the keys
+and playrate without splitting the four fields ([ADR-0160](../decisions/0160-transport-display.md)).
+Below 570 units only the rate readout folds under its dial.
 The readout reserves space for all four decimal places at any width.
 At 730 units the horizontal stereo master meter appears. At 948 units
 the project, branch and file controls appear on the left. At 1030 units
