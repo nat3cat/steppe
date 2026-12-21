@@ -3,7 +3,7 @@
 ## Four workspace designs, 2026-12-20
 
 This baseline predates the shared transport position preference in
-[ADR-0159](../decisions/0159-transport-position.md).
+[ADR-0159](../decisions/0159-transport-bar.md).
 The release build used the offscreen SDL3 driver, a 1920 × 1080 window and
 Mesa 26.3.1 on an Intel Arc B580. Each design ran the same 600-frame script
 on 64 tracks, then idled for ten seconds. Cold start is the median of seven

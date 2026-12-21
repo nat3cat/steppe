@@ -632,7 +632,7 @@ of 480 units and above. Go to start, play/stop, record, loop, punch,
 metronome, count-in and follow precede one display containing bars,
 elapsed time, time signature and tempo. The display is centred on the
 window where space permits. At narrower widths it stays between the keys
-and playrate without splitting the four fields ([ADR-0160](../decisions/0160-transport-display.md)).
+and playrate without splitting the four fields ([ADR-0159](../decisions/0159-transport-bar.md)).
 Below 570 units only the rate readout folds under its dial.
 The readout reserves space for all four decimal places at any width.
 At 730 units the horizontal stereo master meter appears. At 948 units
@@ -854,7 +854,7 @@ only on its channels, arm on its channels and masters); a fader or pan drag move
 the same amount from where it started (clamped). A click is one undo step, a drag is
 one. A control on a track outside the selection acts on that track alone.
 
-**Buss groups** ([ADR-0161](../decisions/0161-buss-groups.md)). Walk the
+**Buss groups** ([ADR-0160](../decisions/0160-buss-groups.md)). Walk the
 stored child order under each master, indenting members beneath their buss.
 Dragging an empty part of a row reorders siblings, including busses with their
 subtrees. The marker shows the insertion point. Escape cancels and a no-op
@@ -5333,8 +5333,8 @@ least one audio system, or is listed as the message alone (`backend.config`,
 ## 7. Visual identity
 
 [ADR-0158](../decisions/0158-appearance.md) defines four built-in designs.
-[ADR-0159](../decisions/0159-transport-position.md) keeps transport
-placement independent. Four rising mint blades on graphite identify the
+[ADR-0159](../decisions/0159-transport-bar.md) keeps one transport bar in
+every design. Four rising mint blades on graphite identify the
 desktop icon. `tools/gui/mockups.py` builds a project over MCP and runs the
 native application offscreen to show the same work in each design.
 To reproduce the four live mix previews linked from the manual, build the dev preset and
@@ -5401,9 +5401,10 @@ to `ui.theme` and removes duplicates.
   the type there: colour on a row or a strip is the track's own. The type
   colours (Channel blue, Buss amber, Master red, whatever the accent) remain
   on the routing matrix's marks, where masters carry a heavier spine, and
-  as the colour of an uncoloured track's items. In the mixer a master looks
-  like every other strip and sits pinned at the right without a permanent
-  accent line. (Busses' double rule from the proposal is not drawn.)
+  as the colour of an uncoloured track's items. In the mixer a master alone
+  stands apart: pinned at the right on the raised surface, its header tinted
+  with the accent until it has a colour of its own. (Busses' double rule
+  from the proposal is not drawn.)
 - **Selection underline.** A two-unit accent spans the bottom edge of the
   selected track row and its mixer strip. The other edges retain their
   normal track colours and separators.

@@ -7,7 +7,7 @@ defined is unchanged).
 as a level meter (`assets/icon/README.md`).
 
 [ADR-0158](0158-appearance.md) updates the mark to four rising blades on the
-desktop icon. [ADR-0159](0159-transport-position.md) removes the in-app mark.
+desktop icon.
 
 ## Context
 

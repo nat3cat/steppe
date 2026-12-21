@@ -1,4 +1,4 @@
-# ADR-0161. Show the same buss hierarchy in the track panel and mixer
+# ADR-0160. Show the same buss hierarchy in the track panel and mixer
 
 **Status** Accepted on 2026-12-20. See [GUI §4.2](../specs/gui.md#42-track-control-panel-tcp).
 
