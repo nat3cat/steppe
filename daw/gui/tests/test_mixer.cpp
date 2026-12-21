@@ -291,6 +291,15 @@ TEST_CASE("mixer: a strip is one grid: routing, stereo, pan, the state row, then
                                         box("mixer.faderrow." + a)};
     for (std::size_t i = 1; i < rows.size(); ++i)
         CHECK_MESSAGE(near(rows[i].y - rows[i - 1].bottom(), 4), i);
+    for (const auto& id : {a, b, bus, master}) {
+        const auto meter = f.strip(id).meter->bounds();
+        const auto scale = box("mixer.scale." + id);
+        const float dividerBottom = box("mixer.faderrow." + id).y - 1;
+        CHECK(near(meter.y - dividerBottom, 4));
+        CHECK(near(box("mixer.values." + id).y - meter.bottom(), meter.y - dividerBottom));
+        CHECK(near(scale.y, meter.y));
+        CHECK(near(scale.bottom(), meter.bottom()));
+    }
     // Every button is one height, and each row spans the strip's columns.
     const float left = rows[1].x, right = rows[1].right();
     for (const char* id : {"mixer.input.", "mixer.out.", "mixer.polarity.", "mixer.mono.",
@@ -2014,6 +2023,7 @@ TEST_CASE("mixer: the strips match their golden picture") {
     f.exec("track.set", R"({"track":")" + bass + R"(","mute":true})");
     f.exec("track.set", R"({"track":")" + vocal + R"(","solo":"on"})");
     f.exec("track.set", R"({"track":")" + vocal + R"(","armed":true})");
+    f.ui.selectedTracks = {bass};
     f.refresh();
     CHECK(f.mixer->strips().size() == 5);
     f.snapshot("mixer-strips.png");

@@ -1638,7 +1638,10 @@ controls.
    `mixer.state.2.<track>`), so mute and solo are at the same place on
    every strip. Each takes a click anywhere in its cell.
 8. **The fader and the meter** (`mixer.faderrow.<track>`), then their
-   **values**.
+   **values**. The scale and meter share a top and bottom edge. Leave
+   equal clearance between the meter and the divider above it and the
+   readout below it (four units, two in compact strips). Fader travel
+   is independent of this inset.
 
 Every type has the same rows, each of a fixed height, so every strip's
 chain is as tall and every fader sits at the same height. Between the fader
@@ -5393,6 +5396,9 @@ to `ui.theme` and removes duplicates.
   as the colour of an uncoloured track's items. In the mixer a master looks
   like every other strip and sits pinned at its right edge. (Busses' double
   rule from the proposal is not drawn.)
+- **Selection outline.** Keep the track colour visible on its own edge.
+  Draw a two-unit accent on the other three edges, top, right and bottom
+  in the track panel and left, bottom and right in the mixer.
 - **Track colours, for organizing:** a small set (red, orange, yellow, green,
   teal, blue, violet, grey; `track.set {color}` also takes "#rrggbb") drawn as
   a stripe down the TCP row's left edge, a bar across the mixer strip's top, and

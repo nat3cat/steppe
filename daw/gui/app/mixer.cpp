@@ -937,6 +937,7 @@ class StripFrame : public ui::Node {
     bool master = false;
     std::string color;
     ui::Node* controls = nullptr;
+    ui::Node* meterPair = nullptr;
     ui::Node* values = nullptr;
     DragTracker drag;  // notify unset: this strip cannot be dragged
     // The track selection the TCP shares (gui.md §4.2): a press on the strip's
@@ -950,6 +951,9 @@ class StripFrame : public ui::Node {
         if (controls) {
             const float space = r.h - kStripChrome;
             layout.gap = space < 100 ? 2.f : kRowGap;
+            // The divider ends one unit above the fader row. Give the scale and
+            // meter the same clearance from it as from the readout below.
+            if (meterPair) meterPair->layout.padding.top = layout.gap - 1;
             // At the end of a vertical scroll keep the I/O row clear of the
             // pinned name even when a horizontal scrollbar is present.
             const float hidden = std::max(0.f, viewport_.contentHeight() - viewport_.bounds().h);
@@ -991,6 +995,7 @@ class StripFrame : public ui::Node {
         }
         if (picked) {
             c.fillRect({b.x, b.y + kColourBar, 2, b.h - kColourBar}, t.color("accent"));
+            c.fillRect({b.right() - 2, b.y + kColourBar, 2, b.h - kColourBar}, t.color("accent"));
             c.fillRect({b.x, b.bottom() - 2, b.w, 2}, t.color("accent"));
         }
         if (master) c.fillRect({b.x, b.y, 1, b.h}, t.color("accent").withAlpha(0.55f));
@@ -1744,9 +1749,14 @@ void Mixer::rebuild(bool keepLists) {
         spacer.layout.width = ui::SizeRule::fraction();
         st.fader = &faderRow.emplace<ui::Fader>("mixer.fader." + tid);
         st.fader->layout.width = ui::SizeRule::fixed(36);
-        faderRow.emplace<MeterScale>("mixer.scale." + tid);
-        st.meter = &faderRow.emplace<ui::Meter>("mixer.meter." + tid);
-        st.meter->layout.width = ui::SizeRule::fixed(22);
+        constexpr float meterWidth = 22;
+        auto& pair = faderRow.emplace<ui::Node>("mixer.meterpair." + tid);
+        frame->meterPair = &pair;
+        pair.layout.dir = ui::Layout::Dir::Row;
+        pair.layout.width = ui::SizeRule::fixed(MeterScale::kWidth + meterWidth);
+        pair.emplace<MeterScale>("mixer.scale." + tid);
+        st.meter = &pair.emplace<ui::Meter>("mixer.meter." + tid);
+        st.meter->layout.width = ui::SizeRule::fixed(meterWidth);
         st.meter->setMarks(MeterScale::marks());
         auto& spacer2 = faderRow.emplace<ui::Node>("mixer.spacer2." + tid);
         spacer2.layout.width = ui::SizeRule::fraction();

@@ -669,8 +669,10 @@ void TcpPanel::Row::paint(ui::Canvas& c) {
     if (panel_.reorder_ && panel_.reorder_->moved && panel_.reorder_->track == track_)
         c.fillRect(r, t.color("focus").withAlpha(0.12f));
     if (selected) {
-        c.fillRect({r.x, r.y, 4, r.h - 1}, t.color("accent"));
-        c.fillRect({r.right() - 2, r.y, 2, r.h - 1}, t.color("accent"));
+        const auto accent = t.color("accent");
+        c.fillRect({r.x + 4, r.y, r.w - 4, 2}, accent);
+        c.fillRect({r.x + 4, r.bottom() - 2, r.w - 4, 2}, accent);
+        c.fillRect({r.right() - 2, r.y, 2, r.h}, accent);
     }
 }
 
