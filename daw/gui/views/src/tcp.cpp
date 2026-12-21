@@ -670,8 +670,7 @@ void TcpPanel::Row::paint(ui::Canvas& c) {
         c.fillRect(r, t.color("focus").withAlpha(0.12f));
     if (selected) {
         const auto accent = t.color("accent");
-        c.fillRect({r.x + 4, r.y, r.w - 4, 2}, accent);
-        c.fillRect({r.x + 4, r.bottom() - 2, r.w - 4, 2}, accent);
+        c.fillRect({r.x, r.bottom() - 2, r.w, 2}, accent);
         c.fillRect({r.right() - 2, r.y, 2, r.h}, accent);
     }
 }

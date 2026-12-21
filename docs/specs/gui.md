@@ -5398,9 +5398,9 @@ to `ui.theme` and removes duplicates.
   as the colour of an uncoloured track's items. In the mixer a master looks
   like every other strip and sits pinned at its right edge. (Busses' double
   rule from the proposal is not drawn.)
-- **Selection outline.** Keep the track colour visible on its own edge.
-  Draw a two-unit accent on the other three edges, top, right and bottom
-  in the track panel and left, bottom and right in the mixer.
+- **Selection outline.** A two-unit accent runs along the full bottom edge
+  in both views. It continues up the right edge in the track panel and
+  up the left edge in the mixer. Draw it over the end of the colour stripe.
 - **Track colours, for organizing:** a small set (red, orange, yellow, green,
   teal, blue, violet, grey; `track.set {color}` also takes "#rrggbb") drawn as
   a stripe down the TCP row's left edge, a bar across the mixer strip's top, and

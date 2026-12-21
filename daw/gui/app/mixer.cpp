@@ -978,7 +978,8 @@ class StripFrame : public ui::Node {
         const ui::Rect b = bounds();
         const bool picked = selected && selected();
         const auto base = t.color(master ? "raised" : "panel");
-        const auto tint = t.trackColor(color).value_or(t.color(master ? "accent" : "key-edge"));
+        const auto stripe = t.trackColor(color);
+        const auto tint = stripe.value_or(t.color(master ? "accent" : "key-edge"));
         const auto face = picked ? base.toward(t.color("selection"), 0.67f) : base;
         c.fillRect(b, face);
         c.fillRect({b.x, b.y, b.w, kNameH + kColourBar + 2 * kRowGap}, face.toward(tint, 0.16f));
@@ -993,9 +994,10 @@ class StripFrame : public ui::Node {
             c.fillRect({std::floor(readout.x + readout.w / 2), readout.y + 4, 1, readout.h - 8},
                        t.color("rule"));
         }
+        // Paint the track colour before selection so the left edge reaches the top.
+        if (stripe) c.fillRect(children().front()->bounds(), *stripe);
         if (picked) {
-            c.fillRect({b.x, b.y + kColourBar, 2, b.h - kColourBar}, t.color("accent"));
-            c.fillRect({b.right() - 2, b.y + kColourBar, 2, b.h - kColourBar}, t.color("accent"));
+            c.fillRect({b.x, b.y, 2, b.h}, t.color("accent"));
             c.fillRect({b.x, b.bottom() - 2, b.w, 2}, t.color("accent"));
         }
         if (master) c.fillRect({b.x, b.y, 1, b.h}, t.color("accent").withAlpha(0.55f));
@@ -1391,7 +1393,8 @@ void Mixer::rebuild(bool keepLists) {
         // The track's colour across the top, then the header: the type's mark
         // (a buss or a master), a frozen track's snowflake and the name, which
         // has the strip's width to itself (a double-click renames it).
-        frame->emplace<ColorStripe>("mixer.color." + tid, t.color);
+        frame->emplace<ui::Node>("mixer.color." + tid).layout.height =
+            ui::SizeRule::fixed(kColourBar);
         auto& nameRow = frame->emplace<ui::Node>("mixer.namerow." + tid);
         nameRow.layout.dir = ui::Layout::Dir::Row;
         nameRow.layout.height = ui::SizeRule::fixed(kNameH);

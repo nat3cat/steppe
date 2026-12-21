@@ -375,8 +375,8 @@ keeps running without crash capture.
 Every new channel and buss gets a colour: the one the fewest of your tracks
 use, starting with red. The colour marks the track's left edge, the top of
 its mixer strip and every item on the track, so you can find a part in the arrangement
-by its colour. The selection outline leaves the colour stripe visible
-on the left of the track row and across the top of the mixer strip.
+by its colour. A selected track has a highlight across the bottom and
+up the right edge in the track list or the left edge in the mixer.
 To change the colour, right-click the track in the track list or the
 mixer and choose **Color…**, then one of eight colours or **None**. A track
 without a colour has blue items. A track's automation lanes draw their
