@@ -24,8 +24,10 @@ first cue of Paper Theatre. The long column gives the true peak there.
 
 The [engine fixture](../../host/engine/tests/rack_patches_support.h)
 loads by factory name. The figures here use the same engine and patch
-files loaded by path. To run the automated checks, including long passes,
-use a release build.
+files loaded by path. A [second test](../../host/engine/tests/test_rack_patches.cpp)
+plays all six drum pads together and wide keyboard chords at velocity 127.
+It checks both peak measures over the attack and release. To run the
+automated checks, including long passes, use a release build.
 
 ```sh
 SUPPLE_TESTS_FULL=1 ctest --test-dir build/release -R '^engine.tests.test_rack_patches' --output-on-failure
@@ -47,7 +49,7 @@ an existing rack does not rely on overwriting its Out level.
 | Paper Theatre | −14.6 | −14.6 | −23.9 | −5.6 |
 | Tide Tables | −8.7 | −8.6 | −20.7 | −8.5 |
 | Felt & Nickel | −8.4 | −8.4 | −24.0 | — |
-| Ink Wash | −7.6 | −7.6 | −22.0 | — |
+| Ink Wash | −9.6 | −9.6 | −24.0 | — |
 | Night Letters | −11.7 | −11.7 | −23.6 | — |
 | Second Nature | −8.3 | −8.3 | −19.8 | — |
 | Tar Bass | −9.3 | −9.3 | −19.8 | — |

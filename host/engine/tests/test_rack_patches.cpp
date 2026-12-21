@@ -65,6 +65,38 @@ TEST_CASE("factory rack patches: each of the first half loads and plays under fu
     for (std::size_t i = 0; i < mid; ++i) playsUnderFullScale(patches[i]);
 }
 
+TEST_CASE("factory rack patches: full-velocity chords and simultaneous drums leave headroom") {
+    // The standard phrase misses coincident attacks across all six drum pads
+    // and the aligned partials of wide, octave-doubled keyboard voicings.
+    struct Accent {
+        const char* patch;
+        const char* chord;
+    };
+    constexpr Accent accents[] = {
+        {"Tin Parade", "[C3 D3 E3 F3 G3 A3]"},
+        {"Felt & Nickel", "[F#3 F#4 C#5 F#5 Bb5 C#6 F#6 Bb6]"},
+        {"Ink Wash", "[D2 G2 C3 F3 Bb3 C4 E4 A4]"},
+        {"Weather Vane", "[D3 F#3 A3 C#4]"},
+    };
+    for (const auto& accent : accents) {
+        const std::string name = accent.patch;
+        CAPTURE(name);
+        Fixture f;
+        f.run("rack.add", "{}");
+        const std::string score =
+            std::string("voice touch vel 127; 1: ") + accent.chord + ":q r:h.";
+        f.run("item.add", json::writeCanonical(json::Value::object(
+                              {{"track", "tr_1"}, {"position", 0}, {"notation", score}})));
+        f.run("rack.preset.load",
+              json::writeCanonical(json::Value::object({{"rack", "rk_1"}, {"name", name}})));
+        auto report = f.run("analyze.track", R"({"track":"tr_1","end_beat":2})");
+        auto& level = report["loudness"];
+        CHECK(level["sample_peak_dbfs"].asDouble() > kSilentDbfs);
+        CHECK(level["sample_peak_dbfs"].asDouble() <= kCeilingDbfs);
+        CHECK(level["true_peak_dbtp"].asDouble() <= kCeilingDbfs);
+    }
+}
+
 TEST_CASE("factory rack patches: a saved preset of the name wins, and they are not deleted") {
     const auto& patches = rack::factoryPatches();
     REQUIRE_FALSE(patches.empty());

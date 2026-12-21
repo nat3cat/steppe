@@ -107,9 +107,21 @@
       }
     },
     {
+      "type": "com.suppleaudio.rack.feedback",
+      "version": "1.0.0",
+      "label": "Peak control",
+      "x": 1368.0,
+      "y": 394.0,
+      "params": {
+        "amount": 0.0,
+        "ceiling": -4.5,
+        "release": 54.0
+      }
+    },
+    {
       "type": "com.suppleaudio.rack.out",
       "version": "1.0.0",
-      "x": 1368.0,
+      "x": 1648.0,
       "y": 445.0
     }
   ],
@@ -293,7 +305,7 @@
       },
       "to": {
         "module": 9,
-        "port": "l"
+        "port": "in_l"
       }
     },
     {
@@ -303,6 +315,26 @@
       },
       "to": {
         "module": 9,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 9,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 10,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 9,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 10,
         "port": "r"
       }
     }

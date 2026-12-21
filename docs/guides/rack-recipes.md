@@ -266,7 +266,7 @@ plays the three drum keys set above. The Writer rack is silent.
   {"command": "track.set", "args": {"track": "tr_3", "volume_db": -8}},
   {"command": "rack.add", "args": {"track": "tr_4", "name": "Ink Wash"}},
   {"command": "rack.preset.load", "args": {"rack": "rk_4", "name": "Ink Wash"}},
-  {"command": "track.set", "args": {"track": "tr_4", "volume_db": -6, "pan": 14}},
+  {"command": "track.set", "args": {"track": "tr_4", "volume_db": -4, "pan": 14}},
   {"command": "rack.add", "args": {"track": "tr_5", "name": "Tin Parade"}},
   {"command": "rack.preset.load", "args": {"rack": "rk_5", "name": "Tin Parade"}},
   {"command": "track.set", "args": {"track": "tr_5", "volume_db": 5}}]}
