@@ -5396,8 +5396,8 @@ to `ui.theme` and removes duplicates.
   colours (Channel blue, Buss amber, Master red, whatever the accent) remain
   on the routing matrix's marks, where masters carry a heavier spine, and
   as the colour of an uncoloured track's items. In the mixer a master looks
-  like every other strip and sits pinned at its right edge. (Busses' double
-  rule from the proposal is not drawn.)
+  like every other strip and sits pinned at the right without a permanent
+  accent line. (Busses' double rule from the proposal is not drawn.)
 - **Selection underline.** A two-unit accent spans the bottom edge of the
   selected track row and its mixer strip. The other edges retain their
   normal track colours and separators.

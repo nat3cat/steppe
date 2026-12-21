@@ -995,7 +995,6 @@ class StripFrame : public ui::Node {
                        t.color("rule"));
         }
         if (picked) c.fillRect({b.x, b.bottom() - 2, b.w, 2}, t.color("accent"));
-        if (master) c.fillRect({b.x, b.y, 1, b.h}, t.color("accent").withAlpha(0.55f));
     }
     bool onPointer(const ui::PointerEvent& e) override {
         if (e.type == ui::PointerEvent::Type::Down && e.button == 3) {
