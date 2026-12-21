@@ -5337,12 +5337,18 @@ least one audio system, or is listed as the message alone (`backend.config`,
 placement independent. Four rising mint blades on graphite identify the
 desktop icon. `tools/gui/mockups.py` builds a project over MCP and runs the
 native application offscreen to show the same work in each design.
-To reproduce the live mix shown in the README, build the dev preset and
+To reproduce the four live mix previews linked from the manual, build the dev preset and
 run `tools/gui/mockups.py --out build/gallery --view playback --size 1600x1080`.
 Meters and play position are live, so the last frame can vary by run.
 Omit `--view` to capture the other panels and editors too. Add
 `--transport bottom` to place the transport below the work area.
 The capture tool uses its own profile inside the output directory.
+
+The README uses the same demo projects. Its opening image shows Nocturne
+with the mixer and plug-in browser open in Slate. The Ochre image arranges
+the native music and rack window captures over Instruments with the launcher
+open. The four-way comparison joins matching slices of the same Glass arp
+MIDI edit in Slate, Linen, Ochre and Ion.
 
 | Design | Surface and type | Transport and material |
 |---|---|---|

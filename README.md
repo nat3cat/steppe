@@ -7,12 +7,10 @@ It ships with a modular rack, a clip launcher, a harmonic context track, a
 suite of twenty-four stock plugins whose parameters are described in physical
 units, and a built-in DSP scripting engine for creating new plugins on the fly.
 
-![Steppe playing Nocturne in Slate, with six tracks visible above the mixer
-and the sub bass channel selected](docs/images/gui.png)
+![Nocturne playing in Slate, with audio and MIDI tracks, pad volume automation, the mixer and the plug-in browser](docs/images/nocturne.png)
 
-Choose a workspace in **View > [Appearance…](docs/guides/manual.md#appearance)**.
-See this mix in [Slate](docs/images/gui.png), [Linen](docs/images/gui-linen.png),
-[Ion](docs/images/gui-ion.png) or [Ochre](docs/images/gui-ochre.png).
+*Nocturne in Slate.* The sub bass is selected in both the arrangement and the
+mixer. [See the rack, music editor and all four workspaces](#inside-steppe).
 
 When you need a plugin Steppe does not have, describe it to an agent: the agent
 writes a real-time-safe DSP script inside the running DAW, compiles it with the
@@ -92,6 +90,30 @@ machine, but file formats and commands can still change.
   canonical JSON; MIDI can be written in compact text notation. Supervised
   local crash diagnostics record plugin attribution without telemetry and offer
   per-build safe-load isolation for misbehaving plugins.
+
+## Inside Steppe
+
+### Building instruments
+
+In the [music editor](docs/guides/manual.md#music-code), the code for *Halos*
+defines a mallet sound and exposes Body, Ring and Decay as playable controls.
+Beside it, the [rack](docs/guides/manual.md#racks) shows the signal path of a
+polyphonic synth. Both windows sit over the [clip launcher](docs/guides/manual.md#the-clip-launcher)
+and timeline in Ochre.
+
+![Halos source, note preview and keyboard on the left, with a patched modular synth on the right](docs/images/instruments.png)
+
+### Four workspaces
+
+Follow the Glass arp notes across the piano roll. From left to right, the
+same passage appears in [Slate](docs/images/gui.png),
+[Linen](docs/images/gui-linen.png), [Ochre](docs/images/gui-ochre.png)
+and [Ion](docs/images/gui-ion.png).
+
+![Four aligned views of the clip launcher, arrangement and MIDI editor, from graphite through cream and walnut to violet](docs/images/workspaces.png)
+
+Choose a design in **View > [Appearance…](docs/guides/manual.md#appearance)**.
+The transport can sit at the top or bottom in any design.
 
 ## Installing
 
