@@ -135,7 +135,8 @@ if(SUPPLE_BUILD_TESTS)
   file(GLOB _stock_tests CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/stock/*.cpp)
   # One CTest entry per source file: the whole suite runs for minutes, past
   # the test timeout on slower CI runners.
-  supple_add_tests(rack-stock SOURCES tests/test_stock.cpp tests/test_jit.cpp ${_stock_tests}
+  supple_add_tests(rack-stock SOURCES tests/test_stock.cpp tests/test_jit.cpp
+                                tests/test_extremes.cpp ${_stock_tests}
                    DEPS supple::script-compiler supple::rack LABELS rack SPLIT)
   target_include_directories(rack-stock.tests PRIVATE tests)
   supple_precompile(rack-stock.tests doctest/doctest.h module_harness.h)

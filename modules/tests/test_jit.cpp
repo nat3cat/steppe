@@ -14,6 +14,7 @@
 #include <tuple>
 
 #include "module_harness.h"
+#include "panel_check.h"
 #include "restart_check.h"
 #include "supple/rack/stock.h"
 #include "supple/script_compiler.hpp"
@@ -140,6 +141,9 @@ TEST_CASE("every stock module agrees with JIT and MIR interpreter") {
     REQUIRE_FALSE(supple::rack::stockModules().empty());
     for (const auto* stock : supple::rack::stockModules()) {
         CAPTURE(stock->name);
+        using namespace supple::rack;
+        const auto stockType = ModuleType::fromCode(stock->code, Origin::Stock);
+        test::checkControls(*stockType);
         for (bool interpret : {false, true}) {
             CAPTURE(interpret);
             auto result = supple::scriptc::compile(stock->source, {.interpret = interpret});
@@ -148,6 +152,9 @@ TEST_CASE("every stock module agrees with JIT and MIR interpreter") {
             auto jit = supple::scriptc::moduleCode(std::move(result.program));
             REQUIRE(jit);
             sameDescription(*stock->code, *jit);
+            const auto fork = ModuleType::fromCode(jit, Origin::Library);
+            REQUIRE_MESSAGE(fork->problems().empty(), fork->problems());
+            test::sameLayout(stockType->layout(), fork->layout());
             for (int channels : {1, 4}) {
                 CAPTURE(channels);
                 ModuleHarness native(*stock->code), compiled(*jit);
@@ -157,6 +164,14 @@ TEST_CASE("every stock module agrees with JIT and MIR interpreter") {
                     native.run(1024);
                     compiled.run(1024);
                     sameAudio(native, compiled, *jit);
+                    if (channels == 4) {
+                        CAPTURE(stage);
+                        const auto drawn = test::panelCalls(native, *stockType);
+                        const auto other = test::panelCalls(compiled, *fork);
+                        REQUIRE(drawn.size() == other.size());
+                        auto [a, b] = std::mismatch(drawn.begin(), drawn.end(), other.begin());
+                        if (a != drawn.end()) CHECK(*a == *b);
+                    }
                 }
             }
         }
