@@ -636,8 +636,10 @@ and playrate without splitting the four fields ([ADR-0160](../decisions/0160-tra
 Below 570 units only the rate readout folds under its dial.
 The readout reserves space for all four decimal places at any width.
 At 730 units the horizontal stereo master meter appears. At 948 units
-the project, branch and file controls appear on the left. At 1030 units
-Render appears at the right.
+the project, branch and file controls appear on the left. Their section
+grows from 166 units to the track column width of 276 units at 1238.
+Space for the names takes priority over centring the grouped readouts.
+At 1030 units Render appears at the right.
 
 Follow's frame and line show the mode (§4.3). Playing uses the meter
 colour, recording uses red, and loop, punch, metronome, count-in and a

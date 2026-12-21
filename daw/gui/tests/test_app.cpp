@@ -1012,8 +1012,8 @@ TEST_CASE("transport keeps its controls separate as the window grows in every de
     for (auto design : ui::kDesigns) {
         a.root->setTheme(ui::Theme::builtIn(design));
         bool metered = false;
-        for (int w : {480,  487,  512,  569,  570,  640,  729,  730,  800,  947,  948, 1024,
-                      1030, 1160, 1200, 1210, 1280, 1290, 1366, 1400, 1440, 1600, 1920}) {
+        for (int w : {480,  487,  512,  569,  570,  640,  729,  730,  800,  947,  948,  1024,
+                      1030, 1160, 1200, 1210, 1280, 1290, 1366, 1400, 1440, 1600, 1660, 1920}) {
             CAPTURE(w);
             CAPTURE(ui::designName(design));
             a.window->setSize(w, 480);
@@ -1049,7 +1049,14 @@ TEST_CASE("transport keeps its controls separate as the window grows in every de
                 CHECK(field.x == edge);
                 edge = field.right();
             }
-            if (w >= 1440) CHECK(std::abs((bars.x + edge - w) / 2) <= 0.5f);
+            // Keep the full track-column width for project and branch names
+            // before using spare space to centre the readouts.
+            if (w >= 1280) {
+                CHECK(a.root->find("transport.project")->bounds().w >= 188);
+                CHECK(a.root->find("transport.branch")->bounds().w >= 170);
+                CHECK(a.root->find("transport.save")->bounds().right() == 270);
+            }
+            if (w >= 1660) CHECK(std::abs((bars.x + edge - w) / 2) <= 0.5f);
             CHECK(a.root->find("transport.rate")->bounds().x >= right);
             const ui::Canvas canvas(a.window->vg(), a.fonts, a.root->theme());
             const auto rate = a.root->find("transport.rate.value")->bounds();

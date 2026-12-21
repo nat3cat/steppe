@@ -93,16 +93,14 @@ void TransportDeck::arrange(const ui::Canvas& c, const ui::Rect& b) {
     float spare = std::max(0.f, available - fixed - minScreen);
     const float renderWidth = render && w >= 1030 ? (w >= 1290 ? 96 : 36) : 0;
     if (renderWidth) spare -= renderWidth + between;
-    // Let the project card grow up to the track column without pushing
-    // the shared display past centre when the window has room for it.
-    const float maxScreen = scale(316, 407);
-    const float target = std::clamp(std::floor((w - maxScreen) / 2) - pad - bankWidth - between,
-                                    166.f, views::TcpRowGeometry::kWidth);
+    // The full project card lines up with the track column.
+    const float target =
+        std::clamp(std::floor(166 + (w - 948) * .38f), 166.f, views::TcpRowGeometry::kWidth);
     const float projectWidth = w >= 948 ? std::min(target, std::max(0.f, spare - meterReserve)) : 0;
     spare -= projectWidth;
     const float meterWidth = metered ? std::min(224.f, spare - between) : 0;
     if (metered) spare -= meterWidth + between;
-    const float screenWidth = std::min(maxScreen, minScreen + std::max(0.f, spare));
+    const float screenWidth = std::min(scale(316, 407), minScreen + std::max(0.f, spare));
     const float free = std::max(0.f, spare - (screenWidth - minScreen));
     const float panelHeight = small ? 40 : wide ? 50 : 46;
     const float keyHeight = small ? 30 : wide ? 38 : 34;

@@ -413,6 +413,8 @@ where you put it when you change designs or open a different project.
 The transport buttons sit to the left of a central display. It shows the
 measure, elapsed time, time signature and tempo together. The playrate
 control sits to its right.
+Widening the window gives the project and branch names more room until
+the Save button lines up with the right edge of the track column.
 
 ### A track's buttons
 
