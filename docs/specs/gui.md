@@ -3824,14 +3824,15 @@ a new channel). It follows rack.md §8.
   double click on it, or its menu's Add module… opens a search list there
   ("rack.add": the browser's entries, Plugin… and the rack patches
   included). Like the browser, it ranks exact names, IDs and short keys
-  first, then a prefix of the name, a word starting with the query and
-  a substring of the name. Other matches must contain every query word
-  across the name, ID, description, category and details. Earlier matches
-  rank higher. Search ignores case and extra spaces. A slash separates terms. Hyphenated terms
-  also match without the hyphen. LPF, HPF, BPF and S&H find low-pass,
-  high-pass, band-pass and sample-and-hold modules. Enter or a double
-  click adds the choice with its top
-  centred at the point, selected. A new cable dropped on nothing opens the
+  first, followed by name prefixes, word prefixes, exact module tags and
+  other name substrings. Further matches must contain every query word
+  across the name, ID, description, category, tags, jack and control
+  labels and choices. Earlier matches rank higher, with choice labels
+  and the tags of modules inside patches last. Search ignores case and
+  extra spaces. Slashes separate terms and hyphens are optional.
+  LPF, HPF, BPF, VCF, PWM and S&H also find the spelled-out functions.
+  Enter or a double click adds the choice with its top centred at the
+  point, selected. A new cable dropped on nothing opens the
   same list (without Plugin… and presets), and the module chosen takes the
   cable: on its first input of the cable's signal, else its first input
   (from an input: its first output of that signal), the module beside the
@@ -3919,7 +3920,7 @@ a new channel). It follows rack.md §8.
   The row shows the selected tag, the most common tags and "+N" to open
   the alphabetical list. Choosing a tag folds the list. Changing
   category clears the selected tag. With all categories shown, search groups
-  name matches before other matches. A row gives a one-line description.
+  name and tag matches before other matches. A row gives a one-line description.
   A double click or Enter adds the type in the middle of the view; dragging
   a row into the space adds it where it is dropped. Plugin… (and Add
   plugin…) opens the plug-in browser; the plug-in chosen becomes a plugin
@@ -3930,10 +3931,11 @@ a new channel). It follows rack.md §8.
   counts and module types).
 - **Patches** are rack presets (`rack.preset.*`, rack.md §7.1), on the
   browser's Patches view. Search includes the patch name and description,
-  category and module names. There are no tag chips. "Yours" holds saved
-  presets. The factory sections are Generative (self-playing), Instruments
-  (Notes) and Effects (In). Each row carries a description or a summary. A double click
-  or a drag loads one into the rack shown (`rack.preset.load`; a drag at the
+  category and module names, short keys and tags. There are no tag chips.
+  "Yours" holds saved presets. The factory sections are Generative
+  (self-playing), Instruments (Notes) and Effects (In). Each row carries
+  a description or a summary. A double click or a drag loads one into
+  the rack shown (`rack.preset.load`; a drag at the
   drop point, else beside the rack's modules), its modules selected and
   brought into view. Into an empty rack (only its own Outs and Ins) a
   load replaces nothing: the patch's Out and In are the rack's own (`io:

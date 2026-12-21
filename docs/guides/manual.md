@@ -2262,15 +2262,17 @@ The browser on the left (the **Browser** button shows or hides it) has
 two views. In **Modules**, pick a family such as **Clocks & rhythm** or
 **Circuit parts**. Click a tag to narrow it down. Type a few words in any
 order, or the short key from the [module index](../../modules/README.md).
-For instance, `tube` brings up Triode. Double-click a module or drag it
-into the space. **Plugin…** puts
-any CLAP or VST3 plugin in the rack as a module. Click it to open its editor,
-or right-click a failed or disabled module to **Restart** or **Enable** it.
-**Patches** lists whole patches: your own under *Yours*, and
-the ones that come with Steppe under *Factory*. Hover one to read what it
-is, search them, and double-click one or drag it into the space. Into an
-empty rack a patch arrives whole, as its author laid it out and in view,
-using the rack's own Out; Undo takes it away in one step.
+For example, `tube` brings up Triode and `saw sync` finds the VCO by
+its jacks. Double-click a module or drag it into the space. **Plugin…**
+puts any CLAP or VST3 plugin in the rack as a module. Click it to open its
+editor, or right-click a failed or disabled module to **Restart** or
+**Enable** it.
+
+**Patches** groups whole racks under *Yours*, *Generative*, *Instruments*
+and *Effects*. Search for a module or tag such as `convolution` to find a
+patch that uses it. Hover for a playing tip, then double-click or drag
+the patch into the space. In an empty rack the patch uses the rack's
+own Out and fits in view. Undo takes it away in one step.
 
 The quickest way to add a module is to start typing its name over the
 space, or double-click an empty spot: a list opens where the pointer is,

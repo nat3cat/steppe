@@ -272,32 +272,45 @@ struct RackSearch {
         const auto pos = text.find(word);
         if (pos != std::string::npos) return pos;
         // Standard panel abbreviations also find the spelled-out function.
-        if (word == "lpf") return text.find("lowpass");
+        if (word == "lpf" || word == "vcf") return text.find("lowpass");
+        if (word == "pwm") return text.find("pulse width");
         if (word == "hpf") return text.find("highpass");
         if (word == "bpf") return text.find("bandpass");
         if (word == "s&h") return std::min(text.find("sample and hold"), text.find("samplehold"));
         return std::string::npos;
     }
 
-    int rank(const std::string& label, const std::string& id, const std::string& terms) const {
+    static constexpr int kTextMatch = 5;
+
+    int rank(const std::string& label, const std::string& id, const std::string& terms,
+             const std::vector<std::string>& tags, const std::string& related) const {
         if (words.empty()) return 0;
         const std::string name = lower(label);
         const std::string key = lower(id);
         if (name == query || key == query || key.ends_with("." + query)) return 0;
         if (name.starts_with(query)) return 1;
         if (name.find(" " + query) != std::string::npos) return 2;
-        if (name.find(query) != std::string::npos) return 3;
+        // IR is an exact tag on Imprint, but also two letters of FIR Taps.
+        if (std::find(tags.begin(), tags.end(), query) != tags.end()) return 3;
+        if (name.find(query) != std::string::npos) return 4;
         std::string hay = name + " " + key + " " + lower(terms);
         // Prefer a function named up front to one mentioned in passing.
         // This also lets “bandpass”, “band-pass” and “band pass” agree.
         std::erase(hay, '-');
+        // A Saw jack is a closer match than a Saw option in a waveform menu.
+        // Likewise a patch mentioning a sound ranks above a module's tag.
+        constexpr std::size_t limit = 1024;
         std::size_t last = 0;
         for (const auto& word : words) {
             const auto at = findTerm(hay, word);
-            if (at == std::string::npos) return -1;
-            last = std::max(last, at);
+            if (at != std::string::npos)
+                last = std::max(last, std::min(at, limit));
+            else if (findTerm(related, word) != std::string::npos)
+                last = limit + 1;
+            else
+                return -1;
         }
-        return 4 + static_cast<int>(std::min<std::size_t>(last, 1024));
+        return kTextMatch + static_cast<int>(last);
     }
 };
 
@@ -314,8 +327,10 @@ class RackBrowser : public ui::Node {
         bool preset = false, factory = false;
         std::string detail;  // the hover card's last line (what it holds)
         Category category{};
+        std::string extra{};    // control and jack labels, or module keys
+        std::string related{};  // choice labels, or tags of a patch's modules
         std::string terms() const {
-            return description + " " + std::string(category.name) + " " + detail;
+            return std::string(category.name) + " " + detail + " " + extra;
         }
     };
     struct Hooks {
@@ -477,7 +492,10 @@ class RackBrowser : public ui::Node {
                 continue;
             if (!patches_ && tag_ && std::find(e.tags.begin(), e.tags.end(), *tag_) == e.tags.end())
                 continue;
-            const int rank = search.words.empty() ? 0 : search.rank(e.name, e.id, e.terms());
+            const int rank =
+                search.words.empty()
+                    ? 0
+                    : search.rank(e.name, e.id, e.description + " " + e.terms(), e.tags, e.related);
             if (rank >= 0) matches.emplace_back(rank, i);
         }
         std::sort(matches.begin(), matches.end());
@@ -485,9 +503,9 @@ class RackBrowser : public ui::Node {
         for (const auto& [rank, i] : matches) {
             std::string_view heading = entries_[i].category.name;
             if (!search.words.empty())
-                heading = rank < 4                    ? "Names"
-                          : matches.front().first < 4 ? "Other matches"
-                                                      : "Matches";
+                heading = rank < RackSearch::kTextMatch                    ? "Top matches"
+                          : matches.front().first < RackSearch::kTextMatch ? "Other matches"
+                                                                           : "Matches";
             if (category().empty() && group != heading) {
                 group = heading;
                 rows_.push_back({std::nullopt, std::string(heading)});
@@ -1402,6 +1420,14 @@ std::vector<RackBrowser::Entry> entriesOf(const rack::Catalog& catalog,
         entries.push_back({info.id, info.name, info.description, info.tags, e->type->origin(),
                            false, false, tagsLine(info.tags),
                            moduleCategory(e->type->origin(), info.tags)});
+        // Search the controls as labelled on the module, without crowding
+        // the hover card with every jack, knob and option.
+        auto& extra = entries.back().extra;
+        for (const auto& port : e->type->ports()) extra += " " + port.name;
+        for (const auto& param : e->type->params()) {
+            extra += " " + param.name;
+            for (const auto& choice : param.choices) entries.back().related += " " + choice;
+        }
     }
     std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
         return std::pair{a.origin, a.category.order} < std::pair{b.origin, b.category.order};
@@ -1434,6 +1460,11 @@ std::vector<RackBrowser::Entry> entriesOf(const rack::Catalog& catalog,
                         if (t.asString() == model::kNotesModule) e.category = {"Instruments", 1};
                     }
                     const rack::Catalog::Entry* ce = catalog.find(t.asString());
+                    if (ce) {
+                        const auto& info = ce->type->info();
+                        e.extra += " " + info.id.substr(info.id.rfind('.') + 1);
+                        e.related += " " + tagsLine(info.tags);
+                    }
                     names +=
                         (names.empty() ? ": " : ", ") + (ce ? ce->type->info().name : t.asString());
                 }
@@ -1451,6 +1482,10 @@ std::vector<RackBrowser::Entry> entriesOf(const rack::Catalog& catalog,
     for (auto* group : {&saved, &factory})
         entries.insert(entries.end(), std::make_move_iterator(group->begin()),
                        std::make_move_iterator(group->end()));
+    for (auto& e : entries) {
+        e.related = lower(e.related);
+        std::erase(e.related, '-');
+    }
     return entries;
 }
 
@@ -1807,6 +1842,8 @@ namespace {
 struct PickRow {
     std::string label, detail, key;
     std::string search;  // more words that match (an id, tags, a description)
+    std::vector<std::string> tags{};
+    std::string related{};
 };
 
 class PickList : public ui::Node {
@@ -1878,7 +1915,8 @@ class PickList : public ui::Node {
         std::vector<std::pair<int, std::size_t>> ranked;
         for (std::size_t i = 0; i < rows_.size(); ++i) {
             const auto& row = rows_[i];
-            const int rank = search.rank(row.label, row.key, row.detail + " " + row.search);
+            const int rank = search.rank(row.label, row.key, row.detail + " " + row.search,
+                                         row.tags, row.related);
             if (rank >= 0) ranked.emplace_back(rank, i);
         }
         std::sort(ranked.begin(), ranked.end());
@@ -2005,8 +2043,7 @@ void RackWindow::quickAdd(ui::Point at, ui::Point sp, const std::string& text,
     for (const auto& e : entriesOf(*catalog_, presets_)) {
         // A cable needs a module it can plug into now: no plug-in browser, no preset.
         if (from && (e.preset || e.id == model::kPluginModule)) continue;
-        rows.push_back(
-            {e.name, e.description, e.id, std::string(e.category.name) + " " + e.detail});
+        rows.push_back({e.name, e.description, e.id, e.terms(), e.tags, e.related});
     }
     const std::string title = !from        ? "Add a module"
                               : fromOutput ? "Add a module for this cable"

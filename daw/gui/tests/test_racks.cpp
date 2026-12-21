@@ -1221,6 +1221,14 @@ TEST_CASE("rack window: categories cover the catalog, narrow tags and remember e
     f.frame();
     CHECK(f.racks->browserShows() == std::vector<std::string>{"preset:Copper & Pine"});
     f.snapshot("rack-effect-search.png");
+    search->selectAll();
+    f.r().text("convolution");
+    f.frame();
+    CHECK(f.racks->browserShows() == std::vector<std::string>{"preset:Borrowed Body"});
+    search->selectAll();
+    f.r().text("tonestack");
+    f.frame();
+    CHECK(f.racks->browserShows() == std::vector<std::string>{"preset:Copper & Pine"});
 }
 
 TEST_CASE("rack window: the browser and quick add agree on short keys and separate search words") {
@@ -1232,7 +1240,7 @@ TEST_CASE("rack window: the browser and quick add agree on short keys and separa
     REQUIRE(search);
     f.r().focus(search);
     auto first = [&](const char* text, const char* key) {
-        INFO("query " << text);
+        INFO("query " << std::string(text));
         search->selectAll();
         f.r().text(text);
         f.frame();
@@ -1247,6 +1255,11 @@ TEST_CASE("rack window: the browser and quick add agree on short keys and separa
     first("high-pass", "filter");
     first("mid/side", "stereo");
     first("S&H", "sample");
+    first("IR", "imprint");
+    first("VCF", "filter");
+    first("PWM", "vco");
+    first("saw sync", "vco");
+    first("trigger bipolar", "lfo");
     first("markov", "afteryou");
     search->selectAll();
     f.r().text("tube");
@@ -1265,6 +1278,16 @@ TEST_CASE("rack window: the browser and quick add agree on short keys and separa
     f.r().text("tube circuit");
     f.frame();
     CHECK(f.r().find("rack.add")->valueText().starts_with("Triode"));
+    auto* quick = dynamic_cast<ui::TextField*>(f.r().find("rack.add.search"));
+    REQUIRE(quick);
+    quick->selectAll();
+    f.r().text("IR");
+    f.frame();
+    CHECK(f.r().find("rack.add")->valueText().starts_with("Imprint"));
+    quick->selectAll();
+    f.r().text("saw sync");
+    f.frame();
+    CHECK(f.r().find("rack.add")->valueText().starts_with("VCO"));
 }
 
 TEST_CASE("rack window: the browser's tags fold into one row, opened by +N") {
@@ -1628,7 +1651,7 @@ TEST_CASE("rack window: typing adds a module at the pointer; a cable let go on n
     const std::size_t cables = f.app->head().cables.size();
     f.drag(*space.jackAt(osc, "out", true), other);
     REQUIRE(f.r().find("rack.add"));
-    f.r().text("filter");
+    f.r().text("VCF");
     f.r().key(SDLK_RETURN);
     f.frame();
     REQUIRE(f.app->head().cables.size() == cables + 1);
@@ -1975,7 +1998,13 @@ TEST_CASE("rack window: patches have a view of their own, searchable, with a car
     f.r().focus(search);
     f.r().text("subtractive");
     f.frame();
-    CHECK(f.racks->browserShows() == std::vector<std::string>{"preset:Ink Wash"});
+    shows = f.racks->browserShows();
+    REQUIRE_FALSE(shows.empty());
+    CHECK(shows.front() == "preset:Ink Wash");  // description first
+    // Both use the VCO, which carries the subtractive tag.
+    CHECK(std::find(shows.begin(), shows.end(), "preset:Wire Choir") != shows.end());
+    CHECK(std::find(shows.begin(), shows.end(), "preset:Tar Bass") != shows.end());
+    CHECK(std::find(shows.begin(), shows.end(), "preset:Tin Parade") == shows.end());
     // A hovered row shows its whole description beside the browser.
     const auto row = f.racks->browserRowAt("preset:Ink Wash");
     REQUIRE(row);
